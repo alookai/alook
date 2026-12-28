@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest"
 import type { Msg } from "@/lib/community/models/message"
 import {
+  MAX_TIMELINE_PREVIEW_HEIGHT_PX,
+  MAX_TIMELINE_RECENT_REPLIES,
   MAX_TIMELINE_SCAN_MESSAGES,
+  MIN_TIMELINE_PREVIEW_HEIGHT_PX,
   buildMessageTimeline,
   computeTimelineMaxTicks,
+  computeTimelinePreviewMaxHeight,
+  formatTimelineEarlierCount,
+  formatTimelineMessagePreview,
   formatTimelineReplyCount,
   resolveSampledActiveAnchorId,
   sampleTimelineAnchors,
+  selectTimelineTailReplies,
   type TimelineAnchor,
 } from "./message-timeline"
 
@@ -46,6 +53,8 @@ describe("buildMessageTimeline", () => {
     expect(root.id).toBe("m1")
     expect(root.rootMessage?.id).toBe("m1")
     expect(root.replyCount).toBe(3)
+    expect(root.inlineReplyCount).toBe(3)
+    expect(root.recentReplies.map((m) => m.id)).toEqual(["m2", "m3", "m4"])
     expect(formatTimelineReplyCount(root.replyCount)).toBe("3 replies")
     expect(root.secondaryMessage?.id).toBe("m4")
     expect(root.participants.map((p) => p.id)).toEqual(["u-b", "u-c"])
@@ -91,12 +100,16 @@ describe("buildMessageTimeline", () => {
 
     const merged = model.anchors[0]!
     expect(merged.replyCount).toBe(5)
+    expect(merged.inlineReplyCount).toBe(1)
+    expect(merged.recentReplies.map((m) => m.id)).toEqual(["m2"])
     expect(formatTimelineReplyCount(merged.replyCount)).toBe("5 replies")
     expect(merged.participants.map((p) => p.id)).toEqual(["u-b", "u-c"])
     expect(model.rootByMessageId.get("m2")).toBe("m1")
 
     const standaloneThread = model.anchors[1]!
     expect(standaloneThread.replyCount).toBe(1)
+    expect(standaloneThread.inlineReplyCount).toBe(0)
+    expect(standaloneThread.recentReplies).toEqual([])
     expect(formatTimelineReplyCount(standaloneThread.replyCount)).toBe("1 reply")
     expect(standaloneThread.threadName).toBe("Scroll budget")
     expect(standaloneThread.participants.map((p) => p.id)).toEqual(["u-e"])
@@ -205,6 +218,9 @@ describe("buildMessageTimeline", () => {
     expect(deep.anchors).toHaveLength(1)
     expect(deep.anchors[0]!.id).toBe("m0")
     expect(deep.anchors[0]!.replyCount).toBe(399)
+    expect(deep.anchors[0]!.inlineReplyCount).toBe(399)
+    expect(deep.anchors[0]!.recentReplies.map((m) => m.id)).toEqual(["m394", "m395", "m396", "m397", "m398", "m399"])
+    expect(deep.anchors[0]!.recentReplies).toHaveLength(MAX_TIMELINE_RECENT_REPLIES)
     expect(deep.anchors[0]!.participants).toHaveLength(4)
     expect(deep.rootByMessageId.size).toBe(400)
 
@@ -278,7 +294,9 @@ describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
       orderIndex: i,
       author: "Maya",
       replyCount: 1,
+      inlineReplyCount: 1,
       participants: [],
+      recentReplies: [],
       ...(i === 7 ? { botTask: mkTask("a7", "blocked") } : {}),
       ...(i === 19 ? { botTask: mkTask("a19", "running") } : {}),
       ...(i === 31 ? { botTask: mkTask("a31", "done") } : {}),
@@ -300,7 +318,9 @@ describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
       orderIndex: i,
       author: "Maya",
       replyCount: 1,
+      inlineReplyCount: 1,
       participants: [],
+      recentReplies: [],
       ...(i > 0 && i < 11
         ? { botTask: mkTask(`t${i}`, i === 3 || i === 8 ? "blocked" : i === 5 ? "running" : "done") }
         : {}),
@@ -314,5 +334,169 @@ describe("computeTimelineMaxTicks & sampleTimelineAnchors", () => {
     expect(resolveSampledActiveAnchorId(anchors, sampled, "missing")).toBe("a39")
     expect(resolveSampledActiveAnchorId(anchors, sampled, "a7")).toBe("a7")
     expect(resolveSampledActiveAnchorId(anchors, sampled, "a8")).toBe("a7")
+  })
+})
+
+describe("selectTimelineTailReplies & preview formatting", () => {
+  it("clamps max preview height, formats earlier counts, and formats rich/attachment/deleted/external previews", () => {
+    expect(computeTimelinePreviewMaxHeight(0)).toBe(MAX_TIMELINE_PREVIEW_HEIGHT_PX)
+    expect(computeTimelinePreviewMaxHeight(Number.NaN)).toBe(MAX_TIMELINE_PREVIEW_HEIGHT_PX)
+    expect(computeTimelinePreviewMaxHeight(120)).toBe(MIN_TIMELINE_PREVIEW_HEIGHT_PX)
+    expect(computeTimelinePreviewMaxHeight(320)).toBe(296)
+    expect(computeTimelinePreviewMaxHeight(900)).toBe(MAX_TIMELINE_PREVIEW_HEIGHT_PX)
+
+    expect(formatTimelineEarlierCount(0)).toBeUndefined()
+    expect(formatTimelineEarlierCount(1)).toBe("1 earlier reply")
+    expect(formatTimelineEarlierCount(5)).toBe("5 earlier replies")
+
+    expect(formatTimelineMessagePreview(makeMsg("d1", { deletedAt: "2026-12-21T10:05:00.000Z" }))).toEqual({
+      text: "Original message deleted",
+      deleted: true,
+    })
+    expect(formatTimelineMessagePreview(undefined, "  External quoted text  ")).toEqual({
+      text: "External quoted text",
+    })
+    expect(formatTimelineMessagePreview(undefined, "")).toEqual({
+      text: "Referenced message",
+    })
+    expect(
+      formatTimelineMessagePreview(
+        makeMsg("att1", {
+          content: "",
+          attachments: [
+            {
+              id: "a1",
+              kind: "file",
+              name: "a.pdf",
+              contentType: "application/pdf",
+              size: "10 B",
+              sizeBytes: 10,
+              url: "https://x.test/a",
+            },
+          ],
+        }),
+      ),
+    ).toEqual({ text: "Attachment: a.pdf" })
+    expect(formatTimelineMessagePreview(makeMsg("empty", { content: "   " }))).toEqual({
+      text: "Referenced message",
+    })
+  })
+
+  it("shows all replies on short chains with 0 hidden, separates inline vs thread counts, and hides oldest middle replies first under max height", () => {
+    const shortMessages: Msg[] = [
+      makeMsg("s0", { authorId: "u-a", authorName: "Maya", content: "Short root" }),
+      makeMsg("s1", {
+        authorId: "u-b",
+        authorName: "Alex",
+        content: "Reply 1",
+        replyTo: { id: "s0", authorId: "u-a", authorName: "Maya", text: "Short root" },
+        thread: { id: "th-mix", name: "Side thread", messageCount: 4, participants: [] },
+      }),
+      makeMsg("s2", {
+        authorId: "u-c",
+        authorName: "Sam",
+        content: "Reply 2",
+        replyTo: { id: "s1", authorId: "u-b", authorName: "Alex", text: "Reply 1" },
+      }),
+    ]
+    const shortAnchor = buildMessageTimeline(shortMessages, { viewerUserId: "u-me" }).anchors[0]!
+    expect(shortAnchor.replyCount).toBe(6)
+    expect(shortAnchor.inlineReplyCount).toBe(2)
+
+    const shortLayout = selectTimelineTailReplies(shortAnchor, 420)
+    expect(shortLayout.visibleReplies.map((r) => r.message.id)).toEqual(["s1", "s2"])
+    expect(shortLayout.hiddenInlineCount).toBe(0)
+    expect(shortLayout.estimatedHeightPx).toBeLessThanOrEqual(420)
+
+    // 9-reply chain with 2-line replies trims older middle replies first under 420px cap
+    const longMessages: Msg[] = [
+      makeMsg("l0", {
+        authorId: "u-a",
+        authorName: "Maya",
+        content: "Upgrade timeline hover popover to show opening message plus latest replies while hiding older middle replies.",
+      }),
+      ...Array.from({ length: 9 }, (_, i) =>
+        makeMsg(`l${i + 1}`, {
+          seq: i + 2,
+          authorId: `u-${i % 4}`,
+          authorName: `User${i % 4}`,
+          content: `Reply #${i + 1}: verifying deterministic max-height budget hides older middle messages first cleanly.`,
+          replyTo: { id: i === 0 ? "l0" : `l${i}`, authorId: "u-a", authorName: "Maya", text: "parent" },
+        }),
+      ),
+    ]
+    const longAnchor = buildMessageTimeline(longMessages, { viewerUserId: "u-me" }).anchors[0]!
+    expect(longAnchor.inlineReplyCount).toBe(9)
+    expect(longAnchor.recentReplies.map((m) => m.id)).toEqual(["l4", "l5", "l6", "l7", "l8", "l9"])
+
+    const longLayout = selectTimelineTailReplies(longAnchor, 420)
+    expect(longLayout.visibleReplies.length).toBeGreaterThanOrEqual(3)
+    expect(longLayout.visibleReplies.length).toBeLessThan(6)
+    expect(longLayout.visibleReplies.at(-1)!.message.id).toBe("l9")
+    expect(longLayout.hiddenInlineCount).toBe(9 - longLayout.visibleReplies.length)
+    expect(longLayout.estimatedHeightPx).toBeLessThanOrEqual(420)
+
+    // Tighter viewport budget hides even more older replies while always keeping the newest reply
+    const tightLayout = selectTimelineTailReplies(longAnchor, 240)
+    expect(tightLayout.visibleReplies.length).toBeLessThan(longLayout.visibleReplies.length)
+    expect(tightLayout.visibleReplies.at(-1)!.message.id).toBe("l9")
+    expect(tightLayout.hiddenInlineCount).toBe(9 - tightLayout.visibleReplies.length)
+  })
+
+  it("weights CJK/multiline replies accurately and preserves tasks on root, visible replies, hidden middle replies, and standalone anchors", () => {
+    const mkTask = (id: string, status: "blocked" | "running") => ({
+      id,
+      messageId: id,
+      channelId: "ch1",
+      title: `Task ${id}`,
+      status,
+      latestNote: "Status update",
+      createdAt: "2026-12-22T01:00:00.000Z",
+      updatedAt: "2026-12-22T01:05:00.000Z",
+      participants: [],
+    })
+
+    const cjkMsgs: Msg[] = [
+      // cjk-fixture: CJK characters weigh 2 units each so wrapping triggers sooner than ASCII
+      makeMsg("c0", { authorId: "u-a", authorName: "Maya", content: "开头消息内容测试第一行\n第二行\n第三行" }),
+      ...Array.from({ length: 6 }, (_, i) =>
+        makeMsg(`c${i + 1}`, {
+          seq: i + 2,
+          authorId: "u-b",
+          authorName: "Alex",
+          // cjk-fixture: wide CJK reply verifying double-width budget trimming
+          content: `第${i + 1}条回复内容非常长用于验证中文双宽折行估算高度预算是否正确触发隐藏旧消息`,
+          replyTo: { id: i === 0 ? "c0" : `c${i}`, authorId: "u-a", authorName: "Maya", text: "root" },
+        }),
+      ),
+    ]
+    const hiddenTask = mkTask("c1", "blocked")
+    const latestTask = mkTask("c6", "running")
+    const taskMap = new Map([
+      ["c1", hiddenTask],
+      ["c6", latestTask],
+    ])
+    const cjkAnchor = buildMessageTimeline(cjkMsgs, { botTasksByMessageId: taskMap }).anchors[0]!
+    expect(cjkAnchor.botTask?.id).toBe("c1")
+
+    const layout = selectTimelineTailReplies(cjkAnchor, 340, taskMap)
+    expect(layout.hiddenInlineCount).toBeGreaterThan(0)
+    expect(layout.visibleReplies.at(-1)!.message.id).toBe("c6")
+    expect(layout.visibleReplies.at(-1)!.task?.id).toBe("c6")
+    // Highest-priority task lives on hidden reply c1 -> surfaced as fallbackTask so it is never lost
+    expect(layout.fallbackTask?.id).toBe("c1")
+    expect(layout.rootTask).toBeUndefined()
+
+    // Standalone root with task on root vs fallback without taskMap
+    const soloAnchor = buildMessageTimeline(
+      [makeMsg("solo", { authorId: "u-me", authorName: "Viewer", content: "Marked standalone" })],
+      { viewerUserId: "u-me", botTasksByMessageId: new Map([["solo", mkTask("solo", "blocked")]]) },
+    ).anchors[0]!
+    const withMap = selectTimelineTailReplies(soloAnchor, 420, new Map([["solo", mkTask("solo", "blocked")]]))
+    expect(withMap.rootTask?.id).toBe("solo")
+    expect(withMap.fallbackTask).toBeUndefined()
+    const withoutMap = selectTimelineTailReplies(soloAnchor, 420)
+    expect(withoutMap.rootTask).toBeUndefined()
+    expect(withoutMap.fallbackTask?.id).toBe("solo")
   })
 })

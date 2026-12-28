@@ -18,10 +18,11 @@ import styles from "./message-task-pill.module.css"
 type MessageTaskPillProps = {
   task: BotTask
   onOpen?: (task: BotTask) => void
+  hideSummary?: boolean
   className?: string
 }
 
-export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProps) {
+export function MessageTaskPill({ task, onOpen, hideSummary = false, className }: MessageTaskPillProps) {
   const meta = TASK_STATUS_META[task.status]
   const rawNote = task.latestNote?.trim()
   const summary = rawNote ? formatTaskPreviewText(rawNote) : formatTaskTitle(task)
@@ -50,6 +51,7 @@ export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProp
         data-task-status={task.status}
         onClick={() => onOpen?.(task)}
         aria-label={ariaLabel}
+        title={hideSummary ? plainSummary : undefined}
         className={cn(styles.taskChip, "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
       >
         <BotAvatarStack participants={task.participants} size={16} />
@@ -80,10 +82,14 @@ export function MessageTaskPill({ task, onOpen, className }: MessageTaskPillProp
             </span>
           </>
         )}
-        <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
-        <span className="min-w-0 truncate text-muted-foreground" title={plainSummary}>
-          <InlineMarkdown text={summary} />
-        </span>
+        {!hideSummary && (
+          <>
+            <span aria-hidden="true" className="shrink-0 text-muted-foreground/50">·</span>
+            <span className="min-w-0 truncate text-muted-foreground" title={plainSummary}>
+              <InlineMarkdown text={summary} />
+            </span>
+          </>
+        )}
         <ArrowUpRight isAnimated={false} aria-hidden="true" className={styles.taskChipArrow} />
       </button>
     </div>

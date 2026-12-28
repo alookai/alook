@@ -1,8 +1,6 @@
 "use client"
 
 import { memo, useRef, type KeyboardEvent, type RefObject } from "react"
-import { messagePreviewText } from "@alook/shared"
-import { ArrowUpRight } from "@/components/icons/lucide"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import {
   useMessageTimeline,
@@ -13,22 +11,22 @@ import {
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import type { VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll-geometry"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
-import { formatTimelineReplyCount, type TimelineAnchor, type TimelineParticipant } from "@/lib/community/messages/message-timeline"
 import {
-  formatTaskBotLabel,
-  formatTaskPlainText,
-  type BotTask,
-  type BotTaskStatus,
-} from "@/lib/community/models/bot-task"
+  formatTimelineEarlierCount,
+  formatTimelineMessagePreview,
+  formatTimelineReplyCount,
+  type TimelineAnchor,
+  type TimelineParticipant,
+  type TimelinePreviewLayout,
+} from "@/lib/community/messages/message-timeline"
+import type { BotTask, BotTaskStatus } from "@/lib/community/models/bot-task"
 import type { Msg } from "@/lib/community/models/message"
 import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
+import { MessageTaskPill } from "@/components/community/tasks/message-task-pill"
 import {
-  BotAvatarStack,
   TASK_STATUS_META,
   TASK_TIMELINE_BLOCKED_DOT_CLASS,
-  TaskStatusBadge,
-  TaskWaitingOn,
 } from "@/components/community/tasks/task-status-indicator"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { avatarInitial } from "@/lib/community/media/avatar"
@@ -43,62 +41,128 @@ const TASK_TICK_DOT_CLASS: Record<BotTaskStatus, string> = {
   done: "left-0.5 size-1.5 bg-muted-foreground/45",
 }
 
-function messageFallbackSnippet(m: Msg | undefined): string | undefined {
-  if (!m) return undefined
-  const text = messagePreviewText(m).trim()
-  if (text) return text
-  const n = m.attachments?.length ?? 0
-  return n === 1 ? "Attachment" : n > 1 ? `${n} attachments` : undefined
-}
-
-function normalizeTimelinePreviewText(raw: string): string {
-  const cleaned = raw
-    .replace(/\r\n?/g, "\n")
-    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*$/gm, "")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/(^|[\s([{"'“‘])@([^\s@#]+)#\d{4}(?=\b|[\s,.:;!?)\]}"'”’]|$)/gu, "$1@$2")
-    .replace(/https?:\/\/|\/c\/invite\//gi, "")
-    .replace(/(?:\*\*|__|~~|`)/g, "")
-  const lines = cleaned
-    .split("\n")
-    .map((line) => line.replace(/^[ \t]*(?:#{1,6}\s+|>\s+)/, "").replace(/[ \t]+/g, " ").trim())
-    .filter((line) => line.length > 0)
-  return lines.join("\n")
-}
-
-function formatTimelinePreviewBody(anchor: TimelineAnchor): { text: string; deleted?: boolean } {
-  const root = anchor.rootMessage
-  if (root?.deletedAt) return { text: "Original message deleted", deleted: true }
-  const hasRichOnly = Boolean(
-    root
-    && !(root.content ?? "").trim()
-    && (root.attachments?.length || root.embeds?.length || root.pages?.length
-      || root.forwarded || root.decisionCard || root.approval
-      || root.botCreation || root.serverSetup || root.botTrigger || root.emailSendApproval || root.botError),
-  )
-  if (!hasRichOnly) {
-    const raw = root ? (root.content ?? "") : (anchor.externalText ?? "")
-    const normalized = normalizeTimelinePreviewText(raw)
-    if (normalized) return { text: normalized }
-  }
-  const fallback = root ? messageFallbackSnippet(root) : anchor.externalText?.trim()
-  return { text: normalizeTimelinePreviewText(fallback || "Referenced message") || "Referenced message" }
-}
-
-function TimelineParticipantAvatar({ participant }: { participant: TimelineParticipant }) {
+function TimelineParticipantAvatar({ participant, size = 16 }: { participant: TimelineParticipant; size?: number }) {
   const profile = useCanonicalCommunityIdentity(participant.id)
   const name = (participant.id ? profile?.name : undefined) ?? participant.name
   const label = (participant.id ? profile?.avatar : undefined) ?? participant.avatar ?? avatarInitial(name)
   return (
     <span className="inline-flex shrink-0 rounded-full ring-2 ring-(--tn-surface,var(--popover))">
-      <Avatar label={label} seed={participant.id} size={18} />
+      <Avatar label={label} seed={participant.id ?? name} size={size} />
     </span>
+  )
+}
+
+function TimelinePreviewTaskRow({
+  task,
+  hasSpineBelow,
+  onOpenTask,
+}: {
+  task: BotTask
+  hasSpineBelow: boolean
+  onOpenTask: (task: BotTask) => void
+}) {
+  return (
+    <div
+      data-slot="timeline-preview-task"
+      className="relative flex w-full min-w-0 items-start gap-2.5 px-1.5 pt-0.5 pb-1"
+    >
+      <span aria-hidden="true" className="relative flex w-7 shrink-0 justify-center self-stretch">
+        {hasSpineBelow && (
+          <span
+            className="pointer-events-none absolute -top-2 -bottom-2 left-1/2 w-0.5 -translate-x-1/2 bg-chain-rail"
+          />
+        )}
+      </span>
+      <div className="min-w-0 flex-1">
+        <MessageTaskPill task={task} hideSummary onOpen={onOpenTask} />
+      </div>
+    </div>
+  )
+}
+
+function TimelinePreviewReplyRow({
+  reply,
+  isLast,
+  task,
+  resolveUserName,
+  onSelect,
+  onOpenTask,
+}: {
+  reply: Msg
+  isLast: boolean
+  task?: BotTask
+  resolveUserName?: (userId: string) => string
+  onSelect: () => void
+  onOpenTask: (task: BotTask) => void
+}) {
+  const profile = useCanonicalCommunityIdentity(reply.authorId)
+  const authorName =
+    (reply.authorId ? profile?.name : undefined)
+    ?? (reply.authorName || undefined)
+    ?? (reply.authorId ? resolveUserName?.(reply.authorId) : undefined)
+    ?? "Unknown"
+  const avatarLabel =
+    (reply.authorId ? profile?.avatar : undefined)
+    ?? reply.authorAvatar
+    ?? avatarInitial(authorName)
+  const timestamp = formatMessageTime(reply.createdAt)
+  const preview = formatTimelineMessagePreview(reply)
+
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button"
+        data-slot="timeline-preview-reply-button"
+        data-reply-id={reply.id}
+        onClick={onSelect}
+        className={cn(
+          "timeline-preview-message-btn relative flex w-full min-w-0 cursor-pointer items-start gap-2.5",
+          "rounded-lg px-1.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        )}
+      >
+        <span aria-hidden="true" className="relative flex w-7 shrink-0 justify-center self-stretch">
+          <span
+            className="pointer-events-none absolute -top-1.5 left-1/2 h-4 w-0.5 -translate-x-1/2 bg-chain-rail"
+          />
+          {!isLast && (
+            <span
+              className="pointer-events-none absolute top-5.5 -bottom-1.5 left-1/2 w-0.5 -translate-x-1/2 bg-chain-rail"
+            />
+          )}
+          <span
+            className={cn(
+              "relative z-1 mt-0.5 inline-flex size-5 shrink-0 rounded-full",
+              "ring-2 ring-(--tn-surface,var(--popover))",
+            )}
+          >
+            <Avatar label={avatarLabel} seed={reply.authorId ?? authorName} size={20} />
+          </span>
+        </span>
+        <div className="min-w-0 flex-1">
+          <MessageAuthorLine
+            authorName={authorName}
+            timestamp={timestamp || undefined}
+            variant="compact"
+            className="gap-1.5"
+          />
+          <p
+            className={cn(
+              "mt-0.5 line-clamp-2 wrap-break-word whitespace-pre-line",
+              "text-xs leading-snug text-foreground/85",
+            )}
+          >
+            {preview.text}
+          </p>
+        </div>
+      </button>
+      {task && <TimelinePreviewTaskRow task={task} hasSpineBelow={!isLast} onOpenTask={onOpenTask} />}
+    </div>
   )
 }
 
 const TimelinePreviewCard = memo(function TimelinePreviewCard({
   anchor,
+  layout,
   topPx,
   resolveUserName,
   onPreview,
@@ -106,10 +170,11 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
   onOpenTask,
 }: {
   anchor: TimelineAnchor
+  layout: TimelinePreviewLayout
   topPx: number
   resolveUserName?: (userId: string) => string
   onPreview: (action: TimelinePreviewAction) => void
-  onSelectAnchor: (anchor: TimelineAnchor, source?: TimelineJumpSource) => void
+  onSelectAnchor: (anchor: TimelineAnchor, source?: TimelineJumpSource, targetMessage?: Msg) => void
   onOpenTask?: (task: BotTask) => void
 }) {
   const root = anchor.rootMessage
@@ -126,18 +191,27 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
     ?? root?.authorAvatar
     ?? avatarInitial(authorName)
   const timestamp = formatMessageTime(root?.createdAt)
-  const preview = formatTimelinePreviewBody(anchor)
+  const preview = formatTimelineMessagePreview(root, anchor.externalText)
+  const { visibleReplies, hiddenInlineCount, rootTask, fallbackTask } = layout
+  const hasVisibleReplies = visibleReplies.length > 0
+  const earlierLabel = formatTimelineEarlierCount(hiddenInlineCount)
   const summaryLabel = formatTimelineReplyCount(anchor.replyCount)
-  const replySnippet = messageFallbackSnippet(anchor.secondaryMessage)
-  const threadTitle = !anchor.secondaryMessage ? anchor.threadName : undefined
-  const task = anchor.botTask
-  const taskBotLabel = task ? (formatTaskBotLabel(task.participants) || "Bot") : ""
-  const taskSummary = task
-    ? (task.latestNote?.trim()
-      ? formatTaskPlainText(task.latestNote)
-      : formatTaskPlainText(task.title, task.participants.map((p) => p.botName)))
-    : ""
-  const hasSecondaryFooter = Boolean(summaryLabel || anchor.participants.length > 0 || replySnippet || threadTitle)
+  const hasThreadFooter = !hasVisibleReplies
+    && Boolean(summaryLabel || anchor.participants.length > 0 || anchor.threadName)
+  const openingTask = rootTask ?? (hiddenInlineCount === 0 ? fallbackTask : undefined)
+  const hiddenRowTask = hiddenInlineCount > 0 ? fallbackTask : undefined
+
+  const handleOpenTask = (task: BotTask) => {
+    if (!onOpenTask) return
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "timeline.open_task",
+      surface: "timeline_preview",
+      target: task.status,
+    })
+    onPreview("dismiss")
+    onOpenTask(task)
+  }
 
   return (
     <div
@@ -151,7 +225,10 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
           onPreview("dismiss")
         }
       }}
-      className="timeline-preview-card pointer-events-auto absolute top-0 right-full z-40 mr-2 w-80 rounded-xl p-2.5 text-left"
+      className={cn(
+        "timeline-preview-card pointer-events-auto absolute top-0 right-full z-40",
+        "mr-2 w-80 rounded-xl p-2.5 text-left",
+      )}
       style={{ transform: `translate3d(0, calc(${topPx}px - 50%), 0)` }}
     >
       <span aria-hidden="true" data-slot="timeline-preview-bridge" className="absolute inset-y-0 -right-2.5 w-2.5" />
@@ -160,10 +237,20 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
         type="button"
         data-slot="timeline-preview-message-button"
         onClick={() => onSelectAnchor(anchor, "timeline_preview")}
-        className="timeline-preview-message-btn flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg p-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn(
+          "timeline-preview-message-btn relative flex w-full min-w-0 cursor-pointer items-start gap-2.5",
+          "rounded-lg p-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        )}
       >
-        <span aria-hidden="true" className="mt-0.5 inline-flex shrink-0">
-          <Avatar label={avatarLabel} seed={authorId ?? authorName} size={28} />
+        <span aria-hidden="true" className="relative mt-0.5 flex w-7 shrink-0 justify-center self-stretch">
+          {hasVisibleReplies && (
+            <span
+              className="pointer-events-none absolute top-7.5 -bottom-2 left-1/2 w-0.5 -translate-x-1/2 bg-chain-rail"
+            />
+          )}
+          <span className="relative z-1 inline-flex size-7 shrink-0">
+            <Avatar label={avatarLabel} seed={authorId ?? authorName} size={28} />
+          </span>
         </span>
         <div className="min-w-0 flex-1">
           <MessageAuthorLine
@@ -183,86 +270,97 @@ const TimelinePreviewCard = memo(function TimelinePreviewCard({
         </div>
       </button>
 
-      {task && (
-        <div data-slot="timeline-preview-task" className="mt-1.5 border-t border-border/50 pt-2">
-          <button
-            type="button"
-            data-slot="timeline-preview-task-button"
-            data-task-id={task.id}
-            data-task-status={task.status}
-            onClick={() => {
-              if (!onOpenTask) return
-              trackAnalyticsEvent({
-                kind: "interaction",
-                name: "timeline.open_task",
-                surface: "timeline_preview",
-                target: task.status,
-              })
-              onPreview("dismiss")
-              onOpenTask(task)
-            }}
-            className="timeline-preview-task-btn flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <TaskStatusBadge status={task.status} />
-              <BotAvatarStack participants={task.participants} size={15} />
-              <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{taskBotLabel}</span>
-              <ArrowUpRight isAnimated={false} aria-hidden="true" className="timeline-preview-task-arrow size-3.5 shrink-0" />
-            </div>
-            {task.status === "blocked" && Boolean(task.blockedBy?.length) && (
-              <TaskWaitingOn
-                blockers={task.blockedBy}
-                dataSlot="timeline-preview-waiting-on"
-                avatarSize={14}
-                className="text-xs leading-snug text-foreground/80"
-                nameClassName="text-foreground"
-              />
-            )}
-            {task.status === "hold" && Boolean(task.holdBy?.length) && (
-              <TaskWaitingOn
-                blockers={task.holdBy}
-                prefix="Held by"
-                dataSlot="timeline-preview-held-by"
-                avatarSize={14}
-                className="text-xs leading-snug text-muted-foreground"
-                nameClassName="text-foreground/85"
-              />
-            )}
-            {taskSummary && (
-              <p
-                data-slot="timeline-preview-task-note"
-                className="line-clamp-2 wrap-break-word text-xs leading-snug text-muted-foreground"
+      {openingTask && (
+        <TimelinePreviewTaskRow task={openingTask} hasSpineBelow={hasVisibleReplies} onOpenTask={handleOpenTask} />
+      )}
+
+      {hasVisibleReplies && (
+        <div data-slot="timeline-preview-replies" className="mt-0.5 flex flex-col">
+          {hiddenInlineCount > 0 && (
+            <>
+              <div
+                data-slot="timeline-preview-participants"
+                className="relative flex items-center gap-2.5 px-1.5 py-1.5"
               >
-                {taskSummary}
-              </p>
-            )}
-          </button>
+                <span
+                  aria-hidden="true"
+                  className="relative flex w-7 shrink-0 items-center justify-center self-stretch"
+                >
+                  <span
+                    className={cn(
+                      "pointer-events-none absolute -top-2 -bottom-2 left-1/2 w-0.5",
+                      "-translate-x-1/2 bg-chain-rail",
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "relative z-1 inline-flex flex-col items-center gap-0.5",
+                      "bg-(--tn-surface,var(--popover)) py-1",
+                    )}
+                  >
+                    <span className="size-1 rounded-full bg-muted-foreground/55" />
+                    <span className="size-1 rounded-full bg-muted-foreground/55" />
+                    <span className="size-1 rounded-full bg-muted-foreground/55" />
+                  </span>
+                </span>
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {anchor.participants.length > 0 && (
+                    <div className="flex shrink-0 items-center -space-x-1.5">
+                      {anchor.participants.map((p) => (
+                        <TimelineParticipantAvatar key={p.id ?? p.name} participant={p} size={16} />
+                      ))}
+                    </div>
+                  )}
+                  {earlierLabel && (
+                    <span className="truncate text-xs font-medium tabular-nums text-muted-foreground">
+                      {earlierLabel}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {hiddenRowTask && (
+                <TimelinePreviewTaskRow task={hiddenRowTask} hasSpineBelow onOpenTask={handleOpenTask} />
+              )}
+            </>
+          )}
+
+          {visibleReplies.map((item, idx) => (
+            <TimelinePreviewReplyRow
+              key={item.message.id}
+              reply={item.message}
+              isLast={idx === visibleReplies.length - 1}
+              task={item.task}
+              resolveUserName={resolveUserName}
+              onSelect={() => onSelectAnchor(anchor, "timeline_preview_reply", item.message)}
+              onOpenTask={handleOpenTask}
+            />
+          ))}
         </div>
       )}
 
-      {hasSecondaryFooter && (
-        <div className={cn("px-1.5", task ? "mt-2 pt-0.5" : "mt-1.5 border-t border-border/50 pt-2")}>
+      {hasThreadFooter && (
+        <div className="mt-2 px-1.5 pt-0.5">
           {(anchor.participants.length > 0 || summaryLabel) && (
             <div data-slot="timeline-preview-participants" className="flex items-center gap-2">
               {anchor.participants.length > 0 && (
                 <div className="flex shrink-0 items-center -space-x-1.5">
-                  {anchor.participants.map((p) => <TimelineParticipantAvatar key={p.id ?? p.name} participant={p} />)}
+                  {anchor.participants.map((p) => (
+                    <TimelineParticipantAvatar key={p.id ?? p.name} participant={p} size={18} />
+                  ))}
                 </div>
               )}
               {summaryLabel && <span className="truncate text-xs font-medium text-muted-foreground">{summaryLabel}</span>}
             </div>
           )}
-          {replySnippet ? (
-            <p className="mt-1.5 truncate text-xs leading-snug text-muted-foreground">
-              {anchor.secondaryAuthor && <span className="font-medium text-foreground/80">{anchor.secondaryAuthor}: </span>}
-              {replySnippet}
-            </p>
-          ) : threadTitle ? (
-            <div data-slot="timeline-preview-thread-title" className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs leading-snug text-muted-foreground">
+          {anchor.threadName && (
+            <div
+              data-slot="timeline-preview-thread-title"
+              className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs leading-snug text-muted-foreground"
+            >
               <EntityIcon kind="thread" className="size-3 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 truncate">{threadTitle}</span>
+              <span className="min-w-0 truncate">{anchor.threadName}</span>
             </div>
-          ) : null}
+          )}
         </div>
       )}
     </div>
@@ -279,7 +377,11 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
 }) {
   const railRef = useRef<HTMLDivElement | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
-  const { anchors, activeId, highlightedId, focusedId, previewAnchor, previewTopPx, engaged, onPreview, onSelectAnchor, onWheelRail } = timeline
+  const {
+    anchors, activeId, highlightedId, focusedId,
+    previewAnchor, previewLayout, previewTopPx, engaged,
+    onPreview, onSelectAnchor, onWheelRail,
+  } = timeline
   if (!timeline.visible || anchors.length === 0) return null
 
   const rovingId = (focusedId && anchors.some((a) => a.id === focusedId) ? focusedId : null)
@@ -289,7 +391,12 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") { event.preventDefault(); onPreview("dismiss"); return }
     const idx = Math.max(0, anchors.findIndex((a) => a.id === rovingId))
-    const target: Record<string, number> = { ArrowDown: Math.min(anchors.length - 1, idx + 1), ArrowUp: Math.max(0, idx - 1), Home: 0, End: anchors.length - 1 }
+    const target: Record<string, number> = {
+      ArrowDown: Math.min(anchors.length - 1, idx + 1),
+      ArrowUp: Math.max(0, idx - 1),
+      Home: 0,
+      End: anchors.length - 1,
+    }
     if (event.key in target) {
       event.preventDefault()
       toolbarRef.current?.querySelectorAll<HTMLButtonElement>('[data-slot="timeline-tick"]')[target[event.key]!]?.focus()
@@ -350,9 +457,10 @@ export const MessageTimelineRail = memo(function MessageTimelineRail({
           )
         })}
       </div>
-      {previewAnchor && (
+      {previewAnchor && previewLayout && (
         <TimelinePreviewCard
           anchor={previewAnchor}
+          layout={previewLayout}
           topPx={previewTopPx}
           resolveUserName={resolveUserName}
           onPreview={onPreview}

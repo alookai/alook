@@ -352,11 +352,21 @@ test("desktop timeline rail previews anchors safely and jumps accurately across 
   await expect(previewCard).toBeVisible()
   await expect(previewCard).toHaveAttribute("data-timeline-preview-id", quoteRootId)
   await expect(previewCard).toContainText("Timeline root proposal")
-  await expect(previewCard.locator('[data-slot="timeline-preview-participants"]')).toContainText("2 replies")
-  await expect(previewCard).toContainText("Second-hop reply confirming root tick stays active")
+  // Option A1: short 2-reply quote chain renders both clickable replies inline with zero "earlier" bar
+  const quoteReplies = previewCard.locator('[data-slot="timeline-preview-reply-button"]')
+  await expect(quoteReplies).toHaveCount(2)
+  await expect(quoteReplies.nth(0)).toContainText("First inline quote reply with tall body")
+  await expect(quoteReplies.nth(1)).toContainText("Second-hop reply confirming root tick stays active")
+  await expect(previewCard.locator('[data-slot="timeline-preview-participants"]')).toHaveCount(0)
   await expect(previewCard.locator("iframe")).toHaveCount(0)
   await expect(previewCard.getByTestId(tid.messageImage(quoteRootId, 0))).toHaveCount(0)
-  expect(await previewCard.locator('[data-slot="timeline-preview-participants"] [data-slot="avatar"]').count()).toBeGreaterThanOrEqual(2)
+  expect(await quoteReplies.locator('[data-slot="avatar"]').count()).toBe(2)
+
+  // Clicking a tail reply inside the hover preview jumps directly to that reply while keeping root tick active
+  await quoteReplies.nth(1).click()
+  await expect(previewCard).toHaveCount(0)
+  await expect(scroller.getByTestId(tid.message(quoteReplyCId))).toBeVisible({ timeout: 15_000 })
+  await expect(quoteTick).toHaveAttribute("data-active", "true")
 
   const threadTick = rail.locator(`[data-slot="timeline-tick"][data-timeline-anchor-id="${threadRootId}"]`)
   await threadTick.hover()
