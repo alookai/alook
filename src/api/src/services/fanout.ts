@@ -77,26 +77,47 @@ async function broadcastToRecipients(
   }
 }
 
+function runTracked(
+  deps: ApiBroadcastDeps,
+  run: () => Promise<void>,
+  onError?: (err: unknown) => void,
+): Promise<void> {
+  const work = (async () => {
+    try {
+      await run()
+    } catch (err) {
+      onError?.(err)
+    }
+  })()
+  trackLifetime(deps, work)
+  return work
+}
+
+function fanOutResolvedRecipients(
+  deps: ApiFanoutDeps,
+  targetId: string,
+  event: BroadcastableEvent,
+  warnEvent: string,
+  resolveRecipients: () => Promise<string[]>,
+): Promise<void> {
+  return runTracked(
+    deps,
+    async () => broadcastToRecipients(deps, await resolveRecipients(), event),
+    (err) => log.warn(warnEvent, { eventType: event.type, targetId, err: String(err) }),
+  )
+}
+
 export function fanOutToChannel(
   deps: ApiFanoutDeps,
   channelId: string,
   event: BroadcastableEvent,
   opts?: { recipients?: string[] },
 ): Promise<void> {
-  const work = (async () => {
-    try {
-      const userIds = opts?.recipients ?? (await getChannelRecipientUserIds(deps.db, channelId))
-      await broadcastToRecipients(deps, userIds, event)
-    } catch (err) {
-      log.warn("fanout_to_channel_failed", {
-        eventType: event.type,
-        targetId: channelId,
-        err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+  return fanOutResolvedRecipients(deps, channelId, event, "fanout_to_channel_failed", () =>
+    opts?.recipients
+      ? Promise.resolve(opts.recipients)
+      : getChannelRecipientUserIds(deps.db, channelId),
+  )
 }
 
 export function fanOutToServerMembers(
@@ -104,20 +125,9 @@ export function fanOutToServerMembers(
   serverId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  const work = (async () => {
-    try {
-      const userIds = await getServerMemberUserIds(deps.db, serverId)
-      await broadcastToRecipients(deps, userIds, event)
-    } catch (err) {
-      log.warn("fanout_to_server_members_failed", {
-        eventType: event.type,
-        targetId: serverId,
-        err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+  return fanOutResolvedRecipients(deps, serverId, event, "fanout_to_server_members_failed", () =>
+    getServerMemberUserIds(deps.db, serverId),
+  )
 }
 
 export function fanOutToServerAdminsAndCreator(
@@ -126,23 +136,19 @@ export function fanOutToServerAdminsAndCreator(
   creatorId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  const work = (async () => {
-    try {
+  return fanOutResolvedRecipients(
+    deps,
+    serverId,
+    event,
+    "fanout_to_server_admins_failed",
+    async () => {
       const managerIds = await withD1Retry(
         () => queries.communityInvite.listServerManagerUserIds(deps.db, serverId),
         { route: "fanout:server-managers" },
       )
-      await broadcastToRecipients(deps, [...new Set([...managerIds, creatorId])], event)
-    } catch (err) {
-      log.warn("fanout_to_server_admins_failed", {
-        eventType: event.type,
-        targetId: serverId,
-        err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+      return [...new Set([...managerIds, creatorId])]
+    },
+  )
 }
 
 export function fanOutToDM(
@@ -150,23 +156,11 @@ export function fanOutToDM(
   channelId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  const work = (async () => {
-    try {
-      const userIds = await withD1Retry(
-        () => queries.communityDm.listReadableDmMemberUserIds(deps.db, channelId),
-        { route: "fanout:dm-members" },
-      )
-      await broadcastToRecipients(deps, userIds, event)
-    } catch (err) {
-      log.warn("fanout_to_dm_failed", {
-        eventType: event.type,
-        targetId: channelId,
-        err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+  return fanOutResolvedRecipients(deps, channelId, event, "fanout_to_dm_failed", () =>
+    withD1Retry(() => queries.communityDm.listReadableDmMemberUserIds(deps.db, channelId), {
+      route: "fanout:dm-members",
+    }),
+  )
 }
 
 export function fanOutToUsers(
@@ -174,9 +168,7 @@ export function fanOutToUsers(
   userIds: string[],
   event: BroadcastableEvent,
 ): Promise<void> {
-  const work = broadcastToRecipients(deps, userIds, event)
-  trackLifetime(deps, work)
-  return work
+  return runTracked(deps, () => broadcastToRecipients(deps, userIds, event))
 }
 
 export function broadcastToUserSafe(
@@ -184,19 +176,16 @@ export function broadcastToUserSafe(
   userId: string,
   event: BroadcastableEvent,
 ): Promise<void> {
-  const work = (async () => {
-    try {
-      await broadcastToUser(deps, userId, event)
-    } catch (err) {
+  return runTracked(
+    deps,
+    () => broadcastToUser(deps, userId, event),
+    (err) =>
       log.warn("broadcast_to_user_failed", {
         eventType: event.type,
         targetId: userId,
         err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+      }),
+  )
 }
 
 export function broadcastDeliveriesSafe(
@@ -208,18 +197,15 @@ export function broadcastDeliveriesSafe(
     const only = deliveries[0]!
     return broadcastToUserSafe(deps, only.userId, only.event)
   }
-  const work = (async () => {
-    try {
-      await broadcastCommunityDeliveries(deps, deliveries)
-    } catch (err) {
+  return runTracked(
+    deps,
+    () => broadcastCommunityDeliveries(deps, deliveries),
+    (err) =>
       log.warn("broadcast_deliveries_failed", {
         deliveryCount: deliveries.length,
         err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+      }),
+  )
 }
 
 export function broadcastReadStateRevisions(
@@ -247,7 +233,7 @@ export function publishServerMemberLeaves(
 ): Promise<void> {
   const leaving = [...new Set(userIds)]
   if (leaving.length === 0) return Promise.resolve()
-  const work = (async () => {
+  return runTracked(deps, async () => {
     const selfDeliveries: ApiCommunityUserDelivery[] = leaving.map((userId) => ({
       userId,
       event: { type: WS_EVENTS.MEMBER_LEAVE, serverId, userId },
@@ -272,9 +258,7 @@ export function publishServerMemberLeaves(
         : []),
     ]
     await runBoundedTasks(tasks, MEMBER_LEAVE_FANOUT_MAX_ACTIVE)
-  })()
-  trackLifetime(deps, work)
-  return work
+  })
 }
 
 export async function getProfileAudience(
@@ -316,8 +300,9 @@ export function fanOutIdentityUpdate(
   avatarVersion: number,
   ownerUserId?: string | null,
 ): Promise<void> {
-  const work = (async () => {
-    try {
+  return runTracked(
+    deps,
+    async () => {
       const audience = await getProfileAudience(deps.db, userId, ownerUserId)
       await broadcastToRecipients(deps, audience, {
         type: WS_EVENTS.IDENTITY_UPDATE,
@@ -325,15 +310,13 @@ export function fanOutIdentityUpdate(
         avatar,
         avatarVersion,
       })
-    } catch (error) {
+    },
+    (error) =>
       log.warn("fanout_identity_update_failed", {
         subjectId: userId,
         errorCategory: error instanceof Error ? error.name : "NonError",
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+      }),
+  )
 }
 
 export async function splitBotProfileAudience(
@@ -381,18 +364,10 @@ export async function broadcastSplitBotProfileUpdate(
     ?? (await splitBotProfileAudience(deps.db, profile.id, profile.ownerUserId))
   const events = projectSplitBotProfileEvents(profile)
   await Promise.all([
-    visible.length > 0
-      ? broadcastToRecipients(deps, visible, events.visibleProfile)
-      : Promise.resolve(),
-    hiddenOnly.length > 0
-      ? broadcastToRecipients(deps, hiddenOnly, events.hiddenProfile)
-      : Promise.resolve(),
-    events.visibleStatus && visible.length > 0
-      ? broadcastToRecipients(deps, visible, events.visibleStatus)
-      : Promise.resolve(),
-    events.hiddenStatus && hiddenOnly.length > 0
-      ? broadcastToRecipients(deps, hiddenOnly, events.hiddenStatus)
-      : Promise.resolve(),
+    broadcastToRecipients(deps, visible, events.visibleProfile),
+    broadcastToRecipients(deps, hiddenOnly, events.hiddenProfile),
+    events.visibleStatus ? broadcastToRecipients(deps, visible, events.visibleStatus) : undefined,
+    events.hiddenStatus ? broadcastToRecipients(deps, hiddenOnly, events.hiddenStatus) : undefined,
   ])
 }
 
@@ -499,8 +474,9 @@ export function fanOutDroppedBotState(
   const follows = opts.removedFollows ?? []
   const marks = opts.removedMarks ?? []
   if (follows.length === 0 && marks.length === 0) return Promise.resolve()
-  const work = (async () => {
-    try {
+  return runTracked(
+    deps,
+    async () => {
       const followOwnerByBotId = new Map<string, string>()
       const markOwnerByBotId = new Map<string, string>()
       const lookupIds = new Set<string>()
@@ -529,14 +505,13 @@ export function fanOutDroppedBotState(
         if (!ownerId) continue
         deliveries.push({
           userId: ownerId,
-          event: {
-            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          event: buildBotFollowUpdateEvent({
             channelId: follow.channelId,
             serverId: follow.serverId,
             botId: follow.botId,
             state: "unfollowed",
             updatedAt,
-          },
+          }),
         })
       }
       const seenTaskKeys = new Set<string>()
@@ -558,19 +533,15 @@ export function fanOutDroppedBotState(
           },
         })
       }
-      if (deliveries.length > 0) {
-        await broadcastDeliveriesSafe(deps, deliveries)
-      }
-    } catch (err) {
+      await broadcastDeliveriesSafe(deps, deliveries)
+    },
+    (err) =>
       log.warn("fanout_dropped_bot_state_failed", {
         follows: follows.length,
         marks: marks.length,
         err: String(err),
-      })
-    }
-  })()
-  trackLifetime(deps, work)
-  return work
+      }),
+  )
 }
 
 export function buildBotFollowUpdateEvent(args: {
@@ -607,31 +578,22 @@ export async function fanoutServerMemberRemoval(
 ): Promise<void> {
   const updatedAt = new Date().toISOString()
   const removedMarks = opts.removedMarks ?? []
-  const hasDroppedBotState = opts.removedBotFollows.length > 0 || removedMarks.length > 0
-  await runBoundedTasks([
-    ...(opts.removedUserIds.length > 0
-      ? [() => publishServerMemberLeaves(deps, opts.serverId, opts.removedUserIds)]
-      : []),
-    ...(opts.railChangedUserId
-      ? [
-          () =>
-            broadcastToUserSafe(deps, opts.railChangedUserId!, {
-              type: WS_EVENTS.SERVER_RAIL_CHANGED,
-            }),
-        ]
-      : []),
-    ...(hasDroppedBotState
-      ? [
-          () =>
-            fanOutDroppedBotState(
-              deps,
-              {
-                removedFollows: opts.removedBotFollows,
-                removedMarks,
-              },
-              updatedAt,
-            ),
-        ]
-      : []),
-  ])
+  const tasks: Array<() => Promise<void>> = []
+  if (opts.removedUserIds.length > 0) {
+    tasks.push(() => publishServerMemberLeaves(deps, opts.serverId, opts.removedUserIds))
+  }
+  if (opts.railChangedUserId) {
+    const userId = opts.railChangedUserId
+    tasks.push(() => broadcastToUserSafe(deps, userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED }))
+  }
+  if (opts.removedBotFollows.length > 0 || removedMarks.length > 0) {
+    tasks.push(() =>
+      fanOutDroppedBotState(
+        deps,
+        { removedFollows: opts.removedBotFollows, removedMarks },
+        updatedAt,
+      ),
+    )
+  }
+  await runBoundedTasks(tasks)
 }

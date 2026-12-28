@@ -463,6 +463,29 @@ describe("community/messages projected side-thread BOT_FOLLOW_UPDATE fanout", ()
     )
   })
 
+  it("rejects malformed property payloads on PUT /messages/resolve/properties", async () => {
+    const { env } = setupMarkEnv()
+    const cases: Array<{ property: unknown; expectedError: string }> = [
+      { property: "not-an-object", expectedError: "property must be an object" },
+      { property: { type: "unknown", value: true }, expectedError: "unknown property type" },
+      { property: { type: "emoji", value: "👍", extra: 1 }, expectedError: "invalid property fields" },
+    ]
+    for (const { property, expectedError } of cases) {
+      mockResolveMessageRefForBot.mockResolvedValueOnce({
+        ok: true,
+        channelId: "ch_1",
+        messageId: "msg_1",
+        channel: { id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, parentMessageId: null },
+      })
+      const res = await req.bot("PUT", "/api/community/messages/resolve/properties", {
+        env,
+        body: { channel: "/team#1234/general", seq: 1, property },
+      })
+      expect(res.status).toBe(400)
+      await expect(res.json()).resolves.toEqual({ error: expectedError })
+    }
+  })
+
   it("emits following on projected side thread and reuses single profile lookup across parent + thread", async () => {
     const { env, followEvents } = setupMarkEnv()
     mockResolveMessageRefForBot.mockResolvedValueOnce({

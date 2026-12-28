@@ -229,15 +229,18 @@ export async function createCommunityMessage(
     return finishEarlyError({ ok: false, status: 400, error: "content or attachments required" })
   }
 
-  if (clientNonce !== undefined && !skipNoncePrecheck) {
-    const preReplayBlocked = beforeHeavyReads?.()
-    if (preReplayBlocked) return preReplayBlocked
-    const replay = await getCommunityMessageReplay({
+  const lookupReplay = () =>
+    getCommunityMessageReplay({
       db,
       authorId,
       channelId: target.channelId,
       clientNonce,
     })
+
+  if (clientNonce !== undefined && !skipNoncePrecheck) {
+    const preReplayBlocked = beforeHeavyReads?.()
+    if (preReplayBlocked) return preReplayBlocked
+    const replay = await lookupReplay()
     if (replay) {
       if (beforeWrite) {
         const blocked = await beforeWrite()
@@ -368,35 +371,24 @@ export async function createCommunityMessage(
       mentionType === "everyone" && !isGroupScoped
         ? target.serverId
         : null
+    const loadPrivateAudience = (channelId: string, route: string) =>
+      withD1Retry(
+        () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId),
+        { route },
+      ).then((ids) => new Set(ids))
     const audiencePromise = !needsPrivacyScope
       ? Promise.resolve(null)
       : isGroupScoped
-        ? withD1Retry(
-            () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
-            { route: "message-handler:group-dm-audience" },
-          ).then((ids) => new Set(ids))
+        ? loadPrivateAudience(groupAnchorId, "message-handler:group-dm-audience")
         : resolvedChannelIsPrivate === false
           ? Promise.resolve(null)
           : resolvedChannelIsPrivate === true
-            ? withD1Retry(
-                () =>
-                  queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
-                { route: "message-handler:private-audience" },
-              ).then((ids) => new Set(ids))
+            ? loadPrivateAudience(target.channelId, "message-handler:private-audience")
             : withD1Retry(() => queries.communityChannel.isChannelPrivate(db, target.channelId), {
                 route: "message-handler:is-private",
-              }).then(async (isPrivate) =>
+              }).then((isPrivate) =>
                 isPrivate
-                  ? new Set(
-                      await withD1Retry(
-                        () =>
-                          queries.communityChannel.getPrivateChannelAudienceUserIds(
-                            db,
-                            target.channelId,
-                          ),
-                        { route: "message-handler:private-audience" },
-                      ),
-                    )
+                  ? loadPrivateAudience(target.channelId, "message-handler:private-audience")
                   : null,
               )
     const [fetchedReplyMsg, audienceIds, matchedMembers, serverMemberIds] = await Promise.all([
@@ -609,12 +601,7 @@ export async function createCommunityMessage(
     const attachmentConflict = queries.communityMessage.isMessageAttachmentConflict(err)
     const pageConflict = queries.communityMessage.isMessagePageConflict(err)
     if (clientNonce !== undefined && (attachmentConflict || pageConflict || isUniqueConstraintError(err))) {
-      const replay = await getCommunityMessageReplay({
-        db,
-        authorId,
-        channelId: target.channelId,
-        clientNonce,
-      })
+      const replay = await lookupReplay()
       if (replay) return replay
     }
     if (attachmentConflict) {
@@ -652,12 +639,7 @@ export async function createCommunityMessage(
   }
 
   if (created === null) {
-    const replay = await getCommunityMessageReplay({
-      db,
-      authorId,
-      channelId: target.channelId,
-      clientNonce,
-    })
+    const replay = await lookupReplay()
     if (replay) return replay
     return { ok: false, status: 409, error: "seq_conflict" }
   }
@@ -835,15 +817,22 @@ export async function createCommunityMessage(
     await Promise.all(deliveries)
   }
 
-  if (!deferBroadcast) {
+  const scheduleBackground = (
+    run: () => Promise<unknown>,
+    warnEvent: string,
+    meta: Record<string, unknown>,
+  ) => {
     deps.executionCtx?.waitUntil(
-      Promise.resolve().then(doBroadcast).catch((error) => {
-        log.warn("post_commit_notification_failed", {
-          messageId: created.id,
-          error: String(error),
-        })
-      }),
+      Promise.resolve()
+        .then(run)
+        .catch((error) => {
+          log.warn(warnEvent, { ...meta, error: String(error) })
+        }),
     )
+  }
+
+  if (!deferBroadcast) {
+    scheduleBackground(doBroadcast, "post_commit_notification_failed", { messageId: created.id })
   }
 
   const [attachments, row] =
@@ -875,38 +864,34 @@ export async function createCommunityMessage(
     stickerAttachmentIds.length > 0
     && typeof queries.communityMeme?.touchUserMemesLastUsed === "function"
   ) {
-    deps.executionCtx?.waitUntil(
-      Promise.resolve()
-        .then(() => queries.communityMeme.touchUserMemesLastUsed(db, authorId, stickerAttachmentIds, Date.now()))
-        .catch((error) => {
-          log.warn("meme_last_used_touch_failed", {
-            messageId: created.id,
-            authorId,
-            error: String(error),
-          })
-        }),
+    scheduleBackground(
+      () => queries.communityMeme.touchUserMemesLastUsed(db, authorId, stickerAttachmentIds, Date.now()),
+      "meme_last_used_touch_failed",
+      { messageId: created.id, authorId },
     )
   }
 
-  const shouldMirrorBotDm =
+  const postedRow = { ...row, clientNonce: created.clientNonce }
+  const authorResourceProfile = createdAuthorProfile?.resourceProfile
+  const botDmMirror =
     target.kind === "dm"
     && !isSystemType
     && target.otherUserId !== authorId
     && (authorKind === "bot" || resolvedDmPeerIsBot !== false)
-
-  const postedRow = { ...row, clientNonce: created.clientNonce }
-  const authorResourceProfile = createdAuthorProfile?.resourceProfile
+      ? () =>
+          emitBotDmSystemEvents(deps, {
+            authorId,
+            otherUserId: target.otherUserId,
+            content: row.content,
+            embeds: row.embeds,
+            attachments,
+          })
+      : null
   const runBroadcastAndSideEffects = async (): Promise<void> => {
     const tasks: Promise<unknown>[] = [doBroadcast()]
-    if (shouldMirrorBotDm) {
+    if (botDmMirror) {
       tasks.push(
-        emitBotDmSystemEvents(deps, {
-          authorId,
-          otherUserId: target.otherUserId,
-          content: row.content,
-          embeds: row.embeds,
-          attachments,
-        }).catch((error) => {
+        botDmMirror().catch((error) => {
           log.warn("bot_dm_system_event_unhandled", { messageId: created.id, error: String(error) })
         }),
       )
@@ -914,38 +899,10 @@ export async function createCommunityMessage(
     await Promise.all(tasks)
   }
 
-  if (!deferBroadcast && shouldMirrorBotDm) {
-    deps.executionCtx?.waitUntil(
-      Promise.resolve()
-        .then(() =>
-          emitBotDmSystemEvents(deps, {
-            authorId,
-            otherUserId: target.otherUserId,
-            content: row.content,
-            embeds: row.embeds,
-            attachments,
-          }),
-        )
-        .catch((error) => {
-          log.warn("bot_dm_system_event_unhandled", {
-            messageId: created.id,
-            error: String(error),
-          })
-        }),
-    )
+  if (!deferBroadcast && botDmMirror) {
+    scheduleBackground(botDmMirror, "bot_dm_system_event_unhandled", { messageId: created.id })
   }
 
-  if (deferBroadcast) {
-    return {
-      ok: true,
-      row: postedRow,
-      attachments,
-      attentionIds: committedAttentionIds,
-      ...(authorResourceProfile ? { authorResourceProfile } : {}),
-      ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
-      broadcast: runBroadcastAndSideEffects,
-    }
-  }
   return {
     ok: true,
     row: postedRow,
@@ -953,6 +910,7 @@ export async function createCommunityMessage(
     attentionIds: committedAttentionIds,
     ...(authorResourceProfile ? { authorResourceProfile } : {}),
     ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
+    ...(deferBroadcast ? { broadcast: runBroadcastAndSideEffects } : {}),
   }
 }
 
