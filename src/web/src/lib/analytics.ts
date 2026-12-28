@@ -44,11 +44,9 @@ export function trackPricingView(params: {
   const { auth_state, current_plan } = params
   if (!["guest", "signed_in"].includes(auth_state) || !["none", ...analyticsPlanIds, "founder", "unknown"].includes(current_plan)) return
   if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation")
-      .then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
-        kind: "interaction", name: "page.view", surface: "pricing", target: auth_state,
-      }))
-      .catch(() => {})
+    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
+      trackAnalyticsEvent({ kind: "interaction", name: "page.view", surface: "pricing", target: auth_state })
+    }).catch(() => {})
   }
   sendConsentAwareGTMEvent({ event: "pricing_view", auth_state, current_plan })
 }
@@ -61,11 +59,9 @@ export function trackPricingCtaClick(params: PricingCtaFields, assertCurrent?: (
   }
   try { assertCurrent?.() } catch { return }
   if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
-    void import("@/lib/analytics-foundation")
-      .then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
-        kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id,
-      }))
-      .catch(() => {})
+    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
+      trackAnalyticsEvent({ kind: "interaction", name: "cta.click", surface: safe.entry_point, target: safe.cta_id })
+    }).catch(() => {})
   }
   sendConsentAwareGTMEvent({ event: "pricing_cta_click", ...safe }, assertCurrent)
 }

@@ -43,33 +43,58 @@ function reloadAnalyticsDocument() {
 
 const embedListeners = new Set<() => void>()
 let restoreHistoryPatch: (() => void) | null = null
+let notifyScheduled = false
 
 function notifyEmbedListeners() {
   for (const listener of embedListeners) listener()
 }
 
+function scheduleEmbedNotify(): void {
+  if (notifyScheduled) return
+  notifyScheduled = true
+  queueMicrotask(() => {
+    notifyScheduled = false
+    notifyEmbedListeners()
+  })
+}
+
+function patchHistoryMethod(
+  history: History,
+  method: "pushState" | "replaceState",
+  isActive: () => boolean,
+): (() => void) | null {
+  const original = history[method]
+  if (typeof original !== "function") return null
+  const wrapped: typeof original = function historyMethod(this: History, ...args) {
+    const result = original.apply(this, args)
+    if (isActive()) scheduleEmbedNotify()
+    return result
+  }
+  try {
+    history[method] = wrapped
+  } catch {
+    return null
+  }
+  return () => {
+    try {
+      if (history[method] === wrapped) history[method] = original
+    } catch {}
+  }
+}
+
 function patchHistoryForEmbed(): () => void {
   const win = window
+  let active = true
+  const isActive = () => active
   const history = win.history
-  const origPush = history.pushState
-  const origReplace = history.replaceState
-  const wrappedPush: typeof history.pushState = function pushState(this: History, ...args) {
-    const result = origPush.apply(this, args)
-    notifyEmbedListeners()
-    return result
-  }
-  const wrappedReplace: typeof history.replaceState = function replaceState(this: History, ...args) {
-    const result = origReplace.apply(this, args)
-    notifyEmbedListeners()
-    return result
-  }
-  history.pushState = wrappedPush
-  history.replaceState = wrappedReplace
+  const restorePush = history ? patchHistoryMethod(history, "pushState", isActive) : null
+  const restoreReplace = history ? patchHistoryMethod(history, "replaceState", isActive) : null
   win.addEventListener("popstate", notifyEmbedListeners)
   return () => {
+    active = false
     win.removeEventListener("popstate", notifyEmbedListeners)
-    if (history.pushState === wrappedPush) history.pushState = origPush
-    if (history.replaceState === wrappedReplace) history.replaceState = origReplace
+    restorePush?.()
+    restoreReplace?.()
   }
 }
 

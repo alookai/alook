@@ -219,7 +219,7 @@ export function trackAnalyticsEvent(event: AnalyticsEventInput): void {
 
 export function trackDailyActivePing(accountId: string, now?: number | Date): void {
   try {
-    if (typeof window === "undefined" || !accountId) return
+    if (typeof window === "undefined" || !accountId || isEmbeddedAnalyticsContext()) return
     lastDauAccountId = accountId
     ensureLifecycle()
     if (readAnalyticsConsent() === "denied") return
