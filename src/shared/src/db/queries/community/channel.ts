@@ -9,7 +9,6 @@ import {
 import { deactivateParticipatingCursorsBuilder, upsertParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { sortServerRailRows } from "../../../community/server-rail";
 import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityBotChannelFollow,
   communityChannel,
@@ -42,7 +41,7 @@ import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
-import { channelReadableSql, effectiveBotFlagSql,
+import { buildBotOwnerValidRawJoinSql, channelReadableSql, createBotOwnerMemberJoinPlan,
   VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
 export { channelReadableSql,
   VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
@@ -586,6 +585,7 @@ export async function deleteChannelMemberAndChildParticipants(
           LEFT JOIN ${communityServerMember} AS surviving_server_member
             ON surviving_server_member.server_id = target_channel.server_id
             AND surviving_server_member.user_id = surviving_member.user_id
+          ${buildBotOwnerValidRawJoinSql("surviving_user", "target_channel.server_id", "surviving_bot")}
           LEFT JOIN ${communityFriendship} AS sbf_fwd
             ON sbf_fwd.addressee_id = surviving_user.id
             AND sbf_fwd.status = 'accepted'
@@ -602,7 +602,9 @@ export async function deleteChannelMemberAndChildParticipants(
             AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
             AND (
               surviving_user.isBot = 0
-              OR (target_channel.server_id IS NOT NULL AND COALESCE(surviving_server_member.hide_my_bots, 1) = 1 AND COALESCE(surviving_user."ownerUserId", '') != ${userId})
+              OR (target_channel.server_id IS NOT NULL
+                AND (surviving_bot_owner_member.id IS NULL OR COALESCE(surviving_server_member.hide_my_bots, 1) = 1)
+                AND COALESCE(surviving_user."ownerUserId", '') != ${userId})
               OR (
                 target_channel.server_id IS NULL
                 AND COALESCE(surviving_user."ownerUserId", '') != ${userId}
@@ -1227,7 +1229,7 @@ async function listChannelPermissionOverrides(
     channelId,
     serverId,
     relations: CHANNEL_PERMISSION_OVERRIDE_RELATIONS,
-    aliasName: "override_bot_owner_member",
+    aliasName: "override_bot",
     limit,
   });
   return rows.flatMap((row) => {
@@ -1242,33 +1244,28 @@ function queryServerMembersWithBotOwner(
   serverId: string,
   opts?: { botsOnly?: boolean; aliasName?: string },
 ) {
-  const ownerMember = alias(communityServerMember, opts?.aliasName ?? "perm_state_bot_owner");
-  return db
+  const ownerPlan = createBotOwnerMemberJoinPlan(
+    opts?.aliasName ?? "perm_state_bot",
+    { botUser: user, serverId: communityServerMember.serverId },
+  );
+  const query = db
     .select({
       userId: communityServerMember.userId,
       role: communityServerMember.role,
       isBot: user.isBot,
-      ownerRole: ownerMember.role,
-      ownerHideMyBots: effectiveBotFlagSql(ownerMember.id, communityServerMember.hideMyBots)
-        .as("effective_hide_my_bots"),
+      ownerRole: ownerPlan.ownerMember.role,
+      ownerHideMyBots: ownerPlan.effectiveFlag(communityServerMember.hideMyBots).as("effective_hide_my_bots"),
     })
     .from(communityServerMember)
-    .crossJoin(user)
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
-    )
-    .where(
-      and(
-        eq(communityServerMember.serverId, serverId),
-        eq(user.id, communityServerMember.userId),
-        ...(opts?.botsOnly ? [sql`+${user.isBot} = 1`] : []),
-        isNull(user.deletedAt),
-      ),
-    );
+    .crossJoin(user);
+  return ownerPlan.apply(query).where(
+    and(
+      eq(communityServerMember.serverId, serverId),
+      eq(user.id, communityServerMember.userId),
+      ...(opts?.botsOnly ? [sql`+${user.isBot} = 1`] : []),
+      isNull(user.deletedAt),
+    ),
+  );
 }
 
 function loadPrivateAudienceSet(

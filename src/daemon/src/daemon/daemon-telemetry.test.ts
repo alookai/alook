@@ -48,6 +48,7 @@ function makeTelemetry(options: {
   legacyTelemetryDir?: string;
   header?: string;
   activityReassertMs?: number;
+  hasBot?: (agentId: string) => boolean;
   getManager?: () => unknown;
   getLocalClones?: () => unknown;
   getChannel?: () => unknown;
@@ -68,6 +69,7 @@ function makeTelemetry(options: {
     isStopping: () => false,
     getManager: () => (options.getManager ? options.getManager() : null) as never,
     ...(options.getLocalClones ? { getLocalClones: () => options.getLocalClones!() as never } : {}),
+    ...(options.hasBot ? { hasBot: options.hasBot } : {}),
     getChannel: () => (options.getChannel ? options.getChannel() : { sendReady }) as never,
     getRouter: () => (options.getRouter ? options.getRouter() : null) as never,
   });
@@ -1283,9 +1285,49 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(sent.length).toBe(sentAtClear);
       expect(await telemetry.resyncActivities()).toEqual([]);
+
+      // Re-adding the same bot after clearAgent gets a fresh uncancelled guard and reports cleanly.
+      working = true;
+      telemetry.reportClonesSnapshot("bot-rm");
+      await Promise.resolve();
+      expect(sent.length).toBe(sentAtClear + 1);
       await telemetry.sealAndDrain();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("resyncActivities filters removed trackedBotIds via deps.hasBot after clearAgent flushes activeMs", async () => {
+    const dir = makeTempDir("daemon-telemetry-hasbot-resync-");
+    const activeBots = new Set(["bot-rm", "bot-keep"]);
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-hasbot-resync",
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "idle",
+        liveAgentActivities: () => [],
+      }),
+    });
+
+    const now = Date.now();
+    await telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-rm",
+      now - 5_000,
+      now,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    await telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-keep",
+      now - 5_000,
+      now,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    activeBots.delete("bot-rm");
+    telemetry.clearAgent("bot-rm");
+
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
+    await telemetry.sealAndDrain();
   });
 });

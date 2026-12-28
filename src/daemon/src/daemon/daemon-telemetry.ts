@@ -44,6 +44,7 @@ export interface DaemonTelemetryDeps {
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
   getLocalClones?: () => LocalCloneRuntime | null;
+  hasBot?: (agentId: string) => boolean;
   getChannel: () => WsControlChannel | null;
   getRouter: () => AgentRouter | null;
   accountCoordinator?: Pick<
@@ -340,7 +341,15 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const reportedClonesAgents = new Set<string>();
   const contextUsageByAgent = new Map<string, BotContextUsage>();
   const reportedContextUsageAgents = new Set<string>();
-  const clearEpochs = new Map<string, number>();
+  const activeReportGuards = new Map<string, { cancelled: boolean }>();
+  const getReportGuard = (agentId: string): { cancelled: boolean } => {
+    let guard = activeReportGuards.get(agentId);
+    if (!guard) {
+      guard = { cancelled: false };
+      activeReportGuards.set(agentId, guard);
+    }
+    return guard;
+  };
   const mainSessionIdByAgent = new Map<string, string>();
   const contextThrottle = new Map<string, { lastSentAt: number; timer: ReturnType<typeof setTimeout> | null }>();
   const cancelContextTimer = (agentId: string): void => {
@@ -359,9 +368,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     else if (payload.contextUsage !== undefined) reportedContextUsageAgents.add(payload.agentId);
   };
   const sendActivityPayload = (channel: WsControlChannel, payload: HostAgentActivity): Promise<void> => {
-    const clearEpoch = clearEpochs.get(payload.agentId) ?? 0;
+    const guard = getReportGuard(payload.agentId);
     return Promise.resolve(channel.reportAgentActivity(payload, { syncWakeCoordinator: false })).then((sent) => {
-      if (sent === false || (clearEpochs.get(payload.agentId) ?? 0) !== clearEpoch) return;
+      if (sent === false || guard.cancelled) return;
       recordReportedActivity(payload);
     });
   };
@@ -513,7 +522,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     if (mode.kind === "idle") {
       pendingIdleReports.set(agentId, (pendingIdleReports.get(agentId) ?? 0) + 1);
     }
-    const clearEpoch = clearEpochs.get(agentId) ?? 0;
+    const guard = getReportGuard(agentId);
     const prior = activityReportTails.get(agentId) ?? Promise.resolve();
     const next = prior
       .then(async () => {
@@ -525,7 +534,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         } else if ((pendingIdleReports.get(agentId) ?? 0) > 0) {
           return;
         }
-        if (deps.isStopping() || (clearEpochs.get(agentId) ?? 0) !== clearEpoch) return;
+        if (deps.isStopping() || guard.cancelled) return;
         const requestedState = mode.kind === "idle"
           ? "idle"
           : (effectiveActivity(agentId) ?? "idle");
@@ -537,7 +546,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           },
           { includeUsage: true },
         );
-        if (deps.isStopping() || (clearEpochs.get(agentId) ?? 0) !== clearEpoch) return;
+        if (deps.isStopping() || guard.cancelled) return;
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
         if (stillCurrentIdle) {
           await sendActivityPayload(channel, payload);
@@ -716,7 +725,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     activityReassertTimers.clear();
   };
   const clearAgent = (agentId: string): void => {
-    clearEpochs.set(agentId, (clearEpochs.get(agentId) ?? 0) + 1);
+    const guard = activeReportGuards.get(agentId);
+    if (guard) {
+      guard.cancelled = true;
+      activeReportGuards.delete(agentId);
+    }
+    activityReportGenerations.delete(agentId);
     clearContextUsage(agentId, { notify: false });
     stopActivityReassert(agentId);
     reportedClonesAgents.delete(agentId);
@@ -857,6 +871,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       return trackTelemetry((async () => {
         const byAgent = new Map<string, { state: HostAgentActivity["state"]; mainState: HostAgentActivity["state"] }>();
         const addAgent = (agentId: string, state: HostAgentActivity["state"]) => {
+          if (deps.hasBot && !deps.hasBot(agentId)) return;
           byAgent.set(agentId, { state, mainState: mainActivity(agentId) });
         };
         for (const info of manager.liveAgentActivities()) addAgent(info.agentId, info.state);

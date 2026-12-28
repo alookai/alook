@@ -325,6 +325,85 @@ export function applyFlatChannelReadableFilter<TQuery extends { leftJoin: (...ar
 }
 
 /**
+ * Canonical fail-closed owner-validity LEFT JOIN pair for queries that already
+ * hold the bot's `community_server_member` row: `ownerMember` matches ONLY when
+ * `botUser` is a bot whose owner exists (`ownerUser.deletedAt IS NULL`), is
+ * distinct from the bot (`ownerUserId <> id`), and belongs to `serverId`.
+ * Both joins are guarded by `+botUser.isBot = 1` so human rows do 0 seeks.
+ */
+export function createBotOwnerMemberJoinPlan(
+  prefix: string,
+  refs: {
+    botUser: { id: SQLWrapper; isBot: SQLWrapper; ownerUserId: SQLWrapper };
+    serverId: string | SQLWrapper;
+  },
+) {
+  const ownerUser = alias(user, `${prefix}_owner_user`);
+  const ownerMember = alias(communityServerMember, `${prefix}_owner_member`);
+  const { botUser, serverId } = refs;
+  const serverGuard = typeof serverId === "string" ? undefined : isNotNull(serverId);
+
+  const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
+    query
+      .leftJoin(
+        ownerUser,
+        and(
+          sql`+${botUser.isBot} = 1`,
+          ...(serverGuard ? [serverGuard] : []),
+          eq(ownerUser.id, botUser.ownerUserId),
+          isNull(ownerUser.deletedAt),
+          ne(botUser.ownerUserId, botUser.id),
+        ),
+      )
+      .leftJoin(
+        ownerMember,
+        and(
+          sql`+${botUser.isBot} = 1`,
+          ...(serverGuard ? [serverGuard] : []),
+          eq(ownerMember.serverId, serverId),
+          eq(ownerMember.userId, botUser.ownerUserId),
+          isNotNull(ownerUser.id),
+        ),
+      ) as TQuery;
+
+  return {
+    apply,
+    ownerUser,
+    ownerMember,
+    effectiveFlag: (botFlag: SQLWrapper) => effectiveBotFlagSql(ownerMember.id, botFlag),
+  };
+}
+
+/**
+ * Raw SQL twin of `createBotOwnerMemberJoinPlan` for raw `EXISTS` subqueries
+ * (e.g. `survivingHumanGuard`) that cannot use Drizzle query-builder `leftJoin`.
+ */
+export function buildBotOwnerValidRawJoinSql(
+  botUserAlias: string,
+  serverIdExpr: string,
+  prefix: string,
+): SQL {
+  const u = sql.raw(botUserAlias);
+  const s = sql.raw(serverIdExpr);
+  const ou = sql.raw(`${prefix}_owner_user`);
+  const om = sql.raw(`${prefix}_owner_member`);
+  return sql`
+    LEFT JOIN ${user} AS ${ou}
+      ON +${u}.isBot = 1
+      AND ${s} IS NOT NULL
+      AND ${ou}.id = ${u}."ownerUserId"
+      AND ${ou}.deletedAt IS NULL
+      AND ${u}."ownerUserId" != ${u}.id
+    LEFT JOIN ${communityServerMember} AS ${om}
+      ON +${u}.isBot = 1
+      AND ${s} IS NOT NULL
+      AND ${om}.server_id = ${s}
+      AND ${om}.user_id = ${u}."ownerUserId"
+      AND ${ou}.id IS NOT NULL
+  `;
+}
+
+/**
  * Canonical fail-closed server-bot visibility LEFT JOIN triple:
  * yields `botMember.hideMyBots` ONLY when `botUser` is a bot whose owner exists
  * (`ownerUser.deletedAt IS NULL`), belongs to `serverId` (`ownerMember.id IS NOT NULL`),
@@ -338,32 +417,14 @@ export function createServerBotVisibilityJoinPlan(
     serverId: string | SQLWrapper;
   },
 ) {
-  const ownerUser = alias(user, `${prefix}_owner_user`);
-  const ownerMember = alias(communityServerMember, `${prefix}_owner_member`);
+  const ownerPlan = createBotOwnerMemberJoinPlan(prefix, refs);
   const botMember = alias(communityServerMember, `${prefix}_bot_sm`);
   const { botUser, serverId } = refs;
   const serverGuard = typeof serverId === "string" ? undefined : isNotNull(serverId);
 
   const apply = <TQuery extends { leftJoin: (...args: any[]) => any }>(query: TQuery): TQuery =>
-    query
-      .leftJoin(
-        ownerUser,
-        and(
-          sql`+${botUser.isBot} = 1`,
-          ...(serverGuard ? [serverGuard] : []),
-          eq(ownerUser.id, botUser.ownerUserId),
-          isNull(ownerUser.deletedAt),
-        ),
-      )
-      .leftJoin(
-        ownerMember,
-        and(
-          sql`+${botUser.isBot} = 1`,
-          ...(serverGuard ? [serverGuard] : []),
-          eq(ownerMember.serverId, serverId),
-          eq(ownerMember.userId, botUser.ownerUserId),
-        ),
-      )
+    ownerPlan
+      .apply(query)
       .leftJoin(
         botMember,
         and(
@@ -371,13 +432,17 @@ export function createServerBotVisibilityJoinPlan(
           ...(serverGuard ? [serverGuard] : []),
           eq(botMember.serverId, serverId),
           eq(botMember.userId, botUser.id),
-          isNotNull(ownerUser.id),
-          isNotNull(ownerMember.id),
-          ne(botUser.ownerUserId, botUser.id),
+          isNotNull(ownerPlan.ownerMember.id),
         ),
       ) as TQuery;
 
-  return { apply, ownerUser, ownerMember, botMember, ownerHideMyBots: botMember.hideMyBots };
+  return {
+    apply,
+    ownerUser: ownerPlan.ownerUser,
+    ownerMember: ownerPlan.ownerMember,
+    botMember,
+    ownerHideMyBots: botMember.hideMyBots,
+  };
 }
 
 /**

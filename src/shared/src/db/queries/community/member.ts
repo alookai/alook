@@ -29,7 +29,7 @@ import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel
 import { chunk, maxInParams } from "../chunk";
 import { getUsersByHandlesInternal } from "../user";
 import { runBatch, runChunkedBatchDynamic } from "../../batch";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
+import { createBotOwnerMemberJoinPlan } from "./channel-readable-sql";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 
 export async function addMember(
@@ -280,26 +280,18 @@ export async function listMembers(
   return query;
 }
 
-function detailedMemberColumns(ownerMember: ReturnType<typeof alias<typeof communityServerMember, string>>) {
+function detailedMemberColumns(ownerPlan: ReturnType<typeof createBotOwnerMemberJoinPlan>) {
   return {
     ...BASE_MEMBER_COLUMNS,
     userIsBot: user.isBot,
     userOwnerUserId: user.ownerUserId,
-    ownerHideMyBots: effectiveBotFlagSql(
-      ownerMember.id,
-      communityServerMember.hideMyBots,
-    ).as("effective_hide_my_bots"),
+    ownerHideMyBots: ownerPlan
+      .effectiveFlag(communityServerMember.hideMyBots)
+      .as("effective_hide_my_bots"),
     discriminator: user.discriminator,
     statusEmoji: communityUserProfile.statusEmoji,
     statusText: communityUserProfile.statusText,
   };
-}
-
-function detailedMemberOwnerJoin(ownerMember: ReturnType<typeof alias<typeof communityServerMember, string>>) {
-  return and(
-    eq(ownerMember.serverId, communityServerMember.serverId),
-    eq(ownerMember.userId, user.ownerUserId),
-  );
 }
 
 export async function getMembersByUserIds(
@@ -309,16 +301,21 @@ export async function getMembersByUserIds(
 ) {
   if (userIds.length === 0) return [];
   const uniqueUserIds = [...new Set(userIds)];
-  const ownerMember = alias(communityServerMember, "member_bot_owner");
+  const ownerPlan = createBotOwnerMemberJoinPlan("member_bot", {
+    botUser: user,
+    serverId: communityServerMember.serverId,
+  });
   return (
     await Promise.all(
       chunk(uniqueUserIds, maxInParams(1)).map((ids) =>
-        db
-          .select(detailedMemberColumns(ownerMember))
-          .from(communityServerMember)
-          .innerJoin(user, eq(communityServerMember.userId, user.id))
-          .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-          .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
+        ownerPlan
+          .apply(
+            db
+              .select(detailedMemberColumns(ownerPlan))
+              .from(communityServerMember)
+              .innerJoin(user, eq(communityServerMember.userId, user.id))
+              .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id)),
+          )
           .where(
             and(
               eq(communityServerMember.serverId, serverId),
@@ -436,13 +433,18 @@ export async function listMembersPaginated(
   }
 
   conditions.push(isNull(user.deletedAt) as any);
-  const ownerMember = alias(communityServerMember, "member_page_bot_owner");
-  const rows = await db
-    .select(detailedMemberColumns(ownerMember))
-    .from(communityServerMember)
-    .innerJoin(user, eq(communityServerMember.userId, user.id))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
+  const ownerPlan = createBotOwnerMemberJoinPlan("member_page_bot", {
+    botUser: user,
+    serverId: communityServerMember.serverId,
+  });
+  const rows = await ownerPlan
+    .apply(
+      db
+        .select(detailedMemberColumns(ownerPlan))
+        .from(communityServerMember)
+        .innerJoin(user, eq(communityServerMember.userId, user.id))
+        .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id)),
+    )
     .where(and(...conditions))
     .orderBy(asc(communityServerMember.joinedAt), asc(communityServerMember.id))
     .limit(limit + 1);
@@ -500,13 +502,18 @@ export async function searchMembers(
     );
   }
 
-  const ownerMember = alias(communityServerMember, "member_search_bot_owner");
-  const rows = await db
-    .select(detailedMemberColumns(ownerMember))
-    .from(communityServerMember)
-    .innerJoin(user, eq(communityServerMember.userId, user.id))
-    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-    .leftJoin(ownerMember, detailedMemberOwnerJoin(ownerMember))
+  const ownerPlan = createBotOwnerMemberJoinPlan("member_search_bot", {
+    botUser: user,
+    serverId: communityServerMember.serverId,
+  });
+  const rows = await ownerPlan
+    .apply(
+      db
+        .select(detailedMemberColumns(ownerPlan))
+        .from(communityServerMember)
+        .innerJoin(user, eq(communityServerMember.userId, user.id))
+        .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id)),
+    )
     .where(and(...conditions))
     .orderBy(asc(user.name), asc(communityServerMember.id))
     .limit(limit + 1);

@@ -14,7 +14,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
+import { createBotOwnerMemberJoinPlan } from "./channel-readable-sql";
 
 export type ChannelScopeDescriptor = {
   id: string;
@@ -119,34 +119,32 @@ export async function listChannelRelationMembers(
     input.relations.length === 1
       ? eq(communityChannelMember.relation, input.relations[0]!)
       : inArray(communityChannelMember.relation, [...input.relations]);
-  const ownerMember = alias(communityServerMember, input.aliasName);
-  return db
-    .select({
-      userId: communityChannelMember.userId,
-      relation: communityChannelMember.relation,
-      addedBy: communityChannelMember.addedBy,
-      addedAt: communityChannelMember.addedAt,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      isBot: user.isBot,
-      ownerUserId: user.ownerUserId,
-      ownerHideMyBots: effectiveBotFlagSql(
-        ownerMember.id,
-        communityServerMember.hideMyBots,
-      ).as("effective_hide_my_bots"),
-      role: communityServerMember.role,
-    })
-    .from(communityChannelMember)
-    .crossJoin(communityServerMember)
-    .crossJoin(user)
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, communityServerMember.serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
+  const ownerPlan = createBotOwnerMemberJoinPlan(input.aliasName, {
+    botUser: user,
+    serverId: communityServerMember.serverId,
+  });
+  return ownerPlan
+    .apply(
+      db
+        .select({
+          userId: communityChannelMember.userId,
+          relation: communityChannelMember.relation,
+          addedBy: communityChannelMember.addedBy,
+          addedAt: communityChannelMember.addedAt,
+          name: user.name,
+          discriminator: user.discriminator,
+          image: user.image,
+          avatarVersion: user.avatarVersion,
+          isBot: user.isBot,
+          ownerUserId: user.ownerUserId,
+          ownerHideMyBots: ownerPlan
+            .effectiveFlag(communityServerMember.hideMyBots)
+            .as("effective_hide_my_bots"),
+          role: communityServerMember.role,
+        })
+        .from(communityChannelMember)
+        .crossJoin(communityServerMember)
+        .crossJoin(user),
     )
     .where(
       and(
@@ -172,7 +170,7 @@ export async function listChannelPosters(
     channelId,
     serverId,
     relations: ["poster"],
-    aliasName: "poster_bot_owner_member",
+    aliasName: "poster_bot",
     limit,
   });
   return rows.map(({ relation: _relation, ...rest }) => rest);
@@ -192,7 +190,10 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
   limit?: number,
 ) {
   const botDefault = normalizeChannelBotDefaultPermission(botDefaultPermission);
-  const ownerMember = alias(communityServerMember, "readable_bot_owner_member");
+  const ownerPlan = createBotOwnerMemberJoinPlan("readable_bot", {
+    botUser: user,
+    serverId,
+  });
   const permNoneRow = alias(communityChannelMember, "readable_perm_none");
   const posterRow = alias(communityChannelMember, "readable_bot_poster");
   const permReadRow = alias(communityChannelMember, "readable_bot_perm_read");
@@ -201,16 +202,12 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
     sql`COALESCE(${user.isBot}, 0) = 0`,
   );
 
-  const baseQuery = db
-    .select({ userId: communityServerMember.userId })
-    .from(communityServerMember)
-    .leftJoin(user, eq(user.id, communityServerMember.userId))
-    .leftJoin(
-      ownerMember,
-      and(
-        eq(ownerMember.serverId, serverId),
-        eq(ownerMember.userId, user.ownerUserId),
-      ),
+  const baseQuery = ownerPlan
+    .apply(
+      db
+        .select({ userId: communityServerMember.userId })
+        .from(communityServerMember)
+        .leftJoin(user, eq(user.id, communityServerMember.userId)),
     )
     .leftJoin(
       permNoneRow,
@@ -250,7 +247,7 @@ export function buildListReadableServerChannelMemberUserIdsQuery(
                 sql`COALESCE(${user.isBot}, 0) = 0`,
                 sql`
                   CASE
-                    WHEN ${ownerMember.id} IS NULL THEN 0
+                    WHEN ${ownerPlan.ownerMember.id} IS NULL THEN 0
                     ELSE COALESCE(${communityServerMember.hideMyBots}, 0)
                   END = 1
                 `,

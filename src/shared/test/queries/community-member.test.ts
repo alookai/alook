@@ -529,7 +529,7 @@ describe("listMembersPaginated", () => {
       { ...buildMember(2), statusEmoji: null, statusText: null },
     ]);
     const result = await memberQueries.listMembersPaginated(db, "srv_1", { limit: 5 });
-    expect(db.leftJoin).toHaveBeenCalledTimes(2);
+    expect(db.leftJoin).toHaveBeenCalledTimes(3);
     expect(result.members[0]).toMatchObject({ statusEmoji: "🎧", statusText: "Vibing" });
     expect(result.members[1]).toMatchObject({ statusEmoji: null, statusText: null });
   });
@@ -595,7 +595,7 @@ describe("searchMembers", () => {
       { id: "m1", userName: "Alice", statusEmoji: "🎮", statusText: "Gaming" },
     ]);
     const res = await memberQueries.searchMembers(db, "srv_1", "Ali");
-    expect(db.leftJoin).toHaveBeenCalledTimes(2);
+    expect(db.leftJoin).toHaveBeenCalledTimes(3);
     expect(res.members[0]).toMatchObject({ statusEmoji: "🎮", statusText: "Gaming" });
   });
 

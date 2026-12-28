@@ -238,6 +238,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   accountsServiceRef = accountsService;
 
+  let botSyncRef: DaemonBotSyncController | null = null;
   const telemetry = createDaemonTelemetry({
     opts,
     workingDirectoryBase,
@@ -247,13 +248,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isStopping: () => stopping,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
+    hasBot: (agentId) => !botSyncRef?.isBotCacheReady() || botSyncRef.hasBot(agentId),
     getChannel: () => channelRef,
     getRouter: () => router,
     accountCoordinator,
   });
   telemetryRef = telemetry;
 
-  let botSyncRef: DaemonBotSyncController | null = null;
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase, {
     getActiveBotIds: () => (botSyncRef?.isBotCacheReady() ? botSyncRef.listBotIds() : undefined),
     onTelemetry: telemetry.recordPiiTelemetry,
@@ -497,6 +498,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.reportClonesSnapshot(agentId);
     },
     onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
+      if (stopping || !botSync.hasBot(agentId)) return;
       telemetry.recordTokenUsage({
         agentId,
         backendId,

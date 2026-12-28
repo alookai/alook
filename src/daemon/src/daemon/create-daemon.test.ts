@@ -6188,27 +6188,34 @@ describe("local triggers daemon lifecycle wiring", () => {
             .filter((frame) => frame.type === "agent_activity" && frame.agentId === "bot_clone_rm");
         await vi.waitFor(() => expect(sentActivityForBot().length).toBeGreaterThanOrEqual(1));
 
+        // Wait past 10ms so ActiveRuntimeTracker.clearAgent flushes non-zero activeMs to disk.
+        await new Promise((r) => setTimeout(r, 20));
+        const mainSession = h.mainSessions[0]!;
+        const cloneSession = h.cloneSessions[0]!;
+
         // Remove bot while its clone is actively running.
         serverBots = [];
         h.removeBot();
         await vi.waitFor(() => expect(trackerInstance.isRunning("bot_clone_rm")).toBe(false));
 
-        // No further activityReassert frames may fire for the removed bot.
+        // Late teardown callbacks on main/clone sessions must emit 0 phantom agent_activity frames.
         const countAfterRemove = sentActivityForBot().length;
+        await emitTokenUsage(mainSession, { input: 500, output: 100, cache: 0 });
+        await emitTokenUsage(cloneSession, { input: 500, output: 100, cache: 0 });
+        await mainSession.fire("runtime_event", { kind: "turn_end" });
         await new Promise((r) => setTimeout(r, 120));
         expect(sentActivityForBot().length).toBe(countAfterRemove);
 
-        // Reconnect: ready activities must not resurrect a phantom idle entry from reportedClonesAgents.
+        // Reconnect: resyncActivities emits individual agent_activity frames (never on ready);
+        // removed bot must emit 0 post-reconnect agent_activity frames even with flushed activeMs.
         const readyBefore = ws.sent.filter((raw) => (JSON.parse(raw) as { type?: string }).type === "ready").length;
         ws.emit("open");
         await vi.waitFor(() => {
-          const readyFrames = ws.sent
-            .map((raw) => JSON.parse(raw) as { type?: string; activities?: Array<{ agentId: string }> })
-            .filter((f) => f.type === "ready");
-          expect(readyFrames.length).toBeGreaterThan(readyBefore);
-          const latest = readyFrames[readyFrames.length - 1]!;
-          expect((latest.activities ?? []).some((a) => a.agentId === "bot_clone_rm")).toBe(false);
+          const readyCount = ws.sent.filter((raw) => (JSON.parse(raw) as { type?: string }).type === "ready").length;
+          expect(readyCount).toBeGreaterThan(readyBefore);
         });
+        await new Promise((r) => setTimeout(r, 40));
+        expect(sentActivityForBot().length).toBe(countAfterRemove);
       });
     } finally {
       observeSpy.mockRestore();
