@@ -1161,7 +1161,17 @@ describe("BotWebhooksSheet", () => {
       allowedSenders: ["owner@gmail.com", "boss@example.com"],
     })
     mocks.createWebhook.mockResolvedValueOnce({ webhook: createdGmail })
-    mocks.connectEmail.mockResolvedValueOnce({ ok: false, code: "invalid_credentials", error: "Gmail rejected the App Password." })
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: false,
+      code: "invalid_credentials",
+      error: "Gmail rejected the App Password.",
+    })
+    mocks.updateWebhook.mockResolvedValueOnce({ webhook: createdGmail })
+    mocks.connectEmail.mockResolvedValueOnce({
+      ok: false,
+      code: "invalid_credentials",
+      error: "App Password revoked in Google.",
+    })
     mocks.updateWebhook.mockResolvedValueOnce({
       webhook: { ...createdGmail, connectionStatus: "connected", folderOrLabel: "INBOX" },
     })
@@ -1243,6 +1253,11 @@ describe("BotWebhooksSheet", () => {
       accessPolicy: "anyone",
     })))
     await waitFor(() => expect(view.getByText("Gmail rejected the App Password.")).toBeInTheDocument())
+
+    // Failed retry from edit mode preserves the Gmail verification error instead of swallowing it behind fallback copy
+    fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "aaaa bbbb cccc dddd" } })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(view.getByText("App Password revoked in Google.")).toBeInTheDocument())
 
     // Retry from edit mode with fixed password -> calls updateWebhook + connectEmail -> returns to list with toast
     fireEvent.change(view.getByTestId(tid.botEmailAppPasswordInput), { target: { value: "wxyz wxyz wxyz wxyz" } })

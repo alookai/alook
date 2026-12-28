@@ -2,7 +2,8 @@ import { sanitizeClientErrorEndpoint } from "@alook/shared/client-errors"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import {
   AlookApiError, AlookCommunityError, AlookResourceError, AlookSchemaMismatchError, AlookUnauthorizedError,
-  type CommunityApiErrorPayload, getReadableErrorMessage, isAbortError, isSchemaMismatchError, parseCommunityReadError,
+  classifyApiError, type CommunityApiErrorPayload, isAbortError, isSchemaMismatchError,
+  parseCommunityReadError, parseRetryAfterSec, sanitizeTraceId,
 } from "./errors"
 import { communityReadTarget, type CommunityReadTarget } from "./read-target"
 
@@ -67,7 +68,10 @@ export type AlookTransportHooks = {
     endpoint?: string
     authenticationAccount?: string
     requestOnUnauthorized?: () => Promise<boolean>
+    traceId?: string
+    isJson?: boolean
   }) => Promise<void> | void
+  onRequestError?: (error: AlookApiError, context: { method: string; path: string }) => void
   onSchemaMismatch?: (expectedVersion: number) => Error
   onServerBehind?: (ctx: { version: number; status: number; endpoint?: string }) => void
   onParseError?: (ctx: { error: unknown; status: number; endpoint?: string }) => void
@@ -291,7 +295,13 @@ function throwDecodeError(
 
 function parseErrorPayload(
   text: string, isCommunityJson: boolean, status: number, endpoint: string | undefined, hooks?: AlookTransportHooks,
-): { serverError?: string; details?: string[]; communityError?: CommunityApiErrorPayload } {
+): {
+  parsedJson: boolean
+  serverError?: string
+  serverCode?: string
+  details?: string[]
+  communityError?: CommunityApiErrorPayload
+} {
   try {
     const body: unknown = JSON.parse(text)
     if (isCommunityJson) {
@@ -300,17 +310,18 @@ function parseErrorPayload(
         throw new AlookSchemaMismatchError(Number(cv))
       }
       const communityError = parseCommunityReadError(body, COMMUNITY_CONTRACT_VERSION)
-      return { communityError, serverError: communityError.message, details: communityError.details }
+      return { parsedJson: true, communityError, serverError: communityError.message, details: communityError.details }
     }
-    if (!isObj(body)) return {}
+    if (!isObj(body)) return { parsedJson: true }
     const serverError = typeof body.error === "string" ? body.error : undefined
+    const serverCode = typeof body.code === "string" ? body.code : undefined
     const raw = body.details
     const details = Array.isArray(raw) && raw.every((d) => typeof d === "string") ? raw : undefined
-    return { serverError, details }
+    return { parsedJson: true, serverError, serverCode, details }
   } catch (err) {
     if (isAbortError(err)) throw err
     if (isCommunityJson && status !== 429) throwDecodeError(err, status, endpoint, hooks)
-    return {}
+    return { parsedJson: false }
   }
 }
 
@@ -350,6 +361,7 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     const effectiveTimeoutMs = resolveRequestTimeoutMs(req.body, timeoutMs)
     return {
       path,
+      method,
       url: baseUrl + path,
       isCommunityPath,
       isSafeRead,
@@ -379,6 +391,10 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
     const endpoint = sanitizeClientErrorEndpoint(p.path) || undefined
     const qualify = makeQualify(options)
     qualify()
+    const throwRequestError = (err: AlookApiError): never => {
+      hooks?.onRequestError?.(err, { method: p.method, path: p.path })
+      throw err
+    }
 
     let laggingAttempt = 0
     let timeoutAttempt = 0
@@ -395,7 +411,8 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
           shouldRetryAfterTimeout = true
           return
         }
-        throw new AlookApiError("Request timed out — check your network", 0, undefined, endpoint)
+        const classified = classifyApiError({ status: 0, isJson: false, isTimeout: true })
+        throwRequestError(new AlookApiError(classified.message, 0, undefined, endpoint, classified.meta))
       }
       try {
         let res: Response | undefined
@@ -411,7 +428,8 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
           if (err instanceof AttemptTimeoutError || attempt.isTimedOut()) {
             handleTimeout(true)
           } else if (err instanceof TypeError) {
-            throw new AlookApiError("Unable to connect — check your network", 0, undefined, endpoint)
+            const classified = classifyApiError({ status: 0, isJson: false })
+            throwRequestError(new AlookApiError(classified.message, 0, undefined, endpoint, classified.meta))
           } else {
             throw err
           }
@@ -419,24 +437,29 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
         if (res !== undefined) {
           qualify()
 
+          const ct = res.headers.get("Content-Type") ?? ""
+          const traceId = sanitizeTraceId(res.headers.get("x-request-id") ?? res.headers.get("cf-ray"))
+
           if (res.status === 409 && res.headers.get(SESSION_ACCOUNT_MISMATCH_HEADER) === "1") {
             throw abortErr("Request account no longer matches session")
           }
           if (res.status === 401) {
+            const isJson = ct.includes("json")
             if (hooks?.onUnauthorized) {
               await hooks.onUnauthorized({
                 path: p.path,
                 endpoint,
                 authenticationAccount: p.authenticationAccount,
                 requestOnUnauthorized: p.onUnauthorized,
+                traceId,
+                isJson,
               })
             } else if (p.onUnauthorized && !(await p.onUnauthorized())) {
               throw abortErr("Retired authentication transition")
             }
-            throw new AlookUnauthorizedError(endpoint)
+            throwRequestError(new AlookUnauthorizedError(endpoint, { isJson, traceId }))
           }
 
-          const ct = res.headers.get("Content-Type") ?? ""
           const canRetry = res.status !== 429 && p.isSafeRead && (ct.includes("json") || res.status === 204)
           if (canRetry && isLagging(res) && laggingAttempt < RETRY_DELAYS_MS.length) {
             void res.body?.cancel?.().catch(() => {})
@@ -473,16 +496,32 @@ export function createAlookTransport(config: AlookTransportOptions = {}): AlookT
               })
               const parsed = text !== undefined
                 ? parseErrorPayload(text, p.isCommunityPath && ct.includes("json"), res.status, endpoint, hooks)
-                : {}
+                : { parsedJson: false }
               qualify()
 
-              const makeErr = (msg: string) => parsed.communityError
-                ? new AlookCommunityError(parsed.communityError, res.status, msg, endpoint)
-                : new AlookApiError(msg, res.status, parsed.details, endpoint)
-              if (res.status === 429) throw makeErr("Please wait a moment before trying again")
-              const readable = getReadableErrorMessage(parsed.serverError, parsed.details)
-              const fallback = res.status >= 500 ? "Something went wrong — please try again" : "Something went wrong"
-              throw makeErr(readable || fallback)
+              const retryAfterSec = res.status === 429 || res.status === 503
+                ? parseRetryAfterSec(res.headers.get("retry-after"))
+                : undefined
+              const classified = classifyApiError({
+                status: res.status,
+                isJson: ct.includes("json") && parsed.parsedJson,
+                serverError: parsed.serverError,
+                serverCode: parsed.serverCode,
+                communityCode: parsed.communityError?.code,
+                details: parsed.details,
+                traceId,
+                retryAfterSec,
+              })
+              const err = parsed.communityError
+                ? new AlookCommunityError(
+                  parsed.communityError,
+                  res.status,
+                  classified.message,
+                  endpoint,
+                  classified.meta,
+                )
+                : new AlookApiError(classified.message, res.status, parsed.details, endpoint, classified.meta)
+              throwRequestError(err)
             }
           }
         }

@@ -14,6 +14,7 @@ import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { isApiErrorCode } from "@/lib/errors"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
@@ -227,8 +228,7 @@ export function useBotListController(): BotListController {
     } catch (error) {
       try { assert() } catch { return }
       const status = (error as { status?: number } | undefined)?.status
-      const message = (error as { message?: string } | undefined)?.message ?? ""
-      if (status === 409 && message === "BOT_ACTIVE_LIMIT_REACHED") {
+      if (status === 409 && isApiErrorCode(error, "BOT_ACTIVE_LIMIT_REACHED")) {
         const upgradeable = canUpgradePlan("bot", planSummary, billing.data?.offers)
         toast.error(
           upgradeable

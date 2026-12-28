@@ -43,7 +43,7 @@ import {
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
-import { isAbortError } from "@/lib/errors"
+import { ApiError, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { CommunitySheet } from "../shell/community-sheet"
@@ -1205,7 +1205,15 @@ function BotWebhooksSheetContent({
                   "Could not verify your Google App Password. Try again.",
                 )
                 if (!res.ok) {
-                  if (!res.aborted) throw new Error(res.error)
+                  if (!res.aborted) {
+                    const message = res.error || "Could not verify your Google App Password. Try again."
+                    throw new ApiError(message, 400, undefined, undefined, {
+                      kind: "validation",
+                      code: "invalid_input",
+                      retryable: false,
+                      isJson: true,
+                    })
+                  }
                   return
                 }
               }

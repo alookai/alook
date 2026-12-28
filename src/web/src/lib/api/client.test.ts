@@ -1,6 +1,7 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { ApiError } from "@/lib/errors"
+import { ApiError, CommunityResourceError, isApiErrorCode, UnauthorizedError, type ApiErrorKind } from "@/lib/errors"
+import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 
 const toastErrorMock = vi.fn()
 vi.mock("sonner", () => ({
@@ -9,9 +10,9 @@ vi.mock("sonner", () => ({
   },
 }))
 
-import { getErrorMessage, toastApiError } from "./client"
+import { formatApiError, getErrorMessage, toastApiError, type FormattedApiError } from "./client"
 
-describe("getErrorMessage", () => {
+describe("getErrorMessage & formatApiError", () => {
   it("returns the ApiError's message when non-empty", () => {
     const err = new ApiError("File too large", 413)
     expect(getErrorMessage(err, "Upload failed")).toBe("File too large")
@@ -22,14 +23,69 @@ describe("getErrorMessage", () => {
     expect(getErrorMessage(err, "Something went wrong")).toBe("Something went wrong")
   })
 
-  it("returns a plain Error's message when non-empty", () => {
-    const err = new Error("network hiccup")
-    expect(getErrorMessage(err, "Failed to save")).toBe("network hiccup")
+  it("hides arbitrary internal Error messages behind the safe fallback", () => {
+    expect(getErrorMessage(new Error("TypeError: cannot read x"), "Failed to save")).toBe("Failed to save")
+    expect(getErrorMessage(new Error(""), "Failed to save")).toBe("Failed to save")
   })
 
-  it("returns the fallback when the plain Error's message is empty", () => {
-    const err = new Error("")
-    expect(getErrorMessage(err, "Failed to save")).toBe("Failed to save")
+  it("preserves safe messages from CommunityResourceError and BusinessSchemaMismatch", () => {
+    const resErr = new CommunityResourceError(new Error("raw"))
+    expect(getErrorMessage(resErr, "Fallback")).toBe("Couldn't load this content. Try again.")
+    const mismatch = new BusinessSchemaMismatch(99)
+    expect(getErrorMessage(mismatch, "Fallback")).toBe(mismatch.message)
+  })
+
+  it("formats refText only for network_blocked and server errors with a traceId", () => {
+    const blocked = new ApiError("Blocked", 403, undefined, "/api/community/machines/pair", {
+      kind: "network_blocked",
+      code: "network_blocked",
+      retryable: true,
+      isJson: false,
+      traceId: "8f123-SJC",
+    })
+    const formattedBlocked: FormattedApiError = formatApiError(blocked, "Fallback")
+    const kind: ApiErrorKind = formattedBlocked.kind
+    expect(kind).toBe("network_blocked")
+    expect(formattedBlocked).toEqual({
+      message: "Blocked",
+      retryable: true,
+      kind: "network_blocked",
+      code: "network_blocked",
+      traceId: "8f123-SJC",
+      refText: "Ref: 8f123-SJC",
+    })
+
+    const server = new ApiError("Something went wrong — please try again", 502, undefined, "/api/x", {
+      kind: "server",
+      code: "server_error",
+      retryable: true,
+      isJson: false,
+      traceId: "req-502-1",
+    })
+    expect(formatApiError(server, "Fallback").refText).toBe("Ref: req-502-1")
+
+    const perm = new ApiError("You don't have permission to do that.", 403, undefined, "/api/x", {
+      kind: "permission",
+      code: "not_allowed",
+      serverCode: "MACHINE_LIMIT_REACHED",
+      retryable: false,
+      isJson: true,
+      traceId: "req-403-1",
+    })
+    expect(formatApiError(perm, "Fallback")).toEqual({
+      message: "You don't have permission to do that.",
+      retryable: false,
+      kind: "permission",
+      code: "not_allowed",
+      traceId: "req-403-1",
+    })
+    expect(isApiErrorCode(perm, "MACHINE_LIMIT_REACHED")).toBe(true)
+    expect(new UnauthorizedError("/api/x", { traceId: "req-401", isJson: true })).toMatchObject({
+      status: 401,
+      kind: "unauthorized",
+      traceId: "req-401",
+      isJson: true,
+    })
   })
 
   it("returns the fallback for non-Error values", () => {
@@ -77,7 +133,7 @@ describe("toast eligibility at publication", () => {
   })
   it("publishes a current failure after checking the original intent", async () => {
     const assertActive = vi.fn()
-    toastApiError(new Error("current failure"), "Failed", assertActive)
+    toastApiError(new ApiError("current failure", 400), "Failed", assertActive)
     await new Promise((done) => setTimeout(done, 0))
     expect(assertActive).toHaveBeenCalledOnce()
     expect(toastErrorMock).toHaveBeenCalledWith("current failure")

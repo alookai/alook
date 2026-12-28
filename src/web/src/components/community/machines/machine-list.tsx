@@ -42,6 +42,7 @@ import { handleMessageExternalLinkClick } from "@/components/community/messages/
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
+import { isApiErrorCode } from "@/lib/errors"
 import { cn, getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard } from "./machine-card"
@@ -356,7 +357,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     } catch (error) {
       try { assert() } catch { return }
       if (error instanceof DOMException && error.name === "AbortError") return
-      toast.error(error instanceof Error && error.message === "MACHINE_HAS_BOTS"
+      toast.error(isApiErrorCode(error, "MACHINE_HAS_BOTS")
         ? "This machine now has bots on it — delete or move them first" : getErrorMessage(error, "Couldn't delete the machine"))
     }
   }

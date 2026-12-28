@@ -2,6 +2,7 @@ import nextConfigSource from "../../../../../next.config.ts?raw"
 import communityShellSource from "../../../../app/c/community-shell.tsx?raw"
 import shellFrameSource from "../shell-frame.tsx?raw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ApiError } from "@/lib/errors"
 import {
   DAEMON_UPDATE_TIMEOUT_MS,
   MACHINE_UPDATE_REQUEST_TIMEOUT_MS,
@@ -139,7 +140,7 @@ describe("Community daemon update controller helpers", () => {
   it("preserves accepted, failed, and scrubbed failure reasons including TimeoutError copy without short-circuiting", async () => {
     expect(DAEMON_UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000 + 15_000 + 30_000 + 45_000)
     const requestUpdate = vi.fn(async (machineId: string) => {
-      if (machineId === "failed") throw new Error("offline race")
+      if (machineId === "failed") throw new ApiError("offline\nrace", 409)
       if (machineId === "timed-out") throw new DOMException("signal timed out", "TimeoutError")
     })
     await expect(dispatchMachineUpdateRequests(

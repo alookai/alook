@@ -121,8 +121,7 @@ describe("HTTP body transport failure before complete JSON qualification", () =>
       else {
         expect(error).toBeInstanceOf(ApiError)
         expect(error).not.toBeInstanceOf(CommunityApiError)
-        expect(error).toMatchObject({ status })
-        expect(error).not.toHaveProperty("code")
+        expect(error).toMatchObject({ status, isJson: false })
       }
       expect(upgrade).not.toHaveBeenCalled()
       expect(protectedOwner.lifecycle.get().active).toBe(true)

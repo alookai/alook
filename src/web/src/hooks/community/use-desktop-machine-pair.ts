@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
+import { isApiErrorCode } from "@/lib/errors"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCancelTimerOnConnected } from "@/hooks/community/use-desktop-pair-sync"
@@ -24,7 +25,7 @@ function nativeErrorMessage(error: unknown, fallback: string): string {
 }
 
 function isMachineLimitReachedError(error: unknown): boolean {
-  return error instanceof Error && error.message === "MACHINE_LIMIT_REACHED"
+  return isApiErrorCode(error, "MACHINE_LIMIT_REACHED")
 }
 
 type UseDesktopMachinePairOptions = {

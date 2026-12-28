@@ -6,6 +6,7 @@ import { recordClientErrorBreadcrumb } from "@alook/shared/client-errors/collect
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
+import { isApiErrorCode } from "@/lib/errors"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useMachines } from "@/hooks/community/use-machines"
@@ -949,7 +950,7 @@ export function useDesktopLocalReconnect({
       } catch (error) {
         finish?.()
         if (error instanceof DOMException && error.name === "AbortError") return { status: "already_in_progress" }
-        if (error instanceof Error && error.message === "MACHINE_LIMIT_REACHED") return { status: "limit_reached" }
+        if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED")) return { status: "limit_reached" }
         const reason = errorMessage(error)
         toast.error(reason)
         return { status: "fallback", reason }
