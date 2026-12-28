@@ -47,6 +47,13 @@ describe("mobile build version validation", () => {
     expect(result.output).toBe("")
   })
 
+  it.each(["26.12.2801", "26.1.501"])("accepts CalVer YY.M.DDR release version %s", version => {
+    expect(runVersionStep("push", version, version, version)).toEqual({
+      status: 0,
+      output: `value=${version}\n`,
+    })
+  })
+
   it.each(["push", "workflow_dispatch"])("rejects package and Tauri disagreement for %s", event => {
     const result = runVersionStep(event, "0.1.64", "0.1.64", "0.1.65")
     expect(result.status).not.toBe(0)

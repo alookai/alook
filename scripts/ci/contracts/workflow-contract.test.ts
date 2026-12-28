@@ -2632,7 +2632,7 @@ describe("Mobile release availability", () => {
       "xcrun altool --upload-app",
     ])
     expect(mobileReleaseWorkflow).toMatch(/uses: actions\/upload-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
-    expect(parseBumpArgs(["patch", "--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
+    expect(parseBumpArgs(["--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
     expectContainsAll(bumpScript, [
       "src/desktop/.deploy-version-mobile",
       "automatic TestFlight upload",

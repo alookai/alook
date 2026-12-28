@@ -5,35 +5,48 @@ const HEATMAP_WINDOW_DAYS = 30;
 const HEATMAP_DAY_MS = 86_400_000;
 const MIN_SUMMARY_ENTRIES = 5;
 
-const BUMP_TYPES = new Set(["patch", "minor", "major"]);
-const SEMVER_PATTERN = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+const AUTO_VERSION_TOKEN = "auto";
+const LEGACY_BUMP_TYPES = new Set(["patch", "minor", "major"]);
+const MAX_MSI_MAJOR = 255;
+const MAX_MSI_MINOR = 255;
+const MAX_MSI_PATCH = 65_535;
+const MAX_DAILY_RELEASE_SEQ = 99;
+const CALVER_BASE_YEAR = 2000;
+
+const SEMVER_PATTERN =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const NUMERIC_ID_PATTERN = /^(0|[1-9]\d*)$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const RELEASE_TAG_BASE_URL = "https://github.com/alookai/alook/releases/tag/";
 
 export function formatBumpUsage() {
   return [
-    "Usage: pnpm bump <version|patch|minor|major> <--notes-file <path|-> | --notes <markdown>> [flags]",
+    "Usage: pnpm bump [auto|<X.Y.Z>] <--notes-file <path|-> | --notes <markdown>> [flags]",
+    "",
+    "Version format: YY.M.DDR in UTC (e.g. 26.12.2501, 26.12.2502, Jan 5 -> 26.1.501).",
+    'Omit the version argument (or pass "auto") to compute the next UTC release automatically.',
     "",
     "Required Markdown format:",
     "  # Concise release title",
-    "  Date: YYYY-MM-DD          # optional (defaults to today; must match --date if both are set)",
+    "  Date: YYYY-MM-DD          # optional (defaults to UTC today; must match --date if both are set)",
     "",
     "  - First user-facing highlight",
     "  - Second user-facing highlight",
     "",
     "Examples:",
-    "  pnpm bump patch --notes-file release-notes.md",
-    "  pnpm bump patch --notes-file - <<'EOF'",
+    "  pnpm bump --notes-file release-notes.md",
+    "  pnpm bump --notes-file - <<'EOF'",
     "  # Short release title",
     "",
     "  - First highlight",
     "  - Second highlight",
     "  EOF",
-    "  pnpm bump patch --notes $'# Short release title\\n\\n- First highlight'",
-    "  pnpm bump patch --dry-run --notes-file release-notes.md",
+    "  pnpm bump --notes $'# Short release title\\n\\n- First highlight'",
+    "  pnpm bump --dry-run --notes-file release-notes.md",
+    "  pnpm bump 26.12.2801 --notes-file release-notes.md",
     "",
     "Optional flags:",
-    "  --date YYYY-MM-DD   Release date (defaults to today; errors if conflicting with Date: line)",
+    "  --date YYYY-MM-DD   Release date in UTC (defaults to UTC today; errors if conflicting with Date:)",
     "  --dry-run           Validate and preview changelog entry without writing files or committing",
     "  --min-cli           Also update MIN_CLI_VERSION in wrangler.toml",
     "  --desktop           Trigger desktop build",
@@ -41,29 +54,94 @@ export function formatBumpUsage() {
   ].join("\n");
 }
 
-export function bumpSemver(current, type) {
-  const base = current.split("-")[0];
-  const [major, minor, patch] = base.split(".").map(Number);
-  if (type === "major") return `${major + 1}.0.0`;
-  if (type === "minor") return `${major}.${minor + 1}.0`;
-  return `${major}.${minor}.${patch + 1}`;
+function formatLegacyBumpError(token) {
+  return [
+    `Legacy bump type "${token}" is no longer supported; releases use YY.M.DDR (UTC).`,
+    'Omit the version argument (or pass "auto") to compute the next UTC release, or pass an explicit X.Y.Z.',
+  ].join(" ");
 }
 
-export function resolveTargetVersion(versionArg, currentVersion) {
-  if (BUMP_TYPES.has(versionArg)) {
-    return bumpSemver(currentVersion, versionArg);
+function parseSemverString(raw) {
+  const match = SEMVER_PATTERN.exec(raw);
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+    return null;
   }
-  const normalized = versionArg.replace(/^v/, "");
-  if (!SEMVER_PATTERN.test(normalized)) {
-    throw new Error(`Invalid version: ${versionArg}`);
+  return {
+    major,
+    minor,
+    patch,
+    prerelease: match[4] ? match[4].split(".") : [],
+  };
+}
+
+export function compareVersions(aRaw, bRaw) {
+  const a = parseSemverString(String(aRaw).replace(/^v/, ""));
+  const b = parseSemverString(String(bRaw).replace(/^v/, ""));
+  if (!a || !b) {
+    throw new Error(`Cannot compare invalid SemVer versions: "${aRaw}" vs "${bRaw}"`);
   }
+  const core = a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+  if (core !== 0) return Math.sign(core);
+  if (a.prerelease.length === 0 && b.prerelease.length === 0) return 0;
+  if (a.prerelease.length === 0) return 1;
+  if (b.prerelease.length === 0) return -1;
+  const maxLen = Math.max(a.prerelease.length, b.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const aPart = a.prerelease[i];
+    const bPart = b.prerelease[i];
+    if (aPart === undefined) return -1;
+    if (bPart === undefined) return 1;
+    if (aPart === bPart) continue;
+    const aNum = NUMERIC_ID_PATTERN.test(aPart);
+    const bNum = NUMERIC_ID_PATTERN.test(bPart);
+    if (aNum && bNum) {
+      if (aPart.length !== bPart.length) return aPart.length > bPart.length ? 1 : -1;
+      return aPart > bPart ? 1 : -1;
+    }
+    if (aNum !== bNum) return aNum ? -1 : 1;
+    return aPart > bPart ? 1 : -1;
+  }
+  return 0;
+}
+
+function assertMsiVersionBounds({ major, minor, patch }, version) {
+  if (major > MAX_MSI_MAJOR) {
+    throw new Error(
+      `Invalid version "${version}": major ${major} must be in 0..${MAX_MSI_MAJOR} (Windows MSI limit)`,
+    );
+  }
+  if (minor > MAX_MSI_MINOR) {
+    throw new Error(
+      `Invalid version "${version}": minor ${minor} must be in 0..${MAX_MSI_MINOR} (Windows MSI limit)`,
+    );
+  }
+  if (patch > MAX_MSI_PATCH) {
+    throw new Error(
+      `Invalid version "${version}": patch ${patch} must be in 0..${MAX_MSI_PATCH} (Windows MSI limit)`,
+    );
+  }
+}
+
+function parseExplicitVersion(versionArg) {
+  const normalized = String(versionArg).replace(/^v/, "");
+  const parsed = parseSemverString(normalized);
+  if (!parsed) {
+    throw new Error(
+      `Invalid version: ${versionArg} (expected SemVer X.Y.Z without leading zeros, e.g. 26.12.2801)`,
+    );
+  }
+  assertMsiVersionBounds(parsed, normalized);
   return normalized;
 }
 
 export function formatTodayDate(now = new Date()) {
-  const year = String(now.getFullYear());
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+  const year = String(now.getUTCFullYear());
+  const month = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(now.getUTCDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
@@ -88,6 +166,95 @@ export function validateReleaseDate(dateStr) {
     throw new Error(`Invalid calendar date: "${trimmed}"`);
   }
   return trimmed;
+}
+
+export function computeNextCalverVersion({
+  releaseDate,
+  currentVersion,
+  existingChangelogEntries = [],
+  existingReleaseTags = [],
+}) {
+  const validatedDate = validateReleaseDate(releaseDate);
+  const [year, month, day] = validatedDate.split("-").map(Number);
+  const major = year - CALVER_BASE_YEAR;
+  if (major < 0 || major > MAX_MSI_MAJOR) {
+    throw new Error(
+      `Release date "${validatedDate}" yields major ${major}, outside supported range 0..${MAX_MSI_MAJOR}`,
+    );
+  }
+  const minor = month;
+
+  const candidates = [currentVersion];
+  if (Array.isArray(existingChangelogEntries)) {
+    for (const entry of existingChangelogEntries) {
+      if (entry && typeof entry.version === "string") {
+        candidates.push(entry.version);
+      }
+    }
+  }
+  if (Array.isArray(existingReleaseTags)) {
+    for (const tag of existingReleaseTags) {
+      candidates.push(tag);
+    }
+  }
+
+  let maxSeq = 0;
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const parsed = parseSemverString(candidate.trim().replace(/^v/, ""));
+    if (!parsed || parsed.prerelease.length > 0) continue;
+    if (parsed.major !== major || parsed.minor !== minor) continue;
+    const patchDay = Math.floor(parsed.patch / 100);
+    const patchSeq = parsed.patch % 100;
+    if (patchDay === day && patchSeq >= 1 && patchSeq <= MAX_DAILY_RELEASE_SEQ) {
+      maxSeq = Math.max(maxSeq, patchSeq);
+    }
+  }
+
+  const nextSeq = maxSeq + 1;
+  if (nextSeq > MAX_DAILY_RELEASE_SEQ) {
+    throw new Error(
+      `Daily release sequence for ${validatedDate} exceeds ${MAX_DAILY_RELEASE_SEQ} (cannot overflow into next day)`,
+    );
+  }
+
+  return `${major}.${minor}.${day * 100 + nextSeq}`;
+}
+
+export function resolveTargetVersion(
+  versionArg,
+  { currentVersion, releaseDate, existingChangelogEntries = [], existingReleaseTags = [] },
+) {
+  if (LEGACY_BUMP_TYPES.has(versionArg)) {
+    throw new Error(formatLegacyBumpError(versionArg));
+  }
+  const normalizedCurrent = String(currentVersion ?? "").replace(/^v/, "");
+  if (!parseSemverString(normalizedCurrent)) {
+    throw new Error(`Invalid current version: ${String(currentVersion)}`);
+  }
+
+  const targetVersion =
+    !versionArg || versionArg === AUTO_VERSION_TOKEN
+      ? computeNextCalverVersion({
+          releaseDate,
+          currentVersion: normalizedCurrent,
+          existingChangelogEntries,
+          existingReleaseTags,
+        })
+      : parseExplicitVersion(versionArg);
+
+  if (compareVersions(targetVersion, normalizedCurrent) <= 0) {
+    throw new Error(
+      `Target version ${targetVersion} must be greater than current version ${normalizedCurrent}`,
+    );
+  }
+
+  const targetTag = `v${targetVersion}`;
+  if (Array.isArray(existingReleaseTags) && existingReleaseTags.some((tag) => String(tag).trim() === targetTag)) {
+    throw new Error(`Release tag ${targetTag} already exists`);
+  }
+
+  return targetVersion;
 }
 
 export function parseBumpArgs(argv) {
@@ -154,15 +321,14 @@ export function parseBumpArgs(argv) {
     if (versionArg !== null) {
       throw new Error(`Unexpected argument: ${token}`);
     }
+    if (LEGACY_BUMP_TYPES.has(token)) {
+      throw new Error(formatLegacyBumpError(token));
+    }
     versionArg = token;
   }
 
-  if (!versionArg) {
-    throw new Error("Missing version argument (<version|patch|minor|major>)");
-  }
-
   return {
-    versionArg,
+    versionArg: versionArg ?? AUTO_VERSION_TOKEN,
     updateMinCli,
     includeDesktop,
     includeMobile,
@@ -321,13 +487,22 @@ export function planBumpRelease({
   argv,
   currentVersion,
   existingChangelogEntries,
+  existingReleaseTags = [],
   readFile,
   readStdin,
   now = new Date(),
 }) {
   const parsed = parseBumpArgs(argv);
-  const version = resolveTargetVersion(parsed.versionArg, currentVersion);
+  if (parsed.versionArg !== AUTO_VERSION_TOKEN) {
+    parseExplicitVersion(parsed.versionArg);
+  }
   const releaseNotes = resolveReleaseNotes(parsed, { readFile, readStdin, now });
+  const version = resolveTargetVersion(parsed.versionArg, {
+    currentVersion,
+    releaseDate: releaseNotes.date,
+    existingChangelogEntries,
+    existingReleaseTags,
+  });
   const changelogEntry = buildChangelogEntry({ version, ...releaseNotes });
   const updatedChangelogEntries = prependChangelogEntry(existingChangelogEntries, changelogEntry);
 
