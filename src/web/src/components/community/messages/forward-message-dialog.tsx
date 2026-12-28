@@ -24,6 +24,9 @@ import { toast } from "sonner"
 import {
   buildPreviewConversationPickerData,
   ConversationPickerBody,
+  formatPickerTargetLabel,
+  PickerTargetFooterSummary,
+  selectSinglePickerTarget,
   type ConversationPickerViewData,
 } from "./conversation-picker-body"
 
@@ -42,11 +45,6 @@ export interface ForwardMessageDialogProps {
 }
 
 type ForwardScope = "dms" | string
-
-function targetToastLabel(target: ForwardTarget): string {
-  if (target.kind === "channel") return `/${target.label}`
-  return target.label
-}
 
 function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
   if (messages.length === 0) return ""
@@ -91,7 +89,7 @@ function PreviewForwardMessageDialog({
       onActiveScopeChange={setActiveScope}
       submitting={false}
       onSubmitTarget={async (target) => {
-        toast.success(`Forwarded to ${targetToastLabel(target)}`)
+        toast.success(`Forwarded to ${formatPickerTargetLabel(target)}`)
         onForwarded?.(target)
         return true
       }}
@@ -134,7 +132,7 @@ function LiveForwardMessageDialog({
             messageIds: messages.map((m) => m.id),
             comment,
           })
-          toast.success(`Forwarded to ${targetToastLabel(target)}`)
+          toast.success(`Forwarded to ${formatPickerTargetLabel(target)}`)
           onForwarded?.(target)
           return true
         } catch (error) {
@@ -213,7 +211,7 @@ function ForwardMessageDialogView({
           activeScope={activeScope}
           onActiveScopeChange={onActiveScopeChange}
           isSelected={(id) => selectedTarget?.id === id}
-          onSelect={setSelectedTarget}
+          onSelect={(target) => setSelectedTarget((cur) => selectSinglePickerTarget(cur, target))}
           slotPrefix="forward"
           searchTestId={tid.forwardSearchInput}
           searchPlaceholder="Search DMs, groups, or channels"
@@ -245,23 +243,7 @@ function ForwardMessageDialogView({
           />
 
           <DialogFooter className="flex-row items-center justify-between gap-2 p-0 sm:justify-between">
-            <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {selectedTarget ? (
-                <span>
-                  To{" "}
-                  <span className="font-semibold text-foreground">
-                    {targetToastLabel(selectedTarget)}
-                  </span>
-                  {selectedTarget.kind === "thread" && selectedTarget.subtitle
-                    ? ` · ${selectedTarget.subtitle}`
-                    : selectedTarget.serverName
-                      ? ` · ${selectedTarget.serverName}`
-                      : ""}
-                </span>
-              ) : (
-                <span>Select a DM or channel</span>
-              )}
-            </div>
+            <PickerTargetFooterSummary target={selectedTarget} />
             <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="button"

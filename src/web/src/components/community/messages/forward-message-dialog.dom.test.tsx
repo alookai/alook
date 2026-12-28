@@ -348,17 +348,45 @@ describe("ForwardMessageDialog", () => {
     expect(view.getByTestId("forward-quick-pick-ch-private").getAttribute("aria-pressed")).toBe("true")
 
     // Direct Messages rows stay clean single-line (no handle/member subtitle or count badge)
+    // and expose aria-pressed selection state + click-to-deselect parity
     const claireRow = view.getByTestId("forward-target-dm-claire")
     const groupRow = view.getByTestId("forward-target-grp-launch")
     expect(claireRow.textContent).toBe("Claire")
     expect(groupRow.textContent).toBe("Launch Crew")
+    expect(claireRow.getAttribute("aria-pressed")).toBe("false")
+    expect(groupRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(claireRow)
+    expect(claireRow.getAttribute("aria-pressed")).toBe("true")
+    expect(groupRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(claireRow)
+    expect(claireRow.getAttribute("aria-pressed")).toBe("false")
     expect(view.queryByText("@claire#1042")).toBeNull()
     expect(view.queryByText("@maya#2208")).toBeNull()
     expect(view.queryByText("4 members")).toBeNull()
 
-    // Server header has zero border-b divider
+    // GroupDmAvatar at size 40 aligns its radius with QuickPickPill's rounded-xl wrapper
+    const groupTileAvatar = view
+      .getByTestId("forward-quick-pick-grp-launch")
+      .querySelector('[data-slot="group-dm-avatar"]')
+    expect(groupTileAvatar).toHaveClass("rounded-xl")
+
+    // Search results (QuickPickRow) also expose aria-pressed
+    fireEvent.change(view.getByTestId(tid.forwardSearchInput), { target: { value: "general" } })
+    const searchRow = view.getByTestId("forward-target-ch-general")
+    expect(searchRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(searchRow)
+    expect(searchRow.getAttribute("aria-pressed")).toBe("true")
+    fireEvent.change(view.getByTestId(tid.forwardSearchInput), { target: { value: "" } })
+
+    // Server header has zero border-b divider, and channel/thread rows expose aria-pressed
     fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
     expect(dialog.querySelector(".border-b")).toBeNull()
+    expect(view.getByTestId("forward-target-ch-general").getAttribute("aria-pressed")).toBe("true")
+    const threadRow = view.getByTestId("forward-target-th-pinned-side")
+    expect(threadRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(threadRow)
+    expect(threadRow.getAttribute("aria-pressed")).toBe("true")
+    expect(view.getByTestId("forward-target-ch-general").getAttribute("aria-pressed")).toBe("false")
   })
 
   it("renders nested sidebar threads under text and forum parents, keeps forum parents non-selectable, and omits pinned DM separators", async () => {

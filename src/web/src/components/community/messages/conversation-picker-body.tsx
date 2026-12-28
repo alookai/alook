@@ -43,6 +43,34 @@ export interface ConversationPickerViewData {
   readonly isSearching: boolean
 }
 
+export function formatPickerTargetLabel(target: ForwardTarget): string {
+  return target.kind === "channel" ? `/${target.label}` : target.label
+}
+
+export function selectSinglePickerTarget(
+  current: ForwardTarget | null,
+  target: ForwardTarget,
+): ForwardTarget | null {
+  if (!target.canWrite) return current
+  return current?.id === target.id ? null : target
+}
+
+export function PickerTargetFooterSummary({ target }: { target: ForwardTarget | null }) {
+  const detail = target?.kind === "thread" && target.subtitle ? target.subtitle : target?.serverName
+  return (
+    <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+      {target ? (
+        <span>
+          To <span className="font-semibold text-foreground">{formatPickerTargetLabel(target)}</span>
+          {detail ? ` · ${detail}` : ""}
+        </span>
+      ) : (
+        <span>Select a DM or channel</span>
+      )}
+    </div>
+  )
+}
+
 export interface ConversationPickerPreviewSource {
   readonly quickPickTargets: readonly ForwardTarget[]
   readonly dmTargets: readonly ForwardTarget[]
@@ -171,7 +199,10 @@ export function ConversationPickerBody({
             </div>
             <div
               data-slot={`${slotPrefix}-quick-pick-rail`}
-              className="-mx-1 flex flex-nowrap items-start gap-1.5 overflow-x-auto overscroll-x-contain px-1 pt-1.5 pb-0.5 scrollbar-none"
+              className={
+                "-mx-1 flex flex-nowrap items-start gap-1.5 overflow-x-auto "
+                + "overscroll-x-contain px-1 pt-1.5 pb-0.5 scrollbar-none"
+              }
             >
               {picker.quickPickTargets.map((target) => (
                 <QuickPickPill

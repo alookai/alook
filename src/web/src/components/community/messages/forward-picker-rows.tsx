@@ -55,8 +55,10 @@ export function QuickPickPill({
       data-testid={testId ?? `forward-quick-pick-${target.id}`}
       onClick={() => onSelect(target)}
       className={cn(
-        "group flex w-18 shrink-0 cursor-pointer flex-col items-center gap-1.5 whitespace-nowrap rounded-xl px-1 py-1 text-center transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-        "hover:bg-accent/50",
+        "group flex w-18 shrink-0 cursor-pointer flex-col items-center gap-1.5",
+        "whitespace-nowrap rounded-xl px-1 py-1 text-center transition-colors duration-150",
+        "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "disabled:cursor-not-allowed disabled:opacity-60 hover:bg-accent/50",
       )}
     >
       <span className="relative grid size-10 shrink-0 place-items-center">
@@ -64,7 +66,7 @@ export function QuickPickPill({
           className={cn(
             "grid size-10 place-items-center overflow-hidden transition-shadow duration-150",
             isCircularAvatar ? "rounded-full" : "rounded-xl",
-            selected && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+            selected && "ring-2 ring-primary ring-offset-2 ring-offset-popover",
           )}
         >
           {target.kind === "dm" ? (
@@ -96,14 +98,20 @@ export function QuickPickPill({
         {selected ? (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center",
+              "rounded-full bg-primary text-primary-foreground ring-2 ring-popover",
+            )}
           >
             <Check className="size-2.5" strokeWidth={3} />
           </span>
         ) : target.isPrivate ? (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border/70"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center",
+              "rounded-full bg-popover text-muted-foreground ring-1 ring-border/70",
+            )}
           >
             <MessageSquareLock className="size-2.5" />
           </span>
@@ -184,6 +192,7 @@ export function QuickPickRow({
     <button
       type="button"
       disabled={disabled}
+      aria-pressed={selected}
       data-slot="forward-dm-row"
       data-testid={testId}
       data-selected={selected ? "true" : undefined}
@@ -256,6 +265,7 @@ export function DmPickerRow({
     <button
       type="button"
       disabled={disabled}
+      aria-pressed={selected}
       data-slot="forward-dm-row"
       data-testid={testId ?? `forward-target-${target.id}`}
       data-selected={selected ? "true" : undefined}
@@ -312,6 +322,7 @@ export function ChannelPickerRow({
     <button
       type="button"
       disabled={disabled}
+      aria-pressed={selected}
       data-slot="forward-channel-row"
       data-testid={testId ?? `forward-target-${target.id}`}
       data-active={selected ? "true" : undefined}
@@ -378,6 +389,7 @@ export function ThreadPickerRow({
       <button
         type="button"
         disabled={disabled}
+        aria-pressed={selected}
         data-slot="forward-thread-row"
         data-testid={testId ?? `forward-target-${target.id}`}
         data-active={selected ? "true" : undefined}

@@ -504,7 +504,7 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     expect(screen.getByText("notes.pdf")).toBeTruthy()
     expect(screen.getByText("PDF · 2.0 KB")).toBeTruthy()
     expect(screen.getByText("metrics.csv")).toBeTruthy()
-    expect(screen.getByText("CSV · 1.0 KB")).toBeTruthy()
+    expect(screen.getByText("SHEET · 1.0 KB")).toBeTruthy()
     expect(screen.getByText("README")).toBeTruthy()
     expect(screen.getByText("512 B")).toBeTruthy()
     expect(screen.getByText("alook.ai")).toBeTruthy()
@@ -514,7 +514,10 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     expect(sendBtn.disabled).toBe(true)
 
     // Strict single-select: picking a 2nd target replaces the 1st; re-clicking deselects
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("dm-1")))
+    const dmRow = screen.getByTestId(tid.shareInTarget("dm-1"))
+    expect(dmRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(dmRow)
+    expect(dmRow.getAttribute("aria-pressed")).toBe("true")
     expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("true")
     expect(sendBtn.disabled).toBe(false)
 
@@ -522,18 +525,25 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     expect(dialog.querySelector(".border-b")).toBeNull()
     expect((screen.getByTestId(tid.shareInTarget("ch-ro")) as HTMLButtonElement).disabled).toBe(true)
 
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("ch-1")))
+    const chRow = screen.getByTestId(tid.shareInTarget("ch-1"))
+    expect(chRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(chRow)
+    expect(chRow.getAttribute("aria-pressed")).toBe("true")
     expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("false")
     expect(screen.getByTestId("share-in-quick-pick-ch-1").getAttribute("aria-pressed")).toBe("true")
     expect(screen.queryByText("2 selected")).toBeNull()
 
     // Clicking the already-selected channel toggles it off
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("ch-1")))
+    fireEvent.click(chRow)
+    expect(chRow.getAttribute("aria-pressed")).toBe("false")
     expect(sendBtn.disabled).toBe(true)
     expect(screen.getByText("Select a DM or channel")).toBeTruthy()
 
     // Select forum thread and send
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("th-1")))
+    const threadRow = screen.getByTestId(tid.shareInTarget("th-1"))
+    expect(threadRow.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(threadRow)
+    expect(threadRow.getAttribute("aria-pressed")).toBe("true")
     expect(screen.getByText("· Acme HQ · /general", { exact: false })).toBeTruthy()
 
     fireEvent.change(screen.getByTestId(tid.shareInMessageInput), { target: { value: "Check this" } })
@@ -590,6 +600,51 @@ describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith(BATCH_ID))
     expect(mocks.sendDmMutateAsync.mock.calls[1]?.[0]?.nonce).toBe(failedNonce)
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Sent")
+  })
+
+  it("routes file uploads to dmId vs channelId and allocates a fresh nonce when switching targets after failure", async () => {
+    const batch: ShareInBatch = {
+      batchId: BATCH_ID,
+      receivedAtMs: 1_766_900_000_000,
+      files: [{ fileId: "doc-1", name: "brief.pdf", mime: "application/pdf", bytes: 2_048 }],
+    }
+    mocks.readFileMock.mockResolvedValue(new File(["pdf-bytes"], "brief.pdf", { type: "application/pdf" }))
+    mocks.sendDmMutateAsync.mockRejectedValueOnce(new Error("dm-down"))
+    const onComplete = vi.fn().mockResolvedValue(undefined)
+    const onDiscard = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <ShareInTargetPickerDialog
+        open
+        batch={batch}
+        author={AUTHOR}
+        onComplete={onComplete}
+        onDiscard={onDiscard}
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByText("brief.pdf")).toBeTruthy())
+
+    // 1. Send to DM target -> uploads with { dmId: "dm-1" }, fails send
+    fireEvent.click(screen.getByTestId(tid.shareInTarget("dm-1")))
+    fireEvent.click(screen.getByTestId(tid.shareInSend))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Failed to send"))
+    expect(mocks.uploadMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { dmId: "dm-1" } }),
+    )
+    const dmFailedNonce = mocks.sendDmMutateAsync.mock.calls[0]?.[0]?.nonce
+    expect(dmFailedNonce).toBeTruthy()
+
+    // 2. Switch to channel target -> uploads with { channelId: "ch-1" } and uses a fresh nonce
+    fireEvent.click(screen.getByTestId("share-in-quick-pick-ch-1"))
+    fireEvent.click(screen.getByTestId(tid.shareInSend))
+    await waitFor(() => expect(onComplete).toHaveBeenCalledWith(BATCH_ID))
+    expect(mocks.uploadMutateAsync).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target: { channelId: "ch-1" } }),
+    )
+    const channelNonce = mocks.sendMessageMutateAsync.mock.calls[0]?.[0]?.nonce
+    expect(channelNonce).toBeTruthy()
+    expect(channelNonce).not.toBe(dmFailedNonce)
   })
 
   it("renders failed file chip, disables Send when file preparation fails, and discards cleanly on Cancel", async () => {

@@ -13,6 +13,8 @@ import {
 import {
   buildPreviewConversationPickerData,
   ConversationPickerBody,
+  PickerTargetFooterSummary,
+  selectSinglePickerTarget,
   type ConversationPickerPreviewSource,
   type ConversationPickerViewData,
 } from "@/components/community/messages/conversation-picker-body"
@@ -27,6 +29,10 @@ import {
   type PreparedShareInItem,
   type ShareInAuthor,
 } from "@/hooks/community/use-mobile-share-in"
+import {
+  resolveAttachmentPresentation,
+  type AttachmentCategory,
+} from "@/lib/community/media/attachment-presentation"
 import { composeShareInDraftText, type ShareInBatch } from "@/lib/community/share-in/mobile-share-in"
 import { tid } from "@/lib/community/testids"
 
@@ -50,31 +56,18 @@ export type ShareInTargetPickerDialogProps = Readonly<{
   preview?: ShareInPreviewProps
 }>
 
-function shareInFileExtension(name: string): string | null {
-  const dot = name.lastIndexOf(".")
-  if (dot <= 0 || dot >= name.length - 1) return null
-  const ext = name.slice(dot + 1).replace(/[^a-zA-Z0-9]/g, "").toUpperCase()
-  return ext.length >= 1 && ext.length <= 5 ? ext : null
+const SHARE_IN_CATEGORY_LABELS: Readonly<Partial<Record<AttachmentCategory, string>>> = {
+  pdf: "PDF", document: "DOC", spreadsheet: "SHEET", presentation: "SLIDES",
+  text: "TEXT", code: "CODE", audio: "AUDIO", video: "VIDEO", archive: "ARCHIVE",
 }
 
-function ShareInFileGlyph({ name, mime }: { name: string; mime: string }) {
-  const ext = shareInFileExtension(name)
-  const lowerMime = mime.toLowerCase()
-  if (ext === "CSV" || ext === "XLS" || ext === "XLSX" || lowerMime.includes("spreadsheet")) {
-    return <FileSpreadsheet className="size-4 text-muted-foreground" aria-hidden />
-  }
-  if (
-    ext === "PDF"
-    || ext === "MD"
-    || ext === "TXT"
-    || ext === "DOC"
-    || ext === "DOCX"
-    || lowerMime.startsWith("text/")
-    || lowerMime === "application/pdf"
-  ) {
-    return <FileText className="size-4 text-muted-foreground" aria-hidden />
-  }
-  return <FileIcon className="size-4 text-muted-foreground" aria-hidden />
+function ShareInCategoryIcon({ category }: { category: AttachmentCategory }) {
+  const Icon = category === "spreadsheet"
+    ? FileSpreadsheet
+    : category === "pdf" || category === "document" || category === "text"
+      ? FileText
+      : FileIcon
+  return <Icon className="size-4 text-muted-foreground" aria-hidden />
 }
 
 function formatShareInUrlMeta(rawUrl: string): { host: string; path: string } {
@@ -110,7 +103,10 @@ function ShareInPreviewStrip({
           return (
             <div
               key={item.meta.fileId}
-              className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground dark:bg-white/10"
+              className={
+                "flex size-12 shrink-0 items-center justify-center rounded-xl "
+                + "bg-muted/60 text-muted-foreground dark:bg-white/10"
+              }
             >
               <Loader2 className="size-4 animate-spin" aria-hidden />
             </div>
@@ -149,20 +145,24 @@ function ShareInPreviewStrip({
             </div>
           )
         }
-        const ext = shareInFileExtension(item.meta.name)
+        const { category } = resolveAttachmentPresentation(item.meta.name, item.meta.mime)
+        const categoryLabel = SHARE_IN_CATEGORY_LABELS[category]
         const sizeText = formatShareInFileSize(item.meta.bytes)
         return (
           <div
             key={item.meta.fileId}
-            className="flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl bg-muted/60 px-2.5 text-xs dark:bg-white/10"
+            className={
+              "flex h-12 max-w-52 shrink-0 items-center gap-2.5 rounded-xl "
+              + "bg-muted/60 px-2.5 text-xs dark:bg-white/10"
+            }
           >
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
-              <ShareInFileGlyph name={item.meta.name} mime={item.meta.mime} />
+              <ShareInCategoryIcon category={category} />
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium text-foreground">{item.meta.name}</span>
               <span className="mt-0.5 block truncate text-2xs tabular-nums text-muted-foreground">
-                {ext ? `${ext} · ${sizeText}` : sizeText}
+                {categoryLabel ? `${categoryLabel} · ${sizeText}` : sizeText}
               </span>
             </span>
           </div>
@@ -170,7 +170,12 @@ function ShareInPreviewStrip({
       })}
 
       {snippet && (
-        <div className="flex h-12 min-w-0 max-w-64 shrink-0 items-center gap-2.5 rounded-xl bg-muted/60 px-2.5 text-xs dark:bg-white/10">
+        <div
+          className={
+            "flex h-12 min-w-0 max-w-64 shrink-0 items-center gap-2.5 rounded-xl "
+            + "bg-muted/60 px-2.5 text-xs dark:bg-white/10"
+          }
+        >
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-background/80 dark:bg-white/5">
             {isLinkOnly ? (
               <Link2 className="size-4 text-primary" aria-hidden />
@@ -194,18 +199,6 @@ function ShareInPreviewStrip({
       )}
     </div>
   )
-}
-
-function targetLabel(target: ForwardTarget): string {
-  return target.kind === "channel" ? `/${target.label}` : target.label
-}
-
-function selectSingleTarget(
-  current: ForwardTarget | null,
-  target: ForwardTarget,
-): ForwardTarget | null {
-  if (!target.canWrite) return current
-  return current?.id === target.id ? null : target
 }
 
 function ShareInTargetPickerView({
@@ -305,23 +298,7 @@ function ShareInTargetPickerView({
           />
 
           <DialogFooter className="flex-row items-center justify-between gap-2 p-0 sm:justify-between">
-            <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-              {selectedTarget ? (
-                <span>
-                  To{" "}
-                  <span className="font-semibold text-foreground">
-                    {targetLabel(selectedTarget)}
-                  </span>
-                  {selectedTarget.kind === "thread" && selectedTarget.subtitle
-                    ? ` · ${selectedTarget.subtitle}`
-                    : selectedTarget.serverName
-                      ? ` · ${selectedTarget.serverName}`
-                      : ""}
-                </span>
-              ) : (
-                <span>Select a DM or channel</span>
-              )}
-            </div>
+            <PickerTargetFooterSummary target={selectedTarget} />
             <div className="flex shrink-0 items-center gap-2">
               <Button type="button" variant="outline" onClick={onCancel} disabled={sending}>
                 Cancel
@@ -385,7 +362,7 @@ function PreviewShareInTargetPickerDialog({
       query={query}
       onQueryChange={setQuery}
       selectedTarget={selectedTarget}
-      onSelectTarget={(t) => setSelectedTarget((cur) => selectSingleTarget(cur, t))}
+      onSelectTarget={(t) => setSelectedTarget((cur) => selectSinglePickerTarget(cur, t))}
       items={previewItems}
       preparing={false}
       preparationError={null}
@@ -429,7 +406,7 @@ function LiveShareInTargetPickerDialog({
       query={query}
       onQueryChange={setQuery}
       selectedTarget={selectedTarget}
-      onSelectTarget={(t) => setSelectedTarget((cur) => selectSingleTarget(cur, t))}
+      onSelectTarget={(t) => setSelectedTarget((cur) => selectSinglePickerTarget(cur, t))}
       items={session.items}
       preparing={session.preparing}
       preparationError={session.preparationError}
