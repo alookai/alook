@@ -13,7 +13,7 @@ describe("usecases bubble matching", () => {
   it("gives every use case concise card copy and valid topic bubble tags", () => {
     const validBubbleIds = new Set<UseCaseBubbleId>(USE_CASE_BUBBLES.map((bubble) => bubble.id))
     expect(USE_CASE_BUBBLES).toHaveLength(9)
-    expect(useCases).toHaveLength(27)
+    expect(useCases).toHaveLength(28)
 
     for (const useCase of useCases) {
       expect(useCase.cardTitle.trim().length).toBeGreaterThan(0)

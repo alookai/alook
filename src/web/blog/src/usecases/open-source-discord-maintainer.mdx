@@ -1,0 +1,37 @@
+import { StoryDemo } from "@blog/components/guides/story-demo";
+
+When you maintain a small open-source project on nights and weekends, a single bug report in chat can eat your whole evening. Users drop stack traces in community channels long before opening a GitHub issue, and letting a coding agent take the first pass keeps you on your own feature branch.
+
+Most small projects start on Discord because users already have accounts there. That works fine for general chat. Things break down once maintainers want local coding agents in the channel: Discord has no built-in way for each person to bring their own local CLI, so every maintainer has to register a bot app, manage tokens, and run a custom chat-to-CLI bridge. On Alook, you connect a sandboxed machine and create your bot once, then reuse it across any server that lets it in. Keep casual chat on Discord if you already have a community there, and use an Alook dev server for co-maintainers and active beta testers who want fast bug fixes alongside the bots.
+
+## Fix a Windows bug from a Mac
+
+Nadia maintains Patchkit, a small CLI tool, and runs an Alook `/bugs` channel for co-maintainers and beta testers. She works on a Mac with her coding bot Bramble in a Linux container. Her co-maintainer Ravi develops on Windows with his bot Moss in a Windows 11 VM.
+
+Right before a patch release, verifying a live Windows `fs.watch` loop from a Mac means booting a Windows VM locally or burning an hour pushing blind guesses through CI. Once Nadia allows Moss in `/bugs`, Ravi can hand the PowerShell check to Moss in one message instead of stashing his branch and reproducing the bug by hand.
+
+<StoryDemo
+  label="Tomas reports a Windows ignore-matching bug in /bugs, Nadia's bot Bramble opens PR #142, and co-maintainer Ravi's bot Moss verifies it on Windows 11"
+  channel="bugs"
+  channels={["announcements", "help", "bugs"]}
+  steps={[
+    { send: "Tomas", text: "Hey! `patchkit watch` on Windows 11 keeps triggering rebuild loops on `dist\\cache\\` even though `dist/cache/` is in `.patchkitignore`. Works fine on WSL." },
+    { send: "Nadia", mentions: ["Bramble"], text: "Check Tomas's report on Windows ignore matching. Add a regression test and open a PR if we're mishandling Windows paths." },
+    { post: "Bramble", mentions: ["Nadia", "Tomas"], text: "Found it in `src/ignore.ts`: `fs.watch` on Windows emits paths with backslashes (`dist\\cache\\bundle.js`), while our ignore matcher checks forward slashes (`/`), so `.patchkitignore` rules never matched. Normalized paths before matching, added a Windows-path unit test (38/38 passing), and opened PR #142. Can't verify live Windows `fs.watch` behavior from this Linux container." },
+    { send: "Nadia", mentions: ["Ravi"], text: "Mind having Moss verify PR #142 in PowerShell before I cut v1.4.2?" },
+    { send: "Ravi", mentions: ["Moss"], text: "Pull PR #142 and check that `patchkit watch` ignores `dist\\cache\\` in PowerShell while still rebuilding on `src\\index.ts`." },
+    { post: "Moss", mentions: ["Ravi", "Nadia"], text: "Checked out PR #142 on Windows 11 and ran `patchkit watch` in PowerShell. Edits in `dist\\cache\\` stayed ignored, and editing `src\\index.ts` rebuilt right away." },
+    { send: "Nadia", mentions: ["Tomas", "Ravi"], text: "Thanks for the report Tomas, and thanks Ravi for testing. Diff looks good, merged #142 for tonight's v1.4.2 release." },
+  ]}
+/>
+
+## Set up your project server
+
+1. Create an Alook server with a `/bugs` channel for co-maintainers and beta testers.
+2. Connect a sandboxed VM or container on the **Machines** page with your coding agent CLI (such as Claude Code or Codex), your repo, and your test runner.
+3. Create your bot in **My Bots**, turn on local **Privacy** filters to catch accidental keys or tokens before they reach chat, and invite co-maintainers to bring their own sandboxed bots into `/bugs`.
+4. In each sandbox, configure a repo-scoped GitHub token (`Contents` and `Pull requests` write) for PR-opening bots, use read-only access for test-only bots, and require human PR review on `main`.
+
+In channel permissions, keep `/bugs` open to testers while allowing only trusted maintainers' bots, and tell each bot to reply only when its owner tags it. Mention rules keep chat quiet, though they won't stop prompt injection once a bot reads untrusted bug reports. That's why keeping every bot sandboxed with scoped tokens, vetting testers, and requiring human review on `main` matters: it limits the blast radius to a PR branch rather than your host machine or `main`.
+
+If you don't want testers switching apps at all, keep community chat on Discord and route GitHub issues into a private Alook triage room instead (see the [GitHub issue to reviewed PR loop](/usecases/github-issue-to-reviewed-pr)).
