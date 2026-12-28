@@ -286,4 +286,72 @@ describe("D complete display windows", () => {
     })
     client.clear()
   })
+
+  it(
+    "R5-P0-2: retires persisted channel-permissions on user-visibility, server-member, and server hide",
+    async () => {
+    const key = communityKeys.channelPermissions("ch_restricted")
+    const payload = {
+      channelId: "ch_restricted",
+      postingPolicy: "everyone" as const,
+      botDefaultPermission: "none" as const,
+      overrides: [],
+      readOnlyUserIds: ["bot_ro"],
+      noAccessUserIds: ["bot_no_access"],
+    }
+    const parsed = readDisplayWindow(key, payload)!
+    const rows: Parameters<typeof displayWindowComplete>[1] = {
+      servers: [canonicalServerRow(serverResourceFixture({ id: "srv_1", ownerId: viewer }))],
+      channels: [canonicalChannelRow(channelResourceFixture({ id: "ch_restricted", type: "text", serverId: "srv_1" }))],
+      serverMemberships: [
+        {
+          id: serverMembershipKey("srv_1", viewer),
+          serverId: "srv_1", userId: viewer, memberId: "mem_v", role: "owner", viewer: true,
+        },
+        {
+          id: serverMembershipKey("srv_1", "bot_no_access"),
+          serverId: "srv_1", userId: "bot_no_access", memberId: "mem_bot", role: "member", viewer: false,
+        },
+      ],
+      channelMemberships: [canonicalChannelMembershipRow("ch_restricted", viewer, "access", { source: "explicit" })],
+    }
+
+    expect(displayWindowComplete(parsed, rows, viewer, "community")).toBe(true)
+    expect(displayWindowComplete(
+      parsed, rows, viewer, "community",
+      new Set([auxiliaryWindowScopeKey({ kind: "user-visibility", id: "bot_ro" })]),
+    )).toBe(false)
+    expect(displayWindowComplete(
+      parsed, rows, viewer, "community",
+      new Set([auxiliaryWindowScopeKey({ kind: "user-visibility", id: "bot_no_access" })]),
+    )).toBe(false)
+    expect(displayWindowComplete(
+      parsed, rows, viewer, "community",
+      new Set([auxiliaryWindowScopeKey({ kind: "server-member", serverId: "srv_1", memberId: "mem_bot" })]),
+    )).toBe(false)
+    expect(displayWindowComplete(
+      parsed, rows, viewer, "community",
+      new Set([auxiliaryWindowScopeKey({ kind: "server", id: "srv_1" })]),
+    )).toBe(false)
+
+    // End-to-end IDB restore: even when bot_ro is absent from serverMemberships (cold member list),
+    // retiring user-visibility drops the persisted channel-permissions window on cold reload.
+    const client = new QueryClient()
+    const writer = createIdbPersister(viewer)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "servers"), rows.servers)
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "channels"), rows.channels)
+    client.setQueryData(
+      communityKeys.communityDbCollection(viewer, "serverMemberships"),
+      rows.serverMemberships!.slice(0, 1),
+    )
+    client.setQueryData(communityKeys.communityDbCollection(viewer, "channelMemberships"), rows.channelMemberships)
+    client.setQueryData(key, payload)
+    await writer.persistClient(snapshot(client))
+    await writer.retireAuxiliaryScopes([{ kind: "user-visibility", id: "bot_ro" }])
+    writer.stopPersisting()
+
+    const restored = await createIdbPersister(viewer).restoreClient()
+    expect(data(restored, key)).toBeUndefined()
+    client.clear()
+  })
 })

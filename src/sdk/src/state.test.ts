@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { CommunityResourceProfile } from "@alook/shared"
 import {
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_CONTRACT_VERSION,
@@ -1423,24 +1424,71 @@ describe("applyStreamEvent reducer", () => {
       name: "HelperRenamed", aboutMe: "updated own bio", kind: "bot", ownerUserId: "u1", ownedByViewer: true,
     })
 
-    // 5. P1-1: External bot unmask sets kind: "bot" WITHOUT writing illegal isBot/ownerUserId onto member row;
-    // own bot unmask writes isBot: true and ownerUserId: s.me.id.
+    // 5. R5-P0-1 & P0-B: Global profile.update(kind: "bot") MUST NOT unmask masked external bots in servers,
+    // channel messages, non-friend Group DMs, or non-friend historical 1:1 DMs (only public fields sync);
+    // own bots and accepted-friend DMs still update cleanly.
     const afterUnmask = apply(afterOwnBotGuard, {
       type: "community:profile.update",
       userId: "b_ext",
-      name: "ExtBot",
+      name: "ExtBotRenamed",
       discriminator: "1001",
       aboutMe: "Helper again",
-      bannerColor: null,
+      bannerColor: "#223344",
       kind: "bot",
       ownerUserId: "u_bob",
     }).state
-    const unmaskedExtMember = afterUnmask.membersByServer.s1?.[0]
-    expect(unmaskedExtMember?.kind).toBe("bot")
-    expect("isBot" in (unmaskedExtMember ?? {})).toBe(false)
-    expect("ownerUserId" in (unmaskedExtMember ?? {})).toBe(false)
+    const stillMaskedExtMember = afterUnmask.membersByServer.s1?.[0]
+    expect(stillMaskedExtMember).toMatchObject({ name: "ExtBotRenamed", kind: "human" })
+    expect("isBot" in (stillMaskedExtMember ?? {})).toBe(false)
+    expect("ownerUserId" in (stillMaskedExtMember ?? {})).toBe(false)
     expect(afterUnmask.messagesByChannel.c1?.profiles.b_ext).toMatchObject({
-      kind: "bot", aboutMe: "Helper again", ownerUserId: "u_bob",
+      name: "ExtBotRenamed", bannerColor: "#223344", kind: "human", aboutMe: "", ownerUserId: null,
+    })
+    const gdmAfterGlobal = afterUnmask.dms[2]!
+    expect("kind" in gdmAfterGlobal ? gdmAfterGlobal.memberPreviews[0] : null).toMatchObject({
+      name: "ExtBotRenamed", kind: "human", aboutMe: "", ownerUserId: null,
+    })
+    const dmAfterGlobal = afterUnmask.dms[0]!
+    expect("kind" in dmAfterGlobal ? null : dmAfterGlobal.profile).toMatchObject({
+      name: "ExtBotRenamed", kind: "human", aboutMe: "", ownerUserId: null,
+    })
+
+    // Accepted friend 1:1 DM DOES promote on profile.update(kind: "bot").
+    const withAcceptedFriend: AlookStateSnapshot = {
+      ...afterOwnBotGuard,
+      friends: {
+        ...afterOwnBotGuard.friends,
+        accepted: [{ id: "fr_ext", userId: "b_ext", sub: "" }],
+      },
+      messagesByChannel: {
+        ...afterOwnBotGuard.messagesByChannel,
+        dm_ext: {
+          messages: [mkMsg("m_dm_ext", "dm_ext", 1)],
+          profiles: { b_ext: afterOwnBotGuard.messagesByChannel.c1!.profiles.b_ext! },
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          olderCursor: null,
+          newerCursor: null,
+          latestSeq: 1,
+        },
+      },
+    }
+    const afterFriendDmUnmask = apply(withAcceptedFriend, {
+      type: "community:profile.update",
+      userId: "b_ext",
+      name: "ExtBotFriend",
+      discriminator: "1001",
+      aboutMe: "Friend bio",
+      bannerColor: "#223344",
+      kind: "bot",
+      ownerUserId: "u_bob",
+    }).state
+    const friendDm = afterFriendDmUnmask.dms[0]!
+    expect("kind" in friendDm ? null : friendDm.profile).toMatchObject({
+      name: "ExtBotFriend", kind: "bot", aboutMe: "Friend bio", ownerUserId: "u_bob",
+    })
+    expect(afterFriendDmUnmask.messagesByChannel.dm_ext?.profiles.b_ext).toMatchObject({
+      name: "ExtBotFriend", kind: "bot", aboutMe: "Friend bio", ownerUserId: "u_bob",
     })
     const afterOwnUnmask = apply(afterUnmask, {
       type: "community:profile.update",
@@ -1501,13 +1549,26 @@ describe("applyStreamEvent reducer", () => {
       })
       expect(snapRes.state.presence.onlineUserIds).not.toContain("b2")
 
-      // 2. bot.runtime_update removes removedBotIds from bots & presence.
-      const updRes = apply(snapRes.state, {
+      // 2. R5-P1-4: bot.runtime_update marks removedBotIds offline + clears Working + prunes presence
+      // WITHOUT deleting from bots (preserving deactivated bots) and requests refresh: "bots".
+      const workingAgain: AlookStateSnapshot = {
+        ...snapRes.state,
+        bots: {
+          ...snapRes.state.bots,
+          b1: { ...snapRes.state.bots.b1!, statusEmoji: "⚡", statusText: "Working" },
+        },
+      }
+      const updRes = apply(workingAgain, {
         type: "community:bot.runtime_update",
         bots: [],
         removedBotIds: ["b1"],
       })
-      expect(updRes.state.bots.b1).toBeUndefined()
+      expect(updRes.refresh).toBe("bots")
+      expect(updRes.state.bots.b1).toMatchObject({
+        presence: "offline",
+        statusEmoji: null,
+        statusText: null,
+      })
       expect(updRes.state.presence.onlineUserIds).not.toContain("b1")
 
       // 3. P2-1: stale machine.created (offline, lastSeenAt: null or older timestamp) preserves live status.
@@ -1573,12 +1634,13 @@ describe("applyStreamEvent reducer", () => {
         await flush()
         expect(botsCalls).toBe(2)
 
-        // While GET /bots is in-flight, b1 goes offline and b2 is removed via runtime_update.
+        // While GET /bots is in-flight, b1 goes offline and b2 is deactivated/removed via runtime_update.
         ws.emitEvent({ type: "community:presence.update", userId: "b1", online: false })
         ws.emitEvent({ type: "community:bot.runtime_update", bots: [], removedBotIds: ["b2"] })
         await flush()
 
-        // Stale HTTP response still reports b1 online+Working and b2 present.
+        // Stale HTTP response still reports b1 online+Working and b2 active; replay marks both offline+cleared
+        // and schedules trailing refresh because removedBotIds requested refresh: "bots".
         resolveRefresh(jsonRes({
           bots: [
             { ...workingBot, runtimeConfigRevision: 2 },
@@ -1593,9 +1655,257 @@ describe("applyStreamEvent reducer", () => {
           statusText: null,
           runtimeConfigRevision: 2,
         })
-        expect(liveState.getSnapshot().bots.b2).toBeUndefined()
+        expect(liveState.getSnapshot().bots.b2).toMatchObject({
+          presence: "offline",
+          statusEmoji: null,
+          statusText: null,
+        })
       } finally {
         liveState.close()
+      }
+    },
+  )
+
+  it(
+    "R5-P0-1/P1-2/P1-3/P1-4: blocks cross-server unmask, masks threads, prunes pages/friends, keeps deactivated bots",
+    async () => {
+      const fx = makeFixtures()
+      const visibleBot: CommunityResourceProfile = {
+        ...fx.friend,
+        id: "b_ext",
+        name: "ExtBot",
+        aboutMe: "secret bio",
+        kind: "bot",
+        ownerUserId: "u_bob",
+        ownerHandle: "Bob#0002",
+        ownedByViewer: false,
+        botRuntime: "claude",
+        statusEmoji: "⚡",
+        statusText: "Working",
+      }
+      const maskedBot: CommunityResourceProfile = {
+        ...visibleBot,
+        aboutMe: "",
+        kind: "human",
+        ownerUserId: null,
+        ownerHandle: null,
+        botRuntime: null,
+        statusEmoji: null,
+        statusText: null,
+      }
+      const msgPage = (
+        channelId: string,
+        messages: ReturnType<typeof mkMsg>[],
+        profiles: Record<string, CommunityResourceProfile>,
+      ) => ({
+        messages,
+        profiles,
+        hasMoreOlder: false,
+        hasMoreNewer: false,
+        olderCursor: null,
+        newerCursor: null,
+        latestSeq: messages.at(-1)?.seq ?? 0,
+      })
+
+      // 1. P0-1: Global profile.update(kind: "bot") updates visible s1 + accepted friend Group DM
+      // while NEVER unmasking masked s2 or non-friend Group DM.
+      const sP01: AlookStateSnapshot = {
+        ...baseState(),
+        servers: { s1: fx.srv, s2: { ...fx.srv, id: "s2", name: "S2" } },
+        channels: {
+          c1: fx.ch1,
+          c2: mkCh("c2", "s2"),
+          gdm1: fx.gdmCh,
+        },
+        membersByServer: {
+          s1: [{
+            ...visibleBot,
+            id: "m_s1", userId: "b_ext", role: "member", status: "online", sub: "", isBot: true,
+            ownerUserId: "u_bob", statusEmoji: "⚡", statusText: "Working",
+          }],
+          s2: [{
+            ...maskedBot,
+            id: "m_s2", userId: "b_ext", role: "member", status: "online", sub: "",
+            ownerUserId: undefined, statusEmoji: null, statusText: null,
+          }],
+        },
+        messagesByChannel: {
+          c1: msgPage("c1", [mkMsg("m1", "c1", 1)], { b_ext: visibleBot }),
+          c2: msgPage("c2", [mkMsg("m2", "c2", 1)], { b_ext: maskedBot }),
+          gdm1: msgPage("gdm1", [mkMsg("m3", "gdm1", 1)], { b_ext: maskedBot }),
+        },
+        dms: [{ ...fx.gdm, id: "gdm1", memberPreviews: [maskedBot] }],
+      }
+      const afterP01 = apply(sP01, {
+        type: "community:profile.update",
+        userId: "b_ext",
+        name: "ExtBotV2",
+        discriminator: "1001",
+        aboutMe: "leaked bio",
+        bannerColor: "#abcdef",
+        kind: "bot",
+        ownerUserId: "u_bob",
+      }).state
+      expect(afterP01.membersByServer.s1?.[0]).toMatchObject({ name: "ExtBotV2", kind: "bot" })
+      expect(afterP01.messagesByChannel.c1?.profiles.b_ext).toMatchObject({
+        name: "ExtBotV2", kind: "bot", aboutMe: "leaked bio", ownerUserId: "u_bob",
+      })
+      expect(afterP01.membersByServer.s2?.[0]).toMatchObject({ name: "ExtBotV2", kind: "human" })
+      expect(afterP01.messagesByChannel.c2?.profiles.b_ext).toMatchObject({
+        name: "ExtBotV2", kind: "human", aboutMe: "", ownerUserId: null, bannerColor: "#abcdef",
+      })
+      expect(afterP01.messagesByChannel.gdm1?.profiles.b_ext).toMatchObject({
+        name: "ExtBotV2", kind: "human", aboutMe: "", ownerUserId: null,
+      })
+      const gdmPreview = afterP01.dms[0]!
+      expect("kind" in gdmPreview ? gdmPreview.memberPreviews[0] : null).toMatchObject({
+        name: "ExtBotV2", kind: "human", aboutMe: "", ownerUserId: null,
+      })
+
+      // 2. P1-2: Server-scoped member.update masks un-indexed child thread (absent from s.channels) fail-closed,
+      // while sparing threads resolved to another server (via loaded parent message) and DM threads.
+      const parentS2Msg = {
+        ...mkMsg("m_p2", "c2", 1),
+        thread: { id: "th_s2", name: "S2 thread", messageCount: 1, participants: [] },
+      }
+      const parentDmMsg = {
+        ...mkMsg("m_dm", "dm1", 1),
+        thread: { id: "th_dm", name: "DM thread", messageCount: 1, participants: [] },
+      }
+      const sP12: AlookStateSnapshot = {
+        ...sP01,
+        dms: [fx.dm],
+        messagesByChannel: {
+          c2: msgPage("c2", [parentS2Msg], { b_ext: visibleBot }),
+          dm1: msgPage("dm1", [parentDmMsg], { b_ext: visibleBot }),
+          th_unknown_s1: msgPage("th_unknown_s1", [mkMsg("m_t1", "th_unknown_s1", 1)], { b_ext: visibleBot }),
+          th_s2: msgPage("th_s2", [mkMsg("m_t2", "th_s2", 1)], { b_ext: visibleBot }),
+          th_dm: msgPage("th_dm", [mkMsg("m_td", "th_dm", 1)], { b_ext: visibleBot }),
+        },
+      }
+      const afterP12 = apply(sP12, {
+        type: "community:member.update",
+        serverId: "s1",
+        memberId: "",
+        userId: "b_ext",
+        changes: {},
+      }).state
+      expect(afterP12.messagesByChannel.th_unknown_s1?.profiles.b_ext).toMatchObject({
+        kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null,
+      })
+      expect(afterP12.messagesByChannel.th_s2?.profiles.b_ext?.kind).toBe("bot")
+      expect(afterP12.messagesByChannel.th_dm?.profiles.b_ext?.kind).toBe("bot")
+
+      // 3. P1-3 (messages): loadChannel(older=false) prunes unreferenced old bot profile while retaining
+      // profiles referenced by live-tail messages (authorId, replyTo, thread participants, approval).
+      let listCall = 0
+      let friendsRemoved = false
+      let deactivatedBotsCall = 0
+      const uTailReply: CommunityResourceProfile = { ...fx.friend, id: "u_rep", name: "Replier" }
+      const uTailPart: CommunityResourceProfile = { ...fx.friend, id: "u_part", name: "Participant" }
+      const uTailAppr: CommunityResourceProfile = { ...fx.friend, id: "u_appr", name: "Approver" }
+      const deactivatedBot = { ...fx.bot, id: "b_deact", name: "DeactBot", isActive: true, presence: "online" }
+      const deletedBot = { ...fx.bot, id: "b_del", name: "DelBot", isActive: true, presence: "online" }
+      const { fetcher } = createMockFetch({
+        "/api/community/channels/c1/messages": () => {
+          listCall += 1
+          if (listCall === 1) {
+            return jsonRes({
+              ...fx.msgPage([mkMsg("m1", "c1", 1)], 1),
+              profiles: [visibleBot, fx.friend],
+            })
+          }
+          return jsonRes({
+            ...fx.msgPage([mkMsg("m2", "c1", 2)], 2),
+            profiles: [fx.friend],
+          })
+        },
+        "/api/community/friends/accepted": () => jsonRes({
+          contractVersion: C,
+          friends: friendsRemoved
+            ? [{ id: "f_u2", userId: "u2", sub: "" }]
+            : [
+                { id: "f_u2", userId: "u2", sub: "" },
+                { id: "f_b", userId: "b_ext", sub: "" },
+              ],
+          resources: { ...fx.bundle, profiles: friendsRemoved ? [fx.friend] : [fx.friend, visibleBot] },
+        }),
+        "/api/community/friends/pending": () => jsonRes({
+          contractVersion: C,
+          pending: [{ id: "p_u3", userId: "u_pend", kind: "incoming", sub: "" }],
+          resources: { ...fx.bundle, profiles: [{ ...fx.friend, id: "u_pend", name: "Pending" }] },
+        }),
+        "/api/community/friends/blocked": () => jsonRes({
+          contractVersion: C,
+          blocked: [{ id: "blk_u4", userId: "u_blk", sub: "" }],
+          resources: { ...fx.bundle, profiles: [{ ...fx.friend, id: "u_blk", name: "Blocked" }] },
+        }),
+        "/api/community/bots": () => {
+          deactivatedBotsCall += 1
+          if (deactivatedBotsCall === 1) return jsonRes({ bots: [deactivatedBot, deletedBot] })
+          return jsonRes({ bots: [{ ...deactivatedBot, isActive: false, presence: "offline" }] })
+        },
+      })
+      const live = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await live.start()
+        await live.loadChannel("c1")
+        await flush()
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        expect(live.getSnapshot().messagesByChannel.c1?.profiles.b_ext?.kind).toBe("bot")
+        expect(live.getSnapshot().friends.profiles.b_ext?.kind).toBe("bot")
+
+        // Emit a live-tail message (seq 3) referencing u_rep, u_part, u_appr; reload page (latestSeq 2) drops b_ext
+        // while keeping live-tail referenced profiles.
+        ws.emitEvent({
+          type: "community:message.create",
+          schemaVersion: C,
+          channelId: "c1",
+          serverId: "s1",
+          message: {
+            ...mkMsg("m3", "c1", 3),
+            replyTo: { id: "m2", authorId: "u_rep", deleted: false },
+            thread: { id: "th_live", name: "Live", messageCount: 1, participants: [{ id: "u_part" }] },
+            approval: { otherProfile: { id: "u_appr" }, botProfile: null, waitingOnProfile: null },
+          },
+          profiles: [uTailReply, uTailPart, uTailAppr],
+        })
+        await flush()
+        await live.loadChannel("c1")
+        const c1Profiles = live.getSnapshot().messagesByChannel.c1?.profiles ?? {}
+        expect(c1Profiles.b_ext).toBeUndefined()
+        expect(c1Profiles.u2).toBeDefined()
+        expect(c1Profiles.u_rep).toBeDefined()
+        expect(c1Profiles.u_part).toBeDefined()
+        expect(c1Profiles.u_appr).toBeDefined()
+
+        // 4. P1-3 (friends): Unfriending b_ext + refresh prunes b_ext from friends.profiles
+        // while keeping active accepted, pending, and blocked profiles.
+        friendsRemoved = true
+        ws.emitEvent({ type: "community:friend.unblock", userId: "u2" })
+        await flush()
+        await flush()
+        expect(live.getSnapshot().friends.profiles.b_ext).toBeUndefined()
+        expect(live.getSnapshot().friends.profiles.u2).toBeDefined()
+        expect(live.getSnapshot().friends.profiles.u_pend).toBeDefined()
+        expect(live.getSnapshot().friends.profiles.u_blk).toBeDefined()
+
+        // 5. P1-4: runtime_update removedBotIds keeps deactivated bot (isActive: false) after GET /bots
+        // while removing truly deleted bot.
+        ws.emitEvent({
+          type: "community:bot.runtime_update",
+          bots: [],
+          removedBotIds: ["b_deact", "b_del"],
+        })
+        await flush()
+        await flush()
+        expect(live.getSnapshot().bots.b_deact).toMatchObject({
+          id: "b_deact", isActive: false, presence: "offline",
+        })
+        expect(live.getSnapshot().bots.b_del).toBeUndefined()
+      } finally {
+        live.close()
       }
     },
   )

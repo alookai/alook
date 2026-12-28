@@ -123,9 +123,35 @@ export function mergeMessagesPage(
   prev: AlookStateChannelMessages | undefined, page: AlookMessagesPage, older: boolean,
 ): AlookStateChannelMessages {
   const map = new Map(page.messages.map((m) => [m.id, m]))
-  for (const m of prev?.messages ?? []) if (older || (m.seq > page.latestSeq && !map.has(m.id))) map.set(m.id, m)
+  const retainedPrev: CommunityMessageResource[] = []
+  for (const m of prev?.messages ?? []) {
+    if (older || (m.seq > page.latestSeq && !map.has(m.id))) {
+      map.set(m.id, m)
+      retainedPrev.push(m)
+    }
+  }
+  const pageProfiles = byId(page.profiles)
+  let profiles: Record<string, CommunityResourceProfile>
+  if (older || !prev) {
+    profiles = { ...(prev?.profiles ?? {}), ...pageProfiles }
+  } else {
+    profiles = { ...pageProfiles }
+    const keepProfile = (id: string | undefined) => {
+      if (id && !profiles[id] && prev.profiles[id]) profiles[id] = prev.profiles[id]!
+    }
+    for (const m of retainedPrev) {
+      keepProfile(m.authorId)
+      if (m.replyTo?.deleted !== true) keepProfile(m.replyTo?.authorId)
+      for (const p of m.thread?.participants ?? []) keepProfile(p.id)
+      if (m.approval) {
+        keepProfile(m.approval.otherProfile?.id)
+        keepProfile(m.approval.botProfile?.id)
+        keepProfile(m.approval.waitingOnProfile?.id)
+      }
+    }
+  }
   return {
-    messages: [...map.values()].sort(bySeq), profiles: { ...(prev?.profiles ?? {}), ...byId(page.profiles) },
+    messages: [...map.values()].sort(bySeq), profiles,
     hasMoreOlder: page.hasMoreOlder, hasMoreNewer: prev && older ? prev.hasMoreNewer : page.hasMoreNewer,
     olderCursor: page.olderCursor ?? null, newerCursor: prev && older ? prev.newerCursor : (page.newerCursor ?? null),
     latestSeq: Math.max(prev?.latestSeq ?? 0, page.latestSeq),
@@ -231,7 +257,7 @@ const patchBotIfChanged = (
 }
 
 const isMemberBotLike = (m: AlookStateServerMember): boolean =>
-  m.kind === "bot" || m.isBot === true || m.ownerUserId !== undefined || m.addRestrictedReason !== undefined
+  m.kind === "bot" || m.isBot === true || Boolean(m.ownerUserId) || Boolean(m.addRestrictedReason)
 
 const isProfileBotLike = (p: CommunityResourceProfile): boolean =>
   p.kind === "bot" || Boolean(p.ownerUserId) || p.ownedByViewer === true || Boolean(p.botRuntime)
@@ -256,16 +282,30 @@ const maskResourceProfileToHuman = (p: CommunityResourceProfile): CommunityResou
 const patchResourceProfile = (
   p: CommunityResourceProfile,
   ev: Ev<"community:profile.update">,
-  preserveOwnBot: boolean,
+  options: { preserveOwnBot: boolean; allowBotPromotion: boolean },
 ): CommunityResourceProfile => {
-  const base = { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor }
+  const publicFields = { name: ev.name, discriminator: ev.discriminator, bannerColor: ev.bannerColor }
   if (ev.kind === "human") {
-    if (preserveOwnBot) return { ...p, ...base }
+    if (options.preserveOwnBot) return { ...p, ...publicFields, aboutMe: ev.aboutMe }
     return isProfileBotLike(p)
-      ? { ...maskResourceProfileToHuman(p), ...base }
-      : { ...p, ...base, kind: "human" }
+      ? { ...maskResourceProfileToHuman(p), ...publicFields, aboutMe: ev.aboutMe }
+      : { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "human" }
   }
-  return { ...p, ...base, kind: "bot", ownerUserId: ev.ownerUserId }
+  if (!options.allowBotPromotion && !isProfileBotLike(p)) {
+    return { ...p, ...publicFields }
+  }
+  return { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "bot", ownerUserId: ev.ownerUserId }
+}
+
+const resolveChannelServerId = (s: AlookStateSnapshot, chId: string): string | null | undefined => {
+  if (chId in s.channels) return s.channels[chId]!.serverId
+  if (s.dms.some((d) => d.id === chId)) return null
+  for (const [parentId, loaded] of Object.entries(s.messagesByChannel)) {
+    if (parentId === chId || !loaded.messages.some((m) => m.thread?.id === chId)) continue
+    if (parentId in s.channels) return s.channels[parentId]!.serverId
+    if (s.dms.some((d) => d.id === parentId)) return null
+  }
+  return undefined
 }
 
 const updatePresenceForUser = (
@@ -317,8 +357,15 @@ const applyBotRuntimeEntries = (
   let presence = s.presence
   let needsRefresh = false
   if (removedSet.size > 0) {
-    const nextBots = omitKeys(bots, removedSet)
-    if (Object.keys(nextBots).length !== Object.keys(bots).length) bots = nextBots
+    needsRefresh = true
+    for (const botId of removedSet) {
+      const existing = bots[botId]
+      if (!existing) continue
+      bots = patchBotIfChanged(bots, botId, {
+        presence: "offline",
+        ...clearStaleBotActivityPatch(existing),
+      })
+    }
     presence = removePresenceForUsers(presence, removedSet)
   }
   const seenIds = new Set<string>()
@@ -516,7 +563,8 @@ const HANDLERS: Handlers = {
           maskMemberToHuman,
         ))
       const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
-        if (s.channels[chId]?.serverId !== ev.serverId) return null
+        const knownServerId = resolveChannelServerId(s, chId)
+        if (knownServerId !== undefined && knownServerId !== ev.serverId) return null
         const existing = ch.profiles[uid]
         if (
           !existing
@@ -590,11 +638,13 @@ const HANDLERS: Handlers = {
   ),
   "community:profile.update": (s, ev) => {
     const isOwnBot = ev.userId in s.bots || Boolean(s.me && ev.ownerUserId === s.me.id)
+    const isAcceptedFriend = s.friends.accepted.some((f) => f.userId === ev.userId)
     const isOwnBotProfile = (p: CommunityResourceProfile) =>
       isOwnBot || p.ownedByViewer === true || Boolean(s.me && p.ownerUserId === s.me.id)
     const isOwnBotMember = (m: AlookStateServerMember) =>
       isOwnBot || Boolean(s.me && m.ownerUserId === s.me.id)
-    const patchProfile = (p: CommunityResourceProfile) => patchResourceProfile(p, ev, isOwnBotProfile(p))
+    const patchProfile = (p: CommunityResourceProfile, allowBotPromotion: boolean) =>
+      patchResourceProfile(p, ev, { preserveOwnBot: isOwnBotProfile(p), allowBotPromotion })
     const base = patchUser(
       s, ev.userId,
       { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor },
@@ -608,6 +658,9 @@ const HANDLERS: Handlers = {
             ? { ...maskMemberToHuman(m), name: ev.name, discriminator: ev.discriminator }
             : { ...m, name: ev.name, discriminator: ev.discriminator, kind: "human" }
         }
+        if (!isOwnBot && !isMemberBotLike(m)) {
+          return { ...m, name: ev.name, discriminator: ev.discriminator }
+        }
         return {
           ...m,
           name: ev.name,
@@ -616,25 +669,40 @@ const HANDLERS: Handlers = {
           ...(s.me && ev.ownerUserId === s.me.id ? { isBot: true as const, ownerUserId: ev.ownerUserId } : {}),
         }
       }))
-    const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch) => {
+    const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
       const existing = ch.profiles[ev.userId]
-      return existing ? { ...ch, profiles: setKey(ch.profiles, ev.userId, patchProfile(existing)) } : null
+      if (!existing) return null
+      const isDmSurface =
+        s.channels[chId]?.type === "dm"
+        || s.channels[chId]?.type === "group_dm"
+        || s.dms.some((d) => d.id === chId)
+      return {
+        ...ch,
+        profiles: setKey(ch.profiles, ev.userId, patchProfile(existing, isOwnBot || (isDmSurface && isAcceptedFriend))),
+      }
     })
     const existingFriend = s.friends.profiles[ev.userId]
     const nextFriends = existingFriend
-      ? { ...s.friends, profiles: setKey(s.friends.profiles, ev.userId, patchProfile(existingFriend)) }
+      ? {
+          ...s.friends,
+          profiles: setKey(s.friends.profiles, ev.userId, patchProfile(existingFriend, isOwnBot || isAcceptedFriend)),
+        }
       : null
     let dmsChanged = false
     const nextDms = s.dms.map((dm) => {
       if ("kind" in dm) {
-        const previews = replaceBy(dm.memberPreviews, (p) => p.id === ev.userId, patchProfile)
+        const previews = replaceBy(
+          dm.memberPreviews,
+          (p) => p.id === ev.userId,
+          (p) => patchProfile(p, isOwnBot || isAcceptedFriend),
+        )
         if (!previews) return dm
         dmsChanged = true
         return { ...dm, memberPreviews: previews }
       }
       if (dm.profile.id !== ev.userId) return dm
       dmsChanged = true
-      return { ...dm, profile: patchProfile(dm.profile) }
+      return { ...dm, profile: patchProfile(dm.profile, isOwnBot || isAcceptedFriend) }
     })
     if (base === s && !nextMembersByServer && !nextMessagesByChannel && !nextFriends && !dmsChanged) return s
     return {

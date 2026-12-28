@@ -301,3 +301,83 @@ it("retires a confirmed deleted user and fences older HTTP, resource seeds and r
   expect(registry.collections.profiles.get("deleted")?.name).toBe("New confirmed read")
   expect(disk.name).toBe("Peer")
 })
+
+describe("R5-P0-4 human masking clears stale bot status without erasing known human status", () => {
+  it("writes explicit null status when cold or transitioning bot->human, while preserving known human status", () => {
+    writeCommunityProfilePatches([{
+      id: "cold_human",
+      identityAbout: { name: "Cold", discriminator: "0001", kind: "human" },
+      avatar: { avatar: null, avatarVersion: 0 },
+    }], registry)
+    expect(registry.collections.profiles.get("cold_human")).toMatchObject({
+      kind: "human",
+      statusEmoji: null,
+      statusText: null,
+    })
+
+    writeCommunityProfilePatches([{
+      id: "cold_human",
+      status: { statusEmoji: "🏖️", statusText: "Vacation" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "cold_human",
+      identityAbout: { name: "ColdRenamed", kind: "human" },
+    }], registry)
+    expect(registry.collections.profiles.get("cold_human")).toMatchObject({
+      name: "ColdRenamed",
+      kind: "human",
+      statusEmoji: "🏖️",
+      statusText: "Vacation",
+    })
+
+    writeCommunityProfilePatches([{
+      id: "masked_bot",
+      identityAbout: { name: "MaskedBot", discriminator: "0002", kind: "bot", ownerUserId: "u_bob", aboutMe: "bio" },
+      avatar: { avatar: null, avatarVersion: 0 },
+      status: { statusEmoji: "⚡", statusText: "Working" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "masked_bot",
+      identityAbout: { name: "MaskedBot", discriminator: "0002", kind: "human" },
+    }], registry)
+    expect(registry.collections.profiles.get("masked_bot")).toMatchObject({
+      kind: "human",
+      ownerUserId: null,
+      aboutMe: "",
+      statusEmoji: null,
+      statusText: null,
+    })
+
+    // R5-R2 P1-C: pending custom human status arriving before cold identity seed is preserved,
+    // while pending bot Working activity is still cleared when seeded as masked human.
+    writeCommunityProfilePatches([{
+      id: "cold_pending_human",
+      status: { statusEmoji: "🏖️", statusText: "Vacation" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "cold_pending_human",
+      identityAbout: { name: "PendingHuman", discriminator: "0003", kind: "human" },
+      avatar: { avatar: null, avatarVersion: 0 },
+    }], registry)
+    expect(registry.collections.profiles.get("cold_pending_human")).toMatchObject({
+      kind: "human",
+      statusEmoji: "🏖️",
+      statusText: "Vacation",
+    })
+
+    writeCommunityProfilePatches([{
+      id: "cold_pending_bot",
+      status: { statusEmoji: "⚡", statusText: "Working" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "cold_pending_bot",
+      identityAbout: { name: "PendingBot", discriminator: "0004", kind: "human" },
+      avatar: { avatar: null, avatarVersion: 0 },
+    }], registry)
+    expect(registry.collections.profiles.get("cold_pending_bot")).toMatchObject({
+      kind: "human",
+      statusEmoji: null,
+      statusText: null,
+    })
+  })
+})

@@ -195,6 +195,7 @@ function hasActiveServerQuery(queryClient: QueryClient, serverId: string) {
     || hasActiveQuery(queryClient, communityKeys.invites(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.bans(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.invitableFriends(serverId), true)
+    || hasActiveQuery(queryClient, communityKeys.serverMyPreferences(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.forumSidebarThreads(serverId), true)
 }
 
@@ -205,6 +206,7 @@ export const EXACT_SERVER_QUERY_FAMILIES = new Set([
   "invites",
   "bans",
   "invitable-friends",
+  "my-preferences",
 ])
 
 const isDerivedServerFamilyKey = (key: QueryKey, serverId?: string) =>
@@ -271,6 +273,7 @@ function reconcileCachedServer(
     communityKeys.invites(serverId),
     communityKeys.bans(serverId),
     communityKeys.invitableFriends(serverId),
+    communityKeys.serverMyPreferences(serverId),
   ]
   const tasks: Promise<unknown>[] = [
     queryClient.invalidateQueries({
@@ -373,6 +376,14 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
       refreshForumPostCounts(queryClient, activeServerId)
       await reconcileCachedServer(queryClient, activeServerId, true)
     }))
+  }
+  if (hasActiveQuery(queryClient, communityKeys.allServerMyPreferences(), true)) {
+    tasks.push(joinOrStartForegroundRun(
+      queryClient,
+      "all-server-my-preferences",
+      "all-server-my-preferences",
+      () => invalidateQueryKey(queryClient, communityKeys.allServerMyPreferences(), "active", true),
+    ))
   }
   if (tasks.length === 0) return
   await Promise.allSettled(tasks)
@@ -706,10 +717,21 @@ function policyExecutors(
       const skipServersListInvalidation = Boolean(
         reusableRail && queryClient.getQueryCache().find({ queryKey: communityKeys.servers(), exact: true }),
       )
+      const hasAllServerPrefs = Boolean(
+        queryClient.getQueryCache().find({ queryKey: communityKeys.allServerMyPreferences(), exact: true }),
+      )
       return settleOrThrow([
         skipServersListInvalidation
           ? (reusableRail!.completedAt === null ? reusableRail!.promise : Promise.resolve())
           : invalidateQueryKey(queryClient, communityKeys.servers(), "active", true),
+        ...(hasAllServerPrefs
+          ? [reuseOrRunForegroundTask(
+              queryClient,
+              "all-server-my-preferences",
+              "all-server-my-preferences",
+              () => invalidateQueryKey(queryClient, communityKeys.allServerMyPreferences(), "active", true),
+            )]
+          : []),
         ...serverIds.map((serverId) => {
           if (serverId === activeServerId && reusableActiveServer) {
             return reusableActiveServer.completedAt === null ? reusableActiveServer.promise : Promise.resolve()

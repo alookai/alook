@@ -3,7 +3,12 @@ import type {
   CommunityProfilePatch,
 } from "@/lib/community/models/people"
 import type { MessageInput } from "@/lib/community/models/message"
-import { canonicalCommunityUserImage, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  isBotActivityActive,
+  type CommunityResourceProfile,
+  type FriendApprovalPayload,
+} from "@alook/shared"
 import {
   type CommunityDbRegistry,
 } from "@/lib/community-db/collections"
@@ -209,7 +214,19 @@ export function writeCommunityProfilePatches(
     const fields = {
       ...known, id: patch.id,
       ...(identityAbout?.kind === "human"
-        ? { ownerUserId: null, ownerHandle: null, ownedByViewer: false, botRuntime: null, aboutMe: "" }
+        ? {
+            ownerUserId: null,
+            ownerHandle: null,
+            ownedByViewer: false,
+            botRuntime: null,
+            aboutMe: "",
+            ...(status === undefined
+              && (known.kind === "bot"
+                || (current === undefined && known.statusEmoji === undefined && known.statusText === undefined)
+                || isBotActivityActive(known.statusEmoji, known.statusText))
+              ? { statusEmoji: null, statusText: null }
+              : {}),
+          }
         : {}),
       ...Object.fromEntries(Object.entries({ ...identityAbout, ...incomingAvatar, ...status, ...card }).filter(([, value]) => value !== undefined)),
       ...(registry.runtime.ws.get().presenceByUserId.has(patch.id) ? { presence: registry.runtime.ws.get().presenceByUserId.get(patch.id) } : {}),

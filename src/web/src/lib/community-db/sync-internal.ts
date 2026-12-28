@@ -509,6 +509,17 @@ export async function restoreCommunityCollections(registry: CommunityDbRegistry,
           const diskVersion = diskProfile.avatarVersion ?? -1
           const newer = currentVersion > diskVersion ? currentProfile : diskVersion > currentVersion ? diskProfile : undefined
           if (newer) Object.assign(merged, { avatar: newer.avatar, avatarVersion: newer.avatarVersion })
+          if (state && state.dataUpdatedAt > 0 && currentProfile.kind === "human" && diskProfile.kind === "bot") {
+            Object.assign(merged, {
+              ownerUserId: null,
+              ownerHandle: null,
+              ownedByViewer: false,
+              botRuntime: null,
+              aboutMe: currentProfile.aboutMe ?? "",
+              statusEmoji: currentProfile.statusEmoji ?? null,
+              statusText: currentProfile.statusText ?? null,
+            })
+          }
         }
         next.set(id, schema.parse(merged))
       } else if (!excluded(name, row)) {

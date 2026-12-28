@@ -14,6 +14,16 @@ import { useShellProfileController } from "./use-shell-profile-controller"
 const mocks = vi.hoisted(() => ({
   pathname: "/c/me/bots",
   search: "",
+  friendsLoaded: true,
+  friendsList: [{
+    id: "remote",
+    userId: "remote",
+    name: "Remote",
+    discriminator: "0001",
+    avatar: "R",
+    sub: "seed",
+  }] as Array<Record<string, unknown>>,
+  blockedList: [] as Array<Record<string, unknown>>,
   serverMembers: [{
     id: "remote",
     userId: "remote",
@@ -84,7 +94,12 @@ vi.mock("@/stores/community/message-stream", async (importOriginal) => ({ ...awa
   }),
 }))
 vi.mock("@/hooks/community/use-friends", () => ({
-  useFriends: () => ({ data: { ids: ["remote"] }, friends: [{ id: "remote", userId: "remote", name: "Remote", discriminator: "0001", avatar: "R", sub: "seed" }], pending: [], blocked: [] }),
+  useFriends: () => ({
+    data: mocks.friendsLoaded ? { ids: mocks.friendsList.map((f) => String(f.userId)) } : undefined,
+    friends: mocks.friendsList,
+    pending: [],
+    blocked: mocks.blockedList,
+  }),
 }))
 vi.mock("@/hooks/community/use-server-members", () => ({
   useServerMembers: () => ({ members: mocks.serverMembers }),
@@ -174,6 +189,16 @@ describe("useShellProfileController", () => {
   beforeEach(() => {
     mocks.pathname = "/c/me/bots"
     mocks.search = ""
+    mocks.friendsLoaded = true
+    mocks.friendsList = [{
+      id: "remote",
+      userId: "remote",
+      name: "Remote",
+      discriminator: "0001",
+      avatar: "R",
+      sub: "seed",
+    }]
+    mocks.blockedList = []
     mocks.serverMembers = [{
       id: "remote",
       userId: "remote",
@@ -933,6 +958,10 @@ describe("useShellProfileController", () => {
   })
 
   it("enables Group DM and side-thread hidden preview for own bots while excluding 1:1 DMs and Home", async () => {
+    mocks.friendsList = [
+      { id: "self-bot:bot_own", userId: "bot_own", name: "Helper", discriminator: "4242", avatar: "H", sub: "" },
+      { id: "rel-bot-friend", userId: "bot_friend", name: "Buddy", discriminator: "7777", avatar: "B", sub: "" },
+    ]
     const ownedBotProfile = {
       id: "bot_own",
       name: "Helper",
@@ -1160,4 +1189,201 @@ describe("useShellProfileController", () => {
     expect(hook.current.profileMaskedStatus).toBeNull()
     hook.renderer.unmount()
   })
+
+  it(
+    "R5-P0-3: Group DM and side-thread profile cards stay fail-closed for non-friend bots even with global bot cache",
+    async () => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.friendsLoaded = false
+      mocks.friendsList = []
+      mocks.blockedList = []
+      mocks.pathname = "/c/me/grp_1"
+      const hook = await renderController({ view: "dm", activeServerId: undefined })
+      await act(async () => {
+        await writeCommunityCollectionRows(
+          hook.registry,
+          "channels",
+          [
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_1", type: "group_dm", serverId: null, name: "Crew",
+            })),
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_th_1",
+              type: "thread",
+              serverId: null,
+              parentChannelId: "grp_1",
+              parentMessageId: "m_1",
+              name: "Side topic",
+            })),
+          ],
+          (row) => row.id,
+        )
+        // Seed global bot identity from another open server (hideMyBots=false).
+        writeCommunityProfilePatches([{
+          id: "bot_stranger",
+          identityAbout: {
+            name: "StealthBot",
+            discriminator: "8888",
+            aboutMe: "secret bot bio",
+            kind: "bot",
+            ownerUserId: "u_alice",
+          },
+          avatar: { avatar: null, avatarVersion: 0 },
+          status: { statusEmoji: "⚡", statusText: "Working" },
+          card: {
+            mutualServers: 2,
+            ownerHandle: "Alice#0001",
+            ownedByViewer: false,
+            botRuntime: "claude",
+          },
+        }], hook.registry)
+      })
+
+      // 1. Before friends loads (!relationshipKnown): fail-closed, identity undefined, zero /profile fetch.
+      await act(async () =>
+        hook.current.openProfile("StealthBot", { clientX: 5, clientY: 6 } as never, "8888", "bot_stranger"),
+      )
+      expect(hook.current.profile?.data).toMatchObject({
+        userId: "bot_stranger",
+        scoped: true,
+        mutual: 0,
+        about: "",
+        statusEmoji: null,
+        statusText: null,
+        identity: undefined,
+      })
+      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
+
+      // 2. Once friends loads and bot_stranger is NOT a friend: masked human card, zero /profile fetch.
+      mocks.friendsLoaded = true
+      await hook.rerender()
+      expect(hook.current.profile?.data).toMatchObject({
+        userId: "bot_stranger",
+        scoped: true,
+        mutual: 0,
+        about: "",
+        statusEmoji: null,
+        statusText: null,
+        identity: { kind: "human" },
+      })
+      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
+
+      // 3. Inside a Group DM side-thread with a blocked bot: still fail-closed human card, zero /profile fetch.
+      mocks.pathname = "/c/me/grp_th_1"
+      mocks.blockedList = [{ id: "blocked:bot_stranger", userId: "bot_stranger", name: "StealthBot" }]
+      await hook.rerender()
+      expect(hook.current.profile?.data).toMatchObject({
+        userId: "bot_stranger",
+        scoped: true,
+        mutual: 0,
+        about: "",
+        statusEmoji: null,
+        statusText: null,
+        identity: { kind: "human" },
+      })
+      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
+      hook.renderer.unmount()
+    },
+  )
+
+  it(
+    "R5-R2 P0-A & P1-A: cold Group DM side-thread without parent stays fail-closed while own bot loads via ownerUserId",
+    async () => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.friendsLoaded = false
+      mocks.friendsList = []
+      mocks.blockedList = []
+      mocks.pathname = "/c/me/grp_cold_th"
+      mocks.query.mockImplementation((path: string) => {
+        if (path.includes("/bot_own_cold/profile")) {
+          return {
+            id: "bot_own_cold",
+            name: "OwnCold",
+            discriminator: "4242",
+            image: null,
+            avatarVersion: 0,
+            bannerColor: null,
+            aboutMe: "Own bio",
+            mutualServers: 1,
+            statusEmoji: null,
+            statusText: null,
+            kind: "bot",
+            runtime: "claude",
+            ownerProfile: { id: "self", handle: "Self#0001" },
+            ownedByViewer: true,
+          }
+        }
+        return { id: "other", kind: "bot" }
+      })
+      const hook = await renderController({ view: "dm", activeServerId: undefined })
+      await act(async () => {
+        // Only the child thread row is loaded; parent Group DM channel is NOT hydrated yet!
+        await writeCommunityCollectionRows(
+          hook.registry,
+          "channels",
+          [
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_cold_th",
+              type: "thread",
+              serverId: null,
+              parentChannelId: "grp_unloaded_parent",
+              parentMessageId: "m_1",
+              name: "Deep link thread",
+            })),
+          ],
+          (row) => row.id,
+        )
+        writeCommunityProfilePatches([
+          {
+            id: "bot_ext_cold",
+            identityAbout: {
+              name: "ExtCold",
+              discriminator: "7777",
+              aboutMe: "secret",
+              kind: "bot",
+              ownerUserId: "u_alice",
+            },
+            avatar: { avatar: null, avatarVersion: 0 },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+          },
+          {
+            // Seeded from GET /bots: has ownerUserId === "self" WITHOUT ownedByViewer: true!
+            id: "bot_own_cold",
+            identityAbout: {
+              name: "OwnCold",
+              discriminator: "4242",
+              kind: "bot",
+              ownerUserId: "self",
+            },
+            avatar: { avatar: null, avatarVersion: 0 },
+          },
+        ], hook.registry)
+      })
+
+      // P0-A: Non-friend bot on cold DM thread without parent channel stays fail-closed, 0 /profile fetch.
+      await act(async () =>
+        hook.current.openProfile("ExtCold", { clientX: 5, clientY: 6 } as never, "7777", "bot_ext_cold"),
+      )
+      expect(hook.current.profile?.data).toMatchObject({
+        userId: "bot_ext_cold",
+        scoped: true,
+        mutual: 0,
+        about: "",
+        statusEmoji: null,
+        statusText: null,
+        identity: undefined,
+      })
+      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_ext_cold/profile"))).toBe(false)
+
+      // P1-A: Viewer's own bot (ownerUserId === "self", no ownedByViewer yet, friends unloaded) is NOT hidden.
+      await act(async () =>
+        hook.current.openProfile("OwnCold", { clientX: 5, clientY: 6 } as never, "4242", "bot_own_cold"),
+      )
+      await waitFor(() =>
+        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_own_cold/profile"))).toBe(true),
+      )
+      await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
+      hook.renderer.unmount()
+    },
+  )
 })

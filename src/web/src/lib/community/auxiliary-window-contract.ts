@@ -7,7 +7,14 @@ function isAuxiliaryWindowScopeKey(key: string) {
 }
 
 export type AuxiliaryWindowScope =
-  | { kind: "server" | "invite" | "friendship" | "bot" | "bot-memberships" | "server-admin" | "server-resource" | "channel-resource" | "message" | "access-code" | "access-code-list" | "message-marked" | "reaction-message" | "reaction-server" | "reaction-dm"; id: string }
+  | {
+    kind:
+      | "server" | "invite" | "friendship" | "bot" | "bot-memberships" | "server-admin"
+      | "server-resource" | "channel-resource" | "user-visibility" | "message"
+      | "access-code" | "access-code-list" | "message-marked"
+      | "reaction-message" | "reaction-server" | "reaction-dm"
+    id: string
+  }
   | { kind: "bot-server" | "bot-channel"; botId: string; id: string }
   | { kind: "server-member"; serverId: string; memberId: string }
   | { kind: "channel-member"; channelId: string; userId: string; relation: "access" | "notify" }
