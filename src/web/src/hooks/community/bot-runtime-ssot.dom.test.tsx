@@ -1280,8 +1280,11 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         const previewProfiles = new Map([
           ["bot_side", { id: "bot_side", name: "SideBot", kind: "bot" as const, ownerUserId: "u_me" }],
         ])
-        const previewWrapper = ({ children }: { children?: ReactNode }) =>
-          createElement(CommunityPreviewProfileOwner, { profiles: previewProfiles }, wrapper({ children }))
+        const previewWrapper = ({ children }: { children?: ReactNode }) => (
+          <CommunityPreviewProfileOwner profiles={previewProfiles}>
+            {wrapper({ children })}
+          </CommunityPreviewProfileOwner>
+        )
         const previewHook = renderHook(() => useBotWorkingBadgeState("bot_side"), { wrapper: previewWrapper })
         await Promise.resolve()
         expect(channelGetSpy).not.toHaveBeenCalled()
