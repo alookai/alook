@@ -372,12 +372,22 @@ pub fn close_splashscreen(window: tauri::WebviewWindow) -> Result<(), &'static s
 }
 
 #[cfg(desktop)]
-pub(crate) fn apply_window_theme(
-    window: &tauri::WebviewWindow,
+pub(crate) fn resolve_window_theme(dark: bool, follow_system: bool) -> Option<tauri::Theme> {
+    if follow_system {
+        None
+    } else if dark {
+        Some(tauri::Theme::Dark)
+    } else {
+        Some(tauri::Theme::Light)
+    }
+}
+
+#[cfg(desktop)]
+pub(crate) fn resolve_window_background(
     dark: bool,
     background: Option<tauri::window::Color>,
-) {
-    let color = background
+) -> tauri::window::Color {
+    background
         .filter(|color| color.3 == 255)
         .unwrap_or_else(|| {
             if dark {
@@ -385,15 +395,29 @@ pub(crate) fn apply_window_theme(
             } else {
                 tauri::window::Color(250, 246, 238, 255)
             }
-        });
-    let _ = window.set_theme(Some(if dark {
-        tauri::Theme::Dark
+        })
+}
+
+#[cfg(desktop)]
+pub(crate) fn apply_window_theme(
+    window: &tauri::WebviewWindow,
+    dark: bool,
+    background: Option<tauri::window::Color>,
+    follow_system: bool,
+) {
+    let _ = window.set_theme(resolve_window_theme(dark, follow_system));
+    let effective_dark = if follow_system && background.is_none() {
+        window
+            .theme()
+            .map(|theme| theme == tauri::Theme::Dark)
+            .unwrap_or(dark)
     } else {
-        tauri::Theme::Light
-    }));
+        dark
+    };
+    let color = resolve_window_background(effective_dark, background);
     let _ = window.set_background_color(Some(color));
     #[cfg(windows)]
-    crate::windows_chrome::apply_theme_border(window, dark);
+    crate::windows_chrome::apply_theme_border(window, effective_dark);
 }
 
 #[cfg(desktop)]
@@ -402,9 +426,10 @@ pub fn set_window_theme(
     window: tauri::WebviewWindow,
     dark: bool,
     background: Option<tauri::window::Color>,
+    follow_system: Option<bool>,
 ) -> Result<(), &'static str> {
     crate::native_command_guard::guard(&window)?;
-    apply_window_theme(&window, dark, background);
+    apply_window_theme(&window, dark, background, follow_system.unwrap_or(false));
     Ok(())
 }
 
@@ -825,6 +850,32 @@ mod tests {
             .unwrap();
         assert!(!common_dependencies.contains("tauri-plugin-notification"));
         assert!(app_source.contains(".plugin(tauri_plugin_notification::init())"));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn resolve_window_theme_unpins_when_following_system_and_pins_explicit_modes() {
+        assert_eq!(resolve_window_theme(true, true), None);
+        assert_eq!(resolve_window_theme(false, true), None);
+        assert_eq!(resolve_window_theme(true, false), Some(tauri::Theme::Dark));
+        assert_eq!(resolve_window_theme(false, false), Some(tauri::Theme::Light));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn resolve_window_background_prefers_opaque_color_and_falls_back_by_mode() {
+        let opaque = tauri::window::Color(18, 34, 56, 255);
+        let translucent = tauri::window::Color(18, 34, 56, 128);
+        assert_eq!(resolve_window_background(true, Some(opaque)), opaque);
+        assert_eq!(resolve_window_background(false, Some(opaque)), opaque);
+        assert_eq!(
+            resolve_window_background(true, Some(translucent)),
+            tauri::window::Color(0, 0, 0, 255)
+        );
+        assert_eq!(
+            resolve_window_background(false, None),
+            tauri::window::Color(250, 246, 238, 255)
+        );
     }
 
     #[test]

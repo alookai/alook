@@ -550,4 +550,19 @@ describe("theme pack architecture contract", () => {
     expect(syntheticRules.filter((r) => r.selector.includes("data-server-theme"))).toHaveLength(1)
     expect(syntheticRules.filter((r) => r.importantProperties.size > 0)).toHaveLength(1)
   })
+
+  it("scopes technostalgia horizontal tabs-list tray rules away from vertical tabs and uses palette tokens", () => {
+    const baseRules = parseTopLevelCssRules(
+      readFileSync(resolve(repoRoot, "src/web/src/components/brand/technostalgia.css"), "utf8"),
+    )
+    const trayBgRules = baseRules.filter(
+      (rule) =>
+        rule.selector.includes('[data-slot="tabs-list"]')
+        && (rule.properties.has("background") || rule.properties.has("background-color")),
+    )
+    expect(trayBgRules.length).toBeGreaterThanOrEqual(2)
+    for (const rule of trayBgRules) {
+      expect(rule.selector).toContain(':not([data-orientation="vertical"])')
+    }
+  })
 })

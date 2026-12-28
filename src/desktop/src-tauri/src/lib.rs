@@ -366,7 +366,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         if let Some(window) = app.get_webview_window("main") {
             match window.theme() {
                 Ok(theme) => {
-                    commands::apply_window_theme(&window, theme == tauri::Theme::Dark, None);
+                    commands::apply_window_theme(&window, theme == tauri::Theme::Dark, None, true);
                 }
                 Err(error) => eprintln!("startup window theme unavailable: {error}"),
             }
@@ -588,7 +588,7 @@ pub(crate) fn finish_windows_main_creation(window: &tauri::WebviewWindow) -> tau
         .map(|theme| theme == tauri::Theme::Dark)
         .unwrap_or(false);
     windows_chrome::install_chrome(window, dark);
-    commands::apply_window_theme(window, dark, None);
+    commands::apply_window_theme(window, dark, None, true);
     webview_recovery::finish_native_creation(window);
     Ok(())
 }

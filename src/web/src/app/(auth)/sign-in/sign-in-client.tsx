@@ -748,7 +748,7 @@ function SignInForm({
                     : "We’ll send you a sign-in code."}
                 </p>
                   <form noValidate onSubmit={handleEmailSubmit}>
-                    <fieldset disabled={isTransitioning} className="flex flex-col gap-2">
+                    <fieldset disabled={isTransitioning} className="block min-w-0 space-y-2">
                       <SignInEmailField
                         email={email}
                         error={isProd ? emailFeedback : emailError}

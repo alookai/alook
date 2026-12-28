@@ -459,3 +459,17 @@ it("synchronously flushes --app-edge-fade-color on Style and Palette switches", 
     document.body.style.removeProperty("--app-edge-fade-color")
   }
 })
+
+it("keeps FieldSet block-laid-out with legend as direct first child to avoid WebKit legend shift", () => {
+  const view = render(<AppearanceSettings />)
+  const fieldsets = Array.from(view.container.querySelectorAll<HTMLFieldSetElement>("fieldset"))
+  expect(fieldsets).toHaveLength(2)
+  for (const fieldset of fieldsets) {
+    expect(fieldset.classList.contains("block")).toBe(true)
+    expect(fieldset.classList.contains("flex")).toBe(false)
+    expect(fieldset.classList.contains("flex-col")).toBe(false)
+    expect(fieldset.classList.contains("grid")).toBe(false)
+    expect(fieldset.firstElementChild?.tagName).toBe("LEGEND")
+  }
+  view.unmount()
+})
