@@ -1295,7 +1295,9 @@ describe("Page ownership, bindings, and public share", () => {
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 
-  it("blocks interactive page delegation on archived channels/parents and creator-bot wakes on read-only/muted/unfriended surfaces", async () => {
+  it(
+    "blocks archived page delegation and creator-bot wakes on read-only/muted/unfriended surfaces",
+    async () => {
     const now = "2026-12-29T00:00:00.000Z";
     const appPage = await resource("pg-wake-guard");
     const docArchive = await createAttachment(store.db, {
@@ -1344,10 +1346,12 @@ describe("Page ownership, bindings, and public share", () => {
         archived, default_notification_level, creator_id, created_at
       ) VALUES
         ('th-wg-arch', 'server', 'ch-wg-arch-p', 'm-wg-arch-p', 'th-a', 'thread', 0, NULL, 'owner', '${now}'),
-        ('th-wg-p-none', 'server', 'ch-wg-p-none', 'm-wg-p-none', 'th-n', 'thread', 0, NULL, 'owner', '${now}');
+        ('th-wg-p-none', 'server', 'ch-wg-p-none', 'm-wg-p-none', 'th-n', 'thread', 0, NULL, 'owner', '${now}'),
+        ('th-wg-pub', 'server', 'public', 'public-message', 'th-pub', 'thread', 0, NULL, 'owner', '${now}');
       INSERT INTO community_message (id, channel_id, author_id, content, type, seq, created_at) VALUES
         ('m-wg-th-arch', 'th-wg-arch', 'bot', 'p', 'default', 1, '${now}'),
-        ('m-wg-th-p-none', 'th-wg-p-none', 'bot', 'p', 'default', 1, '${now}');
+        ('m-wg-th-p-none', 'th-wg-p-none', 'bot', 'p', 'default', 1, '${now}'),
+        ('m-wg-th-pub', 'th-wg-pub', 'bot', 'p', 'default', 1, '${now}');
     `);
     for (const [msgId, authorId] of [
       ["public-message", "bot"],
@@ -1358,6 +1362,7 @@ describe("Page ownership, bindings, and public share", () => {
       ["m-wg-adm", "owner"],
       ["m-wg-def-none", "bot"],
       ["m-wg-th-p-none", "bot"],
+      ["m-wg-th-pub", "bot"],
       ["m-wg-dm-nf", "bot"],
     ] as const) {
       await pageBindingStatement(store.db, binding(appPage.id, msgId, authorId));
@@ -1408,9 +1413,14 @@ describe("Page ownership, bindings, and public share", () => {
     );
     expect(pubAcc?.canWrite).toBe(true);
     expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toMatchObject({ id: "bot" });
-    store.sqlite
-      .prepare("UPDATE community_server_member SET bot_access_mode = 'read_only' WHERE server_id = 'server' AND user_id = 'bot'")
-      .run();
+    const setBotMode = (mode: "read_only" | "read_write") =>
+      store.sqlite
+        .prepare(
+          "UPDATE community_server_member SET bot_access_mode = ?"
+          + " WHERE server_id = 'server' AND user_id = 'bot'",
+        )
+        .run(mode);
+    setBotMode("read_only");
     expect(await resolvePageCreatorBot(store.db, pubAcc!, "reader")).toBeNull();
     const stubPageHost = {
       fetch: async () => Response.json({
@@ -1428,11 +1438,9 @@ describe("Page ownership, bindings, and public share", () => {
       { serviceKey: "k".repeat(32), pageHost: stubPageHost },
     );
     expect(archViewer).toMatchObject({ canWrite: false, canSend: false, botName: null });
-    store.sqlite
-      .prepare("UPDATE community_server_member SET bot_access_mode = 'read_write' WHERE server_id = 'server' AND user_id = 'bot'")
-      .run();
+    setBotMode("read_write");
 
-    // 4. Notification level = 'nothing' (channel default, parent default, user channel, user server)
+    // 4. Notification level = 'nothing' (channel default, parent default, user parent, user server)
     for (const msgId of ["m-wg-def-none", "m-wg-th-p-none"]) {
       const acc = await resolvePageInteractiveAccess(
         store.db, appPage.id, { kind: "human", userId: "reader" }, msgId,
@@ -1440,6 +1448,16 @@ describe("Page ownership, bindings, and public share", () => {
       expect(acc?.canWrite).toBe(true);
       expect(await resolvePageCreatorBot(store.db, acc!, "reader")).toBeNull();
     }
+    const pubThreadAcc = await resolvePageInteractiveAccess(
+      store.db, appPage.id, { kind: "human", userId: "reader" }, "m-wg-th-pub",
+    );
+    expect(await resolvePageCreatorBot(store.db, pubThreadAcc!, "reader")).toMatchObject({ id: "bot" });
+    store.sqlite.exec(`
+      INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
+      VALUES ('ns-wg-parent', 'bot', NULL, 'public', 'nothing');
+    `);
+    expect(await resolvePageCreatorBot(store.db, pubThreadAcc!, "reader")).toBeNull();
+    store.sqlite.prepare("DELETE FROM community_notification_setting WHERE id = 'ns-wg-parent'").run();
     store.sqlite.exec(`
       INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level)
       VALUES ('ns-wg-srv', 'bot', 'server', NULL, 'nothing');

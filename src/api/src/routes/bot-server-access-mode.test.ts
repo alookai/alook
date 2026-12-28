@@ -865,9 +865,9 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
   )
 
   it(
-    "blocks remote page wakes, archived page edits, restricted schedule anchors, and lets human owner delete read_only schedules",
+    "blocks remote page wakes, archived edits, restricted schedule anchors, and allows owner delete under read_only",
     async () => {
-      const { env } = makeEnv()
+      const { env, wsRequests } = makeEnv()
       const callBot = (token: string, method: string, path: string, body?: unknown) =>
         app.request(
           `https://alook.ai${path}`,
@@ -900,7 +900,10 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           last_seq, last_visible_seq, last_message_at, message_count, created_at
         ) VALUES
           ('ch_arch', 'srv', 'archived-ch', 'text', 'everyone', 'write', 1, 1, 1, '${MSG_STAMP}', 1, '${STAMP}'),
-          ('ch_arch_parent', 'srv', 'archived-parent', 'text', 'everyone', 'write', 1, 1, 1, '${MSG_STAMP}', 1, '${STAMP}'),
+          (
+            'ch_arch_parent', 'srv', 'archived-parent', 'text', 'everyone', 'write', 1,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          ),
           ('dm_bot_member_nf', NULL, '', 'dm', 'everyone', 'write', 0, 1, 1, '${MSG_STAMP}', 1, '${STAMP}');
         INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
           ('cm_adm_mem_poster', 'ch_admin', 'member', 'poster', '${STAMP}'),
@@ -914,11 +917,21 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           id, server_id, parent_channel_id, parent_message_id, name, type, archived,
           last_seq, last_visible_seq, last_message_at, message_count, created_at
         ) VALUES
-          ('th_arch_child', 'srv', 'ch_arch_parent', 'msg_arch_p_1', 'Child', 'thread', 0, 1, 1, '${MSG_STAMP}', 1, '${STAMP}');
-        UPDATE community_channel SET archived = 1, last_seq = 1, last_visible_seq = 1, message_count = 1 WHERE id = 'th_forum_1';
+          (
+            'th_arch_child', 'srv', 'ch_arch_parent', 'msg_arch_p_1', 'Child', 'thread', 0,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          ),
+          (
+            'th_dm_nf_child', NULL, 'dm_bot_member_nf', 'msg_dm_nf_1', 'DM Thread', 'thread', 0,
+            1, 1, '${MSG_STAMP}', 1, '${STAMP}'
+          );
+        UPDATE community_channel
+          SET archived = 1, last_seq = 1, last_visible_seq = 1, message_count = 1
+          WHERE id = 'th_forum_1';
         INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
           ('msg_th_arch_1', 'th_arch_child', 'owner', 'child under archived parent', 1, '${MSG_STAMP}'),
-          ('msg_th_farch_1', 'th_forum_1', 'owner', 'archived forum reply', 1, '${MSG_STAMP}');
+          ('msg_th_farch_1', 'th_forum_1', 'owner', 'archived forum reply', 1, '${MSG_STAMP}'),
+          ('msg_th_dm_nf_1', 'th_dm_nf_child', 'member', 'unfriended dm thread', 1, '${MSG_STAMP}');
         INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES
           ('tag_farch', 'msg_forum_1', 'ch_forum', 'archived');
         INSERT INTO community_attachment (
@@ -940,7 +953,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           ('msg_arch_1', 'pg_arch_doc');
       `)
 
-      // 1. POST /pages/:id/send blocked under server_read_only, channel_read_only, perm_read, admins_only, level=nothing
+      // 1. POST /pages/:id/send blocked on server_read_only, channel_read_only, perm_read, admins_only, level=nothing
       const sendPage = (pageId: string, sourceMessageId: string, text: string) =>
         callHuman(
           "tok-member",
@@ -1028,16 +1041,70 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         ).toBe(403)
       }
 
-      // 4. Catch-22 deletion lockout: bot_ro stays 403, stranger human gets 404, human owner deletes 204
+      // 3b. PATCH without sourceMessageRef blocked when existing anchor is read-only/archived/unfriended DM thread
+      const restrictedAnchors: Array<[string, string, string]> = [
+        ["ev_rw_ro", "ch_ro", "msg_ro_1"],
+        ["ev_rw_pr", "ch_pr", "msg_pr_1"],
+        ["ev_rw_adm", "ch_admin", "msg_admin_1"],
+        ["ev_rw_arch", "ch_arch", "msg_arch_1"],
+        ["ev_rw_arch_p", "th_arch_child", "msg_th_arch_1"],
+        ["ev_rw_dm_th", "th_dm_nf_child", "msg_th_dm_nf_1"],
+      ]
+      const insEv = store.sqlite.prepare(`
+        INSERT INTO community_schedule_event (
+          id, owner_user_id, created_by_user_id, title, description, start_at_ms, duration_minutes,
+          time_zone, recurrence_json, next_run_at_ms, source_message_id, source_channel_id,
+          created_at_ms, updated_at_ms
+        ) VALUES (?, 'owner', 'bot_rw', 'Anchored', 'd', 1900000000000, 30, 'UTC', NULL,
+          1900000000000, ?, ?, 1800000000000, 1800000000000)
+      `)
+      for (const [evId, chId, msgId] of restrictedAnchors) {
+        insEv.run(evId, msgId, chId)
+        expect(
+          (await callBot(tokens.rwToken, "PATCH", `/api/community/schedule/events/${evId}`, {
+            title: "Keep Anchor Mutate",
+          })).status,
+          `expected PATCH without sourceMessageRef blocked for ${evId} (${chId})`,
+        ).toBe(403)
+      }
+      // Rebinding a restricted-anchor schedule to a writable channel still succeeds for read_write bot
+      expect(
+        (await callBot(tokens.rwToken, "PATCH", "/api/community/schedule/events/ev_rw_arch", {
+          sourceMessageRef: "/Lab#1001/general#1",
+        })).status,
+      ).toBe(200)
+
+      // 4. Catch-22 deletion lockout: bot_ro stays 403, SDK token 403, stranger human 404, human owner 204 + alarm sync
       expect((await callBot(tokens.roToken, "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(403)
+      const sdkDel = await app.request(
+        "https://alook.ai/api/community/schedule/events/ev_ro",
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer aac_${"a".repeat(64)}`,
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+        env,
+      )
+      expect(sdkDel.status).toBe(403)
       expect((await callHuman("tok-member", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(404)
       expect(
         store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
       ).toBeTruthy()
+      wsRequests.length = 0
       expect((await callHuman("tok-owner", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(204)
       expect(
         store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
       ).toBeUndefined()
+      expect(
+        wsRequests.some(
+          (r) =>
+            r.url.includes("/owner-schedule/owner/sync-alarm")
+            && JSON.stringify(r.body).includes('"eventId":"ev_ro"')
+            && JSON.stringify(r.body).includes('"reason":"deleted"'),
+        ),
+      ).toBe(true)
     },
   )
 })

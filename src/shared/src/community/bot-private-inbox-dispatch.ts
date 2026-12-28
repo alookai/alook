@@ -179,7 +179,7 @@ const DENIED_SURFACE: SurfaceResolution = {
 function evaluateSurfaceAuthRow(
   row: RawAuthChannelRow | undefined,
   botUserId: string,
-  notifLookup?: communityNotificationEligibility.NotificationSettingLookup,
+  notifLookup: communityNotificationEligibility.NotificationSettingLookup,
 ): SurfaceResolution {
   const auth = evaluateResolvedAuthRow(row, botUserId, { includeCommunicationChecks: true })
   if (
@@ -188,15 +188,7 @@ function evaluateSurfaceAuthRow(
   ) {
     return DENIED_SURFACE
   }
-  const resolvedCh = auth.resolved.channel
-  const baseLookup = notifLookup ?? { byChannelId: new Map(), byServerId: new Map() }
-  const effectiveLookup = resolvedCh.parentChannelId && resolvedCh.parentDefaultNotificationLevel
-    ? {
-        ...baseLookup,
-        channelDefaultByChannelId: new Map([[resolvedCh.parentChannelId, resolvedCh.parentDefaultNotificationLevel]]),
-      }
-    : baseLookup
-  const level = communityNotificationEligibility.resolveEffectiveNotificationLevel(effectiveLookup, resolvedCh)
+  const level = communityNotificationEligibility.resolveEffectiveNotificationLevel(notifLookup, auth.resolved.channel)
   if (!communityNotificationEligibility.notificationLevelAllowsMentions(level)) return DENIED_SURFACE
   const ch = row.ch
   const chId = ch.id!
@@ -265,7 +257,7 @@ async function fetchSurfacesBatch(
     for (let i = 0; i < slice.length; i++) {
       const pair = slice[i]!
       const rows = rawResults[i] as RawAuthChannelRow[] | undefined
-      const resolved = evaluateSurfaceAuthRow(rows?.[0], pair.botUserId, notifLookups.get(pair.botUserId))
+      const resolved = evaluateSurfaceAuthRow(rows?.[0], pair.botUserId, notifLookups.get(pair.botUserId)!)
       out.set(pair.key, resolved)
       if (resolved.canRead && !resolved.channelRef) {
         const refKey = `${pair.channelId}\0${resolved.channelType === "dm" ? pair.botUserId : "*"}`

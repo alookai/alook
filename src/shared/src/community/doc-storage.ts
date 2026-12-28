@@ -15,7 +15,6 @@ import {
   requireMessageSurfaceCommunicationAccessBatch,
   type MessageSurfaceAccess,
 } from "./permissions"
-import { isChannelDefaultNotificationLevel } from "./notification-level"
 
 import { encodeDashboardCardExcerpt, parseDashboardContent } from "./dashboard"
 import { ALOOK_DOC_PAGE_KINDS, type AlookDocPageKind } from "./page"
@@ -741,16 +740,12 @@ export async function resolvePageCreatorBot(
       serverId: scope?.kind === "server" ? scope.serverId : null,
       parentChannelId: null,
     }
-    const parentDefault =
+    const parentDefaultNotificationLevel =
       r.value.surface === "channel" ? r.value.parentChannel?.defaultNotificationLevel : null
-    const lookup =
-      ch.parentChannelId && isChannelDefaultNotificationLevel(parentDefault)
-        ? {
-            ...notifLookup,
-            channelDefaultByChannelId: new Map([[ch.parentChannelId, parentDefault]]),
-          }
-        : notifLookup
-    const level = queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(lookup, ch)
+    const level = queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(
+      notifLookup,
+      { ...ch, parentDefaultNotificationLevel },
+    )
     return queries.communityNotificationEligibility.notificationLevelAllowsMentions(level)
   })
   return hasWakeableChannel ? { id: bot.id, name: bot.name } : null

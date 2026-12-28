@@ -95,6 +95,7 @@ async function requireScheduleEventCreator(
   eventId: string,
   botUserId: string,
   action: "modify" | "delete",
+  opts?: { keepExistingAnchor?: boolean },
 ): Promise<
   | {
       ok: true
@@ -135,9 +136,10 @@ async function requireScheduleEventCreator(
     }
   }
   if (canCheckSource) {
+    const enforceAnchorWrite = action === "modify" && opts?.keepExistingAnchor === true
     const access = evaluateKernelMessageSurfaceAccess(sourceAuthRow, botUserId, {
       checkCommunication: true,
-      enforcePostingPolicy: false,
+      enforcePostingPolicy: enforceAnchorWrite,
     })
     const channelExists = Boolean(sourceAuthRow?.ch?.id)
     if (!access.ok && (channelExists || action === "modify")) {
@@ -150,6 +152,16 @@ async function requireScheduleEventCreator(
       && access.value.writeBlockedReason === "server_read_only"
     ) {
       return { ok: false, response: serverReadOnlyResponse() }
+    }
+    if (
+      enforceAnchorWrite
+      && access.ok
+      && (
+        access.value.channel.archived
+        || (access.value.surface === "channel" && access.value.parentChannel?.archived)
+      )
+    ) {
+      return { ok: false, response: Response.json({ error: "channel is archived" }, { status: 403 }) }
     }
   }
   return { ok: true, current }
@@ -399,7 +411,14 @@ export const scheduleRoutes = new Hono<AppEnv>()
       | NonNullable<Awaited<ReturnType<typeof queries.communitySchedule.getScheduleEventById>>>
       | undefined
     if (hasRealDb || parsed.data.sourceMessageRef !== undefined) {
-      const ownership = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
+      const ownership = await requireScheduleEventCreator(
+        db,
+        ownerUserId,
+        eventId,
+        bot.userId,
+        "modify",
+        { keepExistingAnchor: parsed.data.sourceMessageRef === undefined },
+      )
       if (!ownership.ok) return ownership.response
       prefetchedCurrent = ownership.current
     }
