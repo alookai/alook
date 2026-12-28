@@ -1,4 +1,5 @@
 import { createStore } from "@tanstack/store"
+import { sanitizeClientErrorEndpoint } from "@alook/shared/client-errors"
 import { COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import {
   assertCommunityContractHeader as assertSdkCommunityContractHeader, cookieAuth, createAlookTransport,
@@ -78,6 +79,117 @@ const webContractHooks: Pick<AlookTransportHooks, "onSchemaMismatch" | "onServer
   },
 }
 
+const ROUTINE_API_ERROR_STATUSES = new Set([400, 401, 404, 409, 410, 422])
+const CLIENT_ERROR_DIGEST_RE = /^[A-Za-z0-9_-]{1,64}$/
+const API_ERROR_DEDUPE_TTL_MS = 30_000
+const API_ERROR_DEDUPE_MAX_ENTRIES = 64
+const CRITICAL_FUNNEL_ANY_METHOD_RES = [
+  /^\/api\/community\/machines\/pair(?:\/|$)/,
+  /^\/api\/community\/machines\/[^/]+\/reconnect(?:\/|$)/,
+  /^\/api\/community\/billing(?:\/|$)/,
+  /^\/api\/community\/users\/me\/account-deletion(?:\/|$)/,
+  /^\/api\/community\/me\/delete-account(?:\/|$)/,
+] as const
+const CRITICAL_FUNNEL_POST_RES = [
+  /^\/api\/community\/servers\/[^/]+\/invites$/,
+  /^\/api\/community\/invites\/[^/]+\/join$/,
+  /^\/api\/community\/bots$/,
+  /^\/api\/community\/servers$/,
+  /^\/api\/community\/channels$/,
+] as const
+
+const apiErrorDedupeMap = new Map<string, number>()
+
+function normalizeApiPathname(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  const withoutOrigin = /^https?:\/\//i.test(trimmed)
+    ? trimmed.replace(/^https?:\/\/[^/?#]*/i, "")
+    : trimmed
+  const clean = (withoutOrigin.split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "")
+  return clean || "/"
+}
+
+function isTelemetrySelfPath(pathname: string): boolean {
+  return (
+    pathname === "/api/client-errors"
+    || pathname.startsWith("/api/client-errors/")
+    || pathname === "/api/analytics"
+    || pathname.startsWith("/api/analytics/")
+  )
+}
+
+function isCriticalApiFunnel(method: string, pathname: string): boolean {
+  if (CRITICAL_FUNNEL_ANY_METHOD_RES.some((re) => re.test(pathname))) return true
+  return method === "POST" && CRITICAL_FUNNEL_POST_RES.some((re) => re.test(pathname))
+}
+
+function resolveApiErrorTelemetryCode(error: ApiError, isCriticalFunnel: boolean): string | null {
+  if (ROUTINE_API_ERROR_STATUSES.has(error.status)) return null
+  if (error.status === 403 && !error.isJson) return "non_json_403"
+  if (error.status >= 500 && error.status <= 599) return `http_${error.status}`
+  if (!isCriticalFunnel) return null
+  if (error.kind === "timeout") return "timeout"
+  if (error.kind === "network") return "network_error"
+  if (error.status === 429) return "rate_limited"
+  if (error.status === 403) return "permission_denied"
+  return null
+}
+
+function shouldDedupeApiError(key: string, now: number): boolean {
+  const prev = apiErrorDedupeMap.get(key)
+  if (prev !== undefined && now >= prev && now - prev < API_ERROR_DEDUPE_TTL_MS) {
+    return true
+  }
+  apiErrorDedupeMap.delete(key)
+  apiErrorDedupeMap.set(key, now)
+  if (apiErrorDedupeMap.size > API_ERROR_DEDUPE_MAX_ENTRIES) {
+    for (const oldest of apiErrorDedupeMap.keys()) {
+      apiErrorDedupeMap.delete(oldest)
+      break
+    }
+  }
+  return false
+}
+
+export function resetApiErrorTelemetryForTests(): void {
+  apiErrorDedupeMap.clear()
+}
+
+export function reportApiRequestFailure(
+  error: ApiError,
+  context: { method: string; path: string },
+): boolean {
+  const pathname = normalizeApiPathname(context.path)
+  if (isTelemetrySelfPath(pathname)) return false
+  const isCriticalFunnel = isCriticalApiFunnel(context.method.toUpperCase(), pathname)
+  const code = resolveApiErrorTelemetryCode(error, isCriticalFunnel)
+  if (!code) return false
+
+  const boundary = isCriticalFunnel ? "api_critical_funnel" : "api_client"
+  const endpoint = sanitizeClientErrorEndpoint(pathname)
+    || sanitizeClientErrorEndpoint(error.endpoint)
+    || undefined
+  const dedupeKey = `${boundary}|${endpoint ?? ""}|${error.status}|${error.isJson ? 1 : 0}|${code}`
+  if (shouldDedupeApiError(dedupeKey, Date.now())) return false
+
+  const safeDigest = error.traceId && CLIENT_ERROR_DIGEST_RE.test(error.traceId)
+    ? error.traceId
+    : undefined
+
+  return reportClientError(error, {
+    kind: "api_request_failed",
+    boundary,
+    code,
+    noStack: true,
+    state: {
+      httpStatus: error.status,
+      ...(endpoint ? { endpoint } : {}),
+      isJson: error.isJson,
+      ...(safeDigest ? { digest: safeDigest } : {}),
+    },
+  })
+}
+
 const webTransport = createAlookTransport({
   baseUrl: "",
   auth: cookieAuth(),
@@ -85,6 +197,9 @@ const webTransport = createAlookTransport({
     ...webContractHooks,
     getCommunityReadDecoder: () => registeredDecoder,
     onParseError: () => triggerServiceWorkerUpdateBestEffort(),
+    onRequestError: (error, context) => {
+      reportApiRequestFailure(error, context)
+    },
 
     onUnauthorized: async ({ endpoint, authenticationAccount, requestOnUnauthorized, traceId, isJson }) => {
       if (hasAccountDeletionAuthTransition(authenticationAccount)) {

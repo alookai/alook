@@ -26,6 +26,7 @@ export type ClientErrorKind =
   | "daemon_lifecycle_event"
   | "daemon_update_outcome"
   | "external_bridge_reused"
+  | "api_request_failed"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8
@@ -59,6 +60,7 @@ export interface ClientErrorState {
   cause?: string
   httpStatus?: number
   endpoint?: string
+  isJson?: boolean
   probeReason?: string
   bootKind?: "first_pair" | "restart"
   pathRefreshMs?: number
