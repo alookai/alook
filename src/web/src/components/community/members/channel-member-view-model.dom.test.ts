@@ -210,17 +210,20 @@ function member(userId: string, name: string, overrides: Record<string, unknown>
   }
 }
 
+type ViewModelProps = Parameters<typeof useChannelMemberViewModel>[0]
+
 function props(overrides: Record<string, unknown> = {}) {
   return {
     accessAllowed: true,
-    serverId: "server_1",
+    serverId: "server_1" as string | null,
+    isGroupDm: false as boolean | undefined,
     channelId: "channel_1",
     channelName: "general",
     currentServer: {
       categories: [{ private: false, channels: [{ id: "channel_1" }, { id: "channel_2" }] }],
-    },
-    channelInServer: { creatorId: "viewer_1" },
-    currentChannelMeta: null,
+    } as ViewModelProps["currentServer"],
+    channelInServer: { creatorId: "viewer_1" } as ViewModelProps["channelInServer"],
+    currentChannelMeta: null as ViewModelProps["currentChannelMeta"],
     isChildChannel: false,
     isNotifyUnit: false,
     currentUser: { id: "viewer_1" },
