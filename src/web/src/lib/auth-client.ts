@@ -23,9 +23,10 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   let accountId: string | undefined
   try { accountId = currentSessionViewer() ?? undefined } catch { accountId = undefined }
   const lease = beginSessionSignOut(assertActive)
-  const [desktopNotifications, mobileNotifications, deviceSchema] = await Promise.all([
+  const [desktopNotifications, mobileNotifications, webNotifications, deviceSchema] = await Promise.all([
     import("@/lib/community/notifications/desktop-system-notification"),
     import("@/lib/community/notifications/mobile-system-notification"),
+    import("@/lib/community/notifications/web-system-notification"),
     import("@/lib/community/notifications/notification-device-schema"),
   ])
   mobileNotifications.suspendMobileSystemNotificationRegistration()
@@ -58,6 +59,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
       if (accountId) {
         void desktopNotifications.clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
+        void webNotifications.clearWebSystemNotificationsForViewer(accountId).catch(() => undefined)
       }
     }
     return result

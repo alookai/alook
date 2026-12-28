@@ -792,4 +792,80 @@ describe("community shell navigation strategy", () => {
     expect(pending).toHaveLength(1)
     await Promise.all(pending)
   })
+
+  it("handles web notification show, dismiss, clear, and click events in the worker", async () => {
+    vi.stubEnv("NODE_ENV", "production")
+    stubWorkerEventGlobals()
+    const {
+      WEB_NOTIFICATION_CLEAR_VIEWER,
+      WEB_NOTIFICATION_DISMISS_CONVERSATION,
+      WEB_NOTIFICATION_SHOW,
+    } = await import("../lib/service-worker/web-notifications")
+    const location = new URL("https://example.test/sw.js")
+    const listeners = new Map<string, WorkerListener[]>()
+    const showNotification = vi.fn(async () => undefined)
+    const closeExisting = vi.fn()
+    const getNotifications = vi.fn(async () => [
+      { tag: "alook:conv:viewer_1:dm_1", data: { viewerUserId: "viewer_1" }, close: closeExisting },
+    ])
+    const openWindow = vi.fn(async () => null)
+    vi.stubGlobal("location", location)
+    vi.stubGlobal("self", {
+      location,
+      skipWaiting: vi.fn(async () => undefined),
+      registration: { scope: "https://example.test/", showNotification, getNotifications },
+      clients: { matchAll: vi.fn(async () => []), openWindow, claim: vi.fn() },
+      __SW_MANIFEST: [{ url: shellUrl, revision: null }],
+      addEventListener: (type: string, handler: WorkerListener) => {
+        listeners.set(type, [...listeners.get(type) ?? [], handler])
+      },
+    })
+    await import("./sw")
+
+    const dispatchMessage = async (data: unknown) => {
+      const pending: Promise<unknown>[] = []
+      listeners.get("message")!.at(-1)!({
+        data,
+        ports: [],
+        waitUntil: (promise: Promise<unknown>) => { pending.push(promise) },
+      } as never)
+      await Promise.all(pending)
+    }
+
+    const notificationData = {
+      version: 1,
+      notificationId: "v1:viewer_1:msg_1",
+      viewerUserId: "viewer_1",
+      targetId: "dm_1",
+      messageId: "msg_1",
+      href: "/c/me/dm_1",
+      pathname: "/c/me/dm_1",
+    }
+    await dispatchMessage({
+      type: WEB_NOTIFICATION_SHOW,
+      payload: { title: "Alice", body: "Hello", data: notificationData },
+    })
+    expect(showNotification).toHaveBeenCalledOnce()
+
+    await dispatchMessage({
+      type: WEB_NOTIFICATION_DISMISS_CONVERSATION,
+      viewerUserId: "viewer_1",
+      targetId: "dm_1",
+    })
+    await dispatchMessage({
+      type: WEB_NOTIFICATION_CLEAR_VIEWER,
+      viewerUserId: "viewer_1",
+    })
+    expect(closeExisting).toHaveBeenCalledTimes(2)
+
+    const clickClose = vi.fn()
+    const clickPending: Promise<unknown>[] = []
+    listeners.get("notificationclick")!.at(-1)!({
+      notification: { data: notificationData, close: clickClose },
+      waitUntil: (promise: Promise<unknown>) => { clickPending.push(promise) },
+    } as never)
+    await Promise.all(clickPending)
+    expect(clickClose).toHaveBeenCalledOnce()
+    expect(openWindow).toHaveBeenCalledWith("https://example.test/c/me/dm_1")
+  })
 })

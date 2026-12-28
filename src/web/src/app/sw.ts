@@ -19,6 +19,16 @@ import {
   parseBusinessUpdateMarker,
 } from "../lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "../lib/web-build"
+import {
+  WEB_NOTIFICATION_CLEAR_VIEWER,
+  WEB_NOTIFICATION_DISMISS_CONVERSATION,
+  WEB_NOTIFICATION_SHOW,
+  createWebNotificationDeduper,
+  handleWebNotificationClearViewer,
+  handleWebNotificationClick,
+  handleWebNotificationDismissConversation,
+  handleWebNotificationShow,
+} from "../lib/service-worker/web-notifications"
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -71,6 +81,7 @@ const serwist = new Serwist({
 const RELOAD_NAVIGATION_TIMEOUT_MS = 4_000
 const UPGRADE_NAVIGATION_TIMEOUT_MS = 8_000
 const currentUpdateMarker = businessUpdateMarker(BUSINESS_SCHEMA_VERSION, WEB_BUILD_ID)
+const webNotificationDeduper = createWebNotificationDeduper()
 
 function isUpgradeNavigation(url: URL): boolean {
   const parsed = parseBusinessUpdateMarker(url.searchParams.get(BUSINESS_UPDATE_MARKER))
@@ -174,6 +185,22 @@ self.addEventListener("message", event => {
     event.waitUntil(warmPublicAssets(self.location.origin, communityEntryAssets, appAssetsHandler, event))
     return
   }
+  if (event.data?.type === WEB_NOTIFICATION_SHOW) {
+    event.waitUntil(handleWebNotificationShow(self, event.data.payload, webNotificationDeduper))
+    return
+  }
+  if (event.data?.type === WEB_NOTIFICATION_DISMISS_CONVERSATION) {
+    event.waitUntil(handleWebNotificationDismissConversation(
+      self.registration,
+      event.data.viewerUserId,
+      event.data.targetId,
+    ))
+    return
+  }
+  if (event.data?.type === WEB_NOTIFICATION_CLEAR_VIEWER) {
+    event.waitUntil(handleWebNotificationClearViewer(self.registration, event.data.viewerUserId))
+    return
+  }
   if (event.data?.type !== CURRENT_DOCUMENT_REQUEST) return
   event.waitUntil((async () => {
     let navigating = false
@@ -196,4 +223,8 @@ self.addEventListener("message", event => {
     }
     event.ports[0]?.postMessage({ navigating })
   })())
+})
+
+self.addEventListener("notificationclick", event => {
+  event.waitUntil(handleWebNotificationClick(self, event))
 })
