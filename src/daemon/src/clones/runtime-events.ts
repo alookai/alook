@@ -1,4 +1,4 @@
-import type { BuiltinBackendId } from "@alook/agent-driver";
+import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
 import {
   buildCloneMemoryTokenReminderPrompt,
@@ -35,6 +35,7 @@ export interface ActiveCloneEntry {
   sessionEstablished: boolean;
   unsubscribe: () => void;
   busy: boolean;
+  sessionActivity?: SessionActivityObservation["status"] | null;
   steeringInFlight: boolean;
   steerReturnedWhileInFlight: boolean;
   inFlightReturnedSteerIds: Set<string>;
@@ -59,6 +60,7 @@ export interface CloneEventHost {
   readonly sendRetryBaseMs: number;
   readonly maxConsecutiveSendFailures: number;
   isClosing(): boolean;
+  isCurrentEntry?: (entry: ActiveCloneEntry) => boolean;
   resolveMainHandle(agentId: string): string | null;
   setCloneWorking(entry: ActiveCloneEntry, working: boolean): void;
   wakeMainBot(agentId: string, mainHandle: string): void;
@@ -132,6 +134,10 @@ function withCloneReminder(milestone: number | null, unreadText: string): string
   return unreadText ? `${prompt}\n\n${unreadText}` : prompt;
 }
 
+export function isCloneEntryWorking(entry: ActiveCloneEntry): boolean {
+  return !entry.stopping && (entry.busy || entry.sessionActivity === "running");
+}
+
 export function canSteerEntry(entry: ActiveCloneEntry): boolean {
   return entry.busy
     && entry.turnStartedForCurrentSend
@@ -148,11 +154,11 @@ export function clearEntryTimers(entry: ActiveCloneEntry): void {
 }
 
 export function armEntryIdleTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
-  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
-  if (host.idleTimeoutMs <= 0 || entry.stopping || entry.busy) return;
+  clearEntryIdleTimer(entry);
+  if (host.idleTimeoutMs <= 0 || entry.stopping || isCloneEntryWorking(entry)) return;
   entry.idleTimer = setTimeout(() => {
     entry.idleTimer = null;
-    if (entry.stopping || entry.busy || entry.dirty) return;
+    if (entry.stopping || entry.dirty || isCloneEntryWorking(entry)) return;
     void host.hibernateEntry(entry);
   }, host.idleTimeoutMs);
   entry.idleTimer.unref?.();
@@ -250,9 +256,17 @@ export function handleCloneSessionEvent(
     }
     return;
   }
-  if (entry.stopping) return;
+  if (entry.stopping || host.isCurrentEntry?.(entry) === false) return;
 
   switch (event.type) {
+    case "session_activity": {
+      const wasWorking = isCloneEntryWorking(entry);
+      entry.sessionActivity = event.observation.status;
+      if (entry.busy || entry.steeringInFlight) return;
+      if (isCloneEntryWorking(entry) === wasWorking) return;
+      settleCloneIdleIfReady(host, entry);
+      return;
+    }
     case "session_started": {
       if (!entry.sessionEstablished && entry.backendId) {
         host.onRuntimeSessionEstablished?.(entry.backendId);
@@ -366,11 +380,11 @@ export function handleCloneSessionEvent(
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
       if (failedBeforeStart) {
-        host.setCloneWorking(entry, false);
+        if (!isCloneEntryWorking(entry)) host.setCloneWorking(entry, false);
         host.onError?.(entry.agentId, entry.handle, new Error(event.reason));
         if (entry.pendingAccountRollover) {
           entry.dirty = true;
-          host.onCloneIdle(entry);
+          settleCloneIdleIfReady(host, entry);
           return;
         }
         entry.consecutiveSendFailures += 1;
@@ -401,6 +415,7 @@ export function handleCloneSessionEvent(
       return;
     }
     case "session_closed": {
+      entry.sessionActivity = null;
       if (entry.backendId && typeof event.code === "string") {
         host.onRuntimeError?.({
           agentId: entry.agentId,
@@ -431,14 +446,29 @@ export function handleCloneSessionEvent(
   }
 }
 
+function clearEntryIdleTimer(entry: ActiveCloneEntry): void {
+  if (!entry.idleTimer) return;
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = null;
+}
+
+function settleCloneIdleIfReady(host: CloneEventHost, entry: ActiveCloneEntry): void {
+  if (isCloneEntryWorking(entry)) {
+    clearEntryIdleTimer(entry);
+    host.setCloneWorking(entry, true);
+    return;
+  }
+  host.setCloneWorking(entry, false);
+  armEntryIdleTimer(host, entry);
+  host.onCloneIdle(entry);
+}
+
 function settleCloneTurnEnd(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.dirty && !entry.steeringInFlight && !entry.pendingAccountRollover) {
     void flushCloneEntry(host, entry);
   }
   if (!entry.busy && !entry.steeringInFlight) {
-    host.setCloneWorking(entry, false);
-    armEntryIdleTimer(host, entry);
-    host.onCloneIdle(entry);
+    settleCloneIdleIfReady(host, entry);
   }
 }
 
@@ -502,24 +532,25 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       entry.steerReturnedWhileInFlight = false;
       entry.inFlightReturnedSteerIds.clear();
       if (!entry.stopping) {
-        if (entry.dirty || (entry.busy && hasPendingCloneReminder(host, entry))) {
+        if (
+          !entry.pendingAccountRollover
+          && (entry.dirty || (entry.busy && hasPendingCloneReminder(host, entry)))
+        ) {
           if (!entry.busy || (!steerRefused && canSteerEntry(entry))) {
             void flushCloneEntry(host, entry);
           }
         } else if (!entry.busy) {
-          host.setCloneWorking(entry, false);
-          armEntryIdleTimer(host, entry);
-          host.onCloneIdle(entry);
+          settleCloneIdleIfReady(host, entry);
         }
       }
     }
     return;
   }
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
-  if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+  clearEntryIdleTimer(entry);
   if (entry.pendingAccountRollover) {
     entry.dirty = true;
-    host.onCloneIdle(entry);
+    settleCloneIdleIfReady(host, entry);
     return;
   }
 
@@ -530,9 +561,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   });
   if (pulled.messages.length === 0) {
     entry.dirty = false;
-    host.setCloneWorking(entry, false);
-    armEntryIdleTimer(host, entry);
-    host.onCloneIdle(entry);
+    settleCloneIdleIfReady(host, entry);
     return;
   }
 
@@ -576,11 +605,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     entry.pendingCommit = null;
     entry.busy = false;
     entry.turnStartedForCurrentSend = false;
-    host.setCloneWorking(entry, false);
+    if (!isCloneEntryWorking(entry)) host.setCloneWorking(entry, false);
     host.onError?.(entry.agentId, entry.handle, err);
     if (entry.pendingAccountRollover) {
       entry.dirty = true;
-      host.onCloneIdle(entry);
+      settleCloneIdleIfReady(host, entry);
       return;
     }
 

@@ -10,6 +10,7 @@ import {
   clearCloneTokenCounter,
   clearEntryTimers,
   handleCloneSessionEvent,
+  isCloneEntryWorking,
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
@@ -574,6 +575,7 @@ export async function launchCloneSession(
       sessionEstablished: false,
       unsubscribe: () => {},
       busy: false,
+      sessionActivity: null,
       steeringInFlight: false,
       steerReturnedWhileInFlight: false,
       inFlightReturnedSteerIds: new Set(),
@@ -667,6 +669,7 @@ export function teardownCloneEntry(
   const isHibernate = opts.mode === "hibernate";
   entry.stopping = true;
   entry.busy = false;
+  entry.sessionActivity = null;
   entry.steeringInFlight = false;
   entry.steerReturnedWhileInFlight = false;
   entry.inFlightReturnedSteerIds.clear();
@@ -745,7 +748,11 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
   const key = host.entryKey(agentId, handle);
   host.clearGcTimer(key);
   const entry = host.entries.get(key);
-  if (entry?.busy || host.inFlightStarts.has(key) || host.inFlightHibernations.has(key)) return;
+  if (
+    (entry && isCloneEntryWorking(entry))
+    || host.inFlightStarts.has(key)
+    || host.inFlightHibernations.has(key)
+  ) return;
   const current = host.store.getClone(agentId, handle);
   if (!current) return;
   const expiryAt = computeCloneExpiryAt(current, host.inactivityDeleteMs, host.maxLifetimeMs);
@@ -755,7 +762,12 @@ export function armCloneGcTimer(host: CloneLifecycleHost, agentId: string, handl
   const timer = setTimeout(() => {
     host.gcTimers.delete(key);
     const live = host.entries.get(key);
-    if (host.isClosing() || live?.busy || host.inFlightStarts.has(key) || host.inFlightHibernations.has(key)) {
+    if (
+      host.isClosing()
+      || (live && isCloneEntryWorking(live))
+      || host.inFlightStarts.has(key)
+      || host.inFlightHibernations.has(key)
+    ) {
       return;
     }
     const latest = host.store.getClone(agentId, handle);
@@ -784,7 +796,11 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
   for (const clone of clones) {
     const key = host.entryKey(agentId, clone.handle);
     const entry = host.entries.get(key);
-    if (entry?.busy || host.inFlightStarts.has(key) || host.inFlightHibernations.has(key)) continue;
+    if (
+      (entry && isCloneEntryWorking(entry))
+      || host.inFlightStarts.has(key)
+      || host.inFlightHibernations.has(key)
+    ) continue;
     const expiryAt = computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs);
     if (expiryAt === null || now < expiryAt) continue;
     host.clearGcTimer(key);
@@ -839,7 +855,7 @@ export function rolloverIdleCloneSessions(
     ) {
       continue;
     }
-    if (entry.busy || entry.steeringInFlight) {
+    if (entry.steeringInFlight || isCloneEntryWorking(entry)) {
       entry.pendingAccountRollover = true;
       continue;
     }

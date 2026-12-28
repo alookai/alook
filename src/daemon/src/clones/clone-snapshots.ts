@@ -4,7 +4,7 @@ import {
   MAX_AGENT_CLONE_SNAPSHOTS,
   type HostAgentCloneSnapshot,
 } from "@alook/shared";
-import type { ActiveCloneEntry } from "./runtime-events.js";
+import { isCloneEntryWorking, type ActiveCloneEntry } from "./runtime-events.js";
 import type { LocalCloneRecord } from "./store.js";
 
 export function buildSortedCloneSnapshots(
@@ -15,7 +15,7 @@ export function buildSortedCloneSnapshots(
   const snapshots: HostAgentCloneSnapshot[] = records.map((record) => {
     const entry = resolveLiveEntry(record.handle);
     const isLive = Boolean(entry && !entry.stopping);
-    const isWorking = Boolean(isLive && entry!.busy);
+    const isWorking = Boolean(isLive && isCloneEntryWorking(entry!));
     const backend = isLive
       ? (entry!.backendId ?? record.override?.backendId ?? record.backendId ?? null)
       : (record.override?.backendId ?? record.backendId ?? null);
@@ -86,7 +86,7 @@ export function selectActiveCloneBackendId(
   let fallback: BuiltinBackendId | null = null;
   for (const entry of entries) {
     if (entry.agentId !== agentId || entry.stopping || !entry.backendId) continue;
-    if (entry.busy) return entry.backendId;
+    if (isCloneEntryWorking(entry)) return entry.backendId;
     fallback ??= entry.backendId;
   }
   return fallback;
@@ -100,7 +100,7 @@ export function selectActiveCloneModel(
   for (const entry of entries) {
     const model = entry.observedModel ?? entry.configuredModel;
     if (entry.agentId !== agentId || entry.stopping || !model) continue;
-    if (entry.busy) return model;
+    if (isCloneEntryWorking(entry)) return model;
     fallback ??= model;
   }
   return fallback;
