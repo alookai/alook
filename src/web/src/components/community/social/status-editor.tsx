@@ -8,7 +8,6 @@ import { X } from "@/components/icons/lucide";
 import { MAX_STATUS_TEXT_LENGTH } from "@alook/shared"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Input } from "@/components/ui/input"
-import { Separator } from "@/components/ui/separator"
 import { EmojiPickerPopover } from "../messages/emoji-picker"
 import { STATUS_PRESETS, matchingPreset, hasStatus } from "./status-presets"
 
@@ -50,7 +49,7 @@ export function StatusEditor({
   return (
     <Popover open={open} onOpenChange={setBoth}>
       <PopoverTrigger render={children as React.ReactElement} />
-      <PopoverContent side={side} align={align} className="w-64 space-y-2 p-2">
+      <PopoverContent side={side} align={align} className="flex w-64 flex-col gap-3 p-2">
         <div className="space-y-0.5">
           {STATUS_PRESETS.map((preset) => (
             <Button variant="ghost" size="sm"
@@ -66,7 +65,6 @@ export function StatusEditor({
             </Button>
           ))}
         </div>
-        <Separator />
         <div className="flex items-center gap-2">
           {/* Commit whatever's currently typed in the draft input alongside the
               emoji override — otherwise picking an emoji before blurring/

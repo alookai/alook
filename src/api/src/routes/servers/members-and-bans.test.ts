@@ -56,17 +56,15 @@ vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 import { app } from "../../app"
 
 const SECRET = "servers-mb-secret"
+const wsFetchSpy = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+  return url.includes("/presence/users")
+    ? Response.json({ online: ["u_1"], offline: [] })
+    : Response.json({ sent: 1 })
+})
 const req = createRouteRequester(app, SECRET, {
   token: "tok_mb",
-  makeEnv: () =>
-    makeApiEnv(SECRET, {
-      wsFetch: vi.fn(async (input: string | URL | Request) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-        return url.includes("/presence/users")
-          ? Response.json({ online: ["u_1"], offline: [] })
-          : Response.json({ sent: 1 })
-      }),
-    }),
+  makeEnv: () => makeApiEnv(SECRET, { wsFetch: wsFetchSpy }),
 })
 
 describe("community/servers members and bans routes", () => {
@@ -161,9 +159,30 @@ describe("community/servers members and bans routes", () => {
   })
 
   it("handles member role update, member kick, and server ban lifecycle", async () => {
+    wsFetchSpy.mockClear()
     q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_2", userId: "u_2", role: "member" })
     q.communityMember.updateRole.mockResolvedValueOnce({ id: "mem_2", role: "admin" })
-    expect((await req.human("PATCH", "/api/community/servers/srv_1/members/mem_2", { body: { role: "admin" } })).status).toBe(200)
+    const roleRes = await req.human("PATCH", "/api/community/servers/srv_1/members/mem_2", {
+      body: { role: "admin" },
+    })
+    expect(roleRes.status).toBe(200)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const broadcastPayloads = wsFetchSpy.mock.calls
+      .map(([, init]) => (typeof init?.body === "string" ? JSON.parse(init.body) : null))
+      .filter(Boolean)
+    expect(broadcastPayloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.objectContaining({
+            type: "community:member.update",
+            serverId: "srv_1",
+            memberId: "mem_2",
+            userId: "u_2",
+            changes: { role: "admin" },
+          }),
+        }),
+      ]),
+    )
 
     q.communityMember.getMemberById.mockResolvedValueOnce({ id: "mem_bot", userId: "bot_1", role: "member" })
     q.user.getUserInternal.mockResolvedValueOnce({ id: "bot_1", isBot: true, ownerUserId: "human_1", deletedAt: null })

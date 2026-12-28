@@ -12,7 +12,7 @@ import {
   validateMachineId,
 } from "./daemon-state.js";
 
-export const DEFAULT_STALE_DAEMON_LOG_TTL_DAYS = 30;
+const DEFAULT_STALE_DAEMON_LOG_TTL_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
 const RM_RETRY_OPTS = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
 const LOCK_AND_PID_FILES = ["daemon.pid", "daemon.launch.lock", "daemon.replace.lock"] as const;

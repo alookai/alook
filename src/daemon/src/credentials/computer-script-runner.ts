@@ -29,8 +29,109 @@ const RECOVERY_SNAPSHOT_TIMEOUT_MS = 1_500;
 const QUICKJS_MEMORY_LIMIT_BYTES = 32 * 1024 * 1024;
 const QUICKJS_MAX_STACK_BYTES = 1024 * 1024;
 const MAX_CONCURRENT_SCRIPT_WORKERS = 6;
+const MAX_IDLE_SCRIPT_WORKERS = 2;
+const MAX_RUNS_PER_SCRIPT_WORKER = 100;
+const IDLE_SCRIPT_WORKER_TTL_MS = 30_000;
+
+interface PooledScriptWorker {
+  worker: Worker;
+  runs: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  onIdleDropped: () => void;
+}
 
 let activeScriptWorkers = 0;
+let nextScriptRunId = 1;
+let poolEpoch = 0;
+const idleScriptWorkers: PooledScriptWorker[] = [];
+
+const ignoreWorkerError = () => undefined;
+
+function terminateScriptWorker(worker: Worker): Promise<number> {
+  worker.on("error", ignoreWorkerError);
+  return worker.terminate().catch(() => 0);
+}
+
+function detachIdleWorker(slot: PooledScriptWorker): void {
+  if (slot.idleTimer) {
+    clearTimeout(slot.idleTimer);
+    slot.idleTimer = null;
+  }
+  slot.worker.off("error", slot.onIdleDropped);
+  slot.worker.off("exit", slot.onIdleDropped);
+}
+
+function removeIdleWorker(slot: PooledScriptWorker): void {
+  const idx = idleScriptWorkers.indexOf(slot);
+  if (idx >= 0) idleScriptWorkers.splice(idx, 1);
+  detachIdleWorker(slot);
+  void terminateScriptWorker(slot.worker);
+}
+
+export async function disposeComputerScriptWorkerPool(): Promise<number> {
+  poolEpoch += 1;
+  const slots = idleScriptWorkers.splice(0, idleScriptWorkers.length);
+  await Promise.all(
+    slots.map(async (slot) => {
+      detachIdleWorker(slot);
+      await terminateScriptWorker(slot.worker);
+    }),
+  );
+  return slots.length;
+}
+
+function spawnScriptWorker(): PooledScriptWorker {
+  const { corePath, variantPath } = resolveQuickJsAssetPaths();
+  const worker = new Worker(COMPUTER_SCRIPT_WORKER_SOURCE, {
+    eval: true,
+    workerData: {
+      corePath,
+      variantPath,
+      guestHelpers: GUEST_HELPERS,
+      memoryLimit: QUICKJS_MEMORY_LIMIT_BYTES,
+      maxStackBytes: QUICKJS_MAX_STACK_BYTES,
+      maxOps: L.SCRIPT_MAX_OPS,
+      maxSleeps: L.SCRIPT_MAX_SLEEPS,
+      maxArgBytes: L.SCRIPT_MAX_ARG_BYTES,
+      maxResultBytes: L.SCRIPT_MAX_RESULT_BYTES,
+      maxErrorDetailsBytes: L.SCRIPT_MAX_ERROR_DETAILS_BYTES,
+      maxErrorMessageChars: L.SCRIPT_MAX_ERROR_MESSAGE_CHARS,
+      maxErrorHintChars: L.SCRIPT_MAX_ERROR_HINT_CHARS,
+      maxLogs: L.SCRIPT_MAX_LOGS,
+      maxLogBytes: L.SCRIPT_MAX_LOG_BYTES,
+      methods: [...SCRIPT_API_METHODS],
+    },
+    resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 },
+  });
+  const slot: PooledScriptWorker = {
+    worker,
+    runs: 0,
+    idleTimer: null,
+    onIdleDropped: () => { removeIdleWorker(slot); },
+  };
+  return slot;
+}
+
+function acquireScriptWorker(): PooledScriptWorker {
+  const slot = idleScriptWorkers.pop();
+  if (!slot) return spawnScriptWorker();
+  detachIdleWorker(slot);
+  slot.worker.ref();
+  return slot;
+}
+
+function releaseScriptWorker(slot: PooledScriptWorker, reusable: boolean): void {
+  if (!reusable || slot.runs >= MAX_RUNS_PER_SCRIPT_WORKER || idleScriptWorkers.length >= MAX_IDLE_SCRIPT_WORKERS) {
+    void terminateScriptWorker(slot.worker);
+    return;
+  }
+  slot.worker.on("error", slot.onIdleDropped);
+  slot.worker.on("exit", slot.onIdleDropped);
+  slot.worker.unref();
+  slot.idleTimer = setTimeout(slot.onIdleDropped, IDLE_SCRIPT_WORKER_TTL_MS);
+  slot.idleTimer.unref?.();
+  idleScriptWorkers.push(slot);
+}
 
 const verifiedScreenshotHashesByResult = new WeakMap<object, ReadonlyMap<string, VerifiedScreenshotDigest>>();
 
@@ -40,7 +141,7 @@ export function getVerifiedScreenshotHashes(
   return result && typeof result === "object" ? verifiedScreenshotHashesByResult.get(result) : undefined;
 }
 
-export interface ComputerScriptTraceEntry {
+interface ComputerScriptTraceEntry {
   step: number;
   op: string;
   ok: boolean;
@@ -381,37 +482,18 @@ async function runHostBridgeCall(
 }
 
 function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSignal): Promise<WorkerOutcome> {
-  const { corePath, variantPath } = resolveQuickJsAssetPaths();
   const activeTimers = new Set<ReturnType<typeof setTimeout>>();
-  const worker = new Worker(COMPUTER_SCRIPT_WORKER_SOURCE, {
-    eval: true,
-    workerData: {
-      corePath,
-      variantPath,
-      guestHelpers: GUEST_HELPERS,
-      code,
-      timeoutMs: state.timeoutMs,
-      memoryLimit: QUICKJS_MEMORY_LIMIT_BYTES,
-      maxStackBytes: QUICKJS_MAX_STACK_BYTES,
-      maxOps: L.SCRIPT_MAX_OPS,
-      maxSleeps: L.SCRIPT_MAX_SLEEPS,
-      maxArgBytes: L.SCRIPT_MAX_ARG_BYTES,
-      maxResultBytes: L.SCRIPT_MAX_RESULT_BYTES,
-      maxErrorDetailsBytes: L.SCRIPT_MAX_ERROR_DETAILS_BYTES,
-      maxErrorMessageChars: L.SCRIPT_MAX_ERROR_MESSAGE_CHARS,
-      maxErrorHintChars: L.SCRIPT_MAX_ERROR_HINT_CHARS,
-      maxLogs: L.SCRIPT_MAX_LOGS,
-      maxLogBytes: L.SCRIPT_MAX_LOG_BYTES,
-      methods: [...SCRIPT_API_METHODS],
-    },
-    resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 },
-  });
+  const slot = acquireScriptWorker();
+  const runEpoch = poolEpoch;
+  slot.runs += 1;
+  const { worker } = slot;
+  const runId = nextScriptRunId++;
 
   return new Promise<WorkerOutcome>((resolve) => {
     let settled = false;
     const replyErr = (callId: number, code: ComputerErrorCode, message: string) =>
-      worker.postMessage({ kind: "res", callId, ok: false, error: { code, message } });
-    const finish = (res: WorkerOutcome) => {
+      worker.postMessage({ kind: "res", runId, callId, ok: false, error: { code, message } });
+    const finish = (res: WorkerOutcome, reusable: boolean) => {
       if (settled) return;
       settled = true;
       state.scriptAbort.abort();
@@ -419,11 +501,19 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
       for (const timer of activeTimers) clearTimeout(timer);
       activeTimers.clear();
       signal?.removeEventListener("abort", onAbort);
-      void worker.terminate().catch(() => undefined);
+      worker.off("error", onError);
+      worker.off("exit", onExit);
+      worker.off("message", onMessage);
+      releaseScriptWorker(slot, reusable && runEpoch === poolEpoch);
       resolve(res);
     };
     const onAbort = () =>
-      finish({ ok: false, code: "action_timeout", message: "Computer script cancelled because client disconnected.", aborted: true });
+      finish({
+        ok: false,
+        code: "action_timeout",
+        message: "Computer script cancelled because client disconnected.",
+        aborted: true,
+      }, false);
     signal?.addEventListener("abort", onAbort, { once: true });
 
     const hardTimer = setTimeout(() => {
@@ -432,17 +522,19 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
         code: "action_timeout",
         message: `Computer script timed out after ${state.timeoutMs}ms.`,
         hint: "Inspect details.trace before retrying mutations so committed or inFlight actions are not replayed.",
-      });
+      }, false);
     }, state.timeoutMs + 150);
     hardTimer.unref?.();
 
-    worker.on("error", (err) => finish({ ok: false, code: "accessibility_error", message: `Script worker crashed: ${err.message}` }));
-    worker.on("exit", (exitCode) => {
-      if (!settled) finish({ ok: false, code: "accessibility_error", message: `Script worker exited unexpectedly (${exitCode}).` });
-    });
-
-    worker.on("message", (msg: Record<string, unknown>) => {
-      if (settled || !msg) return;
+    const onError = (err: Error) =>
+      finish({ ok: false, code: "accessibility_error", message: `Script worker crashed: ${err.message}` }, false);
+    const onExit = (exitCode: number) =>
+      finish(
+        { ok: false, code: "accessibility_error", message: `Script worker exited unexpectedly (${exitCode}).` },
+        false,
+      );
+    const onMessage = (msg: Record<string, unknown>) => {
+      if (settled || !msg || msg.runId !== runId) return;
       if (msg.kind === "log" && typeof msg.line === "string") {
         const byteLen = Buffer.byteLength(msg.line, "utf8");
         if (state.logs.length < L.SCRIPT_MAX_LOGS && state.logBytes + byteLen <= L.SCRIPT_MAX_LOG_BYTES) {
@@ -462,7 +554,7 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
         const rawMs = typeof msg.ms === "number" && Number.isFinite(msg.ms) ? Math.max(0, Math.round(msg.ms)) : 0;
         const timer = setTimeout(() => {
           activeTimers.delete(timer);
-          if (!settled) worker.postMessage({ kind: "res", callId, ok: true, value: null });
+          if (!settled) worker.postMessage({ kind: "res", runId, callId, ok: true, value: null });
         }, Math.min(rawMs, 30_000, remainingMs));
         timer.unref?.();
         activeTimers.add(timer);
@@ -494,7 +586,7 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
               ...(isPlainObject(val) && typeof val.committed === "string" ? { committed: val.committed } : {}),
             };
             state.trace[traceIndex] = entry;
-            worker.postMessage({ kind: "res", callId, ok: true, value: val });
+            worker.postMessage({ kind: "res", runId, callId, ok: true, value: val });
           },
           (err) => {
             state.inFlightCalls -= 1;
@@ -507,7 +599,7 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
               durationMs: Math.max(0, Date.now() - callStart),
               errorCode: norm.code,
             };
-            worker.postMessage({ kind: "res", callId, ok: false, error: norm });
+            worker.postMessage({ kind: "res", runId, callId, ok: false, error: norm });
           },
         );
         return;
@@ -522,10 +614,10 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
                 `Computer script returned with ${state.inFlightCalls} in-flight c.* call(s); `
                 + "await all c.* calls before returning.",
               hint: "Await every c.* promise before returning so operations complete deterministically.",
-            });
+            }, false);
             return;
           }
-          finish({ ok: true, value: msg.value });
+          finish({ ok: true, value: msg.value }, msg.fatal !== true && msg.interrupted !== true);
           return;
         }
         const errPayload = isPlainObject(msg.error) ? msg.error : { message: String(msg.error ?? "Script failed") };
@@ -542,9 +634,14 @@ function runWorkerSession(code: string, state: ScriptRunState, signal?: AbortSig
           message: isInterrupted ? `Computer script timed out after ${state.timeoutMs}ms.` : message,
           hint: typeof errPayload.hint === "string" ? errPayload.hint : undefined,
           rawDetails: isPlainObject(errPayload.details) ? errPayload.details : undefined,
-        });
+        }, false);
       }
-    });
+    };
+
+    worker.on("error", onError);
+    worker.on("exit", onExit);
+    worker.on("message", onMessage);
+    worker.postMessage({ kind: "run", runId, code, timeoutMs: state.timeoutMs });
   });
 }
 

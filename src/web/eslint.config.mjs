@@ -5,7 +5,7 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
 import { communityComponentLoading } from "./scripts/eslint/community-component-loading.mjs";
-import { webviewEditableSize, webviewPlatformApi, webviewRuleConfigs } from "./scripts/eslint/webview-rules.mjs";
+import { webviewPluginRules, webviewRuleConfigs } from "./scripts/eslint/webview-rules.mjs";
 import { plugin as shadcn } from "@shadcn/lint";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -804,7 +804,7 @@ const nonProductionFiles = [
 
 const alookPlugin = {
   rules: {
-    "community-component-loading": communityComponentLoading, "webview-editable-size": webviewEditableSize, "webview-platform-api": webviewPlatformApi,
+    "community-component-loading": communityComponentLoading, ...webviewPluginRules,
     "no-view-raw-effect": {
       meta: {
         type: "problem",

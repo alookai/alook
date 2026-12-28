@@ -805,11 +805,44 @@ describe("applyStreamEvent reducer", () => {
     expect(s.channels.c2).toBeUndefined()
     expect(apply(s, { type: "community:channel.reorder", serverId: "s1", channels: [] }).refresh).toBe("servers")
     expect(apply(s, { type: "community:category.delete", serverId: "s1", categoryId: "cat1" }).refresh).toBe("servers")
+    expect(apply(s, { type: "community:friend.unblock", userId: "u2" }).refresh).toBe("friends")
   })
 
   it("reduces server, member, message.updated, machine, bot, and reaction-removal edge cases", () => {
     const fx = makeFixtures()
     let s = baseState()
+    const emailApprovalBase = {
+      kind: "email_send_approval",
+      approvalId: "ap_1",
+      botId: "b1",
+      status: "pending",
+    }
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      approval: { status: "approved" },
+      emailSendApproval: emailApprovalBase,
+    }).state
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      emailSendApproval: { ...emailApprovalBase, approvalId: "ap_2" },
+    }).state
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      emailSendApproval: { ...emailApprovalBase, status: "approved" },
+    }).state
+    const updatedM1 = s.messagesByChannel.c1?.messages[0] as Record<string, unknown> | undefined
+    expect(updatedM1?.embeds).toEqual([
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_1", status: "approved" }),
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_2", status: "pending" }),
+    ])
+    expect(updatedM1?.emailSendApproval).toBeUndefined()
+
     const steps: Record<string, unknown>[] = [
       { type: "community:message.updated", channelId: "c1", messageId: "m1", approval: { status: "approved" } },
       { type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
@@ -840,4 +873,133 @@ describe("applyStreamEvent reducer", () => {
     expect(s.bots.b1?.runtimeConfigRevision).toBe(4)
     expect(s.bots.b1?.statusText).toBe("ok")
   })
+
+  it(
+    "handles P1-9 bot reducer drift: machine.removed cascade + presence prune, snapshot sync, bots refresh",
+    async () => {
+      const fx = makeFixtures()
+      const botA: AlookStateBot = {
+        ...fx.bot,
+        id: "b_a",
+        machineId: "mach1",
+        presence: "online",
+        statusEmoji: "⚡",
+        statusText: "Working",
+      }
+      const botCustom: AlookStateBot = {
+        ...fx.bot,
+        id: "b_custom",
+        machineId: "mach2",
+        presence: "online",
+        statusEmoji: "🎨",
+        statusText: "Designing",
+      }
+      let s: AlookStateSnapshot = {
+        ...baseState(),
+        bots: { b_a: botA, b_custom: botCustom },
+        presence: {
+          onlineUserIds: ["u1", "b_a", "b_custom"],
+          byServer: { s1: ["u1", "b_a", "b_custom"], s2: ["u2"] },
+        },
+      }
+
+      // 1. presence.update(false) clears stale active statusText while preserving custom status.
+      s = apply(s, { type: "community:presence.update", userId: "b_a", online: false }).state
+      expect(s.bots.b_a).toMatchObject({ presence: "offline", statusEmoji: null, statusText: null })
+      // Repeating offline when already offline and idle is a reference-preserving no-op.
+      expect(apply(s, { type: "community:presence.update", userId: "b_a", online: false }).state).toBe(s)
+      s = apply(s, { type: "community:presence.update", userId: "b_custom", online: false }).state
+      expect(s.bots.b_custom).toMatchObject({
+        presence: "offline",
+        statusEmoji: "🎨",
+        statusText: "Designing",
+      })
+
+      // 2. presence.snapshot syncs s.bots[id].presence and clears stale statusText when omitted from botStatuses.
+      s = {
+        ...s,
+        bots: {
+          ...s.bots,
+          b_a: { ...botA, presence: "offline", statusEmoji: "🧠", statusText: "Thinking" },
+          b_custom: { ...botCustom, presence: "online", statusEmoji: "🎨", statusText: "Designing" },
+        },
+      }
+      s = apply(s, {
+        type: "community:presence.snapshot",
+        scope: "direct",
+        onlineUserIds: ["b_a"],
+        scopeUserIds: ["b_a", "b_custom"],
+        botStatuses: [],
+      }).state
+      expect(s.bots.b_a).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+      expect(s.bots.b_custom).toMatchObject({
+        presence: "offline",
+        statusEmoji: "🎨",
+        statusText: "Designing",
+      })
+
+      // 3. machine.removed cascade-removes bound bots, prunes them from presence.onlineUserIds & byServer,
+      // and requests refresh: "bots".
+      const withOnlineBound: AlookStateSnapshot = {
+        ...s,
+        presence: {
+          onlineUserIds: ["u1", "b_a", "b_custom"],
+          byServer: { s1: ["u1", "b_a", "b_custom"], s2: ["u2"] },
+        },
+      }
+      const removedRes = apply(withOnlineBound, { type: "community:machine.removed", machineId: "mach1" })
+      expect(removedRes.refresh).toBe("bots")
+      expect(removedRes.state.machines.mach1).toBeUndefined()
+      expect(removedRes.state.bots.b_a).toBeUndefined()
+      expect(removedRes.state.bots.b_custom).toBeDefined()
+      expect(removedRes.state.presence.onlineUserIds).toEqual(["u1", "b_custom"])
+      expect(removedRes.state.presence.byServer).toEqual({ s1: ["u1", "b_custom"], s2: ["u2"] })
+      s = removedRes.state
+
+      // Removing a machine with no bound bots still requests refresh: "bots" without mutating presence.
+      const noBoundRes = apply(s, { type: "community:machine.removed", machineId: "mach_missing" })
+      expect(noBoundRes.refresh).toBe("bots")
+      expect(noBoundRes.state).toBe(s)
+
+      // 4. bot.model_changed updates runtimeConfigRevision and requests refresh: "bots".
+      const modelRes = apply(s, {
+        type: "community:bot.model_changed",
+        botId: "b_custom",
+        runtimeConfigRevision: 7,
+      })
+      expect(modelRes.refresh).toBe("bots")
+      expect(modelRes.state.bots.b_custom?.runtimeConfigRevision).toBe(7)
+
+      // 5. End-to-end createAlookState executes refresh: "bots" via GET /api/community/bots.
+      let botsFetchCount = 0
+      const { fetcher } = createMockFetch({
+        "/api/community/bots": () => {
+          botsFetchCount += 1
+          return jsonRes({
+            bots: botsFetchCount === 1
+              ? [botA]
+              : [{ ...botA, name: "Helper-Updated" }],
+          })
+        },
+      })
+      const liveState = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await liveState.start()
+        await flush()
+        expect(botsFetchCount).toBe(1)
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({
+          type: "community:bot.model_changed",
+          botId: "b_a",
+          runtimeConfigRevision: 2,
+        })
+        await flush()
+        expect(botsFetchCount).toBe(2)
+        expect(liveState.getSnapshot().bots.b_a?.name).toBe("Helper-Updated")
+      } finally {
+        liveState.close()
+      }
+    },
+  )
 })

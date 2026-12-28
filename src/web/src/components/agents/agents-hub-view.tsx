@@ -129,7 +129,7 @@ export function AgentsHubView() {
                   <p>{agent.shortSummary}</p>
                   <div className={styles.chipList}>
                     {agent.capabilityBadges.slice(0, 3).map((cap) => (
-                      <Badge key={cap} variant="secondary" className="h-auto px-2 py-0.5 text-[11px]">
+                      <Badge key={cap} variant="secondary" className="h-auto px-2 py-0.5 text-2xs">
                         {cap}
                       </Badge>
                     ))}

@@ -1,4 +1,5 @@
 import { and, eq, exists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import type { SQLiteInsertSelectQueryBuilder } from "drizzle-orm/sqlite-core";
 import { communityReadStateRevision } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -67,6 +68,33 @@ export function advanceReadStateRevisionsForUsersBuilder(
                 `,
               }
             : {}),
+      },
+    })
+    .returning({
+      userId: communityReadStateRevision.userId,
+      revision: communityReadStateRevision.revision,
+    });
+}
+
+export const readStateRevisionSelectColumns = (userId: SQLWrapper) => ({
+  userId: sql<string>`${userId}`.as("user_id"),
+  revision: sql<number>`1`.as("revision"),
+  fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
+});
+
+export type ReadStateRevisionSelectQuery = SQLiteInsertSelectQueryBuilder<typeof communityReadStateRevision>;
+
+export function upsertReadStateRevisionsFromSelect(
+  db: Database,
+  selected: ReadStateRevisionSelectQuery,
+) {
+  return db
+    .insert(communityReadStateRevision)
+    .select(selected)
+    .onConflictDoUpdate({
+      target: communityReadStateRevision.userId,
+      set: {
+        revision: sql`${communityReadStateRevision.revision} + 1`,
       },
     })
     .returning({

@@ -166,13 +166,16 @@ export const friendsReadRoutes = new Hono<AppEnv>()
     const db = getDb(c.env.DB)
     const { value, stale } = await readOrStale<{ peerIds: string[] }>(
       async () => {
-        const [allFriendIds, dmPeerIds] = await Promise.all([
+        const [allFriendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
           queries.communityFriendship.getFriendUserIds(db, authUser.userId),
           queries.communityDm.listDmPeerUserIds(db, authUser.userId),
+          queries.communityDm.listGroupDmPeerUserIds(db, authUser.userId, {
+            excludeBlocked: true,
+          }),
         ])
         const peerIds: string[] = []
         const seen = new Set<string>()
-        for (const id of [...allFriendIds, ...dmPeerIds]) {
+        for (const id of [...allFriendIds, ...dmPeerIds, ...groupDmPeerIds]) {
           if (!id || id === authUser.userId || seen.has(id)) continue
           seen.add(id)
           peerIds.push(id)

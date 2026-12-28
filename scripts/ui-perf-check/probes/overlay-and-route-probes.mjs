@@ -427,6 +427,26 @@ export async function runMobileViewportNavigation({
         await waitForPaintedFn(page, dataset.serverA.betaCh, 5)
       })
       scenarioTraces.push(analysis)
+      const moreBtn = page.locator('header button[aria-label="More channel options"]:visible').first()
+      if (await moreBtn.count()) {
+        await moreBtn.click()
+        const pinnedItem = page.locator('[role="menuitemcheckbox"]:has-text("Pinned messages"):visible').first()
+        if (await pinnedItem.count()) {
+          await pinnedItem.click()
+          const pinnedDialog = page.locator('[data-channel-pinned-dialog]:visible').first()
+          await pinnedDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+          await settleFramesFn(page, 2)
+          await page.keyboard?.press('Escape')
+          await pinnedDialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+        } else {
+          await page.keyboard?.press('Escape')
+        }
+      }
+
+      const shareInDialog = page.locator('[data-testid="community-share-in-dialog"]').first()
+      if (await shareInDialog.count()) {
+        await shareInDialog.waitFor({ state: 'visible', timeout: 5000 })
+      }
     }
   } finally {
     if (hasCdpSend) {

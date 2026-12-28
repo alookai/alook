@@ -51,10 +51,7 @@ import {
   type ScheduleDaySwipeStep,
 } from "./schedule-mobile-swipe"
 import { ScheduleAgendaInlineSkeleton, ScheduleWeekInlineSkeleton } from "./schedule-skeleton"
-import {
-  ScheduleBotDot,
-  ScheduleRunStatusBadge,
-} from "./schedule-status"
+import { ScheduleBotDot, ScheduleRunStatusBadge } from "./schedule-status"
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
 
@@ -63,6 +60,7 @@ const SWIPE_SETTLE_FALLBACK_MS = 240
 const WEEK_BLOCK_EDGE_PX = 2
 const WEEK_BLOCK_GAP_PX = 2
 const OVERFLOW_RAIL_WIDTH_PX = 36
+const WEEK_CREATOR_CLASS = "mt-auto flex min-w-0 shrink-0 items-center gap-1 leading-snug text-muted-foreground"
 
 function computeBlockHorizontalStyle(block: PositionedDayBlock): { left: string; width: string } {
   const indentPx = Math.min(block.cascadeDepth, MAX_CASCADE_DEPTH) * CASCADE_STEP_PX
@@ -123,8 +121,9 @@ function ScheduleOverflowRail({
             } as CSSProperties}
             className={cn(
               styles.overflowRail,
-              "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-md border px-1 text-center focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-              hasSelectedHidden && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+              "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1",
+              "overflow-hidden rounded-md border px-1 text-center focus-visible:outline-none",
+              hasSelectedHidden && styles.overflowRailSelected,
             )}
           />
         }
@@ -248,7 +247,7 @@ function MobileDayPane({
       <EmptyState icon={CalendarDays} label="No scheduled tasks for this day." />
     </div>
   ) : (
-    <div className="flex flex-col gap-3 px-2 pt-2 pb-6">
+    <div className="flex flex-col gap-5 px-2 pt-2 pb-6">
       {items.map((occurrence) => {
         const { event } = occurrence
         const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
@@ -268,7 +267,9 @@ function MobileDayPane({
             } : undefined}
             className={cn(
               styles.ledgerRow,
-              "flex min-h-11 w-full cursor-pointer flex-col gap-2 rounded-xl px-3 py-3 text-left hover:bg-muted/45 active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+              "flex min-h-11 w-full cursor-pointer flex-col gap-2.5 rounded-xl px-3 py-3 text-left hover:bg-muted/45",
+              "active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "focus-visible:ring-inset",
               degraded && "bg-warning/6 hover:bg-warning/10",
               interactive && selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60",
             )}
@@ -865,7 +866,8 @@ export function ScheduleWeekView({
                             } as CSSProperties}
                             className={cn(
                               styles.eventBlock,
-                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md",
+                              "border text-left focus-visible:outline-none",
                               singleLine
                                 ? "flex-row items-center gap-1 px-1.5 py-0.5"
                                 : isNarrow
@@ -881,7 +883,7 @@ export function ScheduleWeekView({
                                 : isLayered
                                   ? styles.eventBlockLayered
                                   : undefined,
-                              isSelected && cn(styles.eventBlockSelected, "ring-2 ring-ring ring-offset-1 ring-offset-background"),
+                              isSelected && styles.eventBlockSelected,
                             )}
                           >
                             {singleLine ? (
@@ -935,8 +937,9 @@ export function ScheduleWeekView({
                                   <p
                                     data-schedule-ack-result="block"
                                     className={cn(
-                                      "text-xs leading-snug text-muted-foreground",
-                                      block.compactHeader ? "pt-4" : "pt-0.5",
+                                      styles.compactText,
+                                      "min-h-0 leading-snug text-muted-foreground",
+                                      block.compactHeader && "pt-4",
                                       multiLineAck ? "line-clamp-2" : "truncate",
                                     )}
                                   >
@@ -944,7 +947,7 @@ export function ScheduleWeekView({
                                   </p>
                                 ) : null}
                                 {showCreator ? (
-                                  <div className={cn(styles.compactText, "mt-auto flex min-w-0 items-center gap-1 leading-none text-muted-foreground")}>
+                                  <div className={cn(styles.compactText, WEEK_CREATOR_CLASS)}>
                                     <ScheduleActorAvatar actor={event.creator} size={14} />
                                     <span className="min-w-0 truncate">{event.creator.name}</span>
                                   </div>

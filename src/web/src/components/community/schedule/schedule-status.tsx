@@ -88,7 +88,7 @@ export function ScheduleSourceStatusBadge({
   return (
     <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/15 text-warning hover:bg-warning/15 hover:text-warning")}>
       <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
-      <span>{compact ? "Chat lost" : "Chat unavailable"}</span>
+      <span>{compact ? "No chat" : "Chat unavailable"}</span>
     </Badge>
   )
 }

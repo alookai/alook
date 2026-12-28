@@ -32,7 +32,7 @@ import {
 } from "./proxy-local-clones.js";
 import type { MatchedProxyRoute } from "./route-policy.js";
 
-export type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
+type ExternalSendFilterResult = Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
 
 export type PreparedRequestBodyResult =
   | { handled: true }
@@ -42,6 +42,7 @@ export type PreparedRequestBodyResult =
     filteredContentType: string | undefined;
     filteredSendChannel: string | undefined;
     sentAttachmentIds: string[];
+    sentPageId: string | undefined;
     extFiltered: ExternalSendFilterResult | undefined;
     requestHasAckCursors: boolean;
     requestAckPulled: boolean;
@@ -74,6 +75,7 @@ export async function prepareRequestBodyAndAckState(params: {
   let filteredContentType: string | undefined;
   let filteredSendChannel: string | undefined;
   let sentAttachmentIds: string[] = [];
+  let sentPageId: string | undefined;
   let extFiltered: ExternalSendFilterResult | undefined;
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
@@ -95,6 +97,11 @@ export async function prepareRequestBodyAndAckState(params: {
           .filter((id): id is string => typeof id === "string" && id.trim().length > 0)
           .map((id) => id.trim())
       : [];
+  const extractPageId = (rawPage: unknown): string | undefined => {
+    if (!rawPage || typeof rawPage !== "object" || Array.isArray(rawPage)) return undefined;
+    const rawId = (rawPage as { id?: unknown }).id;
+    return typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : undefined;
+  };
 
   let requestHasAckCursors = false;
   let requestAckPulled = false;
@@ -142,6 +149,7 @@ export async function prepareRequestBodyAndAckState(params: {
       const filtered = await filterPiiRequest(req, piiSubjectId, piiProxy);
       filteredSendChannel = filtered.channel;
       sentAttachmentIds = extractAttachmentIds(filtered.bodyObj.attachments);
+      sentPageId = extractPageId(filtered.bodyObj.page);
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
     } catch (error) {
@@ -248,6 +256,7 @@ export async function prepareRequestBodyAndAckState(params: {
             filteredSendChannel = bodyObj.channel;
           }
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
+          sentPageId = extractPageId(bodyObj.page);
         }
         const needPullScope = isCommunityInboxPull && (Boolean(reg.clone?.ownerDmChannelId) || !reg.clone);
         if (
@@ -297,6 +306,7 @@ export async function prepareRequestBodyAndAckState(params: {
     filteredContentType,
     filteredSendChannel,
     sentAttachmentIds,
+    sentPageId,
     extFiltered,
     requestHasAckCursors,
     requestAckPulled,

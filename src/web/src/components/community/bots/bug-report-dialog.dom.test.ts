@@ -57,7 +57,7 @@ describe("BugReportDialog", () => {
     const renderer = render()
     const copy = text(renderer)
 
-    expect(copy).toContain("only program logs needed to diagnose the problem")
+    expect(copy).toContain("only send app logs to help figure out what went wrong")
     expect(copy).toContain("We won’t read or upload your agent’s local chat history or files.")
     expect(copy).toContain("7 days")
     for (const jargon of ["daemon", "FSM", "PII", "stderr", "allowlisted"]) {
@@ -71,7 +71,7 @@ describe("BugReportDialog", () => {
   it("submits only from explicit confirmation and disables repeat confirmation", () => {
     const renderer = render()
     const submit = renderer.getByTestId("bot-report-problem-submit")
-    expect(submit).toHaveTextContent("Confirm")
+    expect(submit).toHaveTextContent("Send report")
     fireEvent.click(submit)
     expect(onConfirm).toHaveBeenCalledTimes(1)
 
@@ -127,7 +127,7 @@ describe("BugReportDialog", () => {
   })
 
   it.each([
-    ["collecting", "Collecting diagnostics"],
+    ["collecting", "Gathering app logs"],
     ["uploaded", "Report uploaded"],
     ["failed", "Report failed"],
     ["timeout", "Collection timed out"],

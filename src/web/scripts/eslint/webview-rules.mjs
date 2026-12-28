@@ -121,26 +121,9 @@ function unwrapChainAndParens(node) {
   return current
 }
 
-function isClipboardWriteTextMember(memberNode) {
-  if (!memberNode || memberNode.type !== "MemberExpression") return null
-  const propName = memberNode.computed
-    ? getStaticString(memberNode.property)
-    : memberNode.property?.type === "Identifier"
-      ? memberNode.property.name
-      : null
-  if (propName !== "writeText") return null
-
-  const obj = unwrapChainAndParens(memberNode.object)
-  if (!obj || obj.type !== "MemberExpression") return null
-  const clipName = obj.computed
-    ? getStaticString(obj.property)
-    : obj.property?.type === "Identifier"
-      ? obj.property.name
-      : null
-  if (clipName !== "clipboard") return null
-
-  const nav = unwrapChainAndParens(obj.object)
-  const isNavigator =
+function isNavigatorObject(node) {
+  const nav = unwrapChainAndParens(node)
+  return (
     (nav?.type === "Identifier" && nav.name === "navigator")
     || (nav?.type === "MemberExpression"
       && !nav.computed
@@ -148,11 +131,64 @@ function isClipboardWriteTextMember(memberNode) {
       && GLOBAL_WINDOW_NAMES.has(nav.object.name)
       && nav.property?.type === "Identifier"
       && nav.property.name === "navigator")
-  if (!isNavigator) return null
+  )
+}
+
+function getMemberPropertyName(memberNode) {
+  if (!memberNode || memberNode.type !== "MemberExpression") return null
+  return memberNode.computed
+    ? getStaticString(memberNode.property)
+    : memberNode.property?.type === "Identifier"
+      ? memberNode.property.name
+      : null
+}
+
+function isClipboardWriteTextMember(memberNode) {
+  if (getMemberPropertyName(memberNode) !== "writeText") return null
+
+  const obj = unwrapChainAndParens(memberNode.object)
+  if (getMemberPropertyName(obj) !== "clipboard") return null
+  if (!isNavigatorObject(obj.object)) return null
 
   return {
     optional: Boolean(memberNode.optional || obj.optional),
   }
+}
+
+export const noRawClipboardOrShare = {
+  meta: {
+    type: "problem",
+    docs: {
+      description:
+        "Forbid direct navigator.clipboard and navigator.share access outside src/lib/clipboard.ts and src/lib/transfer/**.",
+    },
+    schema: [],
+  },
+  create(context) {
+    return {
+      MemberExpression(node) {
+        const propName = getMemberPropertyName(node)
+        if (propName !== "clipboard" && propName !== "share") return
+        if (!isNavigatorObject(node.object)) return
+        if (isLocalShadowed(context, node, "navigator")) return
+        if (propName === "clipboard") {
+          context.report({
+            node,
+            message:
+              "Do not access navigator.clipboard directly; "
+              + "use copyTextToClipboard() / copyRichTextToClipboard() from @/lib/clipboard or @/lib/transfer.",
+          })
+        } else {
+          context.report({
+            node,
+            message:
+              "Do not access navigator.share directly; "
+              + "use shareOutText() / shareOutMedia() / useTransferCapabilities() from @/lib/transfer.",
+          })
+        }
+      },
+    }
+  },
 }
 
 function isLocalShadowed(context, node, name) {
@@ -335,6 +371,12 @@ export const webviewPlatformApi = {
   },
 }
 
+export const webviewPluginRules = {
+  "no-raw-clipboard-or-share": noRawClipboardOrShare,
+  "webview-editable-size": webviewEditableSize,
+  "webview-platform-api": webviewPlatformApi,
+}
+
 export function webviewRuleConfigs(alookPlugin, nonProductionFiles) {
   return [
     {
@@ -364,6 +406,20 @@ export function webviewRuleConfigs(alookPlugin, nonProductionFiles) {
       plugins: { alook: alookPlugin },
       rules: {
         "alook/webview-platform-api": "error",
+      },
+    },
+    {
+      files: [
+        "src/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+      ],
+      ignores: [
+        ...nonProductionFiles,
+        "src/lib/clipboard.ts",
+        "src/lib/transfer/**",
+      ],
+      plugins: { alook: alookPlugin },
+      rules: {
+        "alook/no-raw-clipboard-or-share": "error",
       },
     },
   ]

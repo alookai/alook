@@ -1,8 +1,11 @@
+import {
+  BUSINESS_UPDATE_BUDGET_PARAM,
+  BUSINESS_UPDATE_MARKER,
+} from "@alook/shared/safe-redirect"
 import { resolveCommunityModulePlan } from "../community/navigation/community-route"
 import { isCommunityApplicationPath } from "../community/navigation/application-route"
 
-export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"
-export const BUSINESS_UPDATE_BUDGET_PARAM = "__alook_update_budget"
+export { BUSINESS_UPDATE_BUDGET_PARAM, BUSINESS_UPDATE_MARKER }
 export const UPDATE_ATTEMPT_STORAGE_KEY = "alook:business-schema-update-attempt"
 const UPDATE_TIMING_STORAGE_KEY = "alook:web-update-timing"
 export const WORKER_VERSION_PROBE = "alook:worker-version"

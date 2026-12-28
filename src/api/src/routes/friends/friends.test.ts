@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -43,6 +43,7 @@ const q = vi.hoisted(() => ({
   },
   communityDm: {
     listDmPeerUserIds: vi.fn(),
+    listGroupDmPeerUserIds: vi.fn(),
   },
   communityChannel: {
     listReadableMessageChannelsForUser: vi.fn(),
@@ -66,15 +67,20 @@ vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 import { app } from "../../app"
 
 const SECRET = "friends-routes-secret"
+const wsCalls = vi.hoisted(() => [] as Array<{ url: string; body: unknown }>)
 const req = createRouteRequester(app, SECRET, {
   token: "tok_fr",
   makeEnv: () =>
     makeApiEnv(SECRET, {
-      wsFetch: vi.fn(async (input: string | URL | Request) => {
+      wsFetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
-        return url.includes("/presence/users")
-          ? Response.json({ online: ["u_peer"], offline: [] })
-          : Response.json({ sent: 1 })
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : null
+        wsCalls.push({ url, body })
+        if (url.includes("/presence/users")) {
+          const ids = Array.isArray(body?.ids) ? (body.ids as string[]) : ["u_peer"]
+          return Response.json({ online: ids, offline: [] })
+        }
+        return Response.json({ sent: 1 })
       }),
     }),
 })
@@ -82,6 +88,8 @@ const req = createRouteRequester(app, SECRET, {
 describe("community/friends routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    wsCalls.length = 0
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValue([])
     q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession())
     q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(makeRunnerKeyAuth({ userId: "human_1" }))
     q.user.getUserInternal.mockResolvedValue({ id: "u_peer", isBot: false, ownerUserId: null, deletedAt: null })
@@ -116,10 +124,17 @@ describe("community/friends routes", () => {
     expect((await req.human("GET", "/api/community/friends/pending")).status).toBe(200)
 
     q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_peer"])
-    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce(["u_dm"])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce(["u_gdm"])
     const presenceRes = await req.human("GET", "/api/community/friends/presence")
     expect(presenceRes.status).toBe(200)
-    await expect(presenceRes.json()).resolves.toEqual({ online: ["u_peer"], offline: [] })
+    expect(q.communityDm.listGroupDmPeerUserIds).toHaveBeenCalledWith(expect.anything(), "human_1", {
+      excludeBlocked: true,
+    })
+    await expect(presenceRes.json()).resolves.toEqual({
+      online: ["u_peer", "u_dm", "u_gdm"],
+      offline: [],
+    })
   })
 
   it("handles human and bot friend requests, remove/cancel, accept/reject guardrails, and owner decisions", async () => {
@@ -158,6 +173,7 @@ describe("community/friends routes", () => {
     q.communityFriendship.acceptRequest.mockResolvedValueOnce({ ok: true, friendship: { id: "f_open", status: "accepted" }, broadcasts: [] })
     expect((await req.human("POST", "/api/community/friends/f_open/accept")).status).toBe(200)
 
+    wsCalls.length = 0
     q.communityFriendship.getFriendship.mockResolvedValueOnce({
       id: "f_rej",
       requesterId: "u_peer",
@@ -167,6 +183,11 @@ describe("community/friends routes", () => {
     })
     q.communityFriendship.rejectRequest.mockResolvedValueOnce({ row: { id: "f_rej" }, broadcasts: [] })
     expect((await req.human("POST", "/api/community/friends/f_rej/reject")).status).toBe(200)
+    const rejectTargets = wsCalls
+      .filter((call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.FRIEND_REJECT)
+      .map((call) => call.url)
+    expect(rejectTargets.some((url) => url.includes("u_peer"))).toBe(true)
+    expect(rejectTargets.some((url) => url.includes("human_1"))).toBe(true)
 
     q.communityFriendship.ownerDecideOnRow.mockResolvedValueOnce({ ok: true, friendship: { id: "f_gated", status: "pending" }, broadcasts: [] })
     const ownerDecision = await req.human("POST", "/api/community/friends/f_gated/owner-decision", {
@@ -175,6 +196,7 @@ describe("community/friends routes", () => {
     expect(ownerDecision.status).toBe(200)
     await expect(ownerDecision.json()).resolves.toEqual({ status: "pending", friendshipId: "f_gated" })
 
+    wsCalls.length = 0
     q.communityFriendship.getFriendship.mockResolvedValueOnce({
       id: "f_del",
       requesterId: "human_1",
@@ -184,5 +206,10 @@ describe("community/friends routes", () => {
     })
     q.communityFriendship.removeFriend.mockResolvedValueOnce(undefined)
     expect((await req.human("DELETE", "/api/community/friends/f_del")).status).toBe(204)
+    const removeTargets = wsCalls
+      .filter((call) => (call.body as { type?: string } | null)?.type === WS_EVENTS.FRIEND_REMOVE)
+      .map((call) => call.url)
+    expect(removeTargets.some((url) => url.includes("u_peer"))).toBe(true)
+    expect(removeTargets.some((url) => url.includes("human_1"))).toBe(true)
   })
 })

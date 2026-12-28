@@ -5,9 +5,12 @@ import { describe, expect, it } from "vitest"
 import {
   collectReturnExprs,
   findConstInit,
+  getJsxAttribute,
+  jsxTagName,
   parseTs,
   parseTsFixture,
   SRC_ROOT,
+  staticStringAttr,
   unwrapTsExpression,
   walkProductionTs,
 } from "./ts-scan-utils"
@@ -16,31 +19,6 @@ const TAILWIND_UNIT_PX = 4
 const MIN_MOBILE_TOUCH_TARGET_PX = 44
 const ICON_BUTTON_SIZES = ["icon", "icon-xs", "icon-sm", "icon-lg"] as const
 const COMPOSITE_TRIGGER_RE = /(?:^|\.)(?:PopoverTrigger|DropdownMenuTrigger|DialogTrigger|DialogClose|SheetTrigger|SheetClose|AlertDialogTrigger|TooltipTrigger|ContextMenuTrigger)$/
-
-function jsxTagName(tagName: ts.JsxTagNameExpression): string {
-  if (ts.isIdentifier(tagName)) return tagName.text
-  if (ts.isPropertyAccessExpression(tagName)) return `${jsxTagName(tagName.expression)}.${tagName.name.text}`
-  return ""
-}
-
-function getJsxAttribute(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
-  for (const prop of attrs.properties) {
-    if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name) {
-      return prop
-    }
-  }
-  return undefined
-}
-
-function staticStringAttr(attr: ts.JsxAttribute | undefined): string | null {
-  if (!attr?.initializer) return null
-  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text
-  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
-    const expr = unwrapTsExpression(attr.initializer.expression)
-    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
-  }
-  return null
-}
 
 function parseButtonVariantClasses(sf: ts.SourceFile): { base: string; sizes: Record<string, string> } {
   let base = ""
@@ -303,6 +281,162 @@ function auditTablistPairing(sf: ts.SourceFile, fileLabel: string): TablistAudit
   return { hasRawTablist, hasRawTabpanel, violations }
 }
 
+function resolveStaticStringBranches(
+  expr: ts.Expression,
+  seen = new Set<string>(),
+): { values: string[]; exact: boolean } {
+  const unwrapped = unwrapTsExpression(expr)
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return { values: [unwrapped.text], exact: true }
+  }
+  if (
+    unwrapped.kind === ts.SyntaxKind.NullKeyword
+    || unwrapped.kind === ts.SyntaxKind.FalseKeyword
+    || unwrapped.kind === ts.SyntaxKind.TrueKeyword
+    || (ts.isIdentifier(unwrapped) && unwrapped.text === "undefined")
+  ) {
+    return { values: [""], exact: true }
+  }
+  if (ts.isConditionalExpression(unwrapped)) {
+    const t = resolveStaticStringBranches(unwrapped.whenTrue, new Set(seen))
+    const f = resolveStaticStringBranches(unwrapped.whenFalse, new Set(seen))
+    return { values: [...t.values, ...f.values], exact: t.exact && f.exact }
+  }
+  if (ts.isBinaryExpression(unwrapped)) {
+    const op = unwrapped.operatorToken.kind
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      const r = resolveStaticStringBranches(unwrapped.right, new Set(seen))
+      return { values: ["", ...r.values], exact: r.exact }
+    }
+    if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken) {
+      const l = resolveStaticStringBranches(unwrapped.left, new Set(seen))
+      const r = resolveStaticStringBranches(unwrapped.right, new Set(seen))
+      return { values: [...l.values, ...r.values], exact: l.exact && r.exact }
+    }
+  }
+  if (ts.isIdentifier(unwrapped) && !seen.has(unwrapped.text)) {
+    const nextSeen = new Set(seen)
+    nextSeen.add(unwrapped.text)
+    const resolved = findConstInit(unwrapped.text, unwrapped)
+    if (resolved && !resolved.destructuredProp) {
+      return resolveStaticStringBranches(resolved.init, nextSeen)
+    }
+  }
+  return { values: [], exact: false }
+}
+
+function findListItemStatusRoleViolations(sf: ts.SourceFile, fileLabel: string): string[] {
+  const violations: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      if (jsxTagName(node.tagName) === "li") {
+        const roleAttr = getJsxAttribute(node.attributes, "role")
+        const roles: string[] = []
+        if (roleAttr?.initializer) {
+          if (ts.isStringLiteral(roleAttr.initializer)) {
+            roles.push(roleAttr.initializer.text)
+          } else if (ts.isJsxExpression(roleAttr.initializer) && roleAttr.initializer.expression) {
+            roles.push(...resolveStaticStringBranches(roleAttr.initializer.expression).values)
+          }
+        }
+        if (roles.some((r) => r.trim().split(/\s+/).includes("status"))) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          violations.push(
+            `${fileLabel}:${line} <li role="status"> overwrites ARIA listitem semantics; `
+              + `place role="status" on an inner element or outer non-<li> wrapper`,
+          )
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return violations
+}
+
+const SEMANTIC_RATIO_SEPARATOR_RE = /^(?:\/|of|out of)$/i
+
+function isAriaHiddenTruthy(attr: ts.JsxAttribute | undefined): boolean {
+  if (!attr) return false
+  if (!attr.initializer) return true
+  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text === "true"
+  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
+    const expr = unwrapTsExpression(attr.initializer.expression)
+    if (expr.kind === ts.SyntaxKind.TrueKeyword) return true
+    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+      return expr.text === "true"
+    }
+  }
+  return false
+}
+
+function extractStaticOnlyElementTexts(element: ts.JsxElement): string[] | null {
+  let variants = [""]
+  for (const child of element.children) {
+    if (ts.isJsxText(child)) {
+      const trimmed = child.text.trim()
+      if (trimmed) variants = variants.map((prev) => (prev ? `${prev} ${trimmed}` : trimmed))
+      continue
+    }
+    if (ts.isJsxExpression(child)) {
+      if (!child.expression) continue
+      const res = resolveStaticStringBranches(child.expression)
+      if (!res.exact) return null
+      const next: string[] = []
+      for (const prev of variants) {
+        for (const val of res.values) {
+          const trimmed = val.trim()
+          next.push(trimmed ? (prev ? `${prev} ${trimmed}` : trimmed) : prev)
+        }
+      }
+      variants = next
+      continue
+    }
+    return null
+  }
+  return variants.map((v) => v.replace(/\s+/g, " ").trim()).filter(Boolean)
+}
+
+function isInsideBreadcrumbNav(node: ts.Node): boolean {
+  let current: ts.Node | undefined = node.parent
+  while (current) {
+    if (ts.isJsxElement(current) && jsxTagName(current.openingElement.tagName) === "nav") {
+      const label = staticStringAttr(getJsxAttribute(current.openingElement.attributes, "aria-label"))
+      if (label && /breadcrumb/i.test(label)) return true
+    }
+    current = current.parent
+  }
+  return false
+}
+
+function findAriaHiddenSemanticSeparatorViolations(sf: ts.SourceFile, fileLabel: string): string[] {
+  const violations: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxElement(node)) {
+      const opening = node.openingElement
+      if (isAriaHiddenTruthy(getJsxAttribute(opening.attributes, "aria-hidden"))) {
+        const texts = extractStaticOnlyElementTexts(node)
+        const offending = texts?.find(
+          (text) =>
+            SEMANTIC_RATIO_SEPARATOR_RE.test(text)
+            && !(text === "/" && isInsideBreadcrumbNav(node)),
+        )
+        if (offending) {
+          const tag = jsxTagName(opening.tagName)
+          const line = sf.getLineAndCharacterOfPosition(opening.getStart(sf)).line + 1
+          violations.push(
+            `${fileLabel}:${line} <${tag} aria-hidden>${offending}</${tag}> hides a semantic `
+              + "ratio separator from screen readers",
+          )
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return violations
+}
+
 describe("a11y and mobile touch-target contracts", () => {
   it("expands every Button icon* variant to true >= 44x44px padding-box mobile hit target without inset-x-0 conflict or size-11 double expansion", () => {
     const { base, sizes } = parseButtonVariantClasses(parseTs("components/ui/button.tsx"))
@@ -428,5 +562,108 @@ describe("a11y and mobile touch-target contracts", () => {
       }
     `, "valid-tabs.tsx")
     expect(auditTablistPairing(valid, "valid-tabs.tsx").violations).toEqual([])
+  })
+
+  it("forbids <li role=\"status\"> across src/web/src so ARIA listitem semantics stay intact", () => {
+    const violations: string[] = []
+    for (const fileRel of walkProductionTs(SRC_ROOT)) {
+      if (!fileRel.endsWith(".tsx")) continue
+      violations.push(...findListItemStatusRoleViolations(parseTs(fileRel), fileRel))
+    }
+    expect(violations).toEqual([])
+  })
+
+  it("catches synthetic <li role=\"status\"> regressions (PR #2817) while allowing inner/outer status wrappers", () => {
+    const broken = parseTsFixture(`
+      const STATUS_ROLE = "status"
+      export function BrokenLoadingList({ loading }: { loading: boolean }) {
+        return (
+          <ul>
+            <li role="status">Loading chats</li>
+            <li role={"status"}>Loading more</li>
+            <li role={loading ? "status" : undefined}>Conditional</li>
+            <li role={STATUS_ROLE}>Const role</li>
+          </ul>
+        )
+      }
+    `, "broken-li-status.tsx")
+    expect(findListItemStatusRoleViolations(broken, "broken-li-status.tsx")).toHaveLength(4)
+
+    const valid = parseTsFixture(`
+      export function ValidLoadingList({ loading }: { loading: boolean }) {
+        return (
+          <div>
+            {loading && <span role="status" className="sr-only">Loading chats</span>}
+            <ul aria-busy={loading || undefined}>
+              <li aria-hidden="true">Skeleton row</li>
+              <li><span role="status">Row status</span></li>
+            </ul>
+          </div>
+        )
+      }
+    `, "valid-li-status.tsx")
+    expect(findListItemStatusRoleViolations(valid, "valid-li-status.tsx")).toEqual([])
+  })
+
+  it("forbids aria-hidden on semantic ratio separators (/, of, out of) across src/web/src", () => {
+    const violations: string[] = []
+    for (const fileRel of walkProductionTs(SRC_ROOT)) {
+      if (!fileRel.endsWith(".tsx")) continue
+      violations.push(...findAriaHiddenSemanticSeparatorViolations(parseTs(fileRel), fileRel))
+    }
+    expect(violations).toEqual([])
+  })
+
+  it("catches synthetic aria-hidden ratio separators (PR #2846) while allowing dots, icons, and breadcrumbs", () => {
+    const broken = parseTsFixture(`
+      const RATIO_SEP = "/"
+      export function BrokenContextRatio({ compact }: { compact: boolean }) {
+        return (
+          <div>
+            <span>42.5K</span>
+            <span aria-hidden>/</span>
+            <span>272K</span>
+            <span aria-hidden="true">{" / "}</span>
+            <span aria-hidden={true}>of</span>
+            <span aria-hidden={"true"}>out of</span>
+            <span aria-hidden="true">{compact ? "/" : "of"}</span>
+            <span aria-hidden="true">{compact ? "/" : "·"}</span>
+            <span aria-hidden="true">{RATIO_SEP}</span>
+            <span aria-hidden="true">{compact ? RATIO_SEP : RATIO_SEP}</span>
+            <span aria-hidden="true">{compact ? "/" : false}</span>
+          </div>
+        )
+      }
+    `, "broken-separator.tsx")
+    expect(
+      findAriaHiddenSemanticSeparatorViolations(broken, "broken-separator.tsx"),
+    ).toHaveLength(9)
+
+    const valid = parseTsFixture(`
+      export function ValidSeparators({ current, total }: { current: number; total: number }) {
+        return (
+          <div>
+            <span>42.5K</span>
+            <span className="opacity-50">/</span>
+            <span>272K</span>
+            <span aria-hidden>·</span>
+            <span aria-hidden="true">•</span>
+            <span aria-hidden="true">|</span>
+            <span aria-hidden="true">→</span>
+            <span aria-hidden="true"><svg /></span>
+            <span aria-hidden="true">{current}/{total}</span>
+            <span aria-hidden={false}>/</span>
+            <nav aria-label="Breadcrumb">
+              <a href="/tools">All tools</a>
+              <span aria-hidden="true">/</span>
+              <span aria-current="page">JSON</span>
+            </nav>
+          </div>
+        )
+      }
+    `, "valid-separator.tsx")
+    expect(
+      findAriaHiddenSemanticSeparatorViolations(valid, "valid-separator.tsx"),
+    ).toEqual([])
   })
 })

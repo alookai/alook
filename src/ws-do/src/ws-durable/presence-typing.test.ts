@@ -94,13 +94,14 @@ function sendTyping(
   channelId?: unknown,
   kind: "start" | "stop" = "start",
   extra: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
 ) {
   return sendWsJson(durable, ws, {
     type: `community:typing.${kind}`,
     ...(channelId !== undefined ? { channelId } : {}),
     schemaVersion: BUSINESS_SCHEMA_VERSION,
     ...extra,
-  })
+  }, options)
 }
 
 function sendFocusSet(durable: Durable, ws: MockWebSocket, serverId: string, channelIds: string[]) {
@@ -517,11 +518,19 @@ describe("WebSocketDurableObject", () => {
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:owner-1")
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:viewer-1")
 
-      const requests = await readStubFetchCalls<{ events?: Array<{ userId?: string; online?: boolean }>; userId?: string }>()
-      // 1 owner notify (/community-broadcast) + 1 coalesced /community-broadcast-batch for shared viewer-1.
-      expect(requests).toHaveLength(2)
-      const ownerNotify = requests.find((r) => r.targetUserId === "owner-1")
+      const requests = await readStubFetchCalls<{
+        op?: string
+        events?: Array<{ userId?: string; online?: boolean }>
+        userId?: string
+      }>()
+      // 1 owner notify (/community-broadcast) + 1 replace_machine (/owned-bot-runtime) + 1 viewer batch.
+      expect(requests).toHaveLength(3)
+      const ownerNotify = requests.find(
+        (r) => r.targetUserId === "owner-1" && r.url === "http://internal/community-broadcast",
+      )
       expect(ownerNotify?.url).toBe("http://internal/community-broadcast")
+      const runtimeRecover = requests.find((r) => r.url === "http://internal/owned-bot-runtime")
+      expect(runtimeRecover?.body.op).toBe("replace_machine")
       const viewerBatch = requests.find((r) => r.targetUserId === "viewer-1")
       expect(viewerBatch?.url).toBe("http://internal/community-broadcast-batch")
       expect(viewerBatch?.body.events).toEqual([
@@ -581,14 +590,31 @@ describe("WebSocketDurableObject", () => {
       expect(requests.some((r) => r.rawBody.includes('"userId":"bot-1"') && r.rawBody.includes('"online":false'))).toBe(true)
     })
 
-    it("a machine bound to zero bots triggers no extra broadcast beyond the owner notify", async () => {
+    it("prunes orphaned owned-bot-runtime on 0-bot online status without bot presence fanout", async () => {
       const { context } = createPresenceDomain()
       mockListBotsForMachine.mockResolvedValue([])
       mockStubFetch.mockClear()
 
       await publishMachinePresence(context, "owner-1", machineStatus("online"))
 
-      expect(mockStubFetch).toHaveBeenCalledTimes(1)
+      const calls = await readStubFetchCalls()
+      expect(calls).toHaveLength(2)
+      expect(calls.some((r) => r.url === "http://internal/community-broadcast")).toBe(true)
+      const runtimeRecover = calls.find((r) => r.url === "http://internal/owned-bot-runtime")
+      expect(runtimeRecover?.body).toEqual({ op: "replace_machine", machineId: "m1", bots: [] })
+
+      // If shouldContinue flips false while replace_machine is in flight, skip bot presence fanout.
+      mockListBotsForMachine.mockResolvedValue([botOne])
+      mockListServerIdsForUser.mockResolvedValue(["srv-1"])
+      mockStubFetch.mockClear()
+      let allow = true
+      mockStubFetch.mockImplementation(async (req: Request) => {
+        if (req.url === "http://internal/owned-bot-runtime") allow = false
+        return new Response("ok")
+      })
+      await publishMachinePresence(context, "owner-1", machineStatus("online"), false, undefined, () => allow)
+      const abortedCalls = await readStubFetchCalls()
+      expect(abortedCalls.some((r) => r.url === "http://internal/room/presence-change")).toBe(false)
     })
 
     it("does not call listBotsForMachine for a payload that isn't a community:machine.status transition", async () => {
@@ -716,7 +742,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws)
+      await sendTyping(durable, ws, undefined, "start", {}, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
@@ -1015,8 +1041,8 @@ describe("WebSocketDurableObject", () => {
       const ws = createAuthUserSocket("sender-1")
 
       for (const badChannelId of [123, { id: "ch" }, ["ch"], ""]) {
-        await sendTyping(durable, ws, badChannelId, "start")
-        await sendTyping(durable, ws, badChannelId, "stop")
+        await sendTyping(durable, ws, badChannelId, "start", {}, { allowInvalid: true })
+        await sendTyping(durable, ws, badChannelId, "stop", {}, { allowInvalid: true })
       }
       await flushAsyncWork()
 
@@ -1094,7 +1120,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, undefined, "stop")
+      await sendTyping(durable, ws, undefined, "stop", {}, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
@@ -1115,7 +1141,7 @@ describe("WebSocketDurableObject", () => {
       await flushAsyncWork()
       mockStubFetch.mockClear()
 
-      await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" })
+      await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" }, { allowInvalid: true })
       await flushAsyncWork()
 
       expect(typingDedup.get("chan-1")).toEqual(new Map([["other-1", 11_000], ["sender-1", 10_000]]))
@@ -1381,6 +1407,220 @@ describe("WebSocketDurableObject", () => {
       }
       await flushAsyncWork()
       expect((durable as unknown as { typingDedup: Map<string, unknown> }).typingDedup.size).toBeLessThanOrEqual(200)
+    })
+
+    it("evicts focusedChannelIds on permission denial, child thread, D1 error, multi-tab; skips no-ops", async () => {
+      type ReadableRow = { id: string; serverId: string | null; parentChannelId: string | null }
+      const evictScenarios: ReadonlyArray<{
+        label: string
+        focused: string[]
+        event: Record<string, unknown>
+        readableAfter?: ReadableRow[]
+        d1Error?: Error
+        expectedRemaining: string[]
+        expectD1Call: boolean
+        expectedUnsubCount: number
+      }> = [
+        {
+          label: "permission=none evicts parent and denied child thread",
+          focused: ["ch-parent", "ch-child-thread"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-parent",
+            userId: "u-revoked",
+            permission: "none",
+          },
+          readableAfter: [],
+          expectedRemaining: [],
+          expectD1Call: true,
+          expectedUnsubCount: 2,
+        },
+        {
+          label: "permission cleared -> D1 denies",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-revoked",
+            permission: null,
+          },
+          readableAfter: [],
+          expectedRemaining: [],
+          expectD1Call: true,
+          expectedUnsubCount: 1,
+        },
+        {
+          label: "member.update role demotion -> D1 denies",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            userId: "u-revoked",
+            changes: { role: "member" },
+          },
+          readableAfter: [],
+          expectedRemaining: [],
+          expectD1Call: true,
+          expectedUnsubCount: 1,
+        },
+        {
+          label: "D1 error during recheck fails closed and evicts focused channel",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            userId: "u-revoked",
+            changes: { role: "member" },
+          },
+          d1Error: new Error("D1 unavailable"),
+          expectedRemaining: [],
+          expectD1Call: true,
+          expectedUnsubCount: 1,
+        },
+        {
+          label: "permission grant read -> no-op (0 D1 calls)",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-revoked",
+            permission: "read",
+          },
+          expectedRemaining: ["ch-denied"],
+          expectD1Call: false,
+          expectedUnsubCount: 0,
+        },
+        {
+          label: "permission grant write -> no-op (0 D1 calls)",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:channel.permission.change",
+            serverId: "srv-1",
+            channelId: "ch-denied",
+            userId: "u-revoked",
+            permission: "write",
+          },
+          expectedRemaining: ["ch-denied"],
+          expectD1Call: false,
+          expectedUnsubCount: 0,
+        },
+        {
+          label: "other-user member.update -> no-op (0 D1 calls)",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            userId: "u-someone-else",
+            changes: { role: "member" },
+          },
+          expectedRemaining: ["ch-denied"],
+          expectD1Call: false,
+          expectedUnsubCount: 0,
+        },
+        {
+          label: "nickname-only member.update -> no-op (0 D1 calls)",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:member.update",
+            serverId: "srv-1",
+            userId: "u-revoked",
+            changes: { nickname: "Renamed" },
+          },
+          expectedRemaining: ["ch-denied"],
+          expectD1Call: false,
+          expectedUnsubCount: 0,
+        },
+        {
+          label: "server.update ownerId -> no-op (0 D1 calls, handled by targeted MEMBER_UPDATE)",
+          focused: ["ch-denied"],
+          event: {
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            type: "community:server.update",
+            serverId: "srv-1",
+            changes: { ownerId: "u-new-owner" },
+          },
+          expectedRemaining: ["ch-denied"],
+          expectD1Call: false,
+          expectedUnsubCount: 0,
+        },
+      ]
+
+      for (const scenario of evictScenarios) {
+        mockStubFetch.mockClear()
+        mockListReadableChannelsForUser.mockClear()
+        const { context } = createPresenceDomain()
+        const ws = createAuthUserSocket("u-revoked", {
+          sessionId: "sess-rev",
+          focusedServerId: "srv-1",
+          focusedChannelIds: [...scenario.focused],
+        })
+        ;(context.ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+        if (scenario.d1Error) {
+          mockListReadableChannelsForUser.mockRejectedValueOnce(scenario.d1Error)
+        } else if (scenario.readableAfter) {
+          mockListReadableChannelsForUser.mockResolvedValueOnce(scenario.readableAfter)
+        }
+
+        await evictRevokedFocusForControlEvents(context, "u-revoked", [scenario.event as any])
+
+        const attachment = ws.deserializeAttachment() as { focusedChannelIds?: string[] }
+        const unsubBodies = (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
+          .filter((body) => body.userId === "u-revoked" && body.active === false)
+        expect(attachment.focusedChannelIds, scenario.label).toEqual(scenario.expectedRemaining)
+        expect(unsubBodies, scenario.label).toHaveLength(scenario.expectedUnsubCount)
+        if (scenario.expectD1Call) {
+          expect(mockListReadableChannelsForUser, scenario.label).toHaveBeenCalledTimes(1)
+        } else {
+          expect(mockListReadableChannelsForUser, scenario.label).not.toHaveBeenCalled()
+        }
+      }
+
+      // Multi-tab eviction: both tabs lose ch-denied, room:channel:ch-denied unsubscribed once
+      mockStubFetch.mockClear()
+      mockListReadableChannelsForUser.mockClear()
+      const { context } = createPresenceDomain()
+      const tab1 = createAuthUserSocket("u-revoked", {
+        sessionId: "sess-tab-1",
+        focusedServerId: "srv-1",
+        focusedChannelIds: ["ch-denied", "ch-kept"],
+      })
+      const tab2 = createAuthUserSocket("u-revoked", {
+        sessionId: "sess-tab-2",
+        focusedServerId: "srv-1",
+        focusedChannelIds: ["ch-denied"],
+      })
+      ;(context.ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([tab1, tab2])
+      mockListReadableChannelsForUser.mockResolvedValueOnce([
+        { id: "ch-kept", serverId: "srv-1", parentChannelId: null },
+      ])
+
+      await evictRevokedFocusForControlEvents(context, "u-revoked", [{
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        type: "community:channel.permission.change",
+        serverId: "srv-1",
+        channelId: "ch-denied",
+        userId: "u-revoked",
+        permission: "none",
+      } as any])
+
+      expect((tab1.deserializeAttachment() as { focusedChannelIds?: string[] }).focusedChannelIds)
+        .toEqual(["ch-kept"])
+      expect((tab2.deserializeAttachment() as { focusedChannelIds?: string[] }).focusedChannelIds)
+        .toEqual([])
+      const multiTabUnsubs = (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
+        .filter((body) => body.userId === "u-revoked" && body.active === false)
+      expect(multiTabUnsubs).toHaveLength(1)
     })
   })
 })

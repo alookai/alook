@@ -153,7 +153,7 @@ export interface ManagedSessionLifecycle {
   stopping?: Promise<void>;
 }
 
-export interface TraceRecordBase {
+interface TraceRecordBase {
   agentId: string;
   effects: ManagerEffect["type"][];
   nowMs: number;

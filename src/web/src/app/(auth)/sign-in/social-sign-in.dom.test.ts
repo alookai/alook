@@ -268,20 +268,35 @@ describe("social sign-in stack and native boundary", () => {
   })
 
   it.each([
-    ["/c/me", "github", "/sign-in?oauth_provider=github"],
-    ["/pricing", "google", "/sign-in?oauth_provider=google&redirect=%2Fpricing"],
-    ["/%5cevil", "github", "/sign-in?oauth_provider=github"],
-  ])("passes safe errorCallbackURL for postLoginUrl=%s and provider=%s", async (postLoginUrl, provider, expectedErrorCallbackURL) => {
-    const onStart = vi.fn()
-    render(createElement(SocialSignIn, { postLoginUrl, onStart }))
-    await setupUser().click(button(`native-oauth-${provider}`))
-    expect(onStart).toHaveBeenCalledOnce()
-    expect(mocks.social).toHaveBeenCalledExactlyOnceWith({
-      provider,
-      callbackURL: postLoginUrl,
-      errorCallbackURL: expectedErrorCallbackURL,
-    })
-  })
+    ["/c/me", "github", "/c/me", "/sign-in?oauth_provider=github"],
+    ["/pricing", "google", "/pricing", "/sign-in?oauth_provider=google&redirect=%2Fpricing"],
+    ["/%5cevil", "github", "/c/me", "/sign-in?oauth_provider=github"],
+    [
+      "/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+      "github",
+      "/c",
+      "/sign-in?oauth_provider=github&redirect=%2Fc",
+    ],
+    [
+      "/c/me?__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+      "google",
+      "/c/me",
+      "/sign-in?oauth_provider=google",
+    ],
+  ])(
+    "passes sanitized callbackURL and errorCallbackURL for %s (%s)",
+    async (postLoginUrl, provider, expectedCallbackURL, expectedErrorCallbackURL) => {
+      const onStart = vi.fn()
+      render(createElement(SocialSignIn, { postLoginUrl, onStart }))
+      await setupUser().click(button(`native-oauth-${provider}`))
+      expect(onStart).toHaveBeenCalledOnce()
+      expect(mocks.social).toHaveBeenCalledExactlyOnceWith({
+        provider,
+        callbackURL: expectedCallbackURL,
+        errorCallbackURL: expectedErrorCallbackURL,
+      })
+    },
+  )
 
   it("keeps every provider on Apple's mandated black-on-light and white-on-dark tokens", () => {
     const globalsCss = staticContractInput0
@@ -441,7 +456,7 @@ describe("social sign-in stack and native boundary", () => {
     expect(button("native-oauth-google")).toBeEnabled()
     expect(button("native-oauth-google").querySelector(".animate-spin")).not.toBeInTheDocument()
     expect(screen.getByTestId("native-oauth-status")).toHaveTextContent(
-      "Sign-in finished in your browser, but didn't return to Alook.",
+      "Sign-in finished in your browser, but didn't switch back here.",
     )
     expect(button("native-oauth-retry")).toBeEnabled()
     expect(button("native-oauth-cancel")).toBeEnabled()

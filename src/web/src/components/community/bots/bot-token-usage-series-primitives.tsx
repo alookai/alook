@@ -173,12 +173,12 @@ export function EstimatedCostPill({
   const hasApproxCache = !selectedDay && cost?.hasApproximateCache === true
 
   const tooltipNote = [
-    "Estimated API-equivalent value from public list prices (not your subscription bill).",
-    isPartial ? "Excludes unpriced models or earlier unattributed usage." : null,
-    hasApproxCache ? "Entries without a cache read/write split use the cache-read rate." : null,
+    "Estimated pay-as-you-go cost (not what you actually pay).",
+    isPartial ? "Some models or older days aren't included." : null,
+    hasApproxCache ? "Reused conversation text uses the lower reused-input rate." : null,
   ].filter(Boolean).join(" ")
 
-  return <MetricTooltipPill label="Est. API" value={label} tooltip={tooltipNote} />
+  return <MetricTooltipPill label="Est. value" value={label} tooltip={tooltipNote} />
 }
 
 export function DayTooltipBody({
@@ -218,7 +218,7 @@ export function DayTooltipBody({
         ) : !day.unavailable ? (
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 opacity-85">
             <TooltipMetricItem label="Tokens" value={formatCompactTokens(day.total)} />
-            {dayCostLabel && <TooltipMetricItem label="Est. API" value={dayCostLabel} />}
+            {dayCostLabel && <TooltipMetricItem label="Est. value" value={dayCostLabel} />}
           </div>
         ) : (
           <span className="opacity-75">Agent time only</span>
@@ -244,7 +244,7 @@ export function DayTooltipBody({
             </span>
           ))}
           {hasActive && <TooltipMetricItem label="Agent time" value={formatActiveDuration(day.activeMs)} />}
-          {dayCostLabel && <TooltipMetricItem label="Est. API" value={dayCostLabel} />}
+          {dayCostLabel && <TooltipMetricItem label="Est. value" value={dayCostLabel} />}
         </div>
       )}
     </div>

@@ -23,7 +23,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
             {machines.length === 0 ? (
               <div
                 data-slot="bot-machine-empty"
-                className="flex flex-col items-start gap-2.5 rounded-lg border border-border/50 bg-muted/30 p-3"
+                className="flex flex-col items-start gap-2.5 rounded-lg bg-muted/35 p-3"
               >
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   No connected machines yet. Connect a machine to host this bot.
@@ -90,7 +90,7 @@ export function BotMachineField({ machines, machineId, onChange, onOpenMachines,
             {machines.length > 0 && !machines.some((m) => isPresenceOnline(m.status)) && (
               <div
                 data-slot="bot-machines-offline"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-muted/30 p-3"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/35 p-3"
               >
                 <p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">
                   All machines are offline. Reconnect one on Machines to create a bot.

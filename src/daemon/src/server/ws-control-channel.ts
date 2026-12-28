@@ -66,7 +66,7 @@ export interface AuthRejectedInfo {
   deletedBotIds?: string[];
 }
 
-export type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
+type MachineIdentityVerificationResult = "valid" | "unauthorized" | "transient";
 
 export interface WsControlChannelOpts {
   url: string;
@@ -161,6 +161,7 @@ type ResyncProvider = () => {
   ready: HostReady;
   sessions: AgentSessionReport[];
   activities?: HostAgentActivity[] | Promise<HostAgentActivity[]>;
+  onActivitySent?: (activity: HostAgentActivity) => void;
 };
 
 function describeErr(err: unknown): string {
@@ -408,11 +409,11 @@ export class WsControlChannel implements HostControlChannel {
   async reportAgentActivity(
     info: HostAgentActivity,
     options?: { syncWakeCoordinator?: boolean },
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (options?.syncWakeCoordinator !== false) {
       this.wakeCoordinator.recordAgentActivity(info.agentId, info.state);
     }
-    this.sendFrame({ type: "agent_activity", ...info });
+    return this.sendFrame({ type: "agent_activity", ...info });
   }
 
   reportMachineTelemetry(info: HostMachineTelemetry): boolean {
@@ -543,20 +544,24 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   private resyncOnConnect(socket: WebSocketLike): void {
-    const sendFrame = (frame: OutboundFrame) => {
-      if (this.ownsSocket(socket)) this.sendFrame(frame);
-    };
+    const sendFrame = (frame: OutboundFrame): boolean =>
+      this.ownsSocket(socket) ? this.sendFrame(frame) : false;
     const sendActivities = (
       activities: HostAgentActivity[],
       counts: { ready: number; sessions: number },
+      onActivitySent?: (activity: HostAgentActivity) => void,
     ): void => {
+      let sentCount = 0;
       for (const activity of activities) {
-        sendFrame({ type: "agent_activity", ...activity });
+        if (sendFrame({ type: "agent_activity", ...activity })) {
+          sentCount += 1;
+          onActivitySent?.(activity);
+        }
       }
       this.log.info("resync sent", {
         ready: counts.ready,
         sessions: counts.sessions,
-        activities: activities.length,
+        activities: sentCount,
         pendingAuditEvents: this.pendingBotAuditEvents.size,
       });
     };
@@ -581,13 +586,13 @@ export class WsControlChannel implements HostControlChannel {
       if (activities instanceof Promise) {
         void activities.then((resolved) => {
           if (this.ownsSocket(socket)) {
-            sendActivities(resolved, counts);
+            sendActivities(resolved, counts, snapshot.onActivitySent);
           }
         }).catch((err: unknown) => {
           this.log.warn("resync provider failed", { err: describeErr(err) });
         });
       } else {
-        sendActivities(activities, counts);
+        sendActivities(activities, counts, snapshot.onActivitySent);
       }
     }
     for (const hook of this.resyncHooks) {

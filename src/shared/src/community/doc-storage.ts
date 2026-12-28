@@ -542,14 +542,16 @@ async function findReadablePageForActor(
     const resource = await queries.communityPage.getReadableResource(targetDb, pageId, viewerId)
     return resource ? { page: resource, linked: null } : null
   }
+  let activeDb = db
   let resolved = await find(db)
   if (!resolved && fallbackDb && fallbackDb !== db) {
     resolved = await find(fallbackDb)
+    activeDb = fallbackDb
   }
   if (!resolved) return null
   const isOwner = actor.kind === "human" && resolved.page.ownerUserId === actor.userId
   const isHouseholdAgent = actor.kind === "bot" && actor.ownerUserId === resolved.page.ownerUserId
-  return { ...resolved, viewerId, isOwner, isHousehold: isOwner || isHouseholdAgent }
+  return { ...resolved, activeDb, viewerId, isOwner, isHousehold: isOwner || isHouseholdAgent }
 }
 
 function pageChannelVisibilityScope(viewerId: string, channel: { serverId?: string | null; type?: string | null }): ActorVisibilityScope {
@@ -579,6 +581,7 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     page,
     canWrite,
     canManageShare,
+    isHousehold,
     visibilityScopes: writableChannels.map((c) => c.scope),
     writableChannels,
   })
@@ -696,7 +699,7 @@ export async function resolvePageInteractiveAccess(
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
   if (!resolved || resolved.page.type !== "page") return null
-  return resolvePageDelegation(db, resolved.page, resolved.linked, actor)
+  return resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
 }
 
 export async function resolveDocAccess(
@@ -708,7 +711,7 @@ export async function resolveDocAccess(
 ) {
   const resolved = await findReadablePageForActor(db, pageId, actor, sourceMessageId, fallbackDb)
   if (!resolved || !isDocBackedPageType(resolved.page.type)) return null
-  const access = await resolvePageDelegation(db, resolved.page, resolved.linked, actor)
+  const access = await resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
   return {
     page: access.page,
     canEdit: resolved.page.type === "dashboard" ? resolved.isHousehold : access.canWrite,

@@ -5,7 +5,7 @@ import { writePrivateJsonAtomic } from "./private-json-file.js";
 
 export const STARTUP_RECEIPT_SCHEMA_VERSION = 1 as const;
 
-export type DaemonStartupReceiptPhase =
+type DaemonStartupReceiptPhase =
   | "accepted"
   | "runner_ready"
   | "bridge_up"
@@ -23,14 +23,14 @@ export interface DaemonStartupBootTiming {
   slowestProbeMs: number;
 }
 
-export interface DaemonStartupReceiptBridgeInfo {
+interface DaemonStartupReceiptBridgeInfo {
   endpoint: string;
   protocolVersion: number;
   ownerUserId: string | null;
   installSource: DaemonInstallSource;
 }
 
-export interface DaemonStartupReceiptError {
+interface DaemonStartupReceiptError {
   errorClass: string;
   error: string;
 }

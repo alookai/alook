@@ -22,6 +22,7 @@ const q = vi.hoisted(() => {
     communityMachine: {
       findActiveCredentialByBearer: vi.fn(),
       getMachineByIdForUser: vi.fn(),
+      clearBotActivityPresetsOnDisconnect: vi.fn<() => Promise<unknown[]>>(async () => []),
       listMachinesForUser: vi.fn(async () => [{ id: "m_1" }, { id: "m_peer_2" }]),
       mintAgentRunnerKey: vi.fn(),
       toSummary: (row: { id: string; hostname?: string; displayName?: string }) => ({
@@ -44,10 +45,21 @@ const q = vi.hoisted(() => {
       MachineSessionRotationError: MockRotationError,
     },
     communityBot: {
-      listBotsForMachine: vi.fn(),
+      listBotsForMachine: vi.fn<() => Promise<unknown[]>>(async () => []),
       listAllowedRemoteBotIdsForMachine: vi.fn(async () => ["bot_remote_1"]),
       getBotBinding: vi.fn(),
       getBotOwnedBy: vi.fn(),
+    },
+    communityMember: {
+      getVisibleBotCoMemberUserIds: vi.fn<() => Promise<string[]>>(async () => []),
+      listServerIdsForUser: vi.fn<() => Promise<string[]>>(async () => []),
+      listServerIdsForUsers: vi.fn<() => Promise<Map<string, string[]>>>(async () => new Map()),
+    },
+    communityFriendship: {
+      getFriendUserIds: vi.fn<() => Promise<string[]>>(async () => []),
+      listDirectPresencePeersForUsers: vi.fn<
+        () => Promise<Map<string, { allPeerIds: string[] }>>
+      >(async () => new Map()),
     },
     communitySchedule: {
       getEarliestNextRunMs: vi.fn(async (): Promise<number | null> => null),
@@ -191,9 +203,24 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       credential: "cmk_new",
       machineId: "m_new",
       userId: "u_owner",
-      revokedDoNames: ["old-do"],
+      revokedDoNames: ["old-do-1", "old-do-2"],
     })
-    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_new", hostname: "box" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+      id: "m_new",
+      hostname: "box",
+      status: "offline",
+      lastSeenAt: null,
+    })
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+      { botUserId: "bot_1", statusEmoji: null, statusText: null },
+    ])
+    q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }])
+    q.communityMember.listServerIdsForUsers.mockResolvedValueOnce(
+      new Map([["bot_1", ["srv_1"]], ["bot_2", ["srv_1", "srv_2"]]]),
+    )
+    q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([["bot_1", { allPeerIds: ["u_peer"] }]]),
+    )
 
     const writeDataPoint = vi.fn()
     const ok = await app.fetch(
@@ -218,8 +245,257 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       blobs: expect.arrayContaining(["operation", "runtime.connect", "u_owner", "daemon", "macos", "ok"]),
     }))
     expect(waitUntil).toHaveBeenCalledTimes(2)
+    // Cleanup already completed BEFORE HTTP 200 resolved (even before awaiting waitUntil)!
+    const preWaitCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
+      .map(([input, init]) => ({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      }))
+    expect(preWaitCalls).toContainEqual({
+      url: expect.stringContaining("/presence/owned-bot-runtime"),
+      body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "m_new" } },
+    })
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
-    expect(wsFetch).toHaveBeenCalled()
+    const wsCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
+      .map(([input, init]) => ({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      }))
+    expect(wsCalls.filter((call) => call.url.includes("/force-close"))).toEqual([
+      { url: expect.stringContaining("/community-machine/old-do-1/force-close"), body: null },
+      { url: expect.stringContaining("/community-machine/old-do-2/force-close"), body: null },
+    ])
+    expect(q.communityMachine.clearBotActivityPresetsOnDisconnect).toHaveBeenCalledWith(
+      expect.anything(),
+      "m_new",
+    )
+    expect(q.communityFriendship.listDirectPresencePeersForUsers).toHaveBeenCalledWith(
+      expect.anything(),
+      ["bot_1", "bot_2"],
+    )
+    expect(q.communityMember.listServerIdsForUsers).toHaveBeenCalledWith(
+      expect.anything(),
+      ["bot_1", "bot_2"],
+    )
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/presence/room-change"),
+      body: { serverIds: ["srv_1"], userIds: ["bot_1", "bot_2"], online: false },
+    })
+    expect(wsCalls).toContainEqual({
+      url: expect.stringContaining("/presence/room-change"),
+      body: { serverIds: ["srv_2"], userId: "bot_2", online: false },
+    })
+    expect(wsCalls).toContainEqual(expect.objectContaining({
+      body: expect.objectContaining({
+        type: WS_EVENTS.MACHINE_STATUS,
+        machineId: "m_new",
+        status: "offline",
+      }),
+    }))
+    expect(wsCalls).toContainEqual(expect.objectContaining({
+      body: expect.objectContaining({
+        message: expect.objectContaining({
+          type: WS_EVENTS.STATUS_UPDATE,
+          userId: "bot_1",
+          statusEmoji: null,
+          statusText: null,
+        }),
+      }),
+    }))
+    expect(wsCalls).toContainEqual(expect.objectContaining({
+      url: expect.stringContaining("/broadcast/community/deliveries"),
+      body: expect.objectContaining({
+        deliveries: expect.arrayContaining([
+          expect.objectContaining({
+            userId: "u_peer",
+            event: expect.objectContaining({
+              type: WS_EVENTS.PRESENCE_UPDATE,
+              userId: "bot_1",
+              online: false,
+            }),
+          }),
+          expect.objectContaining({
+            userId: "u_owner",
+            event: expect.objectContaining({
+              type: WS_EVENTS.PRESENCE_UPDATE,
+              userId: "bot_2",
+              online: false,
+            }),
+          }),
+        ]),
+      }),
+    }))
+
+    // (a) When revokedDoNames.length > 1 and DO #0 force-close fails, DO #1 still closes
+    // and full offline cleanup still executes cleanly.
+    wsFetch.mockClear()
+    waitUntil.mockClear()
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockClear()
+    wsFetch.mockImplementationOnce(async () => { throw new Error("do_0_down") })
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
+      credential: "cmk_fail0",
+      machineId: "m_fail0",
+      userId: "u_owner",
+      revokedDoNames: ["old-do-err", "old-do-ok"],
+    })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+      id: "m_fail0",
+      hostname: "box",
+      status: "offline",
+      lastSeenAt: null,
+    })
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([])
+    q.communityBot.listBotsForMachine.mockResolvedValueOnce([])
+    const fail0 = await app.fetch(
+      new Request("https://alook.ai/api/community/daemon/activate", {
+        method: "POST",
+        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
+      }),
+      env,
+      execCtx,
+    )
+    expect(fail0.status).toBe(200)
+    await Promise.all(waitUntil.mock.calls.map(([p]) => p))
+    const fail0Calls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
+      .map(([input, init]) => ({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      }))
+    expect(fail0Calls.some((c) => c.url.includes("/community-machine/old-do-ok/force-close"))).toBe(true)
+    expect(fail0Calls).toContainEqual({
+      url: expect.stringContaining("/presence/owned-bot-runtime"),
+      body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "m_fail0" } },
+    })
+
+    // (a2) If revoked cleanup stalls past 2s, HTTP 200 still returns { credential } on timeout
+    // while waitUntil finishes cleanup in background without leaking timers.
+    vi.useFakeTimers()
+    try {
+      wsFetch.mockClear()
+      waitUntil.mockClear()
+      let releaseStalledClose!: () => void
+      wsFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => {
+        releaseStalledClose = () => resolve(Response.json({ ok: true }))
+      }))
+      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
+        credential: "cmk_stall",
+        machineId: "m_stall",
+        userId: "u_owner",
+        revokedDoNames: ["old-do-stall"],
+      })
+      q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+        id: "m_stall",
+        hostname: "box",
+        status: "offline",
+        lastSeenAt: null,
+      })
+      q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([])
+      q.communityBot.listBotsForMachine.mockResolvedValueOnce([])
+      const stalledReq = app.fetch(
+        new Request("https://alook.ai/api/community/daemon/activate", {
+          method: "POST",
+          headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
+          body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
+        }),
+        env,
+        execCtx,
+      )
+      await vi.advanceTimersByTimeAsync(2_000)
+      const stalledRes = await stalledReq
+      expect(stalledRes.status).toBe(200)
+      await expect(stalledRes.json()).resolves.toMatchObject({
+        credential: "cmk_stall",
+        sessionOutcome: "committed",
+      })
+      releaseStalledClose()
+      await Promise.all(waitUntil.mock.calls.map(([p]) => p))
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // (b) Concurrent New DO ready (status: "online" or lastSeenAt !== null) fences offline cleanup
+    // before preset clear AND between preset clear and fanout so New DO is never clobbered.
+    for (const stage of ["before-clear", "after-clear"] as const) {
+      wsFetch.mockClear()
+      waitUntil.mockClear()
+      q.communityMachine.clearBotActivityPresetsOnDisconnect.mockClear()
+      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
+        credential: "cmk_race",
+        machineId: "m_race",
+        userId: "u_owner",
+        revokedDoNames: ["old-do-race"],
+      })
+      if (stage === "before-clear") {
+        q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+          id: "m_race",
+          hostname: "box",
+          status: "online",
+          lastSeenAt: "2026-12-28T11:00:00.000Z",
+        })
+      } else {
+        let checks = 0
+        q.communityMachine.getMachineByIdForUser.mockImplementation(async () => {
+          checks += 1
+          return checks <= 2
+            ? { id: "m_race", hostname: "box", status: "offline", lastSeenAt: null }
+            : { id: "m_race", hostname: "box", status: "online", lastSeenAt: "2026-12-28T11:00:01.000Z" }
+        })
+        q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+          { botUserId: "bot_1", statusEmoji: null, statusText: null },
+        ])
+        q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
+      }
+      const raceRes = await app.fetch(
+        new Request("https://alook.ai/api/community/daemon/activate", {
+          method: "POST",
+          headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
+          body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
+        }),
+        env,
+        execCtx,
+      )
+      expect(raceRes.status).toBe(200)
+      await Promise.all(waitUntil.mock.calls.map(([p]) => p))
+      const raceCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
+        .map(([input, init]) => ({
+          url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+        }))
+      expect(raceCalls.some((c) => c.url.includes("/presence/owned-bot-runtime"))).toBe(false)
+      expect(raceCalls.some((c) => c.url.includes("/presence/room-change"))).toBe(false)
+      expect(raceCalls.some((c) => c.body?.type === WS_EVENTS.MACHINE_STATUS)).toBe(false)
+      if (stage === "before-clear") {
+        expect(q.communityMachine.clearBotActivityPresetsOnDisconnect).not.toHaveBeenCalled()
+      }
+    }
+
+    // Fresh activation with revokedDoNames: [] skips /force-close completely.
+    wsFetch.mockClear()
+    waitUntil.mockClear()
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
+      credential: "cmk_fresh",
+      machineId: "m_fresh",
+      userId: "u_owner",
+      revokedDoNames: [],
+    })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_fresh", hostname: "box2" })
+    const fresh = await app.fetch(
+      new Request("https://alook.ai/api/community/daemon/activate", {
+        method: "POST",
+        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
+        body: JSON.stringify({ hostname: "box2", platform: "darwin", arch: "arm64" }),
+      }),
+      env,
+      execCtx,
+    )
+    expect(fresh.status).toBe(200)
+    await Promise.all(waitUntil.mock.calls.map(([p]) => p))
+    expect(
+      (wsFetch.mock.calls as unknown as [string | URL | Request][]).some(([input]) =>
+        (typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
+          .includes("/force-close")),
+    ).toBe(false)
 
     const { queries } = await import("@alook/shared/db")
     const RotErr = queries.communityMachineSession.MachineSessionRotationError as unknown as new (

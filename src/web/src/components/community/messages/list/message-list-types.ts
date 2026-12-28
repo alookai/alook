@@ -64,6 +64,7 @@ export type MessageListProps = {
   active?: boolean
   positioningActive?: boolean
   hero?: ReactNode
+  hasFloatingTopBar?: boolean
   trailingContent?: ReactNode
   alignTop?: boolean
   kind?: EntityKind

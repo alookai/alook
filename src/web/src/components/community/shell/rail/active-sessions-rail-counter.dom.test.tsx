@@ -1,5 +1,6 @@
 import { cloneElement, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { createStore, useSelector } from "@tanstack/react-store"
 import { RUNNING_PRESETS, type BotCloneSummary, type OwnedBotRuntimeEntry } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
@@ -71,6 +72,16 @@ vi.mock("@/lib/community-db/projections", () => ({
     }
     return next
   },
+  useChannelsByIds: (channelIds: readonly string[], enabled = true) => {
+    const all = useSelector(channelsStore, (s) => s)
+    if (!enabled || channelIds.length === 0) return new Map<string, { id: string; name?: string | null }>()
+    const next = new Map<string, { id: string; name?: string | null }>()
+    for (const id of channelIds) {
+      const ch = all.get(id)
+      if (ch) next.set(id, ch)
+    }
+    return next
+  },
 }))
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => mocks.apiFetchSpy(...args),
@@ -79,9 +90,13 @@ vi.mock("@/lib/api/client", () => ({
 vi.mock("@/hooks/community/mutations", () => ({
   useCreateOrGetDm: () => ({ mutateAsync: mocks.createDm }),
 }))
-vi.mock("@/lib/community/channels/dm-cache", () => ({
-  findCachedActiveDmId: (_qc: unknown, userId: string) => mocks.cachedDmIds.get(userId) ?? null,
-}))
+vi.mock("@/lib/community/channels/dm-cache", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/channels/dm-cache")>()
+  return {
+    ...actual,
+    findCachedActiveDmId: (_qc: unknown, userId: string) => mocks.cachedDmIds.get(userId) ?? null,
+  }
+})
 vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/community/bots/bots")>()
   return {
@@ -137,6 +152,8 @@ vi.mock("@/components/ui/popover", async (importOriginal) => {
     },
   }
 })
+
+const channelsStore = createStore(new Map<string, { id: string; name?: string | null }>())
 
 function makeTask(overrides: Partial<BotCloneSummary> & { id: string; purpose: string }): BotCloneSummary {
   return {
@@ -865,6 +882,7 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     mocks.createDm.mockReset()
     mocks.toastApiError.mockReset()
     mocks.profiles = new Map()
+    channelsStore.setState(() => new Map())
     mocks.registry = {
       accountId: "u_owner",
       runtime: {
@@ -1387,5 +1405,90 @@ describe("ActiveSessionsRailCounter live hook & boot-perf isolation", () => {
     fireEvent.click(navRow)
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/ch-sidechat-42")
     expect(queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+  })
+
+  it("overrides stale New chat clone purpose with canonical channel name, updates live on channel rename, and keeps synthetic c_<16hex> purpose raw", async () => {
+    const syntheticId = "c_abcdef0123456789"
+    const unitSnap = buildActiveSessionsSnapshot({
+      ownedBots: [{ id: "bot-title" }],
+      profilesByUserId: new Map([["bot-title", { id: "bot-title", name: "Claudette", presence: "online" }]]),
+      botRuntimeById: new Map([
+        makeBotEntry("bot-title", "working", [
+          makeTask({ id: "ch-titled-1", purpose: "New chat", status: "working" }),
+          makeTask({ id: "ch-default-2", purpose: "sidechat", status: "working" }),
+          makeTask({ id: syntheticId, purpose: "New chat", status: "working" }),
+        ]),
+      ]),
+      channelsById: new Map([
+        ["ch-titled-1", { name: "Audit WS sidechat titles" }],
+        ["ch-default-2", { name: "New chat" }],
+        [syntheticId, { name: "Should not override synthetic" }],
+      ]),
+    })
+    expect(unitSnap.botGroups[0]?.tasks.map((t) => [t.id, t.purpose])).toEqual([
+      ["c_abcdef0123456789", "New chat"],
+      ["ch-default-2", "New chat"],
+      ["ch-titled-1", "Audit WS sidechat titles"],
+    ])
+
+    const client = makeBotClient([{ id: "bot-live-title" }])
+    mocks.profiles.set("bot-live-title", { id: "bot-live-title", name: "Claudette", presence: "online" })
+    channelsStore.setState(() => new Map([["ch-live-1", { id: "ch-live-1", name: "Initial Real Title" }]]))
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+      makeBotEntry("bot-live-title", "working", [
+        makeTask({ id: "ch-live-1", purpose: "New chat", status: "working" }),
+        makeTask({ id: syntheticId, purpose: "Local synthetic work", status: "working" }),
+      ])[1],
+    ])
+    const { getByTestId } = render(<QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>)
+    fireEvent.click(getByTestId(tid.serverRailActiveSessions))
+    const boundRow = await screen.findByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-live-1"))
+    expect(boundRow).toHaveTextContent("Initial Real Title")
+    expect(boundRow).not.toHaveTextContent("New chat")
+    expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow(syntheticId))).toHaveTextContent("Local synthetic work")
+
+    act(() => {
+      channelsStore.setState(() => new Map([["ch-live-1", { id: "ch-live-1", name: "Renamed Live Title" }]]))
+    })
+    expect(getByTestId(tid.serverRailActiveSessionsBotTasksRow("ch-live-1"))).toHaveTextContent("Renamed Live Title")
+  })
+
+  it("filters revoked sidechats from Combo snapshot and live badge count while keeping synthetic clones intact", async () => {
+    const syntheticId = "c_0123456789abcdef"
+    const scopes = new Map([
+      ["ch-deleted-sidechat", { revoked: true }],
+      [syntheticId, { revoked: true }],
+    ])
+    const unitSnap = buildActiveSessionsSnapshot({
+      ownedBots: [{ id: "bot-filter" }],
+      profilesByUserId: new Map([["bot-filter", { id: "bot-filter", name: "Claudette", presence: "online" }]]),
+      botRuntimeById: new Map([
+        makeBotEntry("bot-filter", "idle", [
+          makeTask({ id: "ch-deleted-sidechat", purpose: "Deleted sidechat", status: "working" }),
+          makeTask({ id: "ch-live-sidechat", purpose: "Live sidechat", status: "working" }),
+          makeTask({ id: syntheticId, purpose: "Synthetic task", status: "working" }),
+        ]),
+      ]),
+      channelAccessScopes: scopes,
+    })
+    expect(unitSnap.total).toBe(2)
+    expect(unitSnap.botGroups[0]?.tasks.map((t) => t.id)).toEqual([syntheticId, "ch-live-sidechat"])
+
+    const client = makeBotClient([{ id: "bot-live-revoke" }])
+    mocks.profiles.set("bot-live-revoke", { id: "bot-live-revoke", name: "Claudette", presence: "online" })
+    mocks.registry!.runtime.ws.actions.applyBotRuntimeSnapshot([
+      makeBotEntry("bot-live-revoke", "idle", [
+        makeTask({ id: "ch-to-delete", purpose: "Delete me", status: "working" }),
+      ])[1],
+    ])
+    const { queryByTestId, getByTestId } = render(
+      <QueryClientProvider client={client}><ActiveSessionsRailCounter /></QueryClientProvider>,
+    )
+    expect(getByTestId(tid.serverRailActiveSessions)).toBeInTheDocument()
+
+    act(() => {
+      mocks.registry!.runtime.ws.actions.revokeChannelAccess(null, "ch-to-delete")
+    })
+    expect(queryByTestId(tid.serverRailActiveSessions)).toBeNull()
   })
 })

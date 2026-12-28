@@ -21,6 +21,7 @@ import * as clientErrors from "@/lib/client-errors"
 import { keys } from "idb-keyval"
 import { cacheStore } from "@/lib/query-cache-store"
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
+import { resetTransferCapabilitiesForTest, setTransferCapabilitiesOverrideForTest } from "@/lib/transfer"
 
 const attachment: FileAttachment = { kind: "file", name: "clip.mp4", url: "/attachments/clip", contentType: "video/mp4", size: "1 KB", sizeBytes: 1024 }
 let play = vi.fn<() => Promise<void>>()
@@ -47,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const screen of mounted.splice(0)) screen.unmount()
+  resetTransferCapabilitiesForTest()
   resetVideoProbeQueueForTests()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -930,5 +932,46 @@ describe("video attachment", () => {
       fireEvent.click(idleView.getByRole("button", { name: "Play video idle.mp4" }))
     })
     expect(idleVideo.getAttribute("src")).toBe(canonical)
+  })
+
+  it("shows concise Save video, Save file, and Share labels in VideoControls and context menu on mobile", async () => {
+    fallbackMenus()
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: true,
+      saveVideoToPhotos: true,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const { screen, video } = setup()
+    metadata(video)
+    fireEvent.seeked(video)
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Play video clip.mp4" })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    expect(await screen.findByRole("menuitem", { name: "Save video" })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: "Save file" })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: "Share" })).toBeVisible()
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Save video" })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Share" })))
+
+    let resolvePending!: (res: Response) => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolvePending = resolve })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Save file" })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    const cancelItem = await screen.findByRole("menuitem", { name: "Cancel" })
+    await act(async () => fireEvent.click(cancelItem))
+    resolvePending(new Response("ok"))
+
+    fireEvent.contextMenu(screen.getByTestId("community-media-block-clip.mp4"), { button: 2 })
+    expect(await screen.findByRole("menuitem", { name: "Save video" })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: "Save file" })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: "Share" })).toBeVisible()
   })
 })

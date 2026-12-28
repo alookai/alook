@@ -677,11 +677,27 @@ export async function preparePagePublication(
   db: Database,
   botId: string,
   pageId: string,
+  targetChannelId: string,
   env?: DocStorageEnv,
 ) {
-  const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
-  if (!page) return { ok: false as const, status: 404, error: "Page not found" }
-  const docMeta = isDocBackedPageType(page.type) && env ? await headDocMetadataFromR2(env, page.id) : null
+  const result = await queries.communityPage.getBotPublishableHouseholdResource(db, {
+    pageId,
+    botId,
+    targetChannelId,
+  })
+  if (!result) return { ok: false as const, status: 404, error: "Page not found" }
+  if (!result.canPublish) {
+    return {
+      ok: false as const,
+      status: 403,
+      code: "PAGE_FORWARD_FORBIDDEN" as const,
+      error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
+    }
+  }
+  const { page } = result
+  const docMeta = isDocBackedPageType(page.type) && env
+    ? await headDocMetadataFromR2(env, page.id)
+    : null
   const embed = {
     kind: "alook_page" as const,
     id: page.id,
@@ -693,7 +709,12 @@ export async function preparePagePublication(
     ok: true as const,
     embeds: JSON.stringify([embed]),
     statements: (messageId: string) => [
-      queries.communityPage.pageBindingStatement(db, { id: page.id, messageId, authorId: botId }),
+      queries.communityPage.pageBindingStatement(db, {
+        id: page.id,
+        messageId,
+        authorId: botId,
+        botPublishTargetChannelId: targetChannelId,
+      }),
     ],
   }
 }

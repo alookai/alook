@@ -1,5 +1,6 @@
 
 import { createCommunityWsStore } from "./ws"
+import { CHANNEL_TITLE_MAX } from "./ws-store"
 const nativeStore = createCommunityWsStore(null)
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -253,7 +254,7 @@ describe("useCommunityWsStore", () => {
     }
   })
 
-  it("tracks botContextUsageById snapshots, incremental merges, runtime snapshot clears, and disconnect clears", () => {
+  it("tracks botContextUsageById snapshots, incremental merges, runtime snapshot clears, and uniform disconnect preservation", () => {
     let notifications = 0
     const unsub = nativeStore.subscribe(() => {
       notifications += 1
@@ -351,17 +352,19 @@ describe("useCommunityWsStore", () => {
       nativeStore.actions.applyBotRuntimeSnapshot([])
       expect(nativeStore.get().botContextUsageById.size).toBe(0)
 
-      // markAccessDisconnected clears contextUsageById; repeated disconnect stays a no-op
+      // markAccessDisconnected preserves contextUsageById until reconnect snapshot replaces it
       nativeStore.actions.markAccessConnected()
       nativeStore.actions.applyBotContextUsage([
         { botId: "bot_1", contextUsage: { used: 90_000, limit: 200_000 } },
       ])
       const beforeDisconnect = notifications
       nativeStore.actions.markAccessDisconnected()
-      expect(nativeStore.get().botContextUsageById.size).toBe(0)
+      expect(nativeStore.get().botContextUsageById.get("bot_1")).toEqual({ used: 90_000, limit: 200_000 })
       expect(notifications).toBe(beforeDisconnect + 1)
       nativeStore.actions.markAccessDisconnected()
       expect(notifications).toBe(beforeDisconnect + 1)
+      nativeStore.actions.applyBotContextUsage([], true)
+      expect(nativeStore.get().botContextUsageById.size).toBe(0)
 
       // forgetPresence removes target bot without cloning botContextUsageById for unrelated users
       nativeStore.actions.applyBotContextUsage([
@@ -389,6 +392,44 @@ describe("useCommunityWsStore", () => {
     } finally {
       unsub.unsubscribe()
     }
+  })
+
+  it("tracks bounded channelTitleById and resets on empty clear, delete, account switch, and logout", () => {
+    activate()
+    nativeStore.actions.setChannelTitle("ch_side_1", "  Fix auth bug  ")
+    expect(nativeStore.get().channelTitleById.get("ch_side_1")).toBe("Fix auth bug")
+
+    const sameRef = nativeStore.get().channelTitleById
+    nativeStore.actions.setChannelTitle("ch_side_1", "Fix auth bug")
+    expect(nativeStore.get().channelTitleById).toBe(sameRef)
+
+    nativeStore.actions.setChannelTitle("ch_side_1", "   ")
+    expect(nativeStore.get().channelTitleById.has("ch_side_1")).toBe(false)
+
+    nativeStore.actions.setChannelTitle("ch_side_1", "Title 1")
+    nativeStore.actions.setChannelTitle("ch_side_2", "Title 2")
+    nativeStore.actions.deleteChannelTitles(["ch_side_1"])
+    expect(nativeStore.get().channelTitleById.has("ch_side_1")).toBe(false)
+    expect(nativeStore.get().channelTitleById.get("ch_side_2")).toBe("Title 2")
+
+    // Enforces CHANNEL_TITLE_MAX cap by evicting oldest entries.
+    for (let i = 0; i <= CHANNEL_TITLE_MAX + 5; i += 1) {
+      nativeStore.actions.setChannelTitle(`ch_cap_${i}`, `Title ${i}`)
+    }
+    expect(nativeStore.get().channelTitleById.size).toBe(CHANNEL_TITLE_MAX)
+    expect(nativeStore.get().channelTitleById.has("ch_side_2")).toBe(false)
+    expect(nativeStore.get().channelTitleById.get(`ch_cap_${CHANNEL_TITLE_MAX + 5}`)).toBe(
+      `Title ${CHANNEL_TITLE_MAX + 5}`,
+    )
+
+    // Resets on account switch and logout.
+    nativeStore.actions.activateProfileAccount("viewer-switch")
+    expect(nativeStore.get().channelTitleById.size).toBe(0)
+
+    nativeStore.actions.setChannelTitle("ch_after_switch", "Fresh")
+    expect(nativeStore.get().channelTitleById.get("ch_after_switch")).toBe("Fresh")
+    nativeStore.actions.reset()
+    expect(nativeStore.get().channelTitleById.size).toBe(0)
   })
 })
 

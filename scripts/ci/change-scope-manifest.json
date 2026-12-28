@@ -94,7 +94,7 @@
       "root": "src/daemon",
       "static": true,
       "build": false,
-      "knip": false,
+      "knip": true,
       "unit_root": "src/daemon",
       "coverage_roots": [
         "src/daemon/scripts/**/*.{ts,tsx,js,jsx}",
@@ -134,7 +134,9 @@
       "build": false,
       "knip": false,
       "unit_root": null,
-      "coverage_roots": [],
+      "coverage_roots": [
+        "src/desktop/scripts/**/*.mjs"
+      ],
       "windows_suites": [],
       "integration_suites": [],
       "linux_suites": [],
@@ -687,6 +689,7 @@
     "scripts/ci/runners/e2e-shards.mjs",
     "scripts/ci/runners/write-ui-fixture-env.mjs",
     "scripts/ci/runners/merge-unit-coverage.mjs",
+    "scripts/ci/runners/report-changed-patch-coverage.mjs",
     "scripts/ci/runners/verify-coverage-plan.mjs",
     "scripts/ci/runners/validate-execution-plan.mjs",
     "src/app/package.json",

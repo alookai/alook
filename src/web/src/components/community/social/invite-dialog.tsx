@@ -30,6 +30,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { isAbortError } from "@/lib/errors"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -307,7 +308,17 @@ export function InviteDialog({
     mutationFn: async ({ token, assert }: { token: string; assert: ReturnType<typeof view.capture> }) => {
       assert()
       if (!invitesQuery.isCurrentRead()) throw new DOMException("Invite changed", "AbortError")
-      await copyInviteLink(inviteUrl(token), (value) => { assert(); return navigator.clipboard.writeText(value) }, () => { assert(); void captureProductAnalytics({ event: "human_invitation_copied" }, assert) })
+      await copyInviteLink(
+        inviteUrl(token),
+        (value) => {
+          assert()
+          return copyTextToClipboard(value)
+        },
+        () => {
+          assert()
+          void captureProductAnalytics({ event: "human_invitation_copied" }, assert)
+        },
+      )
       assert()
       toast("Invite link copied")
     },
@@ -458,7 +469,7 @@ export function InviteDialog({
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span data-slot="invite-link-summary" suppressHydrationWarning>
-                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Resolving link…"}
+                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Loading link…"}
                 </span>
                 <Button
                   type="button"

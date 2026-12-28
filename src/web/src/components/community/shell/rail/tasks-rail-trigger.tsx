@@ -15,61 +15,71 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { RailMeterPopover } from "./active-sessions-rail-counter"
 
-export type TasksRailGlyphState = "blocked-by-you" | "blocked" | "running" | "hold"
+export type TasksRailGlyphState = "blocked-by-you" | "running" | "blocked" | "hold"
 
-const MATRIX_SIZE = 5
-const MATRIX_PITCH = 3.6
-const MATRIX_DOT_R = 1.24
-const MATRIX_GHOST_R = 0.92
-const MATRIX_DIM = (MATRIX_SIZE - 1) * MATRIX_PITCH + MATRIX_DOT_R * 2
+const MATRIX_SIZE = 7
+const MATRIX_PITCH = 3.25
+const MATRIX_DOT_R = 1.16
+const MATRIX_URGENT_DOT_R = 1.2
+const MATRIX_HALO_R = +(MATRIX_DOT_R * 1.44).toFixed(2)
+const MATRIX_DIM = +((MATRIX_SIZE - 1) * MATRIX_PITCH + MATRIX_DOT_R * 2).toFixed(2)
 const MATRIX_CENTER = +(MATRIX_DIM / 2).toFixed(2)
 
 const STATE_MATRICES: Readonly<Record<TasksRailGlyphState, readonly string[]>> = {
   "blocked-by-you": [
-    "01110",
-    "01110",
-    "01110",
-    "00000",
-    "01110",
-  ],
-  blocked: [
-    "11111",
-    "01110",
-    "00100",
-    "01010",
-    "11111",
+    "0011100",
+    "0011100",
+    "0011100",
+    "0011100",
+    "0000000",
+    "0011100",
+    "0011100",
   ],
   // Resting static fallback pattern (also used under prefers-reduced-motion)
   running: [
-    "11110",
-    "00000",
-    "01110",
-    "00000",
-    "00111",
+    "1111100",
+    "0000000",
+    "0111110",
+    "0000000",
+    "0011111",
+    "0000000",
+    "0111100",
+  ],
+  blocked: [
+    "1111111",
+    "0111110",
+    "0011100",
+    "0001000",
+    "0010100",
+    "0100010",
+    "1111111",
   ],
   hold: [
-    "01010",
-    "01010",
-    "01010",
-    "01010",
-    "01010",
+    "0010100",
+    "0010100",
+    "0010100",
+    "0010100",
+    "0010100",
+    "0010100",
+    "0010100",
   ],
 }
 
-const RUNNING_ROWS = new Set([0, 2, 4])
+const RUNNING_ROWS = new Set([0, 2, 4, 6])
 
 const MATRIX_CELLS = Array.from({ length: MATRIX_SIZE * MATRIX_SIZE }, (_, index) => {
   const row = Math.floor(index / MATRIX_SIZE)
   const col = index % MATRIX_SIZE
+  const wavePhase = ((0.84 + (row / 2) * 0.35 - col * 0.11) % 1.4 + 1.4) % 1.4
   return {
     index,
     row,
     col,
     cx: +(col * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
     cy: +(row * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
-    staggerDelay: `${(row + col) * 18}ms`,
-    // Negative staggered delay so the 3-row emerald LED ticker sweeps left-to-right immediately on paint
-    waveDelay: `${-((0.72 + (row / 2) * 0.42 - col * 0.14) % 1.4).toFixed(2)}s`,
+    staggerDelay: `${(row + col) * 14}ms`,
+    // Negative staggered delay so the 4-row emerald LED ticker sweeps left-to-right immediately on paint
+    waveDelay: `${-wavePhase.toFixed(2)}s`,
   }
 })
 
@@ -105,7 +115,7 @@ const LazyBotTasksOverview = createPreloadableLazy(
 
 export function TasksRailGlyph({
   state,
-  size = 18,
+  size = 22,
   className,
 }: {
   state: TasksRailGlyphState
@@ -145,9 +155,9 @@ export function TasksRailGlyph({
       className={cn("block overflow-visible", TASK_RAIL_GLYPH_CLASS, className)}
     >
       <defs>
-        <radialGradient id={glowId} cx="50%" cy="46%" r="54%">
-          <stop offset="0%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.58 }} />
-          <stop offset="62%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.18 }} />
+        <radialGradient id={glowId} cx="50%" cy="46%" r="52%">
+          <stop offset="0%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.48 }} />
+          <stop offset="56%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0.14 }} />
           <stop offset="100%" style={{ stopColor: "var(--tb-urgent-glow, var(--tb-dot-bg))", stopOpacity: 0 }} />
         </radialGradient>
       </defs>
@@ -156,11 +166,11 @@ export function TasksRailGlyph({
         data-active={isBlockedByYou ? "true" : "false"}
         cx={MATRIX_CENTER}
         cy={MATRIX_CENTER}
-        r={+(MATRIX_DIM * 0.72).toFixed(2)}
+        r={+(MATRIX_DIM * 0.58).toFixed(2)}
         fill={`url(#${glowId})`}
       />
 
-      {/* 25 persistent LED matrix cells: never unmounted across state transitions */}
+      {/* 49 persistent LED matrix cells: never unmounted across state transitions */}
       {MATRIX_CELLS.map((cell) => {
         const lit = isCellLit(state, cell.row, cell.col)
         const runningTrack = isRunning && RUNNING_ROWS.has(cell.row)
@@ -178,17 +188,10 @@ export function TasksRailGlyph({
             style={cellStyle}
           >
             <circle
-              data-glyph-ghost="true"
-              cx={cell.cx}
-              cy={cell.cy}
-              r={MATRIX_GHOST_R}
-              fill="currentColor"
-            />
-            <circle
               data-glyph-halo={isBlockedByYou && lit ? "blocked-by-you" : runningTrack ? "running" : "off"}
               cx={cell.cx}
               cy={cell.cy}
-              r={+(MATRIX_DOT_R * (isBlockedByYou ? 1.72 : 1.62)).toFixed(2)}
+              r={MATRIX_HALO_R}
               fill={isBlockedByYou ? "var(--tb-urgent-glow, var(--tb-dot-bg))" : litFill}
             />
             <circle
@@ -197,7 +200,7 @@ export function TasksRailGlyph({
               data-glyph-tone={state}
               cx={cell.cx}
               cy={cell.cy}
-              r={isBlockedByYou && lit ? 1.36 : MATRIX_DOT_R}
+              r={isBlockedByYou && lit ? MATRIX_URGENT_DOT_R : MATRIX_DOT_R}
               fill={litFill}
             />
           </g>
@@ -230,6 +233,23 @@ export function TasksRailGlyph({
   )
 }
 
+export function resolveTasksRailGlyphState(
+  tasks: readonly Pick<BotTask, "status" | "blockedBy">[],
+  viewerUserId?: string | null,
+): TasksRailGlyphState {
+  let state: TasksRailGlyphState = "hold"
+  for (const task of tasks) {
+    if (task.status === "done") continue
+    if (task.status === "blocked") {
+      if (isTaskBlockedByViewer(task, viewerUserId)) return "blocked-by-you"
+      if (state === "hold") state = "blocked"
+    } else if (task.status === "running") {
+      state = "running"
+    }
+  }
+  return state
+}
+
 export function TasksRailTriggerView({
   tasks,
   onSelectTask,
@@ -254,19 +274,7 @@ export function TasksRailTriggerView({
   const openTasksCount = countOpenBotTasks(tasks)
   if (openTasksCount <= 0) return null
 
-  let state: TasksRailGlyphState = "hold"
-  for (const task of tasks) {
-    if (task.status === "done") continue
-    if (task.status === "blocked") {
-      state = "blocked"
-      if (isTaskBlockedByViewer(task, resolvedViewerId)) {
-        state = "blocked-by-you"
-        break
-      }
-    } else if (task.status === "running" && state === "hold") {
-      state = "running"
-    }
-  }
+  const state = resolveTasksRailGlyphState(tasks, resolvedViewerId)
 
   const triggerAriaLabel = state === "blocked-by-you"
     ? `${openTasksCount} open ${openTasksCount === 1 ? "task" : "tasks"}, waiting on you`

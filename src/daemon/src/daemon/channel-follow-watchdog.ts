@@ -8,8 +8,8 @@ export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   60 * 60_000,
 ] as const;
 
-export const DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS = 3;
-export const MAX_FOLLOW_MARK_REFS_PER_CHANNEL = 10;
+const DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS = 3;
+const MAX_FOLLOW_MARK_REFS_PER_CHANNEL = 10;
 
 export interface ChannelFollowMutation {
   agentId: string;

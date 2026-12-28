@@ -440,17 +440,17 @@ describe("WsControlChannel — agent activity reports", () => {
     expect(sockets[1].frames().filter((frame) => frame.type === "agent_activity")).toEqual([{ type: "agent_activity", agentId: "a1", state: "idle", modelObservation: report() }]);
     ch.close();
   });
-  it("sends agent_activity when open", async () => {
+  it("sends agent_activity when open and returns true", async () => {
     const { ch, ws } = openChannel();
-    await ch.reportAgentActivity({ agentId: "a1", state: "running" });
+    await expect(ch.reportAgentActivity({ agentId: "a1", state: "running" })).resolves.toBe(true);
     expect(ws.frames().some((f) => f.type === "agent_activity" && f.agentId === "a1" && f.state === "running")).toBe(true);
   });
 
-  it("no-ops (does not throw) when the socket isn't open", async () => {
+  it("no-ops (returns false and does not throw) when the socket isn't open", async () => {
     const { ch, sockets } = makeChannel();
     ch.onResync(EMPTY_RESYNC);
     ch.connect();
-    await expect(ch.reportAgentActivity({ agentId: "a1", state: "idle" })).resolves.toBeUndefined();
+    await expect(ch.reportAgentActivity({ agentId: "a1", state: "idle" })).resolves.toBe(false);
     expect(sockets[0].frames().some((f) => f.type === "agent_activity")).toBe(false);
   });
 });
@@ -1192,5 +1192,37 @@ describe("WsControlChannel — logging", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("invokes onActivitySent only for resync activity frames where sendFrame returns true", async () => {
+    const sentCallback = vi.fn();
+    let resolveActivities!: (list: Array<{ agentId: string; state: "idle" | "running" }>) => void;
+    const { ch, sockets } = makeChannel();
+    ch.onResync(() => ({
+      ready: { runtimeReport: [], runningAgents: [] },
+      sessions: [],
+      activities: new Promise((resolve) => { resolveActivities = resolve; }),
+      onActivitySent: sentCallback,
+    }));
+
+    ch.connect();
+    const ws = sockets[0]!;
+    const origSend = ws.send.bind(ws);
+    ws.send = (data: string) => {
+      if (data.includes('"bot-fail"')) throw new Error("socket write failed");
+      origSend(data);
+    };
+    ws.emit("open");
+
+    resolveActivities([
+      { agentId: "bot-ok", state: "running" },
+      { agentId: "bot-fail", state: "idle" },
+    ]);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sentCallback).toHaveBeenCalledTimes(1);
+    expect(sentCallback).toHaveBeenCalledWith({ agentId: "bot-ok", state: "running" });
+    ch.close();
   });
 });

@@ -45,7 +45,7 @@ export function ensurePrivateDir(dir: string, options: EnsurePrivateDirOptions =
   verify(fs.lstatSync(dir), false);
 }
 
-export function syncDirectory(dir: string): void {
+function syncDirectory(dir: string): void {
   if (process.platform === "win32") return;
   const fd = fs.openSync(dir, "r");
   try {

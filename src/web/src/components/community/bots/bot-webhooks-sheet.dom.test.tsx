@@ -258,7 +258,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.getByText("Connect an app")).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhooksCreateOpen)).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("slack"))).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("telegram"))).not.toBeInTheDocument()
@@ -345,7 +345,7 @@ describe("BotWebhooksSheet", () => {
         signingSecret: "whsec_live_12345678",
       }),
     )
-    expect(view.getByText("Verification key saved — Stripe triggers are active.")).toBeInTheDocument()
+    expect(view.getByText("Security key saved — Stripe triggers are active.")).toBeInTheDocument()
   })
 
   it("connects Telegram and opens the inline 6-digit pairing step with live verification and code refresh", async () => {
@@ -795,7 +795,7 @@ describe("BotWebhooksSheet", () => {
     expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText("Connect in Feishu")).toBeInTheDocument()
 
-    const preapproveToggle = view.getByRole("button", { name: "Pre-approve sender IDs (optional)" })
+    const preapproveToggle = view.getByRole("button", { name: "Allow specific accounts now (optional)" })
     expect(preapproveToggle).toHaveAttribute("aria-expanded", "false")
     expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
     fireEvent.click(preapproveToggle)
@@ -929,7 +929,7 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.getByText("Connect an app")).toBeInTheDocument()
     expect(view.getByText(/Maximum of .* triggers per bot reached\./)).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
     expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()
@@ -1300,5 +1300,85 @@ describe("BotWebhooksSheet", () => {
     expect(
       view.getByText("The current link will stop working right away. Update the other app with the new link."),
     ).toBeInTheDocument()
+  })
+
+  it("uses Security key labels on external-secret edit and secret-only reveal", async () => {
+    const stripeHook = webhookItem({
+      id: "wh_stripe_edit",
+      name: "Stripe",
+      provider: "stripe",
+      hasSigningSecret: true,
+    })
+    const plainHook = webhookItem({
+      id: "wh_plain_edit",
+      name: "Plain hook",
+      provider: "generic",
+      hasSigningSecret: false,
+    })
+    mocks.webhooks = [stripeHook, plainHook]
+    mocks.updateWebhook.mockResolvedValueOnce({
+      webhook: { ...plainHook, hasSigningSecret: true },
+      webhookUrl: null,
+      signingSecret: "whsec_created_secret_987654",
+    })
+
+    const view = render(
+      <BotWebhooksSheet
+        bot={{ id: "bot_1", name: "Evan", image: null }}
+        open
+        onOpenChange={() => {}}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_stripe_edit")))
+    expect(view.getByLabelText("Replace security key (optional)")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_plain_edit")))
+    fireEvent.click(view.getByTestId(tid.botWebhookRequireSecret))
+    expect(
+      view.getByText("Other apps must include the security key shown once after saving."),
+    ).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(view.getByText("Security key created")).toBeInTheDocument())
+    expect(
+      view.getByText("Copy this security key now. You cannot view it again after leaving this screen."),
+    ).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    expect(
+      view.getByText("You cannot view this security key again after leaving this screen."),
+    ).toBeInTheDocument()
+  })
+
+  it("expands Feishu Security keys (optional) disclosure with helper copy and inputs", () => {
+    mocks.webhooks = []
+    const view = render(
+      <BotWebhooksSheet
+        bot={{ id: "bot_1", name: "Evan", image: null }}
+        open
+        onOpenChange={() => {}}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
+    const toggle = view.getByRole("button", { name: "Security keys (optional)" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByLabelText("Verification Token")).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(
+      view.getByText(
+        "Fill these in only if you turned on Verification Token or Encryption in Feishu/Lark.",
+      ),
+    ).toBeInTheDocument()
+
+    const verifyInput = view.getByLabelText("Verification Token")
+    const encryptInput = view.getByLabelText("Encrypt Key")
+    fireEvent.change(verifyInput, { target: { value: "verify-tok-123" } })
+    fireEvent.change(encryptInput, { target: { value: "encrypt-key-456" } })
+    expect(verifyInput).toHaveValue("verify-tok-123")
+    expect(encryptInput).toHaveValue("encrypt-key-456")
   })
 })

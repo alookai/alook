@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import ts from "typescript"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { unwrap } from "../contracts/ast-scan-helpers"
+import rootVitestConfig from "../../../vitest.config.mts"
 import {
   buildExecutionPlan as createExecutionPlan,
   createUnitMatrix,
@@ -1204,12 +1205,62 @@ describe("coverage name-status contract", () => {
       "src/web/vitest.runtime.config.mts",
       "src/web/vitest.workspace.config.mts",
       "src/web/src/components/community/bots/bot-list-types.ts",
+      "src/web/src/test/community-link-mock.tsx",
     ]) {
       expect(coveragePlan(path).coverage.required_changed_files).toEqual([])
     }
 
+    expect(
+      coveragePlan("src/web/src/components/community/bots/bot-card-view.tsx").coverage.required_changed_files,
+    ).toEqual(["src/web/src/components/community/bots/bot-card-view.tsx"])
     expect(coveragePlan("scripts/ci/runners/changed-scopes.mjs").coverage.required_changed_files)
       .toEqual(["scripts/ci/runners/changed-scopes.mjs"])
+  })
+
+  it("includes src/desktop/scripts/**/*.mjs in vitest and manifest coverage roots without extra fanout", () => {
+    const desktopRoot = "src/desktop/scripts/**/*.mjs"
+    const serverScript = "src/desktop/scripts/smoke-cache-reset-server.mjs"
+    const vitestInclude = rootVitestConfig.test?.coverage?.include ?? []
+    expect(vitestInclude).toContain(desktopRoot)
+
+    const desktopPkg = loadScopeManifest().packages.find((entry) => entry.name === "@alook/desktop")
+    expect(desktopPkg?.coverage_roots).toContain(desktopRoot)
+
+    const affected = plan([serverScript])
+    expect(affected.full).toBe(false)
+    expect(affected.packages.direct).toEqual(["@alook/desktop"])
+    expect(affected.suites.ci_contracts).toContain("scripts/ci/contracts/workflow-contract.test.ts")
+    expect(affected.coverage.targets).toEqual([])
+    expect(affected.coverage.include_roots).toEqual([desktopRoot])
+    expect(affected.coverage.required_changed_files).toEqual([serverScript])
+    expect(affected.jobs.test_linux).toBe(true)
+    expect(affected.jobs.rust).toBe(true)
+    expect(affected.jobs.static_checks).toBe(false)
+    expect(affected.jobs.db_query_check).toBe(false)
+    expect(affected.jobs.test_windows).toBe(false)
+    expect(affected.jobs.e2e).toBe(false)
+    expect(affected.jobs.ui_e2e).toBe(false)
+    expect(validateExecutionPlan(affected)).toEqual(affected)
+
+    for (const nonMjsPath of ["src/desktop/src-tauri/src/lib.rs", "src/desktop/scripts/build.sh"]) {
+      const skipped = plan([nonMjsPath])
+      expect(skipped.coverage.include_roots).toEqual([])
+      expect(skipped.coverage.required_changed_files).toEqual([])
+    }
+
+    const smoke = plan([serverScript], { mainSmoke: true })
+    expect(smoke.coverage.include_roots).toEqual([])
+    expect(smoke.coverage.required_changed_files).toEqual([])
+
+    const fullPlan = createExecutionPlan(modified(serverScript), {
+      forceFull: true,
+      nativeTasks: { inventory: nativeInventory, affected: nativeInventory },
+    })
+    expect(fullPlan.coverage.include_roots).toEqual(expect.arrayContaining([
+      desktopRoot,
+      "scripts/ci/**/*.mjs",
+    ]))
+    expect(fullPlan.coverage.required_changed_files).toEqual([serverScript])
   })
 
   it("excludes vitest config files while keeping config-lookalike runtime files in coverage", () => {
@@ -1400,6 +1451,29 @@ describe("scope manifest", () => {
       expect(() => validateScopeManifest(manifest, { root, specs: allManifestUiSpecs(manifest) })).toThrow("declares test scope")
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+
+    for (const badKnip of [
+      undefined, "", "true", "echo ok", "knip || true", "knip --no-exit-code",
+      'knip "--no-exit-code"', "knip --help", "knip --max-issues=9999",
+      "knip --production", "knip --exclude files", "knip --fix", "knip > /dev/null",
+      "knip\u00a0--strict", "knip\n--strict",
+    ]) {
+      const { manifest: knipManifest, root: knipRoot } = workspaceFixture()
+      try {
+        const knipPkg = knipManifest.packages.find((entry) => entry.knip)!
+        const pkgPath = join(knipRoot, knipPkg.root, "package.json")
+        const pkgJson = JSON.parse(readFileSync(pkgPath, "utf8"))
+        if (badKnip === undefined) delete pkgJson.scripts.knip
+        else pkgJson.scripts.knip = badKnip
+        writeFileSync(pkgPath, JSON.stringify(pkgJson))
+        expect(() => validateScopeManifest(knipManifest, {
+          root: knipRoot,
+          specs: allManifestUiSpecs(knipManifest),
+        })).toThrow("declares knip scope")
+      } finally {
+        rmSync(knipRoot, { recursive: true, force: true })
+      }
     }
   })
 })

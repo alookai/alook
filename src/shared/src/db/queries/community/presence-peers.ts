@@ -133,10 +133,14 @@ function buildDmPeerUserIdsQuery(db: Database, uniqueIds: readonly string[]) {
     ));
 }
 
-function buildGroupDmPeerUserIdsQuery(db: Database, uniqueIds: readonly string[]) {
+function buildGroupDmPeerUserIdsQuery(
+  db: Database,
+  uniqueIds: readonly string[],
+  opts?: { excludeBlocked?: boolean },
+) {
   const self = alias(communityChannelMember, "identity_group_dm_self");
   const peer = alias(communityChannelMember, "identity_group_dm_peer");
-  return db
+  const base = db
     .selectDistinct({
       userId: sql<string>`${self.userId}`.as("user_id"),
       peerId: sql<string>`${user.id}`.as("peer_id"),
@@ -157,11 +161,39 @@ function buildGroupDmPeerUserIdsQuery(db: Database, uniqueIds: readonly string[]
         eq(peer.relation, "access"),
       ),
     )
-    .innerJoin(user, eq(user.id, peer.userId))
+    .innerJoin(user, eq(user.id, peer.userId));
+  if (!opts?.excludeBlocked) {
+    return base.where(and(
+      matchUserIds(db, self.userId, uniqueIds),
+      eq(self.relation, "access"),
+      isNull(user.deletedAt),
+    ));
+  }
+  const blockOut = alias(communityFriendship, "identity_group_dm_block_out");
+  const blockIn = alias(communityFriendship, "identity_group_dm_block_in");
+  return base
+    .leftJoin(
+      blockOut,
+      and(
+        eq(blockOut.requesterId, self.userId),
+        eq(blockOut.addresseeId, peer.userId),
+        eq(blockOut.status, "blocked"),
+      ),
+    )
+    .leftJoin(
+      blockIn,
+      and(
+        eq(blockIn.requesterId, peer.userId),
+        eq(blockIn.addresseeId, self.userId),
+        eq(blockIn.status, "blocked"),
+      ),
+    )
     .where(and(
       matchUserIds(db, self.userId, uniqueIds),
       eq(self.relation, "access"),
       isNull(user.deletedAt),
+      isNull(blockOut.id),
+      isNull(blockIn.id),
     ));
 }
 
@@ -208,8 +240,12 @@ export async function listDmPeerUserIds(db: Database, userId: string): Promise<s
   return rows.map((row) => row.peerId);
 }
 
-export async function listGroupDmPeerUserIds(db: Database, userId: string): Promise<string[]> {
-  const rows = await buildGroupDmPeerUserIdsQuery(db, [userId]);
+export async function listGroupDmPeerUserIds(
+  db: Database,
+  userId: string,
+  opts?: { excludeBlocked?: boolean },
+): Promise<string[]> {
+  const rows = await buildGroupDmPeerUserIdsQuery(db, [userId], opts);
   return rows.map((row) => row.peerId);
 }
 

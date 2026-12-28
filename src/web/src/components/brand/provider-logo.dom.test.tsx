@@ -8,9 +8,9 @@ it.each([
   ["codex-cli", "Codex CLI", "codex"],
   ["qoder", "Qoder", "qoder"],
   ["copilot", "GitHub Copilot", "copilot"],
-  ["cursor-sdk", "Cursor SDK", "cursor"],
+  ["cursor-sdk", "Cursor (Built-in)", "cursor"],
   ["devin", "Devin", "devin"],
-  ["pi-durable", "Pi Durable", "pi"],
+  ["pi-durable", "Pi (Background)", "pi"],
 ])("identifies %s with its name and brand icon", (backend, label, logo) => {
   expect(runtimeLabel(backend)).toBe(label)
   const markup = render(<ProviderLogo provider={backend} />).container.innerHTML

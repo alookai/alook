@@ -176,6 +176,22 @@ describe("createMessageActions", () => {
     unpinOptions.onError(unpinFailure)
     expect(mocks.toastApiError).toHaveBeenCalledWith(unpinFailure, "Failed to unpin message", expect.any(Function))
     expect(harness.onOpenPinned).toHaveBeenCalledOnce()
+    // Rapid duplicate unpin while in-flight must not fire a second DELETE.
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(1)
+    unpinOptions.onSettled()
+    // Retrying after settlement succeeds; unpinning an already-unpinned message never calls pinMessageMutate.
+    // Synchronous throw from unpinMessageMutate releases the in-flight lock so a retry succeeds.
+    harness.unpinMessageMutate.mockImplementationOnce(() => { throw new Error("AbortError") })
+    expect(() => harness.actions.onUnpin("m1")).toThrow("AbortError")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(2)
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(3)
+    harness.unpinMessageMutate.mock.calls[2][1].onSettled()
+    harness.actionContext.setState((state) => ({ ...state, pinnedIds: new Set() }))
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(3)
+    expect(harness.pinMessageMutate).toHaveBeenCalledTimes(1)
 
     let resolveThread: (value: { id: string }) => void = () => {}
     harness.createThreadAsync.mockImplementationOnce(() => new Promise((resolve) => {
@@ -197,9 +213,11 @@ describe("createMessageActions", () => {
     expect(mocks.toastApiError).toHaveBeenCalledWith(threadFailure, "Failed to create thread", expect.any(Function))
     expect(latestOpenThread).toHaveBeenCalledOnce()
 
-    await harness.actions.onCopy("m1")
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("hello")
-    expect(mocks.toast).toHaveBeenCalledWith("Copied to clipboard")
+    harness.actions.onCopy("m1")
+    await vi.waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith("hello")
+      expect(mocks.toast).toHaveBeenCalledWith("Copied to clipboard")
+    })
     const copyCount = vi.mocked(navigator.clipboard.writeText).mock.calls.length
     await harness.actions.onCopy("missing")
     harness.messages.setState(() => [{
@@ -231,11 +249,17 @@ describe("createMessageActions", () => {
     const failure = new DOMException("Clipboard access denied", "NotAllowedError")
     vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(failure)
 
-    await harness.actions.onCopy("m1")
+    harness.actions.onCopy("m1")
 
-    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("hello")
-    expect(mocks.toast).not.toHaveBeenCalled()
-    expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(failure, "Failed to copy message", expect.any(Function))
+    await vi.waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("hello")
+      expect(mocks.toast).not.toHaveBeenCalled()
+      expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(
+        failure,
+        "Failed to copy message",
+        expect.any(Function),
+      )
+    })
     const original = mocks.toastApiError.mock.calls[0][2] as (() => void) & { signal: AbortSignal }
     expect(original.signal.aborted).toBe(false)
     expect(() => original()).not.toThrow()

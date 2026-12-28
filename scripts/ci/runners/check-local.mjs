@@ -86,12 +86,22 @@ export function collectLocalChanges({ root = ROOT, base, stagedOnly = false } = 
   }
 }
 
-export function localCheckWaves(plan, { fast = false, changes = [], root = ROOT } = {}) {
-  if (fast) {
-    const lintCommands = changedLintCommands(changes, { root })
-    return lintCommands.length ? [lintCommands] : []
-  }
+export function localCheckWaves(
+  plan,
+  { fast = false, knip = false, changes = [], root = ROOT } = {},
+) {
   const turboCmd = (tasks) => (tasks.length ? ["node", "scripts/ci/runners/run-turbo.mjs", "run", ...tasks] : null)
+  if (fast) {
+    const commands = [...changedLintCommands(changes, { root })]
+    if (knip) {
+      if (plan?.full) commands.push(["pnpm", "knip"])
+      else {
+        const knipCmd = turboCmd(plan?.suites?.knip_tasks ?? [])
+        if (knipCmd) commands.push(knipCmd)
+      }
+    }
+    return commands.length ? [commands] : []
+  }
   if (plan.full) {
     return [
       [["pnpm", "typecheck"]],
@@ -136,13 +146,16 @@ function spawnCommandAsync(command, args, options) {
   })
 }
 
-export function runLocalChecks(plan, { root = ROOT, execute, executeAsync, fast = false, changes = [] } = {}) {
+export function runLocalChecks(
+  plan,
+  { root = ROOT, execute, executeAsync, fast = false, knip = false, changes = [] } = {},
+) {
   if (!fast && !plan.full && (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length)) {
     const file = resolve(root, ".ci/local-execution-plan.json")
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, stablePlanJson(plan) + "\n")
   }
-  const waves = localCheckWaves(plan, { fast, changes, root })
+  const waves = localCheckWaves(plan, { fast, knip, changes, root })
   const spawnOptions = { cwd: root, stdio: "inherit", shell: process.platform === "win32" }
   if (execute) {
     for (const [command, ...args] of waves.flat()) {
@@ -169,25 +182,32 @@ export function runLocalChecks(plan, { root = ROOT, execute, executeAsync, fast 
   })()
 }
 
-export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {}) {
+export async function runCli(
+  argv = process.argv.slice(2),
+  { root = ROOT, execute, executeAsync } = {},
+) {
   let base
   let forceFull = false
   let fast = process.env.ALOOK_CHECK_FAST === "1"
+  let knip = false
   let planOnly = false
   for (let index = 0; index < argv.length; index += 1) {
     if (argv[index] === "--full") {
       forceFull = true
       fast = false
     } else if (argv[index] === "--fast") fast = true
+    else if (argv[index] === "--knip") knip = true
     else if (argv[index] === "--plan") planOnly = true
+    else if (argv[index] === "--") continue
     else if (argv[index] === "--base" && argv[index + 1]) base = argv[++index]
     else throw new Error(`unknown or incomplete local check option: ${argv[index]}`)
   }
-  if (fast && !planOnly) {
+  if (fast && !knip && !planOnly) {
     const input = collectLocalChanges({ root, base, stagedOnly: !base })
-    if (changedLintCommands(input.changes, { root }).length > 0) {
+    const waves = localCheckWaves(null, { fast, changes: input.changes, root })
+    if (waves.length > 0) {
       await withLocalCheckSlot(
-        () => runLocalChecks(null, { root, fast: true, changes: input.changes }),
+        () => runLocalChecks(null, { root, fast, changes: input.changes, execute, executeAsync }),
         { root, label: "check-local:fast" },
       )
     }
@@ -196,7 +216,7 @@ export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {})
   let plan
   let changes = []
   try {
-    const input = collectLocalChanges({ root, base, stagedOnly: fast && !base })
+    const input = collectLocalChanges({ root, base, stagedOnly: fast && !knip && !base })
     changes = input.changes
     const nativeTasks = input.stagedOnly
       ? queryNativeTasks({ root, ...input, baseSha: input.headSha })
@@ -210,11 +230,14 @@ export async function runCli(argv = process.argv.slice(2), { root = ROOT } = {})
   if (plan.fallback_reason) {
     process.stderr.write(`[check-local] fallback reason: ${plan.fallback_reason}\n`)
   }
-  const waves = localCheckWaves(plan, { fast, changes, root })
+  const waves = localCheckWaves(plan, { fast, knip, changes, root })
   if (planOnly) {
     process.stdout.write(`${JSON.stringify({ plan, commands: waves.flat(), waves }, null, 2)}\n`)
   } else if (waves.length > 0) {
-    await withLocalCheckSlot(() => runLocalChecks(plan, { root, fast, changes }), { root, label: "check-local" })
+    await withLocalCheckSlot(
+      () => runLocalChecks(plan, { root, fast, knip, changes, execute, executeAsync }),
+      { root, label: fast ? "check-local:fast-knip" : "check-local" },
+    )
   }
   return plan
 }

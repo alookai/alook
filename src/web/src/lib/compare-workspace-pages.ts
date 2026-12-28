@@ -327,7 +327,7 @@ export const COMPARE_WORKSPACE_PAGES: readonly ComparisonPage[] = [
         "Keep repositories and private files on your macOS, Windows, or Linux computer instead of uploading them into a third-party cloud VM.",
         "Collaborate with internal teammates and external clients in invite-only channels, forums, side threads, and DMs. Only the person hosting a local bot runs the connector; everyone else joins free in any browser or phone app.",
         "Keep sensitive steps and client conversations separate with one-tap approval cards and dedicated client bots that never join internal team channels.",
-        "Start on Alook Free ($0/mo for up to 3 active bots on 1 machine and unlimited teammates), scale on Studio ($20/mo) or House ($40/mo), or self-host under Apache 2.0.",
+        "One account, one machine — start free with up to 3 active bots and unlimited teammates, scale on Studio ($20/mo) or House ($40/mo), or self-host under Apache 2.0.",
       ],
     },
     chooseCompetitor: {

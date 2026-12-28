@@ -195,7 +195,7 @@ Package boundaries, smoke files and UI feature paths/specs live in `scripts/ci/c
 
 Keep production permission, session, persistence, message replay and process-authority tests. Test observable outcomes at the layer that owns the risk; do not require a second implementation-text snapshot for behavior already tested through the real component. A source-reading test can still guard an actual architecture, package or native-code boundary. Each deletion or merge must name its remaining executable guard and its limits.
 
-Codecov project and patch statuses and the optional `node scripts/ci/runners/report-changed-patch-coverage.mjs --base <ref> --report <coverage-json>` output are review information. No coverage percentage is a minimum gate, including in the repository verifier; valid zero-coverage reports still retain their actual counts and percentages. Failed tests, invalid reports, missing required instrumentation and failed uploads remain errors. Named project path groups and report completeness remain checked. Browser E2E is not part of Vitest coverage.
+Hosted CI enforces a blocking `>=95%` changed-line patch-coverage gate via `node scripts/ci/runners/report-changed-patch-coverage.mjs --base <ref> --head HEAD --report coverage/coverage-final.json --min-pct 95` (passing when there are zero executable changed lines). Codecov (`codecov.yml`) project and patch statuses remain informational review signals, and valid zero-coverage reports still retain their actual counts and percentages. Failed tests, invalid reports, missing required instrumentation and failed uploads remain errors. Named project path groups and report completeness remain checked. Browser E2E is not part of Vitest coverage.
 
 The Web/Blog static export producer builds each required zone once. Blog dry-run and browser jobs verify source, native task hashes, toolchain, environment and archived output identity before consuming it. Web-only browser jobs omit Blog build/start. Auth, packed artifacts and native platforms keep their own contracts.
 
@@ -286,6 +286,7 @@ outside this change.
 | `pnpm test` | Run all tests |
 | `pnpm db:migrate` | Run D1 migrations locally |
 | `pnpm db:reset` | Wipe local D1 and re-migrate |
+| `pnpm bump --notes-file <path>` | Bump unified workspace release version (`YY.M.DDR` in UTC; supports `--dry-run`, `--min-cli`, `--desktop`, `--mobile`) |
 | `pnpm clean` | Remove node_modules, build artifacts, local D1 |
 
 ## Reporting Issues

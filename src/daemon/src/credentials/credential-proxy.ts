@@ -26,6 +26,7 @@ import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   createUpstreamFetch,
   resolveAndScanReferencedAttachments,
+  resolveAndScanReferencedPage,
   type LocalExternalSendAttachment,
   type UpstreamFetchInit,
   type UpstreamFetchResponse,
@@ -40,6 +41,7 @@ import type {
   InboxPullObservationFailureReason,
 } from "./proxy-inbox-observer.js";
 import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
+import { disposeComputerScriptWorkerPool } from "./computer-script-runner.js";
 import { createLazyComputerDriverController } from "./proxy-local-computer.js";
 import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
 import {
@@ -318,6 +320,7 @@ export async function startCredentialProxy(
         filteredContentType,
         filteredSendChannel,
         sentAttachmentIds,
+        sentPageId,
         extFiltered,
         requestHasAckCursors,
         requestAckPulled,
@@ -400,57 +403,69 @@ export async function startCredentialProxy(
         if (handledLocally) return;
       }
 
-      // ── 5b. Cloud attachment-reference PII/DLP egress gate ─────────────
+      // ── 5b. Cloud attachment/Page-reference PII/DLP egress gates ───────
+      const writeRefGateFailure = (
+        result:
+          | { kind: "pii"; error: unknown }
+          | { kind: "fetch"; status: number; error: string; code?: string; hint?: string },
+        suffix: "attachments" | "page",
+      ): void => {
+        const route = `${matched.spec.id}.${suffix}`;
+        if (result.kind === "pii") {
+          handlePiiFailure(res, result.error, {
+            botId: reg.agentId, route, log: options.log, onPiiError: reportPiiError,
+          });
+          return;
+        }
+        const isPage = suffix === "page";
+        const logEvent = isPage ? "pii_referenced_page_fetch_failed" : "pii_referenced_attachment_fetch_failed";
+        options.log?.warn(logEvent, {
+          botId: reg.agentId, route, status: result.status, ...(result.code ? { code: result.code } : {}),
+        });
+        if (isPage && (result.status === 404 || result.status === 429)) {
+          writeJson(res, result.status, { error: result.error, ...(result.code ? { code: result.code } : {}) });
+        } else if (result.status >= 500) {
+          const fallbackCode = isPage ? "page_fetch_failed" : "attachment_fetch_failed";
+          writeJson(res, result.status, {
+            error: result.error, code: result.code ?? fallbackCode, ...(result.hint ? { hint: result.hint } : {}),
+          });
+        } else {
+          const fallbackHint = `Unable to fetch referenced ${isPage ? "Page" : "attachment"} `
+            + "for local PII verification; message was NOT sent.";
+          writePiiError(res, new PiiError("PII_UNAVAILABLE", undefined, {
+            message: result.error, hint: result.hint ?? fallbackHint,
+          }));
+        }
+      };
+
+      const refGateBase = {
+        upstream, upstreamClient, upstreamAgent, broker, reg, selfUploads, piiProxy,
+        timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+      };
       const cloudRefAttachmentIds = matched.spec.id === "messages.externalSend"
         ? (extFiltered?.attachments ?? [])
         : sentAttachmentIds;
       if (piiProxy && cloudRefAttachmentIds.length > 0) {
         const attCheck = await resolveAndScanReferencedAttachments({
-          attachmentIds: cloudRefAttachmentIds,
-          needBytes: false,
-          upstream,
-          upstreamClient,
-          upstreamAgent,
-          broker,
-          reg,
-          timeoutMs: options.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+          ...refGateBase, attachmentIds: cloudRefAttachmentIds, needBytes: false,
           ...(matched.spec.id === "messages.externalSend" ? { purpose: "external_send" as const } : {}),
-          selfUploads,
-          piiProxy,
         });
         if (!attCheck.ok) {
-          if (attCheck.kind === "pii") {
-            handlePiiFailure(res, attCheck.error, {
-              botId: reg.agentId,
-              route: `${matched.spec.id}.attachments`,
-              log: options.log,
-              onPiiError: reportPiiError,
-            });
-          } else {
-            options.log?.warn("pii_referenced_attachment_fetch_failed", {
-              botId: reg.agentId,
-              route: `${matched.spec.id}.attachments`,
-              status: attCheck.status,
-              ...(attCheck.code ? { code: attCheck.code } : {}),
-            });
-            if (attCheck.status >= 500) {
-              writeJson(res, attCheck.status, {
-                error: attCheck.error,
-                code: attCheck.code ?? "attachment_fetch_failed",
-                ...(attCheck.hint ? { hint: attCheck.hint } : {}),
-              });
-            } else {
-              const fallbackHint = "Unable to fetch referenced attachment for local PII verification; "
-                + "message was NOT sent.";
-              writePiiError(
-                res,
-                new PiiError("PII_UNAVAILABLE", undefined, {
-                  message: attCheck.error,
-                  hint: attCheck.hint ?? fallbackHint,
-                }),
-              );
-            }
-          }
+          writeRefGateFailure(attCheck, "attachments");
+          return;
+        }
+        if (res.destroyed) return;
+      }
+
+      if (piiProxy && isCommunitySend && sentPageId) {
+        const pageAbort = new AbortController();
+        const onClose = () => pageAbort.abort();
+        res.once("close", onClose);
+        const pageCheck = await resolveAndScanReferencedPage({
+          ...refGateBase, pageId: sentPageId, fetchUpstream, signal: pageAbort.signal,
+        }).finally(() => res.removeListener("close", onClose));
+        if (!pageCheck.ok) {
+          writeRefGateFailure(pageCheck, "page");
           return;
         }
         if (res.destroyed) return;
@@ -555,6 +570,13 @@ export async function startCredentialProxy(
         onPullSettled: reg.clone ? undefined : onPullSettled,
         pendingPullObservations,
         reportInboxPullObservationError,
+        ...(clonesService
+          ? {
+              onChannelRenamed: (agentId: string, channelId: string, name: string) => {
+                clonesService.syncOwnerDmThreadTitle?.(agentId, channelId, name);
+              },
+            }
+          : {}),
         ...(isInboxPull && clonesService && (!reg.clone || reg.clone.ownerDmChannelId)
           ? {
               appendLocalInboxPull: (cloudCount: number) => {
@@ -614,6 +636,7 @@ export async function startCredentialProxy(
         server.closeAllConnections?.();
         server.close(() => resolve());
       });
+      await disposeComputerScriptWorkerPool();
     },
   };
 }

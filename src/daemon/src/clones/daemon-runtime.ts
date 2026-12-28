@@ -57,7 +57,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   log: Logger;
 }
 
-export type BotCloneCommand = "stop" | "model_switch" | "removed";
+type BotCloneCommand = "stop" | "model_switch" | "removed";
 
 export interface DaemonLocalClonesRuntime {
   readonly runtime: LocalCloneRuntime;

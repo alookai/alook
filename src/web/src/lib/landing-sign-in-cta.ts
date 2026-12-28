@@ -1,6 +1,11 @@
 import type { MouseEvent } from "react"
 import { isTauri } from "@alook/shared/mode"
-import { clearLandingAttribution, isPublicAnalyticsPath, readAnalyticsConsent } from "./analytics-consent"
+import {
+  clearLandingAttribution,
+  isEmbeddedAnalyticsContext,
+  isPublicAnalyticsPath,
+  readAnalyticsConsent,
+} from "./analytics-consent"
 import { ANALYTICS_ORIGIN, AUTH_ENTRY_SOURCES, LANDING_CTA_NAMES, type AuthEntrySource } from "./product-analytics-contract"
 
 const key = "alook:landing-sign-in-cta"
@@ -10,7 +15,8 @@ const authEntrySourceTtlMs = 30 * 60_000
 const landingAttributionKey = "alook:landing-attribution"
 
 export function handoffLandingSignInCta(ctaName: string, navigation: string | MouseEvent<HTMLAnchorElement>): boolean {
-  if (window.location.origin !== ANALYTICS_ORIGIN || isTauri() || readAnalyticsConsent() === "denied") return false
+  if (isEmbeddedAnalyticsContext() || window.location.origin !== ANALYTICS_ORIGIN
+    || isTauri() || readAnalyticsConsent() === "denied") return false
   let href: string
   if (typeof navigation === "string") {
     href = navigation

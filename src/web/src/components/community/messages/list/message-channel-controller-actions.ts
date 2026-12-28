@@ -3,6 +3,7 @@ import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   buildTextSelectionQuote,
   type ComposerQuoteInput,
@@ -21,6 +22,7 @@ import type {
 type MutationOptions = {
   onSuccess?: () => void
   onError?: (error: unknown) => void
+  onSettled?: () => void
 }
 function current(assert: () => void) { try { assert(); return true } catch { return false } }
 
@@ -107,6 +109,23 @@ export function createMessageActions({
   messageScope: MessageStreamScope
   runAcceptedIntent: (nonce: string) => Promise<void>
 }): MessageActions {
+  const unpinningIds = new Set<string>()
+  const unpinMessage = (id: string) => {
+    const original = captureView()
+    original()
+    if (!actionContext.get().pinnedIds.has(id) || unpinningIds.has(id)) return
+    unpinningIds.add(id)
+    try {
+      unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
+        onSuccess: () => { if (current(original)) toast("Message unpinned") },
+        onError: (error) => toastApiError(error, "Failed to unpin message", original),
+        onSettled: () => { unpinningIds.delete(id) },
+      })
+    } catch (error) {
+      unpinningIds.delete(id)
+      throw error
+    }
+  }
   return {
     onToggleReaction: (id, emoji) => (
       serverId
@@ -161,10 +180,7 @@ export function createMessageActions({
       const original = captureView(), context = actionContext.get()
       original()
       if (context.pinnedIds.has(id)) {
-        unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
-          onSuccess: () => { if (current(original)) toast("Message unpinned") },
-          onError: (error) => toastApiError(error, "Failed to unpin message", original),
-        })
+        unpinMessage(id)
         return
       }
       pinMessageMutate({ channelId, messageId: id, assertActive: original }, {
@@ -176,6 +192,7 @@ export function createMessageActions({
         onError: (error) => toastApiError(error, "Failed to pin message", original),
       })
     },
+    onUnpin: unpinMessage,
     onMark: (id) => toggleMark(channelId, id, captureView()),
     onCreateThread: async (id) => {
       const original = captureView(), context = actionContext.get()
@@ -200,9 +217,13 @@ export function createMessageActions({
         if (!message) return
         const content = selectedText ?? message.content ?? ""
         if (!content) return
-        if (!navigator.clipboard) return
-        try { await navigator.clipboard.writeText(content); original(); toast("Copied to clipboard") }
-        catch (error) { if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original) }
+        try {
+          await copyTextToClipboard(content)
+          original()
+          toast("Copied to clipboard")
+        } catch (error) {
+          if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original)
+        }
       })()
     },
     onDelete: async (id) => {

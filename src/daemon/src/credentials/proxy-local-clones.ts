@@ -24,8 +24,6 @@ const LOCAL_CLONES_CHAT_HTTP_MAX_BYTES = 320 * 1024;
 const REMOTE_CLONES_RETIRED_HINT =
   "Cross-machine clones were retired; use `alook computer run --machine <cm_id>` to run shell/file/GUI commands on another online machine.";
 
-export { isLocalBeaconSyntax };
-
 export function localAlignmentActorKey(reg: InternalRegistration): string {
   return reg.clone ? `${reg.agentId}::clone:${reg.clone.cloneHandle.toLowerCase()}` : reg.agentId;
 }

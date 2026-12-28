@@ -269,9 +269,16 @@ export class AgentProcessManager {
         this.pendingAccountRollover.add(agentId);
       }
     }
-    for (const agentId of new Set([...this.resumeSessions.keys(), ...this.liveSessions.keys()])) {
+    const inactiveCandidates = new Set([
+      ...this.resumeSessions.keys(),
+      ...this.liveSessions.keys(),
+      ...this.liveBackendIds.keys(),
+      ...this.appliedRuntimeConfigs.keys(),
+      ...this.runtimeConfigs.keys(),
+    ]);
+    for (const agentId of inactiveCandidates) {
       if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) continue;
-      const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
+      const backendId = this.liveBackendIds.get(agentId) ?? cfgFor(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
         configOps.clearInMemoryRolloverSession(this.host, agentId);
         this.host.opts.onSessionBoundaryReset?.(agentId, { preservePending: true, sessionForgotten: true });

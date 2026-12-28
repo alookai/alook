@@ -126,7 +126,8 @@ export function runLifecycleCallback(
     | "disconnect"
     | "foreground"
     | "network-change"
-    | "reconnect",
+    | "reconnect"
+    | "validated",
   callback: (() => void | Promise<void>) | undefined,
 ): void {
   if (!callback) return

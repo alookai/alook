@@ -435,6 +435,17 @@ export const communityWsEventFixtures = {
     channelId: "dm-1",
     pinnedAt: "2026-01-01T00:00:00.000Z",
   },
+  "community:message_mark.changed": {
+    type: "community:message_mark.changed",
+    messageId: "msg-1",
+    channelId: "channel-1",
+    marked: true,
+  },
+  "community:friend.unblock": {
+    type: "community:friend.unblock",
+    userId: "user-2",
+    unblockedByViewer: true,
+  },
 } satisfies {
   [T in CommunityWsEvent["type"]]: Extract<CommunityWsEvent, { type: T }>
 }
@@ -476,6 +487,7 @@ export const requiredFixturePaths = {
   "community:friend.reject": ["friendshipId"],
   "community:friend.remove": ["friendshipId"],
   "community:friend.block": ["userId"],
+  "community:friend.unblock": ["userId"],
   "community:invite.create": ["invite"],
   "community:mention.create": ["messageId"],
   "community:unread.bump": ["channelId"],
@@ -503,6 +515,7 @@ export const requiredFixturePaths = {
   "community:bot.context_usage": ["bots"],
   "community:schedule.changed": ["eventId"],
   "community:channel_pin.changed": ["channelId"],
+  "community:message_mark.changed": ["messageId"],
 } satisfies Record<CommunityWsEvent["type"], readonly [] | readonly [string, ...string[]]>
 
 

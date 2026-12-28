@@ -1,7 +1,11 @@
 import { PiiResultSchema } from "../contracts/pii-contract"
 import { MachineAccountsErrorSchema, MachineAccountsEventSchema, MachineAccountsSnapshotSchema } from "../contracts/machine-accounts-contract"
 import { BotDaemonImProviderSchema, BotImStatusFrameStatusSchema } from "../contracts/im-contract"
-import { DaemonUpdateStatusCodeSchema, DaemonUpdateStatusPhaseSchema } from "../contracts/machine-update-contract"
+import {
+  DaemonUpdateStatusCodeSchema,
+  DaemonUpdateStatusPhaseSchema,
+} from "../contracts/machine-update-contract"
+import { EmailSendApprovalEmbedSchema } from "../contracts/email-trigger-contract"
 import { z } from "zod"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
@@ -47,7 +51,15 @@ const communityMessageUpdatedSchema = z.strictObject({
   botCreation: BotCreationPayloadSchema.optional(),
   serverSetup: ServerSetupPayloadSchema.optional(),
   botTrigger: V26BotTriggerRequestPayloadSchema.optional(),
-}).refine((event) => event.approval !== undefined || event.botCreation !== undefined || event.serverSetup !== undefined || event.botTrigger !== undefined)
+  emailSendApproval: EmailSendApprovalEmbedSchema.optional(),
+}).refine(
+  (event) =>
+    event.approval !== undefined
+    || event.botCreation !== undefined
+    || event.serverSetup !== undefined
+    || event.botTrigger !== undefined
+    || event.emailSendApproval !== undefined,
+)
 
 const communityMessageDeleteSchema = z.strictObject({
   type: z.literal("community:message.delete"),
@@ -161,6 +173,13 @@ const communityChannelPinChangedSchema = z.strictObject({
   pinnedAt: nullableString,
 })
 
+const communityMessageMarkChangedSchema = z.strictObject({
+  type: z.literal("community:message_mark.changed"),
+  messageId: string,
+  channelId: nullableString.optional(),
+  marked: z.boolean(),
+})
+
 const communityServerDeleteSchema = z.strictObject({
   type: z.literal("community:server.delete"),
   serverId: string,
@@ -263,8 +282,17 @@ const communityCategoryReorderSchema = z.strictObject({
 const communityMemberJoinSchema = z.strictObject({
   type: z.literal("community:member.join"),
   serverId: string,
-  member: CommunityResourceProfileSchema.pick({ name: true, discriminator: true, avatar: true, avatarVersion: true }).extend({
-    id: string, userId: string, role: string, joinedAt: string,
+  member: CommunityResourceProfileSchema.pick({
+    name: true,
+    discriminator: true,
+    avatar: true,
+    avatarVersion: true,
+    kind: true,
+  }).extend({
+    id: string,
+    userId: string,
+    role: string,
+    joinedAt: string,
   }),
   online: z.boolean().optional(),
 })
@@ -318,6 +346,12 @@ const communityFriendBlockSchema = z.strictObject({
   type: z.literal("community:friend.block"),
   userId: string,
   blockedByViewer: z.boolean().optional(),
+})
+
+const communityFriendUnblockSchema = z.strictObject({
+  type: z.literal("community:friend.unblock"),
+  userId: string,
+  unblockedByViewer: z.boolean().optional(),
 })
 
 export const CommunityInviteCreateSchema = z.strictObject({
@@ -604,6 +638,8 @@ const commonCommunityEventSchemas = [
   communityFriendRejectSchema,
   communityFriendRemoveSchema,
   communityFriendBlockSchema,
+  communityFriendUnblockSchema,
+  communityMessageMarkChangedSchema,
   CommunityInviteCreateSchema,
   communityMentionCreateSchema,
   communityUnreadBumpSchema,
@@ -655,7 +691,14 @@ export type CommunityTypingStop = Extract<CommunityWsEvent, { type: "community:t
 export type CommunityChildChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.child_create" }>
 export type CommunityChildChannelUpdate = Extract<CommunityWsEvent, { type: "community:channel.child_update" }>
 export type CommunityServerRailChanged = Extract<CommunityWsEvent, { type: "community:server_rail.changed" }>
-export type CommunityChannelPinChanged = Extract<CommunityWsEvent, { type: "community:channel_pin.changed" }>
+export type CommunityChannelPinChanged = Extract<
+  CommunityWsEvent,
+  { type: "community:channel_pin.changed" }
+>
+export type CommunityMessageMarkChanged = Extract<
+  CommunityWsEvent,
+  { type: "community:message_mark.changed" }
+>
 export type CommunityServerUpdate = Extract<CommunityWsEvent, { type: "community:server.update" }>
 export type CommunityServerDelete = Extract<CommunityWsEvent, { type: "community:server.delete" }>
 export type CommunityChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.create" }>
@@ -678,6 +721,7 @@ export type CommunityFriendAccept = Extract<CommunityWsEvent, { type: "community
 export type CommunityFriendReject = Extract<CommunityWsEvent, { type: "community:friend.reject" }>
 export type CommunityFriendRemove = Extract<CommunityWsEvent, { type: "community:friend.remove" }>
 export type CommunityFriendBlock = Extract<CommunityWsEvent, { type: "community:friend.block" }>
+export type CommunityFriendUnblock = Extract<CommunityWsEvent, { type: "community:friend.unblock" }>
 export type CommunityInviteCreate = Extract<CommunityWsEvent, { type: "community:invite.create" }>
 export type CommunityMentionCreate = Extract<CommunityWsEvent, { type: "community:mention.create" }>
 export type CommunityUnreadBump = Extract<CommunityWsEvent, { type: "community:unread.bump" }>
@@ -738,7 +782,19 @@ export type BotUpdatedFrame = {
 }
 
 export type BotRemovedFrame = { type: "bot:removed"; botId: string; reason?: "deleted" }
-export type CommunityBotHostFrame = BotAddedFrame | BotUpdatedFrame | BotRemovedFrame
+export type SidechatDeletedFrame = { type: "sidechat:deleted"; botId: string; channelId: string }
+export type SidechatRenamedFrame = {
+  type: "sidechat:renamed"
+  botId: string
+  channelId: string
+  name: string
+}
+export type CommunityBotHostFrame =
+  | BotAddedFrame
+  | BotUpdatedFrame
+  | BotRemovedFrame
+  | SidechatDeletedFrame
+  | SidechatRenamedFrame
 
 export const WS_EVENTS = {
   MESSAGE_CREATE: "community:message.create",
@@ -757,6 +813,7 @@ export const WS_EVENTS = {
   SERVER_UPDATE: "community:server.update",
   SERVER_RAIL_CHANGED: "community:server_rail.changed",
   CHANNEL_PIN_CHANGED: "community:channel_pin.changed",
+  MESSAGE_MARK_CHANGED: "community:message_mark.changed",
   SERVER_DELETE: "community:server.delete",
   CHANNEL_CREATE: "community:channel.create",
   CHANNEL_UPDATE: "community:channel.update",
@@ -777,6 +834,7 @@ export const WS_EVENTS = {
   FRIEND_REJECT: "community:friend.reject",
   FRIEND_REMOVE: "community:friend.remove",
   FRIEND_BLOCK: "community:friend.block",
+  FRIEND_UNBLOCK: "community:friend.unblock",
   INVITE_CREATE: "community:invite.create",
   MENTION_CREATE: "community:mention.create",
   UNREAD_BUMP: "community:unread.bump",

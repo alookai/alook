@@ -6,7 +6,7 @@ import {
   createLineStdoutHandler, runBoundedDiscoveryProcess,
   type DiscoveryProcessControl, type DiscoveryProcessDependencies,
 } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
@@ -88,7 +88,10 @@ export async function readCodexQuota(options: CodexQuotaReadOptions = {}): Promi
 
   try {
     return await runBoundedDiscoveryProcess<ProviderQuotaObservation | null>({
-      process: proc, label: "Codex quota", timeoutMs: options.timeoutMs ?? 10_000, outputMaxBytes: options.outputMaxBytes ?? 512 * 1024,
+      process: proc,
+      label: "Codex quota",
+      timeoutMs: options.timeoutMs ?? supervisedProcessTimeoutMs(10_000),
+      outputMaxBytes: options.outputMaxBytes ?? 512 * 1024,
       stderr: "ignore", cleanupGraceMs: 100, cleanup: options.cleanup, exitEvent: "exit",
       onStdout: createLineStdoutHandler((line) => {
         const msg = asRecord(tryParseJsonLine(line));

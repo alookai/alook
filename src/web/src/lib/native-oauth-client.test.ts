@@ -604,6 +604,34 @@ afterEach(() => { for (const c of controllers.splice(0)) c.dispose(); vi.unstubA
     expect(f.snapshot()).toBeNull()
     expect(f.events.indexOf("native_oauth_reject_candidate")).toBeLessThan(f.events.indexOf("status"))
   })
+
+  it("strips internal update params on start and exchange navigation", async () => {
+    const f = fixture()
+    f.hasSession.mockResolvedValue(false)
+    await f.controller.connect()
+    await f.controller.start("github", "/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1")
+
+    expect(f.snapshot()?.redirectPath).toBe("/c")
+
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) => {
+      if (endpoint === "exchange") {
+        return {
+          ok: true,
+          data: {
+            redirectPath: "/c/me?tab=bots&__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+          },
+        }
+      }
+      return normal(endpoint, body)
+    })
+
+    f.hasSession.mockResolvedValue(true)
+    f.queue("m".repeat(32))
+    f.wake("candidate_ready")
+
+    await vi.waitFor(() => expect(f.navigate).toHaveBeenCalledWith("/c/me?tab=bots"))
+  })
 })
 
 describe("native browser adapter", () => {

@@ -894,6 +894,17 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     })
   })
 
+  it("strips internal service-worker update params when redirecting signed-in users", async () => {
+    await withStubbedLocationReplace((replaceSpy) => {
+      mocks.searchParams = new URLSearchParams(
+        "redirect=%2Fc%3F__alook_schema_update%3D26%253Ab1%26__alook_update_budget%3D1",
+      )
+      mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(replaceSpy).toHaveBeenCalledExactlyOnceWith("/c")
+    })
+  })
+
   it.each(["logout=1", "account_deleted=1", "account_deleted=pending"])(
     "bypasses signed-in redirect on ?%s to prevent redirect loops",
     async (query) => {
@@ -1011,7 +1022,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     const user = setupUser()
     await submitEmailStep(user, "person@example.com")
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Please try again shortly.")
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Wait a moment and try again.")
 
     mocks.send.mockResolvedValueOnce({ error: null })
     await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -1688,5 +1699,41 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     )
     expect(mocks.devSignUp).not.toHaveBeenCalled()
     expect(screen.getByText("Invalid email or password")).toBeVisible()
+  })
+
+  it("shows plain-language fallbacks on 429 without Retry-After and OTP verify network throws", async () => {
+    mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
+    const user = setupUser()
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+
+    await submitEmailStep(user, "alice@example.com")
+    expect(screen.getByText("Too many requests. Wait a moment and try again.")).toBeVisible()
+
+    mocks.send.mockResolvedValueOnce({ error: { status: 400, message: "Failed to send code" } })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      screen.getByText("Couldn't send the sign-in code. Check your email address and try again."),
+    ).toBeVisible()
+
+    mocks.send.mockResolvedValueOnce({ error: { status: 400, message: "Domain blocked" } })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(screen.getByText("Domain blocked")).toBeVisible()
+
+    mocks.send.mockResolvedValueOnce({ error: null })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    mocks.verify.mockResolvedValueOnce({ error: { message: "Code expired" } })
+    await act(async () => {
+      await mocks.verifyInput?.("123456")
+    })
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute("data-error", "Code expired")
+
+    mocks.verify.mockRejectedValueOnce(new Error("network down"))
+    await act(async () => {
+      await mocks.verifyInput?.("123456")
+    })
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute(
+      "data-error",
+      "That code didn't work. Check the 6-digit code or request a new one.",
+    )
   })
 })

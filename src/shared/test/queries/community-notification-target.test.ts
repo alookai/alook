@@ -46,8 +46,22 @@ describe("community notification target query", () => {
       { id: "message-orphan", authorId: "author-1", content: "**hello**", channelId: "thread-orphan", seq: 16 },
     ]);
     await db.insert(communityAttachment).values([
-      { id: "attachment-2", uploaderId: "author-1", targetId: "channel-1", r2Key: "k2", filename: "", contentType: "application/pdf", createdAt: "2026-09-12T00:00:01.000Z" },
-      { id: "attachment-1", uploaderId: "author-1", targetId: "channel-1", r2Key: "k1", filename: "", contentType: "image/png", createdAt: "2026-09-12T00:00:00.000Z" },
+      {
+        id: "attachment-2",
+        uploaderId: "author-1",
+        r2Key: "k2",
+        filename: "",
+        contentType: "application/pdf",
+        createdAt: "2026-09-12T00:00:01.000Z",
+      },
+      {
+        id: "attachment-1",
+        uploaderId: "author-1",
+        r2Key: "k1",
+        filename: "",
+        contentType: "image/png",
+        createdAt: "2026-09-12T00:00:00.000Z",
+      },
     ]);
     await db.insert(communityMessageAttachment).values([
       { messageId: "message-channel", attachmentId: "attachment-2", position: 1 },
@@ -76,6 +90,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-channel")).resolves.toEqual({
       messageId: "message-channel",
       channelId: "channel-1",
+      serverId: "server-1",
       seq: 12,
       authorName: "Alice",
       content: "**hello**",
@@ -96,6 +111,7 @@ describe("community notification target query", () => {
       await expect(getPushNotificationTarget(db, messageId)).resolves.toEqual({
         messageId,
         channelId,
+        serverId: "server-1",
         seq,
         authorName: "Alice",
         content: "**hello**",
@@ -112,6 +128,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-fallback")).resolves.toEqual({
       messageId: "message-fallback",
       channelId: "thread-blank",
+      serverId: "server-blank",
       seq: 15,
       authorName: "   ",
       content: "**hello**",
@@ -127,6 +144,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-orphan")).resolves.toEqual({
       messageId: "message-orphan",
       channelId: "thread-orphan",
+      serverId: "server-missing",
       seq: 16,
       authorName: "Alice",
       content: "**hello**",

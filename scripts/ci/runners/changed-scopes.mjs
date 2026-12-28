@@ -119,7 +119,7 @@ const COVERAGE_EXCLUDES = [
   /^src\/shared\/src\/index\.ts$/,
   /^src\/web\/scripts\//,
   /^src\/web\/readme-capture\//,
-  /^src\/web\/src\/.*\.tsx$/,
+  /^src\/web\/src\/test\/.*\.tsx$/,
   /^src\/web\/src\/components\/community\/bots\/bot-list-types\.ts$/,
   /^src\/web\/src\/test\/fixtures\//,
   /^src\/web\/src\/test\/(?:e2e|e2e-ui)\//,
@@ -500,7 +500,12 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   const testedPackages = affectedPackages.filter((entry) => testOwners.has(entry.name))
   const testSuites = packageSets(testedPackages)
   for (const kind of ["windows", "integration", "linux"]) suites[kind] = testSuites[kind]
-  const coverage = coverageSets(testedPackages)
+  const contractCoveragePackages = manifest.packages.filter((entry) => (
+    !entry.unit_root && entry.coverage_roots.length > 0
+    && (full || (suites.ci_contracts.length > 0
+      && paths.some((path) => entry.coverage_roots.some((glob) => coverageRootMatches(path, glob)))))
+  ))
+  const coverage = coverageSets([...testedPackages, ...contractCoveragePackages])
   const matchedPathSuites = manifest.path_suites
     .filter((entry) => paths.some((path) => pathWithin(path, normalizePath(entry.root))))
   suites.integration = sorted([

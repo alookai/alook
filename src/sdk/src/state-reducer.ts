@@ -1,6 +1,6 @@
 import type {
-  AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation, CommunityMessageResource,
-  CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
+  AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
+  CommunityMessageResource, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
 } from "@alook/shared"
 import type { AlookMessagesPage } from "./domains/messages"
 import type {
@@ -12,7 +12,7 @@ import type { AlookStreamMessage } from "./stream"
 type Dict<T> = Readonly<Record<string, T>>
 type Ev<K extends CommunityWsEvent["type"]> = Extract<CommunityWsEvent, { type: K }>
 type MarkWire = Omit<AlookStateMarkItem, "messageId"> & { m: { id: string } }
-export type StateRefreshHint = "attention" | "inbox" | "friends" | "servers" | "schedules" | "dms"
+export type StateRefreshHint = "attention" | "inbox" | "friends" | "servers" | "schedules" | "dms" | "bots"
 
 const ROLES = new Set<string>(["owner", "admin", "member"])
 const toRole = (v: string | undefined): CommunityRole | null => (v && ROLES.has(v) ? (v as CommunityRole) : null)
@@ -187,13 +187,49 @@ const mergeUnread = (s: AlookStateSnapshot, chId: string, srvId: string | null, 
   }
 }
 
+// Mirrors active presets in src/shared/src/community/bot-activity-presets.ts without importing Zod.
+const ACTIVE_BOT_STATUSES = new Set([
+  "🌀\0Waking up", "🌙\0Wrapping up", "⚡\0Working", "🛠️\0Cooking",
+  "🧠\0Thinking", "🔧\0Tinkering", "🚀\0Building", "🔥\0Crafting",
+  "⚡\0Working on it", "🧠\0Thinking hard", "🚀\0On it", "🔥\0In the zone",
+])
+
+const isActiveBotStatus = (emoji: string | null | undefined, text: string | null | undefined): boolean =>
+  typeof emoji === "string" && typeof text === "string" && ACTIVE_BOT_STATUSES.has(`${emoji}\0${text}`)
+
+const clearStaleBotActivityPatch = (bot: AlookStateBot): Partial<AlookStateBot> => (
+  isActiveBotStatus(bot.statusEmoji, bot.statusText)
+    ? { statusEmoji: null, statusText: null }
+    : {}
+)
+
+const patchBotIfChanged = (
+  bots: Dict<AlookStateBot>,
+  botId: string,
+  patch: Partial<AlookStateBot>,
+): Dict<AlookStateBot> => {
+  const existing = bots[botId]
+  if (
+    !existing
+    || ((patch.presence === undefined || patch.presence === existing.presence)
+      && (patch.statusEmoji === undefined || patch.statusEmoji === existing.statusEmoji)
+      && (patch.statusText === undefined || patch.statusText === existing.statusText))
+  ) {
+    return bots
+  }
+  return patchKey(bots, botId, patch) ?? bots
+}
+
 const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>> = {
   "community:inbox.changed": "inbox", "community:server_rail.changed": "servers",
   "community:channel.reorder": "servers", "community:category.create": "servers",
   "community:category.update": "servers", "community:category.delete": "servers",
   "community:category.reorder": "servers", "community:schedule.changed": "schedules",
   "community:friend.request": "friends", "community:friend.accept": "friends",
-  "community:friend.reject": "friends", "community:friend.remove": "friends", "community:friend.block": "friends",
+  "community:friend.reject": "friends",
+  "community:friend.remove": "friends",
+  "community:friend.block": "friends",
+  "community:friend.unblock": "friends",
 }
 const MSG_UPDATE_KEYS = ["approval", "botCreation", "serverSetup", "botTrigger"] as const
 type HandlerResult = AlookStateSnapshot | { state: AlookStateSnapshot; refresh?: StateRefreshHint }
@@ -227,9 +263,25 @@ const HANDLERS: Handlers = {
     }) : s.messagesByChannel
     return { ...s, channels, dms, messagesByChannel }
   },
-  "community:message.updated": (s, ev) => patchMsg(s, ev.channelId, ev.messageId, (m) => ({
-    ...m, ...Object.fromEntries(MSG_UPDATE_KEYS.filter((k) => ev[k] !== undefined).map((k) => [k, ev[k]])),
-  })),
+  "community:message.updated": (s, ev) => patchMsg(s, ev.channelId, ev.messageId, (m) => {
+    const updates = Object.fromEntries(
+      MSG_UPDATE_KEYS.filter((k) => ev[k] !== undefined).map((k) => [k, ev[k]]),
+    )
+    const nextApproval = ev.emailSendApproval
+    if (nextApproval === undefined) return { ...m, ...updates }
+    const existing = Array.isArray(m.embeds) ? m.embeds : []
+    const matches = (item: unknown) =>
+      Boolean(
+        item
+        && typeof item === "object"
+        && (item as { kind?: unknown }).kind === "email_send_approval"
+        && (item as { approvalId?: unknown }).approvalId === nextApproval.approvalId,
+      )
+    const embeds = existing.some(matches)
+      ? existing.map((item) => (matches(item) ? nextApproval : item))
+      : [...existing, nextApproval]
+    return { ...m, ...updates, embeds }
+  }),
   "community:message.delete": (s, ev) => {
     const prevCh = s.channels[ev.channelId]
     const loaded = s.messagesByChannel[ev.channelId]
@@ -323,19 +375,49 @@ const HANDLERS: Handlers = {
         changed = true
       }
     }
-    const bots = patchKey(s.bots, ev.userId, { presence: ev.online ? "online" : "offline" })
-    return changed || (bots && bots[ev.userId]!.presence !== s.bots[ev.userId]?.presence)
-      ? { ...s, bots: bots ?? s.bots, presence: { onlineUserIds, byServer } } : s
+    const prevBot = s.bots[ev.userId]
+    const bots = prevBot
+      ? patchBotIfChanged(s.bots, ev.userId, {
+          presence: ev.online ? "online" : "offline",
+          ...(!ev.online ? clearStaleBotActivityPatch(prevBot) : {}),
+        })
+      : s.bots
+    return changed || bots !== s.bots
+      ? { ...s, bots, presence: { onlineUserIds, byServer } }
+      : s
   },
   "community:presence.snapshot": (s, ev) => {
     const online = new Set(s.presence.onlineUserIds)
-    for (const uid of ev.scopeUserIds ?? []) online.delete(uid)
+    const onlineInSnapshot = new Set(ev.onlineUserIds)
+    const scopeSet = new Set(ev.scopeUserIds ?? [])
+    for (const uid of scopeSet) online.delete(uid)
     for (const uid of ev.onlineUserIds) online.add(uid)
     const byServer = ev.serverId
-      ? setKey(s.presence.byServer, ev.serverId, [...new Set(ev.onlineUserIds)]) : s.presence.byServer
+      ? setKey(s.presence.byServer, ev.serverId, [...new Set(ev.onlineUserIds)])
+      : s.presence.byServer
     let bots = s.bots
-    for (const e of ev.botStatuses ?? []) {
-      bots = patchKey(bots, e.userId, { statusEmoji: e.statusEmoji, statusText: e.statusText }) ?? bots
+    const statusById = ev.botStatuses !== undefined
+      ? new Map(ev.botStatuses.map((e) => [e.userId, e]))
+      : null
+    const covered = new Set<string>([
+      ...scopeSet,
+      ...ev.onlineUserIds,
+      ...(ev.botStatuses?.map((e) => e.userId) ?? []),
+    ])
+    for (const uid of covered) {
+      const existing = bots[uid]
+      if (!existing) continue
+      const isOnline = onlineInSnapshot.has(uid)
+      const statusEntry = statusById?.get(uid)
+      const statusPatch: Partial<AlookStateBot> = statusEntry
+        ? { statusEmoji: statusEntry.statusEmoji, statusText: statusEntry.statusText }
+        : (statusById !== null || !isOnline)
+          ? clearStaleBotActivityPatch(existing)
+          : {}
+      bots = patchBotIfChanged(bots, uid, {
+        ...(scopeSet.has(uid) || isOnline ? { presence: isOnline ? "online" : "offline" } : {}),
+        ...statusPatch,
+      })
     }
     return { ...s, bots, presence: { onlineUserIds: [...online], byServer } }
   },
@@ -356,10 +438,34 @@ const HANDLERS: Handlers = {
   "community:machine.updated": (s, ev) => ({ ...s, machines: setKey(s.machines, ev.machine.id, ev.machine) }),
   "community:machine.status": (s, ev) =>
     patchIn(s, "machines", ev.machineId, { status: ev.status, lastSeenAt: ev.lastSeenAt }),
-  "community:machine.removed": (s, ev) =>
-    ev.machineId in s.machines ? { ...s, machines: omitKey(s.machines, ev.machineId) } : s,
-  "community:bot.model_changed": (s, ev) =>
-    patchIn(s, "bots", ev.botId, { runtimeConfigRevision: ev.runtimeConfigRevision }),
+  "community:machine.removed": (s, ev) => {
+    const machines = ev.machineId in s.machines ? omitKey(s.machines, ev.machineId) : s.machines
+    const removedBotIds = new Set(
+      Object.entries(s.bots)
+        .filter(([, b]) => b.machineId === ev.machineId)
+        .map(([id]) => id),
+    )
+    if (removedBotIds.size === 0) {
+      return { state: machines === s.machines ? s : { ...s, machines }, refresh: "bots" }
+    }
+    const bots = Object.fromEntries(Object.entries(s.bots).filter(([id]) => !removedBotIds.has(id)))
+    const onlineUserIds = s.presence.onlineUserIds.filter((id) => !removedBotIds.has(id))
+    let byServerChanged = false
+    const byServer: Record<string, readonly string[]> = {}
+    for (const [sid, ids] of Object.entries(s.presence.byServer)) {
+      const next = ids.filter((id) => !removedBotIds.has(id))
+      if (next.length !== ids.length) byServerChanged = true
+      byServer[sid] = next
+    }
+    const presence = onlineUserIds.length !== s.presence.onlineUserIds.length || byServerChanged
+      ? { onlineUserIds, byServer }
+      : s.presence
+    return { state: { ...s, machines, bots, presence }, refresh: "bots" }
+  },
+  "community:bot.model_changed": (s, ev) => ({
+    state: patchIn(s, "bots", ev.botId, { runtimeConfigRevision: ev.runtimeConfigRevision }),
+    refresh: "bots",
+  }),
   "community:unread.bump": (s, ev) => (ev.passive ? s : mergeUnread(s, ev.channelId, ev.serverId ?? null, 0)),
   "community:mention.create": (s, ev, seen) => {
     if (!ev.channelId || seen.has(ev.messageId)) return s

@@ -12,6 +12,7 @@ import { createDb, queries } from "@alook/shared/db"
 import { readMachineSocketAnalyticsDefaults, recordWsDoAnalyticsEvent } from "./analytics"
 import {
   DIAGNOSTIC_ALARM_HINT_KEY,
+  enqueueMachineRuntimeTask,
   HANDLE_KEY,
   IDENTITY_KEY,
 } from "./internal"
@@ -46,13 +47,16 @@ export function hasLiveMachineSocket(
   userId: string,
   machineId: string,
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
+  requireReady = false,
 ): boolean {
   return authenticatedMachineSockets(context).some((socket) => {
     if (excludeSockets instanceof Set ? excludeSockets.has(socket) : socket === excludeSockets) {
       return false
     }
     const state = socket.deserializeAttachment() as CommunityMachineConnectionState
-    return state.userId === userId && state.machineId === machineId
+    return state.userId === userId
+      && state.machineId === machineId
+      && (!requireReady || state.controlHeartbeat === true)
   })
 }
 
@@ -188,7 +192,115 @@ export async function clearLocalMachineLifecycle(
   if (options?.clearCaches) {
     context.quotaPersistenceCache?.clear()
     context.telemetryCache?.clear()
+    if (context.machineRuntimeSync) {
+      context.machineRuntimeSync.latestActivitySeqByBotId.clear()
+      context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
+      context.machineRuntimeSync.pendingOfflineLastSeenAt = null
+    }
   }
+}
+
+async function runMarkIdentityOffline(
+  context: WsDurableContext,
+  identity: CommunityMachineIdentity,
+  cause: "close" | "expire",
+  offlineSeq: number,
+  excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
+): Promise<boolean> {
+  const sync = context.machineRuntimeSync
+  const hasReplacement = () =>
+    hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)
+  const isSuperseded = () =>
+    hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets, true)
+    || Boolean(sync && offlineSeq > 0 && sync.latestReadySeq > offlineSeq)
+  if (hasReplacement() || isSuperseded()) return true
+  const db = createDb(context.env.DB)
+  const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
+    type: cause,
+    epoch: identity,
+  })
+  let lastSeenAt: string
+  if (result.type === "stale_epoch") {
+    const pendingLastSeenAt = sync?.pendingOfflineLastSeenAt ?? null
+    if (!pendingLastSeenAt) return false
+    const activeCred = await queries.communityMachine.findCredentialByHash(
+      db,
+      identity.credentialHash,
+    )
+    if (
+      !activeCred
+      || activeCred.userId !== identity.userId
+      || activeCred.machineId !== identity.machineId
+    ) {
+      if (sync) sync.pendingOfflineLastSeenAt = null
+      return false
+    }
+    lastSeenAt = pendingLastSeenAt
+  } else {
+    lastSeenAt = result.machine.lastSeenAt ?? new Date().toISOString()
+    if (sync) {
+      sync.pendingOfflineLastSeenAt = lastSeenAt
+      sync.pendingOnlinePresenceBroadcast = false
+    }
+  }
+  if (isSuperseded()) return true
+  try {
+    const clearedBots = await queries.communityMachine.clearBotActivityPresetsOnDisconnect(
+      db,
+      identity.machineId,
+    )
+    if (clearedBots.length > 0) {
+      if (!isSuperseded()) {
+        const clearedAtMs = Date.now()
+        for (const { botUserId } of clearedBots) {
+          context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
+        }
+        await broadcastBotStatusUpdates(
+          context,
+          clearedBots.map(({ botUserId }) => ({
+            botUserId,
+            status: { statusEmoji: null, statusText: null },
+            ownerUserId: identity.userId,
+          })),
+        )
+      } else {
+        // D1 was already cleared before the replacement socket arrived; invalidate
+        // telemetryCache so the reconnected daemon's resyncActivities() writes D1
+        // and broadcasts live status instead of hitting a stale cached preset.
+        for (const { botUserId } of clearedBots) {
+          context.telemetryCache?.invalidateAgent(botUserId)
+        }
+        return true
+      }
+    }
+  } catch (err) {
+    context.log.warn("disconnect bot activity preset cleanup failed", {
+      machineId: identity.machineId,
+      err: String(err),
+    })
+  }
+  if (isSuperseded()) return true
+  await publishMachinePresence(
+    context,
+    identity.userId,
+    {
+      type: WS_EVENTS.MACHINE_STATUS,
+      machineId: identity.machineId,
+      status: "offline",
+      lastSeenAt,
+    },
+    false,
+    undefined,
+    () => !isSuperseded(),
+  )
+  if (!isSuperseded()) {
+    if (sync) sync.pendingOfflineLastSeenAt = null
+    if (!hasReplacement()) {
+      clearPendingTunnels(context)
+      await clearLocalMachineLifecycle(context, { clearCaches: true })
+    }
+  }
+  return true
 }
 
 export async function markIdentityOffline(
@@ -196,60 +308,19 @@ export async function markIdentityOffline(
   identity: CommunityMachineIdentity,
   cause: "close" | "expire",
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
+  options?: { readonly serializeOnFrameQueue?: boolean },
 ): Promise<boolean> {
-  const db = createDb(context.env.DB)
-  const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
-    type: cause,
-    epoch: identity,
-  })
-  if (result.type === "stale_epoch") return false
-  if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
-    try {
-      const clearedBots = await queries.communityMachine.clearBotActivityPresetsOnDisconnect(
-        db,
-        identity.machineId,
-      )
-      if (clearedBots.length > 0) {
-        if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
-          const clearedAtMs = Date.now()
-          for (const { botUserId } of clearedBots) {
-            context.telemetryCache?.updateBotProfileStatus(botUserId, null, null, clearedAtMs)
-          }
-          await broadcastBotStatusUpdates(
-            context,
-            clearedBots.map(({ botUserId }) => ({
-              botUserId,
-              status: { statusEmoji: null, statusText: null },
-              ownerUserId: identity.userId,
-            })),
-          ).catch(() => { })
-        } else {
-          // D1 was already cleared before the replacement socket arrived; invalidate
-          // telemetryCache so the reconnected daemon's resyncActivities() writes D1
-          // and broadcasts live status instead of hitting a stale cached preset.
-          for (const { botUserId } of clearedBots) {
-            context.telemetryCache?.invalidateAgent(botUserId)
-          }
-        }
-      }
-    } catch (err) {
-      context.log.warn("disconnect bot activity preset cleanup failed", {
-        machineId: identity.machineId,
-        err: String(err),
-      })
-    }
+  const sync = context.machineRuntimeSync
+  if (hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
+    return true
   }
-  await publishMachinePresence(context, identity.userId, {
-    type: WS_EVENTS.MACHINE_STATUS,
-    machineId: identity.machineId,
-    status: "offline",
-    lastSeenAt: result.machine.lastSeenAt ?? new Date().toISOString(),
-  }).catch(() => { })
-  if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
-    clearPendingTunnels(context)
-    await clearLocalMachineLifecycle(context, { clearCaches: true })
+  const offlineSeq = sync ? ++sync.ingressSeq : 0
+  if (sync) {
+    sync.latestOfflineSeq = offlineSeq
   }
-  return true
+  const run = () => runMarkIdentityOffline(context, identity, cause, offlineSeq, excludeSockets)
+  if (options?.serializeOnFrameQueue === false) return run()
+  return enqueueMachineRuntimeTask(sync, "frameQueue", run)
 }
 
 async function sweepDiagnosticDeadlines(context: WsDurableContext, nowMs: number): Promise<void> {
@@ -427,12 +498,19 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             }
           }
           if (heartbeat.priorStatus === "offline") {
-            await publishMachinePresence(context, identity.userId, {
-              type: WS_EVENTS.MACHINE_STATUS,
-              machineId: identity.machineId,
-              status: "online",
-              lastSeenAt: heartbeat.machine.lastSeenAt ?? new Date().toISOString(),
-            }).catch(() => { })
+            await publishMachinePresence(
+              context,
+              identity.userId,
+              {
+                type: WS_EVENTS.MACHINE_STATUS,
+                machineId: identity.machineId,
+                status: "online",
+                lastSeenAt: heartbeat.machine.lastSeenAt ?? new Date().toISOString(),
+              },
+              false,
+              undefined,
+              () => hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true),
+            )
             stampPresenceRenewedAt()
           } else if (
             machine.presenceRenewedAt === undefined ||

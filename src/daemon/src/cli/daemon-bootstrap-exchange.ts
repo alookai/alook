@@ -1,4 +1,4 @@
-export const MAX_CREDENTIAL_STDIN_BYTES = 16 * 1024;
+const MAX_CREDENTIAL_STDIN_BYTES = 16 * 1024;
 
 export type StdinCredentialPayload = {
   type: "machine-key";

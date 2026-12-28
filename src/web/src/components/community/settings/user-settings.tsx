@@ -7,7 +7,20 @@ import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useEffect, useLayoutEffect } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toastApiError } from "@/lib/api/client"
-import { User, LogOut, Palette, Database, Camera, Shield, CreditCard, FileText, KeyRound, Monitor } from "@/components/icons/lucide";
+import {
+  User,
+  LogOut,
+  Palette,
+  Database,
+  Camera,
+  Shield,
+  CreditCard,
+  FileText,
+  KeyRound,
+  Monitor,
+  Bell,
+} from "@/components/icons/lucide"
+import { isTauri } from "@alook/shared/mode"
 import { Button } from "@/components/ui/button"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -35,6 +48,8 @@ import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceSettings } from "./appearance-settings"
 import { ComputerUsePermissions } from "./computer-use-permissions"
+import { WebNotificationSettings } from "./web-notification-settings"
+import type { WebNotificationSettingsSnapshot } from "@/lib/community/notifications/web-system-notification"
 import {
   isMacosDesktopRuntime,
   type ComputerPermissionsController,
@@ -45,17 +60,21 @@ import type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 export type { UserSettingsInitialTab } from "@/stores/community/ui-store"
 
 type UserSettingsTab = "profile" | "appearance" | "advanced" | "privacy" | "terms" | "billing"
-type AdvancedSubTab = "storage" | "automation" | "computer_use"
+type AdvancedSubTab = "storage" | "automation" | "notifications" | "computer_use"
 
 function resolveInitialTabs(
   initialTab: UserSettingsInitialTab,
   computerUseEnabled: boolean,
+  webNotificationsEnabled: boolean,
 ): { tab: UserSettingsTab; advancedSubTab: AdvancedSubTab } {
   if (initialTab === "storage") {
     return { tab: "advanced", advancedSubTab: "storage" }
   }
   if (initialTab === "automation") {
     return { tab: "advanced", advancedSubTab: "automation" }
+  }
+  if (initialTab === "notifications") {
+    return { tab: "advanced", advancedSubTab: webNotificationsEnabled ? "notifications" : "storage" }
   }
   if (initialTab === "computer_use" || initialTab === "computer-use") {
     return { tab: "advanced", advancedSubTab: computerUseEnabled ? "computer_use" : "storage" }
@@ -130,8 +149,17 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
             setConfirmOpen(false)
           } catch (error) {
             try { assertActive() } catch { return }
-            setClearError(error instanceof Error ? error.message : "Couldn’t finish clearing temporary files. Please try again.")
-            toastApiError(error, "Couldn’t clear temporary files", assertActive)
+            if (error instanceof DOMException && error.name === "AbortError") return
+            const rawMsg = error instanceof DOMException
+              ? ""
+              : error instanceof Error
+                ? error.message.trim()
+                : ""
+            const clearErr = !rawMsg || /indexeddb|cachestorage/i.test(rawMsg)
+              ? "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again."
+              : rawMsg
+            setClearError(clearErr)
+            toastApiError(null, clearErr, assertActive)
             setConfirmOpen(false)
           }
         }}
@@ -168,7 +196,32 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
   )
 }
 
-export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, billingEnabled: billingEnabledProp, computerUseEnabled: computerUseEnabledProp, computerPermissionsController, computerPermissionsInitialStatus, computerPermissionsResetDialogOpen, webVersion = process.env.NEXT_PUBLIC_APP_VERSION, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
+export function UserSettings({
+  titleId,
+  initialTab = "profile",
+  billingReturn = null,
+  billingEnabled: billingEnabledProp,
+  computerUseEnabled: computerUseEnabledProp,
+  computerPermissionsController,
+  computerPermissionsInitialStatus,
+  computerPermissionsResetDialogOpen,
+  webNotificationsEnabled: webNotificationsEnabledProp,
+  webNotificationsInitialSnapshot,
+  webVersion = process.env.NEXT_PUBLIC_APP_VERSION,
+  onClose,
+  onDirtyChange,
+  userId,
+  userName,
+  userEmail,
+  aboutMe,
+  avatar,
+  statusEmoji,
+  statusText,
+  onSave,
+  onLogout,
+  onAccountDeleted,
+  onUploadAvatar,
+}: {
   titleId?: string
   initialTab?: UserSettingsInitialTab
   billingReturn?: BillingReturn
@@ -177,6 +230,8 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
   computerPermissionsController?: ComputerPermissionsController
   computerPermissionsInitialStatus?: ComputerPermissionsStatus
   computerPermissionsResetDialogOpen?: boolean
+  webNotificationsEnabled?: boolean
+  webNotificationsInitialSnapshot?: WebNotificationSettingsSnapshot
   webVersion?: string
   onClose: () => void
   onDirtyChange?: (dirty: boolean) => void
@@ -203,20 +258,24 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
   const deploymentConfig = useDeploymentConfig(billingEnabledProp === undefined)
   const billingEnabled = billingEnabledProp ?? deploymentConfig.billingEnabled
   const computerUseEnabled = computerUseEnabledProp ?? isMacosDesktopRuntime()
+  const webNotificationsEnabled = webNotificationsEnabledProp ?? !isTauri()
   const tabs = billingEnabled
     ? USER_SETTINGS_TABS
     : USER_SETTINGS_TABS.filter((item) => item.value !== "billing")
-  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled)
+  const initialResolved = resolveInitialTabs(initialTab, computerUseEnabled, webNotificationsEnabled)
   const [tab, setTab] = useAtom(useCreateAtom<UserSettingsTab>(initialResolved.tab))
   const [advancedSubTab, setAdvancedSubTab] = useAtom(useCreateAtom<AdvancedSubTab>(initialResolved.advancedSubTab))
   useEffect(() => {
-    const resolved = resolveInitialTabs(initialTab, computerUseEnabled)
+    const resolved = resolveInitialTabs(initialTab, computerUseEnabled, webNotificationsEnabled)
     setTab(resolved.tab)
     setAdvancedSubTab(resolved.advancedSubTab)
-  }, [initialTab, computerUseEnabled, setTab, setAdvancedSubTab])
+  }, [initialTab, computerUseEnabled, webNotificationsEnabled, setTab, setAdvancedSubTab])
   const activeTab: UserSettingsTab = !billingEnabled && tab === "billing" ? "profile" : tab
   const activeAdvancedSubTab: AdvancedSubTab =
-    !computerUseEnabled && advancedSubTab === "computer_use" ? "storage" : advancedSubTab
+    (!computerUseEnabled && advancedSubTab === "computer_use")
+    || (!webNotificationsEnabled && advancedSubTab === "notifications")
+      ? "storage"
+      : advancedSubTab
   const billing = useBilling(billingReturn, billingEnabled && activeTab === "billing")
   const [deletionOpen, setDeletionOpen] = useAtom(useCreateAtom(false))
 
@@ -365,7 +424,12 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
               <Tabs
                 value={activeAdvancedSubTab}
                 onValueChange={(nextValue) => {
-                  if (nextValue === "storage" || nextValue === "automation" || nextValue === "computer_use") {
+                  if (
+                    nextValue === "storage"
+                    || nextValue === "automation"
+                    || nextValue === "notifications"
+                    || nextValue === "computer_use"
+                  ) {
                     setAdvancedSubTab(nextValue)
                   }
                 }}
@@ -380,6 +444,12 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                     <KeyRound aria-hidden="true" className="size-4" />
                     Automation
                   </TabsTrigger>
+                  {webNotificationsEnabled ? (
+                    <TabsTrigger value="notifications">
+                      <Bell aria-hidden="true" className="size-4" />
+                      Notifications
+                    </TabsTrigger>
+                  ) : null}
                   {computerUseEnabled ? (
                     <TabsTrigger value="computer_use">
                       <Monitor aria-hidden="true" className="size-4" />
@@ -396,6 +466,16 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                     <AutomationSettings key={userId} userId={userId} />
                   ) : null}
                 </TabsContent>
+                {webNotificationsEnabled ? (
+                  <TabsContent value="notifications" className="flex min-h-0 flex-1 flex-col">
+                    {activeTab === "advanced" && activeAdvancedSubTab === "notifications" ? (
+                      <WebNotificationSettings
+                        userId={userId}
+                        initialSnapshot={webNotificationsInitialSnapshot}
+                      />
+                    ) : null}
+                  </TabsContent>
+                ) : null}
                 {computerUseEnabled ? (
                   <TabsContent value="computer_use" className="flex min-h-0 flex-1 flex-col">
                     {activeTab === "advanced" && activeAdvancedSubTab === "computer_use" ? (

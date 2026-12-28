@@ -54,7 +54,7 @@ import { createMigratedDb } from "../helpers/migrated-db";
 import { communityChannel, communityServer, communityServerMember } from "../../src/db/community-schema";
 import { communityBotBinding, communityMachine } from "../../src/db/community-machine-schema";
 import { user } from "../../src/db/schema";
-import type { Database } from "../../src";
+import type { Database } from "../../src/db";
 
 /**
  * `makeDb` returns a fake Database whose `.select().from().where().limit()`
@@ -192,8 +192,9 @@ describe("resolveChannelNotificationRecipientUserIds", () => {
         runWithPhaseLog(phases),
         {
           id: CHANNEL,
-          type: "retired_surface",
+          type: "retired_surface" as unknown as "text",
           serverId: null,
+          categoryId: null,
           parentChannelId: null,
           creatorId: "u1",
         },

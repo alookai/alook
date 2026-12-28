@@ -69,7 +69,7 @@ export function BotTriggerProposalDetails({
       spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Approved senders only"),
       meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined
         && (spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages"),
-      spec.requireSecret === true && "Verification key enabled",
+      spec.requireSecret === true && "Security key enabled",
       request.provider === "wechat" && "1:1 DMs via QR login",
       ...(meta.category === "email"
         ? [
@@ -131,7 +131,11 @@ export function BotTriggerProposalDetails({
     const u = request.update
     const rows: Array<{ key: string; label: string; value: string; mono?: boolean }> = [
       u.name !== undefined && { key: "name", label: "Name", value: u.name },
-      u.enabled !== undefined && { key: "enabled", label: "Status", value: u.enabled ? "Enable trigger" : "Pause trigger" },
+      u.enabled !== undefined && {
+        key: "enabled",
+        label: "Status",
+        value: u.enabled ? "Turn on" : "Pause",
+      },
       u.feishuRegion !== undefined && { key: "feishuRegion", label: "Region", value: u.feishuRegion === "global" ? "Lark" : "Feishu" },
       u.feishuAppId !== undefined && { key: "feishuAppId", label: "App ID", value: u.feishuAppId, mono: true },
       u.accessPolicy !== undefined && {
@@ -140,11 +144,19 @@ export function BotTriggerProposalDetails({
         value: u.accessPolicy === "anyone" ? "Anyone" : "Approved senders only",
       },
       u.requireMentionInGroups !== undefined && { key: "requireMentionInGroups", label: "Groups", value: u.requireMentionInGroups ? "@mention only" : "All messages" },
-      u.requireSecret !== undefined && { key: "requireSecret", label: "Verification key", value: u.requireSecret ? "Enable" : "Disable" },
-      u.rotateCredentials && { key: "rotate", label: "Credentials", value: "Generate a new link & verification key" },
+      u.requireSecret !== undefined && {
+        key: "requireSecret",
+        label: "Security key",
+        value: u.requireSecret ? "Enable" : "Disable",
+      },
+      u.rotateCredentials && {
+        key: "rotate",
+        label: "Login details",
+        value: "Generate a new link & security key",
+      },
       u.updateCredentials && {
         key: "updateCreds",
-        label: "Credentials",
+        label: "Login details",
         value: meta.category === "email"
           ? "Update Google App Password"
           : showSecretInputs
@@ -202,8 +214,8 @@ export function BotTriggerProposalDetails({
   if (request.action === "delete" && request.status === "pending") {
     return (
       <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2.5 text-xs leading-5 text-destructive">
-        Permanently removes <span className="font-medium">{request.targetName}</span>. Incoming{" "}
-        {meta.label} events will stop waking this bot.
+        Permanently removes <span className="font-medium">{request.targetName}</span>. New{" "}
+        {meta.label} activity will no longer notify this bot.
       </div>
     )
   }

@@ -59,4 +59,46 @@ describe("community target content access", () => {
     readable.mockRejectedValue(new Error("D1 unavailable"))
     await expect(canDeliverCommunityContent({} as never, "user-1", [event])).rejects.toThrow("D1 unavailable")
   })
+  it(
+    "allows pure ID-only bot_follow(unfollowed) and bot_task(done|sync) teardown past readability checks",
+    async () => {
+    readable.mockResolvedValue([])
+    const unfollowed = {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      channelId: "ch-revoked",
+      serverId: "srv-1",
+      botId: "bot-1",
+      state: "unfollowed" as const,
+      updatedAt: "2026-12-28T00:00:00.000Z",
+    }
+    const following = {
+      ...unfollowed,
+      state: "following" as const,
+      bot: { name: "Bot", discriminator: "0001", avatar: null },
+    }
+    const unfollowedWithBotMetadata = {
+      ...unfollowed,
+      bot: { name: "Bot", discriminator: "0001", avatar: null },
+    }
+    const taskDone = {
+      type: WS_EVENTS.BOT_TASK_UPDATE,
+      botId: "bot-1",
+      channelId: "ch-revoked",
+      messageId: "msg-1",
+      state: "done" as const,
+      updatedAt: "2026-12-28T00:00:00.000Z",
+    }
+    const taskSync = { ...taskDone, state: "sync" as const }
+    const taskRunning = { ...taskDone, state: "running" as const }
+    const taskBlocked = { ...taskDone, state: "blocked" as const }
+
+    expect(await canDeliverCommunityContent({} as never, "user-1", [unfollowed])).toBe(true)
+    expect(await canDeliverCommunityContent({} as never, "user-1", [taskDone, taskSync])).toBe(true)
+    expect(readable).not.toHaveBeenCalled()
+
+    expect(await canDeliverCommunityContent({} as never, "user-1", [following])).toBe(false)
+    expect(await canDeliverCommunityContent({} as never, "user-1", [unfollowedWithBotMetadata])).toBe(false)
+    expect(await canDeliverCommunityContent({} as never, "user-1", [taskRunning])).toBe(false)
+    expect(await canDeliverCommunityContent({} as never, "user-1", [taskBlocked])).toBe(false)
+  })
 })

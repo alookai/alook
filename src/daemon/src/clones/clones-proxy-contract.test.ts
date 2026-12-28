@@ -8,6 +8,13 @@ import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../cr
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { LocalCloneRuntime, type CloneManagedSession } from "./runtime.js";
+import {
+  createOwnerDmThread,
+  deleteOwnerDmThread,
+  recoverCloneOwnerDm,
+  type OwnerDmHttpOptions,
+} from "./runtime-lifecycle.js";
+import { LocalClonesStore } from "./store.js";
 import { cleanupCloneWorkspace } from "./workspace.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -23,6 +30,8 @@ async function startHarness(options?: {
   ackBeacons?: InboxAckBeaconStore;
   piiSecret?: string;
   onError?: (agentId: string, handle: string, err: unknown) => void;
+  onClonesChanged?: (agentId: string) => void;
+  ownerDmHttp?: OwnerDmHttpOptions;
   upstreamHandler?: (req: http.IncomingMessage, res: http.ServerResponse, body: string) => boolean;
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-clone-proxy-"));
@@ -87,6 +96,8 @@ async function startHarness(options?: {
     idleTimeoutMs: 0,
     stuckTurnTimeoutMs: 0,
     onError: options?.onError,
+    onClonesChanged: options?.onClonesChanged,
+    ownerDmHttp: options?.ownerDmHttp,
     resolveMainAgent: () => ({
       handle: "Elwira#8700",
       name: "Elwira",
@@ -141,6 +152,7 @@ async function startHarness(options?: {
   });
 
   return {
+    tmpDir,
     proxy,
     broker,
     clones,
@@ -956,5 +968,250 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     await clones.deleteClone("bot-1", created.handle);
     expect(errors.length).toBeGreaterThan(0);
     expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
+    expect(clones.store.listPendingOwnerDmDeletes("bot-1")).toContain("ch_dm_43");
+
+    // sidechat:deleted uses preserveOwnerDm + clearOwnerDm: skips upstream DELETE, drops pending delete, clears dead link, and recoverClone creates fresh thread
+    const recoveredAgain = await clones.recoverClone("bot-1", created.handle);
+    expect(recoveredAgain.ownerDmRef).toBe("/.dm/gus#1813/#44");
+    clones.store.addPendingOwnerDmDelete("bot-1", "ch_dm_44");
+    seen.length = 0;
+    await clones.deleteClone("bot-1", created.handle, { preserveOwnerDm: true, clearOwnerDm: true });
+    expect(seen.some((req) => req.method === "DELETE")).toBe(false);
+    expect(clones.store.listPendingOwnerDmDeletes("bot-1")).not.toContain("ch_dm_44");
+    expect(clones.listActiveOwnerDmChannelIds("bot-1")).not.toContain("ch_dm_44");
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmChannelId).toBeUndefined();
+    expect(clones.store.getDeletedClone("bot-1", created.handle)?.ownerDmRef).toBeUndefined();
+    const afterSidechatRecover = await clones.recoverClone("bot-1", created.handle);
+    expect(afterSidechatRecover.ownerDmRef).toBe("/.dm/gus#1813/#45");
+    expect(clones.store.getClone("bot-1", created.handle)?.ownerDmChannelId).toBe("ch_dm_45");
+  });
+
+  it("retries createOwnerDmThread with identical Idempotency-Key, persists failed deletes until drained, and syncs bound clone purpose on proxy PATCH rename", async () => {
+    // 1. createOwnerDmThread retries timeout + 503 with the exact same Idempotency-Key and binds committed thread
+    const seenKeys: string[] = [];
+    let postCalls = 0;
+    const flakyFetch: typeof fetch = async (_input, init) => {
+      postCalls += 1;
+      const headers = new Headers(init?.headers);
+      seenKeys.push(headers.get("idempotency-key") ?? "");
+      if (postCalls === 1) throw new DOMException("timed out", "TimeoutError");
+      if (postCalls === 2) return new Response(JSON.stringify({ error: "busy" }), { status: 503 });
+      return new Response(JSON.stringify({ id: "ch_idem_1", ref: "/.dm/owner#1001/#7" }), {
+        status: 201, headers: { "content-type": "application/json" },
+      });
+    };
+    const createdDm = await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Initial title", {
+      fetchImpl: flakyFetch,
+      retryDelaysMs: [0, 0],
+    });
+    expect(createdDm).toEqual({ channelId: "ch_idem_1", ref: "/.dm/owner#1001/#7" });
+    expect(postCalls).toBe(3);
+    expect(seenKeys[0]).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(new Set(seenKeys).size).toBe(1);
+
+    // Non-retryable 400 and 409 without Retry-After fail immediately on attempt 1
+    let badCalls = 0;
+    const badFetch: typeof fetch = async () => {
+      badCalls += 1;
+      return new Response("bad", { status: 400 });
+    };
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Bad", { fetchImpl: badFetch, retryDelaysMs: [0, 0] })).toBeUndefined();
+    expect(badCalls).toBe(1);
+
+    // P1-4: 409 Conflict with Retry-After (idempotency in_progress) retries with same Idempotency-Key; bare 409 aborts
+    const replayKeys: string[] = [];
+    let conflictCalls = 0;
+    const replayFetch: typeof fetch = async (_input, init) => {
+      conflictCalls += 1;
+      replayKeys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+      if (conflictCalls === 1) {
+        return new Response(JSON.stringify({ error: "in_progress" }), { status: 409, headers: { "retry-after": "1" } });
+      }
+      return new Response(JSON.stringify({ id: "ch_replay_1", ref: "/.dm/owner#1001/#11" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Replay", {
+      fetchImpl: replayFetch,
+      retryDelaysMs: [0, 0],
+    })).toEqual({ channelId: "ch_replay_1", ref: "/.dm/owner#1001/#11" });
+    expect(conflictCalls).toBe(2);
+    expect(new Set(replayKeys).size).toBe(1);
+
+    let bare409Calls = 0;
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Conflict", {
+      fetchImpl: async () => {
+        bare409Calls += 1;
+        return new Response("conflict", { status: 409 });
+      },
+      retryDelaysMs: [0, 0],
+    })).toBeUndefined();
+    expect(bare409Calls).toBe(1);
+
+    // P1-2: deleteOwnerDmThread returns 3-way outcome ("deleted" | "permanent" | "transient")
+    let delCalls = 0;
+    const delFetch: typeof fetch = async () => {
+      delCalls += 1;
+      if (delCalls === 1) throw new Error("network blip");
+      return new Response("", { status: delCalls === 2 ? 503 : 404 });
+    };
+    expect(await deleteOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "ch_gone", { fetchImpl: delFetch, retryDelaysMs: [0, 0] })).toBe("deleted");
+    expect(delCalls).toBe(3);
+    let forbiddenCalls = 0;
+    expect(await deleteOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "ch_nope", {
+      fetchImpl: async () => {
+        forbiddenCalls += 1;
+        return new Response("", { status: 403 });
+      },
+      retryDelaysMs: [0, 0],
+    })).toBe("permanent");
+    expect(forbiddenCalls).toBe(1);
+
+    // 2. End-to-end harness: proxy PATCH rename syncs clone purpose + failed delete persists across restart & drains cleanly
+    let deleteStatus = 503;
+    const deletedIds: string[] = [];
+    const changedAgents: string[] = [];
+    const h = await startHarness({
+      ownerDmHttp: { retryDelaysMs: [0, 0] },
+      onClonesChanged: (id) => changedAgents.push(id),
+      upstreamHandler: (req, res, raw) => {
+        if (req.method === "POST" && req.url === "/api/community/channels") {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "ch_sync_1", ref: "/.dm/owner#1001/#8" }));
+          return true;
+        }
+        if (req.method === "PATCH" && req.url?.startsWith("/api/community/channels/resolve")) {
+          const parsed = JSON.parse(raw || "{}") as { name?: string };
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "ch_sync_1", name: parsed.name ?? "Renamed" }));
+          return true;
+        }
+        if (req.method === "DELETE" && req.url?.startsWith("/api/community/channels/")) {
+          const chId = decodeURIComponent(req.url.slice("/api/community/channels/".length));
+          deletedIds.push(chId);
+          res.writeHead(deleteStatus);
+          res.end();
+          return true;
+        }
+        return false;
+      },
+    });
+    const clone = await h.clones.createClone("bot-1", "New chat");
+    expect(clone.purpose).toBe("New chat");
+    const cloneVch = h.vouchersByHandle.get(clone.handle)!;
+    changedAgents.length = 0;
+
+    // Clone renames its own Owner DM thread via proxy -> clone.purpose updates & notifies onClonesChanged
+    const renameRes = await fetch(
+      `${h.proxy.url}/api/community/channels/resolve?ref=${encodeURIComponent("/.dm/owner#1001/#8")}`,
+      {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${cloneVch}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: "Renamed via proxy" }),
+      },
+    );
+    expect(renameRes.status).toBe(200);
+    expect(h.clones.store.getClone("bot-1", clone.handle)?.purpose).toBe("Renamed via proxy");
+    expect(changedAgents).toContain("bot-1");
+
+    // Transient 503 on delete persists ch_sync_1 on disk (survives store reload)
+    await h.clones.deleteClone("bot-1", clone.handle);
+    const stateDir = path.join(h.tmpDir, "clones-state");
+    expect(new LocalClonesStore(stateDir).listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_sync_1"]);
+    expect(new LocalClonesStore(stateDir).listPendingOwnerDmDeleteAgents()).toEqual(["bot-1"]);
+
+    // Subsequent drain succeeds when upstream recovers -> pending list cleared with zero orphan
+    deleteStatus = 204;
+    deletedIds.length = 0;
+    await h.clones.drainPendingOwnerDmDeletes("bot-1");
+    expect(deletedIds).toEqual(["ch_sync_1"]);
+    expect(new LocalClonesStore(stateDir).listPendingOwnerDmDeletes("bot-1")).toEqual([]);
+    expect(new LocalClonesStore(stateDir).listPendingOwnerDmDeleteAgents()).toEqual([]);
+
+    // P1-2: permanent 403 evicts poison-pill channel from pending queue (no infinite retry loop)
+    deleteStatus = 403;
+    h.clones.store.addPendingOwnerDmDelete("bot-1", "ch_perm_403");
+    await h.clones.drainPendingOwnerDmDeletes("bot-1");
+    expect(new LocalClonesStore(stateDir).listPendingOwnerDmDeletes("bot-1")).toEqual([]);
+
+    // P1-1: wakeOrCreateSidechatClone cancels pending delete before draining so active thread is NEVER deleted
+    deleteStatus = 204;
+    deletedIds.length = 0;
+    h.clones.store.addPendingOwnerDmDelete("bot-1", "ch_revived_1");
+    h.clones.store.addPendingOwnerDmDelete("bot-1", "ch_stale_old");
+    expect(await h.clones.wakeOrCreateSidechatClone("bot-1", "ch_revived_1", "/.dm/owner#1001/#12", 1, "Revived")).toBe(true);
+    await h.clones.drainPendingOwnerDmDeletes("bot-1");
+    expect(deletedIds).toContain("ch_stale_old");
+    expect(deletedIds).not.toContain("ch_revived_1");
+    expect(h.clones.store.findByOwnerDmChannelId("bot-1", "ch_revived_1")?.record.purpose).toBe("Revived");
+
+    // P1-3: deleteClone deletes newly deleted channel directly even when an older drain is already in-flight
+    let releaseOldDelete!: () => void;
+    let oldDeleteStarted = false;
+    const hRace = await startHarness({
+      ownerDmHttp: { retryDelaysMs: [0, 0] },
+      upstreamHandler: (req, res) => {
+        if (req.method === "POST" && req.url === "/api/community/channels") {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "ch_new_direct", ref: "/.dm/owner#1001/#13" }));
+          return true;
+        }
+        if (req.method === "DELETE" && req.url === "/api/community/channels/ch_old_slow") {
+          oldDeleteStarted = true;
+          const gate = new Promise<void>((resolve) => {
+            releaseOldDelete = resolve;
+          });
+          void gate.then(() => {
+            res.writeHead(204);
+            res.end();
+          });
+          return true;
+        }
+        if (req.method === "DELETE" && req.url === "/api/community/channels/ch_new_direct") {
+          res.writeHead(204);
+          res.end();
+          return true;
+        }
+        return false;
+      },
+    });
+    const cloneDirect = await hRace.clones.createClone("bot-1", "Direct delete");
+    hRace.clones.store.addPendingOwnerDmDelete("bot-1", "ch_old_slow");
+    const slowDrain = hRace.clones.drainPendingOwnerDmDeletes("bot-1");
+    while (!oldDeleteStarted) await new Promise((r) => setTimeout(r, 5));
+    await hRace.clones.deleteClone("bot-1", cloneDirect.handle);
+    expect(hRace.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_old_slow"]);
+    releaseOldDelete();
+    await slowDrain;
+    expect(hRace.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual([]);
+
+    // P2-2: recoverCloneOwnerDm enqueues pending delete when clone is concurrently removed before setCloneOwnerDm
+    const hRec = await startHarness({
+      ownerDmHttp: { retryDelaysMs: [0, 0] },
+      upstreamHandler: (req, res) => {
+        if (req.method === "POST" && req.url === "/api/community/channels") {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "ch_orphan_recover", ref: "/.dm/owner#1001/#14" }));
+          return true;
+        }
+        if (req.method === "DELETE" && req.url === "/api/community/channels/ch_orphan_recover") {
+          res.writeHead(503);
+          res.end();
+          return true;
+        }
+        return false;
+      },
+    });
+    const ghostRec = {
+      handle: "Elwira#8700#9999",
+      purpose: "Gone clone",
+      status: "idle" as const,
+      createdAt: "2026-12-27T00:00:00.000Z",
+      lastSpokeAt: Date.now(),
+    };
+    const host = (hRec.clones as unknown as { lifecycleHost: Parameters<typeof recoverCloneOwnerDm>[0] }).lifecycleHost;
+    await recoverCloneOwnerDm(host, "bot-1", "rk_main", ghostRec);
+    expect(hRec.clones.store.listPendingOwnerDmDeletes("bot-1")).toEqual(["ch_orphan_recover"]);
   });
 });

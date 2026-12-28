@@ -78,6 +78,7 @@ export const ACCOUNT_SCOPED_PREFIXES = [
   "alook-server-theme-mode-overrides",
   "alook-server-theme-opt-outs",
   "alook:native-system-notification:conversation-dismissals",
+  "alook:web-notifications:enabled:v1:",
   "alook:first-touch-v1",
   "alook:wae-dau:",
   "alook:genui-reply:",

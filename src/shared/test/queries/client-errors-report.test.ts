@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
-// @ts-expect-error -- runtime ESM report script tested directly offline
 import {
   buildClientErrorsReportQueries,
   parseClientErrorsCliArgs,
   queryClientErrorsWaeSql,
   runClientErrorsReport,
+  // @ts-expect-error -- runtime ESM report script tested directly offline
 } from "../../../../scripts/analytics/client-errors-report.mjs"
 
 describe("client-errors-report.mjs CLI & WAE SQL builder", () => {

@@ -158,7 +158,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -184,6 +184,21 @@ jobs:
       - name: Install Web workspace dependencies
         if: steps.web-nm-check.outputs.ready != 'true'
         run: pnpm install --filter . --filter @alook/web... --filter @alook/ws-do... --filter @alook/queue-worker... --filter @alook/api... --filter @alook/ui-perf-check... --frozen-lockfile
+      - name: Save Web workspace node_modules cache
+        if: github.ref == 'refs/heads/main' && steps.web-nm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            src/web/node_modules
+            src/ws-do/node_modules
+            src/queue-worker/node_modules
+            src/shared/node_modules
+            src/sdk/node_modules
+            src/api/node_modules
+            src/ui-perf-check/node_modules
+            tests/utils/node_modules
+          key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}
       - id: scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -340,7 +355,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -460,7 +475,7 @@ jobs:
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).static_tasks }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Check selected application tasks
-        run: node scripts/ci/runners/run-turbo.mjs --plan-group static_tasks --exclude-task=@alook/web#lint
+        run: node scripts/ci/runners/run-turbo.mjs --plan-group static_tasks --exclude-task=@alook/web#lint --exclude-task=@alook/web#typecheck
       - run: pnpm typegrep:ws
       - run: pnpm typegrep:agent-driver
       - name: Build selected non-Web tasks
@@ -532,6 +547,61 @@ jobs:
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Lint @alook/web shard
         run: node scripts/ci/runners/run-web-lint.mjs --shard "${{ matrix.shard }}/${{ matrix.total }}"
+
+  static-checks-web-typecheck:
+    name: Static checks Web Typecheck (${{ matrix.shard }})
+    needs: scope
+    if: needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#typecheck')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [app, tests-ui, tests-lib, tests-core]
+    env:
+      CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+      CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-tags: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Restore TypeScript incremental cache
+        id: tsc-buildinfo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/web/node_modules/.cache/tsc
+          key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/tsconfig*.json') }}-
+            tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: static_tasks
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).static_tasks }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - name: Typecheck @alook/web shard
+        run: node scripts/ci/runners/run-web-typecheck.mjs --shard "${{ matrix.shard }}"
+      - name: Save TypeScript incremental cache
+        if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: src/web/node_modules/.cache/tsc
+          key: tsc-buildinfo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml', 'src/web/tsconfig*.json') }}-${{ github.sha }}
 
   test-linux-unit:
     name: Tests & Coverage Unit (${{ matrix.shard }}/${{ matrix.total }})
@@ -792,6 +862,9 @@ jobs:
       RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          fetch-tags: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
@@ -856,6 +929,56 @@ jobs:
             --plan "$CI_EXECUTION_PLAN_FILE" \
             --report coverage/coverage-final.json \
             --output "$RUNNER_TEMP/coverage-target-manifest.json"
+      - name: Enforce changed patch coverage
+        if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+          BASE_SHA: ${{ needs.scope.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DISPATCH_MODE" == "characterization" ]]; then
+            echo "Skipping blocking patch coverage gate in characterization diagnostic mode."
+            printf '{"skipped":true,"reason":"characterization"}\n' > "$RUNNER_TEMP/patch-coverage-report.json"
+            exit 0
+          fi
+          if [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]]; then
+            echo "Missing base_sha or head_sha for patch coverage gate." >&2
+            exit 1
+          fi
+          if [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+            if [[ "$EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group" ]]; then
+              echo "Invalid all-zero base_sha for $EVENT_NAME patch coverage gate." >&2
+              exit 1
+            fi
+            echo "Skipping patch coverage diff for initial push with all-zero base_sha."
+            printf '{"skipped":true,"reason":"initial_push_zero_base"}\n' > "$RUNNER_TEMP/patch-coverage-report.json"
+            exit 0
+          fi
+          DIFF_BASE="$BASE_SHA"
+          if [[ "$EVENT_NAME" == "pull_request" ]] && git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            DIFF_BASE="$(git rev-parse HEAD^1)"
+          fi
+          if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
+            git fetch --no-tags --depth=50 origin "$DIFF_BASE" "$HEAD_SHA" \
+              || git fetch --no-tags --depth=50 origin "$DIFF_BASE"
+            if ! git merge-base "$DIFF_BASE" HEAD >/dev/null 2>&1; then
+              if [[ -f "$(git rev-parse --git-dir)/shallow" ]]; then
+                git fetch --no-tags --unshallow origin "$DIFF_BASE" \
+                  || git fetch --no-tags --unshallow origin
+              else
+                git fetch --no-tags origin "$DIFF_BASE"
+              fi
+            fi
+          fi
+          node scripts/ci/runners/report-changed-patch-coverage.mjs \
+            --base "$DIFF_BASE" \
+            --head HEAD \
+            --report coverage/coverage-final.json \
+            --min-pct 95 \
+            --output "$RUNNER_TEMP/patch-coverage-report.json" \
+            --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload unit execution evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -868,7 +991,7 @@ jobs:
           retention-days: 14
       - name: Upload coverage
         if: env.RUN_COVERAGE == 'true'
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/coverage-final.json
@@ -881,6 +1004,7 @@ jobs:
           path: |
             .ci/execution-plan.json
             ${{ runner.temp }}/coverage-target-manifest.json
+            ${{ runner.temp }}/patch-coverage-report.json
             coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
@@ -932,7 +1056,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/agent-driver-coverage" | Out-Null
           Copy-Item -Force "src/daemon/agent-driver/coverage/coverage-final.json" "$env:RUNNER_TEMP/agent-driver-coverage/coverage-final.json"
       - name: Upload Windows agent-driver coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           directory: ${{ runner.temp }}/agent-driver-coverage
@@ -1271,7 +1395,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -1632,7 +1756,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
+      - name: Restore Gradle cache
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/src-tauri/gen/android/gradle.properties', 'src/desktop/src-tauri/gen/android/build.gradle.kts', 'src/desktop/src-tauri/gen/android/app/build.gradle.kts', 'src/desktop/src-tauri/plugins/*/android/build.gradle.kts', 'src/desktop/src-tauri/plugins/*/android/settings.gradle') }}
+          restore-keys: |
+            gradle-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Install Android SDK components
         shell: bash
         run: |
@@ -1704,6 +1837,24 @@ jobs:
           if executed < 1 or failures or errors:
               raise SystemExit("Expected executed Android app tests without failures or errors")
           PY
+      - name: Prepare Gradle cache for save
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        working-directory: src/desktop/src-tauri/gen/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --stop || true
+          rm -f ~/.gradle/caches/modules-2/modules-2.lock
+          rm -rf ~/.gradle/caches/*/plugin-resolution/
+          find ~/.gradle/caches -type f -name '*.lock' -delete 2>/dev/null || true
+      - name: Save Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/desktop/src-tauri/gen/android/gradle.properties', 'src/desktop/src-tauri/gen/android/build.gradle.kts', 'src/desktop/src-tauri/gen/android/app/build.gradle.kts', 'src/desktop/src-tauri/plugins/*/android/build.gradle.kts', 'src/desktop/src-tauri/plugins/*/android/settings.gradle') }}
 
   ui-e2e-build:
     name: Web and Blog static export artifacts
@@ -1742,7 +1893,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -1941,7 +2092,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -2061,7 +2212,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -2180,7 +2331,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -2321,7 +2472,7 @@ jobs:
           node-version: "22.23.5"
       - name: Restore Web workspace node_modules cache
         id: web-nm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -2467,6 +2618,7 @@ jobs:
       - blog-build
       - static-checks
       - static-checks-web-lint
+      - static-checks-web-typecheck
       - storybook-audit
       - test-linux-unit
       - test-linux-runtime
@@ -2495,6 +2647,7 @@ jobs:
           {"name":"blog-build","expected":${{ needs.scope.outputs.run_blog_build == 'true' }},"result":"${{ needs.blog-build.result }}"},
           {"name":"static-checks","expected":${{ needs.scope.outputs.run_static_checks == 'true' }},"result":"${{ needs.static-checks.result }}"},
           {"name":"static-checks-web-lint","expected":${{ needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#lint') }},"result":"${{ needs.static-checks-web-lint.result }}"},
+          {"name":"static-checks-web-typecheck","expected":${{ needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#typecheck') }},"result":"${{ needs.static-checks-web-typecheck.result }}"},
           {"name":"storybook-audit","expected":${{ needs.scope.outputs.run_storybook_audit == 'true' }},"result":"${{ needs.storybook-audit.result }}"},
           {"name":"test-linux-unit","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux-unit.result }}"},
           {"name":"test-linux-runtime","expected":${{ needs.scope.outputs.run_linux_runtime == 'true' }},"result":"${{ needs.test-linux-runtime.result }}"},

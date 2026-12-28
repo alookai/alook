@@ -112,7 +112,7 @@ export function PublicLayout({
       {footer === "simple" && (
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
-            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
+            <span className="text-2xs font-mono text-muted-foreground">
               &copy; {new Date().getFullYear()} Alook AI
             </span>
           </div>
@@ -132,7 +132,7 @@ export function PublicLayout({
                   Alook
                 </span>
               </ZoneLink>
-              <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
+              <span className="text-2xs font-mono text-muted-foreground">
                 {BRAND_SLOGAN}
               </span>
             </div>
@@ -145,7 +145,7 @@ export function PublicLayout({
                     surface="public_footer"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] uppercase tracking-[0.15em] font-mono text-muted-foreground transition-opacity hover:opacity-70"
+                    className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
                     {link.label}
                   </GithubOutboundLink>
@@ -155,7 +155,7 @@ export function PublicLayout({
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-[11px] uppercase tracking-[0.15em] font-mono text-muted-foreground transition-opacity hover:opacity-70"
+                    className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
                     {link.label}
                   </a>
@@ -164,7 +164,7 @@ export function PublicLayout({
                     key={link.label}
                     href={link.href}
                     zone={zone}
-                    className="text-[11px] uppercase tracking-[0.15em] font-mono text-muted-foreground transition-opacity hover:opacity-70"
+                    className="text-xs font-mono text-muted-foreground transition-opacity hover:opacity-70"
                   >
                     {link.label}
                   </ZoneLink>
@@ -172,7 +172,7 @@ export function PublicLayout({
               )}
             </nav>
 
-            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
+            <span className="text-2xs font-mono text-muted-foreground">
               &copy; {new Date().getFullYear()} Alook AI
             </span>
           </div>

@@ -75,8 +75,31 @@ function getD1BatchStatements(callIndex = 0) {
   return mockD1Batch.mock.calls[callIndex]![0] as Array<{ sql: string; values: unknown[] }>
 }
 
-function sendActivity(durable: Durable, ws: MockWebSocket, overrides: Record<string, unknown> = {}) {
-  return sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot_1", state: "running", ...overrides })
+function expectProfileUpsert(
+  botId: string,
+  profile: { statusEmoji: string | null; statusText: string | null },
+  machineId = "cm_1",
+) {
+  expect(mockD1Batch).toHaveBeenCalled()
+  const statements = getD1BatchStatements(mockD1Batch.mock.calls.length - 1)
+  expect(statements).toContainEqual(expect.objectContaining({
+    sql: expect.stringContaining("is_active = 1"),
+    values: [botId, profile.statusEmoji, profile.statusText ?? "", botId, machineId, machineId],
+  }))
+}
+
+function sendActivity(
+  durable: Durable,
+  ws: MockWebSocket,
+  overrides: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
+) {
+  return sendWsJson(
+    durable,
+    ws,
+    { type: "agent_activity", agentId: "bot_1", state: "running", ...overrides },
+    options,
+  )
 }
 
 function sendAudit(
@@ -158,7 +181,7 @@ describe("WebSocketDurableObject", () => {
 
       // The (stubbed) `pickBotActivityPreset` returns a fixed pair for
       // "running" in this test — the assertion pins that exact pair.
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", WORKING_PROFILE)
+      expectProfileUpsert("bot_1", WORKING_PROFILE)
       const [body] = await readStubFetchBodies("/community-broadcast")
       expect(body).toEqual({
         schemaVersion: BUSINESS_SCHEMA_VERSION,
@@ -173,7 +196,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
@@ -182,7 +205,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws, { agentId: "ghost_bot", state: "idle" })
 
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
@@ -193,7 +216,7 @@ describe("WebSocketDurableObject", () => {
       await sendActivity(durable, ws)
 
       // Guard skips the profile write and public STATUS_UPDATE fan-out — custom status survives
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
     })
 
@@ -209,7 +232,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", WORKING_PROFILE)
+      expectProfileUpsert("bot_1", WORKING_PROFILE)
     })
 
     it("regression #4 — a known idle preset still flips to running (guard didn't over-reach)", async () => {
@@ -218,7 +241,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", WORKING_PROFILE)
+      expectProfileUpsert("bot_1", WORKING_PROFILE)
     })
 
     it("regression #4 — a known running preset still flips back to idle (guard didn't over-reach)", async () => {
@@ -227,7 +250,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws, { state: "idle" })
 
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", IDLE_PROFILE)
+      expectProfileUpsert("bot_1", IDLE_PROFILE)
     })
 
     it("drops the frame with phase='binding_check' when getBotBinding throws — socket stays open, no write", async () => {
@@ -236,7 +259,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
       // Socket didn't close — the DO doesn't touch ws.close() on any per-frame D1 error.
       expect(ws.close).not.toHaveBeenCalled()
@@ -257,7 +280,7 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockWithD1Retry).toHaveBeenCalledWith(expect.any(Function), { route: "ws-do:agent-activity-binding" })
       expect(mockGetBotBinding).toHaveBeenCalledTimes(2)
-      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.anything(), "bot_1", WORKING_PROFILE)
+      expectProfileUpsert("bot_1", WORKING_PROFILE)
       const [body] = await readStubFetchBodies("/community-broadcast")
       expect(body).toEqual({
         schemaVersion: BUSINESS_SCHEMA_VERSION,
@@ -448,7 +471,12 @@ describe("WebSocketDurableObject", () => {
       const usageTimeZone = "Asia/Shanghai"
       const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
 
-      await sendActivity(durable, ws, { state: "idle", usageTimeZone, usageDay, dailyUsage: snapshots(usageDay) })
+      await sendActivity(
+        durable,
+        ws,
+        { state: "idle", usageTimeZone, usageDay, dailyUsage: snapshots(usageDay) },
+        { allowInvalid: true },
+      )
 
       expect(mockD1Batch).toHaveBeenCalledOnce()
       const statements = getD1BatchStatements()
@@ -507,7 +535,7 @@ describe("WebSocketDurableObject", () => {
         state: "idle",
         dailyUsage: [{ botId: "bot_1", day, metrics: { input: 3, output: null, cache: null } }],
         quota: { agentBackendId: "codex-cli", observation: { status: "error" } },
-      })
+      }, { allowInvalid: true })
       let statements = getD1BatchStatements()
       expect(statements.some((s) => s.sql.includes("community_bot_daily_token_usage"))).toBe(true)
       expect(statements.some((s) => s.sql.includes("community_machine_backend_quota"))).toBe(false)
@@ -520,7 +548,7 @@ describe("WebSocketDurableObject", () => {
           agentBackendId: "codex-cli",
           observation: { status: "error", sourceEpoch: "B".repeat(22), code: "network", retryable: true },
         },
-      })
+      }, { allowInvalid: true })
       statements = getD1BatchStatements()
       expect(statements.some((s) => s.sql.includes("community_bot_daily_token_usage"))).toBe(false)
       expect(statements.some((s) => s.sql.includes("community_machine_backend_quota"))).toBe(true)
@@ -987,7 +1015,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
     })
 
@@ -997,7 +1025,7 @@ describe("WebSocketDurableObject", () => {
 
       await sendActivity(durable, ws)
 
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
     })
 
@@ -1606,7 +1634,7 @@ describe("WebSocketDurableObject", () => {
       const runtimeMutations = await readRuntimeMutations()
       expect(runtimeMutations).toHaveLength(1)
       expect((runtimeMutations[0]!.body.clones as unknown[]).length).toBe(2)
-      expect(mockUpdateProfile).not.toHaveBeenCalled()
+      expect(mockD1Batch).not.toHaveBeenCalled()
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 
@@ -1839,7 +1867,7 @@ describe("WebSocketDurableObject", () => {
             { backendId: "claude", model: "claude-sonnet-4-6", metrics: { input: 500, output: 120, cache: 30, activeMs: 9_000 } },
           ],
         }],
-      })
+      }, { allowInvalid: true })
       expect(mockD1Batch).toHaveBeenCalledTimes(1)
       const combinedStmts = getD1BatchStatements()
       expect(combinedStmts.some((s) => s.sql.includes("INSERT INTO community_bot_daily_token_usage"))).toBe(true)
@@ -1857,7 +1885,7 @@ describe("WebSocketDurableObject", () => {
         usageTimeZone,
         usageDay,
         workThreadUsage: [{ day: usageDay, metrics: { input: 800, output: 200, cache: 50, activeMs: 12_000 } }],
-      })
+      }, { allowInvalid: true })
       expect(mockD1Batch).not.toHaveBeenCalled()
     })
 
@@ -1866,8 +1894,8 @@ describe("WebSocketDurableObject", () => {
       mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true } as any)
       mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
       mockGetFriendUserIds.mockResolvedValue([])
-      const sendAct = (state: string, clones: unknown[]) =>
-        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-1", state, clones })
+      const sendAct = (state: string, clones: unknown[], options?: { allowInvalid?: boolean }) =>
+        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-1", state, clones }, options)
       const readLast = async () =>
         (await readStubFetchBodies<{ op?: string; clones?: Array<{ id: string; purpose: string }> }>("/owned-bot-runtime")).at(-1)
 
@@ -1886,7 +1914,7 @@ describe("WebSocketDurableObject", () => {
         mockStubFetch.mockClear()
         await sendAct("idle", [{
           handle: "Bot#0001#3333", purpose: "Bad cid", status: "idle", createdAt: "2026-12-25T00:00:02.000Z", channelId,
-        }])
+        }], { allowInvalid: true })
         expect((await readLast())?.clones).toBeUndefined()
       }
     })
@@ -1896,8 +1924,8 @@ describe("WebSocketDurableObject", () => {
       mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, runtime: "codex" })
       mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
       mockGetFriendUserIds.mockResolvedValue([])
-      const sendAct = (extra: Record<string, unknown> = {}) =>
-        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-ctx", state: "running", ...extra })
+      const sendAct = (extra: Record<string, unknown> = {}, options?: { allowInvalid?: boolean }) =>
+        sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-ctx", state: "running", ...extra }, options)
       const readAll = () =>
         readStubFetchBodies<{ op?: string; botId?: string; contextUsage?: unknown }>("/owned-bot-runtime")
 
@@ -1931,7 +1959,7 @@ describe("WebSocketDurableObject", () => {
 
       // Malformed contextUsage is ignored without breaking agent_activity
       mockStubFetch.mockClear()
-      await sendAct({ state: "idle", contextUsage: { used: -5 } })
+      await sendAct({ state: "idle", contextUsage: { used: -5 } }, { allowInvalid: true })
       const malformed = await readAll()
       expect(malformed).toHaveLength(1)
       expect(malformed[0]).not.toHaveProperty("contextUsage")

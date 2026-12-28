@@ -1,4 +1,7 @@
 import React from "react"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotCloneSummary } from "@alook/shared"
 import { fireEvent } from "@/test/react-dom-harness"
@@ -95,7 +98,7 @@ describe("BotMarkSticker", () => {
 
   it("defaults to the Parallel tasks tab with a calm empty state and switches cleanly to Marks", () => {
     const { renderer } = render()
-    expect(renderer.container.textContent).toContain("Bot log")
+    expect(renderer.container.textContent).toContain("Bot activity")
     expect(renderer.container.textContent).not.toContain("Only you")
     expect(renderer.container.textContent).not.toContain("Local clones")
     expect(renderer.container.textContent).not.toContain("Thoughts")
@@ -108,7 +111,7 @@ describe("BotMarkSticker", () => {
     expect(marksTab).toHaveTextContent("Marks")
     expect(tasksTab).toHaveAttribute("aria-selected", "true")
     expect(renderer.container.textContent).toContain("No parallel tasks")
-    expect(renderer.container.textContent).toContain("Ready when you are")
+    expect(renderer.container.textContent).toContain("splits work into extra chats")
 
     fireEvent.click(marksTab)
     expect(marksTab).toHaveAttribute("aria-selected", "true")
@@ -201,8 +204,13 @@ describe("BotMarkSticker", () => {
     expect(link).toHaveAttribute("href", "https://example.com/marks")
 
     expect(rows[1]!.querySelector('[data-slot="bot-mark-note-empty"]')).toHaveTextContent("No note yet")
+    expect(rows[1]!.querySelector('[data-slot="bot-mark-note"] time')).toBeNull()
 
-    const location = renderer.container.querySelector('[title="Alook · #planning"]')!
+    const sourceBox = rows[0]!.querySelector('[data-slot="bot-mark-source"]')!
+    const location = sourceBox.querySelector('[title="Alook · #planning"]')!
+    expect(location).not.toBeNull()
+    expect(location.parentElement).toBe(authorLine.parentElement?.parentElement)
+    expect(noteBox.querySelector('[title="Alook · #planning"]')).toBeNull()
     const locationParts = location.querySelectorAll("span")
     expect([...locationParts].map((part) => part.textContent)).toEqual(["Alook", "·", "#planning"])
   })
@@ -304,5 +312,55 @@ describe("BotMarkSticker", () => {
     expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
+  })
+
+  it("allows .sourceMeta to shrink beside .sourceLocation so long authors never overflow .sourceHead", () => {
+    const longAuthor = "VeryLongCommunityDisplayNameThatMustTruncateCleanly"
+    mocks.result.marks = [
+      mark("long-author", "Check truncation", {
+        server: "EngineeringWorkspace",
+        channel: "design-systems-review",
+        m: {
+          id: "message_long_author",
+          authorId: "author_long",
+          authorName: longAuthor,
+          authorAvatar: "V",
+          content: "Check truncation",
+          createdAt: "2026-09-04T00:00:00.000Z",
+        },
+      }),
+    ]
+    const { renderer } = render()
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+
+    const sourceBox = renderer.container.querySelector('[data-slot="bot-mark-source"]')!
+    const authorLine = sourceBox.querySelector("[data-message-author-line]")!
+    const sourceMeta = authorLine.parentElement!
+    const sourceHead = sourceMeta.parentElement!
+    const location = sourceBox.querySelector('[title="EngineeringWorkspace · #design-systems-review"]')!
+    expect(location.parentElement).toBe(sourceHead)
+    expect(authorLine.querySelector(`[title="${longAuthor}"]`)).toHaveTextContent(longAuthor)
+
+    const dir = path.dirname(fileURLToPath(import.meta.url))
+    const css = fs.readFileSync(path.resolve(dir, "./bot-mark-sticker.module.css"), "utf8")
+    const sourceHeadRule = css.match(/\.sourceHead\s*\{[^}]*\}/)?.[0] ?? ""
+    const sourceMetaRule = css.match(/\.sourceMeta\s*\{[^}]*\}/)?.[0] ?? ""
+    const sourceLocRule = css.match(/\.sourceLocation\s*\{[^}]*\}/)?.[0] ?? ""
+    expect(sourceHeadRule).toContain("display: flex;")
+    expect(sourceHeadRule).toContain("min-width: 0;")
+    expect(sourceMetaRule).toContain("min-width: 0;")
+    expect(sourceMetaRule).toContain("flex-shrink: 1;")
+    expect(sourceMetaRule).not.toContain("flex-shrink: 0;")
+    expect(sourceLocRule).toContain("min-width: 0;")
+    expect(sourceLocRule).toContain("flex-shrink: 1;")
+  })
+
+  it("shows active empty-marks copy when the bot is working without a marked message", () => {
+    Object.assign(mocks.result, { marks: [], hasData: true, isLoading: false, isError: false })
+    const { renderer } = render({ active: true })
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+    expect(renderer.container).toHaveTextContent(
+      "Working without a marked message. Messages this bot marks appear here.",
+    )
   })
 })

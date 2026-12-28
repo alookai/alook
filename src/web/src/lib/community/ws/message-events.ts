@@ -21,7 +21,7 @@ import {
   isForumSidebarParent,
   patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
-import { clearTypingIndicator, typingScopeKey } from "@/lib/community/messages/typing"
+import { clearTypingIndicatorForChannel } from "@/lib/community/messages/typing"
 import type { CommunityWsHandlerContext } from "@/lib/community/ws/handler-context"
 import { appendContiguousTailMessageToWindow, scheduleFocusedMessageGapRepair } from "@/lib/community/messages/message-reconcile"
 import { messageWindowIdentity } from "@/lib/community/messages/message-window"
@@ -368,7 +368,7 @@ export function handleMessageCreate(
     })
   }
 
-  clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
+  clearTypingIndicatorForChannel(queryClient, event.channelId, event.message.authorId)
   invalidateOpenChannelBotTaskDetails(queryClient, {
     kind: "create",
     channelId: event.channelId,

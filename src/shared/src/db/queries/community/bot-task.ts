@@ -228,6 +228,10 @@ const taskTargetCols = {
   messageContent: communityMessage.content,
   messageSeq: communityMessage.seq,
   messageCreatedAt: sql<string>`${communityMessage.createdAt}`.as("message_created_at"),
+  authorId: communityMessage.authorId,
+  authorName: sql<string>`${msgAuthor.name}`.as("author_name"),
+  authorImage: sql<string | null>`${msgAuthor.image}`.as("author_image"),
+  authorAvatarVersion: sql<number | null>`${msgAuthor.avatarVersion}`.as("author_avatar_version"),
   channelName: communityChannel.name,
   channelType: communityChannel.type,
   serverId: communityChannel.serverId,
@@ -366,8 +370,21 @@ export async function listOwnerBotTaskData(
       .limit(maxActivePerBot);
   });
 
-  const doneAuthorVis = createAuthorVisibleBotPlan("lbt_done_avb", opts.ownerUserId, { author: msgAuthor });
-  const recentDoneRead = applyFlatChannelReadableFilter(
+  const doneAuthorVis = createAuthorVisibleBotPlan(
+    "lbt_done_avb",
+    opts.ownerUserId,
+    { author: msgAuthor },
+  );
+  const doneBaseWhere = and(
+    eq(communityBotTaskEvent.ownerUserId, opts.ownerUserId),
+    eq(communityBotTaskEvent.kind, "done"),
+    gte(communityBotTaskEvent.createdAt, opts.doneSinceIso),
+    buildOwnedBotEventIdSql(ownedBotIdsJson),
+    doneAuthorVis.isHumanOrHiddenBotWhere,
+    isNull(communityMessage.deletedAt),
+    anchorCond,
+  );
+  const buildDoneBaseSelect = () =>
     doneAuthorVis.apply(
       db
         .select({
@@ -376,33 +393,100 @@ export async function listOwnerBotTaskData(
           messageId: communityBotTaskEvent.messageId,
           note: communityBotTaskEvent.note,
           createdAt: communityBotTaskEvent.createdAt,
-          messageAuthorIsVisibleBot: doneAuthorVis.isVisibleBotSelect.as("message_author_is_visible_bot"),
+          messageAuthorIsVisibleBot: doneAuthorVis.isVisibleBotSelect.as(
+            "message_author_is_visible_bot",
+          ),
           ...taskTargetCols,
         })
         .from(communityBotTaskEvent)
         .innerJoin(communityMessage, eq(communityBotTaskEvent.messageId, communityMessage.id))
         .innerJoin(msgAuthor, eq(msgAuthor.id, communityMessage.authorId))
         .innerJoin(communityChannel, eq(communityChannel.id, communityBotTaskEvent.channelId)),
-    ),
-    "lbt_done",
-    communityBotTaskEvent.botId,
-  );
-  const recentDoneQuery = recentDoneRead.query
-    .where(and(
-      eq(communityBotTaskEvent.ownerUserId, opts.ownerUserId),
-      eq(communityBotTaskEvent.kind, "done"),
-      gte(communityBotTaskEvent.createdAt, opts.doneSinceIso),
-      buildOwnedBotEventIdSql(ownedBotIdsJson),
-      doneAuthorVis.isHumanOrHiddenBotWhere,
-      isNull(communityMessage.deletedAt),
-      anchorCond,
-      recentDoneRead.where,
-    ))
-    .orderBy(desc(communityBotTaskEvent.createdAt))
-    .limit(maxDone);
+    );
 
-  const [recentDoneEvents, ...perBotResults] = await runBatch(db, [recentDoneQuery, ...perBotQueries]);
+  // Bound raw candidates first and evaluate the multi-join readability filter once
+  // per distinct (bot_id, channel_id) pair; fall back to full filter only if the
+  // bounded window hit maxDone and dropped a revoked-channel row.
+  const rawDoneCte = db.$with("lbt_done_raw").as(
+    buildDoneBaseSelect()
+      .where(doneBaseWhere)
+      .orderBy(desc(communityBotTaskEvent.createdAt))
+      .limit(maxDone),
+  );
+  const distinctPairsCte = db.$with("lbt_done_pairs").as(
+    db
+      .selectDistinct({
+        botId: rawDoneCte.botId,
+        channelId: rawDoneCte.channelId,
+      })
+      .from(rawDoneCte),
+  );
+  const readablePairPlan = applyFlatChannelReadableFilter(
+    db
+      .select({
+        botId: distinctPairsCte.botId,
+        channelId: distinctPairsCte.channelId,
+      })
+      .from(distinctPairsCte)
+      .innerJoin(communityChannel, eq(communityChannel.id, distinctPairsCte.channelId)),
+    "lbt_done",
+    distinctPairsCte.botId,
+  );
+  const readablePairsCte = db.$with("lbt_done_readable").as(
+    readablePairPlan.query.where(readablePairPlan.where),
+  );
+  const recentDoneQuery = db
+    .with(rawDoneCte, distinctPairsCte, readablePairsCte)
+    .select({
+      botId: rawDoneCte.botId,
+      channelId: rawDoneCte.channelId,
+      messageId: rawDoneCte.messageId,
+      note: rawDoneCte.note,
+      createdAt: rawDoneCte.createdAt,
+      messageAuthorIsVisibleBot: rawDoneCte.messageAuthorIsVisibleBot,
+      messageContent: rawDoneCte.messageContent,
+      messageSeq: rawDoneCte.messageSeq,
+      messageCreatedAt: rawDoneCte.messageCreatedAt,
+      authorId: rawDoneCte.authorId,
+      authorName: rawDoneCte.authorName,
+      authorImage: rawDoneCte.authorImage,
+      authorAvatarVersion: rawDoneCte.authorAvatarVersion,
+      channelName: rawDoneCte.channelName,
+      channelType: rawDoneCte.channelType,
+      serverId: rawDoneCte.serverId,
+      parentChannelId: rawDoneCte.parentChannelId,
+      isReadable: sql<number>`CASE WHEN ${readablePairsCte.channelId} IS NOT NULL THEN 1 ELSE 0 END`
+        .as("is_readable"),
+    })
+    .from(rawDoneCte)
+    .leftJoin(
+      readablePairsCte,
+      and(
+        eq(readablePairsCte.botId, rawDoneCte.botId),
+        eq(readablePairsCte.channelId, rawDoneCte.channelId),
+      ),
+    )
+    .orderBy(desc(rawDoneCte.createdAt));
+
+  const [rawRecentDone, ...perBotResults] = await runBatch(db, [recentDoneQuery, ...perBotQueries]);
   const activeMarks = (perBotResults as Array<Awaited<(typeof perBotQueries)[number]>>).flat();
+  const readableDone = rawRecentDone
+    .filter((row) => row.isReadable === 1)
+    .map(({ isReadable: _isReadable, ...row }) => row);
+  const recentDoneEvents =
+    rawRecentDone.length === maxDone && readableDone.length < maxDone
+      ? await (() => {
+          const fullRead = applyFlatChannelReadableFilter(
+            buildDoneBaseSelect(),
+            "lbt_done_fb",
+            communityBotTaskEvent.botId,
+          );
+          return fullRead.query
+            .where(and(doneBaseWhere, fullRead.where))
+            .orderBy(desc(communityBotTaskEvent.createdAt))
+            .limit(maxDone);
+        })()
+      : readableDone;
 
   return { activeMarks, recentDoneEvents };
 }

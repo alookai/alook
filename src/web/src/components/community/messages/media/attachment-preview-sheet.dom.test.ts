@@ -16,6 +16,7 @@ import {
 import type { FileAttachment } from "@/lib/community/models/message"
 import { MAX_PDF_ATTACHMENT_PREVIEW_BYTES } from "@/lib/community/media/attachment-presentation"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
+import { resetTransferCapabilitiesForTest, setTransferCapabilitiesOverrideForTest } from "@/lib/transfer"
 
 vi.mock("@/components/community/shell/community-sheet", () => ({
   CommunitySheet: ({
@@ -91,13 +92,22 @@ async function flush(): Promise<void> {
 }
 
 afterEach(() => {
+  resetTransferCapabilitiesForTest()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe("readAttachmentText", () => {
-  it("rejects denied and oversized responses", async () => {
-    await expect(readAttachmentText(new Response("no", { status: 404 }))).rejects.toThrow("404")
+  it("rejects denied and oversized responses with plain-language errors", async () => {
+    await expect(readAttachmentText(new Response("no", { status: 403 }))).rejects.toThrow(
+      "You don’t have access to this file.",
+    )
+    await expect(readAttachmentText(new Response("no", { status: 404 }))).rejects.toThrow(
+      "This file is no longer available.",
+    )
+    await expect(readAttachmentText(new Response("err", { status: 500 }))).rejects.toThrow(
+      "Couldn’t open this file. Try again or download it instead.",
+    )
     await expect(readAttachmentText(new Response("large", {
       headers: { "content-length": String(1024 * 1024 + 1) },
     }))).rejects.toThrow("too large")
@@ -181,7 +191,7 @@ describe("AttachmentPreviewSheet", () => {
     expect(download.tagName).toBe("BUTTON")
     expect(download.textContent).toContain("Download")
     expect(renderer.container.querySelector("footer")?.contains(download)).toBe(true)
-    expect(renderer.container.querySelector("p")?.textContent).toContain("text/markdown · 128\u00A0B")
+    expect(renderer.container.querySelector("p")?.textContent).toContain("Text · 128\u00A0B")
     await act(async () => {
       download.click()
       await Promise.resolve()
@@ -320,7 +330,7 @@ describe("AttachmentPreviewSheet", () => {
     await flush()
 
     await waitFor(() => expect([...renderer.container.querySelectorAll("p")]
-      .some((node) => node.textContent?.includes("403"))).toBe(true))
+      .some((node) => node.textContent?.includes("You don’t have access to this file."))).toBe(true))
     expect(renderer.container.querySelector(
       '[data-testid="community-attachment-preview-download"]',
     )).not.toBeNull()
@@ -405,5 +415,52 @@ describe("AttachmentPreviewSheet", () => {
     }))
     await flush()
     await waitFor(() => expect(assign).toHaveBeenCalledWith(new URL("/sign-in", "https://alook.test")))
+  })
+
+  it("keeps Save, Share, and Cancel in a single flex-nowrap row on mobile native capabilities", async () => {
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: true,
+      saveVideoToPhotos: true,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    let resolveDownload!: (response: Response) => void
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response("# Hello", { status: 200 }))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveDownload = resolve })))
+    const renderer = render(React.createElement(AttachmentPreviewSheet, {
+      attachment: file(),
+      open: true,
+      onOpenChange: vi.fn(),
+    }))
+    await flush()
+    await waitFor(() => expect(renderer.container.querySelector("[data-markdown]")).not.toBeNull())
+
+    const saveBtn = renderer.container.querySelector<HTMLButtonElement>(
+      '[data-testid="community-attachment-preview-download"]',
+    )!
+    const shareBtn = renderer.container.querySelector<HTMLButtonElement>(
+      '[data-testid="community-attachment-preview-share"]',
+    )!
+    expect(saveBtn.textContent).toBe("Save")
+    expect(shareBtn.textContent).toBe("Share")
+    expect(saveBtn.parentElement?.className).toContain("flex-nowrap")
+    expect(saveBtn.className).toContain("flex-1")
+    expect(shareBtn.className).toContain("flex-1")
+
+    fireEvent.click(saveBtn)
+    await waitFor(() => expect(saveBtn.textContent).toBe("Cancel"))
+    fireEvent.click(saveBtn)
+    resolveDownload(new Response("bytes", { status: 200 }))
+    await flush()
+
+    fireEvent.click(shareBtn)
+    await flush()
   })
 })

@@ -5,17 +5,21 @@ import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./sessi
 
 export const FILE_SAVE_CHUNK_BYTES = 65_536
 export const FILE_SAVE_MAX_BYTES = 100 * 1024 * 1024
+export type MobileFileSaveAction = "save_to_photos" | "save_to_files" | "share_out"
+type FileSaveErrorCode = "busy" | "permission_denied" | "unsupported_media" | "unavailable" | "invalid_request"
 export type FileSaveResult =
   | { status: "started"; destination?: "share" }
   | { status: "saved"; name: string; mime: string; bytes: number; sha256: string; destination: string }
   | { status: "cancelled" }
-  | { status: "error"; code?: "busy"; message: string }
+  | { status: "error"; code?: FileSaveErrorCode; message: string }
 
 export type AttachmentFetchOptions = {
   signal?: AbortSignal
   assertActive?: () => void
   authenticationAccount?: string
   onUnauthorized?: () => Promise<boolean>
+  mobileAction?: MobileFileSaveAction
+  fallbackMime?: string
 }
 
 type FileSource = {
@@ -28,23 +32,47 @@ type FileSource = {
 type NativeReceipt = { attemptId: string; status: string; name: string; mime: string; bytes: number; sha256: string; destination: string }
 
 export function fileSaveMessage(result: FileSaveResult): string | null {
-  if (result.status === "saved") return "Saved"
+  if (result.status === "saved") {
+    if (result.destination === "photos") return "Saved to Photos"
+    if (result.destination === "pictures") return "Saved to Pictures/Alook"
+    if (result.destination === "movies") return "Saved to Movies/Alook"
+    return "Saved"
+  }
   if (result.status === "started") return result.destination === "share" ? "Share sheet opened" : "Download started"
-  if (result.status === "error") return result.code === "busy" ? "Another file is already saving" : "Couldn’t save — retry"
+  if (result.status === "error") {
+    if (result.code === "busy") return "Another file is already saving"
+    if (result.code === "permission_denied") return "Allow Photos access in Settings"
+    if (result.code === "unsupported_media") return "Can’t save this file type to Photos"
+    return "Couldn’t save — retry"
+  }
+  return null
+}
+
+function errorToken(error: unknown): string | null {
+  if (typeof error === "string") return error
+  if (error instanceof Error) return error.message
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string") {
+    return error.code
+  }
   return null
 }
 
 function normalizedError(error: unknown): FileSaveResult {
   if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }
-  if (error === "Save cancelled" || (error instanceof Error && error.message === "Save cancelled")) {
-    return { status: "cancelled" }
+  const token = errorToken(error)
+  if (token === "Save cancelled" || token === "cancelled") return { status: "cancelled" }
+  if (token === "busy") return { status: "error", code: "busy", message: "Another file is already saving" }
+  if (token === "permission_denied") {
+    return { status: "error", code: "permission_denied", message: "Allow Photos access in Settings" }
   }
-  if (error === "busy" || (error instanceof Error && error.message === "busy")) {
-    return { status: "error", code: "busy", message: "Another file is already saving" }
+  if (token === "unsupported_media") {
+    return { status: "error", code: "unsupported_media", message: "Can’t save this file type to Photos" }
   }
-  if (typeof error === "object" && error !== null && "code" in error) {
-    if (error.code === "cancelled") return { status: "cancelled" }
-    if (error.code === "busy") return { status: "error", code: "busy", message: "Another file is already saving" }
+  if (token === "unavailable") {
+    return { status: "error", code: "unavailable", message: "Couldn’t save this file" }
+  }
+  if (token === "invalid_request") {
+    return { status: "error", code: "invalid_request", message: "Couldn’t save this file" }
   }
   return { status: "error", message: "Couldn’t save this file" }
 }
@@ -109,9 +137,41 @@ export function fileSaveName(value: string): string {
   return name.replace(/[.\s]+$/g, "") || "download"
 }
 
-function fileSaveMime(value: string): string {
+const MEDIA_EXTENSION_MIMES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  heic: "image/heic",
+  heif: "image/heif",
+  avif: "image/avif",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+}
+
+function fileSaveMime(value: string, fallbackMime?: string, name?: string): string {
   const mime = value.split(";")[0].trim().toLowerCase()
-  return mime.length <= 127 && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(mime) ? mime : "application/octet-stream"
+  const valid = mime.length <= 127 && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(mime) ? mime : ""
+  if (valid && valid !== "application/octet-stream") return valid
+  if (fallbackMime) {
+    const fallback = fallbackMime.split(";")[0].trim().toLowerCase()
+    if (
+      fallback
+      && fallback !== "application/octet-stream"
+      && fallback.length <= 127
+      && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(fallback)
+    ) {
+      return fallback
+    }
+  }
+  if (name) {
+    const ext = name.split(".").pop()?.toLowerCase() ?? ""
+    if (ext && MEDIA_EXTENSION_MIMES[ext]) return MEDIA_EXTENSION_MIMES[ext]
+  }
+  return valid || "application/octet-stream"
 }
 
 function encodeChunk(bytes: Uint8Array): string {
@@ -172,7 +232,24 @@ async function browserSave(source: FileSource, signal?: AbortSignal): Promise<Fi
   }
 }
 
-async function nativeSave(source: FileSource, signal?: AbortSignal): Promise<FileSaveResult> {
+function isValidSavedDestination(destination: string, mobileAction?: MobileFileSaveAction): boolean {
+  if (mobileAction === "save_to_photos") {
+    return ["photos", "pictures", "movies", "document"].includes(destination)
+  }
+  if (mobileAction === "save_to_files") {
+    return ["files", "document", "downloads"].includes(destination)
+  }
+  if (mobileAction === "share_out") {
+    return ["downloads", "files", "document"].includes(destination)
+  }
+  return ["downloads", "files", "document", "desktop"].includes(destination)
+}
+
+async function nativeSave(
+  source: FileSource,
+  signal?: AbortSignal,
+  mobileAction?: MobileFileSaveAction,
+): Promise<FileSaveResult> {
   if ((source.exactSize !== null && source.exactSize > FILE_SAVE_MAX_BYTES)
     || (source.minSize !== null && source.minSize > FILE_SAVE_MAX_BYTES)) {
     throw new Error("File too large")
@@ -218,14 +295,23 @@ async function nativeSave(source: FileSource, signal?: AbortSignal): Promise<Fil
     if (source.exactSize !== null && bytes !== source.exactSize) throw new Error("Length mismatch")
     if (source.minSize !== null && bytes < source.minSize) throw new Error("Length mismatch")
     abortIfNeeded(signal)
-    const result = await tauriInvoke<NativeReceipt>("file_save_commit", { payload: { attemptId, bytes } })
+    const result = mobileAction
+      ? await tauriInvoke<NativeReceipt>("file_save_commit_action", {
+          payload: { attemptId, bytes, action: mobileAction },
+        })
+      : await tauriInvoke<NativeReceipt>("file_save_commit", { payload: { attemptId, bytes } })
     abortIfNeeded(signal)
     if (result.attemptId !== attemptId) throw new Error("Mismatched save receipt")
     if (result.status === "cancelled") return { status: "cancelled" }
     const sharing = result.status === "started" && result.destination === "share"
-    if ((!sharing && result.status !== "saved") || result.bytes !== bytes || result.name !== source.name
-      || result.mime !== source.mime || !/^[a-f0-9]{64}$/.test(result.sha256)
-      || (!sharing && !["downloads", "files", "document", "desktop"].includes(result.destination))) {
+    if (
+      (!sharing && result.status !== "saved")
+      || result.bytes !== bytes
+      || result.name !== source.name
+      || result.mime !== source.mime
+      || !/^[a-f0-9]{64}$/.test(result.sha256)
+      || (!sharing && !isValidSavedDestination(result.destination, mobileAction))
+    ) {
       throw new Error("Invalid save receipt")
     }
     completed = true
@@ -239,24 +325,36 @@ async function nativeSave(source: FileSource, signal?: AbortSignal): Promise<Fil
   }
 }
 
-async function saveSource(source: FileSource, signal?: AbortSignal): Promise<FileSaveResult> {
+async function saveSource(
+  source: FileSource,
+  signal?: AbortSignal,
+  mobileAction?: MobileFileSaveAction,
+): Promise<FileSaveResult> {
   try {
     abortIfNeeded(signal)
-    return await (isTauri() ? nativeSave(source, signal) : browserSave(source, signal))
+    return await (isTauri() ? nativeSave(source, signal, mobileAction) : browserSave(source, signal))
   } catch (error) {
     return signal?.aborted ? { status: "cancelled" } : normalizedError(error)
   }
 }
 
-export async function saveFile(blob: Blob, name: string, options: { signal?: AbortSignal } = {}): Promise<FileSaveResult> {
+export async function saveFile(
+  blob: Blob,
+  name: string,
+  options: { signal?: AbortSignal; mobileAction?: MobileFileSaveAction; fallbackMime?: string } = {},
+): Promise<FileSaveResult> {
   try {
+    const safeName = fileSaveName(name)
+    const mime = options.mobileAction
+      ? fileSaveMime(blob.type, options.fallbackMime, safeName)
+      : fileSaveMime(blob.type)
     return await saveSource({
-      name: fileSaveName(name),
-      mime: fileSaveMime(blob.type),
+      name: safeName,
+      mime,
       exactSize: blob.size,
       minSize: null,
       stream: blob.stream(),
-    }, options.signal)
+    }, options.signal, options.mobileAction)
   } catch (error) { return normalizedError(error) }
 }
 
@@ -270,19 +368,22 @@ export async function downloadUrl(url: string, name: string, options: Attachment
   try {
     const response = await fetchAttachmentResponse(url, options)
     if (!response.ok) throw new Error("Download failed")
-    const mime = fileSaveMime(response.headers.get("content-type") ?? "")
+    const safeName = fileSaveName(name)
+    const mime = options.mobileAction
+      ? fileSaveMime(response.headers.get("content-type") ?? "", options.fallbackMime, safeName)
+      : fileSaveMime(response.headers.get("content-type") ?? "")
     const length = response.headers.get("content-length")
     const minSize = length !== null && /^\d+$/.test(length) && !response.headers.get("content-encoding") ? Number(length) : null
     if (minSize !== null && !Number.isSafeInteger(minSize)) throw new Error("Invalid length")
     if (minSize !== null && minSize > FILE_SAVE_MAX_BYTES) throw new Error("File too large")
     if (!response.body) throw new Error("Missing response body")
     const result = await saveSource({
-      name: reconcileAnimatedImageExtension(fileSaveName(name), mime),
+      name: reconcileAnimatedImageExtension(safeName, mime),
       mime,
       exactSize: null,
       minSize,
       stream: response.body,
-    }, options.signal)
+    }, options.signal, options.mobileAction)
     options.assertActive?.()
     return result
   } catch (error) {

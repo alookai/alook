@@ -1,7 +1,10 @@
 import { createStore } from "@tanstack/store"
 import { resolveCommunityModulePlan } from "./community-route"
 import { setLastChannel } from "./last-channel"
-import { BUSINESS_UPDATE_MARKER } from "../../service-worker/business-upgrade"
+import {
+  BUSINESS_UPDATE_BUDGET_PARAM,
+  BUSINESS_UPDATE_MARKER,
+} from "../../service-worker/business-upgrade"
 import {
   clearNavigationMemory,
   readNavigationMemory,
@@ -130,6 +133,7 @@ export function resolveCommunityColdEntryDestination({
   if (accountId) setActiveRestore(accountId)
   const entrySearch = new URLSearchParams(search)
   entrySearch.delete(BUSINESS_UPDATE_MARKER)
+  entrySearch.delete(BUSINESS_UPDATE_BUDGET_PARAM)
   if (pathname !== "/c" || entrySearch.size !== 0 || hash !== "") {
     return COMMUNITY_COLD_ENTRY_FALLBACK
   }

@@ -319,7 +319,10 @@ export { UntrustedRuntimeConfigSchema } from "./community/runtime-config-schema"
 export type {
   RuntimeReasoningDescriptor,
 } from "./community/bot-reasoning-effort";
-export { resolveReasoningEffort } from "./community/bot-reasoning-effort";
+export {
+  formatReasoningEffortLabel,
+  resolveReasoningEffort,
+} from "./community/bot-reasoning-effort";
 
 export {
   MODEL_SELECT_DEFAULT,
@@ -384,6 +387,8 @@ export type {
   BotAddedFrame,
   BotUpdatedFrame,
   BotRemovedFrame,
+  SidechatDeletedFrame,
+  SidechatRenamedFrame,
 } from "./community/ws-events";
 
 export type {
@@ -421,6 +426,8 @@ export type {
   CommunityFriendReject,
   CommunityFriendRemove,
   CommunityFriendBlock,
+  CommunityFriendUnblock,
+  CommunityMessageMarkChanged,
   FriendApprovalPayload,
   CommunityPresenceUpdate,
   CommunityPresenceSnapshot,

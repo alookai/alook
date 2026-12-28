@@ -6,6 +6,7 @@ import { matchesGlob, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
+import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
 import {
   ALL_LANGUAGES,
   ALL_LANGUAGES_JSON,
@@ -798,7 +799,8 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "static-checks-web-typecheck",
+      "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-web-bundles", "desktop-rust-linux", "desktop-rust", "desktop-apple", "desktop-ios",
       "desktop-android", "ui-e2e-build", "e2e-ui", "e2e-ui-mobile-webkit", "update-gate", "ui-perf-budget",
@@ -874,9 +876,10 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain(`${daemonCondition}\n        run: pnpm --filter @alook/daemon run test:integration`)
   })
 
-  it("consolidates static work, shards @alook/web lint, and enforces blocking Knip steps", () => {
+  it("consolidates static work, shards @alook/web lint and typecheck, and enforces blocking Knip steps", () => {
     const staticChecks = ciJob("static-checks")
     const webLint = ciJob("static-checks-web-lint")
+    const webTypecheck = ciJob("static-checks-web-typecheck")
     expect(ciWorkflow).not.toMatch(/^  quality:/m)
     expect(ciWorkflow).not.toMatch(/^  knip:/m)
     expect(ciWorkflow).not.toMatch(/^  build:/m)
@@ -888,16 +891,37 @@ describe("CI workflow graph", () => {
     expect(knipStep).toBeDefined()
     expect(knipStep).toContain("--plan-group knip_tasks")
     expect(knipStep).not.toMatch(/\bcontinue-on-error\s*:/)
-    expect(staticChecks).toContain("--plan-group static_tasks --exclude-task=@alook/web#lint")
+    expect(staticChecks).toContain(
+      "--plan-group static_tasks --exclude-task=@alook/web#lint --exclude-task=@alook/web#typecheck",
+    )
     expect(staticChecks).toContain("--plan-group build_tasks")
     expect(staticChecks).toContain("--plan-group knip_tasks")
     expect(webLint).toContain("shard: [1, 2, 3, 4]")
     expect(webLint).toContain("node scripts/ci/runners/run-web-lint.mjs --shard \"${{ matrix.shard }}/${{ matrix.total }}\"")
+    expect(webTypecheck).toContain(`shard: [${Object.keys(WEB_TYPECHECK_SHARDS).join(", ")}]`)
+    expect(webTypecheck).toContain(
+      "if: needs.scope.outputs.run_static_checks == 'true' "
+        + "&& contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#typecheck')",
+    )
+    expect(webTypecheck).toContain("cache: pnpm")
+    expect(webTypecheck).toContain("pnpm install --frozen-lockfile")
+    expect(webTypecheck).not.toContain("web-nm-v3-")
+    expect(webTypecheck).toContain("node scripts/ci/runners/run-web-typecheck.mjs --shard \"${{ matrix.shard }}\"")
+    expect(webTypecheck).toContain(
+      "if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'",
+    )
+    expect(webTypecheck.indexOf("Restore TypeScript incremental cache")).toBeGreaterThan(
+      webTypecheck.indexOf("pnpm install --frozen-lockfile"),
+    )
   })
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux", "app-packed-artifact"]) {
+    for (const job of [
+      "auth-build", "static-checks", "static-checks-web-lint", "static-checks-web-typecheck",
+      "storybook-audit", "test-linux-unit", "test-linux-runtime", "test-linux-native", "test-linux",
+      "app-packed-artifact",
+    ]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
@@ -937,7 +961,7 @@ describe("CI workflow graph", () => {
     const jobs = dbWorkflow.slice(dbWorkflow.indexOf("\njobs:\n"))
     expect([...jobs.matchAll(/^  ([a-z][a-z0-9-]*):$/gm)].map((match) => match[1])).toEqual(["check"])
     expect(jobs.match(/- run: pnpm check:db-queries --require-complete$/gm)).toHaveLength(1)
-    expect(jobs).toContain("uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    expect(jobs).toMatch(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/m)
     expect(jobs).toContain("key: db-query-check-v1-${{ runner.os }}-${{ steps.input-hash.outputs.hash }}")
     expect(jobs).not.toContain("restore-keys")
     expect(jobs).toContain("if: ${{ github.event_name != 'workflow_dispatch' }}")
@@ -1412,23 +1436,25 @@ describe("Turbo CI execution", () => {
     "storybook-audit",
   ]
 
-  it("isolates Turbo cache writes per job, splits zone Next caches, restricts per-SHA saves to main, and caches Chromium, WebKit, tsc, web-nm, PrevRelease, and merge CLIs", () => {
-    // 3 chromium + 1 sharded chromium/webkit + 1 webkit + 8 web-nm + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 19 static caches
+  it(
+    "isolates Turbo caches, gates main-only saves, and caches Chromium, WebKit, tsc, web-nm, Gradle, and PrevRelease",
+    () => {
+    // 5 playwright + 1 prev-release-web + 2 d1-migrated + 1 ui-perf-seed + 1 ci-ts + 1 pw-merge-cli = 11 static caches
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(playwrightCachedJobs.length + webNmCachedJobs.length + 7)
-    // 11 main-only restore/save pairs: 7 turbo + 1 tsc-buildinfo + 1 vitest-fs + 2 next-e2e
-    expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 4)
-    expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 4)
+      .toHaveLength(playwrightCachedJobs.length + 7)
+    // Main-only restore/save: 7 turbo + 2 tsc-buildinfo + 1 vitest-fs + 2 next-e2e + 1 gradle-v1 + 8 web-nm (1 save)
+    expect(ciWorkflow.match(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/gm))
+      .toHaveLength(cachedJobs.length + webNmCachedJobs.length + 6)
+    expect(ciWorkflow.match(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/gm))
+      .toHaveLength(cachedJobs.length + 7)
     expect(ciJob("app-packed-artifact")).not.toContain("path: .turbo/cache")
     expect(ciWorkflow).not.toContain("playwright-chromium-webkit-")
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition, job).toContain("path: .turbo/cache")
       expect(definition, job).toContain("id: turbo-cache")
-      expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
-      expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      expect(definition, job).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
+      expect(definition, job).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
       if (job === "test-linux-unit") {
         expect(definition, job).toContain(
           "if: github.ref == 'refs/heads/main' && needs.scope.outputs.execution_mode != 'main-smoke' && steps.turbo-cache.outputs.cache-hit != 'true'",
@@ -1459,12 +1485,21 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'")
     for (const job of webNmCachedJobs) {
       const definition = ciJob(job)
+      expect(definition, job).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
       expect(definition, job).toContain("key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
       expect(definition, job).toContain("src/queue-worker/node_modules")
       expect(definition, job).toContain("src/sdk/node_modules")
       expect(definition, job).toContain("src/ui-perf-check/node_modules")
       expect(definition, job).toContain("node scripts/ci/runners/check-web-nm-cache.mjs")
       expect(definition, job).not.toContain("cache: pnpm")
+      if (job === "scope") {
+        expect(definition, job).toContain(
+          "if: github.ref == 'refs/heads/main' && steps.web-nm-cache.outputs.cache-hit != 'true'",
+        )
+        expect(definition, job).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
+      } else {
+        expect(definition, job).not.toContain("Save Web workspace node_modules cache")
+      }
     }
     expect(ciJob("storybook-audit")).not.toContain("web-nm-v3-")
     const linuxUnit = ciJob("test-linux-unit")
@@ -1504,7 +1539,7 @@ describe("Turbo CI execution", () => {
     ]
     for (const rustJob of rustJobs) {
       const def = ciJob(rustJob)
-      expect(def, rustJob).toContain("uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0")
+      expect(def, rustJob).toMatch(/uses: Swatinem\/rust-cache@[a-f0-9]{40}(?:\s+#.*)?$/m)
       expect(def, rustJob).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}")
     }
     expect(ciJob("desktop-rust-linux")).toContain("shared-key: desktop-rust")
@@ -1517,8 +1552,18 @@ describe("Turbo CI execution", () => {
       "pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts",
     )
     expect(ciJob("desktop-ios")).not.toContain("cache: pnpm")
-    expect(ciJob("desktop-android")).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
-    expect(ciJob("desktop-android")).not.toContain("cache: pnpm")
+    const desktopAndroid = ciJob("desktop-android")
+    expect(desktopAndroid).toContain("pnpm install --filter @alook/desktop... --frozen-lockfile --ignore-scripts")
+    expect(desktopAndroid).not.toContain("cache: pnpm")
+    expect(desktopAndroid).not.toContain("cache: gradle")
+    expect(desktopAndroid).toContain("id: gradle-cache")
+    expect(desktopAndroid).toContain("key: gradle-v1-${{ runner.os }}-${{ runner.arch }}-")
+    expect(desktopAndroid).toContain("restore-keys: |\n            gradle-v1-${{ runner.os }}-${{ runner.arch }}-")
+    expect(desktopAndroid).toContain(
+      "if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'",
+    )
+    expect(desktopAndroid).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
+    expect(desktopAndroid).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
     const appPacked = ciJob("app-packed-artifact")
     expect(appPacked.indexOf("oven-sh/setup-bun")).toBeGreaterThan(appPacked.indexOf("e2e-build-artifact.mjs verify"))
     for (const job of playwrightCachedJobs) {
@@ -1634,6 +1679,10 @@ describe("Turbo CI execution", () => {
         [39, 187, "19:00:00", `node-cache-Windows-x64-pnpm-${hash64New}`],
         [40, 120, "17:00:00", `setup-java-Linux-x64-gradle-${hash64}`],
         [41, 121, "19:00:00", `setup-java-Linux-x64-gradle-${hash64New}`],
+        [47, 458, "17:00:00", `gradle-v1-Linux-X64-${hash64}`],
+        [48, 459, "19:00:00", `gradle-v1-Linux-X64-${hash64New}`],
+        [49, 2, "18:00:00", `tsc-buildinfo-Linux-X64-static-checks-web-typecheck-app-${hash64}-${shaOld}`],
+        [50, 2, "19:00:00", `tsc-buildinfo-Linux-X64-static-checks-web-typecheck-app-${hash64}-${shaNew}`],
         [22, 410, "17:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64}`],
         [27, 412, "19:00:00", `web-nm-v2-Linux-X64-node22.23.5-${hash64New}`],
         [23, 506, "17:00:00", `node-cache-Linux-x64-pnpm-${hash64}`],
@@ -1663,7 +1712,7 @@ describe("Turbo CI execution", () => {
       .map((line) => Number(line.split("\t")[0]))
       .sort((a, b) => a - b)
     expect(prunedIds).toEqual([
-      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45,
+      1, 5, 7, 9, 11, 13, 14, 15, 17, 19, 22, 23, 29, 30, 32, 34, 36, 38, 40, 42, 43, 45, 47, 49,
     ])
   })
 
@@ -1885,6 +1934,7 @@ describe("Turbo CI execution", () => {
     expect(rootPackageJson.devDependencies["@vitest/coverage-v8"]).toBe(rootPackageJson.devDependencies.vitest)
     expect(rootVitestConfig).toContain('provider: "istanbul"')
     expect(rootVitestConfig).toContain('"src/**/*.{ts,tsx,js,jsx}"')
+    expect(rootVitestConfig).toContain('"src/desktop/scripts/**/*.mjs"')
     expect(rootVitestConfig).toContain('"**/test-runtime/**"')
     expect(rootVitestConfig).toContain('"**/test-harness.ts"')
     expect(rootVitestConfig).toContain('"**/react-dom-harness.ts"')
@@ -1950,6 +2000,9 @@ describe("Turbo CI execution", () => {
     expect(linux).toContain("--output-blobs-dir .vitest-reports")
     expect(linux).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
     expect(linux).toContain("verify-coverage-plan.mjs")
+    expect(linux).toContain("report-changed-patch-coverage.mjs")
+    expect(linux).toContain("--min-pct 95")
+    expect(linux).toContain("fetch-depth: 2")
     expect(linux).toContain("coverage/coverage-final.json")
     const upload = linux.match(/      - name: Upload unit execution evidence\n[\s\S]*?(?=\n      - name:|$)/)?.[0] || ""
     const reports = upload.match(/          path: \|\n((?:            [^\n]+\n)+)/)?.[1]
@@ -1987,8 +2040,30 @@ describe("Turbo CI execution", () => {
     expect(linux.match(/codecov\/codecov-action/g)).toHaveLength(1)
     expect(linux).toContain("files: ./coverage/coverage-final.json")
     expect(linux).toContain("fail_ci_if_error: true")
-    const phases = ["Download unit shard artifacts", "Merge unit shard receipts and coverage", "Verify selected coverage", "Upload unit execution evidence", "Upload coverage"].map(phase => linux.indexOf("- name: " + phase))
+    const phases = [
+      "Download unit shard artifacts",
+      "Merge unit shard receipts and coverage",
+      "Verify selected coverage",
+      "Enforce changed patch coverage",
+      "Upload unit execution evidence",
+      "Upload coverage",
+    ].map(phase => linux.indexOf("- name: " + phase))
     expect(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1]!))).toBe(true)
+    const patchStep = linux.match(
+      /      - name: Enforce changed patch coverage\n[\s\S]*?(?=\n      - name:|$)/,
+    )?.[0] || ""
+    expect(patchStep).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
+    expect(patchStep).toContain('DISPATCH_MODE" == "characterization"')
+    expect(patchStep).toContain('EVENT_NAME" == "pull_request" || "$EVENT_NAME" == "merge_group"')
+    expect(patchStep).toContain("git rev-parse --verify HEAD^2")
+    expect(patchStep).toContain('DIFF_BASE="$(git rev-parse HEAD^1)"')
+    expect(patchStep).toContain("node scripts/ci/runners/report-changed-patch-coverage.mjs")
+    expect(patchStep).toContain("--base \"$DIFF_BASE\"")
+    expect(patchStep).toContain("--min-pct 95")
+    const coverageUpload = linux.match(
+      /      - name: Upload coverage plan evidence\n[\s\S]*?(?=\n      - name:|$)/,
+    )?.[0] || ""
+    expect(coverageUpload).toContain("${{ runner.temp }}/patch-coverage-report.json")
     expect(ciWorkflow).not.toMatch(/^  coverage:/m)
     expect(rootPackageJson.scripts).not.toHaveProperty("coverage:workers")
   })
@@ -2486,7 +2561,16 @@ describe("Desktop image clipboard", () => {
           "allow-mobile-share-out-text",
         ],
       }),
+      expect.objectContaining({
+        identifier: "mobile-share-in-dev",
+        local: true,
+        windows: ["main"],
+        platforms: ["android", "iOS"],
+        remote: { urls: ["http://localhost:3000"] },
+        permissions: ["mobile-share-in"],
+      }),
     ])
+    expect(desktopConfig.app.security.capabilities).toContain("mobile-share-in-mobile")
   })
 })
 
@@ -2557,7 +2641,7 @@ describe("Mobile release availability", () => {
       "xcrun altool --upload-app",
     ])
     expect(mobileReleaseWorkflow).toMatch(/uses: actions\/upload-artifact@[a-f0-9]{40}(?:\s+#.*)?$/m)
-    expect(parseBumpArgs(["patch", "--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
+    expect(parseBumpArgs(["--mobile", "--notes", "# Mobile\n- Fix"]).includeMobile).toBe(true)
     expectContainsAll(bumpScript, [
       "src/desktop/.deploy-version-mobile",
       "automatic TestFlight upload",
@@ -3476,8 +3560,16 @@ describe("Release upgrade gate contract", () => {
   it("executes smoke-cache-reset probe scripts cleanly without ReferenceError and surfaces timeout/rejection sentinels", async () => {
     const vm = await import("node:vm")
     const probes = await import("../../../src/desktop/scripts/smoke-cache-reset-probes.mjs")
-    const runProbe = async (overrides: { swReject?: boolean; cachesReject?: boolean } = {}) => {
+    const runProbe = async (overrides: {
+      swReject?: boolean
+      cachesReject?: boolean
+      metaContent?: string | null
+      headScripts?: string[]
+      bodyScripts?: string[]
+      hydrated?: boolean
+    } = {}) => {
       const reports: Array<Record<string, unknown>> = []
+      const toScriptNodes = (scripts?: string[]) => (scripts ?? []).map((textContent) => ({ textContent }))
       const ctx = {
         setTimeout,
         clearTimeout,
@@ -3488,6 +3580,7 @@ describe("Release upgrade gate contract", () => {
         String,
         JSON,
         MessageChannel,
+        __ALOOK_HYDRATED__: overrides.hydrated ? 1 : undefined,
         navigator: {
           serviceWorker: {
             controller: null,
@@ -3508,9 +3601,17 @@ describe("Release upgrade gate contract", () => {
           },
         },
         document: {
+          readyState: "complete",
+          head: overrides.headScripts !== undefined
+            ? { querySelectorAll: (s: string) => (s === "script" ? toScriptNodes(overrides.headScripts) : []) }
+            : undefined,
           body: { innerText: "" },
-          querySelector: () => null,
-          querySelectorAll: () => [],
+          querySelector: (s: string) =>
+            s === 'meta[name="alook-web-build"]' && overrides.metaContent
+              ? { getAttribute: () => overrides.metaContent }
+              : null,
+          querySelectorAll: (s: string) =>
+            s === "script" ? toScriptNodes([...(overrides.headScripts ?? []), ...(overrides.bodyScripts ?? [])]) : [],
         },
         localStorage: { getItem: () => null },
         location: { href: "http://127.0.0.1/c" },
@@ -3542,6 +3643,42 @@ describe("Release upgrade gate contract", () => {
       swProbeTimedOut: true,
       cachesTimedOut: true,
       cacheKeys: null,
+    })
+
+    // Pin boot-script fallback against real buildPreHydrationBootGuardScript()
+    // (React 19 clearContainer detaches <meta> while keeping <script>).
+    const { buildPreHydrationBootGuardScript } = await import("../../../src/web/src/lib/web-build")
+    const realBootScript = buildPreHydrationBootGuardScript("0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2", 26)
+    const metaProbe = (await runProbe({
+      metaContent: "head-build-1",
+      headScripts: [realBootScript],
+      hydrated: true,
+    }))[0]
+    expect(metaProbe).toMatchObject({
+      buildId: "head-build-1",
+      buildIdSource: "meta",
+      readyState: "complete",
+      hydrated: true,
+    })
+    expect((await runProbe({
+      metaContent: null,
+      headScripts: ['let B="unrelated"', realBootScript],
+      bodyScripts: ['let B="body-noise"'],
+      hydrated: true,
+    }))[0]).toMatchObject({
+      buildId: "0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2",
+      buildIdSource: "boot-script",
+      hydrated: true,
+    })
+    // Head-first scan ignores body-only flight scripts when head exists;
+    // trapped meta wins; missing sentinel stays fail-closed.
+    expect((await runProbe({ metaContent: null, headScripts: [], bodyScripts: [realBootScript] }))[0]).toMatchObject({
+      buildId: null,
+      buildIdSource: null,
+    })
+    expect((await runProbe({ metaContent: "TRAPPED_STALE_SHELL", headScripts: [realBootScript] }))[0]).toMatchObject({
+      buildId: "TRAPPED_STALE_SHELL",
+      buildIdSource: "meta",
     })
 
     const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
@@ -3791,6 +3928,237 @@ describe("Release upgrade gate contract", () => {
     const trappedRes = await fetchedResponse!
     expect(trappedRes.status).toBe(200)
     expect(await trappedRes.text()).toContain("TRAPPED_STALE_SHELL")
+  })
+
+  it("hardens Windows EBWebView teardown across token checks, orphan PIDs, clamping, and single fallback", async () => {
+    const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
+    const smokeDir = "D:\\tmp\\alook-smk-deadbeef"
+
+    for (const bad of ["", "C:", "D:\\", "short", "a:b123456", "bad space dir"]) {
+      expect(serverMod.extractWindowsSmokeProfileToken(bad)).toBeNull()
+    }
+    expect(serverMod.extractWindowsSmokeProfileToken(smokeDir)).toBe("alook-smk-deadbeef")
+
+    // Resolves PowerShell via SystemRoot (or powershell.exe fallback), filters *:0/malformed tracked IDs,
+    // exercises defaultRunPowerShell via injected execFile, and fails safe on errors.
+    let execFileCall: {
+      exe: string
+      args: string[]
+      opts: { env?: Record<string, string | undefined>; timeout?: number; windowsHide?: boolean }
+    } | null = null
+    const listed = await serverMod.listWindowsWebViewProcesses(
+      smokeDir,
+      ["42:639000000000000000", "99:0", "100:has space", "101:bad,comma"],
+      {
+        env: { SystemRoot: "C:\\Windows" },
+        timeoutMs: 3_200,
+        execFile: (
+          exe: string,
+          args: string[],
+          opts: { env?: Record<string, string | undefined>; timeout?: number; windowsHide?: boolean },
+          cb: (error: Error | null, stdout?: string) => void,
+        ) => {
+          execFileCall = { exe, args, opts }
+          cb(null, "42:639000000000000000\r\n99:0\r\n")
+        },
+      },
+    )
+    expect(listed).toEqual(["42:639000000000000000", "99:0"])
+    expect(execFileCall?.exe).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    expect(execFileCall?.opts.windowsHide).toBe(true)
+    expect(execFileCall?.opts.timeout).toBe(3_200)
+    expect(execFileCall?.opts.env?.ALOOK_SMOKE_PROFILE_TOKEN).toBe("alook-smk-deadbeef")
+    expect(execFileCall?.opts.env?.ALOOK_SMOKE_TRACKED_PIDS).toBe("42:639000000000000000")
+    expect(execFileCall?.args.join(" ")).not.toContain("alook-smk-deadbeef")
+    expect(execFileCall?.args.join(" ")).toContain("-ErrorAction Stop")
+
+    const enoentResult = await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      env: {},
+      execFile: (
+        _exe: string,
+        _args: string[],
+        _opts: unknown,
+        cb: (error: Error | null, stdout?: string) => void,
+      ) => {
+        cb(Object.assign(new Error("spawn powershell.exe ENOENT"), { code: "ENOENT" }))
+      },
+    })
+    expect(enoentResult).toBeNull()
+
+    let fallbackExec = ""
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      env: {},
+      runPowerShell: async (exe: string) => {
+        fallbackExec = exe
+        return ""
+      },
+    })).toEqual([])
+    expect(fallbackExec).toBe("powershell.exe")
+    expect(await serverMod.listWindowsWebViewProcesses("C:\\", [])).toBeNull()
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      runPowerShell: async () => "42:bad space",
+    })).toBeNull()
+    expect(await serverMod.listWindowsWebViewProcesses(smokeDir, [], {
+      runPowerShell: async () => {
+        throw new Error("powershell unavailable")
+      },
+    })).toBeNull()
+
+    // Dynamically accumulates orphaned child PIDs across root exit, exercises post-settle relock, and clamps timeout.
+    let clock = 0
+    let scriptCacheLockedOnce = true
+    let relockedOnce = false
+    const seenTracked: string[][] = []
+    const seenTimeouts: number[] = []
+    const responses = [["100:t0", "101:t0"], ["101:t0"], [], []]
+    const logs: string[] = []
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-orphan", {
+      platform: "win32",
+      timeoutMs: 2_000,
+      trackedProcesses: ["100:t0"],
+      now: () => clock,
+      sleep: async (ms: number) => { clock += ms },
+      isFileLocked: (filePath: string) => {
+        const normalized = filePath.replace(/\\/g, "/")
+        if (scriptCacheLockedOnce && normalized.endsWith("Service Worker/ScriptCache/index")) {
+          scriptCacheLockedOnce = false
+          return true
+        }
+        if (!relockedOnce && seenTracked.length === 3 && normalized.endsWith("EBWebView/lockfile")) {
+          relockedOnce = true
+          return true
+        }
+        return false
+      },
+      listProcesses: async (_dir: string, tracked: string[], opts: { timeoutMs: number }) => {
+        seenTracked.push(tracked)
+        seenTimeouts.push(opts.timeoutMs)
+        return responses.shift() ?? []
+      },
+      log: (line: string) => logs.push(line),
+    })
+    expect(scriptCacheLockedOnce).toBe(false)
+    expect(relockedOnce).toBe(true)
+    expect(seenTracked).toHaveLength(4)
+    expect(seenTracked[1]).toEqual(["100:t0", "101:t0"])
+    expect(seenTimeouts.every((ms) => ms >= 500 && ms <= 2_000)).toBe(true)
+    expect(
+      logs.some((line) => line.includes("locks & processes released") && line.includes("processChecks=4")),
+    ).toBe(true)
+
+    // PowerShell unavailable exercises real defaultIsFileLocked (existing + missing)
+    // and swRequests cleanly in one temp dir.
+    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const tmpSmokeDir = mkdtempSync(`${tmpdir()}/alook-smk-locktest-`)
+    try {
+      mkdirSync(`${tmpSmokeDir}/EBWebView`, { recursive: true })
+      writeFileSync(`${tmpSmokeDir}/EBWebView/lockfile`, "")
+      writeFileSync(`${tmpSmokeDir}/sw.js`, "// sw")
+      let fallbackClock = 0
+      let listCalls = 0
+      await serverMod.waitForWindowsWebViewTeardown(tmpSmokeDir, "win-fallback", {
+        platform: "win32",
+        now: () => fallbackClock,
+        sleep: async (ms: number) => { fallbackClock += ms },
+        listProcesses: async () => {
+          listCalls += 1
+          return null
+        },
+        log: () => {},
+      })
+      expect(listCalls).toBe(1)
+
+      const swController = serverMod.createReleaseServerController(
+        {
+          PrevRelease: {
+            key: "PrevRelease",
+            outDir: tmpSmokeDir,
+            mainBuildId: "build-prev-1234",
+            schemaVersion: 26,
+          },
+        },
+        { push: () => {} },
+      )
+      expect(swController.state.stats.swRequests).toBe(0)
+      let swBody = ""
+      const originalLog = console.log
+      console.log = () => {}
+      try {
+        await swController.handleRequest(
+          { method: "GET", url: "/sw.js" },
+          { writeHead: () => {}, end: (body: string | Buffer) => { swBody = String(body) } },
+        )
+      } finally {
+        console.log = originalLog
+      }
+      expect(swBody).toBe("// sw")
+      expect(swController.state.stats.swRequests).toBe(1)
+      swController.resetCounters()
+      expect(swController.state.stats.swRequests).toBe(0)
+    } finally {
+      rmSync(tmpSmokeDir, { recursive: true, force: true })
+    }
+
+    // After processCheckDisabled=true, subsequent unlocked iterations skip listProcesses
+    // and timeout reports lastLockedPath.
+    let relockTimeoutClock = 0
+    const relockTimeoutLogs: string[] = []
+    let fallbackRelockListCalls = 0
+    let lockfilePass = 0
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-fallback-relock", {
+      platform: "win32",
+      timeoutMs: 1_400,
+      now: () => relockTimeoutClock,
+      sleep: async (ms: number) => { relockTimeoutClock += ms },
+      isFileLocked: (filePath: string) => {
+        if (!filePath.replace(/\\/g, "/").endsWith("EBWebView/lockfile")) return false
+        lockfilePass += 1
+        // Pass 1 (iter 1 top): unlocked -> listProcesses returns null. Pass 2 (iter 1 settle): locked.
+        // Pass 3 (iter 2 top): unlocked -> must NOT re-call listProcesses. Pass 4+: stays locked until deadline.
+        return lockfilePass === 2 || lockfilePass >= 4
+      },
+      listProcesses: async () => {
+        fallbackRelockListCalls += 1
+        return null
+      },
+      log: (line: string) => relockTimeoutLogs.push(line),
+    })
+    expect(fallbackRelockListCalls).toBe(1)
+    expect(lockfilePass).toBeGreaterThanOrEqual(4)
+    expect(
+      relockTimeoutLogs.some(
+        (line) =>
+          line.includes("teardown still busy") &&
+          line.includes("lockfile") &&
+          line.includes("processChecks=1"),
+      ),
+    ).toBe(true)
+
+    // Non-Windows is a no-op; deadline expiry logs warning and clamps PowerShell timeout floor to 500ms.
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "darwin-noop", {
+      platform: "darwin",
+      listProcesses: async () => { throw new Error("unexpected call on darwin") },
+    })
+    let busyClock = 0
+    const busyLogs: string[] = []
+    const busyTimeouts: number[] = []
+    await serverMod.waitForWindowsWebViewTeardown(smokeDir, "win-busy", {
+      platform: "win32",
+      timeoutMs: 400,
+      now: () => busyClock,
+      sleep: async (ms: number) => { busyClock += ms },
+      isFileLocked: () => false,
+      listProcesses: async (_dir: string, _tracked: string[], opts: { timeoutMs: number }) => {
+        busyTimeouts.push(opts.timeoutMs)
+        return ["77:t0"]
+      },
+      log: (line: string) => busyLogs.push(line),
+    })
+    expect(busyTimeouts).toEqual([500, 500])
+    expect(
+      busyLogs.some((line) => line.includes("teardown still busy") && line.includes("remainingProcesses=1")),
+    ).toBe(true)
   })
 })
 

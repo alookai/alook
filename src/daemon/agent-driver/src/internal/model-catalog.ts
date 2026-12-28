@@ -2,9 +2,19 @@ import type { RuntimeReasoningCatalog } from "../contract.js";
 import { asRecord } from "./utils.js";
 
 export const RUNTIME_MODEL_CATALOG_MAX = 1024;
+export const REASONING_EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 const RUNTIME_MODEL_ID_MAX = 100;
 const ACP_DISPLAY_NAME_MAX = 256;
 const ACP_OPTION_NESTING_MAX = 16;
+
+export function compareReasoningEffort(a: string, b: string): number {
+  const rankA = (REASONING_EFFORT_ORDER as readonly string[]).indexOf(a);
+  const rankB = (REASONING_EFFORT_ORDER as readonly string[]).indexOf(b);
+  if (rankA !== -1 && rankB !== -1) return rankA - rankB;
+  if (rankA !== -1) return -1;
+  if (rankB !== -1) return 1;
+  return 0;
+}
 
 export interface AcpSelectOption {
   readonly value: string;

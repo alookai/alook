@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentDriverSdk } from "@alook/agent-driver";
 import { SAFE_MODEL_ARG_RE } from "@alook/agent-driver/adapter-author";
+import { PROVIDER_MODEL_FORMAT_ERROR } from "@alook/shared";
 import { MODEL_NAME_REGEX } from "@alook/shared/runtime-config";
 import { validateCloneOverride } from "./clone-validation.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
@@ -229,6 +230,7 @@ function createTestCloneRuntime(opts: TestCloneRuntimeOptions = {}) {
     stuckTurnTimeoutMs: opts.stuckTurnTimeoutMs,
     softDeleteTtlMs: opts.softDeleteTtlMs,
     softDeleteGcIntervalMs: opts.softDeleteGcIntervalMs,
+    ownerDmHttp: { retryDelaysMs: [] },
     onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
     onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
     onError: opts.onError,
@@ -2828,7 +2830,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     for (const backend of ["opencode", "pi", "pi-durable"] as const) {
       expect(() =>
         validateCloneOverride({ backend, model: "gpt-5" }, "claude", undefined),
-      ).toThrow(/provider\/model/i);
+      ).toThrow(PROVIDER_MODEL_FORMAT_ERROR);
       expect(
         validateCloneOverride({ backend, model: "openai/gpt-5" }, "claude", undefined),
       ).toEqual({ backendId: backend, model: "openai/gpt-5" });

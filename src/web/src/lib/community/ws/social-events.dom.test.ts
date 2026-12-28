@@ -41,21 +41,34 @@ import {
 } from "../../../test/community-ws/test-harness"
 
 const desktopMode = vi.hoisted(() => ({ value: true }))
+const webNotifEnabled = vi.hoisted(() => ({ value: false }))
 const notificationMocks = vi.hoisted(() => ({
   resolve: vi.fn(),
   show: vi.fn(async () => undefined),
   dismissConversation: vi.fn(async () => undefined),
   clearDesktop: vi.fn(async () => undefined),
+  showWeb: vi.fn(async () => undefined),
+  dismissWebConversation: vi.fn(async () => undefined),
+  clearWeb: vi.fn(async () => undefined),
 }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, isDesktop: vi.fn(() => desktopMode.value) }
 })
+vi.mock("@/lib/community/notifications/system-notification-candidate", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/community/notifications/system-notification-candidate")
+  >("@/lib/community/notifications/system-notification-candidate")
+  notificationMocks.resolve.mockImplementation(actual.resolveSystemNotificationCandidate)
+  return {
+    ...actual,
+    resolveSystemNotificationCandidate: notificationMocks.resolve,
+  }
+})
 vi.mock("@/lib/community/notifications/desktop-system-notification", async () => {
   const actual = await vi.importActual<typeof import("@/lib/community/notifications/desktop-system-notification")>(
     "@/lib/community/notifications/desktop-system-notification",
   )
-  notificationMocks.resolve.mockImplementation(actual.resolveDesktopSystemNotificationCandidate)
   return {
     ...actual,
     resolveDesktopSystemNotificationCandidate: notificationMocks.resolve,
@@ -64,9 +77,22 @@ vi.mock("@/lib/community/notifications/desktop-system-notification", async () =>
     clearDesktopSystemNotificationsForViewer: notificationMocks.clearDesktop,
   }
 })
+vi.mock("@/lib/community/notifications/web-system-notification", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/web-system-notification")>(
+    "@/lib/community/notifications/web-system-notification",
+  )
+  return {
+    ...actual,
+    isWebNotificationsEnabled: vi.fn(() => webNotifEnabled.value),
+    showWebSystemNotification: notificationMocks.showWeb,
+    dismissWebSystemNotificationConversation: notificationMocks.dismissWebConversation,
+    clearWebSystemNotificationsForViewer: notificationMocks.clearWeb,
+  }
+})
 
 beforeEach(async () => {
   desktopMode.value = true
+  webNotifEnabled.value = false
   await resetCommunityWsHarness()
 })
 afterEach(cleanupCommunityWsHarness)
@@ -199,6 +225,7 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     { type: "community:friend.reject", friendshipId: "f_1" },
     { type: "community:friend.remove", friendshipId: "f_1" },
     { type: "community:friend.block", userId: "u_a" },
+    { type: "community:friend.unblock", userId: "u_a" },
   ])("$type invalidates Friends and reconciles canonical attention once", async (event) => {
     await mountHook()
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
@@ -481,5 +508,134 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       if (childLease) releaseInboxReadReservationSurface(childLease)
       vi.useRealTimers()
     }
+  })
+
+  it("invalidates message mark queries on community:message_mark.changed", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:message_mark.changed",
+      messageId: "m_mark_1",
+      channelId: "ch_1",
+      marked: true,
+    }))
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.messageMarked("m_mark_1"),
+      exact: true,
+      refetchType: "active",
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.inboxMarked(),
+      exact: true,
+      refetchType: "active",
+    })
+  })
+
+  it("un-revokes blocked 1:1 DM on friend.unblock while preserving mutual-block revocation", async () => {
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    ingestDms(registry, {
+      conversations: [
+        dmListRowFixture({
+          id: "dm_u_a",
+          userId: "u_a",
+          name: "Alice",
+          discriminator: "0001",
+          avatar: "A",
+          avatarVersion: 0,
+          status: "offline",
+          preview: "hello",
+        }, "u_me"),
+      ],
+    })
+    await mountHook({ viewerUserId: "u_me" })
+
+    // 1. Peer blocks viewer -> DM revoked; peer unblocks viewer -> DM un-revoked.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.block",
+      userId: "u_a",
+    }))
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+    }))
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(false)
+
+    // 2. Mutual block: viewer blocks u_a; peer unblocks viewer -> DM stays revoked and blocked row stays.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.block",
+      userId: "u_a",
+      blockedByViewer: true,
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(true)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(true)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+
+    // 3. Viewer unblocks u_a from another tab -> blocked row removed and DM un-revoked.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:friend.unblock",
+      userId: "u_a",
+      unblockedByViewer: true,
+    }))
+    expect(registry.collections.friendships.has("blocked:u_a")).toBe(false)
+    expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(false)
+  })
+
+  it("shows and dismisses browser web notifications when enabled outside desktop/mobile Tauri", async () => {
+    desktopMode.value = false
+    webNotifEnabled.value = true
+    await mountHook({ viewerUserId: "u_me" })
+
+    await capturedOnMessage!(await batchFor("m_web_1", [
+      messageCreate("dm_web", "m_web_1"),
+      unreadBump("dm_web", "u_me"),
+    ]))
+    await vi.waitFor(() => expect(notificationMocks.showWeb).toHaveBeenCalledOnce())
+    expect(notificationMocks.show).not.toHaveBeenCalled()
+
+    const fetchMock = getCommunityApiFetchMock()
+    const original = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith("/api/community/users/me/read-state")) {
+        return Promise.resolve({
+          revision: 6,
+          readStates: [{
+            channelId: "dm_web",
+            lastReadMessageId: "m_web_1",
+            lastReadAt: "2026-10-01T00:00:00.000Z",
+            lastReadSeq: 1,
+          }],
+        })
+      }
+      return original(...args)
+    })
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:read_state.advanced",
+      revision: 6,
+      inboxChanged: true,
+    }))
+    await vi.waitFor(() =>
+      expect(notificationMocks.dismissWebConversation).toHaveBeenCalledWith("u_me", "dm_web"),
+    )
+
+    fetchMock.mockImplementation((...args: unknown[]) => {
+      if (String(args[0]).startsWith("/api/community/users/me/read-state")) {
+        return Promise.resolve({ revision: 7, readStates: [] })
+      }
+      return original(...args)
+    })
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:inbox.changed",
+      revision: 7,
+      inboxChanged: true,
+      reason: "read_all",
+    }))
+    await vi.waitFor(() => expect(notificationMocks.clearWeb).toHaveBeenCalledWith("u_me"))
   })
 })

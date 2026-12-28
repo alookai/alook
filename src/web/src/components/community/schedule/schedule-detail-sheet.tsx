@@ -165,20 +165,21 @@ function BoundMessageSection({
       </div>
 
       {unavailable ? (
-        <div role="status" className="flex items-start gap-2.5 text-sm">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="font-medium text-foreground">
-              Original message is unavailable
-            </span>
-            <span className="text-xs leading-relaxed text-muted-foreground">
-              {source.unavailableReason
-                ?? (canAskBot
-                  ? "This message was deleted or your bot lost access to its channel. "
-                    + "Ask your bot below to pick a new chat or cancel this task."
-                  : "This message was deleted or your bot lost access to its channel.")}
-            </span>
-          </div>
+        <div role="status" className="flex min-w-0 flex-col gap-1 text-sm">
+          <span className="font-medium text-foreground">
+            <TriangleAlertIcon
+              className="mr-1.5 inline-block size-4 align-[-0.2em] text-warning"
+              aria-hidden
+            />
+            Original message is unavailable
+          </span>
+          <span className="text-xs leading-relaxed text-muted-foreground">
+            {source.unavailableReason
+              ?? (canAskBot
+                ? "This message was deleted or your bot lost access to its channel. "
+                  + "Ask your bot below to pick a new chat or cancel this task."
+                : "This message was deleted or your bot lost access to its channel.")}
+          </span>
         </div>
       ) : boundMessage?.status === "loading" ? (
         <BoundMessageSkeleton />
@@ -287,7 +288,7 @@ export function ScheduleDetailSheet({
           {askingBot
             ? "Opening chat…"
             : sourceUnavailable
-              ? `Ask ${event.creator.name} to re-link chat`
+              ? `Ask ${event.creator.name} to pick a new chat`
               : `Ask ${event.creator.name} to update or cancel`}
         </Button>
       ) : undefined}

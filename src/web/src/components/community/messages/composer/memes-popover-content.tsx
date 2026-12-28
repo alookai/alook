@@ -84,7 +84,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
         <span className="px-0.5 text-xs font-medium text-muted-foreground">Memes</span>
         <IconButton
           variant="outline" size="icon" type="button" data-testid={tid.memesUploadButton}
-          tooltip="Upload sticker" aria-label="Upload sticker" disabled={upload.isPending}
+          tooltip="Upload meme" aria-label="Upload meme" disabled={upload.isPending}
           onClick={() => fileInputRef.current?.click()} className="size-8 shrink-0 rounded-lg"
         >
           {upload.isPending ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Plus className="size-4" />}
@@ -115,7 +115,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   onPointerLeave={hoverCapable ? () => setHover(false) : undefined}
                 >
                   <button
-                    type="button" data-testid={tid.memeTile(meme.id)} aria-label="Send sticker"
+                    type="button" data-testid={tid.memeTile(meme.id)} aria-label="Send meme"
                     onFocus={hoverCapable ? () => setHover(true) : undefined}
                     onBlur={hoverCapable ? () => setHover(false) : undefined}
                     onPointerDown={(e) => {
@@ -134,7 +134,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   >
                     <img
                       src={playAnimated ? meme.url : resolveMemePreviewUrl(meme)}
-                      alt="Sticker" width={meme.width ?? undefined} height={meme.height ?? undefined}
+                      alt="Meme" width={meme.width ?? undefined} height={meme.height ?? undefined}
                       loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} className="max-h-full max-w-full object-contain select-none"
                     />
                   </button>
@@ -145,7 +145,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
                   )}
                   {hoverCapable && (
                     <IconButton
-                      type="button" variant="ghost" size="icon" tooltip="Remove sticker" aria-label="Remove sticker"
+                      type="button" variant="ghost" size="icon" tooltip="Remove meme" aria-label="Remove meme"
                       onClick={(e) => { e.stopPropagation(); handleDelete(meme) }}
                       className="pointer-events-none absolute top-1 right-1 grid size-5 cursor-pointer place-items-center rounded-md border border-border/70 bg-background/90 text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/tile:pointer-events-auto group-hover/tile:opacity-100 group-focus-within/tile:pointer-events-auto group-focus-within/tile:opacity-100 hover:bg-destructive/15 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                     >
@@ -160,7 +160,7 @@ export function MemesPopoverContent({ open = true, onSelectMeme, onClose }: Meme
               return (
                 <button
                   key={meme.slug} type="button" data-testid={tid.memeTile(meme.slug)}
-                  aria-label={`Send ${meme.label} sticker`} title={meme.label}
+                  aria-label={`Send ${meme.label} meme`} title={meme.label}
                   onClick={() => pickMeme(meme)}
                   className="flex aspect-square cursor-pointer items-center justify-center overflow-hidden rounded-lg p-0.5 transition-colors hover:bg-accent/70 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
                 >

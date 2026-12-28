@@ -1,4 +1,11 @@
-import { AutomationMessageSentSchema, AutomationSetupInputSchema, AutomationSetupResultSchema, canonicalCommunityUserImage, formatHandle, ROLES, WS_EVENTS } from "@alook/shared"
+import {
+  AutomationMessageSentSchema,
+  AutomationSetupInputSchema,
+  AutomationSetupResultSchema,
+  formatHandle,
+  ROLES,
+  WS_EVENTS,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { z } from "zod"
 import type { ApiAutomationSetupPermission } from "../types"
@@ -11,6 +18,7 @@ import {
   fanOutToUsers,
   type ApiFanoutDeps,
 } from "./fanout"
+import { projectMemberJoinMember } from "./actor-egress"
 import { createServerForUser } from "./server-domain"
 
 const ServerReceiptSchema = z.object({
@@ -88,16 +96,18 @@ export async function runAutomationSetup(
         type: WS_EVENTS.MEMBER_JOIN,
         serverId: server.id,
         online: botOnline,
-        member: {
+        member: projectMemberJoinMember({
           id: member.id,
           userId: bot.id,
           name: owned.name,
           discriminator: owned.discriminator,
-          avatar: canonicalCommunityUserImage(bot.id, owned.image, owned.avatarVersion),
+          image: owned.image,
           avatarVersion: owned.avatarVersion,
           role: ROLES.MEMBER,
           joinedAt: member.joinedAt,
-        },
+          isBot: true,
+          ownerHideMyBots: member.hideMyBots,
+        }),
       })
     }
 

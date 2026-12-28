@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
+import { resolveOwnedBotOnlineState } from "@/lib/community/bots/bot-activity-status"
 import { BotCardView } from "./bot-card-view"
 import { MachineQuotaSummary } from "./bot-quota-summary"
 import type { BotListController, BotMachineGroup } from "./bot-list-types"
@@ -109,10 +110,13 @@ export function renderBotMachineGroup(
       </div>
       <div data-bot-machine-cards="" className="flex flex-col gap-3" hidden={collapsed}>
         {bots.map((bot) => {
-          const online = bot.isActive
-            && controller.profilesByUserId.get(bot.id)?.presence === "online"
+          const { online, statusKnown } = resolveOwnedBotOnlineState(
+            bot,
+            controller.profilesByUserId.get(bot.id)?.presence,
+            controller.botRuntimeById?.get(bot.id),
+            controller.botRuntimeHydrated,
+          )
           const activePending = controller.pendingActiveBotIds.has(bot.id)
-          const statusKnown = bot.isActive === false || bot.isActive !== undefined && controller.profilesByUserId.get(bot.id)?.presence !== undefined
           return (
             <BotCardView
               key={bot.id}

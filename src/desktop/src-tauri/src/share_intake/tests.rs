@@ -1,0 +1,287 @@
+use super::*;
+use serde_json::json;
+
+fn temp_root(label: &str) -> PathBuf {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).unwrap();
+    let suffix = bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let path = std::env::temp_dir().join(format!("alook-share-in-{label}-{suffix}"));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write_staged_batch(
+    root: &Path,
+    batch_id: &str,
+    manifest: serde_json::Value,
+    files: &[(&str, &[u8])],
+) {
+    let dir = root.join(batch_id);
+    fs::create_dir_all(&dir).unwrap();
+    for (name, bytes) in files {
+        fs::write(dir.join(name), bytes).unwrap();
+    }
+    fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+#[test]
+fn parses_inputs_with_camel_case_and_denies_unknown_fields() {
+    let ok_chunk: ReadChunkInput = parse_json_input(&InvokeBody::Json(json!({
+        "batchId": "22222222-2222-4222-8222-222222222222",
+        "fileId": "item-0",
+        "offset": 0,
+        "length": 1024
+    })))
+    .unwrap();
+    assert_eq!(ok_chunk.length, 1024);
+
+    assert!(parse_json_input::<ReadChunkInput>(&InvokeBody::Json(json!({
+        "batchId": "22222222-2222-4222-8222-222222222222",
+        "fileId": "item-0",
+        "offset": 0,
+        "length": 1024,
+        "extra": true
+    })))
+    .is_err());
+
+    let ok_ack: BatchIdInput = parse_json_input(&InvokeBody::Json(json!({
+        "batchId": "22222222-2222-4222-8222-222222222222"
+    })))
+    .unwrap();
+    assert_eq!(ok_ack.batch_id, "22222222-2222-4222-8222-222222222222");
+
+    assert!(parse_json_input::<BatchIdInput>(&InvokeBody::Json(json!({
+        "batchId": "22222222-2222-4222-8222-222222222222",
+        "unexpected": 1
+    })))
+    .is_err());
+
+    let ok_unlisten: UnlistenInput =
+        parse_json_input(&InvokeBody::Json(json!({ "registrationId": 7 }))).unwrap();
+    assert_eq!(ok_unlisten.registration_id, 7);
+    assert!(parse_json_input::<UnlistenInput>(&InvokeBody::Raw(vec![1, 2])).is_err());
+}
+
+#[test]
+fn validates_uuid_v4_staged_names_urls_and_mimes() {
+    assert!(valid_uuid_v4("22222222-2222-4222-8222-222222222222"));
+    assert!(!valid_uuid_v4("22222222-2222-3222-8222-222222222222"));
+    assert!(!valid_uuid_v4("22222222-2222-4222-1222-222222222222"));
+    assert!(!valid_uuid_v4("../etc/passwd"));
+
+    assert!(valid_staged_name("item-0.bin"));
+    assert!(valid_staged_name("item-9.bin"));
+    assert!(!valid_staged_name("item-10.bin"));
+    assert!(!valid_staged_name("item-01.bin"));
+    assert!(!valid_staged_name("../item-0.bin"));
+
+    assert_eq!(
+        normalize_optional_url(Some("https://example.com/c/1".into())).unwrap(),
+        Some("https://example.com/c/1".into())
+    );
+    assert!(normalize_optional_url(Some("javascript:alert(1)".into())).is_err());
+    assert!(normalize_optional_url(Some("file:///etc/passwd".into())).is_err());
+    assert!(normalize_optional_url(Some("data:text/plain,hi".into())).is_err());
+
+    assert_eq!(normalize_mime("IMAGE/JPEG; quality=90"), "image/jpeg");
+    assert_eq!(normalize_mime("*/*"), "application/octet-stream");
+}
+
+#[test]
+fn peeks_oldest_valid_batch_reads_chunks_and_cleans_up() {
+    let root = temp_root("lifecycle");
+    let now = 1_700_000_000_000u64;
+    let expired_id = "11111111-1111-4111-8111-111111111111";
+    let older_id = "22222222-2222-4222-8222-222222222222";
+    let newer_id = "33333333-3333-4333-8333-333333333333";
+
+    write_staged_batch(
+        &root,
+        expired_id,
+        json!({
+            "batchId": expired_id,
+            "receivedAtMs": now - SHARE_IN_TTL_MS - 1,
+            "text": "stale"
+        }),
+        &[],
+    );
+    write_staged_batch(
+        &root,
+        older_id,
+        json!({
+            "batchId": older_id,
+            "receivedAtMs": now - 10_000,
+            "text": "Hello",
+            "url": "https://example.com/docs",
+            "files": [{
+                "fileId": "item-0",
+                "stagedName": "item-0.bin",
+                "name": "../../photo.png",
+                "mime": "image/png",
+                "bytes": 10,
+                "width": 320,
+                "height": 240
+            }],
+            "truncatedFileCount": 2
+        }),
+        &[("item-0.bin", b"0123456789")],
+    );
+    write_staged_batch(
+        &root,
+        newer_id,
+        json!({
+            "batchId": newer_id,
+            "receivedAtMs": now - 1_000,
+            "text": "Later"
+        }),
+        &[],
+    );
+
+    let batch = peek_oldest_valid_batch(&root, now).unwrap().unwrap();
+    assert!(!root.join(expired_id).exists());
+    assert_eq!(batch.batch_id, older_id);
+    assert_eq!(batch.text.as_deref(), Some("Hello"));
+    assert_eq!(batch.url.as_deref(), Some("https://example.com/docs"));
+    assert_eq!(batch.truncated_file_count, Some(2));
+    assert_eq!(batch.files.len(), 1);
+    assert_eq!(batch.files[0].name, "photo.png");
+
+    let chunk1 = read_batch_chunk(
+        &root,
+        &ReadChunkInput {
+            batch_id: older_id.into(),
+            file_id: "item-0".into(),
+            offset: 0,
+            length: 4,
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(chunk1.offset, 0);
+    assert_eq!(STANDARD.decode(&chunk1.data).unwrap(), b"0123");
+    assert!(!chunk1.eof);
+
+    let chunk2 = read_batch_chunk(
+        &root,
+        &ReadChunkInput {
+            batch_id: older_id.into(),
+            file_id: "item-0".into(),
+            offset: 4,
+            length: 16,
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(chunk2.offset, 4);
+    assert_eq!(STANDARD.decode(&chunk2.data).unwrap(), b"456789");
+    assert!(chunk2.eof);
+
+    assert!(read_batch_chunk(
+        &root,
+        &ReadChunkInput {
+            batch_id: older_id.into(),
+            file_id: "item-0".into(),
+            offset: 0,
+            length: SHARE_IN_MAX_CHUNK_BYTES + 1,
+        },
+        now,
+    )
+    .is_err());
+
+    delete_batch(&root, older_id).unwrap();
+    assert!(!root.join(older_id).exists());
+    let next = peek_oldest_valid_batch(&root, now).unwrap().unwrap();
+    assert_eq!(next.batch_id, newer_id);
+
+    discard_all_batches(&root).unwrap();
+    assert!(peek_oldest_valid_batch(&root, now).unwrap().is_none());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinked_staged_files_and_purges_malformed_batches() {
+    use std::os::unix::fs::symlink;
+
+    let root = temp_root("symlink");
+    let now = 1_700_000_000_000u64;
+    let secret = root.join("outside.txt");
+    fs::write(&secret, b"secret-bytes").unwrap();
+
+    let bad_id = "44444444-4444-4444-8444-444444444444";
+    let dir = root.join(bad_id);
+    fs::create_dir_all(&dir).unwrap();
+    symlink(&secret, dir.join("item-0.bin")).unwrap();
+    fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "batchId": bad_id,
+            "receivedAtMs": now,
+            "files": [{
+                "fileId": "item-0",
+                "stagedName": "item-0.bin",
+                "name": "secret.txt",
+                "mime": "text/plain",
+                "bytes": 12
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert!(read_batch_chunk(
+        &root,
+        &ReadChunkInput {
+            batch_id: bad_id.into(),
+            file_id: "item-0".into(),
+            offset: 0,
+            length: 12,
+        },
+        now,
+    )
+    .is_err());
+    assert!(peek_oldest_valid_batch(&root, now).unwrap().is_none());
+    assert!(!dir.exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn preserves_fresh_in_flight_staging_dir_and_purges_stale_or_invalid_manifests() {
+    let root = temp_root("staging-race");
+    let now_ms = 1_700_000_000_000u64;
+    let now_sys = SystemTime::now();
+
+    let in_flight_id = "55555555-5555-4555-8555-555555555555";
+    let in_flight_dir = root.join(in_flight_id);
+    fs::create_dir_all(&in_flight_dir).unwrap();
+    fs::write(in_flight_dir.join("item-0.bin"), b"streaming-bytes").unwrap();
+
+    let invalid_id = "66666666-6666-4666-8666-666666666666";
+    let invalid_dir = root.join(invalid_id);
+    fs::create_dir_all(&invalid_dir).unwrap();
+    fs::write(invalid_dir.join("manifest.json"), b"{not-valid-json").unwrap();
+
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, now_sys)
+        .unwrap()
+        .is_none());
+    assert!(in_flight_dir.exists());
+    assert!(in_flight_dir.join("item-0.bin").exists());
+    assert!(!invalid_dir.exists());
+
+    let skewed_now = now_sys - Duration::from_secs(10);
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, skewed_now)
+        .unwrap()
+        .is_none());
+    assert!(in_flight_dir.exists());
+
+    let stale_now = now_sys + Duration::from_secs(SHARE_IN_STAGING_GRACE_SECS + 1);
+    assert!(peek_oldest_valid_batch_at(&root, now_ms, stale_now)
+        .unwrap()
+        .is_none());
+    assert!(!in_flight_dir.exists());
+
+    let _ = fs::remove_dir_all(&root);
+}

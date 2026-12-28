@@ -263,6 +263,7 @@ pub fn mobile_transfer_capabilities(
         save_video_to_photos: true,
         save_to_files: true,
         share_out: true,
+        share_in: cfg!(target_os = "android"),
         copy_image: true,
         max_file_bytes: MAX_BYTES,
         max_copy_image_bytes: MAX_PNG_BYTES as u64,

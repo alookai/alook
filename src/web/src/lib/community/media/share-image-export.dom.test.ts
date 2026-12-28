@@ -163,4 +163,9 @@ describe("share-image-export", () => {
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(write).toHaveBeenCalledTimes(1)
   })
+
+  it("formats mobile native generic copy and download error copy concisely", () => {
+    expect(shareImageErrorMessage(new Error("boom"), "copy", true)).toBe("Couldn’t copy — try Save instead")
+    expect(shareImageErrorMessage(new Error("boom"), "download", true)).toBe("Couldn’t save")
+  })
 })

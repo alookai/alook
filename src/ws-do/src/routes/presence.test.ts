@@ -492,6 +492,54 @@ describe("ws-do router", () => {
     })
   })
 
+  describe("POST /presence/room-change", () => {
+    const fetchPresence = (req: Request) =>
+      suite.handler.fetch(req, suite.env as Parameters<typeof suite.handler.fetch>[1])
+
+    it("syncs single and batched user presence updates to deduplicated room:server DOs", async () => {
+      suite.doMock.stubFetch.mockResolvedValue(Response.json({ ok: true, notified: 1 }))
+
+      const single = await fetchPresence(new Request("http://localhost/presence/room-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverIds: ["srv-1", "srv-2", "srv-1"], userId: "bot-1", online: true }),
+      }))
+      expect(single.status).toBe(200)
+      await expect(single.json()).resolves.toEqual({ ok: true, servers: 2 })
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("room:server:srv-1")
+      expect(suite.doMock.idFromName).toHaveBeenCalledWith("room:server:srv-2")
+      const [req1] = suite.doMock.stubFetch.mock.calls[0] as [Request]
+      expect(new URL(req1.url).pathname).toBe("/room/presence-change")
+      expect(await req1.json()).toEqual({ userId: "bot-1", online: true })
+
+      suite.doMock.stubFetch.mockClear()
+      const batch = await fetchPresence(new Request("http://localhost/presence/room-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverIds: ["srv-1"], userIds: ["bot-1", "bot-2"], online: false }),
+      }))
+      expect(batch.status).toBe(200)
+      const [req2] = suite.doMock.stubFetch.mock.calls[0] as [Request]
+      expect(await req2.json()).toEqual({ userIds: ["bot-1", "bot-2"], online: false })
+    })
+
+    it.each([
+      ["invalid json", "not-json"],
+      ["non-object", JSON.stringify(["srv-1"])],
+      ["empty serverIds", JSON.stringify({ serverIds: [], userId: "bot-1", online: true })],
+      ["invalid userId", JSON.stringify({ serverIds: ["srv-1"], userId: "", online: true })],
+      ["non-boolean online", JSON.stringify({ serverIds: ["srv-1"], userId: "bot-1", online: "yes" })],
+    ])("returns 400 on %s", async (_label, body) => {
+      const res = await fetchPresence(new Request("http://localhost/presence/room-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      }))
+      expect(res.status).toBe(400)
+      expect(suite.doMock.stubFetch).not.toHaveBeenCalled()
+    })
+  })
+
   describe("POST /presence/owned-bot-runtime", () => {
     it("routes owned-bot-runtime to Owner User DO and rejects invalid payloads", async () => {
       const snapshot = { bots: { bot_1: { activityState: "running", workingClones: 2, totalClones: 3 } } }
@@ -511,6 +559,38 @@ describe("ws-do router", () => {
         body: JSON.stringify({ ownerUserId: "" }),
       }), suite.env as any)
       expect(bad.status).toBe(400)
+
+      // Mutation path: offline_machine forwards target header + JSON body to Owner User DO.
+      const fetchOwned = (req: Request) =>
+        suite.handler.fetch(req, suite.env as Parameters<typeof suite.handler.fetch>[1])
+      suite.doMock.stubFetch.mockClear()
+      suite.doMock.stubFetch.mockResolvedValueOnce(Response.json({ sent: 1, changed: true }))
+      const mutRes = await fetchOwned(new Request("http://localhost/presence/owned-bot-runtime", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ownerUserId: "u_owner",
+          mutation: { op: "offline_machine", machineId: "cm_1" },
+        }),
+      }))
+      expect(mutRes.status).toBe(200)
+      const [mutReq] = suite.doMock.stubFetch.mock.calls[0] as [Request]
+      expect(mutReq.url).toBe("http://internal/owned-bot-runtime")
+      expect(mutReq.headers.get("x-alook-internal-user-target")).toBe("u_owner")
+      await expect(mutReq.json()).resolves.toEqual({ op: "offline_machine", machineId: "cm_1" })
+
+      for (const badBody of [
+        JSON.stringify({ ownerUserId: "u_owner", mutation: { op: "unknown", machineId: "cm_1" } }),
+        JSON.stringify({ ownerUserId: "u_owner", mutation: "bad" }),
+        JSON.stringify([]),
+      ]) {
+        const badMut = await fetchOwned(new Request("http://localhost/presence/owned-bot-runtime", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: badBody,
+        }))
+        expect(badMut.status).toBe(400)
+      }
     })
   })
 

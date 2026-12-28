@@ -40,7 +40,7 @@ export interface StoredEmailReplyRef {
   createdAt: string;
 }
 
-export interface StoredEmailApprovalAttachmentMeta {
+interface StoredEmailApprovalAttachmentMeta {
   filename: string;
   contentType: string;
   sha256: string;

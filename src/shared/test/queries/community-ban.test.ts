@@ -196,7 +196,7 @@ describe("communityBan queries & atomic invite enforcement", () => {
       await banQueries.unbanUserFromServer(db, "srv-1", "bob");
       const joined = await inviteQueries.useInvite(db, "tok-limited", "bob");
       expect(joined).not.toBeNull();
-      expect(joined?.member.userId).toBe("bob");
+      expect(joined?.member?.userId).toBe("bob");
       const [afterJoined] = await db
         .select({ uses: communityServerInvite.uses })
         .from(communityServerInvite)

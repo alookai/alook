@@ -47,4 +47,11 @@ describe("safe redirect paths", () => {
     expect(safeRedirectPath(null)).toBe("/c/me");
     expect(safeRedirectPath(undefined, "/c/me/machines")).toBe("/c/me/machines");
   });
+
+  it("strips internal service-worker update query params from safe paths", () => {
+    expect(safeRedirectPath("/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1")).toBe("/c");
+    expect(
+      safeRedirectPath("/c/me?tab=active&__alook_schema_update=26%3Ab1&__alook_update_budget=2"),
+    ).toBe("/c/me?tab=active");
+  });
 });

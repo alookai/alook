@@ -56,7 +56,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
 
   await sheet.getByTestId(tid.botTriggersTab("webhook")).click()
-  await expect(sheet.getByText("Choose a source")).toBeVisible()
+  await expect(sheet.getByText("Connect an app")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("github"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("stripe"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("openai"))).toBeVisible()
@@ -229,7 +229,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   await sheet.getByTestId(tid.botWebhookDelete(webhookId)).click()
   await alice.page.getByRole("button", { name: "Delete trigger" }).click()
-  await expect(sheet.getByText("Choose a source")).toBeVisible()
+  await expect(sheet.getByText("Connect an app")).toBeVisible()
 
   await alice.page.setViewportSize({ width: 1280, height: 800 })
   await sheet.getByRole("button", { name: "Close" }).click()

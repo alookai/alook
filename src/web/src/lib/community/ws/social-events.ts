@@ -3,6 +3,8 @@ import {
   isMobile,
   type CommunityFriendAccept,
   type CommunityFriendBlock,
+  type CommunityFriendUnblock,
+  type CommunityMessageMarkChanged,
   type CommunityFriendReject,
   type CommunityFriendRemove,
   type CommunityFriendRequest,
@@ -25,17 +27,24 @@ import { communityKeys } from "@/lib/query-keys"
 import {
   clearDesktopSystemNotificationsForViewer,
   dismissDesktopSystemNotificationConversation,
-  resolveDesktopSystemNotificationCandidate,
   showDesktopSystemNotification,
 } from "@/lib/community/notifications/desktop-system-notification"
+import { resolveSystemNotificationCandidate } from "@/lib/community/notifications/system-notification-candidate"
 import {
   clearMobileSystemNotificationsForViewer,
   dismissMobileSystemNotificationConversation,
 } from "@/lib/community/notifications/mobile-system-notification"
+import {
+  clearWebSystemNotificationsForViewer,
+  dismissWebSystemNotificationConversation,
+  isWebNotificationsEnabled,
+  showWebSystemNotification,
+} from "@/lib/community/notifications/web-system-notification"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { deferFocusedUnreadAttentionReconcile } from "@/hooks/community/inbox-read-reservation"
 import { waitForInFlightOwnReadIfContiguous } from "@/hooks/community/read-coordinator"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { absorbPassiveUnreadBumpInMemory, applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
 
 export function handleReadStateAdvanced(
@@ -68,6 +77,8 @@ function dismissAdvancedNativeConversations(
       }
     } else if (isMobile()) {
       void dismissMobileSystemNotificationConversation(viewerId, row.channelId).catch(() => undefined)
+    } else {
+      void dismissWebSystemNotificationConversation(viewerId, row.channelId).catch(() => undefined)
     }
   }
 }
@@ -77,7 +88,7 @@ function applyReadStateEnvelope(
   context: SocialEventContext,
 ) {
   const viewerId = context.viewerUserIdRef.current
-  const shouldDismissNative = Boolean(viewerId && (isDesktop() || isMobile()))
+  const shouldDismissNative = Boolean(viewerId)
   const previousReadSeq = new Map<string, number>()
   if (shouldDismissNative) {
     const registry = getCommunityDbRegistry(context.queryClient)
@@ -95,6 +106,7 @@ function applyReadStateEnvelope(
       if (event.type === "community:inbox.changed" && event.reason === "read_all") {
         if (isDesktop()) void clearDesktopSystemNotificationsForViewer(viewerId).catch(() => undefined)
         else if (isMobile()) void clearMobileSystemNotificationsForViewer(viewerId).catch(() => undefined)
+        else void clearWebSystemNotificationsForViewer(viewerId).catch(() => undefined)
         return
       }
       dismissAdvancedNativeConversations(viewerId, context, previousReadSeq, snapshot.readStates)
@@ -164,17 +176,22 @@ export function handleUnreadBump(
     if (!deferredFocused) {
       scheduleAccountAttentionReconcile(queryClient, { channelId: event.channelId, messageId: evidence?.messageId })
     }
-    if (!event.passive && evidence && isDesktop()) {
-      void resolveDesktopSystemNotificationCandidate(
-        evidence.messageEvent,
-        event,
-        viewerId,
-        queryClient,
-      ).then((candidate) => {
-        if (candidate && viewerUserIdRef.current === viewerId) {
-          return showDesktopSystemNotification(candidate)
-        }
-      }).catch(() => undefined)
+    if (!event.passive && evidence) {
+      const desktop = isDesktop()
+      const web = !desktop && !isMobile() && isWebNotificationsEnabled(viewerId)
+      if (desktop || web) {
+        void resolveSystemNotificationCandidate(
+          evidence.messageEvent,
+          event,
+          viewerId,
+          queryClient,
+        ).then((candidate) => {
+          if (!candidate || viewerUserIdRef.current !== viewerId) return
+          return desktop
+            ? showDesktopSystemNotification(candidate)
+            : showWebSystemNotification(candidate)
+        }).catch(() => undefined)
+      }
     }
   }
 }
@@ -185,6 +202,7 @@ type FriendEvent =
   | CommunityFriendReject
   | CommunityFriendRemove
   | CommunityFriendBlock
+  | CommunityFriendUnblock
 
 export function handleFriendEvent(
   event: FriendEvent,
@@ -203,7 +221,32 @@ export function handleFriendEvent(
     const registry = getCommunityDbRegistry(queryClient)
     if (registry) applyCommunityDmBlockAccess(registry, event.userId, true)
     removeDmReactionDetails(queryClient)
+  } else if (event.type === "community:friend.unblock") {
+    const registry = getCommunityDbRegistry(queryClient)
+    if (
+      registry
+      && (event.unblockedByViewer === true
+        || !readCommunityCollectionRow(registry, "friendships", `blocked:${event.userId}`))
+    ) {
+      applyCommunityDmBlockAccess(registry, event.userId, false)
+    }
   }
+}
+
+export function handleMessageMarkChanged(
+  event: CommunityMessageMarkChanged,
+  { queryClient }: SocialEventContext,
+) {
+  void queryClient.invalidateQueries({
+    queryKey: communityKeys.messageMarked(event.messageId),
+    exact: true,
+    refetchType: "active",
+  })
+  void queryClient.invalidateQueries({
+    queryKey: communityKeys.inboxMarked(),
+    exact: true,
+    refetchType: "active",
+  })
 }
 
 export function handleMentionCreate(

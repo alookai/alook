@@ -9,7 +9,7 @@ type FieldRule =
   | { type: "boolean" }
   | { type: "string_array"; maxItems: number; maxChars: number; values?: readonly string[] };
 
-export interface DaemonLogPolicyEntry {
+interface DaemonLogPolicyEntry {
   header: string;
   message: string;
   scope: "machine" | "target";

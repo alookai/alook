@@ -1,10 +1,12 @@
+import { ALOOK_DOC_MAX_BYTES, ALOOK_PAGE_STATE_MAX_BYTES } from "@alook/shared";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
-import type { PiiProxy } from "../pii/proxy.js";
+import { PiiError } from "../pii/evaluator.js";
+import { checkJsonValueForPii, checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
 import {
   decodeAttachmentHeaderFilename,
@@ -20,7 +22,10 @@ import {
 
 const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-export const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
+const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
+const STATE_SCAN_MAX_BYTES = 2 * ALOOK_PAGE_STATE_MAX_BYTES + 16 * 1024;
+const PAGE_PASS_STATUSES = new Set([400, 403, 404, 429, 503, 504]);
 
 function mapAttachmentErrorStatus(status: number): number {
   return status === 403 || status === 404 || status === 503 || status === 504 ? status : 502;
@@ -68,7 +73,7 @@ export function resolveUpstreamTimeoutMs(
   }
 }
 
-export function fetchUpstreamAttachmentViaPool(
+function fetchUpstreamAttachmentViaPool(
   upstream: URL,
   upstreamClient: typeof http | typeof https,
   upstreamAgent: http.Agent,
@@ -322,6 +327,106 @@ export async function resolveAndScanReferencedAttachments(params: {
     if (needBytes) resolved.push(fetched.attachment);
   }
   return { ok: true, attachments: resolved };
+}
+
+export type ReferencedPageGateResult =
+  | { ok: true }
+  | { ok: false; kind: "pii"; error: unknown }
+  | { ok: false; kind: "fetch"; status: number; error: string; code?: string; hint?: string };
+
+type PageFetchFail = Extract<ReferencedPageGateResult, { ok: false; kind: "fetch" }>;
+type PageGateParams = Omit<Parameters<typeof resolveAndScanReferencedAttachments>[0], "attachmentIds" | "needBytes"> & {
+  pageId: string;
+  fetchUpstream: (pathname: string, init: UpstreamFetchInit) => Promise<UpstreamFetchResponse>;
+  signal?: AbortSignal;
+};
+
+const failFetch = (status: number, error: string, code?: string, hint?: string): PageFetchFail => ({
+  ok: false, kind: "fetch", status, error, ...(code ? { code } : {}), ...(hint ? { hint } : {}),
+});
+
+async function fetchPageJson(
+  p: PageGateParams, pathname: string, maxBytes: number, label: string,
+): Promise<{ ok: true; data: Record<string, unknown> } | PageFetchFail> {
+  const timeout = AbortSignal.timeout(p.timeoutMs);
+  let res: UpstreamFetchResponse;
+  try {
+    res = await p.fetchUpstream(pathname, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${p.reg.runnerKey}`,
+        [p.broker.headerNames.agentId.toLowerCase()]: p.reg.agentId,
+        [p.broker.headerNames.client.toLowerCase()]: p.broker.clientLabel,
+        [p.broker.headerNames.capabilities.toLowerCase()]: [...p.reg.capabilities].join(","),
+        "accept-encoding": "identity",
+      },
+      maxBytes,
+      signal: p.signal ? AbortSignal.any([timeout, p.signal]) : timeout,
+    });
+  } catch (err) {
+    return (err as { status?: unknown } | null)?.status === 413
+      ? failFetch(413, `${label} exceeds max scan size`)
+      : failFetch(502, err instanceof Error ? err.message : `${label} fetch failed`);
+  }
+  const parsed = await res.json().catch(() => null);
+  const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>) : null;
+  if (!res.ok) {
+    const error = typeof obj?.error === "string" && obj.error ? obj.error : `${label} unavailable (HTTP ${res.status})`;
+    const code = typeof obj?.code === "string" && obj.code ? obj.code : undefined;
+    const hint = typeof obj?.hint === "string" && obj.hint ? obj.hint : undefined;
+    return failFetch(PAGE_PASS_STATUSES.has(res.status) ? res.status : 502, error, code, hint);
+  }
+  return obj ? { ok: true, data: obj } : failFetch(502, `${label} returned invalid JSON`);
+}
+
+export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<ReferencedPageGateResult> {
+  const { pageId, reg, piiProxy } = p;
+  if (!piiProxy) return { ok: true };
+  try {
+    if (piiProxy.hasEnabledFilters && !piiProxy.hasEnabledFilters(reg.agentId)) return { ok: true };
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+  const base = `/api/community/pages/${encodeURIComponent(pageId)}`;
+  const docRes = await fetchPageJson(p, `${base}/doc`, DOC_SCAN_MAX_BYTES, `Page doc (${pageId})`);
+  if (docRes.ok) {
+    const { title, markdown, themeCss, excerpt } = docRes.data;
+    if (typeof markdown !== "string") return failFetch(502, `Page doc (${pageId}) missing markdown`);
+    const fields = [markdown, title, themeCss, excerpt].filter(
+      (v): v is string => typeof v === "string" && v.length > 0,
+    );
+    try {
+      await checkTextsForPii(piiProxy, reg.agentId, fields);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, kind: "pii", error };
+    }
+  }
+  if (docRes.status !== 404) return docRes;
+
+  const stateRes = await fetchPageJson(p, `${base}/state`, STATE_SCAN_MAX_BYTES, `Page state (${pageId})`);
+  if (!stateRes.ok) return stateRes.status === 404 ? failFetch(404, "Page not found") : stateRes;
+  const rawArchive = stateRes.data.archiveAttachmentId;
+  const archiveId = typeof rawArchive === "string" ? rawArchive.trim() : "";
+  if (!archiveId) {
+    return {
+      ok: false, kind: "pii",
+      error: new PiiError("PII_ARCHIVE_UNSCANNABLE", undefined, {
+        message: `Static Page "${pageId}" archive reference is unavailable for local PII verification.`,
+        hint: "Unable to verify static Page archive locally; message was NOT sent.",
+      }),
+    };
+  }
+  try {
+    const { title, state } = stateRes.data;
+    if (typeof title === "string" && title.length > 0) await checkTextsForPii(piiProxy, reg.agentId, [title]);
+    if (state !== undefined && state !== null) await checkJsonValueForPii(piiProxy, reg.agentId, state);
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+  const attCheck = await resolveAndScanReferencedAttachments({ ...p, attachmentIds: [archiveId], needBytes: false });
+  return attCheck.ok ? { ok: true } : attCheck;
 }
 
 export function createSelfUploadCapture(

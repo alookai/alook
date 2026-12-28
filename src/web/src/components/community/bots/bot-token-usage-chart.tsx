@@ -110,7 +110,7 @@ export function BotTokenUsagePanel({
       >
         <BarChart3 className="size-5 text-muted-foreground" />
         <h2 className="text-balance text-base font-semibold text-foreground">No usage yet</h2>
-        <p className="max-w-sm text-pretty text-xs text-muted-foreground">
+        <p className="max-w-sm text-xs text-muted-foreground">
           Usage shows up here once your bots start chatting.
         </p>
       </Card>
@@ -243,7 +243,7 @@ export function BotTokenUsagePanel({
                   ? "No agent breakdown recorded yet"
                   : "No model breakdown recorded yet"}
             </p>
-            <p className="max-w-sm text-pretty text-xs text-muted-foreground">
+            <p className="max-w-sm text-xs text-muted-foreground">
               {boardTab === "bot"
                 ? "Agent time counts active work across your bots and their background tasks."
                 : "Update your machines on the Machines page to see usage by AI agent and model."}

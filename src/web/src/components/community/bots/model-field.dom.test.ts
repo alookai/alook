@@ -382,11 +382,11 @@ describe("ModelField", () => {
     expect(renderer.queryByRole("alert")).toBeNull()
 
     fireEvent.change(input, { target: { value: "claude-sonnet-4-5" } })
-    expect(renderer.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+    expect(renderer.getByRole("alert")).toHaveTextContent(/company and model name/i)
     expect(input).toHaveAttribute("aria-invalid", "true")
 
     fireEvent.change(input, { target: { value: "provider//" } })
-    expect(renderer.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+    expect(renderer.getByRole("alert")).toHaveTextContent(/company and model name/i)
 
     fireEvent.change(input, { target: { value: "openai/gpt-5" } })
     expect(renderer.queryByRole("alert")).toBeNull()
@@ -445,7 +445,7 @@ describe("ModelField", () => {
     const claudeInput = claude.getByTestId("bot-model-custom-input")
     expect(claudeInput).toHaveAttribute("placeholder", "e.g. model-id")
     fireEvent.change(claudeInput, { target: { value: "--bad model" } })
-    expect(claude.getByRole("alert")).toHaveTextContent(/unsupported characters/i)
+    expect(claude.getByRole("alert")).toHaveTextContent(/letters, numbers/i)
     fireEvent.change(claudeInput, { target: { value: "claude-sonnet-4-6" } })
     expect(claude.queryByRole("alert")).toBeNull()
     claude.unmount()
@@ -456,7 +456,7 @@ describe("ModelField", () => {
     const piInput = pi.getByTestId("bot-model-custom-input")
     expect(piInput).toHaveAttribute("placeholder", "e.g. anthropic/claude-sonnet-4-5")
     fireEvent.change(piInput, { target: { value: "gpt-5" } })
-    expect(pi.getByRole("alert")).toHaveTextContent(/provider\/model/i)
+    expect(pi.getByRole("alert")).toHaveTextContent(/company and model name/i)
     fireEvent.change(piInput, { target: { value: "openai/gpt-5#high" } })
     expect(pi.queryByRole("alert")).toBeNull()
     pi.unmount()

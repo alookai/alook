@@ -23,6 +23,8 @@ import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/con
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
+import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
+import { isBotMarksKey } from "@/lib/community/bots/bot-directory-lifecycle"
 import {
   consumeReconnectBoundaryForegroundRuns,
   findReusableForegroundRun,
@@ -93,12 +95,44 @@ function invalidateQueryKey(
   queryKey: QueryKey,
   refetchType: "active" | "none",
   exact?: boolean,
+  cancelRefetch?: boolean,
 ) {
-  return queryClient.invalidateQueries({
+  const filters = {
     queryKey,
     ...(exact !== undefined ? { exact } : {}),
     refetchType,
-  })
+  }
+  return cancelRefetch === undefined
+    ? queryClient.invalidateQueries(filters)
+    : queryClient.invalidateQueries(filters, { cancelRefetch })
+}
+
+function runDedupedForegroundTask(
+  queryClient: QueryClient,
+  key: string,
+  scopeKey: string,
+  work: () => Promise<void>,
+) {
+  return reuseOrRunForegroundTask(queryClient, key, scopeKey, () =>
+    recordForegroundRun(queryClient, key, scopeKey, work),
+  )
+}
+
+function reconcileBotTaskDetailQueries(
+  queryClient: QueryClient,
+  options?: { markInactiveStale?: boolean },
+) {
+  for (const query of queryClient.getQueryCache().getAll()) {
+    const key = query.queryKey
+    if (key[0] !== "community" || key[1] !== "bot-tasks" || key.length !== 3 || typeof key[2] !== "string") {
+      continue
+    }
+    if (query.getObserversCount() > 0) {
+      scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
+    } else if (options?.markInactiveStale) {
+      void invalidateQueryKey(queryClient, key, "none", true)
+    }
+  }
 }
 
 function joinOrStartForegroundRun(
@@ -142,6 +176,10 @@ function hasActiveInboxDmsQuery(queryClient: QueryClient) {
 
 function hasActiveBotsQuery(queryClient: QueryClient) {
   return hasActiveQuery(queryClient, communityKeys.bots(), true)
+}
+
+function hasActiveMachinesQuery(queryClient: QueryClient) {
+  return hasActiveQuery(queryClient, communityKeys.machines(), true)
 }
 
 function hasActiveServerRailQuery(queryClient: QueryClient) {
@@ -365,6 +403,14 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
       () => invalidateQueryKey(queryClient, communityKeys.bots(), "active", true),
     ))
   }
+  if (hasActiveMachinesQuery(queryClient)) {
+    tasks.push(joinOrStartForegroundRun(
+      queryClient,
+      "machines",
+      "machines",
+      () => invalidateQueryKey(queryClient, communityKeys.machines(), "active", true),
+    ))
+  }
   const activeServerId = resolveActiveServerId(queryClient)
   if (activeServerId && hasActiveServerQuery(queryClient, activeServerId)) {
     tasks.push(joinOrStartForegroundRun(queryClient, "active-server", activeServerId, async () => {
@@ -455,6 +501,32 @@ async function reconcileForegroundReadState(
   })
 }
 
+export async function reconcileActiveBotTaskAndMarkQueries(queryClient: QueryClient) {
+  if (!canRunForegroundReconcile(queryClient)) return
+  const tasks: Promise<unknown>[] = []
+  if (hasActiveQuery(queryClient, communityKeys.botTasks(), true)) {
+    tasks.push(
+      runDedupedForegroundTask(queryClient, "bot-tasks", "bot-tasks", () =>
+        invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true, false),
+      ),
+    )
+  }
+  reconcileBotTaskDetailQueries(queryClient)
+  for (const query of queryClient.getQueryCache().getAll()) {
+    if (query.getObserversCount() === 0) continue
+    const key = query.queryKey
+    if (isBotMarksKey(key)) {
+      const botId = String(key[2])
+      tasks.push(
+        runDedupedForegroundTask(queryClient, `bot-marks:${botId}`, botId, () =>
+          invalidateQueryKey(queryClient, key, "active", true, false),
+        ),
+      )
+    }
+  }
+  if (tasks.length > 0) await Promise.allSettled(tasks)
+}
+
 export async function reconcileCommunityForeground(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
@@ -479,12 +551,14 @@ export async function reconcileCommunityForeground(
   const forumFeedsPromise = reconcileForegroundForumFeeds(queryClient, sub)
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
   const readStatePromise = reconcileForegroundReadState(queryClient, coreListsPromise)
+  const botTasksAndMarksPromise = reconcileActiveBotTaskAndMarkQueries(queryClient)
   const [focusedResult] = await Promise.allSettled([
     focusedPromise,
     followingBotsPromise,
     forumFeedsPromise,
     coreListsPromise,
     readStatePromise,
+    botTasksAndMarksPromise,
     recoverErroredActiveCommunityQueries(queryClient),
   ])
   if (focusedResult.status === "rejected") throw focusedResult.reason
@@ -756,7 +830,12 @@ function policyExecutors(
     "ephemeral-typing": () => clearAllTypingIndicators(queryClient),
     "machines": () => invalidateQueryKey(queryClient, communityKeys.machines(), "active"),
     "bot-audits": () => invalidateQueryKey(queryClient, [...communityKeys.all, "bot"], "active", false),
-    "bot-tasks": () => invalidateQueryKey(queryClient, communityKeys.botTasks(), "active"),
+    "bot-tasks": async () => {
+      await reuseOrRunForegroundTask(queryClient, "bot-tasks", "bot-tasks", () =>
+        invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true, false),
+      )
+      reconcileBotTaskDetailQueries(queryClient, { markInactiveStale: true })
+    },
     "schedule": () => invalidateQueryKey(queryClient, communityKeys.schedule(), "active"),
   }
 }

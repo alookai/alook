@@ -1,7 +1,9 @@
+import { removeChannelFollowingBotsFromCache } from "@/hooks/community/use-channel-following-bots"
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { scheduleWarmForumFeedRefresh } from "@/hooks/community/use-forum-feed"
 import { patchCachedAdminChannel } from "@/hooks/community/use-server-admin-channels"
+import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import type {
   CommunityCategoryCreate,
@@ -138,7 +140,40 @@ export function handleChildChannelUpdate(
   const nextArchived = changes.archived ?? (
     changes.tags !== undefined ? Boolean(changes.tags?.includes(FORUM_ARCHIVE_TAG)) : undefined
   )
+  if (nextArchived !== undefined) {
+    type TaskDetailPage = {
+      task?: { messageId: string; channelId: string }
+      replyChannelId?: string | null
+      threadChannelId?: string | null
+      threadArchived?: boolean
+    }
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
+      if (query.queryKey.length !== 3) continue
+      const taskMessageId = typeof query.queryKey[2] === "string" ? query.queryKey[2] : null
+      if (!taskMessageId) continue
+      let matched = false
+      queryClient.setQueryData<{ pages?: TaskDetailPage[]; pageParams?: unknown[] } | undefined>(
+        query.queryKey,
+        (prev) => {
+          if (!prev?.pages?.length) return prev
+          const hits = prev.pages.some((page) => (
+            page.threadChannelId === event.channelId
+            || page.replyChannelId === event.channelId
+            || page.task?.channelId === event.channelId
+          ))
+          if (!hits) return prev
+          matched = true
+          return {
+            ...prev,
+            pages: prev.pages.map((page) => ({ ...page, threadArchived: nextArchived })),
+          }
+        },
+      )
+      if (matched) scheduleBotTaskDetailNewestRefresh(queryClient, taskMessageId)
+    }
+  }
   if (nextArchived === true) {
+    removeChannelFollowingBotsFromCache(queryClient, event.channelId)
     const hasRelevantAttention = getCanonicalCommunityAttentionScopes(queryClient).some(
       (scope) =>
         (scope.channelId === event.parentChannelId || scope.channelId === event.channelId)

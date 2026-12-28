@@ -595,6 +595,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
       clones: [cloneFixture("c_0123456789abcdef", "Initial task")],
     })
     const subscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
+    const channelsSubscribeSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
     let renderCount = 0
     function NullBotConsumer() {
       renderCount += 1
@@ -610,6 +611,7 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     expect(renderer.getByTestId("null-clones-count")).toHaveTextContent("0")
     expect(subscribeSpy).not.toHaveBeenCalled()
+    expect(channelsSubscribeSpy).not.toHaveBeenCalled()
     expect(renderCount).toBe(1)
 
     act(() => {
@@ -645,6 +647,15 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
 
     const wsSubscribeSpy = vi.spyOn(registry.runtime.ws, "subscribe")
     const profileSubscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
+    const channelsSubscribeSpy = vi.spyOn(registry.collections.channels, "subscribeChanges")
+    const humanHeaderOnly = renderDom(
+      <CommunityDbProvider registry={registry}>
+        <DmHeader dm={humanDm} titleState="ready" />
+      </CommunityDbProvider>,
+    )
+    expect(channelsSubscribeSpy.mock.calls.length).toBe(0)
+    humanHeaderOnly.unmount()
+
     const humanOnly = renderDom(
       <CommunityDbProvider registry={registry}>
         <DmSidebar
@@ -917,5 +928,69 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     expect(labeledSpinner).not.toHaveAttribute("aria-hidden")
     expect(labeledSpinner.getAttribute("class")).toContain("animate-spin")
     expect(labeledSpinner.getAttribute("class")).toContain("motion-reduce:animate-none")
+  })
+
+  it("overrides stale New chat purpose in BotWorkingBadge and BotMarkSticker from canonical channels and updates live on CHILD_CHANNEL_UPDATE while keeping synthetic c_<16hex> raw", async () => {
+    const syntheticId = "c_0123456789abcdef"
+    const { registry, queryClient } = createRegistryWithBot({
+      clones: [
+        cloneFixture("th_side_1", "New chat", { workingSince: "2026-12-13T10:01:00.000Z" }),
+        cloneFixture(syntheticId, "New chat", { workingSince: "2026-12-13T10:02:00.000Z" }),
+      ],
+    })
+    writeCommunityCollectionChanges(registry, "channels", [{
+      id: "th_side_1",
+      serverId: null,
+      categoryId: null,
+      parentChannelId: "dm_evan",
+      parentMessageId: "m_open_1",
+      name: "Canonical Thread Title",
+      type: "thread",
+      topic: "",
+      position: 0,
+      creatorId: "u_owner",
+      messageCount: 1,
+      archived: false,
+      muted: false,
+      tags: [],
+      postingPolicy: "everyone",
+      botDefaultPermission: "write",
+      defaultNotificationLevel: null,
+      lastMessageAt: "2026-12-13T10:01:00.000Z",
+      createdAt: "2026-12-13T10:00:00.000Z",
+      pending: false,
+    }])
+
+    const botDm = evanDm({ peerKind: "bot" })
+    const renderer = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <DmHeader dm={botDm} titleState="ready" />
+          <BotMarkSticker botId="bot_evan" active={true} showStop={false} stopPending={false} onStop={vi.fn()} />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    const stickerBound = renderer.getByTestId(tid.botMarkStickerTaskRow("th_side_1"))
+    expect(stickerBound).toHaveTextContent("Canonical Thread Title")
+    expect(renderer.getByTestId(tid.botMarkStickerTaskRow(syntheticId))).toHaveTextContent("New chat")
+
+    const headerBadge = renderer.getAllByTestId(tid.botWorkingHeaderBadge("bot_evan")).find((el) => el.tagName === "BUTTON")!
+    fireEvent.click(headerBadge)
+    const popover = screen.getByTestId(tid.botWorkingPopover("bot_evan"))
+    expect(within(popover).getByTestId(tid.botMarkStickerTaskRow("th_side_1"))).toHaveTextContent("Canonical Thread Title")
+
+    const { projectCommunityWsEventToDb } = await import("@/lib/community-db/sync")
+    act(() => {
+      projectCommunityWsEventToDb(queryClient, {
+        type: "community:channel.child_update",
+        parentChannelId: "dm_evan",
+        channelId: "th_side_1",
+        changes: { name: "Renamed Via WS Event" },
+      })
+    })
+    const updatedRows = screen.getAllByTestId(tid.botMarkStickerTaskRow("th_side_1"))
+    expect(updatedRows).toHaveLength(2)
+    for (const rowEl of updatedRows) expect(rowEl).toHaveTextContent("Renamed Via WS Event")
   })
 })

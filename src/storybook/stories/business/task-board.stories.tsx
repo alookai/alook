@@ -92,6 +92,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-header-audit", messageId: "msg-header-audit", channelId: "demo-design-review", channelName: "design-review",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 41,
     title: "Fix **`Tasks` card** swipe clipping",
+    author: BLOCKER_VIEWER,
     status: "blocked", latestNote: "Need visual sign-off on `Blocked by you` section",
     blockedBy: [BLOCKER_VIEWER],
     createdAt: ago(26), updatedAt: ago(3),
@@ -104,6 +105,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-release-prep", messageId: "msg-release-prep", channelId: "demo-design-review", channelName: "release-ops",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 40,
     title: "Sync **`v0.1.112`** desktop release notes",
+    author: BLOCKER_MAYA,
     status: "blocked", latestNote: "Waiting on macOS signing check before tagging",
     blockedBy: [BLOCKER_VIEWER, BLOCKER_JORDAN],
     createdAt: ago(34), updatedAt: ago(6),
@@ -119,6 +121,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     messageSeq: 42,
     // cjk-fixture
     title: "优化视频播放器首帧加载与缓存策略，确保弱网环境下流畅拖动进度条",
+    author: BLOCKER_JORDAN,
     status: "blocked",
     latestNote: "Media range cache track green and ready for review",
     blockedBy: [BLOCKER_CECILIA],
@@ -150,9 +153,47 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-standup", messageId: "msg-standup", channelId: "demo-design-review", channelName: "ops-alerts",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 38,
     title: "Upgrade acme.dev to monthly plan",
+    author: BLOCKER_MAYA,
     status: "running", latestNote: "Confirming Stripe webhook before updating plan",
     createdAt: ago(58), updatedAt: ago(14),
-    participants: [{ botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", status: "running", latestNote: "Confirming Stripe webhook before updating plan", createdAt: ago(58), updatedAt: ago(14) }],
+    participants: [
+      {
+        botId: "tb-sam",
+        botName: "Sam",
+        botAvatar: "avatar:beam:Sam",
+        status: "running",
+        latestNote: "Confirming Stripe webhook before updating plan",
+        createdAt: ago(58),
+        updatedAt: ago(14),
+      },
+      {
+        botId: "tb-alli",
+        botName: "Mira",
+        botAvatar: "avatar:beam:Mira",
+        status: "running",
+        latestNote: "Auditing billing retry logs",
+        createdAt: ago(55),
+        updatedAt: ago(15),
+      },
+      {
+        botId: "tb-alex",
+        botName: "Alex",
+        botAvatar: "avatar:beam:Alex",
+        status: "running",
+        latestNote: "Checking invoice webhook signature",
+        createdAt: ago(50),
+        updatedAt: ago(16),
+      },
+      {
+        botId: "tb-elwira",
+        botName: "Elwira",
+        botAvatar: "avatar:beam:Elwira",
+        status: "running",
+        latestNote: "Verifying daemon sync",
+        createdAt: ago(48),
+        updatedAt: ago(17),
+      },
+    ],
   },
   {
     id: "msg-r2-cache",
@@ -163,6 +204,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     serverName: "Studio",
     messageSeq: 43,
     title: "Audit range cache hit ratio across mobile sessions",
+    author: BLOCKER_JORDAN,
     status: "running",
     latestNote: null,
     createdAt: ago(32),
@@ -183,6 +225,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-hold-billing", messageId: "msg-hold-billing", channelId: "demo-design-review", channelName: "billing",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 36,
     title: "Rewrite enterprise invoice PDF export",
+    author: BLOCKER_VIEWER,
     status: "hold", latestNote: "Deferred until after Q1 pricing lands",
     holdBy: [BLOCKER_VIEWER],
     createdAt: ago(240), updatedAt: ago(70),
@@ -192,6 +235,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
     id: "msg-hold-theme", messageId: "msg-hold-theme", channelId: "demo-design-review", channelName: "design-review",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 35,
     title: "Explore seasonal soundpack for notifications",
+    author: BLOCKER_MAYA,
     status: "hold", latestNote: "Revisit after mobile release wraps",
     holdBy: [BLOCKER_MAYA],
     createdAt: ago(360), updatedAt: ago(180),
@@ -200,6 +244,7 @@ const ALL_BOTS_TASKS: BotTask[] = [
   {
     id: "msg-empty-state", messageId: "msg-empty-state", channelId: "demo-design-review", channelName: "design-review",
     serverId: "demo-studio", serverName: "Studio", messageSeq: 39, title: "Simplify onboarding empty-state copy",
+    author: BLOCKER_MAYA,
     status: "done", latestNote: "Merged cleanly after light & dark review",
     createdAt: ago(130), updatedAt: ago(96),
     participants: [{ botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", status: "done", latestNote: "Merged cleanly after light & dark review", createdAt: ago(130), updatedAt: ago(96) }],
@@ -212,7 +257,16 @@ const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
     { id: "e-sam-1", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "marked", note: "Auditing `390px` horizontal overflow and touch-gesture clipping across mobile drawers.", createdAt: ago(22) },
     { id: "e-alli-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Removed `By Bot` tab and grouped open tasks into `Blocked by you`, `Blocked`, and `Running` tiers.", createdAt: ago(15) },
     { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
-    { id: "e-alli-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(3) },
+    {
+      id: "e-alli-3",
+      botId: "tb-alli",
+      botName: "Mira",
+      botAvatar: "avatar:beam:Mira",
+      kind: "blocked",
+      note: "Waiting on @Maya#1001 sign-off for /Studio#1001/design-review#41",
+      blockedBy: [BLOCKER_VIEWER],
+      createdAt: ago(3),
+    },
   ],
   "msg-hold-billing": [
     { id: "e-hold-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Drafted invoice PDF layout spec and table pagination rules.", createdAt: ago(235) },
@@ -475,6 +529,25 @@ export const DesktopTasksCardLight: Story = {
       const chevronCenter = chevron.getBoundingClientRect().left + chevron.getBoundingClientRect().width / 2
       await expect(Math.abs(closeCenter - chevronCenter)).toBeLessThanOrEqual(0.5)
     })
+
+    // Verify v4 layout invariants: kicker above title, flush-left Note Line 2, and +1 bot overflow
+    const multiBotRow = popover.querySelector<HTMLElement>('[data-testid="overview-task-row-msg-standup"]')!
+    const locEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-location"]')!
+    const titleEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-title"]')!
+    const locRect = locEl.getBoundingClientRect()
+    const titleRect = titleEl.getBoundingClientRect()
+    const progressEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-progress"]')!
+    await expect(locRect.bottom).toBeLessThanOrEqual(titleRect.top + 1)
+    await expect(
+      multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-bots-extra"]')?.textContent,
+    ).toBe("+1")
+    const range = document.createRange()
+    range.selectNodeContents(progressEl)
+    const noteRects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)
+    const line2Rect = noteRects.find((r) => r.top > (noteRects[0]?.top ?? 0) + 6)
+    if (line2Rect) {
+      await expect(Math.abs(line2Rect.left - titleRect.left)).toBeLessThanOrEqual(0.5)
+    }
 
     // Verify tight collapsed drawer stacking with zero hollow gap, then restore expanded state
     byYouToggle.click()

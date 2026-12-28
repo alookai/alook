@@ -41,62 +41,105 @@ export function ScheduleLedgerEventBody({
   const { event } = occurrence
   const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
   const ack = resolveOccurrenceAck(occurrence)
+  const hasAckResult = Boolean(ack.ackResult)
+  const showSourceStatus = !event.sourceMessage.accessible && runStatus !== "blocked_access"
+  const showRunStatus = Boolean(
+    runStatus && runStatus !== "scheduled" && !(hasAckResult && runStatus === "completed"),
+  )
+  const showExecutionChunk = hasAckResult || showSourceStatus || showRunStatus
+
   return (
     <>
-      <div
-        data-slot="schedule-agenda-header"
-        className="flex min-w-0 items-center justify-between gap-2"
-      >
-        <span className="flex shrink-0 items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
-          <ScheduleBotDot actorId={event.creator.id} />
-          <span>{formatOccurrenceTime(occurrence)}</span>
-        </span>
-        <span
-          data-slot="schedule-agenda-actor"
-          className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+      <div data-slot="schedule-agenda-task" className="flex min-w-0 flex-col gap-1">
+        <div
+          data-slot="schedule-agenda-header"
+          className="flex min-w-0 items-center justify-between gap-2"
         >
-          <ScheduleActorAvatar actor={event.creator} size={18} />
-          <span className="truncate font-medium text-foreground/85">
-            {event.creator.name}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span
+              className={
+                "flex shrink-0 items-center gap-2 font-mono text-xs" +
+                " font-medium tabular-nums text-muted-foreground"
+              }
+            >
+              <ScheduleBotDot actorId={event.creator.id} />
+              <span>{formatOccurrenceTime(occurrence)}</span>
+            </span>
+            <ScheduleRecurrenceBadge recurrence={event.recurrence} compact={compactBadges} />
+          </div>
+          <span
+            data-slot="schedule-agenda-actor"
+            className="flex min-w-0 shrink items-center gap-1.5 text-xs text-muted-foreground"
+          >
+            <ScheduleActorAvatar actor={event.creator} size={18} />
+            <span className="truncate font-medium text-foreground/85">
+              {event.creator.name}
+            </span>
           </span>
-        </span>
-      </div>
+        </div>
 
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="text-sm leading-snug font-medium text-foreground">{event.title}</div>
+        <div data-slot="schedule-agenda-title" className="text-sm leading-snug font-medium text-foreground">
+          {event.title}
+        </div>
         {event.description ? (
-          <p className={cn("line-clamp-2 text-xs leading-relaxed text-muted-foreground", constrainCopy && "max-w-2xl")}>
+          <p
+            data-slot="schedule-agenda-description"
+            className={cn(
+              "line-clamp-2 text-xs leading-relaxed text-muted-foreground",
+              constrainCopy && "max-w-2xl",
+            )}
+          >
             {event.description}
           </p>
         ) : null}
+        {event.sourceMessage.accessible ? (
+          <div
+            data-slot="schedule-agenda-source"
+            className="flex min-w-0 flex-wrap items-center pt-0.5 text-xs text-muted-foreground"
+          >
+            <ScheduleSourceRefPill source={event.sourceMessage} />
+          </div>
+        ) : null}
       </div>
 
-      {ack.ackResult ? (
-        <div
-          data-schedule-ack-result="preview"
-          className={cn(
-            "flex items-start gap-1.5 rounded-r-md border-l-2 border-approval-pass/60 bg-muted/35 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
-            constrainCopy && "max-w-2xl",
-          )}
-        >
-          <Check className="mt-0.5 size-3.5 shrink-0 text-approval-pass" aria-hidden />
-          <p className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-break-word">
-            {ack.ackResult}
-          </p>
+      {showExecutionChunk ? (
+        <div data-slot="schedule-agenda-execution" className="flex min-w-0 flex-col gap-1.5">
+          {hasAckResult ? (
+            <div
+              data-schedule-ack-result="preview"
+              className={cn(
+                "rounded-r-md border-l-2 border-approval-pass/60 bg-muted/35 px-2.5 py-1.5",
+                "text-xs leading-relaxed text-foreground/85 dark:bg-white/5",
+                constrainCopy && "max-w-2xl",
+              )}
+            >
+              <p className="line-clamp-2 whitespace-pre-wrap wrap-break-word">
+                <Check
+                  className="mr-1.5 inline-block size-3.5 align-[-0.18em] text-approval-pass"
+                  aria-hidden
+                />
+                {ack.ackResult}
+              </p>
+            </div>
+          ) : null}
+
+          {showSourceStatus || showRunStatus ? (
+            <div
+              data-slot="schedule-agenda-footer"
+              className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              {showSourceStatus ? (
+                <ScheduleSourceStatusBadge
+                  source={event.sourceMessage}
+                  runStatus={runStatus}
+                  compact={compactBadges}
+                />
+              ) : null}
+              {showRunStatus ? <ScheduleRunStatusBadge status={runStatus} /> : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
-
-      <div
-        data-slot="schedule-agenda-footer"
-        className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 pt-0.5 text-xs text-muted-foreground"
-      >
-        <ScheduleSourceRefPill source={event.sourceMessage} />
-        <div className="flex flex-wrap items-center gap-1.5">
-          <ScheduleRecurrenceBadge recurrence={event.recurrence} compact={compactBadges} />
-          <ScheduleSourceStatusBadge source={event.sourceMessage} runStatus={runStatus} compact={compactBadges} />
-          <ScheduleRunStatusBadge status={runStatus} />
-        </div>
-      </div>
     </>
   )
 }
@@ -192,7 +235,7 @@ export function ScheduleAgendaView({
                   </div>
                 </div>
 
-                <div className="flex min-w-0 flex-col gap-3">
+                <div className="flex min-w-0 flex-col gap-5">
                   {group.items.map((occurrence) => {
                     const { event } = occurrence
                     const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
@@ -212,7 +255,9 @@ export function ScheduleAgendaView({
                           }}
                           className={cn(
                             motionStyles?.ledgerRow ?? "transition-colors duration-150 ease-out motion-reduce:transition-none",
-                            "-mx-3 flex min-h-11 cursor-pointer flex-col gap-2 rounded-xl px-3 py-2.5 text-left hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:py-3",
+                            "-mx-3 flex min-h-11 cursor-pointer flex-col gap-2.5 rounded-xl px-3 py-2.5 text-left",
+                            "hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring",
+                            "focus-visible:outline-none sm:py-3",
                             degraded && "bg-warning/5 hover:bg-warning/15",
                             selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60 ring-1 ring-ring",
                           )}

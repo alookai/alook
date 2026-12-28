@@ -899,7 +899,7 @@ function MarkdownMermaidBlock({ chart, restoredChart, plugin, storageKey }: {
         {error && !markup && (
           <div role="alert" className="flex flex-col gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs">{error}</span>
+              <span className="text-xs">Couldn’t draw this diagram.</span>
               <Button type="button" variant="outline" size="sm" onClick={retry}>
                 Retry
               </Button>

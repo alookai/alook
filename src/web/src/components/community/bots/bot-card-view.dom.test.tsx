@@ -2,7 +2,7 @@ import React from "react"
 import { createPortal } from "react-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { fireEvent, render, setupUser } from "@/test/react-dom-harness"
+import { fireEvent, render, setupUser, within } from "@/test/react-dom-harness"
 
 vi.mock("@/components/avatar", () => ({
   AgentAvatar: ({ name }: { name: string }) => <span data-testid="avatar">{name[0]}</span>,
@@ -189,11 +189,12 @@ describe("BotCardView", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("omits the context indicator when offline or when contextUsage is absent, zero, negative, or non-finite", () => {
+  it("omits the context indicator and bottom bar when offline or usage is absent/invalid", () => {
     const view = render(
       <BotCardView bot={makeBot()} online statusKnown />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+    expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()
 
     for (const contextUsage of [
       null,
@@ -203,6 +204,7 @@ describe("BotCardView", () => {
     ]) {
       view.rerender(<BotCardView bot={makeBot()} online statusKnown contextUsage={contextUsage} />)
       expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()
     }
 
     // Fail-closed when bot is offline even if contextUsage is passed directly
@@ -215,9 +217,10 @@ describe("BotCardView", () => {
       />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]')).toBeNull()
+    expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()
   })
 
-  it("renders single-line context bar across 79%/80%/89%/90% thresholds, decimals, and used > limit", () => {
+  it("renders bottom-edge bar in a rounded-inherit clip wrapper with font-sans tabular-nums across thresholds", () => {
     const onClick = vi.fn()
     const view = render(
       <BotCardView
@@ -229,16 +232,36 @@ describe("BotCardView", () => {
       />,
     )
 
+    const card = view.container.querySelector<HTMLElement>('[data-shell="cassette"]')!
+    expect(card).toHaveClass("relative")
+
+    const modelRow = view.getByTestId(tid.botCardModel)
+    expect(modelRow).toHaveClass("tabular-nums")
+    expect(modelRow).not.toHaveClass("font-mono")
+    expect(modelRow.querySelectorAll(".font-mono")).toHaveLength(0)
+
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
+    const value = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-value"]')!
+    const barWrap = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-bar"]')!
     expect(ctx).not.toBeNull()
     expect(ctx).toHaveAttribute("title", "Current context: 42,500 / 272,000 tokens (16%)")
-    expect(ctx).toHaveTextContent("Context")
+    expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-2")
+    expect(ctx).not.toHaveClass("font-mono")
+    expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
+    const contextLabel = within(ctx).getByText("Context")
+    expect(contextLabel).toHaveClass("@md:sr-only")
+    expect(contextLabel).not.toHaveClass("sm:hidden", "hidden")
+    const slash = within(value).getByText("/")
+    expect(slash).not.toHaveAttribute("aria-hidden")
     expect(ctx).toHaveTextContent("42.5K / 272K")
-    expect(view.getByRole("progressbar", { name: "Current context length" })).toBeInTheDocument()
-    expect(ctx.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
-    expect(view.getByText("42.5K / 272K")).toHaveClass("text-muted-foreground")
+    expect(value).toHaveClass("text-muted-foreground")
 
-    // Clicking the read-only context bar still activates the card click
+    expect(barWrap).toHaveClass("pointer-events-none", "absolute", "inset-0", "overflow-hidden")
+    expect(barWrap.style.borderRadius).toBe("inherit")
+    expect(barWrap.contains(view.getByRole("progressbar", { name: "Current context length" }))).toBe(true)
+    expect(barWrap.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
+
+    // Clicking the read-only context label still activates the card click
     fireEvent.click(ctx)
     expect(onClick).toHaveBeenCalledTimes(1)
 
@@ -247,9 +270,12 @@ describe("BotCardView", () => {
       <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 79_000, limit: 100_000 }} />,
     )
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
-    expect(view.getByText("79K / 100K")).toHaveClass("text-muted-foreground")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]'))
+      .toHaveTextContent("79K / 100K")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]'))
+      .toHaveClass("text-muted-foreground")
 
-    // Exact boundary 80% & 89%: gentle amber bar, calm muted text
+    // Exact boundary 80% & 89%: muted amber bar, calm muted text
     for (const [used, label, pct] of [[80_000, "80K / 100K", 80], [89_000, "89K / 100K", 89]] as const) {
       view.rerender(
         <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used, limit: 100_000 }} />,
@@ -257,17 +283,20 @@ describe("BotCardView", () => {
       expect(view.container.querySelector('[data-slot="bot-card-context"]'))
         .toHaveAttribute("title", `Current context: ${used.toLocaleString()} / 100,000 tokens (${pct}%)`)
       expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
-      expect(view.getByText(label)).toHaveClass("text-muted-foreground")
+      const val = view.container.querySelector('[data-slot="bot-card-context-value"]')!
+      expect(val).toHaveTextContent(label)
+      expect(val).toHaveClass("text-muted-foreground")
     }
 
-    // Exact boundary 90%: gentle red bar and text
+    // Exact boundary 90%: muted warm red bar and text
     view.rerender(
       <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 90_000, limit: 100_000 }} />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
       .toHaveAttribute("title", "Current context: 90,000 / 100,000 tokens (90%)")
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
-    expect(view.getByText("90K / 100K")).toHaveClass("text-destructive/80")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("90K / 100K")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/80")
 
     // Overflow clamping when used > limit (clamps to 100%, destructive tone)
     view.rerender(
@@ -278,10 +307,11 @@ describe("BotCardView", () => {
     expect(view.getByRole("progressbar", { name: "Current context length" }))
       .toHaveAttribute("aria-valuenow", "100")
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
-    expect(view.getByText("240K / 200K")).toHaveClass("text-destructive/80")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("240K / 200K")
+    expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/80")
   })
 
-  it("degrades to plain Context text when limit is missing or non-positive and coexists with model mismatch", () => {
+  it("omits bottom bar when limit is missing/non-positive and locks mobile col-start-2 with model mismatch", () => {
     const onClick = vi.fn()
     const mismatchBot = makeBot({
       machineId: "m1",
@@ -311,9 +341,14 @@ describe("BotCardView", () => {
     )
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
     expect(ctx).toHaveAttribute("title", "Current context: 64,200 tokens")
-    expect(ctx).toHaveTextContent("Context")
+    expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-3")
+    expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
+    const noLimitLabel = within(ctx).getByText("Context")
+    expect(noLimitLabel).toHaveClass("@md:sr-only")
+    expect(noLimitLabel).not.toHaveClass("sm:hidden", "hidden")
     expect(ctx).toHaveTextContent("64.2K")
     expect(view.queryByRole("progressbar")).toBeNull()
+    expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()
     expect(view.getByTestId(tid.botCardModel)).toHaveTextContent("Using gemini-4-neon-high")
     expect(view.getByText("Awake 17h")).toBeInTheDocument()
 
@@ -330,6 +365,7 @@ describe("BotCardView", () => {
       />,
     )
     expect(view.queryByRole("progressbar")).toBeNull()
+    expect(view.container.querySelector('[data-slot="bot-card-context-bar"]')).toBeNull()
     expect(view.container.querySelector('[data-slot="bot-card-context"]')).toHaveTextContent("64.2K")
   })
 })

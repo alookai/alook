@@ -592,3 +592,347 @@ describe("localExternalSend upstream-fetch PII attachment scanning", () => {
     expect(emptyRes.status).toBe(200);
   });
 });
+
+interface MockPageResp {
+  status: number;
+  body?: unknown;
+  rawBody?: string;
+  delayMs?: number;
+}
+
+interface MockPageEntry {
+  doc?: MockPageResp;
+  state?: MockPageResp;
+}
+
+async function startPageScanUpstream(
+  pages: Record<string, MockPageEntry>,
+  attachments: Record<string, { body: Buffer; filename: string; contentType: string }> = {},
+): Promise<{ url: string; calls: Array<{ method: string; url: string; body: string }> }> {
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const respond = (res: http.ServerResponse, entry: MockPageResp | undefined, missingErr: string) => {
+    if (!entry) {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: missingErr }));
+      return;
+    }
+    const write = () => {
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(entry.status, { "content-type": "application/json" });
+      res.end(entry.rawBody ?? JSON.stringify(entry.body ?? {}));
+    };
+    if (entry.delayMs) setTimeout(write, entry.delayMs);
+    else write();
+  };
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const method = req.method ?? "GET";
+      const rawUrl = req.url ?? "";
+      calls.push({ method, url: rawUrl, body: Buffer.concat(chunks).toString("utf8") });
+
+      const docMatch = /^\/api\/community\/pages\/([^/]+)\/doc$/.exec(rawUrl);
+      if (method === "GET" && docMatch) {
+        respond(res, pages[decodeURIComponent(docMatch[1]!)]?.doc, "Doc not found");
+        return;
+      }
+      const stateMatch = /^\/api\/community\/pages\/([^/]+)\/state$/.exec(rawUrl);
+      if (method === "GET" && stateMatch) {
+        respond(res, pages[decodeURIComponent(stateMatch[1]!)]?.state, "Page not found");
+        return;
+      }
+      const attMatch = /^\/api\/community\/channels\/resolve\/attachments\/([^/]+)$/.exec(rawUrl);
+      if (method === "GET" && attMatch) {
+        const file = attachments[decodeURIComponent(attMatch[1]!)];
+        if (!file) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "Attachment not found" }));
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": file.contentType,
+          "x-alook-filename": encodeURIComponent(file.filename),
+          "content-length": String(file.body.byteLength),
+        });
+        res.end(file.body);
+        return;
+      }
+      if (method === "POST" && rawUrl === "/api/community/channels/resolve/messages") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/team#1234/general" } }));
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("missing address");
+  return { url: `http://127.0.0.1:${addr.port}`, calls };
+}
+
+describe("referenced Page PII/DLP egress gate on channels.messages.send", () => {
+  const postPage = (proxyUrl: string, voucher: string, pageId: string, nonce: string) =>
+    fetch(`${proxyUrl}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        channel: "/team#1234/general",
+        content: { text: "sharing page" },
+        page: { id: pageId },
+        nonce,
+      }),
+    });
+
+  it("incurs zero extra upstream fetches when PII filters are disabled", async () => {
+    const upstream = await startPageScanUpstream({
+      page_secret_doc: {
+        doc: {
+          status: 200,
+          body: { id: "page_secret_doc", type: "docs", title: "Notes", markdown: "SECRET_TOKEN_42" },
+        },
+      },
+    });
+    const pii: PiiProxy = { ...makePiiProxy("SECRET_TOKEN_42"), hasEnabledFilters: () => false };
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["read", "send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, { pii });
+    cleanups.push(() => proxy.close());
+
+    const res = await postPage(proxy.url, reg.voucher, "page_secret_doc", "n_disabled");
+    expect(res.status).toBe(201);
+    expect(upstream.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/community/channels/resolve/messages",
+    ]);
+  });
+
+  it("blocks Docs/Slides PII in markdown/title/themeCss/excerpt; allows clean & >768 KiB Dashboards", async () => {
+    const largeEscapedDashboard = "x".repeat(800 * 1024);
+    const upstream = await startPageScanUpstream({
+      page_secret_md: {
+        doc: { status: 200, body: { type: "docs", title: "Roadmap", markdown: "Human edit: SECRET_TOKEN_42" } },
+      },
+      page_secret_title: {
+        doc: { status: 200, body: { type: "docs", title: "Key SECRET_TOKEN_42", markdown: "clean body" } },
+      },
+      page_secret_css: {
+        doc: {
+          status: 200,
+          body: { type: "slides", title: "Deck", markdown: "# Slide 1", themeCss: "/* SECRET_TOKEN_42 */" },
+        },
+      },
+      page_secret_excerpt: {
+        doc: {
+          status: 200,
+          body: { type: "docs", title: "Summary", markdown: "clean", excerpt: "leaked SECRET_TOKEN_42" },
+        },
+      },
+      page_clean_doc: {
+        doc: { status: 200, body: { type: "docs", title: "Public", markdown: "# Clean summary" } },
+      },
+      page_large_dash: {
+        doc: { status: 200, body: { type: "dashboard", title: "Metrics", markdown: largeEscapedDashboard } },
+      },
+      page_oversize_doc: {
+        doc: { status: 200, body: { type: "dashboard", title: "Huge", markdown: "y".repeat(1400 * 1024) } },
+      },
+      page_missing_md: {
+        doc: { status: 200, body: { type: "docs", title: "Broken" } },
+      },
+    });
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["read", "send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, { pii: makePiiProxy("SECRET_TOKEN_42") });
+    cleanups.push(() => proxy.close());
+
+    for (const id of ["page_secret_md", "page_secret_title", "page_secret_css", "page_secret_excerpt"]) {
+      const res = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
+      expect(res.status).toBe(422);
+      await expect(res.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    expect((await postPage(proxy.url, reg.voucher, "page_oversize_doc", "n_big")).status).toBe(422);
+    expect((await postPage(proxy.url, reg.voucher, "page_missing_md", "n_nomd")).status).toBe(502);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+
+    expect((await postPage(proxy.url, reg.voucher, "page_clean_doc", "n_clean")).status).toBe(201);
+    expect((await postPage(proxy.url, reg.voucher, "page_large_dash", "n_dash")).status).toBe(201);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("scans static Page title/state/archive via selfUploads or live fetch, failing closed on N-1", async () => {
+    const selfUploads = new LocalSelfUploadCache();
+    selfUploads.set("bot_1", "att_self_clean", {
+      bytes: Buffer.from("<html><body>clean cached archive</body></html>", "utf8"),
+      filename: "index.html",
+      contentType: "text/html",
+      size: 46,
+      piiPolicyRevision: "rev_1",
+    });
+
+    const pages: Record<string, MockPageEntry> = {
+      page_static_cached: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_static_cached",
+            title: "Clean Board",
+            archiveAttachmentId: "att_self_clean",
+            state: { items: ["ok"] },
+            version: 1,
+          },
+        },
+      },
+      page_static_live_secret: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_static_live_secret",
+            title: "Sibling Board",
+            archiveAttachmentId: "att_live_secret_zip",
+            state: { items: ["ok"] },
+            version: 1,
+          },
+        },
+      },
+      page_static_secret_title: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_static_secret_title",
+            title: "Board SECRET_TOKEN_42",
+            archiveAttachmentId: "att_self_clean",
+            state: {},
+            version: 0,
+          },
+        },
+      },
+      page_static_secret_state: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_static_secret_state",
+            title: "Clean Board",
+            archiveAttachmentId: "att_self_clean",
+            state: { secret: "SECRET_TOKEN_42" },
+            version: 2,
+          },
+        },
+      },
+      page_static_missing_archive: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: { pageId: "page_static_missing_archive", state: {}, version: 0 },
+        },
+      },
+    };
+    const upstream = await startPageScanUpstream(pages, {
+      att_live_secret_zip: {
+        body: Buffer.from("<html><body>leaked SECRET_TOKEN_42</body></html>", "utf8"),
+        filename: "page.html",
+        contentType: "text/html",
+      },
+    });
+    const pii: PiiProxy = {
+      ...makePiiProxy("SECRET_TOKEN_42"),
+      hasEnabledFilters: () => true,
+      policyRevision: () => "rev_1",
+    };
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["read", "send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii,
+      localServices: { selfUploads } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    // 1. selfUploads hit -> 0 attachment fetch calls + clean title/state -> 201
+    const okRes = await postPage(proxy.url, reg.voucher, "page_static_cached", "n_cached");
+    expect(okRes.status).toBe(201);
+    expect(upstream.calls.filter((c) => c.url.includes("/attachments/"))).toHaveLength(0);
+
+    // 2. Cache miss (sibling bot / restart) -> live archive fetch -> PII_BLOCKED (0 POST /messages)
+    const msgPostsBefore = upstream.calls.filter((c) => c.url.endsWith("/messages")).length;
+    const liveBlocked = await postPage(proxy.url, reg.voucher, "page_static_live_secret", "n_live");
+    expect(liveBlocked.status).toBe(422);
+    await expect(liveBlocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(upstream.calls.some((c) => c.url.includes("/attachments/att_live_secret_zip"))).toBe(true);
+
+    // 3. Secret in static title or /state -> 422 PII_BLOCKED
+    for (const id of ["page_static_secret_title", "page_static_secret_state"]) {
+      const blocked = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
+      expect(blocked.status).toBe(422);
+      await expect(blocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+
+    // 4. Missing archiveAttachmentId (N-1 API) -> fail-closed 422 PII_ARCHIVE_UNSCANNABLE
+    const n1Res = await postPage(proxy.url, reg.voucher, "page_static_missing_archive", "n_n1");
+    expect(n1Res.status).toBe(422);
+    await expect(n1Res.json()).resolves.toMatchObject({ code: "PII_ARCHIVE_UNSCANNABLE" });
+    expect(upstream.calls.filter((c) => c.url.endsWith("/messages"))).toHaveLength(msgPostsBefore);
+  });
+
+  it("passes through 404/429 and fails closed on 403/5xx/timeout/bad JSON/PII throw with 0 sends", async () => {
+    const upstream = await startPageScanUpstream({
+      page_missing: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: { status: 404, body: { error: "Page not found" } },
+      },
+      page_doc_429: { doc: { status: 429, body: { error: "rate limited", code: "rate_limited" } } },
+      page_state_429: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: { status: 429, body: { error: "rate limited" } },
+      },
+      page_doc_403: { doc: { status: 403, body: { error: "forbidden", hint: "denied" } } },
+      page_doc_503: { doc: { status: 503, body: { error: "storage unavailable" } } },
+      page_doc_timeout: { doc: { status: 200, body: { markdown: "late" }, delayMs: 400 } },
+      page_doc_bad_json: { doc: { status: 200, rawBody: "not-valid-json{" } },
+      page_state_503: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: { status: 503, body: { error: "db outage" } },
+      },
+    });
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["read", "send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii: makePiiProxy("SECRET_TOKEN_42"),
+      upstreamTimeoutMs: 120,
+    });
+    cleanups.push(() => proxy.close());
+
+    const missing = await postPage(proxy.url, reg.voucher, "page_missing", "n_404");
+    expect(missing.status).toBe(404);
+    await expect(missing.json()).resolves.toEqual({ error: "Page not found" });
+
+    expect((await postPage(proxy.url, reg.voucher, "page_doc_429", "n_d429")).status).toBe(429);
+    expect((await postPage(proxy.url, reg.voucher, "page_state_429", "n_s429")).status).toBe(429);
+    expect((await postPage(proxy.url, reg.voucher, "page_doc_403", "n_403")).status).toBe(422);
+    expect((await postPage(proxy.url, reg.voucher, "page_doc_503", "n_503")).status).toBe(503);
+    expect((await postPage(proxy.url, reg.voucher, "page_doc_timeout", "n_to")).status).toBe(502);
+    expect((await postPage(proxy.url, reg.voucher, "page_doc_bad_json", "n_bad")).status).toBe(502);
+    expect((await postPage(proxy.url, reg.voucher, "page_state_503", "n_s503")).status).toBe(503);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+
+    const throwingProxy = await startCredentialProxy(broker, {
+      pii: {
+        ...makePiiProxy("SECRET_TOKEN_42"),
+        hasEnabledFilters: () => {
+          throw new PiiError("PII_CONFIG_UNAVAILABLE");
+        },
+      },
+    });
+    cleanups.push(() => throwingProxy.close());
+    upstream.calls.length = 0;
+    const errRes = await postPage(throwingProxy.url, reg.voucher, "page_doc_503", "n_throw");
+    expect(errRes.status).toBe(422);
+    await expect(errRes.json()).resolves.toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
+    expect(upstream.calls).toHaveLength(0);
+  });
+});

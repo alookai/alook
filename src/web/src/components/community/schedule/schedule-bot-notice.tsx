@@ -36,13 +36,11 @@ export function ScheduleBotNotice({
       aria-label="How schedules are managed"
       className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 bg-muted/35 px-4 py-2 dark:bg-white/3 sm:px-6"
     >
-      <p className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground sm:items-center">
-        <Bot className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" aria-hidden />
-        <span>
-          {zeroBotsConfirmed
-            ? "Schedules are set by your bots. Create a bot first to schedule tasks."
-            : "Schedules are set by your bots — ask a bot to add or update its tasks."}
-        </span>
+      <p className="min-w-0 text-xs leading-relaxed text-muted-foreground">
+        <Bot className="mr-1.5 inline-block size-3.5 align-[-0.18em] text-muted-foreground" aria-hidden />
+        {zeroBotsConfirmed
+          ? "Schedules are set by your bots. Create a bot first to schedule tasks."
+          : "Schedules are set by your bots — ask a bot to add or update its tasks."}
       </p>
 
       {bots.length === 0 ? (
@@ -93,7 +91,7 @@ export function ScheduleBotNotice({
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           </PopoverTrigger>
           <PopoverContent align="end" className="w-56 p-1.5">
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
               Choose a bot to message
             </div>
             <div className="flex flex-col gap-0.5">

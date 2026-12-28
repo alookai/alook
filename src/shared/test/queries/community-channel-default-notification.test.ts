@@ -13,6 +13,7 @@ import {
 } from "../../src/db/queries/community/notification-eligibility";
 import {
   advanceReadStateRevisionsForChannelDefaultNotificationChange,
+  advanceReadStateRevisionsForServerDefaultNotificationChange,
   removeChannelOverride,
   removeServerOverride,
 } from "../../src/db/queries/community/notification-setting";
@@ -322,6 +323,109 @@ describe("per-channel default_notification_level (SQL + JS parity on migrated SQ
       );
       expect(explicitRevs.map((r) => r.userId).sort()).toEqual(["u_creator", "u_priv_member"]);
       expect(explicitRevs).toHaveLength(2);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("paginates >500-member server and channel default revision updates with zero dropped members", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      const insertUser = sqlite.prepare(
+        "INSERT INTO user (id, name, email, discriminator, isBot, deletedAt) VALUES (?, ?, ?, ?, ?, ?)",
+      );
+      const insertMember = sqlite.prepare(
+        "INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)",
+      );
+      const insertChannelMember = sqlite.prepare(
+        "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) "
+          + "VALUES (?, ?, ?, ?, ?, ?)",
+      );
+
+      const expectedEligible: string[] = [];
+      sqlite.transaction(() => {
+        insertUser.run("u_creator_z", "CreatorZ", "cz@big.test", "0001", 0, null);
+        insertUser.run("u_bot_big", "BotBig", "bot@big.test", "0002", 1, null);
+        insertUser.run("u_del_big", "DelBig", "del@big.test", "0003", 0, "2026-09-01T00:00:00Z");
+        insertUser.run("u_srv_ovr_big", "SrvOvr", "so@big.test", "0004", 0, null);
+        insertUser.run("u_ch_ovr_big", "ChOvr", "co@big.test", "0005", 0, null);
+
+        sqlite.exec(`
+          INSERT INTO community_server (id, name, discriminator, owner_id, default_notification_level, created_at)
+          VALUES ('srv_big', 'BigStudio', '0009', 'u_creator_z', 'mentions', '2026-09-01T00:00:00Z');
+          INSERT INTO community_category (id, server_id, name, position, private)
+          VALUES ('cat_big_priv', 'srv_big', 'PrivateCat', 0, 1);
+          INSERT INTO community_channel (
+            id, server_id, category_id, name, type, creator_id, default_notification_level, created_at
+          ) VALUES
+            ('ch_big_pub', 'srv_big', NULL, 'general', 'text', 'u_creator_z', 'mentions', '2026-09-01T00:00:00Z'),
+            (
+              'ch_big_priv', 'srv_big', 'cat_big_priv', 'secret', 'text',
+              'u_creator_z', 'mentions', '2026-09-01T00:00:00Z'
+            );
+        `);
+
+        insertMember.run("sm_cz", "srv_big", "u_creator_z", "owner", "2026-09-01T00:00:00Z");
+        insertMember.run("sm_bot", "srv_big", "u_bot_big", "member", "2026-09-01T00:00:00Z");
+        insertMember.run("sm_del", "srv_big", "u_del_big", "member", "2026-09-01T00:00:00Z");
+        insertMember.run("sm_so", "srv_big", "u_srv_ovr_big", "member", "2026-09-01T00:00:00Z");
+        insertMember.run("sm_co", "srv_big", "u_ch_ovr_big", "member", "2026-09-01T00:00:00Z");
+        expectedEligible.push("u_ch_ovr_big", "u_creator_z");
+
+        for (let i = 1; i <= 518; i += 1) {
+          const uid = `u_m_${String(i).padStart(4, "0")}`;
+          const disc = String(1000 + i);
+          insertUser.run(uid, `M${i}`, `${uid}@big.test`, disc, 0, null);
+          insertMember.run(`sm_${i}`, "srv_big", uid, "member", "2026-09-01T00:00:00Z");
+          expectedEligible.push(uid);
+          if (i <= 500) {
+            insertChannelMember.run(`cm_${i}`, "ch_big_priv", uid, "access", "added", "2026-09-01T00:00:00Z");
+          }
+        }
+
+        sqlite.exec(`
+          INSERT INTO community_notification_setting (id, user_id, server_id, channel_id, level) VALUES
+            ('ns_big_srv', 'u_srv_ovr_big', 'srv_big', NULL, 'all'),
+            ('ns_big_ch', 'u_ch_ovr_big', NULL, 'ch_big_pub', 'all');
+        `);
+      })();
+      expectedEligible.sort();
+
+      // 1. Server default change across >500 members (520 eligible = 2 batches, excludes bot/deleted/server-override)
+      const srvFirst = await advanceReadStateRevisionsForServerDefaultNotificationChange(db, "srv_big");
+      expect(srvFirst).toHaveLength(520);
+      expect(srvFirst.map((r) => r.userId).sort()).toEqual(expectedEligible);
+      expect(srvFirst.every((r) => r.revision === 1)).toBe(true);
+
+      const srvSecond = await advanceReadStateRevisionsForServerDefaultNotificationChange(db, "srv_big");
+      expect(srvSecond).toHaveLength(520);
+      expect(srvSecond.every((r) => r.revision === 2)).toBe(true);
+
+      // 2. Public channel default change across >500 members (519 eligible = excludes u_ch_ovr_big too)
+      const pubRevs = await advanceReadStateRevisionsForChannelDefaultNotificationChange(
+        db,
+        "srv_big",
+        "ch_big_pub",
+      );
+      expect(pubRevs).toHaveLength(519);
+      expect(pubRevs.map((r) => r.userId).sort()).toEqual(
+        expectedEligible.filter((id) => id !== "u_ch_ovr_big"),
+      );
+      expect(pubRevs.every((r) => r.revision === 3)).toBe(true);
+
+      // 3. Private channel at exact 500-row batch boundary + creator fallback without access row = 501 total
+      const privRevs = await advanceReadStateRevisionsForChannelDefaultNotificationChange(
+        db,
+        "srv_big",
+        "ch_big_priv",
+      );
+      const expectedPriv = [
+        ...Array.from({ length: 500 }, (_, idx) => `u_m_${String(idx + 1).padStart(4, "0")}`),
+        "u_creator_z",
+      ].sort();
+      expect(privRevs).toHaveLength(501);
+      expect(privRevs.map((r) => r.userId).sort()).toEqual(expectedPriv);
+      expect(privRevs.every((r) => r.revision === 4)).toBe(true);
     } finally {
       sqlite.close();
     }

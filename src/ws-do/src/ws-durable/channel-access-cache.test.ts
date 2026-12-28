@@ -273,6 +273,14 @@ describe("ChannelAccessCache TTL and jitter", () => {
       blockedByViewer: true,
     })
     expect(cache.getTypingWritable("u-1", "dm-1", baseNow)).toBeUndefined()
+
+    cache.setTypingWritable("u-1", { id: "dm-1", serverId: null, parentChannelId: null, type: "dm" }, baseNow)
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.FRIEND_UNBLOCK,
+      userId: "u-2",
+      unblockedByViewer: true,
+    })
+    expect(cache.getTypingWritable("u-1", "dm-1", baseNow)).toBeUndefined()
   })
 
   it("invalidates server read & typing caches on role demotion and ownership transfer, and enforces short 20s typing TTL (P0-2)", () => {

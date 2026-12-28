@@ -181,7 +181,7 @@ export const CommunityMachineSummarySchema = z.strictObject({
   daemonVersion: z.string(),
   lastSeenAt: z.string().nullable(),
   status: z.enum(["online", "offline"]),
-  availableRuntimes: z.array(CommunityMachineRuntimeSchema.strict()),
+  availableRuntimes: z.array(CommunityMachineRuntimeSchema),
   /**
    * Last runtime error reported by the daemon (optimistically cleared on
    * subsequent `agent:wake` forward). Optional so pre-error summaries
@@ -212,6 +212,7 @@ export const HostReadyMessageSchema = z.object({
   runtimeReport: CommunityMachineRuntimeListSchema,
   capabilities: z.array(z.string().min(1).max(64)).max(16).optional().default([]),
   runningAgents: CommunityRunningAgentListSchema.default([]),
+  runningMainAgents: CommunityRunningAgentListSchema.optional(),
   hostname: z.string().optional(),
   platform: z.string().optional(),
   arch: z.string().optional(),

@@ -1,37 +1,41 @@
-import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
+import {
+  createLineStdoutHandler,
+  DiscoveryProcessError,
+  mapAcpDiscoveryError,
+  runBoundedDiscoveryProcess,
+  type DiscoveryProcessControl,
+} from "../../internal/discovery-process.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ReasoningEffort, RuntimeReasoningCatalog } from "../../contract.js";
+import { acpProbeInitializeParams } from "../../internal/acp-lane-helpers.js";
 import {
+  compareReasoningEffort,
   findAcpSelectConfigOption,
   flattenAcpSelectOptions,
   normalizeRuntimeModelId,
+  REASONING_EFFORT_ORDER,
 } from "../../internal/model-catalog.js";
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { probeCommandVersionAsync, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
 import { asRecord } from "../../internal/utils.js";
 import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
 
-const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
+const AGY_HELP_PROBE_TIMEOUT_MS = 5_000;
+const AGY_MODEL_PROBE_TIMEOUT_MS = 15_000;
+const AGY_HELP_PROBE_OUTPUT_MAX_BYTES = 64 * 1024;
+
+interface ProbeAgyOptions {
+  readonly helpTimeoutMs?: number;
+  readonly modelTimeoutMs?: number;
+}
 
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
   const explicit = command?.trim();
   return resolveSpawnSpec("agy", [], explicit || undefined, explicit ? deps : { existsSync, ...deps }, platform);
-}
-
-function sortEfforts(values: Iterable<string>): string[] {
-  const unique = [...new Set(values)];
-  return unique.sort((a, b) => {
-    const rankA = EFFORT_ORDER.indexOf(a);
-    const rankB = EFFORT_ORDER.indexOf(b);
-    if (rankA !== -1 && rankB !== -1) return rankA - rankB;
-    if (rankA !== -1) return -1;
-    if (rankB !== -1) return 1;
-    return 0;
-  });
 }
 
 export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog | undefined {
@@ -47,7 +51,10 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
     const familyIds = new Set(configModels.map((model) => model.value));
     const sortedFamilies = [...familyIds].sort((a, b) => b.length - a.length);
     const thoughtOptions = thoughtConfig ? flattenAcpSelectOptions(thoughtConfig.options) : [];
-    const allowedEfforts = new Set<string>([...EFFORT_ORDER, ...thoughtOptions.map((option) => option.value)]);
+    const allowedEfforts = new Set<string>([
+      ...REASONING_EFFORT_ORDER,
+      ...thoughtOptions.map((option) => option.value),
+    ]);
     const thoughtDescriptions = new Map<string, string>();
     for (const option of thoughtOptions) {
       if (option.name) thoughtDescriptions.set(option.value, option.name);
@@ -72,7 +79,7 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
     }
 
     const models: RuntimeReasoningCatalog["models"][number][] = configModels.map((model) => {
-      const sorted = sortEfforts(effortsByFamily.get(model.value) ?? []);
+      const sorted = [...new Set(effortsByFamily.get(model.value) ?? [])].sort(compareReasoningEffort);
       const supportedReasoningEfforts = sorted.map((effort) => {
         const description = thoughtDescriptions.get(effort);
         return {
@@ -112,15 +119,29 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
   };
 }
 
-async function readAgyCommand(spec: ReturnType<typeof agySpawnSpec>, args: string[], includeStderr: boolean): Promise<string> {
-  const child = spawnAgentProcess(spec.command, [...spec.args, ...args], { cwd: process.cwd(), env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }), shell: spec.shell, stdin: "ignore" });
+async function readAgyHelp(
+  spec: ReturnType<typeof agySpawnSpec>,
+  args: string[],
+  timeoutMs: number,
+): Promise<string> {
+  const child = spawnAgentProcess(spec.command, [...spec.args, ...args], {
+    cwd: process.cwd(),
+    env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+    shell: spec.shell,
+    stdin: "ignore",
+  });
   let output = "";
   const collect = (text: string) => { output += text; };
   return runBoundedDiscoveryProcess({
-    process: child, label: "AGY", timeoutMs: includeStderr ? 5_000 : 30_000,
-    outputMaxBytes: includeStderr ? 64 * 1024 : 1024 * 1024,
-    stderr: includeStderr ? "count" : "ignore", cleanupGraceMs: 100, exitEvent: "close",
-    onStdout: collect, onStderr: includeStderr ? collect : undefined,
+    process: child,
+    label: "AGY",
+    timeoutMs,
+    outputMaxBytes: AGY_HELP_PROBE_OUTPUT_MAX_BYTES,
+    stderr: "count",
+    cleanupGraceMs: 100,
+    exitEvent: "close",
+    onStdout: collect,
+    onStderr: collect,
     onExit: (code, _signal, control) => {
       if (code !== 0) return control.fail("command failed");
       control.flushStdout();
@@ -133,7 +154,7 @@ async function readAgyCommand(spec: ReturnType<typeof agySpawnSpec>, args: strin
 async function probeAgyModelsViaAcp(
   spec: ReturnType<typeof agySpawnSpec>,
   cliVersion: string,
-  timeoutMs = process.platform === "win32" ? 30_000 : 15_000,
+  timeoutMs = supervisedProcessTimeoutMs(AGY_MODEL_PROBE_TIMEOUT_MS),
 ): Promise<ProbeResult> {
   const probeDir = mkdtempSync(join(tmpdir(), "alook-agy-probe-"));
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -233,44 +254,54 @@ async function probeAgyModelsViaAcp(
           jsonrpc: "2.0",
           id: 1,
           method: "initialize",
-          params: {
-            protocolVersion: 1,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-            clientInfo: resolveAlookClientInfo(),
-          },
+          params: acpProbeInitializeParams(resolveAlookClientInfo()),
         });
       },
     });
   } catch (error) {
-    if (error instanceof DiscoveryProcessError) {
-      return { status: "unhealthy", version: cliVersion, lastError: "agy_model_probe_failed" };
-    }
-    return { status: "unhealthy", version: cliVersion, lastError: "agy_model_probe_failed" };
+    const lastError = error instanceof DiscoveryProcessError && error.code === "timeout"
+      ? mapAcpDiscoveryError("agy", error)
+      : "agy_model_probe_failed";
+    return { status: "unhealthy", version: cliVersion, lastError };
   } finally {
     if (closeTimer) clearTimeout(closeTimer);
     try { rmSync(probeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
   }
 }
 
-export async function probeAgy(command?: string, includeModels = false): Promise<ProbeResult> {
+export async function probeAgy(
+  command?: string,
+  includeModels = false,
+  options: ProbeAgyOptions = {},
+): Promise<ProbeResult> {
   const spec = agySpawnSpec(command);
-  const version = await probeCommandVersionAsync(spec.command, spec.args, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
+  const version = await probeCommandVersionAsync(spec.command, spec.args, {
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+  });
   if (!version.ok) return { status: "unhealthy", lastError: version.error };
   if (!isAgyVersionAtLeast(version.version, MIN_AGY_VERSION)) {
     return { status: "unhealthy", version: version.version, lastError: "agy_version_unsupported" };
   }
   let help: string;
-  try { help = await readAgyCommand(spec, ["acp", "--help"], true); }
-  catch { return { status: "unhealthy", version: version.version, lastError: "agy_acp_probe_failed" }; }
+  try {
+    const helpTimeoutMs = options.helpTimeoutMs ?? supervisedProcessTimeoutMs(AGY_HELP_PROBE_TIMEOUT_MS);
+    help = await readAgyHelp(spec, ["acp", "--help"], helpTimeoutMs);
+  } catch (error) {
+    return {
+      status: "unhealthy",
+      version: version.version,
+      lastError: mapAcpDiscoveryError("agy", error),
+    };
+  }
   if (!["ACP", "--process-per-session", "--stdio"].every((flag) => help.includes(flag))) {
     return { status: "unhealthy", version: version.version, lastError: "agy_acp_incompatible" };
   }
   if (!includeModels) return { status: "healthy", version: version.version };
-  const first = await probeAgyModelsViaAcp(spec, version.version);
+  const first = await probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs);
   if (first.status === "healthy" || first.lastError !== "agy_model_catalog_invalid") return first;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, AGY_PROBE_EMPTY_CATALOG_RETRY_MS);
     timer.unref?.();
   });
-  return probeAgyModelsViaAcp(spec, version.version);
+  return probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs);
 }

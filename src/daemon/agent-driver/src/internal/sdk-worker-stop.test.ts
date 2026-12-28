@@ -4,26 +4,32 @@ import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
 const processAuthority = vi.hoisted(() => ({ spawn: vi.fn(), stop: vi.fn() }));
-vi.mock("./kill-tree.js", () => ({
-  spawnAgentProcess: processAuthority.spawn,
-  killProcessTree: processAuthority.stop,
-  SESSION_STOP_GRACE_MS: 2_000,
-}));
+vi.mock("./kill-tree.js", async () => {
+  const actual = await vi.importActual<typeof import("./kill-tree.js")>("./kill-tree.js");
+  return {
+    ...actual,
+    spawnAgentProcess: processAuthority.spawn,
+    killProcessTree: processAuthority.stop,
+    SESSION_STOP_GRACE_MS: 2_000,
+  };
+});
 import { SdkWorkerLane } from "./sdk-worker-lane.js";
 
 const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.resetAllMocks();
 });
 
-function worker() {
+function worker(includeModels = false) {
   const child = Object.assign(new EventEmitter(), {
     pid: 4_242, stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
   });
   processAuthority.spawn.mockReturnValue(child);
   const lane = new SdkWorkerLane(async () => ({ status: "healthy" }), {
-    modulePath: "unused", cwd: process.cwd(), config: {}, probe: { includeModels: false },
+    modulePath: "unused", cwd: process.cwd(), config: {}, probe: { includeModels },
   }, {});
   const directory = (lane as unknown as { directory: string }).directory;
   directories.push(directory);
@@ -86,3 +92,27 @@ it("handles async stdin errors across active, non-Error, stopping, and exited st
   finishStop();
   await stopping;
 });
+
+it.each([
+  ["darwin", false, 5_000],
+  ["darwin", true, 10_000],
+  ["win32", false, 30_000],
+  ["win32", true, 30_000],
+] as const)(
+  "uses the %s default probe deadline (includeModels=%s -> %dms) when timeoutMs is omitted",
+  async (platform, includeModels, expectedMs) => {
+    vi.useFakeTimers();
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    const { lane } = worker(includeModels);
+    let settled = false;
+    const pending = lane.probe().catch((error: unknown) => {
+      settled = true;
+      throw error;
+    });
+    const rejection = expect(pending).rejects.toThrow("SDK open did not acknowledge before its deadline");
+    await vi.advanceTimersByTimeAsync(expectedMs - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejection;
+  },
+);

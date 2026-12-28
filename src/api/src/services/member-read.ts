@@ -140,9 +140,7 @@ export async function readCommunityMembers(
     ]
   } else {
     ;[users, serverMembers, userProfiles] = await Promise.all([
-      isGroupScoped
-        ? queries.user.getUsersByIdsInternal(db, ids)
-        : queries.user.getUsersByIds(db, ids),
+      queries.user.getUsersByIdsInternal(db, ids),
       Promise.resolve([]),
       ids.length > 0
         ? queries.communityUserProfile.getProfilesByUserIds(db, ids)

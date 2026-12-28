@@ -46,7 +46,7 @@ import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
 
-export type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
+type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
 
 export interface DaemonLocalServicesDeps {
   machineId?: string;

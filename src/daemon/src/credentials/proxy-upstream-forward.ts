@@ -73,6 +73,7 @@ export interface ForwardProxyRequestParams {
   };
   pendingPullObservations: Map<ReturnType<typeof setImmediate>, () => void>;
   reportInboxPullObservationError: (failure: InboxPullObservationFailure) => void;
+  onChannelRenamed?: (agentId: string, channelId: string, name: string) => void;
   appendLocalInboxPull?: (cloudCount: number) => {
     messages: import("../server/contract.js").Message[];
     hasMore: boolean;
@@ -118,6 +119,7 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
     upstreamOverride,
     pendingPullObservations,
     reportInboxPullObservationError,
+    onChannelRenamed,
     appendLocalInboxPull,
   } = params;
 
@@ -156,6 +158,13 @@ export function forwardProxyRequest(params: ForwardProxyRequestParams): void {
   }
   if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
     responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
+  }
+  if (matched?.spec.id === "channels.rename" && onChannelRenamed) {
+    responseTransforms.push((ctx) => {
+      if (typeof ctx.body.id === "string" && typeof ctx.body.name === "string") {
+        onChannelRenamed(reg.agentId, ctx.body.id, ctx.body.name);
+      }
+    });
   }
 
   const uploadCapture = createSelfUploadCapture(

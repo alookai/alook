@@ -31,21 +31,54 @@ it("bumps the manifest cohort including Storybook while retaining independent pa
     git("config", "user.name", "Version fixture")
     git("config", "user.email", "fixture@example.test")
     git("config", "commit.gpgsign", "false")
-    execFileSync(process.execPath, [resolve(root, "scripts/bump-version.mjs"), "patch", "--notes", "# Cohort release\n- Bumped workspace cohort.", "--date", "2026-12-16"], { cwd: root, env, stdio: "pipe", timeout: 15_000 })
-    for (const directory of roots) expect(JSON.parse(read(`${directory}/package.json`)).version).toBe(["tests/utils", "src/benchmark", "src/release-host"].includes(directory) ? "0.0.2" : "0.1.10")
-    for (const directory of ["src/videos/gtm"]) expect(JSON.parse(read(`${directory}/package.json`)).version).toBe("0.0.2")
-    for (const directory of ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"]) expect(read(`${directory}/.deploy-version`)).toBe("0.1.10\n")
+    const bumpScript = resolve(root, "scripts/bump-version.mjs")
+    const firstArgs = [
+      bumpScript,
+      "--notes",
+      "# Cohort release\n- Bumped workspace cohort.",
+      "--date",
+      "2026-12-16",
+    ]
+    execFileSync(process.execPath, firstArgs, { cwd: root, env, stdio: "pipe", timeout: 15_000 })
+    const independent = ["tests/utils", "src/benchmark", "src/release-host"]
+    for (const directory of roots) {
+      expect(JSON.parse(read(`${directory}/package.json`)).version).toBe(
+        independent.includes(directory) ? "0.0.2" : "26.12.1601",
+      )
+    }
+    for (const directory of ["src/videos/gtm"]) {
+      expect(JSON.parse(read(`${directory}/package.json`)).version).toBe("0.0.2")
+    }
+    const deployDirs = ["src/web", "src/api", "src/email-worker", "src/ws-do", "src/queue-worker"]
+    for (const directory of deployDirs) {
+      expect(read(`${directory}/.deploy-version`)).toBe("26.12.1601\n")
+    }
     expect(existsSync(resolve(root, "src/release-host/.deploy-version"))).toBe(false)
-    expect(JSON.parse(read("src/desktop/src-tauri/tauri.conf.json")).version).toBe("0.1.10")
-    expect(read("src/desktop/src-tauri/gen/apple/project.yml")).toContain("CFBundleShortVersionString: 0.1.10")
+    expect(JSON.parse(read("src/desktop/src-tauri/tauri.conf.json")).version).toBe("26.12.1601")
+    expect(read("src/desktop/src-tauri/gen/apple/project.yml")).toContain(
+      "CFBundleShortVersionString: 26.12.1601",
+    )
     expect(read("src/desktop/.deploy-version")).toBe("keep-desktop\n")
     expect(read("src/desktop/.deploy-version-mobile")).toBe("keep-mobile\n")
     expect(read("src/web/wrangler.toml")).toBe('name = "alook-web"\n')
     expect(read("src/api/wrangler.toml")).toContain('MIN_CLI_VERSION = "0.0.1"')
-    expect(JSON.parse(read("src/web/src/lib/changelog.json"))[0]).toMatchObject({ version: "v0.1.10", date: "2026-12-16", summary: "Cohort release", highlights: ["Bumped workspace cohort."] })
-    expect(git("log", "-1", "--format=%s").toString().trim()).toBe("release: v0.1.10")
-    execFileSync(process.execPath, [resolve(root, "scripts/bump-version.mjs"), "patch", "--min-cli", "--notes", "# CLI release\n- Raised minimum CLI version.", "--date", "2026-12-17"], { cwd: root, env, stdio: "pipe", timeout: 15_000 })
+    expect(JSON.parse(read("src/web/src/lib/changelog.json"))[0]).toMatchObject({
+      version: "v26.12.1601",
+      date: "2026-12-16",
+      summary: "Cohort release",
+      highlights: ["Bumped workspace cohort."],
+    })
+    expect(git("log", "-1", "--format=%s").toString().trim()).toBe("release: v26.12.1601")
+    const secondArgs = [
+      bumpScript,
+      "--min-cli",
+      "--notes",
+      "# CLI release\n- Raised minimum CLI version.",
+      "--date",
+      "2026-12-17",
+    ]
+    execFileSync(process.execPath, secondArgs, { cwd: root, env, stdio: "pipe", timeout: 15_000 })
     expect(read("src/web/wrangler.toml")).toBe('name = "alook-web"\n')
-    expect(read("src/api/wrangler.toml")).toContain('MIN_CLI_VERSION = "0.1.11"')
+    expect(read("src/api/wrangler.toml")).toContain('MIN_CLI_VERSION = "26.12.1701"')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

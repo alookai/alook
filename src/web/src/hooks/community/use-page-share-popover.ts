@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   fetchPageShareState,
   updatePageShareState,
@@ -66,7 +67,7 @@ export function usePageSharePopover(pageId: string) {
   const handleCopy = useCallback(async () => {
     if (!share?.shareUrl) return
     try {
-      await navigator.clipboard.writeText(share.shareUrl)
+      await copyTextToClipboard(share.shareUrl)
       setCopied(true)
       toast("Link copied")
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)

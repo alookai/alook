@@ -455,6 +455,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     // Removing the last clone emits an explicit empty array so WS-DO clears cached clones
     snapshots = [];
     telemetry.reportClonesSnapshot("bot-1");
+    await Promise.resolve();
     expect(sent.at(-1)).toMatchObject({
       agentId: "bot-1",
       state: "idle",
@@ -463,6 +464,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
 
     // Subsequent routine running frame with no clones omits `clones`
     telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+    await Promise.resolve();
     expect(sent.at(-1)?.clones).toBeUndefined();
 
     // Freshly restarted daemon with 0 clones MUST emit explicit `clones: []` on resyncActivities()
@@ -776,9 +778,11 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     });
 
     expect(telemetry.activeAgentIds()).toEqual(["bot-starting", "bot-running", "bot-clone-only"]);
+    expect(telemetry.activeMainAgentIds()).toEqual(["bot-starting", "bot-running"]);
 
     manager = null;
     expect(telemetry.activeAgentIds()).toEqual(["bot-running", "bot-clone-only"]);
+    expect(telemetry.activeMainAgentIds()).toEqual([]);
 
     const { telemetry: noClones } = makeTelemetry({
       workingDirectoryBase: dir,
@@ -786,6 +790,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       getChannel: () => null,
     });
     expect(noClones.activeAgentIds()).toEqual([]);
+    expect(noClones.activeMainAgentIds()).toEqual([]);
   });
 
   it("emits mainState:'idle' separately from effective state:'running' during clone-only work and resyncActivities", async () => {
@@ -931,5 +936,174 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps reportedClonesAgents and reportedContextUsageAgents dirty when sendFrame returns false and clears them once delivery succeeds", async () => {
+    const dir = makeTempDir("daemon-telemetry-send-false-");
+    let sendResult = true;
+    const sent: Array<{ payload: HostAgentActivity; delivered: boolean }> = [];
+    let snapshots = [{
+      handle: "Bot#0001#1111",
+      purpose: "Task",
+      status: "working" as const,
+      createdAt: "2026-12-27T00:00:00.000Z",
+    }];
+
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-send-false",
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "running",
+        liveAgentActivities: () => [{ agentId: "bot-1", state: "running" }],
+      }),
+      getLocalClones: () => ({
+        hasWorkingClones: () => snapshots.length > 0,
+        workingCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
+        loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
+        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        activeBackendId: () => "claude",
+        activeModel: () => "claude-opus-4-6",
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+          sent.push({ payload, delivered: sendResult });
+          return sendResult;
+        }),
+      }),
+    });
+
+    // 1. Deliver non-empty clones + contextUsage while socket is open -> sets both reported sets
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 25_000, limit: 200_000 });
+    await Promise.resolve();
+    expect(sent.at(-1)).toMatchObject({
+      delivered: true,
+      payload: { agentId: "bot-1", clones: snapshots, contextUsage: { used: 25_000, limit: 200_000 } },
+    });
+
+    // 2. Socket drops (sendFrame returns false): clears MUST NOT drop dirty flags
+    sendResult = false;
+    snapshots = [];
+    telemetry.reportClonesSnapshot("bot-1");
+    telemetry.clearContextUsage("bot-1");
+    await Promise.resolve();
+    expect(sent.at(-1)?.delivered).toBe(false);
+
+    // 3. Socket reconnects (sendFrame returns true): next routine activity STILL carries clones: [] and contextUsage: null
+    sendResult = true;
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+    await Promise.resolve();
+    expect(sent.at(-1)).toMatchObject({
+      delivered: true,
+      payload: { agentId: "bot-1", clones: [], contextUsage: null },
+    });
+
+    // 4. After confirmed delivery, subsequent routine activity omits both clear markers
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+    await Promise.resolve();
+    expect(sent.at(-1)?.payload.clones).toBeUndefined();
+    expect(sent.at(-1)?.payload.contextUsage).toBeUndefined();
+  });
+
+  it("samples live state/clones/contextUsage after async usageWindow and tracks via markActivityReported", async () => {
+    const dir = makeTempDir("daemon-telemetry-resync-race-");
+    const sent: HostAgentActivity[] = [];
+    let parentState: HostAgentActivity["state"] = "idle";
+    let snapshots = [{
+      handle: "Bot#0001#4444",
+      purpose: "Active sidechat",
+      status: "idle" as const,
+      createdAt: "2026-12-28T00:00:00.000Z",
+    }];
+
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-resync-race",
+      getManager: () => makeClaudeManager({
+        agentActivity: () => parentState,
+        liveAgentActivities: () => [{ agentId: "bot-1", state: parentState }],
+      }),
+      getLocalClones: () => ({
+        hasWorkingClones: () => false,
+        workingCloneAgentIds: () => [],
+        loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
+        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        activeBackendId: () => "claude",
+        activeModel: () => "claude-opus-4-6",
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
+          sent.push(payload);
+          return true;
+        }),
+      }),
+    });
+
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 42_000, limit: 200_000 });
+    await Promise.resolve();
+    sent.length = 0;
+
+    // Hold usageWindow open to simulate async I/O during resyncActivities().
+    let releaseUsage!: () => void;
+    const origUsageWindow = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
+    vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementationOnce(async (botId) => {
+      await new Promise<void>((resolve) => { releaseUsage = resolve; });
+      return origUsageWindow(botId);
+    });
+
+    const resyncPromise = telemetry.resyncActivities();
+    await vi.waitFor(() => expect(releaseUsage).toBeTypeOf("function"));
+
+    // Concurrently delete the clone and clear contextUsage while usageWindow is in flight (state stays idle).
+    snapshots = [];
+    telemetry.clearContextUsage("bot-1", { notify: false });
+    releaseUsage();
+
+    const activities = await resyncPromise;
+    expect(activities).toHaveLength(1);
+    // Must reflect post-await live clones/contextUsage: NEVER resurrect deleted clone or pre-clear contextUsage!
+    expect(activities[0]).toMatchObject({
+      agentId: "bot-1",
+      state: "idle",
+      mainState: "idle",
+      clones: [],
+      contextUsage: null,
+    });
+
+    // If state moves while usageWindow is in flight, the stale pre-await snapshot is dropped cleanly.
+    let releaseUsage2!: () => void;
+    vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementationOnce(async (botId) => {
+      await new Promise<void>((resolve) => { releaseUsage2 = resolve; });
+      return origUsageWindow(botId);
+    });
+    const movedPromise = telemetry.resyncActivities();
+    await vi.waitFor(() => expect(releaseUsage2).toBeTypeOf("function"));
+    parentState = "running";
+    releaseUsage2();
+    expect(await movedPromise).toEqual([]);
+
+    // resyncActivities alone MUST NOT mark reported sets (e.g. if socket closed before sendFrame).
+    const freshSnap = [{
+      handle: "Bot#0001#5555",
+      purpose: "Fresh",
+      status: "idle" as const,
+      createdAt: "2026-12-28T00:01:00.000Z",
+    }];
+    snapshots = freshSnap;
+    telemetry.recordContextUsage({ agentId: "bot-1", used: 10_000 });
+    // Clear via notify: false so reported sets start empty, then resync without calling markActivityReported.
+    telemetry.clearContextUsage("bot-1", { notify: false });
+    const unsent = await telemetry.resyncActivities();
+    expect(unsent[0]).toMatchObject({ agentId: "bot-1", clones: freshSnap, contextUsage: null });
+
+    // Without markActivityReported, dropping the clone does not emit clones: [] on routine activity
+    // until markActivityReported confirms transmission.
+    telemetry.markActivityReported(unsent[0]!);
+    snapshots = [];
+    sent.length = 0;
+    telemetry.reportAgentActivity({ agentId: "bot-1", state: "running" });
+    await Promise.resolve();
+    expect(sent.at(-1)).toMatchObject({ agentId: "bot-1", clones: [] });
   });
 });

@@ -6,6 +6,7 @@ import { broadcastCommunityDeliveries, broadcastToUsers } from "./broadcast"
 import { publishServerMemberLeaves } from "./fanout"
 import { API_IDEMPOTENCY_REPLAYED_HEADER, withIdempotency } from "./idempotency"
 import { sendMessageDeliveryBatch } from "./message-delivery-transport"
+import { offlineMachineOwnedBotRuntime, syncServerRoomPresence } from "./presence"
 import { getConditionalMediaResponse } from "./r2-conditional-media"
 import { checkRateLimit, resolveRateLimitMaxMultiplier } from "./rate-limit"
 
@@ -317,5 +318,47 @@ describe("shared Phase 2 services", () => {
     expect(headRes?.body).toBeNull()
     expect(headRes?.headers.get("ETag")).toBe('"etag-head"')
     expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it("syncServerRoomPresence and offlineMachineOwnedBotRuntime send WS DO calls and swallow errors", async () => {
+    const calls: Array<{ url: string; body: unknown }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      })
+      return Response.json({ ok: true })
+    })
+    const env = { WS_DO_WORKER: { fetch: wsFetch } }
+
+    await syncServerRoomPresence(env, [], ["bot_1"], true)
+    await syncServerRoomPresence(env, ["srv_1"], [], true)
+    expect(calls).toEqual([])
+
+    await syncServerRoomPresence(env, ["srv_1", "srv_2", "srv_1"], ["bot_1"], true)
+    await syncServerRoomPresence(env, ["srv_1"], ["bot_1", "bot_2"], false)
+    expect(calls).toEqual([
+      {
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv_1", "srv_2"], userId: "bot_1", online: true },
+      },
+      {
+        url: expect.stringContaining("/presence/room-change"),
+        body: { serverIds: ["srv_1"], userIds: ["bot_1", "bot_2"], online: false },
+      },
+    ])
+
+    const failingEnv = { WS_DO_WORKER: { fetch: vi.fn(async () => { throw new Error("ws_down") }) } }
+    await expect(syncServerRoomPresence(failingEnv, ["srv_1"], ["bot_1"], false)).resolves.toBeUndefined()
+
+    calls.length = 0
+    await offlineMachineOwnedBotRuntime(env, "u_owner", "cm_1")
+    expect(calls).toEqual([
+      {
+        url: expect.stringContaining("/presence/owned-bot-runtime"),
+        body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "cm_1" } },
+      },
+    ])
+    await expect(offlineMachineOwnedBotRuntime(failingEnv, "u_owner", "cm_1")).resolves.toBeUndefined()
   })
 })

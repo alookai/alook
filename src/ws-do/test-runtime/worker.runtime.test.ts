@@ -9,6 +9,7 @@ import {
 } from "@alook/shared"
 import { describe, expect, it } from "vitest"
 import { resolveRateLimitShardName } from "../src/rate-limit-sharding"
+import { sendRuntimeWsJson } from "../src/test/ws-frame-validator"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
@@ -356,11 +357,11 @@ describe("ws-do workerd runtime", () => {
         },
       )
       staleWs.accept()
-      staleWs.send(JSON.stringify({
+      sendRuntimeWsJson(staleWs, {
         type: "auth",
         token: sessionToken,
         communityContract: BUSINESS_SCHEMA_VERSION - 1,
-      }))
+      }, { allowInvalid: true })
       await expect(staleEvents).resolves.toEqual({
         frame: {
           type: "auth.error",
@@ -396,11 +397,11 @@ describe("ws-do workerd runtime", () => {
         }, { once: true })
       })
       badWs.accept()
-      badWs.send(JSON.stringify({
+      sendRuntimeWsJson(badWs, {
         type: "auth",
         token: "nonexistent-session",
         communityContract: BUSINESS_SCHEMA_VERSION,
-      }))
+      })
       await expect(badClose).resolves.toEqual({ code: 1008, reason: "Unauthorized" })
     } finally {
       await runInDurableObject(stub, async (instance) => {

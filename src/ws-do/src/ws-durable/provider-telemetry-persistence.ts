@@ -199,10 +199,13 @@ export function prepareActivityProfileUpsert(
     SELECT ?, '', NULL, ?, ?
     WHERE EXISTS (
       SELECT 1 FROM community_bot_binding
-      WHERE user_id = ? AND machine_id = ?
+      WHERE user_id = ? AND machine_id = ? AND is_active = 1
+    ) AND EXISTS (
+      SELECT 1 FROM community_machine
+      WHERE id = ? AND status = 'online'
     )
     ON CONFLICT(user_id) DO UPDATE SET
       status_emoji = excluded.status_emoji,
       status_text = excluded.status_text
-  `).bind(botId, statusEmoji, statusText ?? "", botId, machineId);
+  `).bind(botId, statusEmoji, statusText ?? "", botId, machineId, machineId);
 }

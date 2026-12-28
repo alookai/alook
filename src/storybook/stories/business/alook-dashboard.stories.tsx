@@ -9,6 +9,30 @@ const kpi = (id: string, title: string, value: string, extra?: Partial<Dashboard
   id, type: "metric", title, dataset: "quarterly", value, compareBy: "quarter", ...extra,
 })
 
+const EXEC_NOTE_MARKDOWN = [
+  "### Regional Highlights",
+  "",
+  "**North America** cleared its Q4 target early (`$124.2K` vs `$120K`), driven by *enterprise renewals*"
+    + " and steady expansion. See the [Q4 pipeline playbook](https://alook.ai/blog) for regional benchmarks.",
+  "",
+  "- **North America**: `+15.9%` QoQ MRR with churn down to `1.7%`",
+  "- **Europe**: closing the final `$2.3K` gap before quarter close",
+  "",
+  "1. Reallocate outbound SDR coverage to DACH & UK accounts",
+  "2. Ship automated renewal alerts via `alook page write --dashboard`",
+  "",
+  "> Focus shifts to Europe in the final sprint — two enterprise contracts in legal review cover the remaining gap.",
+  "",
+  "| Region | Q4 MRR | Target | Status |",
+  "| --- | --- | --- | --- |",
+  "| North America | $124.2K | $120K | Exceeded |",
+  "| Europe | $62.7K | $65K | In progress |",
+  "",
+  "```bash",
+  "alook page write --id pg_q4_pulse --file ./q4-metrics.json --title \"Q4 Product Pulse\"",
+  "```",
+].join("\n")
+
 const Q4_PRODUCT_PULSE: DashboardContent = {
   description: "Weekly revenue, team retention, and regional pipeline health across core markets.",
   filters: [
@@ -44,7 +68,7 @@ const Q4_PRODUCT_PULSE: DashboardContent = {
     { id: "chart-goals", type: "progress", title: "Q4 Goal Attainment", dataset: "quarterly", x: "region", value: "mrr", target: "target" },
     { id: "chart-mix", type: "pie", title: "MRR Share by Region", dataset: "quarterly", x: "region", y: ["mrr"] },
     { id: "table-rev", type: "table", title: "Regional Breakdown", dataset: "quarterly", sortBy: { key: "mrr", direction: "desc" } },
-    { id: "note-exec", type: "text", title: "Executive Note", text: "North America cleared Q4 target early; focus shifts to Europe." },
+    { id: "note-exec", type: "text", title: "Executive Note", text: EXEC_NOTE_MARKDOWN },
   ],
 }
 

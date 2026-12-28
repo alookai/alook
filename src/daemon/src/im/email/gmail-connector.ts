@@ -37,8 +37,19 @@ const MAX_SCAN_WINDOWS = 15;
 const IMAP_BODY_BATCH_MAX_COUNT = 16;
 const IMAP_BODY_BATCH_MAX_BYTES = 4 * 1024 * 1024;
 
-export interface GmailInboundEvent { trigger: DaemonImTriggerConfig; wakeupLine: string; payload: EmailWakeupPayload; externalDeliveryId: string; }
-export interface GmailBlockedEvent { trigger: DaemonImTriggerConfig; senderAddress: string; senderLabel: string; subject: string; externalDeliveryId: string; }
+interface GmailInboundEvent {
+  trigger: DaemonImTriggerConfig;
+  wakeupLine: string;
+  payload: EmailWakeupPayload;
+  externalDeliveryId: string;
+}
+interface GmailBlockedEvent {
+  trigger: DaemonImTriggerConfig;
+  senderAddress: string;
+  senderLabel: string;
+  subject: string;
+  externalDeliveryId: string;
+}
 export interface GmailConnectorOpts {
   onInboundEmail: (event: GmailInboundEvent) => Promise<void>;
   onBlockedEmail: (event: GmailBlockedEvent) => Promise<void>;

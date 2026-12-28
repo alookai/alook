@@ -628,7 +628,8 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
     })
     expect(ackedResult.outcome).toBe("ignored")
     expect(pushes).toBe(1)
-    expect((await listActivity(20)).length).toBe(beforeAudit.length)
+    expect(beforeAudit).not.toBeNull()
+    expect((await listActivity(20))?.length).toBe(beforeAudit!.length)
 
     // (c) Concurrent resync dispatches while a racing dispatch enters markRunOutcome("pending", "machine_offline") -> DB inbox row stays "dispatched"
     const s3Event = await createSchedule({ title: "Concurrent markRunOutcome race", startAtMs: baseMs + 120_000 })

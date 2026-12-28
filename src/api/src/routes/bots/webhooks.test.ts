@@ -2,6 +2,8 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
   DEFAULT_BOT_IM_CONFIG,
+  WS_EVENTS,
+  type EmailSendApprovalEmbed,
   type StoredBotPrivateInboxEvent,
   type StoredBotWebhook,
 } from "@alook/shared"
@@ -1178,5 +1180,135 @@ describe("community bots webhook and IM trigger routes", () => {
     })
     expect(allowedRegen.ok).toBe(true)
     expect(updatedConfigs.at(-1)?.pairingCode).toMatch(/^\d{6}$/)
+  })
+
+  it("broadcasts MESSAGE_UPDATED with emailSendApproval on email-approvals decide (approved & expired)", async () => {
+    const bot = { id: "bot-1", ownerUserId: "owner-1", machineId: "mach-1" }
+    q.session.getSessionWithUserByToken.mockResolvedValue(makeHumanSession({ userId: "owner-1" }))
+    q.communityBot.getBotOwnedBy.mockResolvedValue(bot)
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+      id: "mach-1",
+      status: "online",
+    })
+    const makeEmbed = (status: EmailSendApprovalEmbed["status"]): EmailSendApprovalEmbed => ({
+      kind: "email_send_approval",
+      approvalId: "emap_1",
+      triggerId: "tr_email_1",
+      accountEmail: "bot@example.com",
+      botId: "bot-1",
+      digest: "a".repeat(64),
+      status,
+      expiresAt: "2026-12-28T12:00:00.000Z",
+      decidedAt: "2026-12-28T11:00:00.000Z",
+      summary: {
+        to: ["to@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Hi",
+        attachmentCount: 0,
+        attachments: [],
+        snippet: "Hello",
+        bodyTruncated: false,
+        bodyCharLength: 5,
+      },
+    })
+
+    const wsPayloads: Array<{ url: string; body: unknown }> = []
+    const envApproved = makeEnv(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null
+      wsPayloads.push({ url, body })
+      if (body?.type === "email:approve_send") {
+        return Response.json({
+          ok: true,
+          frame: {
+            type: "email:approve_send_result",
+            requestId: body.requestId,
+            botId: "bot-1",
+            approvalId: "emap_1",
+            ok: true,
+            status: "approved",
+            messageId: "<gmail_1@example.test>",
+          },
+        })
+      }
+      return Response.json({ sent: 1 })
+    })
+    const approvedEmbed = makeEmbed("approved")
+    q.communityBotWebhook.updateEmailSendApprovalDmCardStatus.mockResolvedValueOnce({
+      channelId: "dm_owner_bot",
+      embed: approvedEmbed,
+    } as never)
+    const approveRes = await req.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+      body: { decision: "approve", digest: "a".repeat(64), messageId: "msg_card_1" },
+      env: envApproved,
+    })
+    expect(approveRes.status).toBe(200)
+    expect(wsPayloads.map((p) => p.body)).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.MESSAGE_UPDATED,
+        channelId: "dm_owner_bot",
+        messageId: "msg_card_1",
+        emailSendApproval: approvedEmbed,
+      }),
+    )
+
+    wsPayloads.length = 0
+    const envExpired = makeEnv(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null
+      wsPayloads.push({ url, body })
+      if (body?.type === "email:approve_send") {
+        return Response.json({
+          ok: true,
+          frame: {
+            type: "email:approve_send_result",
+            requestId: body.requestId,
+            botId: "bot-1",
+            approvalId: "emap_1",
+            ok: false,
+            code: "expired",
+            error: "Approval expired",
+          },
+        })
+      }
+      return Response.json({ sent: 1 })
+    })
+    const expiredEmbed = makeEmbed("expired")
+    q.communityBotWebhook.updateEmailSendApprovalDmCardStatus.mockResolvedValueOnce({
+      channelId: "dm_owner_bot",
+      embed: expiredEmbed,
+    } as never)
+    const expRes = await req.human("POST", "/api/community/bots/bot-1/email-approvals/emap_1/decide", {
+      body: { decision: "approve", digest: "a".repeat(64), messageId: "msg_card_1" },
+      env: envExpired,
+    })
+    expect(expRes.status).toBe(410)
+    expect(wsPayloads.map((p) => p.body)).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.MESSAGE_UPDATED,
+        channelId: "dm_owner_bot",
+        messageId: "msg_card_1",
+        emailSendApproval: expiredEmbed,
+      }),
+    )
+
+    // Transient D1 error while persisting DM card status does not fail HTTP 200 or emit MESSAGE_UPDATED
+    wsPayloads.length = 0
+    q.communityBotWebhook.updateEmailSendApprovalDmCardStatus.mockRejectedValueOnce(
+      new Error("d1 transient"),
+    )
+    const resilientRes = await req.human(
+      "POST",
+      "/api/community/bots/bot-1/email-approvals/emap_1/decide",
+      {
+        body: { decision: "approve", digest: "a".repeat(64), messageId: "msg_card_1" },
+        env: envApproved,
+      },
+    )
+    expect(resilientRes.status).toBe(200)
+    expect(
+      wsPayloads.filter((p) => (p.body as { type?: string } | null)?.type === WS_EVENTS.MESSAGE_UPDATED),
+    ).toEqual([])
   })
 })

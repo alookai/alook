@@ -286,6 +286,7 @@ process.stdout.write(JSON.stringify({
     const probeStdout = execFileSync(process.execPath, [runtimeProbe], {
       cwd: isolatedRoot,
       encoding: "utf8",
+      stdio: "pipe",
       timeout: 30_000,
     });
     const probeJson = JSON.parse(probeStdout.trim());

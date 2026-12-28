@@ -267,6 +267,11 @@
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 0 rgb(78 106 210 / 48%);
 }
 
+.keycap:focus-visible,
+:global(.dark) .keycap:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
 .footerBar {
   border-top: 1px solid color-mix(in oklab, var(--tn-line, var(--border)), transparent 30%);
   background: color-mix(in oklab, var(--tn-sticker-face, #f6efe2), #e7dcc8 36%);

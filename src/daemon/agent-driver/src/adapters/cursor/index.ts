@@ -14,13 +14,8 @@ import type {
   RuntimeLaneOpenOptions,
   SpawnedProcess,
 } from "../../internal/adapter.js";
-import { prepareCliTransport } from "../../internal/cli-transport.js";
-import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import {
-  probeCliRuntimeAsync,
-  resolveSpawnSpec,
-} from "../../internal/probe.js";
+import { spawnAcpCliProcess } from "../../internal/acp-lane-helpers.js";
+import { probeCliRuntimeAsync } from "../../internal/probe.js";
 import { CursorAcpLane, type CursorAcpProcessFactory } from "./acp-lane.js";
 import { CURSOR_ACP_ARGS, probeCursorAcpCatalog } from "./catalog-probe.js";
 import type { RuntimeReasoningCatalog } from "../../contract.js";
@@ -65,16 +60,7 @@ export class CursorDriver implements BackendAdapter, CursorAcpProcessFactory {
     return new CursorAcpLane(this, ctx, { onRawStdoutLine: options?.onRawStdoutLine });
   }
 
-  async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
-    const { spawnEnv } = await prepareCliTransport(ctx);
-    const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
-    const spec = resolveSpawnSpec("cursor-agent", [...CURSOR_ACP_ARGS], override);
-    return {
-      process: spawnAgentProcess(spec.command, spec.args, {
-        cwd: ctx.workingDirectory,
-        env: spawnEnv,
-        shell: spec.shell,
-      }),
-    };
+  spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
+    return spawnAcpCliProcess(ctx, "cursor-agent", CURSOR_ACP_ARGS);
   }
 }

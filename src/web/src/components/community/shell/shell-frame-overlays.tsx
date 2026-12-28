@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
+import { useMobileShareInGate } from "@/hooks/community/use-mobile-share-in-gate"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
@@ -29,6 +30,9 @@ const AttachmentPreviewSheet = attachmentPreviewSheetLazy.Component
 const ForwardedMessagesSheet = forwardedMessagesSheetLazy.Component
 const ImageCropDialog = createPreloadableLazy(
   () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
+).Component
+const ShareInTargetPickerDialog = createPreloadableLazy(
+  () => import("./shell-overlays-bundle").then((m) => m.ShareInTargetPickerDialog),
 ).Component
 
 type ProfileController = ReturnType<typeof useShellProfileController>
@@ -56,6 +60,7 @@ export function ShellFrameOverlays({
     void discoverDocumentUpdate({ reloadIfClean: true, force: true })
   }, [closePreview])
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false)
+  const shareIn = useMobileShareInGate(currentUser.id)
   const hasOverlayAboveForwarded = Boolean(
     controller.activePage || controller.attachmentPreview || controller.preview,
   )
@@ -68,7 +73,8 @@ export function ShellFrameOverlays({
     || pendingAvatarCrop
     || controller.userSettingsDiscardDialog
     || (profile && !suppressProfileCard)
-    || quickSwitcherOpen,
+    || quickSwitcherOpen
+    || shareIn.pendingBatch,
   )
   const handleForwardedPreviewOpenChange = (open: boolean) => {
     if (!open && hasOverlayAboveForwarded) return
@@ -166,6 +172,23 @@ export function ShellFrameOverlays({
         />
       )}
       {extraDialogs}
+      {shareIn.pendingBatch && (
+        <ShareInTargetPickerDialog
+          key={shareIn.pendingBatch.batchId}
+          loadControl={overlayLoad(() => {
+            if (shareIn.pendingBatch) void shareIn.discardBatch(shareIn.pendingBatch.batchId)
+          })}
+          open
+          batch={shareIn.pendingBatch}
+          author={{
+            id: currentUser.id,
+            name: currentUser.name,
+            avatar: currentUser.avatar,
+          }}
+          onComplete={shareIn.completeBatch}
+          onDiscard={shareIn.discardBatch}
+        />
+      )}
       <QuickSwitcherDialog onOpenChange={setQuickSwitcherOpen} />
       <WebDesktopDownloadPrompt
         accountId={currentUser.id}

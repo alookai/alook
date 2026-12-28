@@ -43,6 +43,8 @@ export const communityContentAccessKinds = {
   "community:friend.reject": "control",
   "community:friend.remove": "control",
   "community:friend.block": "control",
+  "community:friend.unblock": "control",
+  "community:message_mark.changed": "control",
   "community:read_state.advanced": "control",
   "community:inbox.changed": "control",
   "community:presence.update": "control",
@@ -107,13 +109,23 @@ async function resolveEventScopes(
         ...(event.serverId !== undefined ? { serverId: event.serverId } : {}),
         ...(event.parentChannelId !== undefined ? { parentChannelId: event.parentChannelId } : {}),
       }]
+    case "community:bot_follow.update":
+      // Pure ID-only unfollow teardown (no bot profile metadata) must bypass
+      // channel readability so post-revocation cleanup reaches the owner.
+      return event.state === "unfollowed" && event.bot === undefined
+        ? []
+        : [{ id: event.channelId }]
+    case "community:bot_task.update":
+      // Pure ID-only done/sync signals contain zero notes/titles and must
+      // bypass channel readability so post-revocation cleanup reaches the owner.
+      return event.state === "done" || event.state === "sync"
+        ? []
+        : [{ id: event.channelId }]
     case "community:message.updated":
     case "community:reaction.add":
     case "community:reaction.remove":
     case "community:pin.add":
     case "community:pin.remove":
-    case "community:bot_follow.update":
-    case "community:bot_task.update":
     case "community:typing.start":
     case "community:typing.stop":
       return [{ id: event.channelId }]

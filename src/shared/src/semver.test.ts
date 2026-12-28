@@ -60,6 +60,21 @@ describe("strict release versions", () => {
     expect(parseReleaseVersion(value)).toBeNull();
   });
 
+  it("handles YY.M.DDR release jump, same-day sequence, single-digit dates, and year rollover", () => {
+    expect(parseReleaseVersion("26.12.2801")).toEqual([26, 12, 2801]);
+    expect(parseReleaseVersion("26.1.501")).toEqual([26, 1, 501]);
+    expect(parseStableSemver("26.12.2801")).toEqual([26, 12, 2801]);
+    expect(parseStableSemver("26.1.501")).toEqual([26, 1, 501]);
+    expect(releaseVersionGte("26.12.2801", "0.1.127")).toBe(true);
+    expect(releaseVersionGte("26.12.2802", "26.12.2801")).toBe(true);
+    expect(releaseVersionGte("27.1.101", "26.12.3101")).toBe(true);
+    expect(releaseVersionGte("0.1.127", "26.12.2801")).toBe(false);
+    expect(hasNewerSemver("0.1.127", "26.12.2801")).toBe(true);
+    expect(hasNewerSemver("26.12.2801", "26.12.2802")).toBe(true);
+    expect(hasNewerSemver("26.12.3101", "27.1.101")).toBe(true);
+    expect(hasNewerSemver("26.12.2801", "26.12.2801")).toBe(false);
+  });
+
   it("compares valid releases and fails closed for invalid input", () => {
     expect(releaseVersionGte("0.1.7", "0.1.7")).toBe(true);
     expect(releaseVersionGte("0.2.0", "0.1.7")).toBe(true);

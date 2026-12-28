@@ -162,10 +162,10 @@ export function formatModelRateLine(pricing: ModelPricing): string {
   const fmt = (rate: number) => `$${Number(rate.toFixed(4))}`
   const parts = [`${fmt(pricing.inputPerM)} in`, `${fmt(pricing.outputPerM)} out`]
   if (pricing.cacheReadPerM > 0 || pricing.cacheWritePerM > 0) {
-    parts.push(`${fmt(pricing.cacheReadPerM)} read`)
-    if (pricing.cacheWritePerM > 0) parts.push(`${fmt(pricing.cacheWritePerM)} write`)
+    parts.push(`${fmt(pricing.cacheReadPerM)} reused`)
+    if (pricing.cacheWritePerM > 0) parts.push(`${fmt(pricing.cacheWritePerM)} saved`)
   }
-  return `${parts.join(" · ")} / 1M`
+  return `${parts.join(" · ")} / 1M tokens`
 }
 
 const EXACT_FMT = new Intl.NumberFormat(undefined)

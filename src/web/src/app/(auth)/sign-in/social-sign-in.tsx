@@ -4,7 +4,7 @@ import { captureProductAnalytics, markAuthSignInStart } from "@/lib/product-anal
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
-import { isSafeRedirectPath, safeNativeAppRedirectPath } from "@/lib/safe-redirect"
+import { safeNativeAppRedirectPath, safeRedirectPath } from "@/lib/safe-redirect"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
@@ -25,8 +25,10 @@ const messages = {
   start_failed: "Couldn't open sign-in. Try again.",
   expired: "This sign-in attempt expired. Try again.",
   denied: "Sign-in was cancelled in your browser. You can try again.",
-  invalid_callback: "That sign-in link wasn't valid. Waiting for your browser to finish.",
-  handoff_incomplete: "Sign-in finished in your browser, but didn't return to Alook. Open Alook from your browser or try again.",
+  invalid_callback: "That sign-in link didn't work. Finish signing in in your browser, or try again.",
+  handoff_incomplete:
+    "Sign-in finished in your browser, but didn't switch back here. "
+    + "Click \"Open Alook\" in your browser tab, or try again.",
   retry_required: "Couldn't confirm sign-in. Try again to start a new attempt.",
   unavailable: "Sign-in is unavailable. Try again or use email.",
   apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
@@ -34,8 +36,9 @@ const messages = {
 
 function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
   const params = new URLSearchParams({ oauth_provider: provider })
-  if (postLoginUrl !== NATIVE_APP_HOME_PATH && isSafeRedirectPath(postLoginUrl)) {
-    params.set("redirect", postLoginUrl)
+  const safeUrl = safeRedirectPath(postLoginUrl, NATIVE_APP_HOME_PATH)
+  if (safeUrl !== NATIVE_APP_HOME_PATH) {
+    params.set("redirect", safeUrl)
   }
   return `/sign-in?${params.toString()}`
 }
@@ -113,10 +116,11 @@ export function SocialSignIn({
           ...(getEntrySource ? { entrySource: getEntrySource() } : {}),
         })
       }
+      const callbackURL = safeRedirectPath(postLoginUrl, NATIVE_APP_HOME_PATH)
       void signIn.social({
         provider,
-        callbackURL: postLoginUrl,
-        errorCallbackURL: buildOauthErrorCallbackUrl(provider, postLoginUrl),
+        callbackURL,
+        errorCallbackURL: buildOauthErrorCallbackUrl(provider, callbackURL),
       }).then(
         (result) => {
           if (result.error) failed(result.error)
@@ -234,7 +238,11 @@ export function SocialSignIn({
                 <span
                   id={badgeId}
                   data-testid={`last-used-${provider.id}`}
-                  className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground peer-disabled:opacity-50"
+                  className={[
+                    "pointer-events-none absolute -top-2 right-3 rounded-md border border-border",
+                    "bg-background px-1.5 text-2xs leading-4 font-medium text-muted-foreground",
+                    "peer-disabled:opacity-50",
+                  ].join(" ")}
                 >
                   Last used
                 </span>

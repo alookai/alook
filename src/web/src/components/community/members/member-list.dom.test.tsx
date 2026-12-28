@@ -457,4 +457,64 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(viewport).toHaveClass("scroll-fade-y", "scroll-fade-4")
     loadingView.unmount()
   })
+
+  it("renders top-heavy spacing on subsequent group headings with member-list-group-header", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-owner",
+        userId: "u-owner",
+        name: "Owner",
+        discriminator: "0001",
+        avatar: "O",
+        avatarVersion: 1,
+        role: "owner",
+        status: "online",
+        sub: "",
+      },
+      {
+        id: "m-online",
+        userId: "u-online",
+        name: "Alice",
+        discriminator: "0002",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+      },
+      {
+        id: "m-offline",
+        userId: "u-offline",
+        name: "Bob",
+        discriminator: "0003",
+        avatar: "B",
+        avatarVersion: 1,
+        role: "member",
+        status: "offline",
+        sub: "",
+      },
+    ]
+
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList scopeId="heading-proximity" members={roster} />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    const headers = [...view.container.querySelectorAll('[data-slot="member-list-group-header"]')]
+    expect(headers).toHaveLength(3)
+    expect(headers[0]!.className).toContain("pb-0.5")
+    expect(headers[0]!.className).not.toContain("pt-4")
+    expect(headers[0]!.className).not.toContain("mb-2")
+    expect(headers[1]!.className).toContain("pt-4")
+    expect(headers[1]!.className).toContain("pb-0.5")
+    expect(headers[2]!.className).toContain("pt-4")
+    expect(headers[2]!.className).toContain("pb-0.5")
+    view.unmount()
+  })
 })

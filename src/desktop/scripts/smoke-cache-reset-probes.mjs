@@ -83,6 +83,27 @@ export function buildProbeScript(probeId) {
     cacheKeys = [];
   }
   const meta = document.querySelector('meta[name="alook-web-build"]');
+  let buildId = meta ? meta.getAttribute("content") : null;
+  let buildIdSource = buildId ? "meta" : null;
+  if (!buildId) {
+    const scriptRoot = document.head && typeof document.head.querySelectorAll === "function"
+      ? document.head
+      : typeof document.querySelectorAll === "function"
+        ? document
+        : null;
+    if (scriptRoot) {
+      for (const script of Array.from(scriptRoot.querySelectorAll("script"))) {
+        const text = script && typeof script.textContent === "string" ? script.textContent : "";
+        if (!text.includes("alook:business-schema-update-attempt")) continue;
+        const match = /\\blet\\s+B="([a-zA-Z0-9_-]{1,128})"/.exec(text);
+        if (match) {
+          buildId = match[1];
+          buildIdSource = "boot-script";
+          break;
+        }
+      }
+    }
+  }
   const bodyText = (document.body && document.body.innerText) || "";
   const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
   const tryAgainVisible = Boolean(
@@ -100,7 +121,10 @@ export function buildProbeScript(probeId) {
     body: JSON.stringify({
       event: "probe",
       probeId,
-      buildId: meta ? meta.getAttribute("content") : null,
+      buildId,
+      buildIdSource,
+      readyState: typeof document.readyState === "string" ? document.readyState : null,
+      hydrated: Boolean(window.__ALOOK_HYDRATED__),
       controllerVersion,
       controllerScriptURL,
       activeWorkerVersion,

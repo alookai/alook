@@ -76,7 +76,7 @@ export function BotRuntimeFields({
         {options.length === 0 ? (
           <div
             data-slot="bot-runtime-empty"
-            className="flex flex-col items-start gap-2.5 rounded-lg border border-border/50 bg-muted/30 p-3"
+            className="flex flex-col items-start gap-2.5 rounded-lg bg-muted/35 p-3"
           >
             <p className="text-xs leading-relaxed text-muted-foreground">
               No AI agents found on this machine yet. Install Claude Code, Codex, OpenCode, or Cursor, then restart Alook on this machine.

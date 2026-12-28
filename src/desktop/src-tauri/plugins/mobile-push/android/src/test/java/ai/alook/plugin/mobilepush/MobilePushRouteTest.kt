@@ -8,8 +8,8 @@ import org.junit.Test
 
 class MobilePushRouteTest {
     @Test
-    fun keepsTappedNotificationUntilValidatedDestinationDismissal() {
-        assertFalse(MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL)
+    fun autoCancelsTappedNotificationOnTap() {
+        assertTrue(MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL)
     }
 
     @Test
@@ -152,12 +152,14 @@ class MobilePushRouteTest {
     }
 
     @Test
-    fun ignoresTransportExtrasButStoresOnlyTheThreeRouteFields() {
+    fun ignoresTransportExtrasAndExtractsOptionalServerIdAndSeq() {
         val route = MobilePushRoute.fromMap(mapOf(
             "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "messageId" to "message_1",
             "targetId" to "channel_2",
             "viewerUserId" to "viewer_1",
+            "serverId" to "server_1",
+            "seq" to "42",
             "from" to "transport",
         ))
         assertEquals(
@@ -166,9 +168,29 @@ class MobilePushRouteTest {
                 "message_1",
                 "channel_2",
                 "viewer_1",
+                "server_1",
+                42L,
             ),
             route,
         )
+        assertNull(MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "channel_2",
+            "serverId" to "../bad",
+        )))
+        assertNull(MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "channel_2",
+            "seq" to "0",
+        )))
+        assertNull(MobilePushRoute.fromMap(mapOf(
+            "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+            "messageId" to "message_1",
+            "targetId" to "channel_2",
+            "seq" to "abc",
+        )))
         assertEquals(null, MobilePushRoute.fromMap(mapOf(
             "notificationId" to "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "messageId" to "message_1",
@@ -177,12 +199,14 @@ class MobilePushRouteTest {
     }
 
     @Test
-    fun pendingQueuePreservesViewerAcrossPeekAndAckAndViewerClear() {
+    fun pendingQueuePreservesViewerServerIdSeqAndDecodesLegacyFourPartEntries() {
         val first = MobilePushRoute(
             "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "message_1",
             "channel_1",
             "viewer_a",
+            "server_1",
+            42L,
         )
         val second = MobilePushRoute(
             "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
@@ -198,10 +222,25 @@ class MobilePushRouteTest {
         assertEquals(listOf(first, second), roundTripped)
         assertEquals(listOf(second), mobilePushPendingQueueAck(roundTripped, first.notificationId))
         assertEquals(listOf(second), mobilePushPendingQueueClearViewer(roundTripped, "viewer_a"))
+
+        val legacyDecoded = mobilePushPendingQueueDecode(
+            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e|message_3|channel_3|viewer_c",
+        )
+        assertEquals(
+            listOf(
+                MobilePushRoute(
+                    "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+                    "message_3",
+                    "channel_3",
+                    "viewer_c",
+                ),
+            ),
+            legacyDecoded,
+        )
     }
 
     @Test
-    fun launchIntentAuthorizationRejectsForgedOrUnrecordedNotifications() {
+    fun launchIntentAuthorizationRequiresSecretWithoutDeliveredIdCap() {
         val route = MobilePushRoute(
             "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "message_1",
@@ -209,7 +248,6 @@ class MobilePushRouteTest {
             "viewer_a",
         )
         val action = mobilePushNotificationAction("ai.alook.android", route.notificationId)
-        val delivered = mobilePushDeliveredIdsRecord(emptyList(), route.notificationId)
         val secret = "install-secret-uuid"
 
         assertTrue(
@@ -218,7 +256,6 @@ class MobilePushRouteTest {
                 action,
                 secret,
                 secret,
-                delivered,
                 route,
             ),
         )
@@ -228,7 +265,6 @@ class MobilePushRouteTest {
                 MOBILE_PUSH_SYSTEM_TRAY_ACTION,
                 secret,
                 null,
-                emptyList(),
                 route,
             ),
         )
@@ -238,7 +274,6 @@ class MobilePushRouteTest {
                 MOBILE_PUSH_SYSTEM_TRAY_ACTION,
                 "",
                 null,
-                emptyList(),
                 route,
             ),
         )
@@ -248,7 +283,6 @@ class MobilePushRouteTest {
                 action,
                 "",
                 "",
-                delivered,
                 route,
             ),
         )
@@ -258,7 +292,6 @@ class MobilePushRouteTest {
                 null,
                 secret,
                 secret,
-                delivered,
                 route,
             ),
         )
@@ -268,7 +301,6 @@ class MobilePushRouteTest {
                 "android.intent.action.VIEW",
                 secret,
                 secret,
-                delivered,
                 route,
             ),
         )
@@ -278,17 +310,6 @@ class MobilePushRouteTest {
                 action,
                 secret,
                 "wrong-secret",
-                delivered,
-                route,
-            ),
-        )
-        assertFalse(
-            mobilePushLaunchIntentAuthorized(
-                "ai.alook.android",
-                action,
-                secret,
-                secret,
-                emptyList(),
                 route,
             ),
         )

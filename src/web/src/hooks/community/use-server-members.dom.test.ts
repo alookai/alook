@@ -22,6 +22,7 @@ afterEach(() => {
 
 import {
   membersPageQueryFn,
+  patchMemberWindows,
   SEARCH_DEBOUNCE_MS,
   useServerMembers,
   type MemberWindow,
@@ -560,4 +561,51 @@ it.each(["missing-later-core", "wrong-server", "wrong-viewer", "duplicate-user"]
   apiFetchMock.mockResolvedValueOnce(malformed)
   await expect(fn({ pageParam: null, client })).rejects.toThrow()
   expect(communityRegistrySnapshot(registry)).toEqual(before)
+})
+
+it("R2-P1-16: consumes unified kind='bot' in membersPageQueryFn and propagates kind='bot' on member.join", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const fn = membersPageQueryFn("srv_kind")
+  const botMember = {
+    ...m("kind_bot"),
+    kind: "bot" as const,
+    statusEmoji: "⚡",
+    statusText: "Working",
+  }
+  apiFetchMock.mockResolvedValueOnce({
+    viewerId: "viewer",
+    serverId: "srv_kind",
+    members: [botMember],
+    hasMore: false,
+    limit: 50,
+    total: 1,
+  })
+  const page = await fn({ pageParam: null, client })
+  expect(page.members[0]?.isBot).toBe(true)
+  expect(registry.collections.profiles.get(botMember.userId)?.kind).toBe("bot")
+
+  const key = communityKeys.members("srv_kind")
+  client.setQueryData(key, { pages: [page], pageParams: [null] })
+  patchMemberWindows(client, {
+    type: "community:member.join",
+    serverId: "srv_kind",
+    member: {
+      id: "m_join_bot",
+      userId: "u_join_bot",
+      name: "JoinBot",
+      discriminator: "2002",
+      avatar: null,
+      avatarVersion: 1,
+      role: "member",
+      joinedAt: "2026-12-28T00:00:00.000Z",
+      kind: "bot",
+    },
+  })
+  const updated = client.getQueryData<InfiniteData<MemberWindow>>(key)
+  expect(updated?.pages[0]?.members.find((entry) => entry.userId === "u_join_bot")).toMatchObject({
+    id: "m_join_bot",
+    userId: "u_join_bot",
+    isBot: true,
+  })
+  client.clear()
 })

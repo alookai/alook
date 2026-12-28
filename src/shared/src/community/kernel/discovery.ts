@@ -487,8 +487,26 @@ export async function discoverVisibleTopLevelChannelsForUser(
 export async function discoverVisibleChannelIdsForUser(
   db: Database,
   userId: string,
-  opts?: { onlyParticipatingThreads?: boolean },
+  opts?:
+    | { onlyParticipatingThreads?: false }
+    | { onlyParticipatingThreads: true; onlyUnread?: boolean },
 ): Promise<string[]> {
+  if (opts?.onlyParticipatingThreads && opts.onlyUnread) {
+    const plan = createBatchPlan();
+    const topSlot = plan.add(buildAccountTopLevelChannelsWithMetaQuery(db, userId));
+    const memSlot = plan.add(buildUserChannelAccessAndOverridesQuery(db, userId));
+    const threadSlot = plan.add(buildParticipatingUnreadThreadsWithChannelQuery(db, userId));
+    const res = await plan.execute(db);
+    const discovery = foldAccountDiscovery(
+      userId,
+      res.get(topSlot),
+      res.get(memSlot),
+      [],
+      res.get(threadSlot),
+      [],
+    );
+    return [...discovery.candidateTopLevelIds, ...discovery.candidateServerThreads.map((t) => t.id)];
+  }
   const topIds = (await discoverVisibleTopLevelChannelsForUser(db, userId)).map((c) => c.id);
   if (topIds.length === 0) return [];
   const childRows = opts?.onlyParticipatingThreads

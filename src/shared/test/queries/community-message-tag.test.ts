@@ -29,7 +29,7 @@ it("keeps real tag changes and hydration within the requested messages", async (
     await expect(tagQueries.removeMessageTag(db, { messageId: "target", tag: "urgent" })).resolves.toMatchObject({ messageId: "target", tag: "urgent" });
     await expect(tagQueries.removeMessageTag(db, { messageId: "target", tag: "urgent" })).resolves.toBeNull();
     const tags = await tagQueries.listTagsForMessages(db, ["target", "neighbor"]);
-    expect(tags.toSorted((a, b) => a.messageId.localeCompare(b.messageId))).toEqual([
+    expect([...tags].sort((a, b) => a.messageId.localeCompare(b.messageId))).toEqual([
       { messageId: "neighbor", tag: "keep" }, { messageId: "target", tag: "bug" },
     ]);
     await tagQueries.replaceMessageTags(db, { messageId: "target", tags: [] });
@@ -107,7 +107,7 @@ describe("replaceMessageTags", () => {
     const db: any = {
       delete: vi.fn(() => deleteChain),
       insert: vi.fn(() => ({ values: vi.fn((data) => {
-        const statement = { kind: "insert", data };
+        const statement = { kind: "insert", data } as const;
         inserts.push(statement);
         return statement;
       }) })),

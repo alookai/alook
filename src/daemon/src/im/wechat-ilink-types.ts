@@ -77,7 +77,7 @@ export interface WeChatInboundEvent {
   externalDeliveryId: string | null;
 }
 
-export interface WeChatBlockedEvent {
+interface WeChatBlockedEvent {
   trigger: DaemonImTriggerConfig;
   senderId: string;
   senderLabel: string;
@@ -108,7 +108,7 @@ export interface IlinkCdnMediaField {
   encrypt_type?: number;
 }
 
-export interface IlinkRefMessage {
+interface IlinkRefMessage {
   title?: string;
   message_item?: IlinkMessageItem;
 }
@@ -130,7 +130,7 @@ export interface IlinkApiErrorLike {
   msg?: string;
 }
 
-export interface IlinkGetUpdatesMessage {
+interface IlinkGetUpdatesMessage {
   message_id?: string | number;
   from_user_id?: string;
   message_type?: number;

@@ -634,6 +634,14 @@ export async function createCommunityMessage(
       }
     }
     if (pageConflict) {
+      if (authorKind === "bot") {
+        return {
+          ok: false,
+          status: 403,
+          code: "PAGE_FORWARD_FORBIDDEN",
+          error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
+        }
+      }
       return {
         ok: false,
         status: 400,

@@ -12,7 +12,6 @@ import type {
   SpawnedProcess,
 } from "../../internal/adapter.js";
 import {
-  ACP_HANDSHAKE_TIMEOUT_MS,
   ACP_PROMPT_STOP_REASONS,
   AcpIncompatibleError,
   AcpLaneBase,
@@ -344,7 +343,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
       const timer = setTimeout(() => {
         this.configWaiter = undefined;
         reject(new AcpIncompatibleError(`Antigravity CLI did not confirm ${id}: ${value}`));
-      }, this.options.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS);
+      }, this.handshakeTimeoutMs());
       timer.unref?.();
       this.configWaiter = { id, value, resolve, reject, timer };
     });
@@ -571,15 +570,7 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     });
   }
 
-  protected override handleNotification(method: string, params: unknown): void {
-    if (method === "session/update") {
-      this.handleSessionUpdate(params);
-      return;
-    }
-    this.diagnostic("warning", `Unsupported Agy ACP notification: ${this.safeLabel(method)}`);
-  }
-
-  private handleSessionUpdate(params: unknown): void {
+  protected override handleSessionUpdate(params: unknown): void {
     const payload = asRecord(params);
     if (!payload || payload.sessionId !== this.sessionId) {
       this.diagnostic("warning", "Agy ACP emitted an update for a different session");

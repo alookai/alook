@@ -1,0 +1,12 @@
+[[permission]]
+identifier = "mobile-share-in"
+description = "Native mobile Share In intake and chunked read bridge for the trusted main WebView"
+commands.allow = [
+  "mobile_share_in_listen",
+  "mobile_share_in_unlisten",
+  "mobile_share_in_peek",
+  "mobile_share_in_read_chunk",
+  "mobile_share_in_ack",
+  "mobile_share_in_discard",
+  "mobile_share_in_discard_all",
+]

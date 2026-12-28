@@ -575,7 +575,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     expect(reactiveDialog).toHaveTextContent("Auto-switch at limit")
     expect(reactiveDialog).not.toHaveTextContent("Below 5%")
     expect(screen.queryByRole("button", { name: "Refresh quotas" })).toBeNull()
-    expect(screen.getByLabelText("Paste sign-in token")).toBeInTheDocument()
+    expect(screen.getByLabelText("Paste sign-in code")).toBeInTheDocument()
     for (const banned of BANNED_INTERNAL_WORDS) {
       expect(reactiveDialog.textContent ?? "").not.toMatch(banned)
     }
@@ -583,7 +583,7 @@ describe("Machine multi-account progressive disclosure and end-to-end interactio
     fireEvent.click(screen.getByRole("tab", { name: /OpenCode/ }))
     expect(reactiveDialog).toHaveTextContent("Ready")
     expect(reactiveDialog).toHaveTextContent("Auto-switch at limit")
-    expect(screen.getByLabelText("Paste OpenCode API key (or provider:key)")).toBeInTheDocument()
+    expect(screen.getByLabelText("Paste your OpenCode API key")).toBeInTheDocument()
     expect(reactiveDialog).toHaveTextContent("opencode.ai/auth")
     reactiveView.unmount()
 

@@ -5,6 +5,9 @@
   "maxPrimitiveWrapperCount": 6,
   "maxUnexercisedOverlayBacklogCount": 17,
   "runtimeMapped": {
+    "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
+      "mobile_viewport"
+    ],
     "overlay:src/web/src/components/community/channels/dm/dm-mention-group-dialog.tsx": [
       "dm_switch"
     ],
@@ -63,6 +66,9 @@
     "overlay:src/web/src/components/community/shell/server-sidebar-slot.tsx": [
       "channel_switch",
       "server_switch"
+    ],
+    "overlay:src/web/src/components/community/shell/share-in-target-picker-dialog.tsx": [
+      "mobile_viewport"
     ],
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "settings_modal"
@@ -135,6 +141,9 @@
     ]
   },
   "runtimeOverlaySelectors": {
+    "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
+      "[data-channel-pinned-dialog]"
+    ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"
     ],
@@ -149,6 +158,9 @@
     ],
     "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "[data-testid=\"community-server-rail-offline-machines-popover\"]"
+    ],
+    "overlay:src/web/src/components/community/shell/share-in-target-picker-dialog.tsx": [
+      "[data-testid=\"community-share-in-dialog\"]"
     ],
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "[data-testid=\"community-settings-shell\"]"

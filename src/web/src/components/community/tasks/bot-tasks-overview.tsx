@@ -34,6 +34,7 @@ import styles from "./message-task-pill.module.css"
 import { TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const MAX_VISIBLE_ROWS = 5
+const MAX_VISIBLE_BOT_AVATARS = 3
 
 const OVERVIEW_GROUPS: Record<BotTaskOverviewGroupKey, { label: string; fallback: string }> = {
   blocked_by_you: { label: "Blocked by you", fallback: "Waiting on you" },
@@ -43,11 +44,16 @@ const OVERVIEW_GROUPS: Record<BotTaskOverviewGroupKey, { label: string; fallback
 }
 
 function compactTime(iso: string): string {
-  return formatRelativeTime(iso).replace(" ago", "")
+  return formatRelativeTime(iso).replace(/\s+ago$/u, "")
 }
 
 function botAvatarLabel(participant: BotTask["participants"][number]): string {
   return participant.botAvatar || avatarInitial(participant.botName)
+}
+
+function formatParticipatingBotsTooltip(participants: BotTask["participants"]): string | undefined {
+  if (participants.length === 0) return undefined
+  return participants.map((p) => p.botName).join(", ")
 }
 
 type FlatTaskRowProps = {
@@ -69,14 +75,17 @@ function FlatTaskRow({
   const isBlockedByYou = groupKey === "blocked_by_you"
   const isHold = task.status === "hold"
   const primaryBot = task.participants[0]
-  const secondaryBot = task.participants[1]
+  const sender = task.author
   const cleanTitle = formatTaskTitle(task)
   const plainTitle = formatTaskPlainText(cleanTitle)
   const cleanNote = formatTaskPreviewText(task.latestNote)
   const plainNote = formatTaskPlainText(cleanNote)
   const location = formatTaskLocationLabel(task, serverName)
   const botNames = formatTaskBotLabel(task.participants)
-  const rowTooltip = [plainTitle, botNames, location, plainNote].filter(Boolean).join(" · ")
+  const botsTooltip = formatParticipatingBotsTooltip(task.participants)
+  const rowTooltip = [sender?.name, plainTitle, botNames, location, plainNote]
+    .filter(Boolean)
+    .join(" · ")
   const waitingBlockers = isHold
     ? task.holdBy
     : task.status === "blocked"
@@ -84,12 +93,17 @@ function FlatTaskRow({
       : undefined
   const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
   const waitingPrefix = isHold ? "Held by" : isBlockedByYou ? "Also waiting on" : "Waiting on"
-  const statusSummary = waitingLabel
-    ? `${waitingPrefix} ${waitingLabel}`
-    : cleanNote
-      ? `${meta.label}, ${plainNote}`
-      : meta.fallback
-  const ariaLabel = [botNames, plainTitle, statusSummary, location].filter(Boolean).join(", ")
+  const waitingPart = waitingLabel ? `${waitingPrefix} ${waitingLabel}` : ""
+  const notePart = cleanNote ? `${meta.label}, ${plainNote}` : meta.fallback
+  const statusSummary = waitingPart
+    ? (cleanNote ? `${plainNote}, ${waitingPart}` : waitingPart)
+    : notePart
+  const ariaLabel = [sender?.name, botNames, plainTitle, statusSummary, location]
+    .filter(Boolean)
+    .join(", ")
+  const visibleBots = task.participants.slice(0, MAX_VISIBLE_BOT_AVATARS)
+  const extraBots = task.participants.length - visibleBots.length
+  const showActorsBar = Boolean(waitingLabel || visibleBots.length > 0)
 
   return (
     <button
@@ -105,28 +119,23 @@ function FlatTaskRow({
     >
       <span
         data-slot="overview-task-avatar"
-        data-fallback={!primaryBot ? "true" : undefined}
+        data-fallback={!sender && !primaryBot ? "true" : undefined}
         aria-hidden="true"
         className={styles.overviewRowAvatar}
       >
-        {primaryBot ? (
-          <>
-            <Avatar label={botAvatarLabel(primaryBot)} seed={primaryBot.botId} size={32} />
-            {secondaryBot && (
-              <span className={styles.overviewRowAvatarBadge}>
-                <Avatar label={botAvatarLabel(secondaryBot)} seed={secondaryBot.botId} size={15} />
-              </span>
-            )}
-          </>
+        {sender ? (
+          <Avatar label={sender.avatar || avatarInitial(sender.name)} seed={sender.id} size={32} />
+        ) : primaryBot ? (
+          <Avatar label={botAvatarLabel(primaryBot)} seed={primaryBot.botId} size={32} />
         ) : (
           <TaskStatusGlyph status={task.status} size="md" />
         )}
       </span>
 
       <span className={styles.overviewRowBody}>
-        <span className={styles.overviewRowTitleLine}>
-          <span className={styles.overviewRowTitle}>
-            <InlineMarkdown text={cleanTitle} />
+        <span className={styles.overviewRowKicker}>
+          <span data-slot="overview-task-location" className={styles.overviewRowLocation}>
+            {location}
           </span>
           <time
             dateTime={task.updatedAt}
@@ -137,37 +146,62 @@ function FlatTaskRow({
           </time>
         </span>
 
-        <span className={styles.overviewRowStatusLine}>
-          <TaskStatusGlyph
-            status={task.status}
-            size="sm"
-            className={task.status === "blocked" && !isBlockedByYou ? "opacity-80" : undefined}
-          />
-
-          {waitingLabel ? (
-            <TaskWaitingOn
-              blockers={waitingBlockers}
-              prefix={waitingPrefix}
-              dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
-              avatarSize={13}
-              className={styles.overviewRowWaiting}
-              nameClassName="text-foreground/85"
-            />
-          ) : (
-            <span
-              data-fallback={!cleanNote ? "true" : undefined}
-              className={cn(
-                styles.overviewRowStatusText,
-                isBlockedByYou ? "text-foreground/85" : "text-muted-foreground",
-              )}
-            >
-              {cleanNote ? <InlineMarkdown text={cleanNote} /> : meta.fallback}
-            </span>
-          )}
-
-          <span aria-hidden="true" className={styles.overviewRowSep}>·</span>
-          <span className={styles.overviewRowLocation}>{location}</span>
+        <span data-slot="overview-task-title" className={styles.overviewRowTitle}>
+          <InlineMarkdown text={cleanTitle} />
         </span>
+
+        <span
+          data-slot="overview-task-progress"
+          data-fallback={!cleanNote ? "true" : undefined}
+          className={cn(
+            styles.overviewRowProgress,
+            isBlockedByYou ? "text-foreground/85" : "text-muted-foreground",
+          )}
+        >
+          <span className={styles.overviewRowProgressGlyph}>
+            <TaskStatusGlyph
+              status={task.status}
+              size="sm"
+              className={task.status === "blocked" && !isBlockedByYou ? "opacity-80" : undefined}
+            />
+          </span>
+          {cleanNote ? <InlineMarkdown text={cleanNote} /> : meta.fallback}
+        </span>
+
+        {showActorsBar && (
+          <span data-slot="overview-task-actors" className={styles.overviewRowActors}>
+            {waitingLabel && (
+              <TaskWaitingOn
+                blockers={waitingBlockers}
+                prefix={waitingPrefix}
+                dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
+                avatarSize={13}
+                className={styles.overviewRowWaiting}
+                nameClassName="text-foreground/80"
+              />
+            )}
+
+            {visibleBots.length > 0 && (
+              <span
+                data-slot="overview-task-bots"
+                title={botsTooltip}
+                aria-hidden="true"
+                className={styles.overviewRowBots}
+              >
+                {visibleBots.map((p) => (
+                  <span key={p.botId} className={styles.overviewRowBotItem}>
+                    <Avatar label={botAvatarLabel(p)} seed={p.botId} size={16} />
+                  </span>
+                ))}
+                {extraBots > 0 && (
+                  <span data-slot="overview-task-bots-extra" className={styles.overviewRowBotExtra}>
+                    +{extraBots}
+                  </span>
+                )}
+              </span>
+            )}
+          </span>
+        )}
       </span>
     </button>
   )
@@ -324,7 +358,7 @@ export function BotTasksOverview({
                     {isGroupExpanded && (
                       <div
                         id={showSectionHeaders ? listId : undefined}
-                        className="flex flex-col gap-0.5"
+                        className={styles.overviewGroupRows}
                       >
                         {visible.map((t) => (
                           <FlatTaskRow

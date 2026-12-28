@@ -973,4 +973,86 @@ describe("LocalClonesStore (lazy persistent JSONL + offset index)", () => {
       nowSpy.mockRestore();
     }
   });
+
+  it("persists deduplicated pending owner DM deletes, ignores corrupt/non-array files, and removes file when drained or wiped", () => {
+    const dir = makeStateDir();
+    const store = new LocalClonesStore(dir);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual([]);
+    store.addPendingOwnerDmDelete("bot-del", "  ");
+    store.addPendingOwnerDmDelete("bot-del", "ch_1");
+    store.addPendingOwnerDmDelete("bot-del", "ch_1");
+    store.addPendingOwnerDmDelete("bot-del", "ch_2");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_1", "ch_2"]);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual(["bot-del"]);
+    store.removePendingOwnerDmDelete("bot-del", "ch_1");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_2"]);
+    store.removePendingOwnerDmDelete("bot-del", "ch_2");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    expect(store.listPendingOwnerDmDeleteAgents()).toEqual([]);
+
+    const pendingFile = path.join(dir, "bot-del.pending-dm-deletes.json");
+    fs.writeFileSync(pendingFile, "{corrupt");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    fs.writeFileSync(pendingFile, JSON.stringify({ not: "array" }));
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+    fs.writeFileSync(pendingFile, JSON.stringify([123, "  ", " ch_3 ", "ch_3"]));
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual(["ch_3"]);
+    for (let i = 0; i < 70; i += 1) store.addPendingOwnerDmDelete("bot-del", `ch_cap_${i}`);
+    const capped = store.listPendingOwnerDmDeletes("bot-del");
+    expect(capped).toHaveLength(64);
+    expect(capped[0]).toBe("ch_cap_6");
+    expect(capped.at(-1)).toBe("ch_cap_69");
+    store.wipeAgent("bot-del");
+    expect(store.listPendingOwnerDmDeletes("bot-del")).toEqual([]);
+  });
+
+  it("discovers only active persisted *.clones.json agent IDs on cold start while skipping soft-deleted and dot-only files", () => {
+    const dir = makeStateDir();
+    const store1 = new LocalClonesStore(dir);
+    const c1 = store1.createClone("bot-cold-1", "Alpha#0001", "Surviving clone");
+    const c2 = store1.createClone("bot-cold-2", "Beta#0002", "Soft-deleted clone");
+    const c3 = store1.createClone("bot/sanitized", "Gamma#0003", "Sanitized key clone");
+    store1.softDeleteClone("bot-cold-2", c2.handle, Date.now());
+    store1.closeAll();
+    // Noise & traversal-like files must be ignored
+    fs.writeFileSync(path.join(dir, "bot-cold-1.jsonl"), "");
+    fs.writeFileSync(path.join(dir, ".clones.json"), "[]");
+    const nowIso = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(dir, "..clones.json"),
+      JSON.stringify([
+        {
+          handle: "X#0001#1111",
+          purpose: "bad",
+          createdAt: nowIso,
+        },
+      ]),
+    );
+    fs.writeFileSync(
+      path.join(dir, "...clones.json"),
+      JSON.stringify([
+        {
+          handle: "X#0001#2222",
+          purpose: "bad",
+          createdAt: nowIso,
+        },
+      ]),
+    );
+
+    const coldStore = new LocalClonesStore(dir);
+    // Soft-deleted-only bot-cold-2 is skipped without eagerly loading its JSONL log
+    expect(coldStore.loadedAgentIdsWithClones().sort()).toEqual(["bot-cold-1", "bot_sanitized"]);
+    // Loading raw "bot/sanitized" deduplicates against sanitized filename "bot_sanitized.clones.json"
+    expect(coldStore.listClones("bot/sanitized")).toEqual([expect.objectContaining({ handle: c3.handle })]);
+    expect(coldStore.loadedAgentIdsWithClones().sort()).toEqual(["bot-cold-1", "bot/sanitized"]);
+    // Loading bot-cold-1 preserves it; deleting its only clone removes it from active list
+    expect(coldStore.listClones("bot-cold-1")).toEqual([expect.objectContaining({ handle: c1.handle })]);
+    coldStore.softDeleteClone("bot-cold-1", c1.handle, Date.now());
+    expect(coldStore.loadedAgentIdsWithClones()).toEqual(["bot/sanitized"]);
+    coldStore.closeAll();
+
+    // Missing state directory returns empty cleanly
+    const missingStore = new LocalClonesStore(path.join(dir, "does-not-exist"));
+    expect(missingStore.loadedAgentIdsWithClones()).toEqual([]);
+  });
 });

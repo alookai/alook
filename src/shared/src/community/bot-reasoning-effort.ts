@@ -33,6 +33,18 @@ function resolveSuggestionCatalogEfforts(
   return uniform ? first : [];
 }
 
+const REASONING_EFFORT_LABELS: ReadonlyMap<string, string> = new Map([
+  ["xhigh", "Extra high"],
+]);
+
+export function formatReasoningEffortLabel(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return "";
+  const mapped = REASONING_EFFORT_LABELS.get(trimmed.toLowerCase());
+  if (mapped) return mapped;
+  return `${trimmed.slice(0, 1).toUpperCase()}${trimmed.slice(1)}`;
+}
+
 export function resolveReasoningEffort(
   runtime: RuntimeReasoningDescriptor | null | undefined,
   modelName: string | null,

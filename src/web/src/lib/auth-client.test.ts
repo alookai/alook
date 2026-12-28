@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   readPending: vi.fn(),
   clearDesktop: vi.fn(),
   clearMobile: vi.fn(),
+  clearWeb: vi.fn(),
+  discardAllShareIn: vi.fn(),
+  sessionViewer: vi.fn<() => string | null>(() => null),
 }))
 
 vi.mock("better-auth/react", () => ({
@@ -22,6 +25,22 @@ vi.mock("better-auth/react", () => ({
 vi.mock("better-auth/client/plugins", () => ({
   emailOTPClient: vi.fn(() => ({})),
   lastLoginMethodClient: vi.fn((cfg: unknown) => ({ __plugin: "lastLoginMethodClient", cfg })),
+}))
+
+vi.mock("./auth-session", async () => {
+  const actual = await vi.importActual<typeof import("./auth-session")>("./auth-session")
+  return {
+    ...actual,
+    currentSessionViewer: mocks.sessionViewer,
+  }
+})
+
+vi.mock("@/lib/community/notifications/web-system-notification", () => ({
+  clearWebSystemNotificationsForViewer: mocks.clearWeb,
+}))
+
+vi.mock("@/lib/community/share-in/mobile-share-in", () => ({
+  discardAllMobileShareIn: mocks.discardAllShareIn,
 }))
 
 vi.mock("@/lib/community/notifications/desktop-system-notification", () => ({
@@ -44,6 +63,9 @@ beforeEach(() => {
   mocks.unregister.mockResolvedValue(undefined)
   mocks.clearDesktop.mockResolvedValue(undefined)
   mocks.clearMobile.mockResolvedValue(undefined)
+  mocks.clearWeb.mockResolvedValue(undefined)
+  mocks.discardAllShareIn.mockResolvedValue(undefined)
+  mocks.sessionViewer.mockReturnValue(null)
   mocks.readPending.mockReturnValue(null)
   mocks.underlyingSignOut.mockResolvedValue({ data: null, error: null })
 })
@@ -61,6 +83,7 @@ describe("auth client sign out", () => {
     expect(calls).toEqual(["delete", "sign-out"])
     expect(mocks.suspend).toHaveBeenCalledOnce()
     expect(mocks.resume).not.toHaveBeenCalled()
+    expect(mocks.discardAllShareIn).toHaveBeenCalledOnce()
   })
 
   it("keeps logout best-effort when mobile cleanup is unavailable", async () => {
@@ -103,6 +126,14 @@ describe("auth client sign out", () => {
       "x-request-id": "fixture",
       [PUSH_INSTALLATION_ID_HEADER]: "123e4567-e89b-42d3-a456-426614174000",
     })
+  })
+
+  it("clears desktop, mobile, and web notifications for the active viewer on sign-out", async () => {
+    mocks.sessionViewer.mockReturnValueOnce("viewer_1")
+    await signOut()
+    expect(mocks.clearDesktop).toHaveBeenCalledWith("viewer_1")
+    expect(mocks.clearMobile).toHaveBeenCalledWith("viewer_1")
+    expect(mocks.clearWeb).toHaveBeenCalledWith("viewer_1")
   })
 
 })

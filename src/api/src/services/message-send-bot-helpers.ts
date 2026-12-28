@@ -9,57 +9,12 @@ import {
 import { readCommunityResourceProfiles } from "./message-payload"
 import type { ApiRateLimitEnv } from "./rate-limit"
 
-export interface ApiMessageSendEnv extends ApiRateLimitEnv {
+interface ApiMessageSendEnv extends ApiRateLimitEnv {
   COMMUNITY_MEDIA?: R2Bucket
 }
 
 export interface ApiMessageSendDeps extends ApiDispatchDeps {
   env: ApiDispatchDeps["env"] & ApiMessageSendEnv
-}
-
-function normalizeDocEtag(etag: string): string {
-  return etag.trim().replace(/^W\//, "").replace(/^"+|"+$/g, "")
-}
-
-async function headDocMetadataFromR2(
-  env: Pick<ApiMessageSendEnv, "COMMUNITY_MEDIA">,
-  pageId: string,
-): Promise<{ etag: string; excerpt?: string; title?: string } | null> {
-  if (!env.COMMUNITY_MEDIA) return null
-  const head = await env.COMMUNITY_MEDIA.head(`docs/${pageId}/content.md`)
-  if (!head) return null
-  const meta = head.customMetadata ?? {}
-  return {
-    etag: normalizeDocEtag(head.etag || head.httpEtag || ""),
-    ...(meta.excerpt ? { excerpt: meta.excerpt } : {}),
-    ...(meta.title ? { title: meta.title } : {}),
-  }
-}
-
-export async function preparePagePublication(
-  db: Database,
-  botId: string,
-  pageId: string,
-  env?: Pick<ApiMessageSendEnv, "COMMUNITY_MEDIA">,
-) {
-  const page = await queries.communityPage.getHouseholdResource(db, pageId, botId)
-  if (!page) return { ok: false as const, status: 404, error: "Page not found" }
-  const hasDocExcerpt = page.type === "docs" || page.type === "dashboard"
-  const docMeta = hasDocExcerpt && env ? await headDocMetadataFromR2(env, page.id) : null
-  const embed = {
-    kind: "alook_page" as const,
-    id: page.id,
-    type: page.type,
-    title: page.title,
-    ...(docMeta?.excerpt ? { excerpt: docMeta.excerpt } : {}),
-  }
-  return {
-    ok: true as const,
-    embeds: JSON.stringify([embed]),
-    statements: (messageId: string) => [
-      queries.communityPage.pageBindingStatement(db, { id: page.id, messageId, authorId: botId }),
-    ],
-  }
 }
 
 export type ApiPreparedBotDecisionCard =

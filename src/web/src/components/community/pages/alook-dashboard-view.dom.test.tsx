@@ -142,4 +142,138 @@ describe("AlookDashboardView", () => {
     expect(sheetInner).toHaveClass("pt-20", "sm:pt-18", "@xl:pt-18", "pb-6", "@xl:pb-9")
     expect(sheetInner).not.toHaveClass("pt-6", "@xl:pt-9")
   })
+
+  it("renders rich GFM and CJK-friendly Markdown inside text widgets with safe external links", () => {
+    const richMarkdown = [
+      "### Regional Highlights",
+      "",
+      "**North America** beat target with *steady* ~~legacy~~ `1.7%` churn.",
+      "",
+      "中文**加粗！**与~~删除！~~混排，" // cjk-fixture
+        + "参见 [Playbook](https://alook.ai/blog) 和 [Ops](mailto:ops@alook.ai)。", // cjk-fixture
+      "",
+      "- **NA**: cleared target",
+      "- **EU**: closing gap",
+      "",
+      "2. First ranked step",
+      "3. Second ranked step",
+      "",
+      "- [x] Completed check",
+      "- [ ] Pending check",
+      "",
+      "> Focus shifts to Europe.",
+      "",
+      "| Region | MRR |",
+      "| --- | --- |",
+      "| NA | $124K |",
+      "",
+      "---",
+      "",
+      "![Chart](https://alook.ai/diagram.png)",
+      "",
+      "```bash",
+      "alook page write --id pg_1",
+      "```",
+      "",
+      "```",
+      "plain fenced block",
+      "```",
+    ].join("\n")
+
+    const content: DashboardContent = {
+      ...FIXTURE,
+      widgets: [{ id: "rich-note", type: "text", title: "Executive Note", text: richMarkdown }],
+    }
+    const { container } = render(<AlookDashboardView title="Markdown Pulse" content={content} />)
+    const root = container.querySelector('[data-dashboard-markdown="true"]')!
+    expect(root).toBeTruthy()
+
+    const heading = root.querySelector("h3")!
+    expect(heading.textContent).toBe("Regional Highlights")
+    expect(heading.hasAttribute("id")).toBe(false)
+
+    expect(Array.from(root.querySelectorAll("strong")).map((el) => el.textContent)).toEqual(
+      expect.arrayContaining(["North America", "加粗！", "NA", "EU"]), // cjk-fixture
+    )
+    expect(root.querySelector("em")?.textContent).toBe("steady")
+    expect(Array.from(root.querySelectorAll("del")).map((el) => el.textContent)).toEqual(
+      expect.arrayContaining(["legacy", "删除！"]), // cjk-fixture
+    )
+    expect(root.querySelector(":not(pre) > code")?.textContent).toBe("1.7%")
+    expect(root.querySelectorAll("ul:not(.contains-task-list) > li")).toHaveLength(2)
+    expect(root.querySelector("ol")?.getAttribute("start")).toBe("2")
+    expect(root.querySelectorAll("ol > li")).toHaveLength(2)
+    const checkboxes = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+    expect(checkboxes.map((box) => box.checked)).toEqual([true, false])
+    expect(root.querySelector("blockquote")?.textContent).toContain("Focus shifts to Europe.")
+    expect(root.querySelector('[data-slot="separator"]')).toBeTruthy()
+    const safeImg = root.querySelector("img")
+    expect(safeImg?.getAttribute("src")).toBe("https://alook.ai/diagram.png")
+    expect(safeImg?.getAttribute("alt")).toBe("Chart")
+    expect(safeImg?.getAttribute("referrerpolicy")).toBe("no-referrer")
+    expect(safeImg?.getAttribute("loading")).toBe("lazy")
+    expect(safeImg?.getAttribute("decoding")).toBe("async")
+
+    const tableScroll = root.querySelector("table")?.closest('[data-slot="scroll-area-viewport"]')
+    expect(tableScroll?.className).toContain("scroll-fade-x")
+    expect(root.querySelector("th")?.textContent).toBe("Region")
+    expect(root.querySelector("td")?.textContent).toBe("NA")
+
+    const pres = root.querySelectorAll("pre")
+    expect(pres).toHaveLength(2)
+    expect(pres[0]?.textContent?.trim()).toBe("alook page write --id pg_1")
+    expect(pres[0]?.closest('[data-slot="scroll-area-viewport"]')?.className).toContain("scroll-fade-x")
+    expect(pres[1]?.textContent?.trim()).toBe("plain fenced block")
+
+    const links = Array.from(root.querySelectorAll("a"))
+    expect(links).toHaveLength(2)
+    expect(links[0]?.getAttribute("href")).toBe("https://alook.ai/blog")
+    expect(links[0]?.getAttribute("target")).toBe("_blank")
+    expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(links[1]?.getAttribute("href")).toBe("mailto:ops@alook.ai")
+    expect(links[1]?.getAttribute("target")).toBeNull()
+    expect(links[1]?.getAttribute("rel")).toBeNull()
+  })
+
+  it("blocks XSS HTML injection and unsafe or non-external links while keeping plain text intact", () => {
+    const hostile = [
+      "<script>window.__xss=1</script>",
+      "",
+      'Inline <img src="x" onerror="window.__xss=2"> raw tag.',
+      "",
+      "[js](javascript:alert(1)) [data](data:text/html,boom) [rel](/c/channels) [hash](#top)",
+      "",
+      "![me](/api/community/me) ![proto](//evil.example/x.png) ![dataimg](data:image/png;base64,AA==)",
+      "![bad](javascript:alert(1)) ![](https://alook.ai/c/preview)",
+    ].join("\n")
+
+    const content: DashboardContent = {
+      ...FIXTURE,
+      widgets: [
+        { id: "hostile-note", type: "text", title: "Security Check", text: hostile },
+        { id: "plain-note", type: "text", text: "First line.\n\nSecond paragraph." },
+      ],
+    }
+    const { container } = render(<AlookDashboardView title="Security Pulse" content={content} />)
+    const roots = container.querySelectorAll('[data-dashboard-markdown="true"]')
+    expect(roots).toHaveLength(2)
+
+    const hostileRoot = roots[0]!
+    expect(hostileRoot.querySelector("script")).toBeNull()
+    expect(hostileRoot.querySelector("img")).toBeNull()
+    expect(hostileRoot.querySelectorAll("a")).toHaveLength(0)
+    expect(hostileRoot.textContent).toContain("<script>window.__xss=1</script>")
+    expect(hostileRoot.textContent).toContain("js")
+    expect(hostileRoot.textContent).toContain("data")
+    expect(hostileRoot.textContent).toContain("rel")
+    expect(hostileRoot.textContent).toContain("hash")
+    expect(hostileRoot.textContent).toContain("me")
+    expect(hostileRoot.textContent).toContain("proto")
+    expect(hostileRoot.textContent).toContain("dataimg")
+    expect(hostileRoot.textContent).toContain("bad")
+
+    const plainRoot = roots[1]!
+    const paragraphs = Array.from(plainRoot.querySelectorAll("p")).map((p) => p.textContent)
+    expect(paragraphs).toEqual(["First line.", "Second paragraph."])
+  })
 })

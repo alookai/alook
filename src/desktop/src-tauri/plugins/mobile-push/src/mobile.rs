@@ -16,6 +16,16 @@ const PLUGIN_IDENTIFIER: &str = "ai.alook.plugin.mobilepush";
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_mobile_push);
 
+#[cfg(target_os = "ios")]
+extern "C" {
+    fn alook_mobile_push_install_early_delegate();
+}
+
+#[cfg(target_os = "ios")]
+pub fn install_early_delegate() {
+    unsafe { alook_mobile_push_install_early_delegate() }
+}
+
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
     api: PluginApi<R, C>,

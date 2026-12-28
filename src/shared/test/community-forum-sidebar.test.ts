@@ -40,12 +40,16 @@ it.each([false, true])("keeps canonical and retained sidebar closure: retained=%
 it.each(["foreign-server", "foreign-channel", "duplicate-visible", "duplicate-canonical", "parent-budget", "unselected", "retained-disposition", "wrong-type", "wrong-parent", "wrong-opener", "missing-opener", "foreign-opener", "missing-notify", "wrong-viewer", "access-is-not-notify"])("rejects broken sidebar closure: %s", defect => {
   const value = fixture(defect === "parent-budget" ? 6 : 1)
   if (defect === "foreign-server") { value.resources.servers.push({ id: "foreign", position: 0, name: "Foreign", discriminator: "0042", description: "", ownerId: "viewer", icon: null, official: false, isOwner: false }); value.resources.serverMemberships.push({ serverId: "foreign", userId: "viewer", memberId: "foreign-member", role: "member" }) }
-  if (defect === "foreign-channel") value.resources.channels[0]!.serverId = null
+  if (defect === "foreign-channel") {
+    (value.resources.channels[0] as { serverId: string | null }).serverId = null
+  }
   if (defect === "duplicate-visible") value.channels.push(value.channels[0]!)
   if (defect === "duplicate-canonical") value.canonicalChannels.push(value.canonicalChannels[0]!)
   if (defect === "unselected") value.channels[0] = { ...value.channels[0]!, id: "unselected" }
   if (defect === "retained-disposition") value.retainedDisposition = "eligible"
-  if (defect === "wrong-type") value.resources.channels[1]!.type = "text"
+  if (defect === "wrong-type") {
+    (value.resources.channels[1] as { type: string }).type = "text"
+  }
   if (defect === "wrong-parent") value.resources.channels[1]!.parentChannelId = "foreign"
   if (defect === "wrong-opener") value.resources.channels[1]!.parentMessageId = "foreign"
   if (defect === "missing-opener") value.resources.messages = []

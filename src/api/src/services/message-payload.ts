@@ -71,6 +71,8 @@ export interface ApiPrefetchedMessageContext {
   reactionsByMessage: Record<string, ApiReactionSummary[] | undefined>
   replyRows: ApiMessageReplyRow[]
   includesReplyMedia?: boolean
+  respondedUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
+  dismissedQuestionMessageIds?: ReadonlySet<string>
 }
 
 export interface ApiMessageContextOptions {
@@ -461,14 +463,24 @@ export async function loadApiMessageContext(
             attachments: replyAttachments,
             reactionsByMessage: replyReactionsByMessage,
           }))
+  const prefetchedResponders = options.prefetchedContext?.respondedUserIdsByMessageId
+  const prefetchedDismissed = options.prefetchedContext?.dismissedQuestionMessageIds
+  const missingQuestionCardRows = prefetchedResponders
+    ? cardRows.filter(
+        (row) => row.type === DECISION_CARD_MESSAGE_TYPE && !prefetchedResponders.has(row.id),
+      )
+    : cardRows
+  const missingQuestionCardIds = prefetchedResponders
+    ? questionCardIds.filter((id) => !prefetchedResponders.has(id))
+    : questionCardIds
   const [
     relatedMedia,
     approvalByMessageId,
     botCreationByMessageId,
     serverSetupByMessageId,
     botTriggerByMessageId,
-    respondedUserIdsByMessageId,
-    dismissedQuestionMessageIds,
+    fetchedRespondedByMessageId,
+    fetchedDismissedQuestionIds,
   ] = await Promise.all([
     relatedMediaPromise,
     cardRows.some((row) => row.friendshipId)
@@ -499,13 +511,23 @@ export async function loadApiMessageContext(
           userId,
         )
       : Promise.resolve(new Map<string, BotTriggerRequestPayload>()),
-    questionCardIds.length > 0
-      ? hydrateDecisionCardRespondersByChannel(db, cardRows)
+    missingQuestionCardIds.length > 0
+      ? hydrateDecisionCardRespondersByChannel(db, missingQuestionCardRows)
       : Promise.resolve(new Map<string, string[]>()),
-    questionCardIds.length > 0
-      ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionCardIds)
+    missingQuestionCardIds.length > 0
+      ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, missingQuestionCardIds)
       : Promise.resolve(undefined),
   ])
+  const respondedUserIdsByMessageId = prefetchedResponders
+    ? missingQuestionCardIds.length > 0
+      ? new Map([...prefetchedResponders, ...fetchedRespondedByMessageId])
+      : prefetchedResponders
+    : fetchedRespondedByMessageId
+  const dismissedQuestionMessageIds = prefetchedDismissed
+    ? fetchedDismissedQuestionIds
+      ? new Set([...prefetchedDismissed, ...fetchedDismissedQuestionIds])
+      : prefetchedDismissed
+    : fetchedDismissedQuestionIds
   const allAttachmentRows = [...attachments, ...relatedMedia.attachments]
   const attachmentsByMessage = groupAttachments(allAttachmentRows)
   const reactionsByMessage: Record<string, ApiReactionSummary[] | undefined> = {

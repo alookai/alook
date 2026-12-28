@@ -498,19 +498,25 @@ export function computeTargetScrollTop(
   viewportInsetEnd: number,
   items?: FlatItem[],
   bridge?: VirtualizerScrollBridge,
+  viewportInsetStart = 0,
 ): { top: number; targetEl: HTMLElement | null; estimated: boolean } | null {
   if (kind === "present" || kind === "initial" || align === "end") {
     return { top: Math.max(0, root.scrollHeight - root.clientHeight), targetEl: null, estimated: false }
   }
   if (!targetId || root.clientHeight <= 0) return null
+  const centerOffset = (height: number) => {
+    const usable = Math.max(1, root.clientHeight - viewportInsetStart - viewportInsetEnd)
+    return viewportInsetStart > 0
+      ? viewportInsetStart + Math.max(0, (usable - height) / 2)
+      : (usable - height) / 2
+  }
   const targetEl = queryMessageBodyById(root, targetId)
   if (targetEl) {
     const rect = targetEl.getBoundingClientRect()
     if (rect.height > 0) {
       const absTop = root.scrollTop + (rect.top - root.getBoundingClientRect().top)
-      if (align === "start") return { top: clampScrollTop(root, absTop), targetEl, estimated: false }
-      const usable = Math.max(1, root.clientHeight - viewportInsetEnd)
-      return { top: clampScrollTop(root, absTop - (usable - rect.height) / 2), targetEl, estimated: false }
+      const top = align === "start" ? absTop - viewportInsetStart : absTop - centerOffset(rect.height)
+      return { top: clampScrollTop(root, top), targetEl, estimated: false }
     }
   }
   if (bridge && items) {
@@ -519,9 +525,8 @@ export function computeTargetScrollTop(
       const bounds = bridge.getItemBounds(idx)
       if (bounds && bounds.size > 0) {
         const absTop = bridge.getListTopOffset() + bounds.start
-        if (align === "start") return { top: clampScrollTop(root, absTop), targetEl: null, estimated: true }
-        const usable = Math.max(1, root.clientHeight - viewportInsetEnd)
-        return { top: clampScrollTop(root, absTop - (usable - bounds.size) / 2), targetEl: null, estimated: true }
+        const top = align === "start" ? absTop - viewportInsetStart : absTop - centerOffset(bounds.size)
+        return { top: clampScrollTop(root, top), targetEl: null, estimated: true }
       }
     }
   }
@@ -860,6 +865,7 @@ export type ConversationScrollInput = {
   onJumpToPresent?: () => MessageRequest | void
   localSubmitVersion?: number
   tailPaddingEnd?: number
+  viewportInsetStart?: number
   viewportInsetEnd?: number
   onInitialPositionSettled?: (outcome: PositionOutcome) => void
   onUserTakeover?: () => void

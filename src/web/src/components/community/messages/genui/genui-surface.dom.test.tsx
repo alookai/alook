@@ -221,16 +221,18 @@ describe("GenUI catalog, renderer & message integration", () => {
 
   it("renders diagnostic error cards for parse errors, blocked SVG, and runtime OOM/event errors", async () => {
     const syntax = render(<GenUiSurfaceRenderer surfaceKey="err-1" source="<Card title='broken'" />)
-    expect(syntax.getByText("Couldn’t open this interactive card")).toBeInTheDocument()
+    expect(syntax.getByText("Couldn’t show this card")).toBeInTheDocument()
     syntax.unmount()
 
     const oom = render(<GenUiSurfaceRenderer surfaceKey="err-2" source='const s = "a".repeat(1e7); <Text>{s}</Text>' />)
-    expect(oom.getByText("This interactive card ran into a problem")).toBeInTheDocument()
-    expect(oom.container.textContent).toContain("String.repeat output exceeds")
+    expect(oom.getByText("Couldn’t show this card")).toBeInTheDocument()
+    expect(oom.container.textContent).toContain("Something went wrong while loading this card.")
+    expect(oom.container.textContent).not.toContain("String.repeat output exceeds")
     oom.unmount()
 
     const badSvg = render(<GenUiSurfaceRenderer surfaceKey="err-3" source='<svg><foreignObject /></svg>' />)
-    expect(badSvg.container.textContent).toContain("Disallowed SVG element <foreignObject>")
+    expect(badSvg.getByText("Couldn’t show this card")).toBeInTheDocument()
+    expect(badSvg.container.textContent).not.toContain("foreignObject")
     badSvg.unmount()
 
     // Event handler error renders Action error card + all toast tones + failed sendReply status
@@ -257,7 +259,7 @@ describe("GenUI catalog, renderer & message integration", () => {
     expect(toastMocks.error).toHaveBeenCalledWith("e")
 
     fireEvent.click(evtView.getByText("Crash"))
-    expect(evtView.getByText("Action error")).toBeInTheDocument()
+    expect(evtView.getByText("That didn’t work")).toBeInTheDocument()
 
     fireEvent.click(evtView.getByText("SendFail"))
     await waitFor(() => expect(evtView.getByText("network down")).toBeInTheDocument())

@@ -149,9 +149,9 @@ describe("PII playground", () => {
   })
 
   it.each([
-    ["PII_INVALID_RESULT", "Filter “Email” must return true or false. Disable or update it and try again."],
+    ["PII_INVALID_RESULT", "Filter “Email” isn't working properly. Turn it off or edit it, then try again."],
     ["PII_PLUGIN_TIMEOUT", "Filter “Email” timed out. Disable or simplify it and try again."],
-    ["PII_INVALID_SOURCE", "Filter “Email” has invalid code. Disable or update it and try again."],
+    ["PII_INVALID_SOURCE", "Filter “Email” has a setup error. Turn it off or fix it, then try again."],
   ] as const)("surfaces actionable filter-named error on %s preview failure", async (code, expected) => {
     const h = mount()
     await h.reply(h.state()!.requestId)
@@ -295,7 +295,7 @@ describe("PII failure recovery", () => {
       expect(await run).toBe(false)
     })
     await waitFor(() => expect(h.result.current.error).toBe(code === "PII_PLUGIN_NOT_FOUND"
-      ? "This plugin was removed. Reload filters."
+      ? "This filter was removed. Reload to refresh the list."
       : "Filters are unavailable. Reload to try again."))
     expect(h.result.current.snapshot).toEqual(snapshot)
     expect(h.result.current.unavailable).toMatch(/Reload filters/)

@@ -17,6 +17,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
 import { CommunityInviteJoinTargetSchema } from "@alook/shared"
 import { CommunityResourceError, ApiError } from "@/lib/errors"
+import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -59,6 +60,17 @@ function isDeadInvite(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 410)
 }
 
+function formatInviteError(err: unknown, fallback: string): string {
+  if (
+    err instanceof ApiError
+    || err instanceof CommunityResourceError
+    || err instanceof BusinessSchemaMismatch
+  ) {
+    return err.message
+  }
+  return fallback
+}
+
 /**
  * Client-side invite acceptance flow.
  * Fetches invite info, displays server preview, and joins on button click.
@@ -91,7 +103,15 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   })
   const info = query.data
   const loading = query.isPending
-  const error = query.error ? { message: query.error instanceof Error ? query.error.message : "This invite is no longer valid", dead: isDeadInvite(query.error) } : null
+  const error = query.error
+    ? {
+        message: formatInviteError(
+          query.error,
+          "Couldn't load this invite right now. Check your connection and try again.",
+        ),
+        dead: isDeadInvite(query.error),
+      }
+    : null
   const shellScope = useShellThemeScope()
   const previewThemeParam = searchParams.get("serverTheme")?.trim() || null
   const rawServerTheme = previewThemeParam ?? info?.serverTheme ?? null
@@ -156,7 +176,9 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       router.push(`/c/channels/${result.serverId}`)
     } catch (error) {
       try { original.assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast(error instanceof Error ? error.message : "Couldn't join the server — try the invite again")
+      if (!(error instanceof DOMException && error.name === "AbortError")) {
+        toast(formatInviteError(error, "Couldn't join this server right now. Try again."))
+      }
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"

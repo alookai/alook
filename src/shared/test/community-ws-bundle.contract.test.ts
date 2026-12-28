@@ -66,7 +66,16 @@ describe("community WS batch transport contract", () => {
     expect(current.batch.events).toEqual([{ ...change, schemaVersion: BUSINESS_SCHEMA_VERSION }])
     expect(current.batch).toMatchObject({ operationDigest: prepared.prepared.digest, wireDigest: prepared.prepared.digest })
     expect(await admitCommunityBrowserEventBatch(JSON.parse(current.body))).toMatchObject({ ok: true, events: [change] })
-    for (const contract of [1, 2, 3]) await expect(encodeCommunityBrowserEventBatchForContract({ operationId, prepared: prepared.prepared, contract })).resolves.toMatchObject({ ok: false, reason: "invalid-contract" })
+    for (const contract of [1, 2, 3]) {
+      const invalidContract = contract as typeof BUSINESS_SCHEMA_VERSION
+      await expect(
+        encodeCommunityBrowserEventBatchForContract({
+          operationId,
+          prepared: prepared.prepared,
+          contract: invalidContract,
+        }),
+      ).resolves.toMatchObject({ ok: false, reason: "invalid-contract" })
+    }
     for (const fields of [{ operationDigest: "0".repeat(64) }, { wireDigest: "0".repeat(64) }, { events: [{ ...change, present: false, schemaVersion: BUSINESS_SCHEMA_VERSION }] }]) expect(await admitCommunityBrowserEventBatch({ ...current.batch, ...fields })).toMatchObject({ ok: false })
     expect(await admitCommunityBrowserEventBatch({ ...current.batch, events: [{ ...current.batch.events[0], extra: true }] })).toMatchObject({ ok: false })
   })
@@ -154,7 +163,7 @@ describe("community WS batch transport contract", () => {
     })
     expect(isCommunityBrowserEventBatchCandidate(encoded.batch)).toBe(true)
     expect(Object.values(WS_EVENTS)).not.toContain(COMMUNITY_BROWSER_EVENT_BATCH_TYPE)
-    expect(Object.values(WS_EVENTS)).toHaveLength(63)
+    expect(Object.values(WS_EVENTS)).toHaveLength(65)
   })
 
   it("rejects invalid count, child, operation metadata, digest mismatch, and strict outer keys", async () => {
@@ -328,9 +337,25 @@ describe("current full-resource delivery codec", () => {
     expect(JSON.parse(prepared.prepared.bodies[0]!)).toEqual({ ...communityResourceMessageFixture, schemaVersion: BUSINESS_SCHEMA_VERSION })
     const operationId = await deriveCommunityDeliveryOperationId("full-resource")
     for (const contract of [1, 2, 3]) {
-      await expect(prepareCommunityDeliveryEvents([communityResourceMessageFixture], contract)).resolves.toMatchObject({ ok: false })
-      await expect(encodeCommunityBrowserEventBatchForContract({ operationId, prepared: prepared.prepared, contract })).resolves.toMatchObject({ ok: false, reason: "invalid-contract" })
-      expect(encodePreparedCommunityBrowserEventBatch({ operationId, operationDigest: prepared.prepared.digest, prepared: prepared.prepared, contract })).toMatchObject({ ok: false, reason: "invalid-contract" })
+      const invalidContract = contract as typeof BUSINESS_SCHEMA_VERSION
+      await expect(
+        prepareCommunityDeliveryEvents([communityResourceMessageFixture], invalidContract),
+      ).resolves.toMatchObject({ ok: false })
+      await expect(
+        encodeCommunityBrowserEventBatchForContract({
+          operationId,
+          prepared: prepared.prepared,
+          contract: invalidContract,
+        }),
+      ).resolves.toMatchObject({ ok: false, reason: "invalid-contract" })
+      expect(
+        encodePreparedCommunityBrowserEventBatch({
+          operationId,
+          operationDigest: prepared.prepared.digest,
+          prepared: prepared.prepared,
+          contract: invalidContract,
+        }),
+      ).toMatchObject({ ok: false, reason: "invalid-contract" })
     }
     const encoded = await encodeCommunityBrowserEventBatchForContract({ operationId, prepared: prepared.prepared, contract: BUSINESS_SCHEMA_VERSION })
     if (!encoded.ok) throw new Error("invalid current frame")

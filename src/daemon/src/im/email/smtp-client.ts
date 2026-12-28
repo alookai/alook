@@ -12,7 +12,7 @@ import {
 } from "./email-protocol.js";
 
 const DEFAULT_TIMEOUT_MS = 20_000;
-export const SMTP_MAX_BUFFER_BYTES = 64 * 1024;
+const SMTP_MAX_BUFFER_BYTES = 64 * 1024;
 
 export interface SmtpTransportOverride { connect: () => Promise<Duplex>; }
 export interface SmtpAttachmentInput { filename: string; contentType: string; data: Buffer; }

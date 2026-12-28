@@ -4,8 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { createStore, useSelector } from "@tanstack/react-store"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
-import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import {
+  useCanonicalProfilesByUserId,
+  useOptionalCommunityDbRegistry,
+} from "@/lib/community-db/projections"
+import { useResolvedChannelTitles } from "./use-channel-title-hydration"
 import { botsOptions } from "@/lib/community/bots/bots"
+import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
+import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
   buildActiveSessionsSnapshot,
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
@@ -19,10 +25,12 @@ export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
 
 const absentRuntimeStore = createStore<{
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  channelAccessScopes: ReadonlyMap<string, { revoked?: boolean }>
   botRuntimeHydrated: boolean
   profileAccountEpoch: number
 }>({
   botRuntimeById: new Map(),
+  channelAccessScopes: new Map(),
   botRuntimeHydrated: true,
   profileAccountEpoch: 0,
 })
@@ -39,6 +47,10 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.botRuntimeById,
   )
+  const channelAccessScopes = useSelector(
+    enabled ? wsStore : absentRuntimeStore,
+    (s) => s.channelAccessScopes,
+  )
   const botRuntimeHydrated = useSelector(
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.botRuntimeHydrated,
@@ -47,6 +59,21 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     enabled ? wsStore : absentRuntimeStore,
     (s) => s.profileAccountEpoch,
   )
+  const workingChannelIds = useMemo(() => {
+    const ids: string[] = []
+    for (const bot of ownedBots) {
+      if (bot.isActive === false) continue
+      const runtime = botRuntimeById.get(bot.id)
+      if (!isOwnedBotRuntimeOnline(runtime)) continue
+      const liveClones = filterLiveBotClones(runtime.clones, channelAccessScopes)
+      for (const task of liveClones) {
+        if (task.status === "working" && !isSyntheticCloneId(task.id)) ids.push(task.id)
+      }
+    }
+    ids.sort()
+    return ids
+  }, [ownedBots, botRuntimeById, channelAccessScopes])
+  const channelsById = useResolvedChannelTitles(workingChannelIds, enabled && workingChannelIds.length > 0)
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
   const allSourcesSettled = enabled && botsReady && botRuntimeHydrated
@@ -63,8 +90,18 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
   }, [accountEpoch, allSourcesSettled, enabled, fallbackEpoch])
 
   return useMemo(
-    () => (isRevealed ? buildActiveSessionsSnapshot({ ownedBots, profilesByUserId, botRuntimeById }) : EMPTY_ACTIVE_SESSIONS_SNAPSHOT),
-    [isRevealed, ownedBots, profilesByUserId, botRuntimeById],
+    () => (
+      isRevealed
+        ? buildActiveSessionsSnapshot({
+            ownedBots,
+            profilesByUserId,
+            botRuntimeById,
+            channelAccessScopes,
+            channelsById,
+          })
+        : EMPTY_ACTIVE_SESSIONS_SNAPSHOT
+    ),
+    [isRevealed, ownedBots, profilesByUserId, botRuntimeById, channelAccessScopes, channelsById],
   )
 }
 

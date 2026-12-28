@@ -201,6 +201,7 @@ async function buildWakeCommandsForCandidates(
         messageId: core.message.id,
         channelId: core.channel.id,
         channel: channelRef,
+        channelName: core.channel.name,
         seq: core.message.seq,
         authorId: core.message.authorId,
         isMention: attentionSet.has(candidate.botUserId),

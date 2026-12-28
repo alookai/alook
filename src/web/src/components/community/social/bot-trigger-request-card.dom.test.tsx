@@ -425,7 +425,7 @@ describe("BotTriggerRequestCard", () => {
     )
 
     expect(
-      screen.getByText(/Verification key saved — Stripe triggers are active/i),
+      screen.getByText(/Security key saved — Stripe triggers are active/i),
     ).toBeInTheDocument()
   })
 
@@ -512,7 +512,7 @@ describe("BotTriggerRequestCard", () => {
 
     expect(screen.getByText("Proposed changes")).toBeInTheDocument()
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
-    expect(screen.getByRole("alert")).toHaveTextContent(/Enter at least one updated credential/i)
+    expect(screen.getByRole("alert")).toHaveTextContent(/Fill in at least one updated field/i)
 
     fireEvent.change(screen.getByTestId(tid.botTriggerBotTokenInput), {
       target: { value: "xoxb-rotated-token-999" },
@@ -565,7 +565,7 @@ describe("BotTriggerRequestCard", () => {
       target: { value: "slack_signing_secret_1234" },
     })
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
-    expect(screen.getByRole("alert")).toHaveTextContent(/OAuth Token/i)
+    expect(screen.getByRole("alert")).toHaveTextContent(/Slack Bot Token/i)
 
     fireEvent.change(screen.getByTestId(tid.botTriggerBotTokenInput), {
       target: { value: "xoxb-123-456-abc" },
@@ -682,6 +682,8 @@ describe("BotTriggerRequestCard", () => {
     rerender(
       <BotTriggerRequestCard request={deleteReq} messageId="msg-del" viewerUserId="owner-1" />,
     )
+    expect(screen.getByTestId(tid.botTriggerApprove)).toHaveTextContent("Remove connection")
+    expect(screen.getByText(/New GitHub activity will no longer notify this bot\./)).toBeInTheDocument()
     mocks.request.mockResolvedValueOnce({
       botTrigger: {
         ...deleteReq,
@@ -724,8 +726,8 @@ describe("BotTriggerRequestCard", () => {
       <BotTriggerRequestCard request={createReq} messageId="msg-pf-c" viewerUserId="owner-1" />,
     )
     expect(screen.getByText("Match rules · All")).toBeInTheDocument()
-    expect(screen.getByText('workflow_run.name neq "Cache Cleanup"')).toBeInTheDocument()
-    expect(screen.getByText("workflow_run.conclusion in [failure, timed_out]")).toBeInTheDocument()
+    expect(screen.getByText('workflow_run.name does not equal "Cache Cleanup"')).toBeInTheDocument()
+    expect(screen.getByText("workflow_run.conclusion is one of [failure, timed_out]")).toBeInTheDocument()
     expect(screen.getByText("Limit duplicate alerts")).toBeInTheDocument()
     expect(screen.getByText("60s cooldown · by workflow_run.name")).toBeInTheDocument()
 
@@ -776,7 +778,7 @@ describe("BotTriggerRequestCard", () => {
       <BotTriggerRequestCard request={updateSetReq} messageId="msg-pf-us" viewerUserId="owner-1" />,
     )
     expect(screen.getByText("Match rules · Any")).toBeInTheDocument()
-    expect(screen.getByText('data.issue.level eq "fatal"')).toBeInTheDocument()
+    expect(screen.getByText('data.issue.level equals "fatal"')).toBeInTheDocument()
     expect(screen.getByText("120s cooldown · per event type")).toBeInTheDocument()
   })
 
@@ -956,5 +958,70 @@ describe("BotTriggerRequestCard", () => {
     )
     expect(screen.getByText("Update key")).toBeInTheDocument()
     expect(screen.queryByText("Update key (you'll enter it below)")).toBeNull()
+  })
+
+  it("renders approved delete/update summaries, requireSecret label, and schema validation error", () => {
+    const approvedDelete = requestFixture({
+      requestId: "req-del-ok",
+      action: "delete",
+      status: "approved",
+      targetTriggerId: "wh-del-1",
+      targetName: "Old hook",
+      create: undefined,
+    })
+    const { rerender } = renderCard(approvedDelete, "msg-del-ok", "owner-1")
+    expect(screen.getByText("Connection removed.")).toBeInTheDocument()
+
+    const approvedUpdate = requestFixture({
+      requestId: "req-upd-ok",
+      action: "update",
+      status: "approved",
+      targetTriggerId: "wh-upd-1",
+      targetName: "Webhook",
+      create: undefined,
+      update: { requireSecret: true },
+    })
+    rerender(
+      <BotTriggerRequestCard request={approvedUpdate} messageId="msg-upd-ok" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Changes applied.")).toBeInTheDocument()
+    expect(screen.getByText("Security key")).toBeInTheDocument()
+    expect(screen.getByText("Enable")).toBeInTheDocument()
+
+    const approvedCreate = requestFixture({
+      requestId: "req-create-ok",
+      action: "create",
+      status: "approved",
+      provider: "github",
+      category: "webhook",
+      targetName: "CI Hook",
+    })
+    rerender(
+      <BotTriggerRequestCard
+        request={approvedCreate}
+        messageId="msg-create-ok"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByText("Connection set up.")).toBeInTheDocument()
+
+    const invalidCreate = requestFixture({
+      requestId: "req-bad-secret",
+      provider: "slack",
+      category: "im",
+      targetName: "Slack Ops",
+      create: { name: "Slack Ops", instruction: "Respond in Slack." },
+    })
+    rerender(
+      <BotTriggerRequestCard request={invalidCreate} messageId="msg-bad-sec" viewerUserId="owner-1" />,
+    )
+    fireEvent.change(screen.getByPlaceholderText("Paste Slack Signing Secret"), {
+      target: { value: "x".repeat(600) },
+    })
+    fireEvent.change(screen.getByTestId(tid.botTriggerBotTokenInput), {
+      target: { value: "xoxb-valid-token" },
+    })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByText("Check the details you entered and try again.")).toBeInTheDocument()
   })
 })

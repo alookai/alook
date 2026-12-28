@@ -23,16 +23,28 @@ describe("CommunityMachineSummarySchema", () => {
     expect(CommunityMachineSummarySchema.safeParse(missing).success).toBe(false);
     expect(CommunityWsEventSchema.safeParse({ type: "community:machine.updated", machine: missing }).success).toBe(false);
   });
-  it("rejects unknown summary, runtime and error fields without changing runtime health tolerance", () => {
+  it("rejects unknown summary and error fields while stripping future runtime fields", () => {
     for (const invalid of [
       { ...summary, extra: true },
-      { ...summary, availableRuntimes: [{ id: "codex", extra: true }] },
       { ...summary, lastRuntimeError: { requested: "codex", available: [], at: summary.updatedAt, extra: true } },
     ]) {
       expect(CommunityMachineSummarySchema.safeParse(invalid).success).toBe(false);
       expect(CommunityWsEventSchema.safeParse({ type: "community:machine.updated", machine: invalid }).success).toBe(false);
     }
-    expect(CommunityMachineSummarySchema.parse({ ...summary, availableRuntimes: [{ id: "codex", status: null }] }).availableRuntimes).toEqual([{ id: "codex", status: "healthy" }]);
+    const forwardCompat = { ...summary, availableRuntimes: [{ id: "codex", futureField: true }] };
+    expect(CommunityMachineSummarySchema.parse(forwardCompat).availableRuntimes).toEqual([
+      { id: "codex", status: "healthy" },
+    ]);
+    expect(
+      CommunityWsEventSchema.parse({ type: "community:machine.updated", machine: forwardCompat }),
+    ).toMatchObject({
+      type: "community:machine.updated",
+      machine: { availableRuntimes: [{ id: "codex", status: "healthy" }] },
+    });
+    expect(
+      CommunityMachineSummarySchema.parse({ ...summary, availableRuntimes: [{ id: "codex", status: null }] })
+        .availableRuntimes,
+    ).toEqual([{ id: "codex", status: "healthy" }]);
   });
 });
 
@@ -161,7 +173,9 @@ describe("CommunityMachineRuntimeSchema", () => {
       },
     });
 
-    expect(parsed.reasoning?.models[0]?.defaultReasoningEffort).toBe("medium");
+    const firstModel = parsed.reasoning?.models[0];
+    expect(firstModel && "defaultReasoningEffort" in firstModel ? firstModel.defaultReasoningEffort : undefined)
+      .toBe("medium");
   });
 
   it("preserves a bounded model display label and drops only a malformed label", () => {
@@ -239,8 +253,8 @@ describe("CommunityMachineRuntimeSchema", () => {
     });
   });
 
-  it("rejects wire manualUpdateCommand on CommunityMachineSummarySchema strict runtime entries", () => {
-    expect(CommunityMachineSummarySchema.safeParse({
+  it("strips unknown wire fields like manualUpdateCommand on CommunityMachineSummarySchema runtime entries", () => {
+    const parsed = CommunityMachineSummarySchema.parse({
       id: "machine",
       hostname: "host",
       displayName: "Host",
@@ -253,7 +267,9 @@ describe("CommunityMachineRuntimeSchema", () => {
       availableRuntimes: [{ id: "claude", manualUpdateCommand: "rm -rf /" }],
       createdAt: "2026-10-11T01:00:00Z",
       updatedAt: "2026-10-11T01:00:00Z",
-    }).success).toBe(false);
+    });
+    expect(parsed.availableRuntimes).toEqual([{ id: "claude", status: "healthy" }]);
+    expect("manualUpdateCommand" in parsed.availableRuntimes[0]!).toBe(false);
   });
 
   it("accepts the full bounded model startup snapshot", () => {
@@ -426,6 +442,23 @@ describe("HostReadyMessageSchema", () => {
       runningAgents: [...ids, ids[0]],
     });
     expect(parsed.runningAgents).toEqual(ids);
+    expect(parsed.runningMainAgents).toBeUndefined();
+  });
+
+  it("parses optional runningMainAgents (de-duped) while staying N-1 compatible when omitted", () => {
+    const parsed = HostReadyMessageSchema.parse({
+      type: "ready",
+      runtimeReport: [],
+      runningAgents: ["bot_main", "bot_clone_only"],
+      runningMainAgents: ["bot_main", "bot_main"],
+    });
+    expect(parsed.runningAgents).toEqual(["bot_main", "bot_clone_only"]);
+    expect(parsed.runningMainAgents).toEqual(["bot_main"]);
+    expect(HostReadyMessageSchema.safeParse({
+      type: "ready",
+      runtimeReport: [],
+      runningMainAgents: [123],
+    }).success).toBe(false);
   });
 });
 

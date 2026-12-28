@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { validateGenUiSource } from "@alook/shared/genui-parser"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { registerAccountCacheResetHook } from "@/lib/community/account-cache-lifecycle"
 import { evaluateGenUiProgram, type GenUiHostCapabilities } from "@/lib/community/genui/evaluator"
 import { useGenUiSurfaceState } from "@/lib/community/genui/state"
@@ -90,7 +91,7 @@ export function GenUiErrorCard({ title, detail, hint }: { title: string; detail:
       <OctagonAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="font-semibold text-foreground">{title}</div>
-        <div className="wrap-break-word font-mono text-xs text-muted-foreground">{detail}</div>
+        <div className="wrap-break-word text-xs text-muted-foreground">{detail}</div>
         {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
       </div>
     </div>
@@ -154,11 +155,10 @@ export function GenUiSurfaceRenderer({
         .finally(() => { inFlightReplies.delete(replyKey) })
     },
     copy: (text: string) => {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Could not copy to clipboard"))
-      } else {
-        toast.success("Copied")
-      }
+      void copyTextWithFeedback(text, {
+        onSuccess: () => toast.success("Copied"),
+        onError: () => toast.error("Could not copy to clipboard"),
+      })
     },
     toast: (message: string, tone = "info") => {
       if (tone === "success") toast.success(message)
@@ -183,8 +183,22 @@ export function GenUiSurfaceRenderer({
     }
   }, [validated, surfaceState, revision, capabilities])
 
-  if (!validated.ok) return <GenUiErrorCard title="Couldn’t open this interactive card" detail={validated.error} hint={validated.hint} />
-  if (!evaluation || !evaluation.ok) return <GenUiErrorCard title="This interactive card ran into a problem" detail={evaluation?.message ?? "Something went wrong while loading this card."} />
+  if (!validated.ok) {
+    return (
+      <GenUiErrorCard
+        title="Couldn’t show this card"
+        detail="This card couldn’t load properly. Ask the sender to try again."
+      />
+    )
+  }
+  if (!evaluation || !evaluation.ok) {
+    return (
+      <GenUiErrorCard
+        title="Couldn’t show this card"
+        detail="Something went wrong while loading this card. Ask the sender to try again."
+      />
+    )
+  }
 
   return (
     <div data-genui-surface="" data-base-ui-swipe-ignore="x" className="flex min-w-0 max-w-full flex-col gap-2">
@@ -199,7 +213,12 @@ export function GenUiSurfaceRenderer({
           </span>
         </div>
       )}
-      {eventError && <GenUiErrorCard title="Action error" detail={eventError} />}
+      {eventError && (
+        <GenUiErrorCard
+          title="That didn’t work"
+          detail="Something went wrong with that action. Try again."
+        />
+      )}
     </div>
   )
 }

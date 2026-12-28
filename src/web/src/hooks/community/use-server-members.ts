@@ -21,6 +21,52 @@ import type { CommunityMemberJoin, CommunityMemberLeave, CommunityMemberUpdate, 
 import type { MemberWindow, MembersWindowCache } from "@/lib/community/directory-window-persistence"
 export type { MemberWindow } from "@/lib/community/directory-window-persistence"
 
+type ParsedServerMemberRow = ReturnType<typeof parseCommunityServerMembersRead>["members"][number]
+
+function isMemberRowBot(member: { isBot?: boolean; kind?: "human" | "bot" }): boolean {
+  return member.kind === "bot" || member.isBot === true
+}
+
+export async function publishProjectedServerMembers(
+  client: QueryClient,
+  registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
+  serverId: string,
+  members: readonly ParsedServerMemberRow[],
+  options: {
+    profileSnapshot: ReturnType<typeof beginCommunityProfileSeed>
+    overlaySnapshot: ReturnType<typeof registry.runtime.ws.actions.beginPresenceSnapshot>
+    token: ReturnType<typeof captureCommunityLiveSnapshotToken>
+    signal: AbortSignal | undefined
+  },
+) {
+  const patches = members.map((member) => {
+    const kind = isMemberRowBot(member) ? ("bot" as const) : ("human" as const)
+    return patchProfilePreservingGlobalBot(
+      registry,
+      member.userId,
+      { ...member, kind },
+      () => communityUserProfilePatch(member.userId, { ...member, kind }),
+    )
+  })
+  await writeCommunityProfilePatches(patches, registry, { snapshot: options.profileSnapshot })
+  const visibleBotPatches = patches.filter((_, index) => isMemberRowBot(members[index]!))
+  if (visibleBotPatches.length > 0) {
+    seedBotActivityFromPatches(registry, options.overlaySnapshot, visibleBotPatches)
+  }
+  await publishCommunityMembersSnapshot(client, serverId, [...members], {
+    token: options.token,
+    signal: options.signal,
+  })
+  return members.map((member) => ({
+    id: member.id,
+    userId: member.userId,
+    ...(isMemberRowBot(member) ? { isBot: true } : {}),
+    ...(member.statusEmoji != null ? { statusEmoji: member.statusEmoji } : {}),
+    ...(member.statusText ? { statusText: member.statusText } : {}),
+    ...(member.addRestrictedReason ? { addRestrictedReason: member.addRestrictedReason } : {}),
+  }))
+}
+
 export const SEARCH_DEBOUNCE_MS = 200
 const EMPTY_MEMBERS: Member[] = []
 
@@ -77,34 +123,15 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(search))
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
-    const patches = data.members.map((member) =>
-      patchProfilePreservingGlobalBot(
-        registry,
-        member.userId,
-        {
-          ...member,
-          kind: member.isBot ? ("bot" as const) : ("human" as const),
-        },
-        () =>
-          communityUserProfilePatch(member.userId, {
-            ...member,
-            kind: member.isBot ? ("bot" as const) : ("human" as const),
-          }),
-      ),
-    )
-    await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
-    const visibleBotPatches = patches.filter((_, index) => Boolean(data.members[index]?.isBot))
-    if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
-    await publishCommunityMembersSnapshot(client, serverId, data.members, { token, signal })
+    const members = await publishProjectedServerMembers(client, registry, serverId, data.members, {
+      profileSnapshot,
+      overlaySnapshot,
+      token,
+      signal,
+    })
     assert()
     return {
-      members: data.members.map(({ id, userId, isBot, statusEmoji, statusText }) => ({
-        id,
-        userId,
-        ...(isBot ? { isBot: true } : {}),
-        ...(statusEmoji != null ? { statusEmoji } : {}),
-        ...(statusText ? { statusText } : {}),
-      })),
+      members,
       hasMore: data.hasMore,
       cursor: data.cursor,
       limit: data.limit,
@@ -174,6 +201,7 @@ export function patchMemberWindows(client: QueryClient, event: CommunityMemberJo
       const joinedIdentity = {
         id: event.member.id,
         userId: event.member.userId,
+        ...(event.member.kind === "bot" ? { isBot: true } : {}),
       }
       if (pages.some((page) => page.members.some((member) => member.userId === event.member.userId))) {
         if (pages.some((page) => page.members.some((member) => member.id === event.member.id))) continue

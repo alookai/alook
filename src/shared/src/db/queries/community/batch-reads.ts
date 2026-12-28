@@ -1,8 +1,7 @@
-import { and, desc, eq, getTableColumns, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   accountChannelCursor,
-  communityAttachment,
   communityCategory,
   communityChannel,
   communityChannelMember,
@@ -29,7 +28,6 @@ import { CHANNEL_COLUMNS } from "./channel";
 import {
   buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
   extractAuthorProfileRows,
-  listedMessageProjection,
   stripReplyAuthorProfileFields,
   type RawBatchedMessageWithProfileRow,
 } from "./message";
@@ -60,6 +58,12 @@ import {
   resolveChannelPermission,
   type ChannelPermissionOverrideRelation,
 } from "../../../lib/community-capabilities";
+import {
+  addBundleExtraContextSlots,
+  selectBatchedAttachmentsWhere,
+  selectMessagesInChannelsWhere,
+  type BundleQuestionTarget,
+} from "./batch-bundle-context";
 import { createLogger } from "../../../logger";
 
 const log = createLogger({ service: "community-batch-reads" });
@@ -75,25 +79,10 @@ function safeParseEmbeds(raw: string | null, messageId: string): unknown | undef
 }
 
 export function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly string[]) {
-  return db
-    .select({
-      ...getTableColumns(communityAttachment),
-      uploaderOwnerUserId: user.ownerUserId,
-      messageId: communityMessageAttachment.messageId,
-      position: communityMessageAttachment.position,
-      targetId: communityMessage.channelId,
-    })
-    .from(communityMessageAttachment)
-    .crossJoin(communityAttachment)
-    .crossJoin(communityMessage)
-    .leftJoin(user, and(eq(user.id, communityAttachment.uploaderId), isNull(user.deletedAt)))
-    .where(
-      and(
-        inArray(communityMessageAttachment.messageId, jsonTextSet(db, uniqueMessageIds)),
-        eq(communityAttachment.id, communityMessageAttachment.attachmentId),
-        eq(communityMessage.id, communityMessageAttachment.messageId),
-      ),
-    );
+  return selectBatchedAttachmentsWhere(
+    db,
+    inArray(communityMessageAttachment.messageId, jsonTextSet(db, uniqueMessageIds)),
+  );
 }
 
 export function sortBatchedAttachments<T extends { position: number; createdAt: string }>(
@@ -109,19 +98,11 @@ export function buildMessagesByIdsInChannelsQuery(
   uniqueIds: readonly string[],
   uniqueChannelIds: readonly string[],
 ) {
-  return db
-    .select({
-      ...listedMessageProjection,
-      discriminator: user.discriminator,
-    })
-    .from(communityMessage)
-    .innerJoin(user, eq(communityMessage.authorId, user.id))
-    .where(
-      and(
-        inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
-        inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueChannelIds)),
-      ),
-    );
+  return selectMessagesInChannelsWhere(
+    db,
+    inArray(communityMessage.id, jsonTextSet(db, uniqueIds)),
+    inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueChannelIds)),
+  );
 }
 
 export type RawBatchedMessageRow = Awaited<ReturnType<typeof buildMessagesByIdsInChannelsQuery>>[number];
@@ -402,6 +383,7 @@ export async function batchReadResourceBundle(
     initialProfileIds: readonly string[];
     contextMessageIds?: readonly string[];
     contextReplyToIds?: readonly string[];
+    contextQuestionMessages?: readonly BundleQuestionTarget[];
     profileServerId?: string | null;
     alwaysHideNonFriendBots?: boolean;
     profileScope?: ActorVisibilityScope;
@@ -492,6 +474,14 @@ export async function batchReadResourceBundle(
         replyChannelIds: uniqueAllowedIds,
       })
     : null;
+  const extraContextSlots = addBundleExtraContextSlots(plan, db, {
+    viewerId: input.viewerId,
+    uniqueFetchIds: uniqueMessageIdsToFetch,
+    uniqueAllowedIds,
+    uniqueContextMessageIds,
+    uniqueContextReplyIds,
+    contextQuestionMessages: input.contextQuestionMessages,
+  });
 
   const res = await plan.execute(db);
   const rawServers = res.get(serverSlot);
@@ -511,6 +501,19 @@ export async function batchReadResourceBundle(
             : { kind: "viewer", viewerId: input.viewerId, alwaysHideNonFriends: input.alwaysHideNonFriendBots }),
       );
   const context = contextSlots?.read(res);
+  const { inferred, questionHydration } = extraContextSlots.read(res);
+  const mergedAttachments = inferred?.replyAttachments.length
+    ? (() => {
+        const seenAtt = new Set<string>();
+        const deduped = [...(context?.attachments ?? []), ...inferred.replyAttachments].filter((row) => {
+          const key = `${row.messageId}:${row.id}`;
+          if (seenAtt.has(key)) return false;
+          seenAtt.add(key);
+          return true;
+        });
+        return sortBatchedAttachments(deduped);
+      })()
+    : (context?.attachments ?? []);
 
   return {
     messageRows: mapParsedMessages(res.get(msgSlot)),
@@ -519,9 +522,16 @@ export async function batchReadResourceBundle(
     categories: res.get(categorySlot),
     dmPeerRows: res.get(dmPeerSlot),
     initialProfiles,
-    contextAttachments: context?.attachments ?? [],
-    contextReactionsByMessage: context?.reactionsByMessage ?? {},
-    contextReplyRows: context?.replyRows ?? [],
+    contextAttachments: mergedAttachments,
+    contextReactionsByMessage: inferred
+      ? { ...(context?.reactionsByMessage ?? {}), ...inferred.replyReactionsByMessage }
+      : (context?.reactionsByMessage ?? {}),
+    contextReplyRows: inferred ? mapParsedMessages(inferred.rawReplyRows) : (context?.replyRows ?? []),
+    contextIncludesReplyMedia: Boolean(inferred),
+    ...(questionHydration ? {
+      contextRespondedUserIdsByMessageId: questionHydration.respondedUserIdsByMessageId,
+      contextDismissedQuestionMessageIds: questionHydration.dismissedQuestionMessageIds,
+    } : {}),
   };
 }
 

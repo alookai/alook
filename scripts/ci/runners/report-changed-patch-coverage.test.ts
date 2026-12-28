@@ -10,15 +10,25 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import { describe, expect, it, vi } from "vitest"
+import { buildExecutionPlan } from "./changed-scopes.mjs"
+import { sanitizeV8CoverageReport } from "./merge-unit-coverage.mjs"
 import {
   collectChangedPatchCoverage,
+  evaluatePatchCoverageGate,
   executableLineCounters,
+  formatPatchCoverageSummary,
   parseAddedLines,
+  parseArgs,
+  parseMinPct,
+  readDiff,
   runCli,
+  runIfMain,
   validateCoverageReport,
 } from "./report-changed-patch-coverage.mjs"
+import { verifyCoveragePlan } from "./verify-coverage-plan.mjs"
 
 function location(line: number) {
   return { start: { line, column: 0 }, end: { line, column: 1 } }
@@ -301,5 +311,316 @@ describe("changed patch coverage", () => {
 
   it("requires the CLI inputs before invoking git", () => {
     expect(() => runCli([])).toThrow("--base and --report")
+    expect(() => parseArgs(["--base"])).toThrow("invalid or incomplete CLI option")
+    expect(() => parseArgs(["positional", "value"])).toThrow("invalid or incomplete CLI option")
+  })
+
+  it("validates --min-pct bounds and evaluates gate pass/fail including empty diffs", () => {
+    expect(parseMinPct(undefined)).toBeNull()
+    expect(parseMinPct("0")).toBe(0)
+    expect(parseMinPct(95)).toBe(95)
+    expect(parseMinPct("95")).toBe(95)
+    expect(parseMinPct("100")).toBe(100)
+    for (const bad of [null, false, {}, "", "   ", "abc", "-1", "100.1", "NaN", "Infinity"]) {
+      expect(() => parseMinPct(bad as unknown as string)).toThrow("--min-pct")
+    }
+
+    const zeroResult = { covered_lines: 0, missed_lines: 0, total_lines: 0, percent: 100, files: [] }
+    expect(evaluatePatchCoverageGate(zeroResult, null)).toEqual({
+      passed: true,
+      enforced: false,
+      min_pct: null,
+    })
+    expect(evaluatePatchCoverageGate(zeroResult, 95)).toEqual({
+      passed: true,
+      enforced: true,
+      min_pct: 95,
+    })
+    expect(formatPatchCoverageSummary(zeroResult, { passed: true, enforced: true, min_pct: 95 }))
+      .toContain("No executable changed lines")
+    expect(formatPatchCoverageSummary(zeroResult, { passed: true, enforced: false, min_pct: null }))
+      .toContain("threshold: informational")
+
+    // Exact BigInt scaling avoids IEEE-754 false failures on integer and decimal thresholds
+    const exact29 = { covered_lines: 29, missed_lines: 71, total_lines: 100, percent: (29 / 100) * 100, files: [] }
+    expect(evaluatePatchCoverageGate(exact29, 29)).toEqual({ passed: true, enforced: true, min_pct: 29 })
+    const exact014 = {
+      covered_lines: 14,
+      missed_lines: 9986,
+      total_lines: 10000,
+      percent: (14 / 10000) * 100,
+      files: [],
+    }
+    expect(evaluatePatchCoverageGate(exact014, 0.14)).toEqual({ passed: true, enforced: true, min_pct: 0.14 })
+    expect(evaluatePatchCoverageGate({ ...exact014, covered_lines: 13 }, 0.14)).toEqual({
+      passed: false,
+      enforced: true,
+      min_pct: 0.14,
+    })
+
+    // Sub-0.01% miss must not render misleadingly as "95.00% is below required 95%"
+    const near95 = {
+      covered_lines: 94999,
+      missed_lines: 5001,
+      total_lines: 100000,
+      percent: (94999 / 100000) * 100,
+      files: [],
+    }
+    const nearGate = evaluatePatchCoverageGate(near95, 95)
+    expect(nearGate).toEqual({ passed: false, enforced: true, min_pct: 95 })
+    expect(formatPatchCoverageSummary(near95, nearGate)).toContain("94.9990%")
+  })
+
+  it("enforces --min-pct 95 fail-closed on uncovered lines, passes at >=95% and 0 lines, and writes summary", () => {
+    const parent = poisonParentGitEnvironment()
+    let root: string | undefined
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true)
+    try {
+      root = fixtureRepository()
+      const base = git(root, "rev-parse", "HEAD")
+      const lines = Array.from({ length: 20 }, (_, i) => `export const v${i} = ${i}`).join("\n") + "\n"
+      writeFileSync(join(root, "src/base.mjs"), lines)
+      git(root, "add", "src/base.mjs")
+      git(root, "commit", "--quiet", "-m", "add twenty lines")
+
+      const makeMultiLineReport = (coveredCount: number) => {
+        const statementMap: Record<string, ReturnType<typeof location>> = {}
+        const s: Record<string, number> = {}
+        for (let i = 0; i < 20; i += 1) {
+          statementMap[String(i)] = location(i + 1)
+          s[String(i)] = i < coveredCount ? 1 : 0
+        }
+        const reportPath = join(root!, `report-${coveredCount}.json`)
+        writeFileSync(reportPath, JSON.stringify({
+          [join(root!, "src/base.mjs")]: {
+            path: join(root!, "src/base.mjs"),
+            statementMap,
+            s,
+            fnMap: {},
+            f: {},
+            branchMap: {},
+            b: {},
+          },
+        }))
+        return reportPath
+      }
+
+      const passSummary = join(root, "summary-pass.md")
+      const passOutput = join(root, "out-pass.json")
+      const passReport = makeMultiLineReport(19)
+      const passResult = runCli([
+        "--base", base,
+        "--head", "HEAD",
+        "--report", passReport,
+        "--root", root,
+        "--min-pct", "95",
+        "--output", passOutput,
+        "--summary", passSummary,
+      ])
+      expect(passResult).toMatchObject({ covered_lines: 19, total_lines: 20, percent: 95, min_pct: 95, passed: true })
+      expect(readFileSync(passSummary, "utf8")).toContain("PASS (19/20 lines, 95.00%, threshold: >= 95%)")
+      expect(readFileSync(passSummary, "utf8")).toContain("src/base.mjs")
+
+      const failSummary = join(root, "summary-fail.md")
+      const failReport = makeMultiLineReport(18)
+      expect(() => runCli([
+        "--base", base,
+        "--head", "HEAD",
+        "--report", failReport,
+        "--root", root,
+        "--min-pct", "95",
+        "--summary", failSummary,
+      ])).toThrow("90.00% (18/20 lines) is below required 95%")
+      expect(readFileSync(failSummary, "utf8")).toContain("FAIL (18/20 lines, 90.00%, threshold: >= 95%)")
+
+      const zeroDiffResult = runCli([
+        "--base", "HEAD",
+        "--head", "HEAD",
+        "--report", failReport,
+        "--root", root,
+        "--min-pct", "95",
+      ])
+      expect(zeroDiffResult).toMatchObject({ total_lines: 0, percent: 100, passed: true })
+
+      expect(() => runCli([
+        "--base", base,
+        "--head", "HEAD",
+        "--report", join(root, "missing-report.json"),
+        "--root", root,
+        "--min-pct", "95",
+      ])).toThrow()
+      parent.expectUnchanged()
+    } finally {
+      stdout.mockRestore()
+      parent.restore()
+      if (root) rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("uses three-dot base...head diff so diverged base commits do not pollute PR patch lines", () => {
+    const parent = poisonParentGitEnvironment()
+    let root: string | undefined
+    try {
+      root = fixtureRepository()
+      git(root, "checkout", "--quiet", "-b", "feature")
+      writeFileSync(join(root, "src/feature.mjs"), "export const feat = 1\n")
+      git(root, "add", "src/feature.mjs")
+      git(root, "commit", "--quiet", "-m", "feature commit")
+      const featureHead = git(root, "rev-parse", "HEAD")
+
+      git(root, "checkout", "--quiet", "-")
+      writeFileSync(join(root, "src/main-only.mjs"), "export const onMain = 1\n")
+      git(root, "add", "src/main-only.mjs")
+      git(root, "commit", "--quiet", "-m", "main advanced")
+      const mainBase = git(root, "rev-parse", "HEAD")
+
+      const diff = readDiff(root, mainBase, featureHead)
+      const added = parseAddedLines(diff)
+      expect([...added.keys()]).toEqual(["src/feature.mjs"])
+      parent.expectUnchanged()
+    } finally {
+      parent.restore()
+      if (root) rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("handles >1 MiB diffs without ENOBUFS and disables color, ext-diff, and quotepath", () => {
+    const parent = poisonParentGitEnvironment()
+    let root: string | undefined
+    try {
+      root = fixtureRepository()
+      git(root, "config", "color.diff", "always")
+      git(root, "config", "diff.external", "false")
+      const base = git(root, "rev-parse", "HEAD")
+      const bigBody = Array.from(
+        { length: 24_000 },
+        (_, i) => `export const line_${i} = "${"x".repeat(40)}"`,
+      ).join("\n")
+      const unicodeFile = "src/caf\u00e9-file.mjs"
+      writeFileSync(join(root, "src/large.mjs"), `${bigBody}\n`)
+      writeFileSync(join(root, unicodeFile), "export const ok = 1\n")
+      git(root, "add", "src/large.mjs", unicodeFile)
+      git(root, "commit", "--quiet", "-m", "large diff with unicode path")
+
+      const diff = readDiff(root, base, "HEAD")
+      expect(Buffer.byteLength(diff, "utf8")).toBeGreaterThan(1024 * 1024)
+      expect(diff).not.toContain("\u001b[")
+      const added = parseAddedLines(diff)
+      expect(added.get("src/large.mjs")?.size).toBe(24_000)
+      expect([...(added.get(unicodeFile) ?? [])]).toEqual([1])
+      parent.expectUnchanged()
+    } finally {
+      parent.restore()
+      if (root) rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("invokes runCli via runIfMain only when argvPath matches module URL", () => {
+    const fakeUrl = pathToFileURL("/tmp/report-changed-patch-coverage-main.mjs").href
+    expect(() => runIfMain(fakeUrl, "/tmp/other.mjs", [])).not.toThrow()
+    expect(() => runIfMain(fakeUrl, fileURLToPath(fakeUrl), [])).toThrow("--base and --report")
+  })
+
+  it("emits LCOV and flags uncovered lines for src/desktop/scripts/*.mjs end to end", () => {
+    const repoRoot = resolve(import.meta.dirname, "../../..")
+    const serverScript = "src/desktop/scripts/smoke-cache-reset-server.mjs"
+    const probesScript = "src/desktop/scripts/smoke-cache-reset-probes.mjs"
+    const cliScript = "src/desktop/scripts/smoke-cache-reset.mjs"
+    const emptyNative = { inventory: [], affected: [] }
+    const plan = buildExecutionPlan([{ status: "M", path: serverScript }], { nativeTasks: emptyNative })
+    const cliPlan = buildExecutionPlan([{ status: "M", path: cliScript }], { nativeTasks: emptyNative })
+    expect(plan.coverage.include_roots).toEqual(["src/desktop/scripts/**/*.mjs"])
+    expect(plan.coverage.required_changed_files).toEqual([serverScript])
+    expect(plan.suites.ci_contracts).toContain("scripts/ci/contracts/workflow-contract.test.ts")
+    expect(cliPlan.coverage.required_changed_files).toEqual([cliScript])
+
+    const scratch = mkdtempSync(join(tmpdir(), "desktop-scripts-cov-"))
+    const planPath = join(scratch, "plan.json")
+    const childEnv = { ...process.env }
+    for (const key of ["TEST", "VITEST", "NODE_ENV"]) delete childEnv[key]
+    const runner = [
+      'import { readFileSync } from "node:fs"',
+      'import { createVitest } from "vitest/node"',
+      'import { buildUnitVitestOptions, unitProjects } from "./scripts/ci/runners/run-unit-tests.mjs"',
+      "const [reportsDir, planFile] = process.argv.slice(1)",
+      'const plan = JSON.parse(readFileSync(planFile, "utf8"))',
+      "const opts = buildUnitVitestOptions(plan, unitProjects(plan), {",
+      "  ci: true, coverage: true, fsModuleCache: false, blobFile: null, coverageDir: reportsDir,",
+      "})",
+      "const ctx = await createVitest({",
+      "  ...opts,",
+      "  testNamePattern: /smoke-cache-reset probe scripts|Windows EBWebView teardown/,",
+      '  coverage: { ...opts.coverage, reporter: ["json", "lcov"] },',
+      "})",
+      "try {",
+      "  await ctx.standalone()",
+      '  const specs = await ctx.globTestSpecifications(["scripts/ci/contracts/workflow-contract.test.ts"])',
+      '  if (specs.length !== 1) throw new Error("expected workflow-contract spec")',
+      "  const res = await ctx.runTestSpecifications(specs, true)",
+      '  if (res.unhandledErrors.length > 0 || res.testModules.some((m) => !m.ok())) throw new Error("vitest failed")',
+      "} finally {",
+      "  await ctx.close()",
+      "}",
+    ].join("\n")
+
+    try {
+      writeFileSync(planPath, JSON.stringify(plan))
+      execFileSync(
+        process.execPath,
+        ["--input-type=module", "-e", runner, scratch, planPath],
+        { cwd: repoRoot, env: childEnv, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+      )
+
+      const lcov = readFileSync(join(scratch, "lcov.info"), "utf8")
+      const records = lcov.split("end_of_record")
+      const serverRecord = records.find((block) => block.includes(`SF:${serverScript}`)) ?? ""
+      const probesRecord = records.find((block) => block.includes(`SF:${probesScript}`)) ?? ""
+      expect(serverRecord).toContain(`SF:${serverScript}`)
+      expect(probesRecord).toContain(`SF:${probesScript}`)
+      expect(serverRecord).toMatch(/^DA:\d+,[1-9]\d*$/m)
+      expect(probesRecord).toMatch(/^DA:\d+,[1-9]\d*$/m)
+
+      const rawReport = JSON.parse(readFileSync(join(scratch, "coverage-final.json"), "utf8"))
+      const report = sanitizeV8CoverageReport(rawReport)
+      expect(verifyCoveragePlan(plan, report, { root: repoRoot }).required_changed_files)
+        .toEqual([serverScript])
+      expect(verifyCoveragePlan(cliPlan, report, { root: repoRoot }).required_changed_files)
+        .toEqual([cliScript])
+      expect(() => verifyCoveragePlan(plan, {}, { root: repoRoot }))
+        .toThrow(`required changed coverage file is missing from merged report: ${serverScript}`)
+
+      const serverKey = Object.keys(report).find((k) => k.replaceAll("\\", "/").endsWith(`/${serverScript}`))
+      const cliKey = Object.keys(report).find((k) => k.replaceAll("\\", "/").endsWith(`/${cliScript}`))
+      expect(serverKey).toBeDefined()
+      expect(cliKey).toBeDefined()
+
+      const serverLines = [...executableLineCounters(report[serverKey!]).entries()]
+      const coveredLine = serverLines.find(([, entries]) => entries.some((e) => e.count > 0))?.[0]
+      expect(coveredLine).toBeDefined()
+      const hitResult = collectChangedPatchCoverage(
+        new Map([[serverScript, new Set([coveredLine!])]]),
+        report,
+        { root: repoRoot },
+      )
+      expect(hitResult).toMatchObject({ covered_lines: 1, missed_lines: 0, total_lines: 1, percent: 100 })
+
+      const cliLines = [...executableLineCounters(report[cliKey!]).entries()]
+      const unhitCliLine = cliLines.find(([, entries]) => entries.every((e) => e.count === 0))?.[0]
+      expect(unhitCliLine).toBeDefined()
+      const missedCli = collectChangedPatchCoverage(
+        new Map([[cliScript, new Set([unhitCliLine!])]]),
+        report,
+        { root: repoRoot },
+      )
+      expect(missedCli).toMatchObject({
+        covered_lines: 0,
+        missed_lines: 1,
+        total_lines: 1,
+        percent: 0,
+        files: [{ path: cliScript, missed_lines: [unhitCliLine!] }],
+      })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })

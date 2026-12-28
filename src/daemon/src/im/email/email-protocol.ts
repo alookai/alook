@@ -254,7 +254,7 @@ export function isEmailSenderAllowed(rawSender: string, allowedSenders: readonly
   return Boolean(addr && allowedSenders.some((a) => normalizeStrictEmailAddress(a) === addr));
 }
 
-export function validateEmailHeaderValue(
+function validateEmailHeaderValue(
   field: EmailHeaderFieldName,
   value: string,
 ): { ok: true; value: string } | { ok: false; field: EmailHeaderFieldName; error: string } {

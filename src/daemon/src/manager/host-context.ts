@@ -2,7 +2,7 @@ import type { CredentialBroker, VoucherRegistration } from "../credentials/index
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { RuntimeConfig } from "../runtime-config.js";
 
-export interface CredentialProxyHandoff {
+interface CredentialProxyHandoff {
   broker: CredentialBroker;
   proxyUrl: string;
   runnerKey: string;

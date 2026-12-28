@@ -12,7 +12,15 @@ const VALID_MARKDOWN = JSON.stringify({
   datasets: {
     rev: { columns: [{ key: "q", label: "Q" }, { key: "mrr", label: "MRR", type: "currency" }], rows: [["Q1", 150000]] },
   },
-  widgets: [{ id: "k1", type: "metric", title: "Total MRR", dataset: "rev", value: "mrr" }],
+  widgets: [
+    { id: "k1", type: "metric", title: "Total MRR", dataset: "rev", value: "mrr" },
+    {
+      id: "n1",
+      type: "text",
+      title: "Public Note",
+      text: "**North America** beat target — see [playbook](https://alook.ai/blog).",
+    },
+  ],
 })
 
 describe("DashboardShellClient", () => {
@@ -35,6 +43,11 @@ describe("DashboardShellClient", () => {
       .mockResolvedValueOnce(new Response(null, { status: 304 }))
     render(<DashboardShellClient />)
     await waitFor(() => expect(screen.getByText("$150K")).toBeTruthy())
+    expect(screen.getByText("North America").tagName).toBe("STRONG")
+    const link = screen.getByRole("link", { name: "playbook" })
+    expect(link.getAttribute("href")).toBe("https://alook.ai/blog")
+    expect(link.getAttribute("target")).toBe("_blank")
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer")
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     expect(fetchSpy).toHaveBeenCalledWith(
       `/api/public/pages/${TOKEN}/dashboard`,
@@ -62,6 +75,9 @@ describe("DashboardShellClient", () => {
 
     fetchSpy.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 500 }))
     render(<DashboardShellClient />)
-    await waitFor(() => expect(screen.getByText("Could not display dashboard")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("Couldn’t open this dashboard")).toBeTruthy())
+    expect(
+      screen.getByText("This dashboard couldn’t load right now. Check your connection and try again."),
+    ).toBeTruthy()
   })
 })

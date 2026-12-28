@@ -1,8 +1,16 @@
 import React from "react"
 import { describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
-import { ImPairingCodeWell } from "./bot-trigger-shared"
-import { BotTriggersListPanel, type BotTriggerDisplayItem } from "./bot-triggers-list-panel"
+import type { BotWebhookDelivery } from "@alook/shared"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
+import { ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
+import {
+  BotTriggerHistoryList,
+  BotTriggersListPanel,
+  formatDeliveryError,
+  type BotTriggerDisplayItem,
+} from "./bot-triggers-list-panel"
 
 vi.mock("@/hooks/community/use-community-view-source", () => ({
   useCommunityViewSource: () => ({
@@ -83,5 +91,229 @@ describe("BotTriggersListPanel mobile readability", () => {
     const cta = ui.getByRole("button", { name: "Connect email" })
     expect(cta.parentElement?.className).toContain("flex-col")
     expect(cta.parentElement?.className).toContain("sm:flex-row")
+
+    const heading = ui.getByRole("heading", { level: 3, name: "email trigger" })
+    expect(heading.parentElement?.querySelector("svg")).not.toBeNull()
+    ui.unmount()
+  })
+
+  it("groups BotTriggerHistoryList delivery rows into source and status chunks without inner dividers", () => {
+    const onAllowSender = vi.fn()
+    const webhook: BotTriggerDisplayItem = {
+      ...sampleItem("im-1", "im"),
+      allowedSenders: ["sender_allowed"],
+    }
+    const deliveries: BotWebhookDelivery[] = [
+      {
+        id: "del-ok",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: "u1",
+        senderLabel: "Alex",
+        chatLabel: "Ops",
+        status: "dispatched",
+        eventType: "message",
+        summary: "Deployment green",
+        lastError: null,
+        dispatchedAt: "2026-12-28T01:00:02.000Z",
+        createdAt: "2026-12-28T01:00:00.000Z",
+      },
+      {
+        id: "del-ok-warn",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: "u2",
+        senderLabel: "Casey",
+        chatLabel: "Ops",
+        status: "dispatched",
+        eventType: "message",
+        summary: "Delivered after retry",
+        lastError: "Retry succeeded after transient 502",
+        dispatchedAt: "2026-12-28T01:02:02.000Z",
+        createdAt: "2026-12-28T01:02:00.000Z",
+      },
+      {
+        id: "del-err",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: null,
+        senderLabel: null,
+        chatLabel: null,
+        status: "failed",
+        eventType: "message",
+        summary: "Hook timed out",
+        lastError: "Upstream 504 gateway timeout",
+        dispatchedAt: null,
+        createdAt: "2026-12-28T01:05:00.000Z",
+      },
+      {
+        id: "del-blocked",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: "sender_new",
+        senderLabel: "Taylor",
+        chatLabel: "DM",
+        status: "blocked",
+        eventType: "message",
+        summary: "Can you check status?",
+        lastError: null,
+        dispatchedAt: null,
+        createdAt: "2026-12-28T01:10:00.000Z",
+      },
+      {
+        id: "del-allowed",
+        webhookId: "im-1",
+        externalDeliveryId: null,
+        direction: "inbound",
+        senderId: "sender_allowed",
+        senderLabel: "Jordan",
+        chatLabel: "DM",
+        status: "blocked",
+        eventType: "message",
+        summary: "Follow-up ping",
+        lastError: null,
+        dispatchedAt: null,
+        createdAt: "2026-12-28T01:12:00.000Z",
+      },
+    ]
+
+    const ui = render(
+      <BotTriggerHistoryList
+        webhook={webhook}
+        deliveries={deliveries}
+        isLoading={false}
+        isError={false}
+        isRefreshing={false}
+        allowingSenderKey={null}
+        onAllowSender={onAllowSender}
+      />,
+    )
+
+    const list = ui.container.querySelector("ul")!
+    expect(list.className).toContain("gap-4")
+    expect(list.className).not.toContain("divide-y")
+
+    const okRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-ok"))
+    expect(okRow.children).toHaveLength(1)
+    expect(okRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(okRow).toHaveTextContent("Ops · Alex")
+    expect(okRow).toHaveTextContent("Deployment green")
+
+    const okWarnRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-ok-warn"))
+    expect(okWarnRow.children).toHaveLength(2)
+    expect(okWarnRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(okWarnRow.children[0]!.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(okWarnRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+
+    const errRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-err"))
+    expect(errRow.children).toHaveLength(2)
+    expect(errRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(errRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+
+    const blockedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-blocked"))
+    expect(blockedRow.children).toHaveLength(2)
+    expect(blockedRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    fireEvent.click(ui.getByTestId(tid.botImAllowSender("del-blocked")))
+    expect(onAllowSender).toHaveBeenCalledWith(webhook, "sender_new")
+
+    const allowedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-allowed"))
+    expect(allowedRow.querySelectorAll(".rounded-full")).toHaveLength(1)
+    expect(allowedRow).toHaveTextContent("Allowed")
+
+    ui.rerender(
+      <BotTriggerHistoryList
+        webhook={webhook}
+        deliveries={deliveries}
+        isLoading={false}
+        isError={false}
+        isRefreshing={false}
+        allowingSenderKey="im-1:sender_new"
+        onAllowSender={onAllowSender}
+      />,
+    )
+    expect(ui.getByTestId(tid.botImAllowSender("del-blocked"))).toHaveTextContent("Allowing…")
+    ui.unmount()
+  })
+
+  it("renders EmailAccountCredentialInputs privacy notice with flush-left inline icon", () => {
+    const ui = render(
+      <EmailAccountCredentialInputs
+        accountEmail="ops@gmail.com"
+        appPassword="abcd efgh ijkl mnop"
+        onAccountEmailChange={vi.fn()}
+        onAppPasswordChange={vi.fn()}
+        isEdit={false}
+        alreadyConnected={false}
+        disabled={false}
+      />,
+    )
+    const note = ui.getByText(/Stored only on your computer/i)
+    expect(note.tagName).toBe("P")
+    expect(note.className).not.toMatch(/\bflex\b/)
+    expect(note.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
+    ui.unmount()
+  })
+
+  it("hides unknown delivery error codes and raw daemonLastError behind plain guidance", () => {
+    expect(formatDeliveryError("unmapped_internal_code")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("toString")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("constructor")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("invalid_credentials")).toBe(
+      "Sign-in failed — update your connection details to reconnect",
+    )
+    const ui = render(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="webhook"
+        imTriggers={[]}
+        emailTriggers={[]}
+        webhookTriggers={[
+          {
+            ...sampleItem("t-err", "webhook"),
+            connectionStatus: "error",
+            daemonLastError: "ECONNREFUSED 127.0.0.1:9999",
+          },
+        ]}
+      />,
+    )
+    expect(ui.getByText("Connection error — edit or reconnect to fix it.")).toBeInTheDocument()
+    expect(ui.queryByText(/ECONNREFUSED/)).toBeNull()
+  })
+
+  it("shows plain fallback error when ExternalSecretSaveForm save rejects without message", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(new Error(""))
+    const ui = render(
+      <ExternalSecretSaveForm
+        id="ext-sec-err"
+        provider="stripe"
+        value="whsec_live_1234567890"
+        onChange={vi.fn()}
+        saving={false}
+        saved={false}
+        onSave={onSave}
+        inputTestId="ext-sec-input"
+        saveTestId="ext-sec-save"
+      />,
+    )
+    fireEvent.click(ui.getByTestId("ext-sec-save"))
+    await waitFor(() =>
+      expect(ui.getByRole("alert")).toHaveTextContent(
+        "Could not save security key. Try again.",
+      ),
+    )
   })
 })

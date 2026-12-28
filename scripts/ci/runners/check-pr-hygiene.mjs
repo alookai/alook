@@ -496,6 +496,7 @@ export function analyzeDiff(diffText, options = {}) {
     if (!isAdd && !isRemove && !isContext) continue
 
     const content = line.slice(1)
+    let lineScan = null
     if (isAdd && currentFile && !isSkippedDiffFile(currentFile)) {
       if (!isAllowlistedCjkPath(currentFile) && CJK_HAN_PATTERN.test(content)) {
         const optedInSameLine = hasCjkFixtureMarker(content)
@@ -529,15 +530,24 @@ export function analyzeDiff(diffText, options = {}) {
         })
       }
 
-      const compressionIssue = findHorizontalCompressionIssue(currentFile, content, { lexicalState })
-      if (compressionIssue) {
-        violations.push({
-          rule: "diff-horizontal-compression",
-          file: currentFile,
-          line: currentLine,
-          snippet: truncateSnippet(content),
-          message: `${currentFile}:${currentLine} ${compressionIssue} ("${truncateSnippet(content, 80)}"). Expand to readable multi-line formatting instead of compressing lines horizontally.`,
+      if (isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
+        lineScan = scanLineLexical(content, lexicalState)
+        const compressionIssue = findHorizontalCompressionIssue(currentFile, content, {
+          lexicalState,
+          lexicalScan: lineScan,
         })
+        if (compressionIssue) {
+          violations.push({
+            rule: "diff-horizontal-compression",
+            file: currentFile,
+            line: currentLine,
+            snippet: truncateSnippet(content),
+            message:
+              `${currentFile}:${currentLine} ${compressionIssue} `
+              + `("${truncateSnippet(content, 80)}"). `
+              + "Expand to readable multi-line formatting instead of compressing lines horizontally.",
+          })
+        }
       }
     }
 
@@ -590,7 +600,7 @@ export function analyzeDiff(diffText, options = {}) {
 
     if ((isAdd || isContext) && currentFile) {
       if (isHorizontalCompressionCheckedFile(currentFile, isSkippedDiffFile)) {
-        lexicalState = scanLineLexical(content, lexicalState).nextState
+        lexicalState = (lineScan ?? scanLineLexical(content, lexicalState)).nextState
         lexicalLine = currentLine
       }
       if (EXEMPTION_CODE_FILE_PATTERN.test(currentFile)) {

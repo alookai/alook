@@ -88,6 +88,8 @@ export function syncSeededKernelState(sqlite: Sqlite.Database): void {
   `)
 }
 
+export type MigratedDbHandle = ReturnType<typeof createMigratedDb>
+
 export function createMigratedDb(options?: {
   logQuery?(sql: string, params: unknown[]): void
   foreignKeys?: boolean

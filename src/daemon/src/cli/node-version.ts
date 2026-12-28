@@ -1,6 +1,6 @@
-export const MIN_NODE_VERSION = [22, 12, 0] as const;
+const MIN_NODE_VERSION = [22, 12, 0] as const;
 
-export const MIN_NODE_VERSION_LABEL = "22.12";
+const MIN_NODE_VERSION_LABEL = "22.12";
 
 export interface ParsedNodeVersion {
   major: number;

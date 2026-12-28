@@ -7,6 +7,7 @@ import type {
   BuiltinBackendId,
   BuiltinBackendSpecs,
   ProviderQuotaObservation,
+  SessionActivityObservation,
   TokenUsageDelta,
   TokenUsageIdentity,
   TokenUsageModelDelta,
@@ -19,6 +20,7 @@ import { sanitizePathSegment } from "../util/security.js";
 
 export type CloneSessionEvent =
   | { type: "session_started"; externalSessionId: string }
+  | { type: "session_activity"; observation: SessionActivityObservation }
   | { type: "model_observed"; model: string }
   | { type: "turn_started" }
   | { type: "turn_activity" }
@@ -329,6 +331,11 @@ export function adaptDaemonSessionForClone(
             case "session_started":
               if (typeof event.backendSessionId === "string" && event.backendSessionId.trim().length > 0) {
                 emit({ type: "session_started", externalSessionId: event.backendSessionId });
+              }
+              break;
+            case "session_activity":
+              if (!closed) {
+                emit({ type: "session_activity", observation: event.observation });
               }
               break;
             case "model_observed":

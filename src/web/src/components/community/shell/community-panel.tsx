@@ -1,32 +1,28 @@
 "use client"
 
-import { EmptyState } from "../empty-state"
 import { useMemo, useState } from "react"
-import { MessagesSquare, Pin, Users } from "@/components/icons/lucide";
-import { messagePreviewText, type CommunityRole as Role } from "@alook/shared"
+import { MessagesSquare, Users } from "@/components/icons/lucide"
+import type { CommunityRole as Role } from "@alook/shared"
 
-import { Avatar } from "@/components/community/community-avatar"
 import { MemberList } from "@/components/community/members/member-list"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
-import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
-import { formatRelativeTime } from "@/lib/community/format-time"
 import type { MemberManageContext } from "@/components/community/members/member-management-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
-import type { Msg, Thread } from "@/lib/community/models/message"
-import type { Member } from "@/lib/community/models/people"
-import type { CommunityProfile } from "@/lib/community/models/people"
+import type { Thread } from "@/lib/community/models/message"
+import type { Member, CommunityProfile } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
-import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { ThreadsPanelList } from "./threads-panel-list"
+
+type CommunityPanelKind = Exclude<RightPanel, "pinned">
 
 export type CommunityPanelProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  kind: RightPanel
+  kind: CommunityPanelKind
   members: Member[]
   memberScopeId?: string
   membersLoading?: boolean
@@ -42,11 +38,6 @@ export type CommunityPanelProps = {
   onAddMember?: () => void
   manageContext?: MemberManageContext
   readOnlyPosters?: ReadOnlyPostersConfig
-  pinned: Msg[]
-  pinnedLoading?: boolean
-  pinnedKnown?: boolean
-  pinnedError?: boolean
-  onRetryPinned?: () => unknown
   threads: Thread[]
   threadsLoading?: boolean
   threadsKnown?: boolean
@@ -59,7 +50,6 @@ export type CommunityPanelProps = {
   myRole?: Role
   currentUserId?: string
   hiddenBotIds?: ReadonlySet<string>
-  onJumpToMessage?: (seq: number) => void
 }
 
 const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
@@ -78,22 +68,20 @@ function CommunityPanelSheet({
   onClearRetained,
   ...props
 }: CommunityPanelProps & {
-  displayed: Exclude<RightPanel, null>
+  displayed: Exclude<CommunityPanelKind, null>
   onClearRetained: () => void
 }) {
-  const { open, onOpenChange, pinned, threads } = props
+  const { open, onOpenChange, threads } = props
   const authorIds = useMemo(() => {
     if (displayed === "members") return []
     const ids = new Set<string>()
-    if (displayed === "pinned") {
-      for (const message of pinned) if (message.authorId) ids.add(message.authorId)
-    } else {
-      for (const thread of threads) if (thread.parent.authorId) ids.add(thread.parent.authorId)
-    }
+    for (const thread of threads) if (thread.parent.authorId) ids.add(thread.parent.authorId)
     return [...ids]
-  }, [displayed, pinned, threads])
+  }, [displayed, threads])
   const profilesByUserId = useCanonicalIdentitiesByUserId(authorIds, displayed !== "members" && authorIds.length > 0)
-  const { icon: Icon, label } = panelHeading(displayed)
+  const { icon: Icon, label } = displayed === "members"
+    ? { icon: Users, label: "Members" }
+    : { icon: MessagesSquare, label: "Threads" }
 
   return (
     <CommunitySheet
@@ -133,11 +121,6 @@ function renderCommunityPanelBody({
   onAddMember,
   manageContext,
   readOnlyPosters,
-  pinned,
-  pinnedLoading,
-  pinnedKnown = true,
-  pinnedError,
-  onRetryPinned,
   threads,
   threadsLoading,
   threadsKnown = true,
@@ -150,7 +133,6 @@ function renderCommunityPanelBody({
   myRole,
   currentUserId,
   hiddenBotIds,
-  onJumpToMessage,
 }: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
   if (kind === "members") {
     return (
@@ -180,52 +162,17 @@ function renderCommunityPanelBody({
     )
   }
 
-  const known = kind === "pinned" ? pinnedKnown : threadsKnown
-  const failed = kind === "pinned" ? pinnedError : threadsError
-  const retry = kind === "pinned" ? onRetryPinned : onRetryThreads
-  const resource = kind === "pinned" ? "pinned messages" : "threads"
-  const failure = failed ? (
+  const failure = threadsError ? (
     <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-      <span>Could not {known ? "refresh" : "load"} {resource}.</span>
-      <Button type="button" variant="ghost" size="sm" aria-label={`Retry ${resource}`} disabled={!retry} onClick={() => { void retry?.() }}>Retry</Button>
+      <span>Could not {threadsKnown ? "refresh" : "load"} threads.</span>
+      <Button
+        type="button" variant="ghost" size="sm" aria-label="Retry threads"
+        disabled={!onRetryThreads} onClick={() => { void onRetryThreads?.() }}
+      >
+        Retry
+      </Button>
     </div>
   ) : null
-
-  if (kind === "pinned") {
-    if (pinnedLoading && pinned.length === 0) return <PinnedListSkeleton />
-    return <>
-    {failure}
-    {pinnedKnown && pinned.length === 0 ? <EmptyState icon={Pin} label="No pinned messages yet" /> : null}
-    {pinned.map((message) => {
-      const author = readCommunityProfile(
-        message.authorId ? profilesByUserId.get(message.authorId) : undefined,
-        message.authorId ?? "",
-      )
-      return (
-      <button
-        key={message.id}
-        onClick={() => message.seq != null && onJumpToMessage?.(message.seq)}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-accent"
-      >
-        <span className="shrink-0">
-          <Avatar label={author.avatar} seed={message.authorId} size={24} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <MessageAuthorLine
-            variant="compact"
-            authorName={author.name}
-            timestamp={message.createdAt ? formatRelativeTime(message.createdAt) : undefined}
-            timestampProps={{ dateTime: message.createdAt }}
-          />
-          <div className="truncate text-sm text-muted-foreground">
-            {messagePreviewText(message)}
-          </div>
-        </div>
-      </button>
-      )
-    })}
-    </>
-  }
 
   if (threadsLoading && threads.length === 0) return <ThreadListSkeleton />
   return (
@@ -238,36 +185,6 @@ function renderCommunityPanelBody({
         onOpenThread={onOpenThread}
       />
     </>
-  )
-}
-
-function panelHeading(kind: Exclude<RightPanel, null>) {
-  switch (kind) {
-    case "members":
-      return { icon: Users, label: "Members" }
-    case "pinned":
-      return { icon: Pin, label: "Pinned Messages" }
-    case "threads":
-      return { icon: MessagesSquare, label: "Threads" }
-  }
-}
-
-function PinnedListSkeleton() {
-  return (
-    <div className="space-y-2">
-      {Array.from({ length: 3 }).map((_, index) => (
-        <div key={index} className="flex gap-2 rounded-md px-2 py-2">
-          <Skeleton className="size-6 shrink-0 rounded-full" />
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <div className="flex items-baseline gap-2">
-              <Skeleton className="h-3 w-20 rounded" />
-              <Skeleton className="h-3 w-10 rounded" />
-            </div>
-            <Skeleton className="h-3 w-5/6 rounded" />
-          </div>
-        </div>
-      ))}
-    </div>
   )
 }
 

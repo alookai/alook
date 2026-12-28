@@ -378,13 +378,13 @@ export function resolveDaemonMacosHelperPath(
   return undefined;
 }
 
-export function resolveDaemonComputerAssetsDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function resolveDaemonComputerAssetsDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = env.ALOOK_COMPUTER_ASSETS_DIR?.trim();
   if (explicit) return resolve(explicit);
   return ASSET_REL_CANDIDATES.map((rel) => resolve(MODULE_DIR, rel)).find((candidate) => existsSync(candidate));
 }
 
-export function resolveDaemonComputerCacheDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function resolveDaemonComputerCacheDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = env.ALOOK_COMPUTER_CACHE_DIR?.trim();
   if (explicit) return resolve(explicit);
   try {

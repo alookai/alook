@@ -96,3 +96,31 @@ export function armPushActivationLock(timeoutMs = PUSH_ACTIVATION_LOCK_MAX_MS): 
   activePushActivationTimer = setTimeout(release, Math.max(0, timeoutMs))
   return release
 }
+
+const SHARE_IN_LOCK_MAX_MS = 1_500
+
+let activeShareInRelease: (() => void) | null = null
+let activeShareInTimer: ReturnType<typeof setTimeout> | undefined
+
+export function releaseShareInLock(): void {
+  activeShareInRelease?.()
+}
+
+export function armShareInLock(timeoutMs = SHARE_IN_LOCK_MAX_MS): () => void {
+  releaseShareInLock()
+  const unregister = registerAutoReloadBlocker(() => true)
+  notifyAutoReloadBlockerChanged()
+  const release = () => {
+    if (activeShareInRelease !== release) return
+    activeShareInRelease = null
+    if (activeShareInTimer !== undefined) {
+      clearTimeout(activeShareInTimer)
+      activeShareInTimer = undefined
+    }
+    unregister()
+    notifyAutoReloadBlockerChanged()
+  }
+  activeShareInRelease = release
+  activeShareInTimer = setTimeout(release, Math.max(0, timeoutMs))
+  return release
+}

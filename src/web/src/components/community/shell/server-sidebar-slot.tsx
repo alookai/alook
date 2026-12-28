@@ -14,6 +14,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -819,7 +820,15 @@ function ServerSettingsHost({
             onCopyInvite={(code) => {
               const assert = settingsView.capture()
               assert()
-              void navigator.clipboard.writeText(`${window.location.origin}/c/invite/${code}`).then(() => { try { assert(); toast("Invite copied") } catch {} }, (error) => toastApiError(error, "Couldn't copy invite", assert))
+              void copyTextToClipboard(`${window.location.origin}/c/invite/${code}`).then(
+                () => {
+                  try {
+                    assert()
+                    toast("Invite copied")
+                  } catch {}
+                },
+                (error) => toastApiError(error, "Couldn't copy invite", assert),
+              )
             }}
             onDeleteServer={async () => {
               closeSettings()

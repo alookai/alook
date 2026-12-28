@@ -41,7 +41,35 @@ const ABSENT_WS_STORE = createStore<{ botRuntimeHydrated: boolean; hasBotTasks: 
   hasBotTasks: false,
 })
 
+export function pruneBotTasksForRemovedBots(
+  queryClient: QueryClient,
+  removedBotIds: readonly string[],
+): boolean {
+  if (removedBotIds.length === 0) return false
+  const removed = new Set(removedBotIds)
+  const key = communityKeys.botTasks()
+  let changed = false
+  queryClient.setQueryData<BotTasksResponse>(key, (prev) => {
+    if (!prev?.tasks?.length) return prev
+    const nextTasks: BotTask[] = []
+    for (const task of prev.tasks) {
+      const nextParticipants = task.participants.filter((p) => !removed.has(p.botId))
+      if (nextParticipants.length === task.participants.length) {
+        nextTasks.push(task)
+        continue
+      }
+      changed = true
+      if (nextParticipants.length > 0) {
+        nextTasks.push({ ...task, participants: nextParticipants })
+      }
+    }
+    return changed ? { ...prev, tasks: nextTasks } : prev
+  })
+  return changed
+}
+
 export function useBotTasks({ enabled }: { enabled: boolean }) {
+  const queryClient = useQueryClient()
   const wsStore = useOptionalCommunityDbRegistry()?.runtime.ws ?? ABSENT_WS_STORE
   const botRuntimeHydrated = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.botRuntimeHydrated)
   const hasBotTasks = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.hasBotTasks)
@@ -50,6 +78,21 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
     () => (botsQuery.data?.bots ?? []).some((b) => b.isActive !== false),
     [botsQuery.data?.bots],
   )
+  const confirmedNoOwnedActiveBots = Boolean(
+    enabled && botsQuery.data !== undefined && !hasOwnedActiveBots,
+  )
+
+  useEffect(() => {
+    if (!confirmedNoOwnedActiveBots) return
+    const key = communityKeys.botTasks()
+    if (queryClient.isFetching({ queryKey: key, exact: true }) > 0) {
+      void queryClient.cancelQueries({ queryKey: key, exact: true })
+    }
+    const existing = queryClient.getQueryData<BotTasksResponse>(key)
+    if (existing && existing.tasks.length > 0) {
+      queryClient.setQueryData<BotTasksResponse>(key, { tasks: [] })
+    }
+  }, [confirmedNoOwnedActiveBots, queryClient])
 
   const query = useQuery<BotTasksResponse>({
     enabled: Boolean(enabled && hasOwnedActiveBots && botRuntimeHydrated && hasBotTasks),
@@ -62,7 +105,7 @@ export function useBotTasks({ enabled }: { enabled: boolean }) {
   })
 
   return {
-    tasks: query.data?.tasks ?? EMPTY_TASKS,
+    tasks: confirmedNoOwnedActiveBots ? EMPTY_TASKS : (query.data?.tasks ?? EMPTY_TASKS),
     isLoading: query.isLoading,
     hasData: query.data !== undefined,
   }

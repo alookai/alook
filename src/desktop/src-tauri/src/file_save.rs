@@ -103,6 +103,7 @@ pub struct MobileTransferCapabilities {
     pub save_video_to_photos: bool,
     pub save_to_files: bool,
     pub share_out: bool,
+    pub share_in: bool,
     pub copy_image: bool,
     pub max_file_bytes: u64,
     pub max_copy_image_bytes: u64,

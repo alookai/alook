@@ -6,6 +6,7 @@ import {
 } from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { isSelfHostedEnv, resolveMode } from "@alook/shared/mode"
+import { stripInternalRedirectQueryParams } from "@alook/shared/safe-redirect"
 import { Hono } from "hono"
 import { resolveAppleAuthConfig } from "../services/account-deletion-providers"
 import apiPkg from "../../package.json"
@@ -549,7 +550,7 @@ export const authRoutes = new Hono<AppEnv>()
       new URL(baseUrl).protocol === "https:",
     )
     return nativeOauthJson(
-      { redirectPath: consumed.redirectPath },
+      { redirectPath: stripInternalRedirectQueryParams(consumed.redirectPath) },
       { headers: responseHeaders },
     )
   })

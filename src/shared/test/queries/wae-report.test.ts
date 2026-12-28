@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { enrichUserAttribution, recordSignupBaseline } from "../../src/db/queries/product-analytics";
 import { createMigratedDb } from "../helpers/migrated-db";
-// @ts-expect-error -- runtime ESM report script tested directly offline
 import {
   buildWaeReportQueries,
   computeRetentionFromDailyActivity,
@@ -13,6 +12,7 @@ import {
   parseCliArgs,
   queryWaeSql,
   runWaeReport,
+  // @ts-expect-error -- runtime ESM report script tested directly offline
 } from "../../../../scripts/analytics/wae-report.mjs";
 
 describe("wae-report.mjs CLI & SQL builder", () => {

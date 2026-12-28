@@ -56,6 +56,11 @@ import {
   type NativeSystemNotificationConversation,
   type NativeSystemNotificationPlatform,
 } from "@/lib/community/notifications/native-system-notification-dismissal"
+import {
+  clearWebSystemNotificationsForViewer,
+  dismissWebSystemNotificationConversation,
+  listenWebSystemNotificationActivations,
+} from "@/lib/community/notifications/web-system-notification"
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
@@ -157,6 +162,8 @@ export async function clearNativeSystemNotificationsForViewer(viewerUserId: stri
     await clearDesktopSystemNotificationsForViewer(viewerUserId).catch(() => undefined)
   } else if (isMobile()) {
     await clearMobileSystemNotificationsForViewer(viewerUserId).catch(() => undefined)
+  } else {
+    await clearWebSystemNotificationsForViewer(viewerUserId).catch(() => undefined)
   }
 }
 
@@ -182,15 +189,17 @@ export function useNativeSystemNotificationConversationDismissal(
     traceNotificationDiagnostic("ready.effect", { viewerUserId, kind, serverId, channelId, ready,
       frame: current.current.frame, publishedHref: current.current.navigation.publishedHref,
       navigationPending: current.current.navigation.navigationPending, visibility: document.visibilityState })
-    if (!ready || !onlineAccount || !registry.isOnlineAccount() || (!isDesktop() && !isMobile())) return
-    const platform = isDesktop() ? "desktop" : "mobile"
+    if (!ready || !onlineAccount || !registry.isOnlineAccount()) return
+    const platform = isDesktop() ? "desktop" : isMobile() ? "mobile" : "web"
     const dismissalTarget: NativeSystemNotificationConversation = kind === "server"
       ? { kind, serverId: serverId!, channelId } : { kind, channelId }
-    const queue = createNativeSystemNotificationConversationDismissalQueue({
-      getItem: (storageKey) => window.localStorage.getItem(storageKey),
-      setItem: (storageKey, value) => window.localStorage.setItem(storageKey, value),
-      removeItem: (storageKey) => window.localStorage.removeItem(storageKey),
-    })
+    const queue = platform === "web"
+      ? null
+      : createNativeSystemNotificationConversationDismissalQueue({
+          getItem: (storageKey) => window.localStorage.getItem(storageKey),
+          setItem: (storageKey, value) => window.localStorage.setItem(storageKey, value),
+          removeItem: (storageKey) => window.localStorage.removeItem(storageKey),
+        })
     let original: ReturnType<typeof source.capture>
     try { original = source.capture(); original() }
     catch (error) { if (isAbortError(error)) return; throw error }
@@ -218,7 +227,18 @@ export function useNativeSystemNotificationConversationDismissal(
       },
       requestDismiss: () => {
         if (!consumer.matches(viewerUserId, channelId)) return
-        queueNativeSystemNotificationConversationDismissal(platform, viewerUserId, dismissalTarget, queue, client, original)
+        if (platform === "web") {
+          void dismissWebSystemNotificationConversation(viewerUserId, channelId).catch(() => undefined)
+          return
+        }
+        queueNativeSystemNotificationConversationDismissal(
+          platform,
+          viewerUserId,
+          dismissalTarget,
+          queue!,
+          client,
+          original,
+        )
       },
     }
     if (embedded) {
@@ -250,6 +270,8 @@ export function useNativeSystemNotificationConversationDismissal(
     frame.pathname, navigation.publishedHref, navigation.navigationPending, captureIntent, onlineAccount, registry])
 }
 
+const MAX_PENDING_DISMISSAL_DRAIN = 16
+
 function dismissPendingNativeSystemNotification(
   platform: "desktop" | "mobile",
   viewerUserId: string,
@@ -258,15 +280,39 @@ function dismissPendingNativeSystemNotification(
   dismiss: (notificationId: string) => Promise<void>,
   client: QueryClient,
   original: ActiveViewGuard,
+  remaining = MAX_PENDING_DISMISSAL_DRAIN,
 ) {
   const notificationId = dismissal.peek(platform, viewerUserId, pathname)
   if (!notificationId) return
-  const key = ["community", "native-notification-dismiss", platform, viewerUserId, pathname, notificationId]
+  const key = [
+    "community",
+    "native-notification-dismiss",
+    platform,
+    viewerUserId,
+    pathname,
+    notificationId,
+  ]
   if (client.getMutationCache().findAll({ mutationKey: key, status: "pending" }).length) return
+  let completed = false
   void nativeCommand(client, key, original, async () => {
     await dismiss(notificationId)
     original()
-    dismissal.complete(platform, viewerUserId, pathname, notificationId)
+    completed = dismissal.complete(platform, viewerUserId, pathname, notificationId)
+  }).then(() => {
+    if (!completed || remaining <= 1) return
+    original()
+    if (dismissal.peek(platform, viewerUserId, pathname)) {
+      dismissPendingNativeSystemNotification(
+        platform,
+        viewerUserId,
+        pathname,
+        dismissal,
+        dismiss,
+        client,
+        original,
+        remaining - 1,
+      )
+    }
   }).catch(() => undefined)
 }
 
@@ -415,23 +461,37 @@ export function useNativeSystemNotifications(
       setItem: (key, value) => window.localStorage.setItem(key, value),
       removeItem: (key) => window.localStorage.removeItem(key),
     })
-    const platform = isDesktop() ? "desktop" : isMobile() ? "mobile" : null
+    const platform = isDesktop() ? "desktop" : isMobile() ? "mobile" : "web"
     const dismissConversation: RequestNativeConversationDismissal = (viewer, target) => {
-      if (!platform || viewer !== viewerUserId) return
+      if (viewer !== viewerUserId) return
       try { original() } catch { return }
+      if (platform === "web") {
+        void dismissWebSystemNotificationConversation(viewer, target.channelId).catch(() => undefined)
+        return
+      }
       queueNativeSystemNotificationConversationDismissal(platform, viewer, target, conversationDismissals, client, original)
     }
     conversationDismissal.current = dismissConversation
     const dismissPending = () => {
       try { original() } catch { return }
       const { frame: actualFrame, navigation: currentNavigation } = currentRoute.current
-      if (currentNavigation.navigationPending
-        || normalizeCommunityHref(currentNavigation.publishedHref).href !== actualFrame.href) return
+      if (
+        currentNavigation.navigationPending
+        || normalizeCommunityHref(currentNavigation.publishedHref).pathname !== actualFrame.pathname
+      ) {
+        return
+      }
       releasePushActivationLock()
-      if (!platform) return
-      dismissPendingNativeSystemNotification(platform, viewerUserId, actualFrame.pathname,
-        dismissal, platform === "desktop" ? dismissDesktopSystemNotification : dismissMobileSystemNotification,
-        client, original)
+      if (platform === "web") return
+      dismissPendingNativeSystemNotification(
+        platform,
+        viewerUserId,
+        actualFrame.pathname,
+        dismissal,
+        platform === "desktop" ? dismissDesktopSystemNotification : dismissMobileSystemNotification,
+        client,
+        original,
+      )
     }
     committedDismissal.current = dismissPending
     const releaseDismissal = () => {
@@ -488,6 +548,36 @@ export function useNativeSystemNotifications(
       }
     }
 
+    if (platform === "web") {
+      window.addEventListener("focus", requestCurrentDismissal)
+      const stopListening = listenWebSystemNotificationActivations((data, reply) => {
+        try {
+          original()
+        } catch {
+          reply({ accepted: false, reason: "unavailable" })
+          return
+        }
+        if (data.viewerUserId !== viewerUserId) {
+          reply({ accepted: false, reason: "viewer-mismatch" })
+          return
+        }
+        prewarmNotificationConversation(client, viewerUserId, original, {
+          channelId: data.targetId,
+          serverId: data.serverId ?? null,
+          messageId: data.messageId,
+          ...(data.seq !== undefined ? { seq: data.seq } : {}),
+        })
+        currentRoute.current.navigation.pushImmediate(data.href)
+        void dismissWebSystemNotificationConversation(viewerUserId, data.targetId).catch(() => undefined)
+        reply({ accepted: true })
+      })
+      return () => {
+        window.removeEventListener("focus", requestCurrentDismissal)
+        stopListening()
+        releaseDismissal()
+      }
+    }
+
     if (platform !== "mobile") return releaseDismissal
 
     resumeMobileSystemNotificationRegistration()
@@ -514,7 +604,20 @@ export function useNativeSystemNotifications(
       expectedViewerUserId: viewerUserId,
       resolveHref: (activation) => {
         original()
-        return cachedConversationNavigationHref(client, viewerUserId, activation.targetId, activation.seq ?? null)
+        if (typeof activation.serverId === "string") {
+          return systemNotificationHref({
+            kind: "server",
+            serverId: activation.serverId,
+            channelId: activation.targetId,
+            seq: activation.seq ?? null,
+          })
+        }
+        return cachedConversationNavigationHref(
+          client,
+          viewerUserId,
+          activation.targetId,
+          activation.seq ?? null,
+        )
       },
       queueDismiss: (notificationId, href, targetId) => {
         original(); dismissal.queue("mobile", viewerUserId, notificationId, normalizeCommunityHref(href).pathname, targetId)

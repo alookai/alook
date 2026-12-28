@@ -642,6 +642,40 @@ describe("use-conversation-scroll-geometry", () => {
     ).toEqual({ kind: "compensate", delta: 80 })
   })
 
+  it("preserves top floating-bar clearance in computeTargetScrollTop for start, short, and tall jumps", () => {
+    const root = makeScrollRoot({ clientHeight: 400, scrollHeight: 2000, scrollTop: 100 })
+    const shortEl = document.createElement("div")
+    shortEl.dataset.msgId = "m_short"
+    mockRect(shortEl, { top: 400, bottom: 440 }) // absTop = 500, height = 40
+    const tallEl = document.createElement("div")
+    tallEl.dataset.msgId = "m_tall"
+    mockRect(tallEl, { top: 700, bottom: 1120 }) // absTop = 800, height = 420 (> usable 300)
+    root.appendChild(shortEl)
+    root.appendChild(tallEl)
+
+    // align="start" reserves 64px top clearance.
+    expect(computeTargetScrollTop(root, "message", "m_short", "start", 36, undefined, undefined, 64)?.top).toBe(436)
+    // Short message centers inside usable band [64, 364] (usable=300, offset=64+130=194 -> 500-194=306).
+    expect(computeTargetScrollTop(root, "message", "m_short", "center", 36, undefined, undefined, 64)?.top).toBe(306)
+    // Tall message clamps top to 64px below viewport top instead of sliding behind the floating pin bar.
+    expect(computeTargetScrollTop(root, "message", "m_tall", "center", 36, undefined, undefined, 64)?.top).toBe(736)
+
+    // Same clearance holds for virtualizer bridge estimates.
+    const items: FlatItem[] = [makeMessageItem("m_v", 1)]
+    const bridge = {
+      getTotalSize: () => 2000,
+      getListTopOffset: () => 64,
+      getItemBounds: () => ({ start: 500, end: 950, size: 450 }),
+      findLastIndexAbove: () => -1,
+      findFirstMessageAtOrBelow: () => 0,
+      estimatePrefixHeight: () => 0,
+      syncScrollOffset: vi.fn(),
+      setTransientPinKeys: vi.fn(),
+    }
+    expect(computeTargetScrollTop(root, "message", "m_v", "center", 36, items, bridge, 64)?.top).toBe(500)
+    expect(computeTargetScrollTop(root, "message", "m_v", "start", 36, items, bridge, 64)?.top).toBe(500)
+  })
+
   it("computes resolveClampDrop bounds and respects maxClampDrop in isUpwardScrollAwayFromTailGeometry", () => {
     expect(resolveClampDrop(null, null)).toBe(0)
     expect(resolveClampDrop(1000, 920)).toBe(80)

@@ -480,3 +480,49 @@ describe("HostCommand machine stop contract", () => {
     }
   });
 });
+
+describe("HostCommand sidechat:deleted contract", () => {
+  it("accepts valid sidechat:deleted commands and rejects missing or empty identifiers", () => {
+    expect(HostCommandSchema.parse({
+      type: "sidechat:deleted",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+    })).toEqual({
+      type: "sidechat:deleted",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+    });
+    for (const bad of [
+      { type: "sidechat:deleted", botId: "", channelId: "ch_1" },
+      { type: "sidechat:deleted", botId: "bot_1", channelId: "" },
+      { type: "sidechat:deleted", botId: "bot_1" },
+      { type: "sidechat:deleted", channelId: "ch_1" },
+    ]) {
+      expect(HostCommandSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+});
+
+describe("HostCommand sidechat:renamed contract", () => {
+  it("accepts valid sidechat:renamed commands and rejects missing or empty fields", () => {
+    expect(HostCommandSchema.parse({
+      type: "sidechat:renamed",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+      name: "PR review checklist",
+    })).toEqual({
+      type: "sidechat:renamed",
+      botId: "bot_1",
+      channelId: "ch_dm_thread_1",
+      name: "PR review checklist",
+    });
+    for (const bad of [
+      { type: "sidechat:renamed", botId: "", channelId: "ch_1", name: "Title" },
+      { type: "sidechat:renamed", botId: "bot_1", channelId: "", name: "Title" },
+      { type: "sidechat:renamed", botId: "bot_1", channelId: "ch_1", name: "" },
+      { type: "sidechat:renamed", botId: "bot_1", channelId: "ch_1" },
+    ]) {
+      expect(HostCommandSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+});

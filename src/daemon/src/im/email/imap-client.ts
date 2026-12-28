@@ -11,9 +11,9 @@ import {
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 const IMAP_MAX_CONTINUATION_LINES = 64;
-export const IMAP_MAX_LINE_BYTES = 64 * 1024;
+const IMAP_MAX_LINE_BYTES = 64 * 1024;
 export const IMAP_MAX_LITERAL_BYTES = 10 * 1024 * 1024;
-export const IMAP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const IMAP_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 export interface ImapTransportOverride { connect: () => Promise<Duplex>; }
 export interface ImapSelectInfo { mailbox: string; uidValidity: number; uidNext: number; exists: number; }

@@ -379,7 +379,11 @@ function tryEvictStaleNodeCurrentLock(managedRoot: string, lockPath: string, exp
   if (!acquired) return false;
   try { return unlinkVerifiedStale(lockPath, expected, inspect); } finally { releaseOwnedLock(evictPath, evictOwner); }
 }
-export async function acquireManagedCurrentLock(managedRoot: string, timeoutMs = DEFAULT_LOCK_TIMEOUT_MS, internalOpts: AcquireManagedLockOptions = {}): Promise<() => Promise<void>> {
+async function acquireManagedCurrentLock(
+  managedRoot: string,
+  timeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
+  internalOpts: AcquireManagedLockOptions = {},
+): Promise<() => Promise<void>> {
   ensurePrivateDir(managedRoot);
   const lockPath = path.join(managedRoot, "current.lock");
   const now = internalOpts.now ?? (() => Date.now());

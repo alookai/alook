@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import type { Cursor } from "../server/contract.js";
 
-export const MAX_PENDING_BEACONS_PER_AGENT = 64;
+const MAX_PENDING_BEACONS_PER_AGENT = 64;
 
 interface PendingBeacon {
   id: string;

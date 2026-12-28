@@ -4,21 +4,13 @@ import type {
   RuntimeLane,
   RuntimeLaneOpenOptions,
   SpawnedProcess,
-  SpawnedProcessHandle,
 } from "../../internal/adapter.js";
-import { prepareCliTransport } from "../../internal/cli-transport.js";
-import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
+import { spawnAcpCliProcess, type AcpCliSpawnFn } from "../../internal/acp-lane-helpers.js";
 import { spawnAgentProcess } from "../../internal/kill-tree.js";
-import { probeCliRuntimeAsync, resolveSpawnSpec } from "../../internal/probe.js";
+import { probeCliRuntimeAsync } from "../../internal/probe.js";
 import { GrokAcpLane, type GrokAcpProcessFactory } from "./acp-lane.js";
 import { probeGrokAcpCatalog, type GrokAcpProbeResult } from "./catalog-probe.js";
 import { discoverGrokRecentContext } from "./recent-context.js";
-
-type GrokSpawn = (
-  command: string,
-  args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; shell: boolean },
-) => SpawnedProcessHandle;
 
 export class GrokDriver implements BackendAdapter, GrokAcpProcessFactory {
   readonly id = "grok";
@@ -37,7 +29,7 @@ export class GrokDriver implements BackendAdapter, GrokAcpProcessFactory {
 
   constructor(
     private readonly catalogProbe: (command?: string, options?: { includeModels?: boolean }) => Promise<GrokAcpProbeResult> = probeGrokAcpCatalog,
-    private readonly spawnProcess: GrokSpawn = spawnAgentProcess,
+    private readonly spawnProcess: AcpCliSpawnFn = spawnAgentProcess,
   ) {}
 
   async probe(command?: string, includeModels = true) {
@@ -61,16 +53,10 @@ export class GrokDriver implements BackendAdapter, GrokAcpProcessFactory {
     return new GrokAcpLane(this, ctx, { onRawStdoutLine: options?.onRawStdoutLine });
   }
 
-  async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
-    const { spawnEnv } = await prepareCliTransport(ctx, { GROK_DISABLE_AUTOUPDATER: "1" });
-    const override = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command;
-    const spec = resolveSpawnSpec("grok", ["agent", "--no-leader", "stdio"], override);
-    return {
-      process: this.spawnProcess(spec.command, spec.args, {
-        cwd: ctx.workingDirectory,
-        env: { ...spawnEnv, GROK_DISABLE_AUTOUPDATER: "1" },
-        shell: spec.shell,
-      }),
-    };
+  spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
+    return spawnAcpCliProcess(ctx, "grok", ["agent", "--no-leader", "stdio"], {
+      envOverrides: { GROK_DISABLE_AUTOUPDATER: "1" },
+      spawnProcess: this.spawnProcess,
+    });
   }
 }

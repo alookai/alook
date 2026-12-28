@@ -95,3 +95,225 @@ export function resolveRelativeModule(importerRel: string, specifier: string): s
   }
   return null
 }
+
+export function jsxTagName(tagName: ts.JsxTagNameExpression): string {
+  if (ts.isIdentifier(tagName)) return tagName.text
+  if (ts.isPropertyAccessExpression(tagName)) return `${jsxTagName(tagName.expression)}.${tagName.name.text}`
+  return ""
+}
+
+export function getJsxAttribute(attrs: ts.JsxAttributes, name: string): ts.JsxAttribute | undefined {
+  for (const prop of attrs.properties) {
+    if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === name) {
+      return prop
+    }
+  }
+  return undefined
+}
+
+export function staticStringAttr(attr: ts.JsxAttribute | undefined): string | null {
+  if (!attr?.initializer) return null
+  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text
+  if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) {
+    const expr = unwrapTsExpression(attr.initializer.expression)
+    if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
+  }
+  return null
+}
+
+export function resolveImportedConst(
+  importerRel: string,
+  identName: string,
+  sf: ts.SourceFile,
+): { init: ts.Expression; file: string } | null {
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    const bindings = stmt.importClause?.namedBindings
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const element of bindings.elements) {
+      if (element.name.text !== identName) continue
+      const exportedName = element.propertyName ? element.propertyName.text : element.name.text
+      const targetRel = resolveRelativeModule(importerRel, stmt.moduleSpecifier.text)
+      if (!targetRel) return null
+      const targetSf = parseTs(targetRel)
+      for (const targetStmt of targetSf.statements) {
+        if (!ts.isVariableStatement(targetStmt)) continue
+        for (const decl of targetStmt.declarationList.declarations) {
+          if (ts.isIdentifier(decl.name) && decl.name.text === exportedName && decl.initializer) {
+            return { init: decl.initializer, file: targetRel }
+          }
+        }
+      }
+    }
+  }
+  return null
+}
+
+export function resolveIdentifierInit(
+  ident: ts.Identifier,
+  fileRel: string,
+): { init: ts.Expression; file: string } | null {
+  const local = findConstInit(ident.text, ident)
+  if (local && !local.destructuredProp) return { init: local.init, file: fileRel }
+  return fileRel ? resolveImportedConst(fileRel, ident.text, ident.getSourceFile()) : null
+}
+
+export function splitVariantAndUtility(token: string): { variants: string[]; utility: string } {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i]
+    if (ch === "[") depth += 1
+    else if (ch === "]") depth = Math.max(0, depth - 1)
+    else if (ch === ":" && depth === 0) {
+      parts.push(token.slice(start, i))
+      start = i + 1
+    }
+  }
+  const utility = token.slice(start).replace(/^!/, "").replace(/!$/, "")
+  return { variants: parts, utility }
+}
+
+export interface ClassExprSink {
+  strings?: string[]
+  moduleImports?: Map<string, string>
+  moduleRefs?: Array<{ cssFile: string; cssClass: string }>
+}
+
+export function walkClassExpr(
+  node: ts.Node,
+  fileRel: string,
+  sink: ClassExprSink,
+  visited = new Set<string>(),
+): void {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    sink.strings?.push(node.text)
+    return
+  }
+  if (ts.isTemplateExpression(node)) {
+    sink.strings?.push(node.head.text)
+    for (const span of node.templateSpans) {
+      walkClassExpr(span.expression, fileRel, sink, visited)
+      sink.strings?.push(span.literal.text)
+    }
+    return
+  }
+  if (ts.isJsxExpression(node) && node.expression) {
+    walkClassExpr(node.expression, fileRel, sink, visited)
+    return
+  }
+  if (ts.isExpression(node)) {
+    const unwrapped = unwrapTsExpression(node)
+    if (unwrapped !== node) {
+      walkClassExpr(unwrapped, fileRel, sink, visited)
+      return
+    }
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    for (const el of node.elements) {
+      walkClassExpr(ts.isSpreadElement(el) ? el.expression : el, fileRel, sink, visited)
+    }
+    return
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    for (const prop of node.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        walkClassExpr(prop.expression, fileRel, sink, visited)
+      } else if (ts.isPropertyAssignment(prop)) {
+        if (ts.isStringLiteral(prop.name) || ts.isNoSubstitutionTemplateLiteral(prop.name)) {
+          sink.strings?.push(prop.name.text)
+        } else if (ts.isComputedPropertyName(prop.name)) {
+          walkClassExpr(prop.name.expression, fileRel, sink, visited)
+        }
+      }
+    }
+    return
+  }
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+    const cssFile = sink.moduleImports?.get(node.expression.text)
+    if (cssFile) sink.moduleRefs?.push({ cssFile, cssClass: node.name.text })
+    return
+  }
+  if (ts.isElementAccessExpression(node)) {
+    const obj = unwrapTsExpression(node.expression)
+    const arg = node.argumentExpression ? unwrapTsExpression(node.argumentExpression) : null
+    if (ts.isIdentifier(obj)) {
+      const cssFile = sink.moduleImports?.get(obj.text)
+      if (cssFile) {
+        if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) {
+          sink.moduleRefs?.push({ cssFile, cssClass: arg.text })
+        }
+        return
+      }
+      const key = `${fileRel}:map:${obj.text}`
+      if (!visited.has(key)) {
+        visited.add(key)
+        const resolved = resolveIdentifierInit(obj, fileRel)
+        if (resolved) {
+          const mapInit = unwrapTsExpression(resolved.init)
+          if (ts.isObjectLiteralExpression(mapInit)) {
+            const staticKey = arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))
+              ? arg.text
+              : null
+            for (const prop of mapInit.properties) {
+              if (!ts.isPropertyAssignment(prop)) continue
+              const propKey = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)
+                ? prop.name.text
+                : null
+              if (!staticKey || propKey === staticKey) {
+                walkClassExpr(prop.initializer, resolved.file, sink, visited)
+              }
+            }
+          } else {
+            walkClassExpr(mapInit, resolved.file, sink, visited)
+          }
+        }
+      }
+    } else if (ts.isArrayLiteralExpression(obj)) {
+      walkClassExpr(obj, fileRel, sink, visited)
+    }
+    return
+  }
+  if (ts.isConditionalExpression(node)) {
+    walkClassExpr(node.whenTrue, fileRel, sink, visited)
+    walkClassExpr(node.whenFalse, fileRel, sink, visited)
+    return
+  }
+  if (ts.isBinaryExpression(node)) {
+    if (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+      walkClassExpr(node.right, fileRel, sink, visited)
+      return
+    }
+    walkClassExpr(node.left, fileRel, sink, visited)
+    walkClassExpr(node.right, fileRel, sink, visited)
+    return
+  }
+  if (ts.isCallExpression(node)) {
+    if (ts.isIdentifier(node.expression)) {
+      const callee = node.expression.text
+      if (callee === "cn" || callee === "clsx" || callee === "twMerge") {
+        for (const arg of node.arguments) walkClassExpr(arg, fileRel, sink, visited)
+      }
+    } else if (
+      ts.isPropertyAccessExpression(node.expression)
+      && (node.expression.name.text === "join" || node.expression.name.text === "filter")
+    ) {
+      walkClassExpr(node.expression.expression, fileRel, sink, visited)
+    }
+    return
+  }
+  if (ts.isIdentifier(node)) {
+    const key = `${fileRel}:${node.text}`
+    if (visited.has(key)) return
+    visited.add(key)
+    const resolved = resolveIdentifierInit(node, fileRel)
+    if (resolved) walkClassExpr(resolved.init, resolved.file, sink, visited)
+  }
+}
+
+export function extractClassStrings(node: ts.Node, fileRel: string): string[] {
+  const strings: string[] = []
+  walkClassExpr(node, fileRel, { strings })
+  return strings
+}

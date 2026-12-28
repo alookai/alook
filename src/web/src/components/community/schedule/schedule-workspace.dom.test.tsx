@@ -9,6 +9,7 @@ import type {
   ScheduleOccurrenceItem,
   ScheduleViewMode,
 } from "./schedule-types"
+import { ScheduleSourceStatusBadge } from "./schedule-status"
 import { ScheduleWorkspace } from "./schedule-workspace"
 
 const ANCHOR = new Date(2026, 10, 25)
@@ -305,10 +306,12 @@ describe("ScheduleWorkspace", () => {
     const view = render(
       makeWorkspaceElement({ occurrences: [completedOccurrence, upcomingOccurrence, elwiraOccurrence] }),
     )
-    expect(view.getByText("Completed")).toBeInTheDocument()
     const previews = view.container.querySelectorAll('[data-schedule-ack-result="preview"]')
     expect(previews).toHaveLength(1)
     expect(previews[0]).toHaveTextContent(ackResult)
+    const previewParagraph = previews[0]!.querySelector("p")!
+    expect(previewParagraph.className).not.toMatch(/\bflex\b/)
+    expect(previewParagraph.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
 
     const dots = Array.from(view.container.querySelectorAll<HTMLElement>("[data-schedule-bot-dot]"))
     const distinctHues = new Set(dots.map((dot) => dot.dataset.scheduleBotHue))
@@ -316,10 +319,13 @@ describe("ScheduleWorkspace", () => {
 
     const sch1Rows = view.getAllByTestId(tid.scheduleEvent("sch_1"))
     expect(sch1Rows[0]).toHaveTextContent("09:30 – 09:34")
+    expect(sch1Rows[0]).not.toHaveTextContent("Completed")
+    expect(sch1Rows[0]!.querySelector('[data-slot="schedule-agenda-footer"]')).toBeNull()
     expect(sch1Rows[1]).toHaveTextContent("09:30")
     expect(sch1Rows[1]).not.toHaveTextContent("09:30 – 10:00")
     await user.click(sch1Rows[0]!)
     const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toHaveTextContent("Completed")
     expect(sheet).toHaveTextContent("09:30 – 09:34")
     const sheetResult = sheet.querySelector('[data-schedule-ack-result="sheet"]')
     expect(sheetResult).toHaveTextContent("Result")
@@ -384,9 +390,14 @@ describe("ScheduleWorkspace", () => {
     expect(longBtn).toHaveTextContent("Visual QA sweep")
     expect(longBtn).toHaveTextContent("13:00 – 14:30")
     expect(longBtn).toHaveTextContent("Alli")
-    expect(longBtn.querySelector('[data-schedule-ack-result="block"]')).toHaveTextContent(
-      "Completed full visual QA across light and dark modes.",
-    )
+    const ackPreview = longBtn.querySelector<HTMLElement>('[data-schedule-ack-result="block"]')!
+    expect(ackPreview).toHaveTextContent("Completed full visual QA across light and dark modes.")
+    expect(ackPreview).toHaveClass("min-h-0", "leading-snug")
+    const creatorRow = Array.from(longBtn.querySelectorAll("span")).find(
+      (el) => el.textContent === "Alli",
+    )!.parentElement!
+    expect(creatorRow).toHaveClass("leading-snug", "shrink-0")
+    expect(creatorRow).not.toHaveClass("leading-none")
   })
 
   it("prompts users to ask a bot to schedule, supports single/multi-bot jump, and guides to My Bots when empty", async () => {
@@ -546,7 +557,7 @@ describe("ScheduleWorkspace", () => {
     const view = render(<Harness initialView="agenda" onAskBot={onAskBot} />)
 
     await user.click(view.getByTestId(tid.scheduleEvent("sch_2")))
-    const relinkBtn = view.getByRole("button", { name: "Ask Elwira to re-link chat" })
+    const relinkBtn = view.getByRole("button", { name: "Ask Elwira to pick a new chat" })
     await user.click(relinkBtn)
 
     expect(onAskBot).toHaveBeenCalledOnce()
@@ -554,7 +565,8 @@ describe("ScheduleWorkspace", () => {
     expect(onAskBot.mock.calls[0]?.[1]).toContain("Archived thread reminder")
   })
 
-  it("places time and bot identity in the top header and source msgref plus cadence/status in the bottom footer for Agenda and mobile Week cards", () => {
+  it("groups schedule/task fields separately from execution status and keeps inline notice icons", async () => {
+    const user = setupUser()
     const startAt = new Date(2026, 10, 25, 9, 30).toISOString()
     const ackedAt = new Date(2026, 10, 25, 9, 34).toISOString()
     const occurrence = makeTaskOccurrence("sch_hier", "Daily summary check", startAt, ALLI, {
@@ -564,27 +576,67 @@ describe("ScheduleWorkspace", () => {
       recurring: true,
       label: "Daily",
     })
+    const secondSameDay = makeTaskOccurrence(
+      "sch_second",
+      "Evening digest",
+      new Date(2026, 10, 25, 18, 0).toISOString(),
+      ELWIRA,
+      { runStatus: "dispatched" },
+    )
+    secondSameDay.event.sourceMessage = { messageId: "msg_hidden", accessible: false }
 
     const assertCardHierarchy = (card: Element) => {
-      const header = card.querySelector('[data-slot="schedule-agenda-header"]')!
-      const footer = card.querySelector('[data-slot="schedule-agenda-footer"]')!
+      const taskChunk = card.querySelector('[data-slot="schedule-agenda-task"]')!
+      const header = taskChunk.querySelector('[data-slot="schedule-agenda-header"]')!
+      const source = taskChunk.querySelector('[data-slot="schedule-agenda-source"]')!
+      const execution = card.querySelector('[data-slot="schedule-agenda-execution"]')!
+      const footer = execution.querySelector('[data-slot="schedule-agenda-footer"]')!
+      expect(taskChunk).not.toBeNull()
       expect(header).not.toBeNull()
+      expect(source).not.toBeNull()
+      expect(execution).not.toBeNull()
       expect(footer).not.toBeNull()
       expect(header).toHaveTextContent("09:30 – 09:34")
+      expect(header).toHaveTextContent("Daily")
       expect(header).toHaveTextContent("Alli")
-      expect(footer).toHaveTextContent("Daily")
+      expect(source).toHaveTextContent("Linked chat")
       expect(footer).toHaveTextContent("Completed")
-      expect(footer).toHaveTextContent("Linked chat")
+      expect(footer).not.toHaveTextContent("Daily")
+      expect(footer).not.toHaveTextContent("Linked chat")
     }
 
-    const agendaView = render(makeWorkspaceElement({ view: "agenda", bots: [ALLI], occurrences: [occurrence] }))
-    assertCardHierarchy(agendaView.getByTestId(tid.scheduleEvent("sch_hier")))
+    const agendaView = render(
+      makeWorkspaceElement({ view: "agenda", bots: [ALLI, ELWIRA], occurrences: [occurrence, secondSameDay] }),
+    )
+    const firstCard = agendaView.getByTestId(tid.scheduleEvent("sch_hier"))
+    assertCardHierarchy(firstCard)
+    expect(firstCard.className).toContain("gap-2.5")
+    expect(firstCard.parentElement?.parentElement?.className).toContain("gap-5")
+
+    const degradedCard = agendaView.getByTestId(tid.scheduleEvent("sch_second"))
+    expect(degradedCard.querySelector('[data-slot="schedule-agenda-source"]')).toBeNull()
+    expect(degradedCard.querySelector('[data-slot="schedule-agenda-footer"]')).toHaveTextContent("Running")
+
+    const notice = agendaView.getByRole("note", { name: "How schedules are managed" })
+    const noticeText = notice.querySelector("p")!
+    expect(noticeText.className).not.toMatch(/\bflex\b/)
+    expect(noticeText.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
+
+    await user.click(degradedCard)
+    const unavailableHeading = agendaView.getByText("Original message is unavailable")
+    expect(unavailableHeading.className).not.toMatch(/\bflex\b/)
+    expect(unavailableHeading.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
+    expect(unavailableHeading.parentElement?.className).toContain("flex-col")
     agendaView.unmount()
 
     const weekView = render(makeWorkspaceElement({ view: "week", bots: [ALLI], occurrences: [occurrence] }))
-    const weekMobileCards = weekView.container.querySelectorAll(`[data-slot="schedule-agenda-header"]`)
-    expect(weekMobileCards.length).toBeGreaterThanOrEqual(1)
-    assertCardHierarchy(weekMobileCards[0]!.parentElement!)
+    const weekMobileHeaders = weekView.container.querySelectorAll('[data-slot="schedule-agenda-header"]')
+    expect(weekMobileHeaders.length).toBeGreaterThanOrEqual(1)
+    const mobileCard = weekMobileHeaders[0]!.closest('[data-testid^="community-schedule-event-"]')!
+    assertCardHierarchy(mobileCard)
+    expect(mobileCard.className).toContain("gap-2.5")
+    expect(mobileCard.parentElement?.className).toContain("gap-5")
+    weekView.unmount()
   })
 
   it("renders starter schedule catalog on empty desktop week view with inline multi-bot picker and fixes 0-bot agenda copy", async () => {
@@ -794,5 +846,15 @@ describe("ScheduleWorkspace", () => {
     expect(onJumpPast).toHaveBeenCalledTimes(1)
     expect(onJumpPast.mock.calls[0]?.[0]?.getDate()).toBe(10)
     pastView.unmount()
+  })
+
+  it("uses plain No chat copy for compact unavailable schedule badges", () => {
+    const view = render(
+      <ScheduleSourceStatusBadge
+        source={{ messageId: "m-lost", accessible: false }}
+        compact
+      />,
+    )
+    expect(view.getByText("No chat")).toBeInTheDocument()
   })
 })

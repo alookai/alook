@@ -123,4 +123,27 @@ describe("actual public invite join caller", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("/api/community/invites/..%2Fservers%2Fs1%2Finvites%23/info")
     expect(mocks.push).not.toHaveBeenCalled()
   })
+
+  it("hides raw non-API errors behind plain invite load and join fallbacks", async () => {
+    const { webSdk } = await import("@/lib/alook-sdk")
+    const getInfoSpy = vi.spyOn(webSdk.invites, "getInfo").mockRejectedValueOnce(new Error("raw internal error"))
+    const loadView = render(<InviteAcceptClient token="invite" />)
+    await waitFor(() =>
+      expect(
+        screen.getByText("Couldn't load this invite right now. Check your connection and try again."),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.queryByText(/raw internal error/i)).toBeNull()
+    getInfoSpy.mockRestore()
+    loadView.unmount()
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()))
+    const joinSpy = vi.spyOn(webSdk.invites, "join").mockRejectedValueOnce(new Error("raw join failure"))
+    render(<InviteAcceptClient token="invite" />)
+    await join()
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledWith("Couldn't join this server right now. Try again."),
+    )
+    joinSpy.mockRestore()
+  })
 })

@@ -31,7 +31,9 @@ describe("landing bot logs", () => {
         </CommunityPreviewProfileOwner>
       </QueryClientProvider>,
     )
-    expect(screen.getByRole("region", { name: "Bot log" })).toBeVisible()
+    const region = screen.getByRole("region", { name: "Bot activity" })
+    expect(region).toBeVisible()
+    expect(region).toHaveAttribute("data-slot", "bot-mark-sticker")
     expect(screen.getByText(DEMO_BOT_LOGS["demo-alli"].marks[0].m.content!)).toBeVisible()
     expect(screen.getByText(DEMO_BOT_LOGS["demo-alli"].marks[0].note!)).toBeVisible()
     expect(screen.getByTestId("community-bot-audit-preview-active")).toBeVisible()

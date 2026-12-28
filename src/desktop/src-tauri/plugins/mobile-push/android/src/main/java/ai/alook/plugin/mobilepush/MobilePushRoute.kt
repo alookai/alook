@@ -3,9 +3,8 @@ package ai.alook.plugin.mobilepush
 import java.security.MessageDigest
 import java.util.UUID
 
-internal const val MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL = false
+internal const val MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL = true
 internal const val MOBILE_PUSH_MAX_PENDING_ACTIVATIONS = 32
-internal const val MOBILE_PUSH_MAX_DELIVERED_IDS = 256
 internal const val EXTRA_INTENT_SECRET = "alookIntentSecret"
 internal const val MOBILE_PUSH_SYSTEM_TRAY_ACTION = "android.intent.action.MAIN"
 
@@ -44,12 +43,14 @@ internal fun mobilePushPendingQueueDecode(raw: String?): List<MobilePushRoute> {
         .filter { it.isNotEmpty() }
         .mapNotNull { line ->
             val parts = line.split('|')
-            if (parts.size != 4) return@mapNotNull null
+            if (parts.size != 4 && parts.size != 6) return@mapNotNull null
             MobilePushRoute.create(
                 parts[0],
                 parts[1],
                 parts[2],
                 parts[3].ifEmpty { null },
+                if (parts.size == 6) parts[4].ifEmpty { null } else null,
+                if (parts.size == 6) parts[5].ifEmpty { null } else null,
             )
         }
         .toList()
@@ -59,7 +60,14 @@ internal fun mobilePushPendingQueueDecode(raw: String?): List<MobilePushRoute> {
 internal fun mobilePushPendingQueueEncode(routes: List<MobilePushRoute>): String =
     routes.takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
         .joinToString("\n") { route ->
-            "${route.notificationId}|${route.messageId}|${route.targetId}|${route.viewerUserId.orEmpty()}"
+            listOf(
+                route.notificationId,
+                route.messageId,
+                route.targetId,
+                route.viewerUserId.orEmpty(),
+                route.serverId.orEmpty(),
+                route.seq?.toString().orEmpty(),
+            ).joinToString("|")
         }
 
 internal fun mobilePushPendingQueueEnqueue(
@@ -82,40 +90,20 @@ internal fun mobilePushPendingQueueClearViewer(
 ): List<MobilePushRoute> =
     current.filterNot { it.viewerUserId == viewerUserId }
 
-internal fun mobilePushDeliveredIdsDecode(raw: String?): List<String> {
-    if (raw.isNullOrEmpty()) return emptyList()
-    return raw.lineSequence()
-        .mapNotNull { MobilePushRoute.create(it, "message", "target")?.notificationId }
-        .distinct()
-        .toList()
-        .takeLast(MOBILE_PUSH_MAX_DELIVERED_IDS)
-}
-
-internal fun mobilePushDeliveredIdsRecord(current: List<String>, notificationId: String): List<String> {
-    val canonical = MobilePushRoute.create(notificationId, "message", "target")?.notificationId
-        ?: return current
-    return (current.filterNot { it == canonical } + canonical).takeLast(MOBILE_PUSH_MAX_DELIVERED_IDS)
-}
-
 internal fun mobilePushLaunchIntentAuthorized(
     packageName: String,
     action: String?,
     expectedSecret: String,
     providedSecret: String?,
-    deliveredIds: Collection<String>,
     route: MobilePushRoute,
 ): Boolean {
     if (action == MOBILE_PUSH_SYSTEM_TRAY_ACTION) return true
     if (action != mobilePushNotificationAction(packageName, route.notificationId)) return false
     if (providedSecret.isNullOrEmpty() || expectedSecret.isEmpty()) return false
-    if (!MessageDigest.isEqual(
-            expectedSecret.toByteArray(Charsets.UTF_8),
-            providedSecret.toByteArray(Charsets.UTF_8),
-        )
-    ) {
-        return false
-    }
-    return deliveredIds.contains(route.notificationId)
+    return MessageDigest.isEqual(
+        expectedSecret.toByteArray(Charsets.UTF_8),
+        providedSecret.toByteArray(Charsets.UTF_8),
+    )
 }
 
 data class MobilePushNotificationTag(
@@ -181,11 +169,18 @@ internal fun mobilePushNotificationTagMatchesNotification(
         || legacyMobilePushNotificationId(value) == expected
 }
 
+internal fun parseMobilePushPositiveSeq(value: String?): Long? {
+    if (value == null || !Regex("^[1-9]\\d*$").matches(value)) return null
+    return value.toLongOrNull()?.takeIf { it > 0L }
+}
+
 data class MobilePushRoute(
     val notificationId: String,
     val messageId: String,
     val targetId: String,
     val viewerUserId: String? = null,
+    val serverId: String? = null,
+    val seq: Long? = null,
 ) {
     companion object {
         fun create(
@@ -193,6 +188,8 @@ data class MobilePushRoute(
             messageId: String?,
             targetId: String?,
             viewerUserId: String? = null,
+            serverId: String? = null,
+            seqRaw: String? = null,
         ): MobilePushRoute? {
             if (notificationId == null || messageId == null || targetId == null) return null
             val canonicalNotificationId = try {
@@ -203,7 +200,16 @@ data class MobilePushRoute(
             if (canonicalNotificationId != notificationId.lowercase()) return null
             if (!validMobilePushTargetId(messageId) || !validMobilePushTargetId(targetId)) return null
             if (viewerUserId != null && !validMobilePushTargetId(viewerUserId)) return null
-            return MobilePushRoute(canonicalNotificationId, messageId, targetId, viewerUserId)
+            if (serverId != null && !validMobilePushTargetId(serverId)) return null
+            val parsedSeq = if (seqRaw != null) parseMobilePushPositiveSeq(seqRaw) ?: return null else null
+            return MobilePushRoute(
+                canonicalNotificationId,
+                messageId,
+                targetId,
+                viewerUserId,
+                serverId,
+                parsedSeq,
+            )
         }
 
         fun fromMap(values: Map<String, String>): MobilePushRoute? = create(
@@ -211,6 +217,8 @@ data class MobilePushRoute(
             values["messageId"],
             values["targetId"],
             values["viewerUserId"],
+            values["serverId"],
+            values["seq"],
         )
     }
 }

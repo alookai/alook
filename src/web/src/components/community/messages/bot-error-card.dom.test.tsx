@@ -47,7 +47,7 @@ describe("BotErrorCard", () => {
     const root = screen.getByTestId(tid.botErrorCard)
     expect(root.querySelector("button button")).toBeNull()
     expect(screen.getByTestId(tid.botErrorCardOpen).tagName).toBe("BUTTON")
-    expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("aria-label")).toBe("Copy fix prompt")
+    expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("aria-label")).toBe("Copy error details")
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("title")).toBeNull()
 
     expect(screen.getByText("AI service is busy")).toBeTruthy()
@@ -221,7 +221,7 @@ describe("BotErrorCard", () => {
 
   it("formats known, vendor-prefixed, fallback, and blank error codes into human titles", () => {
     expect(formatBotErrorTitle("stall_timeout")).toBe("Response timed out")
-    expect(formatBotErrorTitle("agy.prompt_failed")).toBe("Prompt failed")
+    expect(formatBotErrorTitle("agy.prompt_failed")).toBe("Couldn't send message to AI")
     expect(formatBotErrorTitle("codex.usage_limit_exceeded")).toBe("Usage limit exceeded")
     expect(formatBotErrorTitle("custom.network_flap-retry")).toBe("Network flap retry")
     expect(formatBotErrorTitle("___")).toBe("Request failed")

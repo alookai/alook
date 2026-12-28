@@ -9,9 +9,9 @@ import { seedUsers } from "../helpers/community-fixtures";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 function fakeStmt<T>(value: T): BatchItem<"sqlite"> & PromiseLike<T> {
-  return {
-    then: (onFulfilled, onRejected) => Promise.resolve(value).then(onFulfilled, onRejected),
-  } as unknown as BatchItem<"sqlite"> & PromiseLike<T>;
+  const then: PromiseLike<T>["then"] = (onFulfilled, onRejected) =>
+    Promise.resolve(value).then(onFulfilled, onRejected);
+  return { then } as unknown as BatchItem<"sqlite"> & PromiseLike<T>;
 }
 
 describe("dedupNonEmptyIds", () => {
@@ -131,7 +131,10 @@ describe("runChunkedBatchDynamic", () => {
       fakeDb,
       [fakeStmt("a"), fakeStmt("b"), fakeStmt("c"), fakeStmt("d"), fakeStmt("e")],
       2,
-      async (slice) => { chunkSizes.push(slice.length); return Promise.all(slice as readonly PromiseLike<unknown>[]); },
+      async (slice) => {
+        chunkSizes.push(slice.length);
+        return Promise.all(slice as unknown as readonly PromiseLike<unknown>[]);
+      },
     );
     expect(res).toEqual(["a", "b", "c", "d", "e"]);
     expect(chunkSizes).toEqual([2, 2, 1]);

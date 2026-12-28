@@ -668,6 +668,7 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const visibleChannelIds = await discoverVisibleChannelIdsForUser(db, auth.userId, {
       onlyParticipatingThreads: true,
+      onlyUnread: true,
     })
     const result = await queries.communityReadState.markAllServerChannelsRead(
       db,

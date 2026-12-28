@@ -2,9 +2,9 @@ import type * as http from "node:http";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/local-services.js";
 
-export const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
+const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
 
-export interface JsonResponseTransformContext {
+interface JsonResponseTransformContext {
   statusCode: number;
   headers: http.OutgoingHttpHeaders;
   body: Record<string, unknown>;

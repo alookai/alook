@@ -119,13 +119,13 @@ type ConfirmWebhookActionState = {
 type ImCredsState = ComponentProps<typeof ImProviderCredentialFields>["values"]
 
 function describeOneTimeSecrets(hasUrl: boolean, hasSecret: boolean) {
-  const copyTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "verification key"
+  const copyTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "security key"
   const titleTarget = hasUrl && hasSecret ? "link and key" : hasUrl ? "link" : "key"
   const viewTarget = hasUrl && hasSecret
-    ? "the full link or verification key"
+    ? "the full link or security key"
     : hasUrl
       ? "the full link"
-      : "this verification key"
+      : "this security key"
   const pronoun = hasUrl && hasSecret ? "them" : "it"
   return {
     banner: `Copy this ${copyTarget} now. You cannot view ${pronoun} again after leaving this screen.`,
@@ -163,7 +163,7 @@ function describeWebhookConfirmAction(
   }
   const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
   if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {
-    return "The current link and verification key will stop working right away. Update the other app with the new details."
+    return "The current link and security key will stop working right away. Update the other app with the new details."
   }
   if ((meta.secretMode === "external" || target.category === "im") && target.hasSigningSecret) {
     return "The current link will stop working right away. Your saved credentials stay unchanged."
@@ -240,7 +240,7 @@ function CredentialsReveal({
         {revealed.signingSecret ? (
           <CopyableWellField
             id="bot-webhook-secret"
-            label="Verification key"
+            label="Security key"
             value={revealed.signingSecret}
             testId={tid.botWebhookSecretValue}
           />
@@ -687,7 +687,7 @@ function TriggerForm({
           </Label>
           <p className="text-xs leading-5 text-muted-foreground">
             {requireSecret
-              ? "Other apps must include the verification key shown once after saving."
+              ? "Other apps must include the security key shown once after saving."
               : webhook
                 ? "Anyone with the private trigger link can wake this bot."
                 : "Next: Alook creates a private link. Anyone with this link can wake this bot."}
@@ -697,7 +697,7 @@ function TriggerForm({
         <div className="space-y-4">
           <MonoInputField
             id="bot-webhook-edit-secret"
-            label={webhook.hasSigningSecret ? "Replace verification key (optional)" : "Verification key"}
+            label={webhook.hasSigningSecret ? "Replace security key (optional)" : "Security key"}
             testId={tid.botWebhookExternalSecretInput}
             value={imCreds.signingSecret}
             onChange={(value) => updateImCred("signingSecret", value)}
@@ -801,7 +801,7 @@ function TriggerForm({
                 <DisclosureToggle
                   open={allowedSendersOpen}
                   onToggle={() => setAllowedSendersOpen((open) => !open)}
-                  label="Pre-approve sender IDs (optional)"
+                  label="Allow specific accounts now (optional)"
                 />
                 {allowedSendersOpen ? (
                   <div className="space-y-1.5 pt-1">
@@ -819,7 +819,7 @@ function TriggerForm({
                       className="font-mono text-xs"
                     />
                     <p className="text-xs leading-5 text-muted-foreground">
-                      Leave empty to verify yourself with a 6-digit code in the next step.
+                      Enter account IDs you already know, or leave blank to verify with a 6-digit code next.
                     </p>
                   </div>
                 ) : null}
@@ -1069,7 +1069,7 @@ function BotWebhooksSheetContent({
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
               updateRevealedWebhook(webhookId, updated.webhook)
-              toast.success("Verification key saved")
+              toast.success("Security key saved")
             }}
             onRefreshPairingCode={handleRefreshPairingCode}
             onSendTest={handleSendTest}
@@ -1212,7 +1212,7 @@ function BotWebhooksSheetContent({
               setView({ kind: "list" })
               if (updated.webhook.provider !== "telegram" && (updated.webhookUrl || updated.signingSecret)) {
                 setRevealed({
-                  heading: "Verification key created",
+                  heading: "Security key created",
                   webhook: updated.webhook,
                   webhookUrl: updated.webhookUrl,
                   signingSecret: updated.signingSecret ?? null,

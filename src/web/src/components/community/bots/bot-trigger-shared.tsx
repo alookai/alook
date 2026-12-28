@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useBotImQrStatus } from "@/hooks/community/use-bot-webhooks"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { getErrorMessage } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -50,7 +51,7 @@ function useCopyText(sourceKey: string) {
     const assert = source.capture()
     try {
       assert()
-      await navigator.clipboard.writeText(text)
+      await copyTextToClipboard(text)
       assert()
       setCopyState("copied")
     } catch (cause) {
@@ -270,7 +271,7 @@ export function ExternalSecretSaveForm({
     return (
       <p className={cn("flex items-center gap-2 text-foreground", compact ? "text-xs" : "text-sm")}>
         <Check className="size-4 shrink-0 text-status-online" aria-hidden />
-        <span>Verification key saved — {meta.label} triggers are active.</span>
+        <span>Security key saved — {meta.label} triggers are active.</span>
       </p>
     )
   }
@@ -296,7 +297,7 @@ export function ExternalSecretSaveForm({
           })
           .catch((cause) => {
             if (!isAbortError(cause)) {
-              setError(getErrorMessage(cause, "Could not save verification key. Try again."))
+              setError(getErrorMessage(cause, "Could not save security key. Try again."))
             }
           })
       }}
@@ -886,11 +887,14 @@ export function ImProviderCredentialFields({
           <DisclosureToggle
             open={feishuSecurityOpen}
             onToggle={() => setFeishuSecurityOpen((open) => !open)}
-            label="Event verification & encryption (optional)"
+            label="Security keys (optional)"
             compact={compact}
           />
           {feishuSecurityOpen ? (
             <div className={compact ? "space-y-2.5 pt-1" : "space-y-3 pt-1"}>
+              <p className="text-xs leading-5 text-muted-foreground">
+                Fill these in only if you turned on Verification Token or Encryption in Feishu/Lark.
+              </p>
               <MonoInputField
                 id={`${idPrefix}-feishu-verify`}
                 label="Verification Token"

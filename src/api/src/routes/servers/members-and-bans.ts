@@ -122,7 +122,7 @@ async function respondWithMemberSearch(
   const members = await annotateRestrictedPrivateChannelMembers(db, {
     serverId,
     privateAccessChannel: excludeFilter.privateAccessChannel,
-    members: page.members.map((r) => egress.projectServerMember(r)),
+    members: page.members.map((r) => egress.projectServerMember(r, { botGating: true })),
   })
   const nextCursor = page.cursor
     ? encodeMemberSearchCursor({
@@ -380,6 +380,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       type: WS_EVENTS.MEMBER_UPDATE,
       serverId,
       memberId,
+      userId: target.userId,
       changes: { role: body.role },
     })
 
@@ -426,7 +427,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       removedUserIds: [target.userId, ...botIdsToCascade],
       railChangedUserId: targetIsBot ? undefined : target.userId,
       removedBotFollows: removed.removedBotFollows ?? [],
-      removedMarks: targetIsBot ? (removed.removedMarks ?? []) : [],
+      removedMarks: removed.removedMarks ?? [],
     })
 
     return c.body(null, 204)
@@ -531,7 +532,7 @@ export const serverMembersAndBansRoutes = new Hono<AppEnv>()
       removedUserIds: [...(result.wasMember ? [targetUserId] : []), ...botIdsToCascade],
       railChangedUserId: result.wasMember && !targetIsBot ? targetUserId : undefined,
       removedBotFollows: result.removedBotFollows,
-      removedMarks: targetIsBot ? (result.removedMarks ?? []) : [],
+      removedMarks: result.removedMarks ?? [],
     })
 
     return c.json(

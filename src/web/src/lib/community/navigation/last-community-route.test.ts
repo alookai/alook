@@ -135,7 +135,12 @@ describe("last-community-route", () => {
     expect(getItem).toHaveBeenCalledTimes(1)
   })
 
-  it.each(["?__alook_schema_update=7%3Anext-build", "?__alook_schema_update=old&__alook_schema_update=next"])("restores an account route through metadata-only update search %s", search => {
+  it.each([
+    "?__alook_schema_update=7%3Anext-build",
+    "?__alook_schema_update=old&__alook_schema_update=next",
+    "?__alook_schema_update=7%3Anext-build&__alook_update_budget=1",
+    "?__alook_update_budget=2",
+  ])("restores an account route through metadata-only update search %s", search => {
     commitLastCommunityRoute("user-a", "/c/channels/server-a/channel-a")
     commitLastCommunityRoute("user-b", "/c/me/bots")
     expect(resolveCommunityColdEntryDestination({ accountId: "user-a", pathname: "/c", search, hash: "" }))

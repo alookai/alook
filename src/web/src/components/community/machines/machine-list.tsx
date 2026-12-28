@@ -26,7 +26,7 @@ import { DesktopPlatformIcon } from "@/components/home/hero-download-cta"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useTransientState } from "@/hooks/use-transient-state"
-import { ArrowUpRight, Check, Copy, HelpCircle, Share } from "@/components/icons/lucide"
+import { ArrowRight, ArrowUpRight, Check, Copy, HelpCircle, Share } from "@/components/icons/lucide"
 import {
   canNativeShareDesktopLink,
   isMobileMachinePairingContext,
@@ -61,6 +61,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { markDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
 import { dismissWebDesktopDownloadPrompt } from "@/lib/community/web-desktop-download-prompt"
 import { trackDesktopDownloadClicked } from "@/lib/analytics"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { tid } from "@/lib/community/testids"
 import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
@@ -166,7 +167,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (routeCommitted) commitCommunityApplicationHistory("push", href)
     else router.push(href)
   }, [routeCommitted, router, searchParams])
-  const { bots } = useBots()
+  const {
+    bots,
+    data: botsData,
+    isPending: botsLoading,
+    isError: botsError,
+  } = useBots()
   const acceptedPairing = useAcceptedMachinePairing()
   const [pairOpen, setPairOpen] = useAtom(useCreateAtom(false))
   const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
@@ -471,6 +477,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   })
   const canShareDesktopLink = hydratedClient && canNativeShareDesktopLink()
   const isEmpty = machines.length === 0
+  const hasOnlineMachine = machines.some((m) => isPresenceOnline(m.status))
+  const botsConfirmedEmpty =
+    !botsLoading
+    && !botsError
+    && botsData !== undefined
+    && botsData.observed !== false
+    && bots.length === 0
+  const showReadyForBotsStrip = hasOnlineMachine && botsConfirmedEmpty
 
   const handleShareDesktopLink = async () => {
     const outcome = await shareOrCopyDesktopDownloadLink()
@@ -537,6 +551,35 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           </header>
 
           {!isEmpty && !isSelfHosted ? <CapacityUpgradeStrip kind="machine" summary={capacity} offers={billing.data?.offers} onUpgrade={viewPlan} testId={tid.machinesCapacityBanner} /> : null}
+
+          {showReadyForBotsStrip ? (
+            <div
+              data-slot="machines-ready-for-bots-strip"
+              data-testid={tid.machinesReadyForBotsStrip}
+              className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card/80 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+            >
+              <p className="min-w-0 text-sm text-muted-foreground">
+                <span className="font-medium text-foreground">Ready</span> — add one or more bots.
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="w-fit shrink-0 px-3"
+                onClick={() => {
+                  trackAnalyticsEvent({
+                    kind: "interaction",
+                    name: "machines.ready_for_bots_click",
+                    surface: "machines",
+                    target: "create_bot",
+                  })
+                  getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.("/c/me/bots")
+                }}
+              >
+                Create a bot
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          ) : null}
 
           {!isEmpty ? (
             <div className="flex flex-col gap-3">

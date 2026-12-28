@@ -46,6 +46,10 @@ mod mobile_share_image_runtime;
 mod mobile_system_notification;
 #[cfg(mobile)]
 mod mobile_system_notification_runtime;
+#[cfg(any(mobile, test))]
+mod share_intake;
+#[cfg(mobile)]
+mod share_intake_runtime;
 mod native_command_guard;
 mod native_geometry;
 mod native_oauth;
@@ -154,6 +158,7 @@ pub fn run() {
 fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder
         .manage(mobile_share_image::MobileShareImageState::default())
+        .manage(share_intake_runtime::ShareInState::default())
         .plugin(tauri_plugin_file_save::init())
         .plugin(tauri_plugin_mobile_push::init());
     builder = builder.invoke_handler(tauri::generate_handler![
@@ -164,6 +169,13 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         file_save_runtime::file_save_cancel,
         file_save_runtime::mobile_transfer_capabilities,
         file_save_runtime::mobile_share_out_text,
+        share_intake_runtime::mobile_share_in_listen,
+        share_intake_runtime::mobile_share_in_unlisten,
+        share_intake_runtime::mobile_share_in_peek,
+        share_intake_runtime::mobile_share_in_read_chunk,
+        share_intake_runtime::mobile_share_in_ack,
+        share_intake_runtime::mobile_share_in_discard,
+        share_intake_runtime::mobile_share_in_discard_all,
         mobile_share_image_runtime::mobile_share_image_copy,
         mobile_share_image_runtime::mobile_share_image_save,
         mobile_system_notification_runtime::mobile_system_notification_check_permission,
@@ -197,6 +209,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         if file_save_runtime::setup(app.handle()).is_err() {
             eprintln!("file save storage unavailable");
         }
+        share_intake_runtime::setup(app.handle());
         native_telemetry::setup(app.handle());
         if let Some(window) = app.get_webview_window("main") {
             webview_recovery::attach(&window);
@@ -219,6 +232,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         {
             native_oauth_runtime::retire_listener(webview.app_handle());
             file_save_runtime::retire(webview.app_handle());
+            share_intake_runtime::retire_listener(webview.app_handle());
             mobile_system_notification_runtime::retire_listener(webview.app_handle());
             window_lifecycle::retire_listener(webview.app_handle());
         }
@@ -541,6 +555,7 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                         webview_recovery::set_foreground(true);
                         startup_log::lifecycle(true);
                         window_lifecycle::record_lifecycle(app, false);
+                        share_intake_runtime::notify_if_pending(app);
                     }
                     _ => {}
                 }

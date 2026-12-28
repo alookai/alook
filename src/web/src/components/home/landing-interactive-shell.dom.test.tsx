@@ -67,7 +67,7 @@ describe("interactive landing workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Alli profile" }))
     expect(await screen.findByPlaceholderText("Message @Alli")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /Open owner profile/ })).toBeInTheDocument()
-    expect(screen.getByText("Bot log")).toBeInTheDocument()
+    expect(screen.getByText("Bot activity")).toBeInTheDocument()
   })
 
   it("announces readiness even when the hidden frame gets no animation callbacks", () => {

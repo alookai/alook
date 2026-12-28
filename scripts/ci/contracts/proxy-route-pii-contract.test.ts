@@ -10,9 +10,10 @@ import {
   PROXY_ROUTE_TABLE,
   type MatchedProxyRoute,
   type ProxyRouteSpec,
-  type RequestTransform,
 } from "../../../src/daemon/src/credentials/route-policy"
 import type { PiiProxy } from "../../../src/daemon/src/pii/proxy"
+
+type RequestTransform = NonNullable<MatchedProxyRoute["requestTransform"]>
 
 const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
 

@@ -609,3 +609,51 @@ it.each([
     qc.clear()
   }
 })
+
+it("P2-5: useResetBotSession and useResetMachineAgents invalidate cached communityKeys.bots()", async () => {
+  const { useResetBotSession, useResetMachineAgents } = await import("./use-bots")
+  const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  const registry = createCommunityDbRegistry(qc, "viewer")
+  const unregister = registerCommunityDbRegistry(registry)
+  qc.setQueryData(communityKeys.bots(), {
+    bots: [{ id: "bot_1", machineId: "m_1", lastRefreshContextAt: "2026-09-01T10:00:00.000Z" }],
+  })
+  const invSpy = vi.spyOn(qc, "invalidateQueries")
+  apiFetchMock.mockResolvedValue({ ok: true, dispatched: 1 })
+  let resetBot!: ReturnType<typeof useResetBotSession>
+  let resetMachine!: ReturnType<typeof useResetMachineAgents>
+  function Probe() {
+    const rb = useResetBotSession()
+    const rm = useResetMachineAgents()
+    React.useLayoutEffect(() => {
+      resetBot = rb
+      resetMachine = rm
+    })
+    return null
+  }
+  const renderer = render(
+    React.createElement(
+      TanStackQueryClientProvider,
+      { client: qc },
+      React.createElement(CommunityDbProvider, { registry }, React.createElement(Probe)),
+    ),
+  )
+  try {
+    await act(async () => {
+      await resetBot.mutateAsync("bot_1")
+    })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: communityKeys.bots(), exact: true })
+
+    invSpy.mockClear()
+    await act(async () => {
+      await resetMachine.mutateAsync("m_1")
+    })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: communityKeys.bots(), exact: true })
+  } finally {
+    invSpy.mockRestore()
+    renderer.unmount()
+    unregister()
+    await registry.cleanup()
+    qc.clear()
+  }
+})

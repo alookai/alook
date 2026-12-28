@@ -1,4 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import {
+  DAEMON_LOG_DIAGNOSTIC_POLICY,
+  projectDaemonLogRow,
+  projectFsmTraceRow,
+  projectStatusRow,
+  scrubDiagnosticText,
+} from "./privacy-policy.js";
 
 type FieldRule =
   | { type: "string"; maxChars: number; values?: readonly string[]; scrub?: true; nullable?: true }
@@ -22,7 +29,13 @@ interface PrivacyPolicyModule {
 }
 
 async function loadSubject(): Promise<PrivacyPolicyModule> {
-  return vi.importActual<PrivacyPolicyModule>("./privacy-policy.js");
+  return {
+    DAEMON_LOG_DIAGNOSTIC_POLICY: DAEMON_LOG_DIAGNOSTIC_POLICY as readonly DaemonLogPolicyEntry[],
+    projectFsmTraceRow,
+    projectDaemonLogRow,
+    projectStatusRow,
+    scrubDiagnosticText,
+  };
 }
 
 const EXPECTED_DELIVERY_PHASES = [

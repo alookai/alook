@@ -157,8 +157,8 @@ describe("community message lookup queries", () => {
       const cards = await listMessagesReferencingFriendship(db, "friendship");
       expect(
         cards
-          .map((card) => ({ ...card, peerUserIds: card.peerUserIds.toSorted() }))
-          .toSorted((a, b) => a.messageId.localeCompare(b.messageId)),
+          .map((card) => ({ ...card, peerUserIds: [...card.peerUserIds].sort() }))
+          .sort((a, b) => a.messageId.localeCompare(b.messageId)),
       ).toEqual([
         { messageId: "card-1", channelId: "first-dm", peerUserIds: ["left", "right"] },
         { messageId: "card-2", channelId: "second-dm", peerUserIds: ["other", "right"] },

@@ -11,6 +11,7 @@ import { canonicalRegistry } from "../../test/community-ws/test-harness"
 import { FOREGROUND_RECONCILE_DEDUP_WINDOW_MS, reconcileCommunityWsReconnect } from "@/lib/community/ws/reconnect"
 import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { COMMUNITY_BOT_RUNTIME_RESYNC_EVENT, COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
 import { QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { messageWindowPage } from "@/lib/community/models/message"
@@ -24,6 +25,7 @@ import {
   cleanupCommunityWsHarness,
   flushEffects,
   getCommunityApiFetchMock,
+  getStableSend,
   messageCreate,
   mountHook,
   mountCanonicalHook,
@@ -844,4 +846,204 @@ describe("community foreground message reconciliation", () => {
     await staleNetworkChange()
     expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
   })
+
+  it("sends COMMUNITY_BOT_RUNTIME_RESYNC_EVENT on network change when authenticated and invalidates active machines on foreground", async () => {
+    let machineFetches = 0
+    const machinesObserver = new QueryObserver(capturedQueryClient, {
+      queryKey: communityKeys.machines(),
+      queryFn: async () => {
+        machineFetches += 1
+        return { machines: [{ id: "m1", status: "online" }] }
+      },
+      staleTime: Infinity,
+    })
+    subscriptions.push(machinesObserver.subscribe(() => undefined))
+    await vi.waitFor(() => expect(machineFetches).toBe(1))
+
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (url.startsWith("/api/community/users/me/attention")) {
+        return {
+          resources: {
+            viewerId: "u_me",
+            servers: [],
+            serverMemberships: [],
+            channels: [],
+            memberships: [],
+            profiles: [],
+            messages: [],
+          },
+          scopes: [],
+          items: [],
+          limit: 50,
+          truncated: false,
+          included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    const send = getStableSend()
+    send.mockClear()
+
+    // Before authentication: network change does NOT send bot runtime resync, but still refreshes active machines.
+    await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+    expect(send).not.toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    expect(machineFetches).toBe(2)
+
+    // After authentication: network change sends bot runtime resync AND foreground refreshes active machines.
+    await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onNetworkChange!() })
+    expect(send).toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+    expect(machineFetches).toBe(3)
+
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(machineFetches).toBe(4)
+
+    // P2-6: window "online" live validation without prior "offline" triggers bot.runtime_resync.
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+    expect(send).toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+
+    // After disconnect (unauthenticated), onValidated must not send bot.runtime_resync.
+    await act(async () => { await capturedUseUserWsOptions!.onDisconnect!() })
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+    expect(send).not.toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+  })
+
+  it(
+    "R2-P2-10 & P1-2: foreground/validated refresh botTasks, botTaskDetail, and botMarks with 3s dedup and no cancel",
+    async () => {
+      let tasksFetches = 0
+      let detailFetches = 0
+      let marksFetches = 0
+      let releaseSlowTasks: (() => void) | null = null
+      let slowTasksSignal: AbortSignal | undefined
+
+      const tasksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTasks(),
+        queryFn: async ({ signal }) => {
+          tasksFetches += 1
+          if (tasksFetches === 3) {
+            slowTasksSignal = signal
+            await new Promise<void>((resolve) => { releaseSlowTasks = resolve })
+          }
+          return { tasks: [] }
+        },
+        staleTime: Infinity,
+      })
+      const detailObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTaskDetail("msg_task_fg"),
+        queryFn: async () => {
+          detailFetches += 1
+          return {
+            pages: [{ task: { messageId: "msg_task_fg" }, replies: [], events: [] }],
+            pageParams: [null],
+          }
+        },
+        staleTime: Infinity,
+      })
+      const marksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botMarks("bot_fg"),
+        queryFn: async () => {
+          marksFetches += 1
+          return { marked: [] }
+        },
+        staleTime: Infinity,
+      })
+      subscriptions.push(
+        tasksObs.subscribe(() => undefined),
+        detailObs.subscribe(() => undefined),
+        marksObs.subscribe(() => undefined),
+      )
+      await vi.waitFor(() => {
+        expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
+        expect(detailObs.getCurrentResult().isSuccess).toBe(true)
+        expect(marksObs.getCurrentResult().isSuccess).toBe(true)
+      })
+
+      await mountHook({ viewerUserId: "u_me" })
+      flushEffects()
+      getCommunityApiFetchMock().mockImplementation(async (path) => {
+        const url = String(path)
+        if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_me",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+      await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+
+      let now = Date.now()
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now)
+      try {
+        // 1. Short foreground resume (<45s) refreshes active botTasks, botTaskDetail, and botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(2)
+          expect(detailFetches).toBe(2)
+          expect(marksFetches).toBe(2)
+        })
+
+        // 2. P1-2: Rapid onValidated within the 3s dedup window does NOT double-fetch botTasks or botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+        expect(tasksFetches).toBe(2)
+        expect(marksFetches).toBe(2)
+
+        // 3. After >3s cooldown, onValidated starts a fresh refresh; a concurrent second call joins in-flight
+        // and NEVER aborts the in-flight query ({ cancelRefetch: false }).
+        now += FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(3)
+          expect(marksFetches).toBe(3)
+          expect(releaseSlowTasks).not.toBeNull()
+        })
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        expect(slowTasksSignal?.aborted).toBe(false)
+        expect(tasksFetches).toBe(3)
+        await act(async () => {
+          releaseSlowTasks!()
+          await Promise.resolve()
+        })
+        expect(slowTasksSignal?.aborted).toBe(false)
+        await vi.waitFor(() => expect(detailFetches).toBeGreaterThanOrEqual(3))
+      } finally {
+        nowSpy.mockRestore()
+      }
+    },
+  )
 })

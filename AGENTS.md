@@ -24,20 +24,20 @@ Alook's main purpose is to make the cli agent always on, and give it an email ad
 - Never reset, revert, or stash others' git changes without explicit owner approval.
 
 ## Release — Unified Version Bump
-Workspace packages in `pnpm-workspace.yaml` share one version (excluding `tests/utils` and standalone benchmark/video packages). Release via `pnpm bump`:
+Workspace packages in `pnpm-workspace.yaml` share one `YY.M.DDR` (UTC) version (e.g. `26.12.2501`, Jan 5 -> `26.1.501`; excluding `tests/utils` and standalone benchmark/video/release-host packages). Release via `pnpm bump`:
 ```bash
-pnpm bump 0.0.11           # explicit version (v prefix optional)
-pnpm bump patch            # auto-increment patch/minor/major
-pnpm bump patch --min-cli  # also bump MIN_CLI_VERSION in src/api/wrangler.toml
-pnpm bump patch --desktop  # trigger desktop build
-pnpm bump patch --mobile   # trigger iOS TestFlight / Android build workflow
+pnpm bump --notes-file release-notes.md           # auto-compute YY.M.DDR (UTC)
+pnpm bump 26.12.2801 --notes-file release-notes.md # explicit version (v prefix optional)
+pnpm bump --min-cli --notes-file release-notes.md # also bump MIN_CLI_VERSION in src/api/wrangler.toml
+pnpm bump --desktop --notes-file release-notes.md # trigger desktop build
+pnpm bump --mobile --notes-file release-notes.md  # trigger iOS TestFlight / Android build workflow
 ```
-Review the `release: vX.Y.Z` commit, then `git push origin main` (triggers full regression CI, auto-tag/GitHub Release, npm publish for `@alook/app` and `@alook/daemon`, and Cloudflare Git deployments).
+Review the `release: vYY.M.DDR` commit, then `git push origin main` (triggers full regression CI, auto-tag/GitHub Release, npm publish for `@alook/app` and `@alook/daemon`, and Cloudflare Git deployments).
 
 ## CI, Testing & QA
 - `.github/workflows/ci.yml` and `scripts/ci/change-scope-manifest.json` own the canonical affected-check plan (see [CONTRIBUTING.md](CONTRIBUTING.md#ci-trigger-and-test-responsibilities)).
 - Browser E2E specs live in `src/web/src/test/e2e-ui/` (1 worker, 0 retries, zone-aware build-once). Do not add a new `.spec.ts` file per bugfix — prove logic/DOM regressions in fast Vitest suites, or fold genuine browser-boundary assertions into an existing domain spec.
-- Codecov (`codecov.yml`) project and patch statuses are informational in hosted CI (no repository verifier percentage floor); failed tests, missing required instrumentation, malformed reports, and contract failures still fail CI.
+- Hosted CI enforces a blocking `>=95%` changed-line patch-coverage gate via `report-changed-patch-coverage.mjs --min-pct 95` alongside test, instrumentation, report, and contract checks; Codecov (`codecov.yml`) statuses remain informational.
 - Test at the lowest real boundary that proves the risk. Preserve distinct negative, concurrency, failure, auth, and cleanup cases. Never read source files as plain text to assert regex/substring matches in place of behavioral tests; static checks belong in AST contracts under `scripts/ci/contracts/`.
 - When removing or merging tests, state the former risk, the remaining executable guard, and any coverage change.
 

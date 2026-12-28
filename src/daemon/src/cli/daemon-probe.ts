@@ -2,7 +2,7 @@ import type { BackendCapabilities, BackendProbe } from "@alook/agent-driver";
 import { getDriver, listRuntimeIds, type RuntimeId } from "../drivers/index.js";
 import { readShellEnvironment } from "./shell-environment.js";
 
-export interface DaemonProbeBackendReport {
+interface DaemonProbeBackendReport {
   id: RuntimeId;
   status: "healthy" | "unhealthy";
   version?: string;

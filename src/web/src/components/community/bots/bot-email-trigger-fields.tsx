@@ -271,9 +271,9 @@ export function EmailAccountCredentialInputs({
           </IconButton>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">Spaces in Google&apos;s 16-letter code are accepted automatically.</p>
-        <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-          <Lock className="mt-1 size-3 shrink-0 text-status-online" aria-hidden />
-          <span>Stored only on your computer — never saved to Alook&apos;s servers.</span>
+        <p className="text-xs leading-5 text-muted-foreground">
+          <Lock className="mr-1.5 inline-block size-3 align-[-0.14em] text-status-online" aria-hidden />
+          Stored only on your computer — never saved to Alook&apos;s servers.
         </p>
       </div>
     </div>

@@ -171,6 +171,7 @@ export function renderMessageListView(
                 data-read-position-ready={controller.readPositionReady ? "true" : "false"}
                 data-following-tail={controller.followingTail ? "true" : "false"}
                 aria-hidden="false"
+                style={props.hasFloatingTopBar ? { paddingTop: "4rem" } : undefined}
                 className={
                   showError
                     ? "flex min-h-full flex-col"

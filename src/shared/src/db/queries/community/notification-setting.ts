@@ -1,5 +1,5 @@
 import { channelReadableSql } from "./channel";
-import { eq, and, asc, gt, or, isNull, isNotNull, exists, notExists, sql } from "drizzle-orm";
+import { eq, and, asc, gt, or, isNull, isNotNull, exists, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
@@ -16,7 +16,11 @@ import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,
 } from "./read-state";
-import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
+import {
+  readStateRevisionSelectColumns,
+  upsertReadStateRevisionsFromSelect,
+  type ReadStateRevisionSelectQuery,
+} from "./read-state-revision";
 import type { NotificationLevelValue } from "../../../constants/community";
 import {
   channelDefaultLevelSql,
@@ -344,28 +348,26 @@ export async function removeServerOverride(
   return { setting: row, readStateRevision };
 }
 
-const SERVER_DEFAULT_REVISION_BATCH_SIZE = 100;
+const DIRECT_REVISION_BATCH_SIZE = 500;
 
-async function drainRevisionBatches(
+async function drainDirectRevisionBatches(
   db: Database,
-  fetchPage: (cursorUserId: string | null) => Promise<Array<{ userId: string }>>,
-  onBatch?: (batchUserIds: string[]) => void,
+  buildPageSelect: (cursorUserId: string | null) => ReadStateRevisionSelectQuery,
+  onBatch?: (updated: Array<{ userId: string; revision: number }>) => void,
 ): Promise<Array<{ userId: string; revision: number }>> {
   const revisions: Array<{ userId: string; revision: number }> = [];
   let cursorUserId: string | null = null;
   for (;;) {
-    const rows = await fetchPage(cursorUserId);
-    if (rows.length === 0) break;
-    const batchUserIds = rows.map((row) => row.userId);
-    onBatch?.(batchUserIds);
-    const updated = await advanceReadStateRevisionsForUsersBuilder(
-      db,
-      batchUserIds,
-      sql<boolean>`1 = 1`,
-    );
+    const updated = await upsertReadStateRevisionsFromSelect(db, buildPageSelect(cursorUserId));
+    if (updated.length === 0) break;
+    onBatch?.(updated);
     revisions.push(...updated);
-    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
-    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
+    if (updated.length < DIRECT_REVISION_BATCH_SIZE) break;
+    let maxUserId = updated[0]!.userId;
+    for (const row of updated) {
+      if (row.userId > maxUserId) maxUserId = row.userId;
+    }
+    cursorUserId = maxUserId;
   }
   return revisions;
 }
@@ -374,11 +376,21 @@ export async function advanceReadStateRevisionsForServerDefaultNotificationChang
   db: Database,
   serverId: string,
 ): Promise<Array<{ userId: string; revision: number }>> {
-  return drainRevisionBatches(db, (cursorUserId) =>
+  const serverOverride = alias(communityNotificationSetting, "cns_srv_default_srv");
+  return drainDirectRevisionBatches(db, (cursorUserId) =>
     db
-      .select({ userId: communityServerMember.userId })
+      .select(readStateRevisionSelectColumns(communityServerMember.userId))
       .from(communityServerMember)
       .crossJoin(user)
+      .leftJoin(
+        serverOverride,
+        and(
+          eq(serverOverride.userId, communityServerMember.userId),
+          eq(serverOverride.serverId, serverId),
+          isNotNull(serverOverride.serverId),
+          isNull(serverOverride.channelId),
+        ),
+      )
       .where(
         and(
           eq(communityServerMember.serverId, serverId),
@@ -386,22 +398,11 @@ export async function advanceReadStateRevisionsForServerDefaultNotificationChang
           eq(user.id, communityServerMember.userId),
           sql`+${user.isBot} = 0`,
           sql`+${user.deletedAt} IS NULL`,
-          notExists(
-            db
-              .select({ id: communityNotificationSetting.id })
-              .from(communityNotificationSetting)
-              .where(
-                and(
-                  eq(communityNotificationSetting.userId, communityServerMember.userId),
-                  eq(communityNotificationSetting.serverId, serverId),
-                  isNull(communityNotificationSetting.channelId),
-                ),
-              ),
-          ),
+          isNull(serverOverride.id),
         ),
       )
       .orderBy(asc(communityServerMember.userId))
-      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE),
+      .limit(DIRECT_REVISION_BATCH_SIZE),
   );
 }
 
@@ -467,7 +468,7 @@ export async function advanceReadStateRevisionsForChannelDefaultNotificationChan
   const selectServerMemberCandidates = (extraWhere: ReturnType<typeof and>, limit: number) => {
     const joins = overrideJoinPredicates(communityServerMember.userId);
     return db
-      .select({ userId: communityServerMember.userId })
+      .select(readStateRevisionSelectColumns(communityServerMember.userId))
       .from(communityServerMember)
       .crossJoin(user)
       .leftJoin(serverOverride, joins.server)
@@ -480,11 +481,11 @@ export async function advanceReadStateRevisionsForChannelDefaultNotificationChan
   if (isPrivate) {
     let creatorHandled = !creatorId;
     const joins = overrideJoinPredicates(communityChannelMember.userId);
-    const revisions = await drainRevisionBatches(
+    const revisions = await drainDirectRevisionBatches(
       db,
       (cursorUserId) =>
         db
-          .select({ userId: communityChannelMember.userId })
+          .select(readStateRevisionSelectColumns(communityChannelMember.userId))
           .from(communityChannelMember)
           .crossJoin(communityServerMember)
           .crossJoin(user)
@@ -501,26 +502,28 @@ export async function advanceReadStateRevisionsForChannelDefaultNotificationChan
             ),
           )
           .orderBy(asc(communityChannelMember.userId))
-          .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE),
-      (batchUserIds) => {
-        if (creatorId && batchUserIds.includes(creatorId)) creatorHandled = true;
+          .limit(DIRECT_REVISION_BATCH_SIZE),
+      (updated) => {
+        if (creatorId && !creatorHandled && updated.some((row) => row.userId === creatorId)) {
+          creatorHandled = true;
+        }
       },
     );
 
     if (!creatorHandled && creatorId) {
-      const creatorRows = await selectServerMemberCandidates(eq(communityServerMember.userId, creatorId), 1);
-      if (creatorRows.length > 0) {
-        const updated = await advanceReadStateRevisionsForUsersBuilder(db, [creatorId], sql<boolean>`1 = 1`);
-        revisions.push(...updated);
-      }
+      const updated = await upsertReadStateRevisionsFromSelect(
+        db,
+        selectServerMemberCandidates(eq(communityServerMember.userId, creatorId), 1),
+      );
+      revisions.push(...updated);
     }
     return revisions;
   }
 
-  return drainRevisionBatches(db, (cursorUserId) =>
+  return drainDirectRevisionBatches(db, (cursorUserId) =>
     selectServerMemberCandidates(
       cursorUserId ? gt(communityServerMember.userId, cursorUserId) : undefined,
-      SERVER_DEFAULT_REVISION_BATCH_SIZE,
+      DIRECT_REVISION_BATCH_SIZE,
     ),
   );
 }

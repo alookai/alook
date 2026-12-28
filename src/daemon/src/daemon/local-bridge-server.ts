@@ -16,7 +16,7 @@ import { resolveLocalBridgeTokenPath } from "../credentials/local-paths.js";
 import type { Logger } from "../logger.js";
 import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
 
-export const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
+const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
 export const LOCAL_BRIDGE_EXPECTED_OWNER_HEADER = "x-alook-expected-owner";
 const DEFAULT_SOCKET_TIMEOUT_MS = 1_000;
 const STALE_PROBE_TIMEOUT_MS = 150;

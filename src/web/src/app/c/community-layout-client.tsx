@@ -1,5 +1,6 @@
 "use client"
 
+import { stripInternalRedirectQueryParams } from "@alook/shared/safe-redirect"
 import { useEffect, useState } from "react"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { discoverDocumentUpdate, isChunkLoadError, reloadForLatestDocument } from "@/lib/business-schema-lifecycle"
@@ -98,7 +99,9 @@ function CommunityAccountEntry({ pathname }: { pathname: string }) {
   useEffect(() => {
     if (!authoritative || currentUserId) return
     clearCommunityColdEntryAttempts()
-    const destination = `${pathname}${search ? `?${search}` : ""}${window.location.hash}`
+    const destination = stripInternalRedirectQueryParams(
+      `${pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+    )
     const redirect = () => router.replace(`/sign-in?${new URLSearchParams({ redirect: destination })}`)
     if (!invalid) { redirect(); return }
     let active = true

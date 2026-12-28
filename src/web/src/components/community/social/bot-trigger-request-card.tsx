@@ -97,7 +97,7 @@ function approveButtonLabel(
     case "allow_sender":
       return pending ? "Allowing…" : "Allow sender"
     case "delete":
-      return pending ? "Deleting…" : "Delete trigger"
+      return pending ? "Removing…" : "Remove connection"
   }
 }
 
@@ -313,7 +313,7 @@ export function BotTriggerRequestCard({
           return
         }
         if (!trimmedBotToken) {
-          setValidationError("Slack Bot User OAuth Token (xoxb-...) is required.")
+          setValidationError("Enter your Slack Bot Token (starts with xoxb-).")
           return
         }
       }
@@ -324,7 +324,7 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Verification key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
         )
         return
       }
@@ -334,7 +334,7 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Verification key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
         )
         return
       }
@@ -348,7 +348,7 @@ export function BotTriggerRequestCard({
           trimmedFeishuEncryptKey,
       )
       if (!anyCredentialProvided && effectiveRequest.update && !hasOtherUpdateFields(effectiveRequest.update)) {
-        setValidationError("Enter at least one updated credential before approving.")
+        setValidationError("Fill in at least one updated field before approving.")
         return
       }
     }
@@ -369,7 +369,7 @@ export function BotTriggerRequestCard({
 
     const parsedBody = BotTriggerDecisionSchema.safeParse(decisionBody)
     if (!parsedBody.success) {
-      setValidationError(parsedBody.error.issues[0]?.message ?? "Check the credentials and try again.")
+      setValidationError("Check the details you entered and try again.")
       return
     }
 
@@ -575,8 +575,8 @@ export function BotTriggerRequestCard({
                 id={`${idPrefix}-webhook-secret`}
                 label={
                   isUpdateCredentials
-                    ? "New Verification key"
-                    : "Verification key (optional — or paste after approving)"
+                    ? "Security key"
+                    : "Security key (optional — or paste after approving)"
                 }
                 testId={tid.botTriggerSigningSecretInput}
                 value={signingSecret}
@@ -588,7 +588,7 @@ export function BotTriggerRequestCard({
               />
               {!isUpdateCredentials ? (
                 <p className="text-xs leading-5 text-muted-foreground">
-                  Approve first to get the Trigger link, then paste the key from {meta.label} below.
+                  Approve first to get the connection link, then paste the security key from {meta.label} below.
                 </p>
               ) : null}
             </>
@@ -620,7 +620,7 @@ export function BotTriggerRequestCard({
           {revealedSecret ? (
             <CopyableWellField
               id={`${idPrefix}-revealed-secret`}
-              label="Verification key"
+              label="Security key"
               value={revealedSecret}
               testId={tid.botTriggerSecretValue}
               compact
@@ -812,14 +812,14 @@ export function BotTriggerRequestCard({
         ) : (
           <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
             {effectiveRequest.action === "delete"
-              ? "Trigger deleted."
+              ? "Connection removed."
               : effectiveRequest.action === "allow_sender"
                 ? effectiveRequest.result?.added === false
                   ? "Sender was already allowed."
                   : "Sender added to approved list."
                 : effectiveRequest.action === "update"
                   ? "Changes applied."
-                  : "Trigger created."}
+                  : "Connection set up."}
           </div>
         )
       ) : null}

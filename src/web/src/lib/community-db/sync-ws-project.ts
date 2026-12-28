@@ -1,18 +1,38 @@
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, FORUM_ARCHIVE_TAG, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  CommunityChannelResourceSchema,
+  FORUM_ARCHIVE_TAG,
+  isBotActivityActive,
+  type CommunityContract,
+  type CommunityUserCardRead,
+  type CommunityWsEvent,
+} from "@alook/shared"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
-import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
+import {
+  communityUserProfilePatch,
+  patchProfilePreservingGlobalBot,
+  writeCommunityProfilePatches,
+} from "@/lib/community/social/profile-seed"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectCommunityMessageCreate } from "@/lib/community/messages/message-wire"
+import { clearTypingIndicator, clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { communityKeys } from "@/lib/query-keys"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { pruneBotMarksQueries, retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
+
+function resolveChannelServerId(registry: CommunityDbRegistry, channelId: string): string | null | undefined {
+  return registry.collections.channels.get(channelId)?.serverId
+    ?? registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
+}
 
 function maskCachedMemberQueriesForBot(
   registry: CommunityDbRegistry,
@@ -20,31 +40,86 @@ function maskCachedMemberQueriesForBot(
   userId: string,
   maskToHuman: boolean,
   serverId?: string,
-) {
+): boolean {
   type MemberEntry = { userId: string; isBot?: boolean; statusEmoji?: string | null; statusText?: string | null }
   const maskList = (list?: MemberEntry[]) =>
     list?.map((m) => (m.userId === userId ? { ...m, isBot: false, statusEmoji: undefined, statusText: undefined } : m))
+  const matchesTarget = (list?: MemberEntry[]) =>
+    list?.some((m) => m.userId === userId && (maskToHuman || m.isBot !== true)) ?? false
+  let touched = false
   for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
     const [, scope, scopeId, leaf] = query.queryKey
     if (scope === "servers" && leaf === "members") {
       if (serverId !== undefined && scopeId !== serverId) continue
       const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
-      if (!data?.pages?.some((p) => p.members?.some((m) => m.userId === userId))) continue
+      if (!data?.pages?.some((p) => matchesTarget(p.members))) continue
       if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, pages: data.pages.map((p) => ({ ...p, members: maskList(p.members) })) })
     } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
-      if (serverId !== undefined) {
-        const channelId = String(scopeId)
-        const chServerId = registry.collections.channels.get(channelId)?.serverId
-          ?? registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
-        if (chServerId !== serverId) continue
-      }
+      if (serverId !== undefined && resolveChannelServerId(registry, String(scopeId)) !== serverId) continue
       const data = query.state.data as { members?: MemberEntry[] } | undefined
-      if (!data?.members?.some((m) => m.userId === userId)) continue
+      if (!data?.members || !matchesTarget(data.members)) continue
       if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
     } else {
       continue
     }
+    touched = true
     void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+  }
+  return touched
+}
+
+function hasCachedBotStateForUser(
+  registry: CommunityDbRegistry,
+  queryClient: QueryClient,
+  userId: string,
+): boolean {
+  for (const users of registry.runtime.ui.get().typingByScope.values()) {
+    if (users.has(userId)) return true
+  }
+  type MemberEntry = { userId: string; isBot?: boolean }
+  const hasBotMember = (list?: MemberEntry[]) =>
+    list?.some((m) => m.userId === userId && m.isBot === true) ?? false
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
+    const [, scope, scopeId, leaf] = query.queryKey
+    if (scope === "profile" && scopeId === userId) {
+      if ((query.state.data as CommunityUserCardRead | undefined)?.kind === "bot") return true
+    } else if (scope === "servers" && leaf === "members") {
+      const data = query.state.data as { pages?: Array<{ members?: MemberEntry[] }> } | undefined
+      if (data?.pages?.some((p) => hasBotMember(p.members))) return true
+    } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
+      const data = query.state.data as { members?: MemberEntry[] } | undefined
+      if (hasBotMember(data?.members)) return true
+    }
+  }
+  return false
+}
+
+function invalidateHiddenBotServerSurfaces(
+  registry: CommunityDbRegistry,
+  queryClient: QueryClient,
+  userId: string,
+  serverId?: string,
+) {
+  if (serverId === undefined) {
+    clearTypingIndicatorForUser(queryClient, userId)
+  } else {
+    const scopesToClear: string[] = []
+    for (const [scopeKey, users] of registry.runtime.ui.get().typingByScope) {
+      if (!users.has(userId) || !scopeKey.startsWith("ch:")) continue
+      if (resolveChannelServerId(registry, scopeKey.slice(3)) === serverId) {
+        scopesToClear.push(scopeKey)
+      }
+    }
+    for (const scopeKey of scopesToClear) clearTypingIndicator(queryClient, scopeKey, userId)
+  }
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ["community"] })) {
+    const [, scope, scopeId, leaf] = query.queryKey
+    const isServerBans = scope === "servers" && leaf === "bans"
+      && (serverId === undefined || scopeId === serverId)
+    const isChannelSurface = scope === "channel" && (leaf === "permissions" || leaf === "posters")
+      && (serverId === undefined || resolveChannelServerId(registry, String(scopeId)) === serverId)
+    if (!isServerBans && !isChannelSurface) continue
+    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" })
   }
 }
 
@@ -85,6 +160,14 @@ export function applySoftDeletedMessageToDb(
     void registry.queryClient.cancelQueries({ queryKey: key, exact: true })
     registry.queryClient.removeQueries({ queryKey: key, exact: true })
   }
+  registry.queryClient.setQueryData<{ marked?: Array<{ m?: { id?: string } }> }>(
+    communityKeys.inboxMarked(),
+    (prev) => {
+      if (!prev?.marked?.some((row) => row.m?.id === input.messageId)) return prev
+      return { ...prev, marked: prev.marked.filter((row) => row.m?.id !== input.messageId) }
+    },
+  )
+  pruneBotMarksQueries(registry.queryClient, (mark) => mark.m?.id === input.messageId)
 
   const pendingReply = registry.runtime.ui.get().pendingReply
   if (pendingReply && pendingReply.target.id === input.messageId) {
@@ -204,6 +287,17 @@ export function projectCommunityWsEventToDb(
       removeSettledCommunityFriendCommands(queryClient, retired)
       return
     }
+    case "community:friend.unblock": {
+      recordEventWrites(registry, "friendships", [`user:${event.userId}`])
+      if (event.unblockedByViewer === true) {
+        deleteRows(
+          registry,
+          "friendships",
+          (row) => row.userId === event.userId && row.kind === "blocked",
+        )
+      }
+      return
+    }
     case "community:message.create": {
       const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
@@ -230,13 +324,33 @@ export function projectCommunityWsEventToDb(
         ...(event.serverSetup !== undefined ? { serverSetup: event.serverSetup } : {}),
         ...(event.botTrigger !== undefined ? { botTrigger: event.botTrigger } : {}),
       }
+      const nextEmailApproval = event.emailSendApproval
+      const fields = [
+        ...Object.keys(changes),
+        ...(nextEmailApproval !== undefined ? ["embeds"] : []),
+      ]
       patchRows(
         registry,
         "messages",
-        (row) => row.channelId === event.channelId ? { ...row, ...changes } : row,
+        (row) => {
+          if (row.channelId !== event.channelId) return row
+          if (nextEmailApproval === undefined) return { ...row, ...changes }
+          const existing = Array.isArray(row.embeds) ? row.embeds : []
+          const isApproval = (item: unknown) =>
+            Boolean(
+              item
+              && typeof item === "object"
+              && (item as { kind?: unknown }).kind === "email_send_approval"
+              && (item as { approvalId?: unknown }).approvalId === nextEmailApproval.approvalId,
+            )
+          const embeds = existing.some(isApproval)
+            ? existing.map((item) => (isApproval(item) ? nextEmailApproval : item))
+            : [...existing, nextEmailApproval]
+          return { ...row, ...changes, embeds }
+        },
         (row) => row.id === event.messageId && row.channelId === event.channelId,
         [event.messageId],
-        Object.keys(changes),
+        fields,
       )
       return
     }
@@ -262,6 +376,9 @@ export function projectCommunityWsEventToDb(
       return
     case "community:channel.child_create": {
       const full = CommunityChannelResourceSchema.parse(event.channel)
+      if (normalizeSidechatTopic(full.name)) {
+        registry.runtime.ws.actions.setChannelTitle(full.id, full.name)
+      }
       const parent = collectionRows(registry, "channels").find(row => row.id === event.parentChannelId)
       if (!parent || (parent.serverId === null && parent.type !== "group_dm" && parent.type !== "dm")) return
       if (full.serverId !== parent.serverId || full.parentChannelId !== parent.id || full.parentMessageId !== event.parentMessageId) throw new Error("Child channel scope mismatch")
@@ -277,6 +394,12 @@ export function projectCommunityWsEventToDb(
       return
     }
     case "community:channel.child_update": {
+      if (event.changes.name !== undefined) {
+        registry.runtime.ws.actions.setChannelTitle(
+          event.channelId,
+          normalizeSidechatTopic(event.changes.name) || null,
+        )
+      }
       const archived = event.changes.archived === true || (event.changes.tags?.includes(FORUM_ARCHIVE_TAG) ?? false)
       patchRows(
         registry,
@@ -318,6 +441,15 @@ export function projectCommunityWsEventToDb(
       return
     }
     case "community:channel.update":
+      if (
+        event.changes.name !== undefined
+        && registry.runtime.ws.get().channelTitleById.has(event.channelId)
+      ) {
+        registry.runtime.ws.actions.setChannelTitle(
+          event.channelId,
+          normalizeSidechatTopic(event.changes.name) || null,
+        )
+      }
       patchRows(
         registry,
         "channels",
@@ -328,6 +460,7 @@ export function projectCommunityWsEventToDb(
       )
       return
     case "community:channel.delete": {
+      registry.runtime.ws.actions.deleteChannelTitles([event.channelId])
       const parent = event.parentChannelId
         ? collectionRows(registry, "channels").find((row) => row.id === event.parentChannelId)
         : undefined
@@ -401,7 +534,7 @@ export function projectCommunityWsEventToDb(
       )
       return
     }
-    case "community:member.join":
+    case "community:member.join": {
       upsertRows(registry, "serverMemberships", [{
         id: serverMembershipKey(event.serverId, event.member.userId),
         serverId: event.serverId,
@@ -411,13 +544,25 @@ export function projectCommunityWsEventToDb(
         joinedAt: event.member.joinedAt,
         viewer: event.member.userId === registry.accountId,
       }])
-      void writeCommunityProfilePatches([communityUserProfilePatch(event.member.userId, {
+      const memberPatch = {
         name: event.member.name,
         discriminator: event.member.discriminator,
-        ...(event.member.avatar === undefined ? {} : { avatar: canonicalUserImage(event.member.userId, event.member.avatar, event.member.avatarVersion) }),
+        ...(event.member.avatar === undefined
+          ? {}
+          : { avatar: canonicalUserImage(event.member.userId, event.member.avatar, event.member.avatarVersion) }),
         avatarVersion: event.member.avatarVersion,
-      })], registry, { event: true })
+        ...(event.member.kind !== undefined ? { kind: event.member.kind } : {}),
+      }
+      void writeCommunityProfilePatches([
+        patchProfilePreservingGlobalBot(
+          registry,
+          event.member.userId,
+          memberPatch,
+          () => communityUserProfilePatch(event.member.userId, memberPatch),
+        ),
+      ], registry, { event: true })
       return
+    }
     case "community:member.leave": {
       void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
       if (event.userId !== registry.accountId) {
@@ -447,6 +592,30 @@ export function projectCommunityWsEventToDb(
       const changeKeys = Object.keys(event.changes)
       if (changeKeys.length === 0 && event.userId) {
         maskCachedMemberQueriesForBot(registry, queryClient, event.userId, true, event.serverId)
+        invalidateHiddenBotServerSurfaces(registry, queryClient, event.userId, event.serverId)
+        const profileKey = communityKeys.profile(event.userId, event.serverId)
+        queryClient.removeQueries({ queryKey: profileKey, exact: true, type: "inactive" })
+        const activeCard = queryClient.getQueryData<CommunityUserCardRead>(profileKey)
+        if (activeCard?.kind === "bot" && !activeCard.ownedByViewer) {
+          queryClient.setQueryData<CommunityUserCardRead>(profileKey, {
+            id: activeCard.id,
+            name: activeCard.name,
+            discriminator: activeCard.discriminator,
+            image: activeCard.image,
+            avatarVersion: activeCard.avatarVersion,
+            aboutMe: "",
+            bannerColor: activeCard.bannerColor,
+            statusEmoji: null,
+            statusText: null,
+            mutualServers: activeCard.mutualServers,
+            kind: "human",
+          })
+        }
+        void queryClient.invalidateQueries({
+          queryKey: profileKey,
+          exact: true,
+          refetchType: "active",
+        })
         return
       }
       patchRows(
@@ -460,13 +629,16 @@ export function projectCommunityWsEventToDb(
       )
       return
     }
-    case "community:status.update":
-      if (
+    case "community:status.update": {
+      const isBotStatus =
         event.isBot === true
         || registry.collections.profiles.get(event.userId)?.kind === "bot"
         || registry.runtime.ws.get().botActivityById.has(event.userId)
-      ) {
+      if (isBotStatus) {
         registry.runtime.ws.actions.setBotActivity(event.userId, event.statusEmoji, event.statusText)
+        if (!isBotActivityActive(event.statusEmoji, event.statusText)) {
+          clearTypingIndicatorForUser(queryClient, event.userId)
+        }
       }
       projectProfilePatch(registry, event.userId, {
         status: {
@@ -475,6 +647,7 @@ export function projectCommunityWsEventToDb(
         },
       })
       return
+    }
     case "community:identity.update":
       projectProfilePatch(registry, event.userId, {
         avatar: {
@@ -484,11 +657,15 @@ export function projectCommunityWsEventToDb(
       })
       return
     case "community:profile.update": {
-      const existingProfile = registry.collections.profiles.get(event.userId)
+      const existingProfile = readCommunityCollectionRow(registry, "profiles", event.userId)
       const prevKind = existingProfile?.kind
       const isOwnedByViewer =
         existingProfile?.ownedByViewer === true
-        || (existingProfile?.kind === "bot" && Boolean(existingProfile.ownerUserId) && existingProfile.ownerUserId === registry.accountId)
+        || (
+          existingProfile?.kind === "bot"
+          && Boolean(existingProfile.ownerUserId)
+          && existingProfile.ownerUserId === registry.accountId
+        )
       const preserveOwnGlobalBot = event.kind === "human" && isOwnedByViewer
       if (!preserveOwnGlobalBot) {
         if (event.kind === "human") {
@@ -505,9 +682,32 @@ export function projectCommunityWsEventToDb(
           },
         })
       }
-      if (preserveOwnGlobalBot || (prevKind !== undefined && prevKind !== event.kind)) {
-        maskCachedMemberQueriesForBot(registry, queryClient, event.userId, event.kind !== "bot")
-        void queryClient.invalidateQueries({ queryKey: ["community", "profile", event.userId] }, { cancelRefetch: false })
+      const kindFlipped = prevKind !== undefined && prevKind !== event.kind
+      const coldHideHasBotState =
+        event.kind === "human"
+        && !preserveOwnGlobalBot
+        && prevKind === undefined
+        && hasCachedBotStateForUser(registry, queryClient, event.userId)
+      if (preserveOwnGlobalBot || kindFlipped || coldHideHasBotState || event.kind === "bot") {
+        const touchedMembers = maskCachedMemberQueriesForBot(
+          registry,
+          queryClient,
+          event.userId,
+          event.kind !== "bot",
+        )
+        if (event.kind === "human" && !preserveOwnGlobalBot) {
+          invalidateHiddenBotServerSurfaces(registry, queryClient, event.userId)
+        }
+        const hasMaskedCard = event.kind === "bot" && queryClient
+          .getQueryCache()
+          .findAll({ queryKey: ["community", "profile", event.userId] })
+          .some((q) => (q.state.data as CommunityUserCardRead | undefined)?.kind === "human")
+        if (preserveOwnGlobalBot || kindFlipped || coldHideHasBotState || touchedMembers || hasMaskedCard) {
+          void queryClient.invalidateQueries(
+            { queryKey: ["community", "profile", event.userId] },
+            { cancelRefetch: false },
+          )
+        }
       }
       return
     }

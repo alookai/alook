@@ -3,8 +3,8 @@ import type { AuditEvent, AuditKind } from "@/lib/community/models/audit"
 const SUMMARY_BY_KIND: Record<AuditKind, string> = {
   cli_invocation: "Ran an action",
   tool_call: "Used a tool",
-  text: "Completed text output",
-  thinking: "Updated its reasoning",
+  text: "Finished replying",
+  thinking: "Thinking",
   turn_interrupt: "Stopping current reply",
   wake_trigger: "Woke for a new message",
   session_reset: "Fresh chat requested",
@@ -39,36 +39,36 @@ export function summarizeAuditEvent(
   return SUMMARY_BY_KIND[event.kind]
 }
 
-const ALOOK_ACTION_BY_SUBCOMMAND: Record<string, string> = {
-  send: "Sent a message",
-  externalSend: "Sent a message",
-  read: "Read channel history",
-  resolve: "Read channel history",
-  reactAdd: "Reacted to a message",
-  messagePropertyList: "Checked message details",
-  markSet: "Marked a message",
-  markRemove: "Unmarked a message",
-  markList: "Checked marked messages",
-  channelMember: "Checked channel members",
-  attachmentUpload: "Uploaded a file",
-  attachmentDownload: "Downloaded a file",
-  listMembers: "Checked server members",
-  listChannels: "Checked channels",
-  listFriends: "Checked friends",
-  friendRequest: "Sent a friend request",
-  friendRemove: "Removed a friend",
-  inboxPull: "Checked inbox",
-  inboxSnapshot: "Checked inbox",
-  profileBioUpdate: "Updated profile",
-  profileAvatarUpdate: "Updated profile",
-  commit: "Saved a note",
-  memoryCommit: "Saved a note",
-  pageWrite: "Updated a page",
-  pageUpload: "Uploaded a page",
-  pageRead: "Read a page",
-  pageList: "Checked pages",
-  nap: "Started a fresh chat",
-}
+const ALOOK_ACTION_BY_SUBCOMMAND: ReadonlyMap<string, string> = new Map([
+  ["send", "Sent a message"],
+  ["externalSend", "Sent a message"],
+  ["read", "Read channel history"],
+  ["resolve", "Read channel history"],
+  ["reactAdd", "Reacted to a message"],
+  ["messagePropertyList", "Checked message details"],
+  ["markSet", "Marked a message"],
+  ["markRemove", "Unmarked a message"],
+  ["markList", "Checked marked messages"],
+  ["channelMember", "Checked channel members"],
+  ["attachmentUpload", "Uploaded a file"],
+  ["attachmentDownload", "Downloaded a file"],
+  ["listMembers", "Checked server members"],
+  ["listChannels", "Checked channels"],
+  ["listFriends", "Checked friends"],
+  ["friendRequest", "Sent a friend request"],
+  ["friendRemove", "Removed a friend"],
+  ["inboxPull", "Checked inbox"],
+  ["inboxSnapshot", "Checked inbox"],
+  ["profileBioUpdate", "Updated profile"],
+  ["profileAvatarUpdate", "Updated profile"],
+  ["commit", "Saved a note"],
+  ["memoryCommit", "Saved a note"],
+  ["pageWrite", "Updated a page"],
+  ["pageUpload", "Uploaded a page"],
+  ["pageRead", "Read a page"],
+  ["pageList", "Checked pages"],
+  ["nap", "Started a fresh chat"],
+])
 
 export function formatAlookAuditCommand(payload: unknown): string {
   const subcommand = payload && typeof payload === "object" && "subcommand" in payload
@@ -92,22 +92,46 @@ export function formatAlookAuditCommand(payload: unknown): string {
     if (propertyType === "tag") return "Removed a tag"
     return "Updated a message"
   }
-  const mapped = ALOOK_ACTION_BY_SUBCOMMAND[subcommand]
-  if (mapped) return mapped
-  const words = wordsFromCamelCase(subcommand).trim()
-  return words ? `${words.slice(0, 1).toUpperCase()}${words.slice(1)}` : "Ran an action"
+  const mapped = ALOOK_ACTION_BY_SUBCOMMAND.get(subcommand)
+  return mapped ?? "Ran an action"
 }
+
+const TOOL_LABELS: ReadonlyMap<string, string> = new Map([
+  ["read", "Read a file"],
+  ["read_file", "Read a file"],
+  ["view_file", "Read a file"],
+  ["write", "Edited a file"],
+  ["write_file", "Edited a file"],
+  ["edit", "Edited a file"],
+  ["edit_file", "Edited a file"],
+  ["replace_file_content", "Edited a file"],
+  ["multi_replace_file_content", "Edited a file"],
+  ["apply_patch", "Edited a file"],
+  ["bash", "Ran a command"],
+  ["shell", "Ran a command"],
+  ["exec", "Ran a command"],
+  ["exec_command", "Ran a command"],
+  ["run_command", "Ran a command"],
+  ["terminal", "Ran a command"],
+  ["grep", "Searched files"],
+  ["grep_search", "Searched files"],
+  ["glob", "Searched files"],
+  ["find", "Searched files"],
+  ["find_by_name", "Searched files"],
+  ["list_dir", "Searched files"],
+  ["search", "Searched files"],
+  ["web_search", "Searched the web"],
+  ["search_web", "Searched the web"],
+  ["web_fetch", "Checked a web page"],
+  ["fetch", "Checked a web page"],
+])
 
 export function formatAuditToolName(payload: unknown): string {
   const name = payload && typeof payload === "object" && "name" in payload
     && typeof payload.name === "string"
     ? payload.name.trim().toLowerCase()
     : ""
-  return name || "tool"
-}
-
-function wordsFromCamelCase(value: string): string {
-  return value.replace(/([a-z\d])([A-Z])/g, "$1 $2").toLowerCase()
+  return TOOL_LABELS.get(name) ?? "Used a tool"
 }
 
 export function formatAuditPreviewTime(iso: string): string {

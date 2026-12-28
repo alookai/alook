@@ -78,12 +78,12 @@ export function ConversationResolutionPendingFrame({
     <main
       data-testid={tid.conversationResolutionPending}
       aria-busy="true"
-      aria-label="Resolving conversation"
+      aria-label="Loading conversation"
       data-community-conversation-subtype="unknown"
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <UnresolvedMainSkeleton />
-      <span className="sr-only">Resolving conversation</span>
+      <span className="sr-only">Loading conversation</span>
     </main>
   )
 }

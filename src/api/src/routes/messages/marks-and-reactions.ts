@@ -1,8 +1,13 @@
-import { canonicalCommunityUserImage, parseCommunityReactionDetailsRead } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  parseCommunityReactionDetailsRead,
+  WS_EVENTS,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
 import {
   authorizeReaction,
@@ -74,6 +79,12 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
       channelId: body.channelId,
       messageId,
     })
+    void broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+      type: WS_EVENTS.MESSAGE_MARK_CHANGED,
+      messageId,
+      channelId: body.channelId,
+      marked: true,
+    })
 
     return c.json({ ok: true })
   })
@@ -83,7 +94,15 @@ export const messageMarksAndReactionsRoutes = new Hono<AppEnv>()
     if (!messageId) return c.json({ error: "missing message id" }, 400)
     const userId = c.get("humanAuth")!.userId
 
-    await queries.communityMessageMark.unmarkMessage(db, { userId, messageId })
+    const removed = await queries.communityMessageMark.unmarkMessage(db, { userId, messageId })
+    if (removed) {
+      void broadcastToUserSafe(makeFanoutDeps(c, db), userId, {
+        type: WS_EVENTS.MESSAGE_MARK_CHANGED,
+        messageId,
+        channelId: removed.channelId,
+        marked: false,
+      })
+    }
     return c.json({ ok: true })
   })
   .get("/:id/reactions", requireCommunityActor(), async (c) => {

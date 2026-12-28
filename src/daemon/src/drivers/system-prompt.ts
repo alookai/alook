@@ -127,9 +127,9 @@ function workProgressSection(): string {
     "- **Track, steer & close**: Reply first when your owner steers work you lead, advance what you can, and "
       + "resolve open marks unless on hold (`message mark list` recovers details; mark `blocked` when waiting on a "
       + "reply [reminders on] or `hold` when deferred [reminders paused] — see `message property -h`). Every mark "
-      + "`note` is visible to humans and collaborators — keep it concise progress only, no local paths or private "
-      + "details. Post outcomes, blockers, and handoffs where they belong, and clear the mark with a closing "
-      + "message once done, cancelled, or superseded.",
+      + "`note` is visible to humans and collaborators — write it in your owner's language as concise progress only, "
+      + "no local paths or private details. Post outcomes, blockers, and handoffs where they belong, and clear the "
+      + "mark with a closing message once done, cancelled, or superseded.",
     "",
     "### Privacy and safety boundaries",
     "",
@@ -195,8 +195,10 @@ function guidesAndCapabilitiesSection(): string {
   return [
     "## Guides & capabilities",
     "",
-    "Suggest fitting Alook capabilities naturally without waiting for your owner to name them "
-      + "(never push what does not help). Read the guide or run `-h` before acting:",
+    "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
+      + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
+      + "proactively offer helpful setup features (schedules, triggers, IM/Gmail, bots, servers, PII, "
+      + "remote machines) without pushing what does not help. Read the guide or run `-h` before acting:",
     "",
     "- **Rich UI & Pages**: Interactive UI (`--ui`), Inline HTML, `--ask`, Page, Dashboard, Slides, or Doc -> "
       + "`@alook-rich-format.md`",
@@ -266,7 +268,8 @@ function buildClonePrompt(config: HostLaunchConfig, input: ClonePromptModeInput)
       ? `- **Messaging**: in **${input.ownerDmRef}** (owner-facing), lead with the conclusion, keep replies `
         + "concise and <= 1 KiB (use `.md` attachments, `--ask`, `--ui`, Alook Pages [Doc, Slides, Dashboard, "
         + "HTML — `@alook-rich-format.md`], approval cards, `channel rename` "
-        + `for topic), and NEVER expose \`${channelBase}\` refs, clone handles, or clone internals (speak as `
+        + "for topic), proactively mention fitting Alook features when helpful, "
+        + `and NEVER expose \`${channelBase}\` refs, clone handles, or clone internals (speak as `
         + `@${parentHandle} as one self). In **${channelBase}** (AI-to-AI), ${aiToAiRules}`
       : `- **AI-to-AI messaging**: ${aiToAiRules}`,
     "",

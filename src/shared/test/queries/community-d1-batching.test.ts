@@ -9,6 +9,7 @@ import {
   communityMessageAttachment,
   communityMessageTag,
   communityPin,
+  communityQuestionTodo,
   communityReaction,
   communityReadStateRevision,
   communityUserProfile,
@@ -308,8 +309,8 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       target: [accountChannelCursor.accountId, accountChannelCursor.channelId],
       set: { readSeq: 1, readMessageId: "m-read", readAt: msgIso, hasUnread: 0 },
     });
-    await setChannelLevel(db, { userId: "alice", channelId: "th-mentions", level: "mentions" });
-    await setChannelLevel(db, { userId: "alice", channelId: "th-nothing", level: "nothing" });
+    await setChannelLevel(db, { userId: "alice", channelId: "th-mentions", level: "mentions", actorKind: "human" });
+    await setChannelLevel(db, { userId: "alice", channelId: "th-nothing", level: "nothing", actorKind: "human" });
 
     await db.insert(communityAttachment).values([
       { id: "att-1", uploaderId: "bob", r2Key: "k1", filename: "a.png", contentType: "image/png", size: 100, createdAt: oldIso },
@@ -980,6 +981,168 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       );
       expect(hydrated[0]?.channel).toBe("/alook#5620/general/#42");
       expect(loggedSql).toHaveLength(0);
+    } finally {
+      loggedHandle.sqlite.close();
+    }
+  });
+
+  it("batchReadResourceBundle enforces reply scope/deletion/dedup and single-query question hydration", async () => {
+    const logged: Array<{ sql: string; params: unknown[] }> = [];
+    const loggedHandle = createMigratedDb({
+      foreignKeys: false,
+      logQuery: (sqlText, params) => logged.push({ sql: sqlText, params }),
+    });
+    try {
+      const ldb = loggedHandle.db;
+      const lsql = loggedHandle.sqlite;
+      const t0 = "2026-03-01T00:00:00.000Z";
+      await seedUsers(ldb, [
+        { id: "alice", name: "Alice", discriminator: "0001" },
+        { id: "bob", name: "Bob", discriminator: "0002" },
+      ]);
+      await seedServers(ldb, [{ id: "srv-b", name: "S", discriminator: "1001", ownerId: "alice" }]);
+      await seedChannels(ldb, [
+        { id: "ch-b", serverId: "srv-b", name: "gen", type: "text" },
+        { id: "ch-b2", serverId: "srv-b", name: "ops", type: "text" },
+        { id: "ch-secret", serverId: "srv-b", name: "secret", type: "text" },
+      ]);
+      await seedMessages(ldb, [
+        { id: "m-orig", channelId: "ch-b", authorId: "bob", content: "Orig", seq: 1, createdAt: t0 },
+        { id: "m-rep", channelId: "ch-b", authorId: "bob", content: "Rep", seq: 2, createdAt: t0 },
+        { id: "m-q", channelId: "ch-b", authorId: "bob", content: "Q?", seq: 3, createdAt: t0 },
+        { id: "m-q-ans", channelId: "ch-b", authorId: "alice", content: "A!", seq: 4, createdAt: t0 },
+        { id: "m-del", channelId: "ch-b", authorId: "bob", content: "Del", seq: 5, createdAt: t0 },
+        { id: "m-rep-del", channelId: "ch-b", authorId: "bob", content: "RD", seq: 6, createdAt: t0 },
+        { id: "m-rep-xch", channelId: "ch-b", authorId: "bob", content: "RX", seq: 7, createdAt: t0 },
+        { id: "m-q2", channelId: "ch-b2", authorId: "bob", content: "Q2?", seq: 1, createdAt: t0 },
+        { id: "m-q2-ans", channelId: "ch-b2", authorId: "bob", content: "A2!", seq: 2, createdAt: t0 },
+        { id: "m-secret", channelId: "ch-secret", authorId: "bob", content: "Sec", seq: 1, createdAt: t0 },
+        { id: "m-sec-ans", channelId: "ch-secret", authorId: "bob", content: "SA", seq: 2, createdAt: t0 },
+      ]);
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-orig' WHERE id = 'm-rep'`).run();
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-q' WHERE id = 'm-q-ans'`).run();
+      lsql.prepare(`UPDATE community_message SET deleted_at = '${t0}' WHERE id = 'm-del'`).run();
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-del' WHERE id = 'm-rep-del'`).run();
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-secret' WHERE id = 'm-rep-xch'`).run();
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-q2' WHERE id = 'm-q2-ans'`).run();
+      lsql.prepare(`UPDATE community_message SET reply_to_id = 'm-secret' WHERE id = 'm-sec-ans'`).run();
+      await ldb.insert(communityAttachment).values([
+        {
+          id: "att-b1",
+          uploaderId: "bob",
+          r2Key: "u/b1.png",
+          filename: "b1.png",
+          contentType: "image/png",
+          size: 64,
+          createdAt: t0,
+        },
+        {
+          id: "att-del",
+          uploaderId: "bob",
+          r2Key: "u/d.png",
+          filename: "d.png",
+          contentType: "image/png",
+          size: 64,
+          createdAt: t0,
+        },
+        {
+          id: "att-sec",
+          uploaderId: "bob",
+          r2Key: "u/s.png",
+          filename: "s.png",
+          contentType: "image/png",
+          size: 64,
+          createdAt: t0,
+        },
+      ]);
+      await ldb.insert(communityMessageAttachment).values([
+        { messageId: "m-orig", attachmentId: "att-b1", position: 0 },
+        { messageId: "m-del", attachmentId: "att-del", position: 0 },
+        { messageId: "m-secret", attachmentId: "att-sec", position: 0 },
+      ]);
+      await ldb.insert(communityReaction).values([
+        { id: "rx-b1", messageId: "m-orig", userId: "alice", emoji: "👍", createdAt: t0 },
+        { id: "rx-del", messageId: "m-del", userId: "alice", emoji: "🔥", createdAt: t0 },
+        { id: "rx-sec", messageId: "m-secret", userId: "bob", emoji: "🔒", createdAt: t0 },
+      ]);
+      await ldb.insert(communityQuestionTodo).values([
+        { userId: "alice", messageId: "m-q", channelId: "ch-b", createdAt: t0, dismissedAt: t0 },
+        { userId: "alice", messageId: "m-secret", channelId: "ch-secret", createdAt: t0, dismissedAt: t0 },
+      ]);
+
+      // Non-overlap case: m-orig is ONLY a reply target (not in contextMessageIds) -> reply media fetched & merged.
+      const inferredOnly = await batchReadResourceBundle(ldb, {
+        viewerId: "alice",
+        messageIdsToFetch: ["m-rep", "m-q", "m-rep-del", "m-rep-xch"],
+        allowedChannelIds: ["ch-b", "ch-b2"],
+        serverIds: [],
+        categoryIds: [],
+        dmIds: [],
+        initialProfileIds: ["alice", "bob"],
+        contextMessageIds: ["m-rep", "m-q", "m-rep-del", "m-rep-xch"],
+        contextReplyToIds: [],
+      });
+      expect(inferredOnly.contextAttachments.map((a) => `${a.messageId}:${a.id}`)).toEqual(["m-orig:att-b1"]);
+      expect(inferredOnly.contextReactionsByMessage["m-orig"]?.[0]?.emoji).toBe("👍");
+      expect(inferredOnly.contextReactionsByMessage["m-del"]).toBeUndefined();
+      expect(inferredOnly.contextReactionsByMessage["m-secret"]).toBeUndefined();
+
+      logged.length = 0;
+      const bundle = await batchReadResourceBundle(ldb, {
+        viewerId: "alice",
+        messageIdsToFetch: ["m-orig", "m-rep", "m-q", "m-rep-del", "m-rep-xch"],
+        allowedChannelIds: ["ch-b", "ch-b2"],
+        serverIds: [],
+        categoryIds: [],
+        dmIds: [],
+        initialProfileIds: ["alice", "bob"],
+        contextMessageIds: ["m-orig", "m-rep", "m-q", "m-rep-del", "m-rep-xch"],
+        contextReplyToIds: [],
+        contextQuestionMessages: [
+          { id: "m-q", channelId: "ch-b" },
+          { id: "m-q", channelId: "ch-b" },
+          { id: "m-q2", channelId: "ch-b2" },
+          { id: "m-secret", channelId: "ch-secret" },
+          { id: "", channelId: "ch-b" },
+        ],
+      });
+      // P0-1: root + reply target overlap never duplicates m-orig:att-b1
+      expect(bundle.contextAttachments.map((a) => `${a.messageId}:${a.id}`)).toEqual(["m-orig:att-b1"]);
+      // P0-2: soft-deleted reply keeps in-scope stub, leaks 0 media; cross-channel target leaks nothing
+      expect(bundle.contextReplyRows.map((m) => m.id).sort()).toEqual(["m-del", "m-orig"]);
+      expect(bundle.contextReactionsByMessage["m-orig"]?.[0]?.emoji).toBe("👍");
+      expect(bundle.contextReactionsByMessage["m-del"]).toBeUndefined();
+      expect(bundle.contextReactionsByMessage["m-secret"]).toBeUndefined();
+      expect(bundle.contextIncludesReplyMedia).toBe(true);
+      // P1-2: unauthorized channel target ignored, multi-channel targets run in 1 SQL using reply index
+      expect([...(bundle.contextDismissedQuestionMessageIds ?? [])]).toEqual(["m-q"]);
+      expect(bundle.contextRespondedUserIdsByMessageId?.get("m-q")).toEqual(["alice"]);
+      expect(bundle.contextRespondedUserIdsByMessageId?.get("m-q2")).toEqual(["bob"]);
+      expect(bundle.contextRespondedUserIdsByMessageId?.has("m-secret")).toBe(false);
+      const replierQueries = logged.filter((q) => q.sql.includes("AS q_target"));
+      expect(replierQueries).toHaveLength(1);
+      const eqp = lsql
+        .prepare(`EXPLAIN QUERY PLAN ${replierQueries[0]!.sql}`)
+        .all(...replierQueries[0]!.params) as Array<{ detail: string }>;
+      const replyIdxRe =
+        /idx_(?:community_message_channel_reply_author|message_channel_reply_seq) \(channel_id=\? AND reply_to_id=\?\)/;
+      expect(eqp.some((r) => replyIdxRe.test(r.detail))).toBe(true);
+      expect(eqp.some((r) => r.detail.includes("TEMP B-TREE"))).toBe(false);
+
+      const emptyQ = await batchReadResourceBundle(ldb, {
+        viewerId: "alice",
+        messageIdsToFetch: [],
+        allowedChannelIds: ["ch-b"],
+        serverIds: [],
+        categoryIds: [],
+        dmIds: [],
+        initialProfileIds: [],
+        contextMessageIds: [],
+        contextReplyToIds: [],
+        contextQuestionMessages: [{ id: "m-secret", channelId: "ch-secret" }],
+      });
+      expect(emptyQ.contextDismissedQuestionMessageIds).toBeUndefined();
+      expect(emptyQ.contextRespondedUserIdsByMessageId).toBeUndefined();
     } finally {
       loggedHandle.sqlite.close();
     }

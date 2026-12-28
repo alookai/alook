@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 interface DiagnosticEventRow {
   recordType: "daemon_log" | "fsm";
@@ -34,7 +34,7 @@ interface BundleModule {
 }
 
 async function loadSubject(): Promise<BundleModule> {
-  return vi.importActual<BundleModule>("./bundle.js");
+  return import("./bundle.js") as unknown as Promise<BundleModule>;
 }
 
 const dirs = new Set<string>();

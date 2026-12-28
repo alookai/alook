@@ -1,4 +1,29 @@
-import { canManageServer, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas, CommunityResourceWsEventSchema, evaluateChannelCapability, FORUM_ARCHIVE_TAG, isChannelBotDefaultPermission, isChannelPostingPolicy, isForum, isGroupDm, isNullableChannelDefaultNotificationLevel, isThread, isUniqueConstraintError, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, MAX_FORUM_TAG_LENGTH, normalizeChannelBotDefaultPermission, PRESENCE_MEMBER_CAP, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy } from "@alook/shared"
+import {
+  canManageServer,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  communityReadSchemas,
+  CommunityResourceWsEventSchema,
+  createLogger,
+  evaluateChannelCapability,
+  FORUM_ARCHIVE_TAG,
+  isChannelBotDefaultPermission,
+  isChannelPostingPolicy,
+  isForum,
+  isGroupDm,
+  isNullableChannelDefaultNotificationLevel,
+  isThread,
+  isUniqueConstraintError,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_CHANNEL_TOPIC_LENGTH,
+  MAX_FORUM_TAG_LENGTH,
+  normalizeChannelBotDefaultPermission,
+  PRESENCE_MEMBER_CAP,
+  slugify,
+  WS_EVENTS,
+  type ChannelBotDefaultPermission,
+  type ChannelDefaultNotificationLevel,
+  type ChannelPostingPolicy,
+} from "@alook/shared"
 import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, readOrStale, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -8,6 +33,7 @@ import {
   readCommunityThreadsResource,
 } from "../../services/conversation-entry"
 import { getActorEgress } from "../../services/actor-egress"
+import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
   broadcastReadStateRevisions,
@@ -40,6 +66,8 @@ import {
   writeCommunityChannelRead,
   writeCommunityContractJson,
 } from "../route-helpers"
+
+const log = createLogger({ service: "api-community-channels-item" })
 
 function parseLastReadMessageId(body: unknown): string | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null
@@ -363,6 +391,27 @@ export const channelItemRoutes = new Hono<AppEnv>()
           channelId,
           changes: { name: changes.name },
         })
+        if (!isAgentActor(actor) && access.value.anchor.type === "dm" && changes.name) {
+          try {
+            const dmPeer = await queries.communityDm.getDMPeer(db, channel.parentChannelId, userId)
+            const ownedBot = dmPeer
+              ? await queries.communityBot.getBotOwnedBy(db, dmPeer.otherUserId, userId)
+              : null
+            if (ownedBot?.isActive && ownedBot.machineId) {
+              await pushBotEventToMachine(c.env, ownedBot.machineId, {
+                type: "sidechat:renamed",
+                botId: ownedBot.id,
+                channelId,
+                name: changes.name,
+              })
+            }
+          } catch (err) {
+            log.warn("sidechat_rename_push_lookup_failed", {
+              channelId,
+              err: String(err),
+            })
+          }
+        }
       }
       const remainingChanges = { ...changes }
       delete remainingChanges.name
@@ -436,6 +485,7 @@ export const channelItemRoutes = new Hono<AppEnv>()
       ? await queries.communityChannel.getChannelType(db, channel.parentChannelId!)
       : null
     let dmParticipants: string[] | null = null
+    let sidechatDeleteTarget: { botId: string; machineId: string } | null = null
     if (isChildThread && parentType === "dm") {
       const dmPeer = await queries.communityDm.getDMPeer(db, channel.parentChannelId!, actor.userId)
       const isBot = actor.kind === "bot"
@@ -449,6 +499,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
         return c.json({ error: "blocked" }, 403)
       }
       dmParticipants = [ownerId, botId]
+      if (!isBot && ownedBot?.machineId) {
+        sidechatDeleteTarget = { botId, machineId: ownedBot.machineId }
+      }
     } else {
       if (actor.kind === "bot") return c.json({ error: "forbidden: bots cannot delete channels" }, 403)
       if (isChildThread && isForum(parentType)) {
@@ -486,6 +539,14 @@ export const channelItemRoutes = new Hono<AppEnv>()
       await fanOutToUsers(fanoutDeps, audience, event)
     } else if (channel.serverId) {
       await fanOutToServerMembers(fanoutDeps, channel.serverId, event)
+    }
+
+    if (sidechatDeleteTarget) {
+      await pushBotEventToMachine(c.env, sidechatDeleteTarget.machineId, {
+        type: "sidechat:deleted",
+        botId: sidechatDeleteTarget.botId,
+        channelId,
+      })
     }
 
     return new Response(null, { status: 204 })

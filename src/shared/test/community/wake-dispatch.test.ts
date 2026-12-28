@@ -4,7 +4,7 @@ import {
   sendWakeBatchToMachine,
   sendWakeToMachine,
 } from "../../src/community/wake-dispatch";
-import type { HostCommand } from "../../src/community/cli-contract";
+import { UnreadNoticeSchema, type HostCommand } from "../../src/community/cli-contract";
 
 const dummyCommand = {
   type: "agent:wake",
@@ -188,5 +188,28 @@ describe("buildUnreadWakeCommandFromResolved", () => {
       authorId: "user-1",
       isMention: true,
     });
+  });
+
+  it("includes trimmed channelName when supplied and stays N-1 compatible when omitted", async () => {
+    const withTitle = await buildUnreadWakeCommandFromResolved({
+      botUserId: "bot-1",
+      name: "Maia",
+      discriminator: "6751",
+      ownerUserId: "owner-1",
+      machineId: "machine-1",
+      runtime: "claude",
+      messageId: "msg-43",
+      channelId: "ch-thread",
+      channel: "/.dm/owner#0001/#1",
+      channelName: "  Release check  ",
+      seq: 2,
+      authorId: "user-1",
+    });
+    if (withTitle.command.type !== "agent:wake") throw new Error("expected agent:wake");
+    expect(withTitle.command.unreadNotice.channelName).toBe("Release check");
+    expect(UnreadNoticeSchema.parse(withTitle.command.unreadNotice)).toEqual(withTitle.command.unreadNotice);
+
+    const legacyNotice = { kind: "unread_notice", channel: "/.dm/owner#0001/#1", latestSeq: 2, channelId: "ch-thread" };
+    expect(UnreadNoticeSchema.parse(legacyNotice)).toEqual(legacyNotice);
   });
 });

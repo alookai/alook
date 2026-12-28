@@ -20,6 +20,7 @@ import {
 } from "@/lib/community/ws/foreground-reconcile-runs"
 import {
   noteCommunityWsDisconnect,
+  reconcileActiveBotTaskAndMarkQueries,
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
@@ -443,19 +444,25 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       recoverErroredActiveCommunityQueries(queryClient),
     ])
   }, [isCurrentActiveViewer, queryClient])
+  const sendBotRuntimeResync = useCallback(() => {
+    sendRef.current({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    } satisfies CommunityBotRuntimeResyncFrame)
+  }, [])
   const reconcileForeground = useCallback((info?: { willReconnect?: boolean }) => {
     if (!isCurrentActiveViewer()) return
     if (authenticatedRef.current && !info?.willReconnect) {
-      sendRef.current({
-        type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
-        schemaVersion: COMMUNITY_CONTRACT_VERSION,
-      } satisfies CommunityBotRuntimeResyncFrame)
+      sendBotRuntimeResync()
     }
     recordClientErrorBreadcrumb("ws:reconcile")
     return reconcileCommunityForeground(queryClient)
-  }, [isCurrentActiveViewer, queryClient])
+  }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
   const handleNetworkChange = useCallback(async () => {
     if (!isCurrentActiveViewer()) return
+    if (authenticatedRef.current) {
+      sendBotRuntimeResync()
+    }
     recordClientErrorBreadcrumb("ws:reconcile:net")
     const wedgedQueries = new Set(
       queryClient
@@ -480,7 +487,12 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
       : undefined
     const [foregroundResult] = await Promise.allSettled([foregroundPromise, refetchWedged])
     if (foregroundResult.status === "rejected") throw foregroundResult.reason
-  }, [isCurrentActiveViewer, queryClient])
+  }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
+  const handleValidated = useCallback(() => {
+    if (!isCurrentActiveViewer() || !authenticatedRef.current) return
+    sendBotRuntimeResync()
+    void reconcileActiveBotTaskAndMarkQueries(queryClient)
+  }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
@@ -490,6 +502,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     onInitialAuthenticated: reconcileInitialMessages,
     onForeground: reconcileForeground,
     onNetworkChange: handleNetworkChange,
+    onValidated: handleValidated,
     onConnectionStateChange: handleConnectionStateChange,
   })
   useLayoutEffect(() => {

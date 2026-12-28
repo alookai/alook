@@ -100,6 +100,8 @@ pub async fn mobile_system_notification_peek_activation(
         message_id: value.message_id,
         target_id: value.target_id,
         viewer_user_id: value.viewer_user_id,
+        server_id: value.server_id,
+        seq: value.seq,
     }))
 }
 
@@ -192,4 +194,10 @@ pub async fn mobile_system_notification_unlisten(
         .unlisten(registration_id)
         .await?;
     Ok(())
+}
+
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn alook_mobile_push_prepare_launch() {
+    tauri_plugin_mobile_push::install_early_delegate();
 }

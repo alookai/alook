@@ -390,7 +390,8 @@ describe("listParticipantsForChannels — D1 bind cap", () => {
     const snapshot = [...input];
     const rows = await threadQueries.listParticipantsForChannels(f.db, input, 5);
     expect(rows.map(row => row.channelId).sort()).toEqual([...channelIds].sort());
-    expect(rows.every(row => row.userId === "viewer" && row.participantCount === 1)).toBe(true);
+    expect(rows.every(row => row.userId === "viewer" && "participantCount" in row && row.participantCount === 1))
+      .toBe(true);
     expect(input).toEqual(snapshot);
     expectD1Budget(f.queries);
   });

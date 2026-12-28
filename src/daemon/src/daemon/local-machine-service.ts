@@ -7,7 +7,7 @@ import {
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { HostReadyRuntime, HostRuntimeModelsFrame } from "../server/contract.js";
 
-export const LOCAL_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
+const LOCAL_MODEL_DISCOVERY_CACHE_MS = 5 * 60_000;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 40_000;
 
 export type ModelDiscoveryProbe = Awaited<ReturnType<AgentBackend["discoverModels"]>> | null;

@@ -342,17 +342,26 @@ describe("resolveWebhookCoalesceKey, runtime config parsing, and formatters", ()
     expect(parsed.coalesce).toEqual({ windowSec: 60, keyPath: "workflow_run.name" })
 
     expect(
+      formatPayloadFilterRule({ path: "workflow_run.name", op: "eq", value: "CI" }),
+    ).toBe('workflow_run.name equals "CI"')
+    expect(
       formatPayloadFilterRule({ path: "workflow_run.name", op: "neq", value: "Cache Cleanup" }),
-    ).toBe('workflow_run.name neq "Cache Cleanup"')
+    ).toBe('workflow_run.name does not equal "Cache Cleanup"')
+    expect(
+      formatPayloadFilterRule({ path: "workflow_run.name", op: "contains", value: "Deploy" }),
+    ).toBe('workflow_run.name contains "Deploy"')
     expect(
       formatPayloadFilterRule({ path: "action", op: "in", value: ["opened", "reopened"] }),
-    ).toBe("action in [opened, reopened]")
+    ).toBe("action is one of [opened, reopened]")
+    expect(
+      formatPayloadFilterRule({ path: "action", op: "not_in", value: ["closed"] }),
+    ).toBe("action is not one of [closed]")
     expect(
       formatPayloadFilterRule({ path: "issue.assignee", op: "exists", value: true }),
     ).toBe("issue.assignee exists")
     expect(
       formatPayloadFilterRule({ path: "issue.assignee", op: "exists", value: false }),
-    ).toBe("issue.assignee not exists")
+    ).toBe("issue.assignee is missing")
     expect(formatCoalesceSummary({ windowSec: 60, keyPath: "workflow_run.name" })).toBe(
       "60s cooldown · by workflow_run.name",
     )
