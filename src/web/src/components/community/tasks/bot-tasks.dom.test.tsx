@@ -2101,7 +2101,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         title: "Approve release checklist · Mira +1 · Studio / release-ops",
         aria: "Mira +1, Approve release checklist, Waiting on you, Studio / release-ops",
         snippets: ["Waiting on you", "Studio / release-ops"],
-        avatars: 2,
+        avatars: 1,
+        botAvatars: 2,
         fallbackGlyph: false,
         fallbackStatus: true,
       },
@@ -2120,6 +2121,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         aria: "Verify staging webhook secret, Blocked, Studio / ops-alerts",
         snippets: ["Blocked", "Studio / ops-alerts"],
         avatars: 0,
+        botAvatars: 0,
         fallbackGlyph: true,
         fallbackStatus: true,
       },
@@ -2136,6 +2138,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         aria: "Alex, Refresh cache headers, Running, Benchmarking edge latency, Studio / media-perf",
         snippets: ["Benchmarking edge latency", "Studio / media-perf"],
         avatars: 1,
+        botAvatars: 1,
         fallbackGlyph: false,
         fallbackStatus: false,
       },
@@ -2165,6 +2168,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const av = row.querySelector('[data-slot="overview-task-avatar"]')!
       expect(av.querySelectorAll('[data-slot="avatar"]')).toHaveLength(c.avatars)
       expect(Boolean(av.querySelector('[data-task-status-glyph="blocked"]'))).toBe(c.fallbackGlyph)
+      const botsSlot = row.querySelector('[data-slot="overview-task-bots"]')
+      expect(botsSlot ? botsSlot.querySelectorAll('[data-slot="avatar"]').length : 0).toBe(c.botAvatars)
     }
 
     const mixedRow = view.getByTestId("overview-task-row-r4_mixed_blk")
@@ -2174,6 +2179,149 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(mixedWaiting.textContent).not.toContain("+1")
     expect(mixedWaiting.getAttribute("title")).toBe("Waiting on Gus")
     expect(mixedWaiting.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+    view.unmount()
+  })
+
+  it(
+    "renders v4 Task card: sender avatar, compact time, channel kicker, progress + actors, and 3+ bot overflow",
+    () => {
+    const recentIso = new Date(Date.now() - 3 * 60_000).toISOString()
+    const multiBotTask = makeTask({
+      id: "v4_multi_bot",
+      title: "Audit online presence sync across parallel tracks",
+      author: { id: "u_gus", name: "Gus", avatar: "/landing/people/lin.webp" },
+      status: "blocked",
+      latestNote: "Release notes drafted; waiting on signing check",
+      blockedBy: [
+        { id: "owner_1", name: "Gus" },
+        { id: "u_jordan", name: "Jordan", avatar: "avatar:beam:Jordan" },
+      ],
+      channelName: "release-ops",
+      serverName: "Alook",
+      updatedAt: recentIso,
+      participants: [
+        {
+          botId: "b1",
+          botName: "Claudette",
+          botAvatar: "avatar:beam:Claudette",
+          status: "blocked",
+          latestNote: "Release notes drafted; waiting on signing check",
+          updatedAt: recentIso,
+          createdAt: recentIso,
+        },
+        {
+          botId: "b2",
+          botName: "Maia",
+          botAvatar: "avatar:beam:Maia",
+          status: "running",
+          latestNote: null,
+          updatedAt: recentIso,
+          createdAt: recentIso,
+        },
+        {
+          botId: "b3",
+          botName: "Evan",
+          botAvatar: "avatar:beam:Evan",
+          status: "running",
+          latestNote: null,
+          updatedAt: recentIso,
+          createdAt: recentIso,
+        },
+        {
+          botId: "b4",
+          botName: "Elwira",
+          botAvatar: "avatar:beam:Elwira",
+          status: "running",
+          latestNote: null,
+          updatedAt: recentIso,
+          createdAt: recentIso,
+        },
+      ],
+    })
+    const holdWithNote = makeTask({
+      id: "v4_hold_note",
+      title: "Rewrite enterprise invoice PDF export",
+      author: { id: "u_nina", name: "Nina" },
+      status: "hold",
+      latestNote: "Drafted VAT pagination spec",
+      holdBy: [{ id: "u_gus", name: "Gus" }],
+      channelName: "billing",
+      serverName: "Alook",
+      updatedAt: recentIso,
+    })
+    const legacyNoAuthor = makeTask({
+      id: "v4_legacy_no_author",
+      title: "Legacy cached task without author field",
+      status: "running",
+      latestNote: "Checking metrics",
+      channelName: "ops-alerts",
+      serverName: "Alook",
+      updatedAt: recentIso,
+    })
+
+    const view = render(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview
+          tasks={[multiBotTask, legacyNoAuthor, holdWithNote]}
+          onSelectTask={vi.fn()}
+        />
+      </CurrentUserProvider>,
+    )
+
+    const multiRow = view.getByTestId("overview-task-row-v4_multi_bot")
+    // Leading 32px avatar renders the sender cleanly with no corner badge
+    const senderSlot = multiRow.querySelector('[data-slot="overview-task-avatar"]')!
+    expect(senderSlot.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+    expect(senderSlot.querySelector("img")?.getAttribute("src")).toBe("/landing/people/lin.webp")
+
+    // Channel kicker sits before title in DOM order; compact time strips NBSP "ago"
+    const locEl = multiRow.querySelector('[data-slot="overview-task-location"]')!
+    const titleEl = multiRow.querySelector('[data-slot="overview-task-title"]')!
+    expect(
+      locEl.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(locEl.textContent).toBe("Alook / release-ops")
+    const timeEl = multiRow.querySelector("time")!
+    expect(timeEl.textContent).toBe("3m")
+    expect(timeEl.textContent).not.toContain("ago")
+
+    // Progress note stays visible even when "Also waiting on" is also rendered in Line 4
+    const progressEl = multiRow.querySelector('[data-slot="overview-task-progress"]')!
+    expect(progressEl.textContent).toContain("Release notes drafted; waiting on signing check")
+    const waitingEl = multiRow.querySelector('[data-slot="overview-task-waiting-on"]')!
+    expect(waitingEl.textContent).toContain("Also waiting on")
+    expect(waitingEl.textContent).toContain("Jordan")
+
+    // Participating bots cluster shows max 3 avatars + "+1" overflow and full tooltip
+    const botsEl = multiRow.querySelector('[data-slot="overview-task-bots"]')!
+    expect(botsEl.querySelectorAll('[data-slot="avatar"]')).toHaveLength(3)
+    expect(multiRow.querySelector('[data-slot="overview-task-bots-extra"]')?.textContent).toBe("+1")
+    expect(botsEl.getAttribute("title")).toBe("Claudette, Maia, Evan, Elwira")
+
+    // Accessible aria-label and tooltip include sender, note, waiting actor, bots, and channel
+    expect(multiRow.getAttribute("aria-label")).toContain("Gus")
+    expect(multiRow.getAttribute("aria-label")).toContain("Release notes drafted; waiting on signing check")
+    expect(multiRow.getAttribute("aria-label")).toContain("Also waiting on Jordan")
+    expect(multiRow.getAttribute("title")).toContain("Gus")
+    expect(multiRow.getAttribute("title")).toContain("Claudette +3")
+
+    // Legacy cached item without author falls back gracefully to primaryBot avatar
+    const legacyRow = view.getByTestId("overview-task-row-v4_legacy_no_author")
+    const legacyAvatar = legacyRow.querySelector('[data-slot="overview-task-avatar"]')!
+    expect(legacyAvatar.getAttribute("data-fallback")).toBeNull()
+    expect(legacyAvatar.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+
+    // Expand On hold and verify simultaneous progress note + Held by + sender fallback initial
+    fireEvent.click(view.getByTestId("overview-group-toggle-hold"))
+    const holdRow = view.getByTestId("overview-task-row-v4_hold_note")
+    expect(holdRow.querySelector('[data-slot="overview-task-progress"]')?.textContent).toContain(
+      "Drafted VAT pagination spec",
+    )
+    expect(holdRow.querySelector('[data-slot="overview-task-held-by"]')?.textContent).toContain("Held by")
+    expect(holdRow.querySelector('[data-slot="overview-task-held-by"]')?.textContent).toContain("Gus")
+    const holdAvatarSlot = holdRow.querySelector('[data-slot="overview-task-avatar"]')!
+    expect(holdAvatarSlot.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+    expect(holdAvatarSlot.querySelector("svg")).not.toBeNull()
     view.unmount()
   })
 })

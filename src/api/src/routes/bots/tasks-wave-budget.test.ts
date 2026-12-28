@@ -300,21 +300,53 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
   it("honors Hide My Bots across list & detail: includes human teammates & hidden foreign bots while excluding visible bots and owner's own bots unless blockedBy owner", async () => {
     const listRes = await callApi("/api/community/bots/tasks")
     expect(listRes.status).toBe(200)
-    const listBody = (await listRes.json()) as { tasks: Array<{ id: string }> }
+    const listBody = (await listRes.json()) as {
+      tasks: Array<{ id: string; author?: Record<string, unknown> }>
+    }
     const ids = listBody.tasks.map((t) => t.id)
     expect(ids).toContain("msg-human-teammate")
     expect(ids).toContain("msg-hidden-foreign-bot")
     expect(ids).toContain("msg-bot-blocked-owner")
     expect(ids).not.toContain("msg-bot-chatter")
     expect(ids).not.toContain("msg-own-bot-chatter")
+    // Verify author metadata on list tasks with zero Hide-My-Bots leakage & 0 extra D1 waves
+    const byId = new Map(listBody.tasks.map((t) => [t.id, t]))
+    expect(byId.get("msg-human-teammate")?.author).toEqual({
+      id: "u-peer-vis",
+      name: "PeerVisOwner",
+      avatar: "P",
+    })
+    const hiddenBotAuthor = byId.get("msg-hidden-foreign-bot")?.author
+    expect(hiddenBotAuthor).toEqual({
+      id: "b-peer-hid",
+      name: "HiddenPeer",
+      avatar: "H",
+    })
+    expect("isBot" in hiddenBotAuthor!).toBe(false)
+    expect("discriminator" in hiddenBotAuthor!).toBe(false)
     expect(budgeted.counters.d1Waves).toBeLessThanOrEqual(4)
 
     budgeted.reset()
     const teammateRes = await callApi("/api/community/bots/tasks/msg-human-teammate")
     expect(teammateRes.status).toBe(200)
+    const teammateBody = (await teammateRes.json()) as { task: { author?: Record<string, unknown> } }
+    expect(teammateBody.task.author).toEqual({
+      id: "u-peer-vis",
+      name: "PeerVisOwner",
+      avatar: "P",
+    })
 
     const hiddenForeignRes = await callApi("/api/community/bots/tasks/msg-hidden-foreign-bot")
     expect(hiddenForeignRes.status).toBe(200)
+    const hiddenForeignBody = (await hiddenForeignRes.json()) as {
+      task: { author?: Record<string, unknown> }
+    }
+    expect(hiddenForeignBody.task.author).toEqual({
+      id: "b-peer-hid",
+      name: "HiddenPeer",
+      avatar: "H",
+    })
+    expect("isBot" in hiddenForeignBody.task.author!).toBe(false)
 
     const ownBotRes = await callApi("/api/community/bots/tasks/msg-own-bot-chatter")
     expect(ownBotRes.status).toBe(404)
@@ -324,8 +356,11 @@ describe("GET /api/community/bots/tasks/:messageId D1 serial-wave budget & Hide-
 
     const botBlockedOwnerRes = await callApi("/api/community/bots/tasks/msg-bot-blocked-owner")
     expect(botBlockedOwnerRes.status).toBe(200)
-    const body = (await botBlockedOwnerRes.json()) as { task: { status: string; blockedBy?: Array<{ id: string }> } }
+    const body = (await botBlockedOwnerRes.json()) as {
+      task: { status: string; author?: Record<string, unknown>; blockedBy?: Array<{ id: string }> }
+    }
     expect(body.task.status).toBe("blocked")
+    expect(body.task.author).toEqual({ id: "b-peer-vis", name: "VisiblePeer", avatar: "V" })
     expect(body.task.blockedBy?.map((b) => b.id)).toEqual(["u-owner"])
   })
 })

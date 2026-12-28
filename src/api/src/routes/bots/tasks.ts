@@ -60,6 +60,7 @@ type TaskTargetMeta = {
   messageSeq: number
   title: string
   createdAt: string
+  author?: ApiBotTaskBlocker
 }
 type UserAvatarInput = {
   id: string
@@ -110,8 +111,12 @@ function formatAvatar(u: UserAvatarInput): string {
   return canonicalCommunityUserImage(u.id, u.image ?? null, u.avatarVersion ?? 0) ?? avatarInitial(u.name)
 }
 
+function formatTaskActor(u: UserAvatarInput): ApiBotTaskBlocker {
+  return { id: u.id, name: u.name, avatar: formatAvatar(u) }
+}
+
 function buildBotMap(bots: ReadonlyArray<UserAvatarInput>): Map<string, BotMeta> {
-  return new Map(bots.map((b) => [b.id, { id: b.id, name: b.name, avatar: formatAvatar(b) }]))
+  return new Map(bots.map((b) => [b.id, formatTaskActor(b)]))
 }
 
 function toReplyPreview(
@@ -213,7 +218,7 @@ async function resolveBlockerMap(db: Database, rawIds: Iterable<string>): Promis
   )
   for (const u of users) {
     if (u.deletedAt != null) continue
-    out.set(u.id, { id: u.id, name: u.name, avatar: formatAvatar(u) })
+    out.set(u.id, formatTaskActor(u))
   }
   return out
 }
@@ -329,6 +334,10 @@ type TaskBucketTargetRow = {
   messageSeq: number
   messageContent: string
   messageCreatedAt: string
+  authorId?: string | null
+  authorName?: string | null
+  authorImage?: string | null
+  authorAvatarVersion?: number | null
 }
 
 export const botsTasksRoutes = new Hono<AppEnv>()
@@ -375,6 +384,14 @@ export const botsTasksRoutes = new Hono<AppEnv>()
     const ensureBucket = (r: TaskBucketTargetRow) => {
       let b = buckets.get(r.messageId)
       if (!b) {
+        const author = r.authorId
+          ? formatTaskActor({
+              id: r.authorId,
+              name: r.authorName ?? "Unknown",
+              image: r.authorImage ?? null,
+              avatarVersion: r.authorAvatarVersion ?? 0,
+            })
+          : undefined
         b = {
           meta: {
             messageId: r.messageId,
@@ -386,6 +403,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
             messageSeq: r.messageSeq,
             title: extractTitle(r.messageContent),
             createdAt: r.messageCreatedAt,
+            ...(author ? { author } : {}),
           },
           byBot: new Map(),
         }
@@ -576,6 +594,7 @@ export const botsTasksRoutes = new Hono<AppEnv>()
         messageSeq: sourceMessage.seq,
         title: extractTitle(sourceMessage.content),
         createdAt: sourceMessage.createdAt,
+        author: formatTaskActor(sourceAuthor),
       },
       byBot,
     )

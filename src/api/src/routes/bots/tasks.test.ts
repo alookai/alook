@@ -590,6 +590,7 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
           botId: "bot_1", channelId: "ch_1", messageId: "msg_1", messageAuthorIsVisibleBot: 0, note: longLine, blocked: 1, blockedBy: '["owner_1"]',
           createdAt: "2026-12-22T01:00:00.000Z", updatedAt: "2026-12-22T01:10:00.000Z",
           messageContent: `${longLine}\nDetails`, messageSeq: 41, messageCreatedAt: "2026-12-22T00:55:00.000Z",
+          authorId: "owner_1", authorName: "Gus", authorImage: "avatar:beam:Gus", authorAvatarVersion: 0,
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
@@ -602,12 +603,14 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
           botId: "bot_1", channelId: "ch_1", messageId: "msg_hold", messageAuthorIsVisibleBot: 0, note: "Deferred to Q2", blocked: 0, hold: 1, holdBy: '["owner_1"]',
           createdAt: "2026-12-22T01:01:00.000Z", updatedAt: "2026-12-22T01:09:00.000Z",
           messageContent: "Deferred billing export", messageSeq: 43, messageCreatedAt: "2026-12-22T00:59:00.000Z",
+          authorId: "u_nina", authorName: null, authorImage: null, authorAvatarVersion: null,
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         {
           botId: "bot_1", channelId: "ch_1", messageId: "msg_bot_blk_owner", messageAuthorIsVisibleBot: 1, note: "Need owner OK", blocked: 1, blockedBy: '["owner_1"]',
           createdAt: "2026-12-22T01:00:30.000Z", updatedAt: "2026-12-22T01:09:30.000Z",
           messageContent: "Bot message needing owner", messageSeq: 44, messageCreatedAt: "2026-12-22T00:58:00.000Z",
+          authorId: "bot_2", authorName: "Sam", authorImage: null, authorAvatarVersion: 0,
           channelName: "design-review", channelType: "text", serverId: "srv_1", parentChannelId: null,
         },
         // Defense-in-depth JS filter: visible-bot running/hold/blocked-by-other and foreign bot rows are strictly dropped
@@ -659,7 +662,23 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityUserProfile.resolveHiddenBotIds).not.toHaveBeenCalled()
     expect(q.user.getUsersByIdsInternal).toHaveBeenCalledTimes(1)
     expect(q.user.getUsersByIdsInternal).toHaveBeenCalledWith(expect.anything(), ["owner_1"])
-    const listBody = (await listRes.json()) as { tasks: Array<{ id: string; status: string; title: string; latestNote: string | null; blockedBy?: Array<Record<string, unknown>>; holdBy?: Array<Record<string, unknown>>; participants: Array<{ botId: string; status: string; blockedBy?: Array<Record<string, unknown>>; holdBy?: Array<Record<string, unknown>> }> }> }
+    const listBody = (await listRes.json()) as {
+      tasks: Array<{
+        id: string
+        status: string
+        title: string
+        latestNote: string | null
+        author?: Record<string, unknown>
+        blockedBy?: Array<Record<string, unknown>>
+        holdBy?: Array<Record<string, unknown>>
+        participants: Array<{
+          botId: string
+          status: string
+          blockedBy?: Array<Record<string, unknown>>
+          holdBy?: Array<Record<string, unknown>>
+        }>
+      }>
+    }
     expect(listBody.tasks.map((t) => [t.id, t.status])).toEqual([
       ["msg_1", "blocked"],
       ["msg_bot_blk_owner", "blocked"],
@@ -667,6 +686,17 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
       ["msg_hold", "hold"],
       ["msg_3", "done"],
     ])
+    // Source message author hydrated cleanly from existing join with ZERO isBot or #NNNN leak
+    expect(listBody.tasks[0]!.author).toEqual({
+      id: "owner_1",
+      name: "Gus",
+      avatar: "avatar:beam:Gus",
+    })
+    expect("isBot" in listBody.tasks[0]!.author!).toBe(false)
+    expect("discriminator" in listBody.tasks[0]!.author!).toBe(false)
+    expect(listBody.tasks[1]!.author).toEqual({ id: "bot_2", name: "Sam", avatar: "S" })
+    expect(listBody.tasks[2]!.author).toBeUndefined()
+    expect(listBody.tasks[3]!.author).toEqual({ id: "u_nina", name: "Unknown", avatar: "U" })
     // Hydrated blockedBy & holdBy on tasks & participants with ZERO isBot or #NNNN discriminator leak
     expect(listBody.tasks[0]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
     expect(listBody.tasks[0]!.participants[0]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
@@ -788,13 +818,21 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityUserProfile.resolveHiddenBotIds).not.toHaveBeenCalled()
 
     const detailBody = (await detailRes.json()) as {
-      task: { status: string; blockedBy?: Array<Record<string, unknown>>; participants: Array<{ botId: string; status: string }> }
+      task: {
+        status: string
+        author?: Record<string, unknown>
+        blockedBy?: Array<Record<string, unknown>>
+        participants: Array<{ botId: string; status: string }>
+      }
       sourceMessage: Record<string, unknown>
       replies: Array<Record<string, unknown>>
       events: Array<{ id: string; botId: string; kind: string; blockedBy?: Array<Record<string, unknown>> }>
       canReply: boolean
     }
     expect(detailBody.task.status).toBe("blocked")
+    expect(detailBody.task.author).toEqual({ id: "owner_1", name: "Owner", avatar: "O" })
+    expect("isBot" in detailBody.task.author!).toBe(false)
+    expect("discriminator" in detailBody.task.author!).toBe(false)
     expect(detailBody.task.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
     expect(detailBody.events[1]!.blockedBy).toEqual([{ id: "owner_1", name: "Gus", avatar: "G" }])
     expect("isBot" in detailBody.task.blockedBy![0]!).toBe(false)

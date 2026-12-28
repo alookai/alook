@@ -44,6 +44,7 @@ export type BotTask = {
   parentChannelId?: string | null
   messageSeq?: number
   title: string
+  author?: BotTaskBlocker
   status: BotTaskStatus
   latestNote?: string | null
   blockedBy?: readonly BotTaskBlocker[]
