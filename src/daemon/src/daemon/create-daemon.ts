@@ -498,7 +498,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       telemetry.reportClonesSnapshot(agentId);
     },
     onCloneTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
-      if (stopping || !botSync.hasBot(agentId)) return;
+      if (!botSync.hasBot(agentId)) return;
       telemetry.recordTokenUsage({
         agentId,
         backendId,

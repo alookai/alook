@@ -1330,4 +1330,92 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
     await telemetry.sealAndDrain();
   });
+
+  it(
+    "drops bot removed mid-await in resyncActivities, suppresses idle quota when !hasBot, and isolates queuedUsageSync",
+    async () => {
+    const dir = makeTempDir("daemon-telemetry-r2-races-");
+    const activeBots = new Set(["bot-race", "bot-keep"]);
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-r2-races",
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "idle",
+        liveAgentActivities: () => [
+          { agentId: "bot-race", state: "idle" },
+          { agentId: "bot-keep", state: "idle" },
+        ],
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+          sent.push(payload);
+          return true;
+        }),
+      }),
+    });
+
+    // 1. resyncActivities post-await removal: bot-race is active when resync starts, removed while usageWindow awaits.
+    const origUsageWindow = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
+    let releaseUsage!: () => void;
+    const usageGate = new Promise<void>((resolve) => {
+      releaseUsage = resolve;
+    });
+    const usageSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
+      if (botId === "bot-race") await usageGate;
+      return origUsageWindow(botId);
+    });
+    const resyncPromise = telemetry.resyncActivities();
+    await Promise.resolve();
+    activeBots.delete("bot-race");
+    telemetry.clearAgent("bot-race");
+    releaseUsage();
+    const resynced = await resyncPromise;
+    expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
+    usageSpy.mockRestore();
+
+    // 2. reportTelemetryForIdleAgent (via handleProviderQuota) skips removed bot when hasBot === false.
+    const sentBeforeQuota = sent.length;
+    telemetry.handleProviderQuota({
+      agentId: "bot-race",
+      backendId: "claude",
+      quota: AVAILABLE_QUOTA,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent.length).toBe(sentBeforeQuota);
+
+    // 3. Remove/re-add queuedUsageSync isolation: stale cancelled syncDailyUsage does not suppress re-added bot's sync.
+    let releaseFirstSync!: () => void;
+    const firstSyncGate = new Promise<void>((resolve) => {
+      releaseFirstSync = resolve;
+    });
+    let blockedOnce = false;
+    const syncSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
+      if (botId === "bot-race" && !blockedOnce) {
+        blockedOnce = true;
+        await firstSyncGate;
+      }
+      return origUsageWindow(botId);
+    });
+    activeBots.add("bot-race");
+    await telemetry.dailyTokenUsage.record(
+      "bot-race",
+      { input: 10, output: 5, cache: 0 },
+      undefined,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    telemetry.syncDailyUsage("bot-race");
+    telemetry.syncDailyUsage("bot-race");
+    telemetry.clearAgent("bot-race");
+    // Re-add immediately while first cancelled sync is still awaiting usageWindow.
+    telemetry.syncDailyUsage("bot-race");
+    releaseFirstSync();
+    await vi.waitFor(() => {
+      expect(sent.some((p) => p.agentId === "bot-race" && p.dailyUsage !== undefined)).toBe(true);
+    });
+    syncSpy.mockRestore();
+    await telemetry.sealAndDrain();
+  });
 });

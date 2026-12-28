@@ -341,11 +341,11 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const reportedClonesAgents = new Set<string>();
   const contextUsageByAgent = new Map<string, BotContextUsage>();
   const reportedContextUsageAgents = new Set<string>();
-  const activeReportGuards = new Map<string, { cancelled: boolean }>();
-  const getReportGuard = (agentId: string): { cancelled: boolean } => {
+  const activeReportGuards = new Map<string, { cancelled: boolean; queuedUsageSync: boolean }>();
+  const getReportGuard = (agentId: string): { cancelled: boolean; queuedUsageSync: boolean } => {
     let guard = activeReportGuards.get(agentId);
     if (!guard) {
-      guard = { cancelled: false };
+      guard = { cancelled: false, queuedUsageSync: false };
       activeReportGuards.set(agentId, guard);
     }
     return guard;
@@ -508,7 +508,6 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
 
   const activityReportTails = new Map<string, Promise<void>>();
   const activityReportGenerations = new Map<string, number>();
-  const queuedUsageSync = new Set<string>();
   const pendingIdleReports = new Map<string, number>();
 
   const enqueueUsageReport = (
@@ -517,16 +516,16 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   ): void => {
     const channel = deps.getChannel();
     if (!channel || deps.isStopping()) return;
-    if (mode.kind === "usage_only" && queuedUsageSync.has(agentId)) return;
-    queuedUsageSync.add(agentId);
+    const guard = getReportGuard(agentId);
+    if (mode.kind === "usage_only" && guard.queuedUsageSync) return;
+    guard.queuedUsageSync = true;
     if (mode.kind === "idle") {
       pendingIdleReports.set(agentId, (pendingIdleReports.get(agentId) ?? 0) + 1);
     }
-    const guard = getReportGuard(agentId);
     const prior = activityReportTails.get(agentId) ?? Promise.resolve();
     const next = prior
       .then(async () => {
-        queuedUsageSync.delete(agentId);
+        guard.queuedUsageSync = false;
         if (mode.kind === "idle") {
           const remaining = (pendingIdleReports.get(agentId) ?? 1) - 1;
           if (remaining <= 0) pendingIdleReports.delete(agentId);
@@ -674,7 +673,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
 
   const reportTelemetryForIdleAgent = (agentId: string): void => {
-    if (deps.isStopping()) return;
+    if (deps.isStopping() || (deps.hasBot && !deps.hasBot(agentId))) return;
     if (effectiveActivity(agentId) === "idle") {
       reportAgentActivity({ agentId, state: "idle" });
     }
@@ -923,6 +922,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
               telemetry: UsageAndQuotaFields;
             }>
           ).value;
+          if (deps.hasBot && !deps.hasBot(agentId)) continue;
           const liveState = effectiveActivity(agentId) ?? "idle";
           const liveMainState = mainActivity(agentId);
           if (liveState !== initial.state || liveMainState !== initial.mainState) continue;

@@ -282,9 +282,11 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       telemetry.setTokenUsageAvailability(info);
     },
     onTokenUsage: (info) => {
-      if (deps.isStopping() || !deps.botSync.hasBot(info.agentId)) return;
+      if (!deps.botSync.hasBot(info.agentId)) return;
       telemetry.recordTokenUsage(info);
-      deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
+      if (!deps.isStopping()) {
+        deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
+      }
     },
     onContextUsage: (info) => {
       if (!deps.isStopping() && deps.botSync.hasBot(info.agentId)) {
