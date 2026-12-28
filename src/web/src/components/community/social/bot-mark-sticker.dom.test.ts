@@ -98,7 +98,7 @@ describe("BotMarkSticker", () => {
 
   it("defaults to the Parallel tasks tab with a calm empty state and switches cleanly to Marks", () => {
     const { renderer } = render()
-    expect(renderer.container.textContent).toContain("Bot log")
+    expect(renderer.container.textContent).toContain("Bot activity")
     expect(renderer.container.textContent).not.toContain("Only you")
     expect(renderer.container.textContent).not.toContain("Local clones")
     expect(renderer.container.textContent).not.toContain("Thoughts")
@@ -111,7 +111,7 @@ describe("BotMarkSticker", () => {
     expect(marksTab).toHaveTextContent("Marks")
     expect(tasksTab).toHaveAttribute("aria-selected", "true")
     expect(renderer.container.textContent).toContain("No parallel tasks")
-    expect(renderer.container.textContent).toContain("Ready when you are")
+    expect(renderer.container.textContent).toContain("splits work into extra chats")
 
     fireEvent.click(marksTab)
     expect(marksTab).toHaveAttribute("aria-selected", "true")

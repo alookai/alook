@@ -19,8 +19,13 @@ import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 const DEFAULT_VALUE = "__default__"
 const REASONING_CATALOG_MIN_DAEMON_VERSION = "0.1.25"
 
+const EFFORT_LABELS: Record<string, string> = {
+  xhigh: "Extra high",
+}
+
 function effortLabel(value: string): string {
-  return value.length === 0 ? value : value[0]!.toUpperCase() + value.slice(1)
+  if (value.length === 0) return value
+  return EFFORT_LABELS[value] ?? value[0]!.toUpperCase() + value.slice(1)
 }
 
 export function ReasoningEffortField({
@@ -69,11 +74,11 @@ export function ReasoningEffortField({
     && daemonVersion !== undefined
     && !releaseVersionGte(daemonVersion, REASONING_CATALOG_MIN_DAEMON_VERSION)
   const help = needsCatalogUpgrade
-    ? "Update this machine in Machines to adjust reasoning effort."
+    ? "Update this machine in Machines to adjust thinking effort."
     : unavailable
       ? "Not adjustable for this AI agent and model."
       : value === null
-        ? "Recommended — lets the AI agent choose automatically."
+        ? "Controls how deeply this bot thinks before replying. Default lets the AI agent choose automatically."
         : selectedDescription ?? "Higher thinks longer for harder tasks. Lower replies faster."
 
   const triggerId = useId()
@@ -81,7 +86,7 @@ export function ReasoningEffortField({
 
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">Reasoning effort</Label>
+      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">Thinking effort</Label>
       <Select
         items={items}
         value={selected}
@@ -92,7 +97,7 @@ export function ReasoningEffortField({
       >
         <SelectTrigger
           id={triggerId}
-          aria-label="Reasoning effort"
+          aria-label="Thinking effort"
           data-testid={tid.botReasoningEffort}
           className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
           aria-describedby={helpId}

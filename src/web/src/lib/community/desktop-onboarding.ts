@@ -30,7 +30,10 @@ export const MANUAL_BUTLER_BIO =
   "Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."
 
 export const MANUAL_BUTLER_WAKE_PROMPT =
-  "I just set you up as my first Alook butler. Look around my recent local work on this machine to gather context (or ask me one quick question if nothing is obvious), then skip any intro chatter and suggest the single highest-leverage way Alook's core strengths (parallel specialist bots running asynchronously, stepping away from the terminal to follow up from browser or phone, recurring schedules, or a shared workspace once multi-bot collaboration helps) can lighten my current work — with a quick 1-click choice to start. You can propose new specialist bots or a shared server for me to approve if needed."
+  "Hi! You're my first Alook assistant. Take a quick look at what I've been working on here "
+  + "(or ask me one short question), then suggest one easy way you can help right now — like "
+  + "working in the background, checking in from my phone, setting up a schedule, or adding "
+  + "a helper bot — with a quick button to start."
 
 export type DesktopOnboardingButlerCheckpoint = {
   botId?: string
@@ -248,7 +251,7 @@ export function formatDesktopAgentLabel(id: string, allIds: readonly string[]): 
     case "cursor":
       return "Cursor"
     case "cursor-sdk":
-      return "Cursor SDK"
+      return "Cursor (Built-in)"
     default:
       return compactRuntimeLabel(id)
   }

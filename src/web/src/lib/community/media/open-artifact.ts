@@ -233,15 +233,15 @@ export function classifyPageViewerError(error: unknown): {
   if (status === 503) {
     return {
       kind: "unavailable",
-      title: "Page host unavailable",
-      description: "The page host is temporarily unavailable. Try again shortly.",
+      title: "Page temporarily unavailable",
+      description: "We couldn’t load this page right now. Try again in a moment.",
       retryable: true,
     }
   }
   return {
     kind: "error",
     title: "Could not open page",
-    description: error instanceof Error && error.message ? error.message : "Something went wrong while opening this page.",
+    description: "Something went wrong while opening this page. Try again in a moment.",
     retryable: true,
   }
 }

@@ -32,9 +32,18 @@ import { cn } from "@/lib/utils"
 const AUTO_SWITCH_THRESHOLD_OPTIONS = [5, 10, 15, 20] as const
 const POOL_TAB_LABELS: Readonly<Record<MachineAccountPoolId, string>> = { claude: "Claude", codex: "Codex", agy: "Antigravity", devin: "Devin", opencode: "OpenCode" }
 const CODE_INPUT_PROMPTS: Readonly<Record<"devin" | "opencode" | "default", { placeholder: string; hint: string }>> = {
-  devin: { placeholder: "Paste sign-in token", hint: "Sign in with the link above, then paste the token shown in your browser." },
-  opencode: { placeholder: "Paste OpenCode API key (or provider:key)", hint: "Create an API key at opencode.ai/auth, then paste it above." },
-  default: { placeholder: "Paste verification code", hint: "Sign in with the link above, then paste the code shown in your browser." },
+  devin: {
+    placeholder: "Paste sign-in code",
+    hint: "Sign in with the link above, then paste the code shown in your browser.",
+  },
+  opencode: {
+    placeholder: "Paste your OpenCode API key",
+    hint: "Create a key at opencode.ai/auth and paste it here (or paste provider:key for another provider).",
+  },
+  default: {
+    placeholder: "Paste verification code",
+    hint: "Sign in with the link above, then paste the code shown in your browser.",
+  },
 }
 
 const createFallbackPool = (poolId: MachineAccountPoolId): MachineAccountPoolState => ({

@@ -8,6 +8,7 @@ import { ImPairingCodeWell } from "./bot-trigger-shared"
 import {
   BotTriggerHistoryList,
   BotTriggersListPanel,
+  formatDeliveryError,
   type BotTriggerDisplayItem,
 } from "./bot-triggers-list-panel"
 
@@ -255,5 +256,31 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(note.className).not.toMatch(/\bflex\b/)
     expect(note.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
     ui.unmount()
+  })
+
+  it("hides unknown delivery error codes and raw daemonLastError behind plain guidance", () => {
+    expect(formatDeliveryError("unmapped_internal_code")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("invalid_credentials")).toBe(
+      "Sign-in failed — update your connection details to reconnect",
+    )
+    const ui = render(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="webhook"
+        imTriggers={[]}
+        emailTriggers={[]}
+        webhookTriggers={[
+          {
+            ...sampleItem("t-err", "webhook"),
+            connectionStatus: "error",
+            daemonLastError: "ECONNREFUSED 127.0.0.1:9999",
+          },
+        ]}
+      />,
+    )
+    expect(ui.getByText("Connection error — edit or reconnect to fix it.")).toBeInTheDocument()
+    expect(ui.queryByText(/ECONNREFUSED/)).toBeNull()
   })
 })

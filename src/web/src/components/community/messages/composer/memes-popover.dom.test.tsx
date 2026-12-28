@@ -171,7 +171,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     fireEvent.pointerLeave(gifTile.parentElement!)
     await waitFor(() => expect(gifImg.getAttribute("src")).toBe("https://cdn.alook.test/cooking-thumb.webp"))
 
-    const removeButtons = screen.getAllByRole("button", { name: "Remove sticker" })
+    const removeButtons = screen.getAllByRole("button", { name: "Remove meme" })
     expect(removeButtons).toHaveLength(2)
     fireEvent.click(removeButtons[1]!)
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/memes/meme_2", { method: "DELETE" }))
@@ -202,7 +202,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     )
 
     await waitFor(() => expect(view.getByTestId(tid.memeTile("meme_1"))).toBeVisible())
-    expect(screen.queryByRole("button", { name: "Remove sticker" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Remove meme" })).toBeNull()
 
     const builtinTile = view.getByTestId(tid.memeTile("alook-cooking"))
     fireEvent.pointerDown(builtinTile, { pointerType: "touch" })
@@ -351,7 +351,7 @@ describe("Option A Sticker trigger and pure Memes popover", () => {
     const orderedIds = Array.from(view.getByTestId(tid.memesGrid).querySelectorAll<HTMLElement>('[data-testid^="community-meme-tile-"]'))
       .map((el) => el.dataset.testid)
     expect(orderedIds).toEqual(BUILTIN_MEMES.map((m) => tid.memeTile(m.slug)))
-    expect(screen.queryByRole("button", { name: "Remove sticker" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Remove meme" })).toBeNull()
 
     const cookingTile = view.getByTestId(tid.memeTile("alook-cooking"))
     fireEvent.click(cookingTile)

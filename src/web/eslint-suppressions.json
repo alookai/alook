@@ -14,11 +14,6 @@
       "count": 1
     }
   },
-  "src/components/agents/agents-hub-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/avatar/agent-avatar.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
@@ -104,11 +99,6 @@
       "count": 1
     }
   },
-  "src/components/community/schedule/schedule-bot-notice.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/schedule/schedule-status.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
@@ -122,21 +112,6 @@
   "src/components/community/server-icon.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3
-    }
-  },
-  "src/components/community/settings/category-settings-dialog.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/community/settings/create-category-dialog.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/community/settings/create-channel-dialog.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
     }
   },
   "src/components/community/settings/create-server-dialog.tsx": {
@@ -192,11 +167,6 @@
   "src/components/home/hero-section.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3
-    }
-  },
-  "src/components/layout/public-layout.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 12
     }
   },
   "src/components/privacy/privacy-policy-content.tsx": {

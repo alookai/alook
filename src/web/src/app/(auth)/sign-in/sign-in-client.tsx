@@ -421,8 +421,16 @@ function SignInForm({
       })
       if (error) {
         failed("send_code", error)
-        if (error.status !== 429) setStageError(error.message ?? "Failed to send code")
-        else if (parsedRetryAfter == null) setStageError(error.message ?? "Too many requests. Please try again shortly.")
+        const trimmed = error.message?.trim()
+        if (error.status !== 429) {
+          setStageError(
+            !trimmed || trimmed === "Failed to send code"
+              ? "Couldn't send the sign-in code. Check your email address and try again."
+              : trimmed,
+          )
+        } else if (parsedRetryAfter == null) {
+          setStageError(trimmed || "Too many requests. Wait a moment and try again.")
+        }
       } else {
         succeeded = true
         if (isResend) {
@@ -439,7 +447,7 @@ function SignInForm({
       }
     } catch (error) {
       failed("send_code", error)
-      setStageError("Failed to send code")
+      setStageError("Couldn't send the sign-in code. Check your email address and try again.")
     } finally {
       flow.inFlight = false
       if (isResend) setResending(false)
@@ -467,7 +475,12 @@ function SignInForm({
       const { error } = await authClient.signIn.emailOtp({ email, otp: value })
       if (error) {
         failed("verify_code", error)
-        setOtpError(error.message ?? "Invalid code")
+        const trimmed = error.message?.trim()
+        setOtpError(
+          !trimmed || trimmed === "Invalid code"
+            ? "That code didn't work. Check the 6-digit code or request a new one."
+            : trimmed,
+        )
         setCode("")
       } else {
         rememberLastLoginMethod("email")
@@ -478,7 +491,7 @@ function SignInForm({
       }
     } catch (error) {
       failed("verify_code", error)
-      setOtpError("Invalid code")
+      setOtpError("That code didn't work. Check the 6-digit code or request a new one.")
       setCode("")
     }
     setLoading(false)

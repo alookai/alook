@@ -17,7 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import {
   countSlideClicks, defaultSlideFontForTheme, normalizeSlideHexColor, parseSlidesDeck, serializeSlidesDeck,
   SLIDE_ACCENT_SWATCHES, SLIDE_FONTS, SLIDE_LAYOUTS, SLIDE_THEMES, SLIDE_TONES,
-  type SlideItem, type SlidesDeck, type SlideTheme,
+  type SlideItem, type SlideLayout, type SlidesDeck, type SlideTheme, type SlideTone,
 } from "@alook/shared/slide-markdown"
 import { SLIDE_BUILTIN_THEME_CSS, scopeSlideThemeCss } from "@alook/shared/slide-theme-css"
 import { AlookDocConflictError, classifyPageViewerError, saveDocContent, uploadPageAsset, type AlookDocConflictSnapshot, type AlookDocPayload, type AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
@@ -27,6 +27,20 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { SlideStage, SlideThumb } from "./alook-slides-stage"
 import styles from "./alook-slides.module.css"
+
+const SLIDE_LAYOUT_LABELS: Record<SlideLayout, string> = {
+  cover: "Cover",
+  default: "Standard",
+  split: "Image & text",
+  "two-col": "Two columns",
+  quote: "Quote",
+}
+
+const SLIDE_TONE_LABELS: Record<SlideTone, string> = {
+  surface: "Plain",
+  tinted: "Tinted",
+  inverted: "Dark",
+}
 
 const THEME_META: Record<SlideTheme, { label: string; bg: string; accent: string }> = {
   "alook-light": { label: "Alook Light", bg: "#faf6ee", accent: "#3d67a8" },
@@ -186,7 +200,18 @@ export function AlookSlidesSheetSurface({
                   <PopoverContent align="end" className="w-56 p-3">
                     <p className="mb-2 text-xs font-medium text-foreground">Slide layout</p>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {SLIDE_LAYOUTS.map((l) => <Button key={l} type="button" size="sm" variant={currentSlide.layout === l ? "default" : "outline"} onClick={() => updateCurrentSlide({ layout: l })} className="h-8 text-xs capitalize">{l}</Button>)}
+                      {SLIDE_LAYOUTS.map((l) => (
+                        <Button
+                          key={l}
+                          type="button"
+                          size="sm"
+                          variant={currentSlide.layout === l ? "default" : "outline"}
+                          onClick={() => updateCurrentSlide({ layout: l })}
+                          className="h-8 text-xs"
+                        >
+                          {SLIDE_LAYOUT_LABELS[l]}
+                        </Button>
+                      ))}
                     </div>
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-foreground">
                       <span>Step-by-step clicks</span>
@@ -266,15 +291,46 @@ export function AlookSlidesSheetSurface({
                       {SLIDE_ACCENT_SWATCHES.map((hex) => <button key={hex} type="button" aria-label={`Accent ${hex}`} onClick={() => commitDeck((p) => ({ ...p, accent: hex }))} className={cn("relative size-6 rounded-full border outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 max-sm:after:absolute max-sm:after:content-[''] alook-icon-touch", deck.accent?.toLowerCase() === hex.toLowerCase() ? "ring-2 ring-ring" : "border-border")} style={{ background: hex }} />)}
                     </div>
                     <div className="mt-2 flex gap-1.5">
-                      <Input type="text" value={customHex} onChange={(e) => setCustomHex(e.target.value)} placeholder="#3D67A8" aria-label="Custom slide accent hex" className="h-7 min-w-0 flex-1 rounded-md bg-background px-2 font-mono text-xs" />
-                      <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => { const valid = normalizeSlideHexColor(customHex); if (valid) updateCurrentSlide({ accent: valid }) }}>Slide</Button>
+                      <Input
+                        type="text"
+                        value={customHex}
+                        onChange={(e) => setCustomHex(e.target.value)}
+                        placeholder="#3D67A8"
+                        aria-label="Custom slide color"
+                        className="h-7 min-w-0 flex-1 rounded-md bg-background px-2 font-mono text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 shrink-0 px-2 text-xs"
+                        onClick={() => {
+                          const valid = normalizeSlideHexColor(customHex)
+                          if (valid) updateCurrentSlide({ accent: valid })
+                        }}
+                      >
+                        Apply to this slide
+                      </Button>
                     </div>
                   </div>
                   <div>
-                    <p id={`${scopeId}-tone-label`} className="mb-1.5 text-xs font-medium text-foreground">Slide tone</p>
-                    <Tabs value={currentSlide.tone} onValueChange={(v) => { if (SLIDE_TONES.includes(v as (typeof SLIDE_TONES)[number])) updateCurrentSlide({ tone: v as (typeof SLIDE_TONES)[number] }) }}>
+                    <p id={`${scopeId}-tone-label`} className="mb-1.5 text-xs font-medium text-foreground">
+                      Slide background
+                    </p>
+                    <Tabs
+                      value={currentSlide.tone}
+                      onValueChange={(v) => {
+                        if (SLIDE_TONES.includes(v as SlideTone)) {
+                          updateCurrentSlide({ tone: v as SlideTone })
+                        }
+                      }}
+                    >
                       <TabsList size="sm" aria-labelledby={`${scopeId}-tone-label`} className="grid w-full grid-cols-3">
-                        {SLIDE_TONES.map((tone) => <TabsTrigger key={tone} value={tone} className="capitalize">{tone}</TabsTrigger>)}
+                        {SLIDE_TONES.map((tone) => (
+                          <TabsTrigger key={tone} value={tone}>
+                            {SLIDE_TONE_LABELS[tone]}
+                          </TabsTrigger>
+                        ))}
                       </TabsList>
                     </Tabs>
                   </div>

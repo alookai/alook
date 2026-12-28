@@ -304,8 +304,15 @@ function PlanCapacityReadout({ readyEstimates, activeEntry }: { readyEstimates: 
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <span className="tabular-nums">Based on {single.matchedDays}d · {Math.round(single.totalQuotaDeltaPct)}% quota</span>
-            {single.costCoverage === "partial" && (<><span aria-hidden="true">·</span><span>Partial model pricing</span></>)}
+            <span className="tabular-nums">
+              Based on {single.matchedDays}d · {Math.round(single.totalQuotaDeltaPct)}% of plan limit
+            </span>
+            {single.costCoverage === "partial" && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Some models have no price data</span>
+              </>
+            )}
           </div>
           {singleAvgLabel && <DashedLegend label={`Avg ${singleAvgLabel}`} mono />}
         </>
@@ -532,7 +539,7 @@ export function PlanTokenCapacityCard({
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="text-balance text-base font-semibold leading-snug tracking-tight text-foreground">Plan capacity</h2>
           <span className="text-xs text-muted-foreground">
-            Estimated API dollar value per full quota cycle (30-day avg)
+            What a full plan cycle would cost at pay-as-you-go rates (30-day avg)
           </span>
         </div>
         <TooltipProvider delay={120}>
@@ -541,7 +548,8 @@ export function PlanTokenCapacityCard({
               <InfoIcon aria-hidden="true" className="size-3.5" />
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
-              Estimates what a full quota cycle is worth at API prices based on your last 30 days of usage.
+              Compares your plan&apos;s full usage limit to pay-as-you-go AI prices using your last 30 days — not
+              what you actually pay.
             </TooltipContent>
           </Tooltip>
         </TooltipProvider>

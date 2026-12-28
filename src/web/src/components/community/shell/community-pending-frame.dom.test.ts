@@ -40,7 +40,7 @@ vi.mock("@/components/community/channels/conversation-resolution-pending-frame",
   ConversationResolutionPendingFrame: ({ subtype = "unknown" }: { subtype?: string }) => createElement("main", {
     "data-testid": "conversation-resolution",
     "data-subtype": subtype,
-    "aria-label": "Resolving conversation",
+    "aria-label": "Loading conversation",
     "aria-busy": "true",
   }),
 }))
@@ -65,12 +65,12 @@ describe("CommunityPendingFrame", () => {
   })
 
   it.each([
-    ["/c", "route-resolution", "Resolving community route"],
+    ["/c", "route-resolution", "Loading page"],
     ["/c/me", "me-root", "Loading your space"],
     ["/c/channels/s1", "server-landing", "Loading server"],
     ["/c/channels/s1/settings", "server-landing", "Loading server"],
-    ["/c/channels/s1/c1", "server-conversation", "Resolving conversation"],
-    ["/c/me/not%5Cdm", "route-resolution", "Resolving community route"],
+    ["/c/channels/s1/c1", "server-conversation", "Loading conversation"],
+    ["/c/me/not%5Cdm", "route-resolution", "Loading page"],
   ])("shares one visual for unresolved %s and preserves its semantic owner", (href, kind, label) => {
     const rendered = renderFrame(href)
     expect(screen.getByLabelText(label)).toHaveAttribute("aria-busy", "true")
@@ -82,7 +82,7 @@ describe("CommunityPendingFrame", () => {
   it.each(["/c/me/dm_1", "/c/me/machines", "/c/me/bots", "/c/me/friends", "/c/me/privacy"])(
     "keeps the known layout for %s", (href) => {
       const rendered = renderFrame(href)
-      expect(rendered.container.querySelector('[aria-label="Resolving community route"]'))
+      expect(rendered.container.querySelector('[aria-label="Loading page"]'))
         .not.toBeInTheDocument()
     },
   )
@@ -145,7 +145,7 @@ describe("CommunityPendingFrame", () => {
 
   it("uses a neutral route-resolution frame for malformed paths", () => {
     const rendered = renderFrame(["/c/channels/s1/c1", "extra"].join("/"))
-    expect(screen.getByLabelText("Resolving community route")).toBeInTheDocument()
+    expect(screen.getByLabelText("Loading page")).toBeInTheDocument()
     expect(rendered.container.querySelector('[data-testid="conversation-resolution"]'))
       .not.toBeInTheDocument()
     expect(rendered.container.querySelector('[data-testid="dm-skeleton"]')).not.toBeInTheDocument()

@@ -63,6 +63,7 @@ const SWIPE_SETTLE_FALLBACK_MS = 240
 const WEEK_BLOCK_EDGE_PX = 2
 const WEEK_BLOCK_GAP_PX = 2
 const OVERFLOW_RAIL_WIDTH_PX = 36
+const WEEK_CREATOR_CLASS = "mt-auto flex min-w-0 shrink-0 items-center gap-1 leading-snug text-muted-foreground"
 
 function computeBlockHorizontalStyle(block: PositionedDayBlock): { left: string; width: string } {
   const indentPx = Math.min(block.cascadeDepth, MAX_CASCADE_DEPTH) * CASCADE_STEP_PX
@@ -939,8 +940,9 @@ export function ScheduleWeekView({
                                   <p
                                     data-schedule-ack-result="block"
                                     className={cn(
-                                      "text-xs leading-snug text-muted-foreground",
-                                      block.compactHeader ? "pt-4" : "pt-0.5",
+                                      styles.compactText,
+                                      "min-h-0 leading-snug text-muted-foreground",
+                                      block.compactHeader && "pt-4",
                                       multiLineAck ? "line-clamp-2" : "truncate",
                                     )}
                                   >
@@ -948,7 +950,7 @@ export function ScheduleWeekView({
                                   </p>
                                 ) : null}
                                 {showCreator ? (
-                                  <div className={cn(styles.compactText, "mt-auto flex min-w-0 items-center gap-1 leading-none text-muted-foreground")}>
+                                  <div className={cn(styles.compactText, WEEK_CREATOR_CLASS)}>
                                     <ScheduleActorAvatar actor={event.creator} size={14} />
                                     <span className="min-w-0 truncate">{event.creator.name}</span>
                                   </div>

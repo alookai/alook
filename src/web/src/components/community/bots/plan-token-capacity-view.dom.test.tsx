@@ -132,7 +132,7 @@ describe("PlanTokenCapacityCard", () => {
 
     const card = getByTestId(tid.botPlanCapacity)
     expect(card.textContent).toContain("Plan capacity")
-    expect(card.textContent).toContain("Estimated API dollar value per full quota cycle (30-day avg)")
+    expect(card.textContent).toContain("What a full plan cycle would cost at pay-as-you-go rates (30-day avg)")
     expect(card.textContent).not.toMatch(/\btokens?\b|\bUncached\b|\bCached\b|\/ full plan/i)
 
     const claudeBadge = getByTestId(tid.botPlanCapacityAgent("m1:claude"))
@@ -174,7 +174,7 @@ describe("PlanTokenCapacityCard", () => {
     // Deselect Codex -> single-agent Claude provenance + Avg cue + 1 dashed avg baseline
     fireEvent.click(codexBadge)
     expect(codexBadge.getAttribute("aria-pressed")).toBe("false")
-    expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Based on 3d · 31% quota")
+    expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Based on 3d · 31% of plan limit")
     expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Avg ~$220/wk")
     const singleChartSvg = card.querySelector('[role="group"][aria-label*="API value"] svg')!
     expect(singleChartSvg.querySelectorAll('line[stroke="var(--border)"]')).toHaveLength(3)
@@ -238,7 +238,7 @@ describe("PlanTokenCapacityCard", () => {
     expect(singleMeta.textContent).toContain("($24.40 for 11.4% of limit)")
     expect(singleMeta.textContent).not.toMatch(/\+11\.4%|API equiv/i)
     fireEvent.blur(singleDec12)
-    expect(singleMeta.textContent).toContain("Based on 3d · 31% quota")
+    expect(singleMeta.textContent).toContain("Based on 3d · 31% of plan limit")
   })
 
   it("renders unified non-deselectable KPI chip when 1 agent exists and distinguishes machine labels across machines", () => {
@@ -338,7 +338,9 @@ describe("PlanTokenCapacityCard", () => {
     expect(cards[2]).toBe(capacityCard)
     expect(withQuota.getByTestId(tid.botUsageOverviewPeriod(30))).toBeTruthy()
     expect(withQuota.getByTestId(tid.botPlanCapacityAgent("m1:claude")).textContent).toContain("~$210/wk")
-    expect(withQuota.getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Based on 1d · 10% quota")
+    expect(withQuota.getByTestId(tid.botPlanCapacityMeta).textContent).toContain(
+      "Based on 1d · 10% of plan limit",
+    )
     withQuota.unmount()
 
     const withoutQuota = render(

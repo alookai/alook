@@ -415,7 +415,7 @@ describe("community bots core routes", () => {
     expect(bad.status).toBe(400)
     await expect(bad.json()).resolves.toMatchObject({
       error: expect.objectContaining({
-        message: expect.stringContaining("provider/model"),
+        message: expect.stringContaining("company and model name"),
       }),
     })
 
@@ -439,9 +439,9 @@ describe("community bots core routes", () => {
 
     // Universal safe-char rejection on free-form runtimes and provider/model enforcement on pi/pi-durable.
     for (const [runtimeId, badModel, expectedFragment] of [
-      ["claude", "--bad-flag", "unsupported characters"],
-      ["pi", "claude-sonnet-4-5", "provider/model"],
-      ["pi-durable", "gpt-5", "provider/model"],
+      ["claude", "--bad-flag", "Use only letters, numbers"],
+      ["pi", "claude-sonnet-4-5", "company and model name"],
+      ["pi-durable", "gpt-5", "company and model name"],
     ] as const) {
       q.communityBot.getBotOwnedBy.mockResolvedValueOnce({
         id: `bot-${runtimeId}`,

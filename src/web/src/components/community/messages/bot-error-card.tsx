@@ -114,8 +114,8 @@ export function BotErrorCard({
                   size="icon-xs"
                   data-testid={tid.botErrorCardCopy}
                   data-copied={copied ? "true" : undefined}
-                  tooltip={copied ? "Copied" : "Copy fix prompt"}
-                  aria-label="Copy fix prompt"
+                  tooltip={copied ? "Copied" : "Copy error details"}
+                  aria-label="Copy error details"
                   onClick={() => void handleCopy()}
                   className="pointer-events-auto relative z-20 size-6 rounded-md text-muted-foreground/75 hover:bg-accent hover:text-foreground"
                 >

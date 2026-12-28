@@ -12,7 +12,9 @@ it("exposes the actual startup paint child to the existing theme publisher", () 
   expect(frame).toHaveAttribute("data-community-startup-frame")
   expect(frame.querySelector('[data-slot="community-frame-paint"]')).not.toBeNull()
   expect(frame.querySelector('[data-community-unresolved-main]')).not.toBeNull()
-  expect(screen.getByRole("main", { name: "Resolving community route" })).toBe(screen.getByTestId(tid.pendingMain("route-resolution")))
+  expect(screen.getByRole("main", { name: "Loading page" })).toBe(
+    screen.getByTestId(tid.pendingMain("route-resolution")),
+  )
   expect(screen.getAllByRole("main")).toHaveLength(1)
   expect(screen.getByTestId(tid.pendingMain("route-resolution"))).toHaveAttribute("data-community-main-kind", "route-resolution")
   expect(screen.getByRole("status")).toHaveTextContent("Loading")

@@ -79,8 +79,11 @@ describe("ReasoningEffortField", () => {
       "minimal",
       "future_level",
     ])
-    expect(screen.getByText("Recommended — lets the AI agent choose automatically."))
-      .toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "Controls how deeply this bot thinks before replying. Default lets the AI agent choose automatically.",
+      ),
+    ).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
 
@@ -109,11 +112,28 @@ describe("ReasoningEffortField", () => {
       runtime: { reasoning: undefined },
       daemonVersion: "0.1.24",
     })
-    expect(screen.getByText("Update this machine in Machines to adjust reasoning effort."))
+    expect(screen.getByText("Update this machine in Machines to adjust thinking effort."))
       .toBeInTheDocument()
     expect(renderer.container.querySelectorAll("code")).toHaveLength(0)
     expect(screen.queryByRole("button", { name: "Update daemon…" })).not.toBeInTheDocument()
     expect(screen.queryByTestId("machine-update-confirm")).not.toBeInTheDocument()
+  })
+
+  it("maps xhigh effort to Extra high and labels the field Thinking effort", () => {
+    const { renderer } = renderField({
+      runtime: {
+        reasoning: {
+          updateMode: "live_next_turn",
+          models: [{ id: "gpt-5", supportedReasoningEfforts: [{ value: "xhigh" }] }],
+        },
+      },
+      value: "xhigh",
+    })
+    expect(screen.getByText("Thinking effort")).toBeInTheDocument()
+    expect(JSON.parse(renderer.container.querySelector("select")!.dataset.items!)).toContainEqual({
+      value: "xhigh",
+      label: "Extra high",
+    })
   })
 
   it("resets an incompatible selected value to Default", () => {

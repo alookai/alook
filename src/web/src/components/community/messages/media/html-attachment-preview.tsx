@@ -368,7 +368,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     >
       {status === "ready" && (
         <MessageBlockActionBar
-          ariaLabel="HTML preview actions"
+          ariaLabel="Web preview actions"
           visible={hovering || fullscreenOpen}
           className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
         >

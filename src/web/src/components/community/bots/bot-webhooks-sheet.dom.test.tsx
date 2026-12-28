@@ -258,7 +258,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.getByText("Connect an app")).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhooksCreateOpen)).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("slack"))).not.toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("telegram"))).not.toBeInTheDocument()
@@ -795,7 +795,7 @@ describe("BotWebhooksSheet", () => {
     expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText("Connect in Feishu")).toBeInTheDocument()
 
-    const preapproveToggle = view.getByRole("button", { name: "Pre-approve sender IDs (optional)" })
+    const preapproveToggle = view.getByRole("button", { name: "Allow specific accounts now (optional)" })
     expect(preapproveToggle).toHaveAttribute("aria-expanded", "false")
     expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
     fireEvent.click(preapproveToggle)
@@ -929,7 +929,7 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("Choose a source")).toBeInTheDocument()
+    expect(view.getByText("Connect an app")).toBeInTheDocument()
     expect(view.getByText(/Maximum of .* triggers per bot reached\./)).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
     expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()

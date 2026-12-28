@@ -72,6 +72,24 @@ function kindMeta(kind: AuditKind): { label: string; tone: string } {
   return { label: "think", tone: "text-muted-foreground/70" }
 }
 
+const ERROR_CODE_LABELS: Record<string, string> = {
+  handshake_timeout: "connection timed out",
+  stall_timeout: "response timed out",
+  abnormal_exit: "stopped unexpectedly",
+  runtime_not_available: "AI agent unavailable",
+  incompatible_configuration: "settings mismatch",
+  provider_overloaded: "AI service busy",
+  server_overloaded: "AI service busy",
+  rate_limited: "too many requests",
+  quota_exhausted: "usage limit reached",
+  usage_limit_exceeded: "usage limit reached",
+  model_not_found: "model not found",
+  unauthorized: "sign-in required",
+  http_connection_failed: "connection failed",
+  enospc: "disk space full",
+  failed_to_start: "couldn't start",
+}
+
 const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>> = {
   turn_interrupt: { lead: "Stopping", detail: "— waiting for the current reply to finish." },
   session_reset: { lead: "Fresh chat requested", detail: "— the bot will start clean on its next message." },
@@ -156,17 +174,21 @@ function RowBody({ event }: { event: AuditEvent }) {
       model?: string | null
     } | null
     const message = p?.message || "Something went wrong"
-    // The code/scope is the machine detail; the model names the common
-    // bad-model culprit inline. Both muted so the message reads first.
-    const detail = p?.model ? `${p?.code ?? "error"} · ${p.model}` : p?.code ?? p?.scope ?? "error"
+    const codeLabel = p?.code ? ERROR_CODE_LABELS[p.code] : undefined
+    const detail = [codeLabel, p?.model].filter(Boolean).join(" · ")
     return (
       <TruncatedAuditLog
-        fullText={`${message} · ${detail}`}
+        fullText={detail ? `${message} · ${detail}` : message}
         data-testid="bot-activity-event-error"
       >
-        <span className="text-destructive">{message}</span>{" "}
-        <span className="text-muted-foreground/60">·</span>{" "}
-        <span className="text-2xs text-muted-foreground/70">{detail}</span>
+        <span className="text-destructive">{message}</span>
+        {detail ? (
+          <>
+            {" "}
+            <span className="text-muted-foreground/60">·</span>{" "}
+            <span className="text-2xs text-muted-foreground/70">{detail}</span>
+          </>
+        ) : null}
       </TruncatedAuditLog>
     )
   }

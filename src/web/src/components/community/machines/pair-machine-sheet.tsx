@@ -583,26 +583,37 @@ function Step1({
   concise: boolean
 }) {
   const [terminalHelpOpen, setTerminalHelpOpen] = useState(false)
+  const showDesktopAutoConnect = desktopNative && Boolean(runtimeCapability?.available)
   return (
     <section className="flex flex-col gap-3">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Marker n={1} done={!generating} />
         <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-          {concise ? "Run one command" : "Run in Terminal"}
+          {showDesktopAutoConnect
+            ? "Connect this computer"
+            : concise
+              ? "Run one command"
+              : "Run in Terminal"}
         </Heading>
         <MachinePairHelpPopover
           triggerLabel={concise ? "Why do I need to run this command?" : "Why run this?"}
           popoverTitle="Why do I need to run this command?"
         />
       </header>
-      <p className="text-sm text-muted-foreground">
-        Paste it into{" "}
-        <span className="inline-flex items-center gap-1 align-middle text-foreground">
-          <TerminalIcon aria-hidden className="size-3.5" />
-          Terminal.
-        </span>{" "}
-        Needs Node.js 22.12+ installed — or use the AI agent tab to set it up for you.
-      </p>
+      {showDesktopAutoConnect ? (
+        <p className="text-sm text-muted-foreground">
+          Click below to connect automatically — or use the terminal command below if that doesn&apos;t work.
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Paste it into{" "}
+          <span className="inline-flex items-center gap-1 align-middle text-foreground">
+            <TerminalIcon aria-hidden className="size-3.5" />
+            Terminal.
+          </span>{" "}
+          Needs Node.js 22.12+ installed — or use the AI agent tab to set it up for you.
+        </p>
+      )}
       {generationError ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
           <p role="alert" className="text-sm text-destructive">

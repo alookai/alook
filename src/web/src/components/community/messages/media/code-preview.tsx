@@ -46,7 +46,7 @@ export function CodePreview({
   }
 
   const label = formatCodeLanguageLabel(language)
-  const status = query.isFetching ? "Highlighting…" : highlight.reason
+  const status = query.isFetching ? "Formatting…" : highlight.reason
 
   return (
     <section data-testid={tid.codePreview} className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -76,7 +76,7 @@ export function CodePreview({
           variant="ghost"
           size="sm"
           onClick={() => void copyContent()}
-          aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : "Copy source"}
+          aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : "Copy code"}
         >
           {copyState === "copied" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           {copyState === "copied" ? "Copied" : copyState === "failed" ? "Retry copy" : "Copy"}

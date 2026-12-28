@@ -213,8 +213,10 @@
 }
 
 .filterPill {
-  height: 34px !important;
+  min-height: 2.125rem !important;
+  height: auto !important;
   border-radius: 999px !important;
+  padding-block: 0.25rem !important;
   padding-inline: 12px 10px !important;
   border: 0 !important;
   background: var(--muted) !important;
@@ -244,6 +246,7 @@
 }
 
 .monthTrigger {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -251,6 +254,23 @@
   margin-left: -2px;
   border-radius: 12px;
   transition: background-color 140ms ease-out;
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  .navStep::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - 44px) / 2));
+    inset-inline: -4px;
+  }
+
+  .todayKey::after,
+  .monthTrigger::after {
+    content: "";
+    position: absolute;
+    inset-block: min(0px, calc((100% - 44px) / 2));
+    inset-inline: 0;
+  }
 }
 
 .monthTrigger:hover,
@@ -442,6 +462,12 @@
     background-color 140ms ease-out,
     border-color 140ms ease-out,
     box-shadow 140ms ease-out;
+}
+
+:global(html[data-alook-text-scale="large"]) .eventBlock,
+:global(html[data-alook-text-scale="xlarge"]) .eventBlock {
+  padding-block: 2px;
+  gap: 0;
 }
 
 .eventBlockScheduled {

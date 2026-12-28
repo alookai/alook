@@ -261,14 +261,17 @@ function formatScalarForDisplay(value: BotWebhookPayloadScalar): string {
 export function formatPayloadFilterRule(rule: BotWebhookPayloadFilterRule): string {
   switch (rule.op) {
     case "eq":
+      return `${rule.path} equals ${formatScalarForDisplay(rule.value)}`
     case "neq":
+      return `${rule.path} does not equal ${formatScalarForDisplay(rule.value)}`
     case "contains":
-      return `${rule.path} ${rule.op} ${formatScalarForDisplay(rule.value)}`
+      return `${rule.path} contains ${formatScalarForDisplay(rule.value)}`
     case "in":
+      return `${rule.path} is one of [${rule.value.map(String).join(", ")}]`
     case "not_in":
-      return `${rule.path} ${rule.op} [${rule.value.map(String).join(", ")}]`
+      return `${rule.path} is not one of [${rule.value.map(String).join(", ")}]`
     case "exists":
-      return rule.value ? `${rule.path} exists` : `${rule.path} not exists`
+      return rule.value ? `${rule.path} exists` : `${rule.path} is missing`
   }
 }
 

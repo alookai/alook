@@ -256,8 +256,8 @@ export function EditBotSheet({
         } else if (reasoningEffortChanged) {
           toast.success(
             result.application === "next_turn"
-              ? "Reasoning effort saved — applies on the next reply."
-              : "Reasoning effort saved — applies when the bot comes online.",
+              ? "Thinking effort saved — applies on the next reply."
+              : "Thinking effort saved — applies when the bot comes online.",
           )
         } else if (remoteMachinesChanged && !allowRemoteMachines) {
           toast.success("Stopped this bot from working on other machines.")

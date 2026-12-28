@@ -235,6 +235,11 @@ describe("BotCardView", () => {
     const card = view.container.querySelector<HTMLElement>('[data-shell="cassette"]')!
     expect(card).toHaveClass("relative")
 
+    const modelRow = view.getByTestId(tid.botCardModel)
+    expect(modelRow).toHaveClass("tabular-nums")
+    expect(modelRow).not.toHaveClass("font-mono")
+    expect(modelRow.querySelectorAll(".font-mono")).toHaveLength(0)
+
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
     const value = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-value"]')!
     const barWrap = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-bar"]')!

@@ -583,7 +583,7 @@ body[data-tn-page-mode="dark"] {
   font-size: 1.375rem !important;
   font-weight: 750 !important;
   letter-spacing: -0.02em !important;
-  line-height: 1.25 !important;
+  line-height: 1.35 !important;
 }
 
 @media (max-width: 39.99rem) {
@@ -1842,8 +1842,6 @@ body[data-tn-page-mode="dark"] {
   padding: 0 !important;
   background: transparent !important;
   color: var(--tn-muted) !important;
-  font-family: var(--font-dm-mono), monospace;
-  letter-spacing: 0.02em;
 }
 
 .alook-tn [data-slot="presence-status"] > [data-slot="presence-status-dot"] {

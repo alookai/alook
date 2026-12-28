@@ -1011,7 +1011,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     const user = setupUser()
     await submitEmailStep(user, "person@example.com")
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Please try again shortly.")
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many requests. Wait a moment and try again.")
 
     mocks.send.mockResolvedValueOnce({ error: null })
     await user.click(screen.getByRole("button", { name: "Continue" }))

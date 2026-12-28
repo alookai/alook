@@ -887,11 +887,14 @@ export function ImProviderCredentialFields({
           <DisclosureToggle
             open={feishuSecurityOpen}
             onToggle={() => setFeishuSecurityOpen((open) => !open)}
-            label="Event verification & encryption (optional)"
+            label="Security keys (optional)"
             compact={compact}
           />
           {feishuSecurityOpen ? (
             <div className={compact ? "space-y-2.5 pt-1" : "space-y-3 pt-1"}>
+              <p className="text-xs leading-5 text-muted-foreground">
+                Fill these in only if you turned on Verification Token or Encryption in Feishu/Lark.
+              </p>
               <MonoInputField
                 id={`${idPrefix}-feishu-verify`}
                 label="Verification Token"

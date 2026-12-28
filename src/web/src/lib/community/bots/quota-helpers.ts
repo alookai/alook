@@ -101,12 +101,9 @@ export function selectPrimaryPoolLimits(limits: readonly QuotaLimit[]): QuotaLim
   return primary.length > 0 ? primary : [...limits]
 }
 
-function isCodexBackend(backendId: string): boolean {
-  return backendId === "codex" || backendId === "codex-app" || backendId === "codex-cli"
-}
-
 export function backendLabel(backendId: string): string {
-  if (isCodexBackend(backendId)) return runtimeLabel(backendId)
+  const mapped = runtimeLabel(backendId)
+  if (mapped !== backendId) return mapped
   return backendId
     .split(/[-_]/)
     .filter(Boolean)

@@ -74,6 +74,13 @@ export function resolveBotCreationConfiguration(machine: { id: string; status: s
   const formatError = validateRuntimeModelFormat(bot.backendId, bot.model, runtime.reasoning?.models.map((item) => item.id))
   if (formatError) throw new BotCreationError("INVALID_MODEL_FORMAT", formatError)
   const effort = resolveReasoningEffort(runtime, bot.model ?? null, bot.reasoningEffort ?? null)
-  if (!effort.supported) throw new BotCreationError("INVALID_REASONING_EFFORT", `Reasoning effort "${bot.reasoningEffort}" isn't supported by this AI agent and model.`, 400, { allowedValues: effort.options.map((option) => option.value) })
+  if (!effort.supported) {
+    throw new BotCreationError(
+      "INVALID_REASONING_EFFORT",
+      `This AI model doesn't support the "${bot.reasoningEffort}" thinking level. Pick another option.`,
+      400,
+      { allowedValues: effort.options.map((option) => option.value) },
+    )
+  }
   return effort
 }

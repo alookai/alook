@@ -318,13 +318,13 @@ export function MachineRuntimes({
           <span className="flex min-w-0 flex-1 items-start gap-2">
             <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <span className="leading-relaxed text-muted-foreground">
-              No AI agents detected — install Claude Code, Codex, or Gemini, then refresh.
+              No AI agents found on this computer — install Claude Code, Codex, or Gemini, then restart Alook.
             </span>
           </span>
           {onRefresh ? (
             <Button type="button" variant="outline" size="sm" disabled={refreshing} className="min-h-11 shrink-0 gap-1.5 sm:min-h-7" onClick={onRefresh}>
               <RefreshCw aria-hidden="true" className={cn("size-3", refreshing && "animate-spin motion-reduce:animate-none")} />
-              {refreshing ? "Refreshing…" : "Refresh"}
+              {refreshing ? "Restarting…" : "Restart Alook"}
             </Button>
           ) : null}
         </div>

@@ -120,8 +120,8 @@ export function shareCardRenderErrorMessage(error: unknown): string | null {
     source: "preparing the preview",
     assets: "preparing images",
     fonts: "loading fonts",
-    freeze: "freezing the preview",
-    rasterize: "rendering the image",
+    freeze: "preparing the image",
+    rasterize: "creating the image",
   }[error.stage]
   return error.timedOut
     ? `Couldn't generate image — ${stage} took too long`

@@ -449,7 +449,10 @@ it("renders multi-group agy quota preferring primary Gemini pool in summary/head
   const renderer = render([quotaEntry([geminiFiveHour, geminiWeekly, thirdPartyWeekly], "available", "agy")])
   const trigger = renderer.getByTestId("community-machine-quota-m1")
   expect(text(trigger)).toBe("69.9%")
-  expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy 69.9% left. 3 limits")
+  expect(trigger).toHaveAttribute(
+    "aria-label",
+    "Quota details: Antigravity CLI 69.9% left. 3 limits",
+  )
   fireEvent.click(trigger)
   const detail = renderer.getByTestId("community-machine-quota-detail-m1")
   const agySection = detail.querySelector('[data-quota-backend="agy"]')!

@@ -153,12 +153,32 @@ export async function readAttachmentText(
   return new TextDecoder().decode(await readAttachmentBytes(response, maxBytes, signal))
 }
 
+const ATTACHMENT_CATEGORY_LABELS: Record<string, string> = {
+  image: "Image",
+  pdf: "PDF",
+  document: "Document",
+  spreadsheet: "Spreadsheet",
+  presentation: "Presentation",
+  text: "Text",
+  code: "Code",
+  audio: "Audio",
+  video: "Video",
+  archive: "Archive",
+  unknown: "File",
+}
+
 export async function readAttachmentBytes(
   response: Response,
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  if (!response.ok) throw new Error(`Couldn’t load this attachment (${response.status})`)
+  if (!response.ok) {
+    if (response.status === 403) throw new Error("You don’t have access to this file.")
+    if (response.status === 404 || response.status === 410) {
+      throw new Error("This file is no longer available.")
+    }
+    throw new Error("Couldn’t open this file. Try again or download it instead.")
+  }
   const declaredLength = Number(response.headers.get("content-length"))
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     throw new Error("This file is too large to preview")
@@ -274,7 +294,10 @@ export function AttachmentPreviewSheet({
         }
       }}
       title={selected?.name ?? "Attachment"}
-      description={[selected?.contentType || presentation?.category, size].filter(Boolean).join(" · ")}
+      description={[
+        presentation?.category ? ATTACHMENT_CATEGORY_LABELS[presentation.category] ?? "File" : undefined,
+        size,
+      ].filter(Boolean).join(" · ")}
       footer={selected && (
         <AttachmentPreviewDownload attachment={selected} />
       )}

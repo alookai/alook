@@ -801,7 +801,7 @@ function TriggerForm({
                 <DisclosureToggle
                   open={allowedSendersOpen}
                   onToggle={() => setAllowedSendersOpen((open) => !open)}
-                  label="Pre-approve sender IDs (optional)"
+                  label="Allow specific accounts now (optional)"
                 />
                 {allowedSendersOpen ? (
                   <div className="space-y-1.5 pt-1">
@@ -819,7 +819,7 @@ function TriggerForm({
                       className="font-mono text-xs"
                     />
                     <p className="text-xs leading-5 text-muted-foreground">
-                      Leave empty to verify yourself with a 6-digit code in the next step.
+                      Enter account IDs you already know, or leave blank to verify with a 6-digit code next.
                     </p>
                   </div>
                 ) : null}

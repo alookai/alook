@@ -9,6 +9,7 @@ import type {
   ScheduleOccurrenceItem,
   ScheduleViewMode,
 } from "./schedule-types"
+import { ScheduleSourceStatusBadge } from "./schedule-status"
 import { ScheduleWorkspace } from "./schedule-workspace"
 
 const ANCHOR = new Date(2026, 10, 25)
@@ -389,9 +390,14 @@ describe("ScheduleWorkspace", () => {
     expect(longBtn).toHaveTextContent("Visual QA sweep")
     expect(longBtn).toHaveTextContent("13:00 – 14:30")
     expect(longBtn).toHaveTextContent("Alli")
-    expect(longBtn.querySelector('[data-schedule-ack-result="block"]')).toHaveTextContent(
-      "Completed full visual QA across light and dark modes.",
-    )
+    const ackPreview = longBtn.querySelector<HTMLElement>('[data-schedule-ack-result="block"]')!
+    expect(ackPreview).toHaveTextContent("Completed full visual QA across light and dark modes.")
+    expect(ackPreview).toHaveClass("min-h-0", "leading-snug")
+    const creatorRow = Array.from(longBtn.querySelectorAll("span")).find(
+      (el) => el.textContent === "Alli",
+    )!.parentElement!
+    expect(creatorRow).toHaveClass("leading-snug", "shrink-0")
+    expect(creatorRow).not.toHaveClass("leading-none")
   })
 
   it("prompts users to ask a bot to schedule, supports single/multi-bot jump, and guides to My Bots when empty", async () => {
@@ -551,7 +557,7 @@ describe("ScheduleWorkspace", () => {
     const view = render(<Harness initialView="agenda" onAskBot={onAskBot} />)
 
     await user.click(view.getByTestId(tid.scheduleEvent("sch_2")))
-    const relinkBtn = view.getByRole("button", { name: "Ask Elwira to re-link chat" })
+    const relinkBtn = view.getByRole("button", { name: "Ask Elwira to pick a new chat" })
     await user.click(relinkBtn)
 
     expect(onAskBot).toHaveBeenCalledOnce()
@@ -840,5 +846,15 @@ describe("ScheduleWorkspace", () => {
     expect(onJumpPast).toHaveBeenCalledTimes(1)
     expect(onJumpPast.mock.calls[0]?.[0]?.getDate()).toBe(10)
     pastView.unmount()
+  })
+
+  it("uses plain No chat copy for compact unavailable schedule badges", () => {
+    const view = render(
+      <ScheduleSourceStatusBadge
+        source={{ messageId: "m-lost", accessible: false }}
+        compact
+      />,
+    )
+    expect(view.getByText("No chat")).toBeInTheDocument()
   })
 })

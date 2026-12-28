@@ -237,7 +237,9 @@ describe("bot-token-usage-model", () => {
     expect(sonnet.estimatedCost.coverage).toBe("full")
     expect(formatEstimatedCostSummary(sonnet.estimatedCost)).toBe("~$11.55")
     expect(sonnet.pricing).not.toBeNull()
-    expect(formatModelRateLine(sonnet.pricing!)).toBe("$3 in · $15 out · $0.3 read · $3.75 write / 1M")
+    expect(formatModelRateLine(sonnet.pricing!)).toBe(
+      "$3 in · $15 out · $0.3 reused · $3.75 saved / 1M tokens",
+    )
   })
 
   it("formats active durations cleanly across scales and includes token-unsupported bots with activeMs", () => {

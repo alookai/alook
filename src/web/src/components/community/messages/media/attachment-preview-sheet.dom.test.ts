@@ -98,8 +98,16 @@ afterEach(() => {
 })
 
 describe("readAttachmentText", () => {
-  it("rejects denied and oversized responses", async () => {
-    await expect(readAttachmentText(new Response("no", { status: 404 }))).rejects.toThrow("404")
+  it("rejects denied and oversized responses with plain-language errors", async () => {
+    await expect(readAttachmentText(new Response("no", { status: 403 }))).rejects.toThrow(
+      "You don’t have access to this file.",
+    )
+    await expect(readAttachmentText(new Response("no", { status: 404 }))).rejects.toThrow(
+      "This file is no longer available.",
+    )
+    await expect(readAttachmentText(new Response("err", { status: 500 }))).rejects.toThrow(
+      "Couldn’t open this file. Try again or download it instead.",
+    )
     await expect(readAttachmentText(new Response("large", {
       headers: { "content-length": String(1024 * 1024 + 1) },
     }))).rejects.toThrow("too large")
@@ -183,7 +191,7 @@ describe("AttachmentPreviewSheet", () => {
     expect(download.tagName).toBe("BUTTON")
     expect(download.textContent).toContain("Download")
     expect(renderer.container.querySelector("footer")?.contains(download)).toBe(true)
-    expect(renderer.container.querySelector("p")?.textContent).toContain("text/markdown · 128\u00A0B")
+    expect(renderer.container.querySelector("p")?.textContent).toContain("Text · 128\u00A0B")
     await act(async () => {
       download.click()
       await Promise.resolve()
@@ -322,7 +330,7 @@ describe("AttachmentPreviewSheet", () => {
     await flush()
 
     await waitFor(() => expect([...renderer.container.querySelectorAll("p")]
-      .some((node) => node.textContent?.includes("403"))).toBe(true))
+      .some((node) => node.textContent?.includes("You don’t have access to this file."))).toBe(true))
     expect(renderer.container.querySelector(
       '[data-testid="community-attachment-preview-download"]',
     )).not.toBeNull()

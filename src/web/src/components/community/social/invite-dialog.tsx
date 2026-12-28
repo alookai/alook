@@ -469,7 +469,7 @@ export function InviteDialog({
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span data-slot="invite-link-summary" suppressHydrationWarning>
-                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Resolving link…"}
+                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Loading link…"}
                 </span>
                 <Button
                   type="button"

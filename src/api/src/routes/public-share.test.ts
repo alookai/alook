@@ -208,6 +208,10 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain(".doc-prose table { width: max-content; min-width: 100%;")
     expect(html).toContain("overflow-wrap: break-word; word-break: normal;")
     expect(html).toContain(".doc-prose td code { overflow-wrap: anywhere; }")
+    expect(html).toContain("max-width: min(820px, 100%);")
+    expect(html).toContain(".doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4)")
+    expect(html).toContain("grid-template-columns: minmax(0, 820px) 210px;")
+    expect(html).toContain("min-height: 2.75rem;")
 
     getSpy.mockClear()
     const notModified = await app.request(
@@ -336,6 +340,17 @@ describe("GET /p/:token public share route", () => {
     expect(html).toContain("Math.max(0.2,Math.min(wr.clientWidth/960,wr.clientHeight/540))")
     expect(html).not.toContain("wr.clientHeight/540,1)")
     expect(html).toContain(".dots{display:none}")
+    expect(html).toContain(
+      "transition:transform 150ms ease-out,opacity 150ms ease-out,background-color 150ms ease-out",
+    )
+    expect(html).not.toContain("transition:width")
+    expect(html).toContain('.dot[data-active="true"]{opacity:1;transform:scale(1.45);background:var(--slide-accent)}')
+    expect(html).toContain(
+      '@media (max-width:760px),(pointer:coarse){.nav>button::after{content:"";position:absolute;inset:-8px}}',
+    )
+    expect(html).toContain(
+      ".count{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;",
+    )
     expect(html).toContain(`/p/${validToken}/assets/chart.png`)
     expect(html).toContain('[data-slide-scope="public"] .alook-slide-canvas.hero-slide')
     expect(html).toContain("<strong>Bold</strong>")

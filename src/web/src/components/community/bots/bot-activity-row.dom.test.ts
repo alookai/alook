@@ -95,7 +95,7 @@ describe("BotActivityRow — concrete command copy", () => {
     expect(renderer.container).toHaveTextContent("Checked inbox")
   })
 
-  it("renders the normalized tool name", () => {
+  it("renders the plain-language tool name", () => {
     const renderer = render({
       id: "e-tool",
       kind: "tool_call",
@@ -104,7 +104,7 @@ describe("BotActivityRow — concrete command copy", () => {
       launchId: null,
       createdAt: "2026-07-26T00:00:00.000Z",
     })
-    expect(renderer.container).toHaveTextContent("read")
+    expect(renderer.container).toHaveTextContent("Read a file")
   })
 })
 
@@ -161,8 +161,28 @@ describe("BotActivityRow — error", () => {
     })
     const text = rowText(renderer, "bot-activity-event-error")
     expect(text).toContain("No response 60s after launch")
-    expect(text).toContain("handshake_timeout")
+    expect(text).toContain("connection timed out")
+    expect(text).not.toContain("handshake_timeout")
     expect(text).toContain("claude-bogus")
+  })
+
+  it("drops unmapped internal error codes while keeping the failure message", () => {
+    const renderer = render({
+      id: "e3b",
+      kind: "error",
+      payload: {
+        scope: "internal_scope",
+        code: "unmapped_internal_code",
+        message: "Something went wrong",
+      },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-07-26T00:00:00.000Z",
+    })
+    const text = rowText(renderer, "bot-activity-event-error")
+    expect(text).toBe("Something went wrong")
+    expect(text).not.toContain("unmapped_internal_code")
+    expect(text).not.toContain("internal_scope")
   })
 
   it("falls back gracefully when payload fields are missing", () => {

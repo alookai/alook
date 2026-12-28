@@ -62,6 +62,9 @@ describe("DashboardShellClient", () => {
 
     fetchSpy.mockResolvedValueOnce(Response.json({ error: "boom" }, { status: 500 }))
     render(<DashboardShellClient />)
-    await waitFor(() => expect(screen.getByText("Could not display dashboard")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("Couldn’t open this dashboard")).toBeTruthy())
+    expect(
+      screen.getByText("This dashboard couldn’t load right now. Check your connection and try again."),
+    ).toBeTruthy()
   })
 })

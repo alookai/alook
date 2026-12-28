@@ -268,7 +268,9 @@ browserTest.describe("production OTP error placement", () => {
     await email.fill("person@example.com")
     await sendCode.click()
 
-    let alert = page.getByRole("alert").filter({ hasText: "Failed to send code" })
+    let alert = page
+      .getByRole("alert")
+      .filter({ hasText: "Couldn't send the sign-in code. Check your email address and try again." })
     await browserExpect(alert).toHaveCount(1)
     await browserExpect(email).toHaveAttribute("aria-describedby", "sign-in-email-error")
     const inputBox = await email.boundingBox()

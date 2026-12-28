@@ -54,8 +54,8 @@ function ScheduleDesktopNavTray({
   jumpToToday: () => void
 }) {
   const hoverCapable = useHoverCapable()
-  const prevLabel = view === "week" ? "Previous week" : "Previous range"
-  const nextLabel = view === "week" ? "Next week" : "Next range"
+  const prevLabel = view === "week" ? "Previous week" : "Earlier dates"
+  const nextLabel = view === "week" ? "Next week" : "Later dates"
   const prevButton = (
     <button
       type="button"
@@ -383,7 +383,7 @@ export function ScheduleWorkspace({
               <button
                 type="button"
                 className={styles.navStep}
-                aria-label={view === "week" ? "Previous week" : "Previous range"}
+                aria-label={view === "week" ? "Previous week" : "Earlier dates"}
                 onClick={() => navigateDate(addLocalDays(anchorDate, -stepDays))}
               >
                 <ChevronLeft className="size-4" />
@@ -398,7 +398,7 @@ export function ScheduleWorkspace({
               <button
                 type="button"
                 className={styles.navStep}
-                aria-label={view === "week" ? "Next week" : "Next range"}
+                aria-label={view === "week" ? "Next week" : "Later dates"}
                 onClick={() => navigateDate(addLocalDays(anchorDate, stepDays))}
               >
                 <ChevronRight className="size-4" />

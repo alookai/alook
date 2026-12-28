@@ -49,7 +49,7 @@ const DELIVERY_ERROR_LABELS: Record<string, string> = {
   bot_unbound: "Bot has no machine assigned",
   pairing_code_expired: "Pairing code expired — refresh code to pair",
   session_expired: "Sign-in expired — reconnect to resume",
-  invalid_credentials: "Sign-in expired — update your App Password to reconnect",
+  invalid_credentials: "Sign-in failed — update your connection details to reconnect",
 }
 
 const IGNORED_STATE_NOTES: Record<string, string> = {
@@ -82,7 +82,7 @@ const CONNECTION_STATUS_BADGE: Record<
 
 export function formatDeliveryError(error: string | null): string | null {
   if (!error || SILENT_DELIVERY_ERRORS.has(error)) return null
-  return DELIVERY_ERROR_LABELS[error] ?? error
+  return DELIVERY_ERROR_LABELS[error] ?? "Couldn't deliver this event. Check the connection and try again."
 }
 
 function isConnectionHandshake(delivery: Pick<BotWebhookDelivery, "status" | "eventType">): boolean {
@@ -513,7 +513,9 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       <p className="text-xs leading-5 text-muted-foreground">{triggerSubtitle(webhook)}</p>
                       {renderFilterBadges?.(webhook)}
                       {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
-                        <p className="text-xs leading-5 text-destructive">{webhook.daemonLastError}</p>
+                        <p className="text-xs leading-5 text-destructive">
+                          Connection error — edit or reconnect to fix it.
+                        </p>
                       ) : null}
                     </div>
                     <Switch
