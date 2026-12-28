@@ -207,12 +207,16 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(okWarnRow.children).toHaveLength(2)
     expect(okWarnRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(okWarnRow.children[0]!.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(okWarnRow).toHaveTextContent("Retry succeeded after transient 502")
+    expect(okWarnRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
 
     const errRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-err"))
     expect(errRow.children).toHaveLength(2)
     expect(errRow.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(errRow).toHaveTextContent("Upstream 504 gateway timeout")
+    expect(errRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
 
     const blockedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-blocked"))
     expect(blockedRow.children).toHaveLength(2)

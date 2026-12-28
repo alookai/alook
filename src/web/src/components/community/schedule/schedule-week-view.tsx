@@ -51,10 +51,7 @@ import {
   type ScheduleDaySwipeStep,
 } from "./schedule-mobile-swipe"
 import { ScheduleAgendaInlineSkeleton, ScheduleWeekInlineSkeleton } from "./schedule-skeleton"
-import {
-  ScheduleBotDot,
-  ScheduleRunStatusBadge,
-} from "./schedule-status"
+import { ScheduleBotDot, ScheduleRunStatusBadge } from "./schedule-status"
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
 
