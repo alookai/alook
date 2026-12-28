@@ -237,6 +237,12 @@ describe("buildCliSystemPrompt", () => {
   it("surfaces parallel clone orchestration, owner-requested backend/model switching, and cross-machine execution in Guides & capabilities without nudging multi-backend unprompted", () => {
     const mainRendered = buildCliSystemPrompt(baseConfig);
     const guidesSection = mainRendered.slice(mainRendered.indexOf("## Guides & capabilities"));
+    expect(guidesSection).toContain(
+      "Alook's UI is intentionally restrained, so your owner may not know a built-in feature exists unless "
+        + "you bring it up: use fitting capabilities directly (UI, Pages, threads, clones, memory) and "
+        + "proactively offer helpful setup features (schedules, triggers, IM/Gmail, bots, servers, PII, "
+        + "remote machines) without pushing what does not help. Read the guide or run `-h` before acting:",
+    );
     expect(guidesSection).not.toMatch(/multi-backend/i);
     expect(guidesSection).toContain("parallel background work or owner-requested backend/model switch");
     expect(guidesSection).toContain(
@@ -301,7 +307,11 @@ describe("buildCliSystemPrompt", () => {
     expect(lineStarting(boundClone, "- **Owner DM")).toContain(ownerDmRef);
     expect(lineStarting(boundClone, "- **Messaging**:")).toContain(ownerDmRef);
     expect(lineStarting(boundClone, "- **Messaging**:")).toContain("--ask");
+    expect(lineStarting(boundClone, "- **Messaging**:")).toContain(
+      "for topic), proactively mention fitting Alook features when helpful, and NEVER expose",
+    );
     expect(lineStarting(unboundClone, "- **Loyalty**:")).toContain("strictly within /.local/clones");
+    expect(unboundClone).not.toContain("proactively mention fitting Alook features when helpful");
     expect(lineStarting(unboundClone, "- **Scoped access**:")).toContain("return `403`");
     expect(unboundClone).toContain("Local chat (`/.local/clones` only)");
     expect(unboundClone).not.toContain("channel rename");
