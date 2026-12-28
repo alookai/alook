@@ -77,6 +77,11 @@ const TRACKED_CALL_SINKS = new Set([
   "dispatchBotPrivateInboxEvent", "dispatchBotPrivateInboxEventsBatch",
   "resyncBotPrivateInboxForBots", "resyncSystemPrivateInboxForBots",
   "broadcastWakeTyping", "forwardMachineWakeRequest",
+  "pushMachineInternal", "pushAgentEventToMachine",
+])
+
+const TRACKED_TRANSPORT_HELPERS = new Set([
+  "postMachinePath", "pushMachineManageCommand", "wsDoFetch", "enqueueQueueTasks",
 ])
 
 const ROOM_TYPING_URL = "http://internal/room/typing"
@@ -205,9 +210,13 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     "cmp:status=pending",
   ]),
   ...sites("src/ws-do/src/owner-schedule-do.ts", {
+    "pushAgentEventToMachine#pushMachineInternal": s([]),
+    "buildDispatchCallbacks#pushMachineInternal": s([]),
     "enqueueScheduleInboxEvent#enqueuePrivateInboxEvent": s(["read:botUserId"]),
     "alarm#dispatchBotPrivateInboxEventsBatch": s(["call:listDueEventsForOwner", "call:claimDueEventOccurrences"]),
+    "alarm#pushAgentEventToMachine": s(["call:listDueEventsForOwner", "call:claimDueEventOccurrences"]),
     "handleResyncBots#resyncBotPrivateInboxForBots": s(["call:hasOwnerMismatch"]),
+    "handleResyncBots#pushAgentEventToMachine": s(["call:hasOwnerMismatch"]),
   }),
   ...sites("src/ws-do/src/routes/community-machine-delivery.ts", {
     "handleMachinePush#direct-machine-push": s(["call:getActiveDoNamesForMachine", "call:parseAgentEventBatchBody"]),
@@ -386,18 +395,20 @@ function collectFileEnv(sf: ts.SourceFile) {
     else varInits.set(name, [init])
   }
 
+  const isTrackedIdent = (name: string) => TRACKED_CALL_SINKS.has(name) || TRACKED_TRANSPORT_HELPERS.has(name)
+
   const resolveExprSinkName = (expr: ts.Expression): string | null => {
     const u = unwrap(expr)
     if (ts.isIdentifier(u)) {
       const canon = aliases.get(u.text) ?? u.text
-      return TRACKED_CALL_SINKS.has(canon) ? canon : (localSinkAliases.get(u.text) ?? null)
+      return isTrackedIdent(canon) ? canon : (localSinkAliases.get(u.text) ?? null)
     }
     if (ts.isPropertyAccessExpression(u)) {
-      return TRACKED_CALL_SINKS.has(u.name.text) ? u.name.text : (localSinkAliases.get(u.name.text) ?? null)
+      return isTrackedIdent(u.name.text) ? u.name.text : (localSinkAliases.get(u.name.text) ?? null)
     }
     if (ts.isElementAccessExpression(u) && u.argumentExpression) {
       const key = strLit(u.argumentExpression)
-      return key && TRACKED_CALL_SINKS.has(key) ? key : (key ? (localSinkAliases.get(key) ?? null) : null)
+      return key && isTrackedIdent(key) ? key : (key ? (localSinkAliases.get(key) ?? null) : null)
     }
     return null
   }
@@ -426,7 +437,7 @@ function collectFileEnv(sf: ts.SourceFile) {
         for (const el of node.name.elements) {
           if (!ts.isIdentifier(el.name)) continue
           const orig = el.propertyName ? propName(el.propertyName) : el.name.text
-          if (orig && TRACKED_CALL_SINKS.has(orig)) localSinkAliases.set(el.name.text, orig)
+          if (orig && isTrackedIdent(orig)) localSinkAliases.set(el.name.text, orig)
           if (orig === "TYPING_START") typingStartIdents.add(el.name.text)
         }
       }
@@ -456,7 +467,19 @@ function subtreeHasBotWakeKind(
   let matched = false
   const visit = (cur: ts.Node) => {
     if (matched) return
-    if (ts.isPropertyAssignment(cur) && propName(cur.name) === "kind" && strLit(cur.initializer) === "bot-wake") {
+    if (
+      ts.isPropertyAssignment(cur)
+      && propName(cur.name) === "kind"
+      && staticText(cur.initializer, varInits).includes("bot-wake")
+    ) {
+      matched = true
+      return
+    }
+    if (
+      ts.isShorthandPropertyAssignment(cur)
+      && cur.name.text === "kind"
+      && staticText(cur.name, varInits).includes("bot-wake")
+    ) {
       matched = true
       return
     }
@@ -472,16 +495,33 @@ function subtreeHasBotWakeKind(
 
 function classifyUrlSink(urls: readonly string[]): string | null {
   for (const url of urls) {
-    if (url === ROOM_TYPING_URL || url.endsWith("/room/typing")) return "room-typing-fetch"
-    if (FORWARD_WAKE_PATHS.some((p) => url.includes(p))) return "direct-forward-agent-wake"
+    const clean = url.replace(/[?#].*$/, "")
+    if (clean === ROOM_TYPING_URL || clean.endsWith("/room/typing")) return "room-typing-fetch"
+    if (FORWARD_WAKE_PATHS.some((p) => clean.includes(p))) return "direct-forward-agent-wake"
     if (
-      url === "http://internal/push" || url === "http://internal/push-batch"
-      || PUSH_PATH_SEGMENTS.some((p) => url.includes("/by-id/") && url.endsWith(p))
+      clean === "http://internal/push" || clean === "http://internal/push-batch"
+      || PUSH_PATH_SEGMENTS.some((p) => clean.includes("/by-id/") && clean.endsWith(p))
     ) {
       return "direct-machine-push"
     }
   }
   return null
+}
+
+function extractFetchTargetUrls(
+  expr: ts.Expression,
+  varInits: ReadonlyMap<string, readonly ts.Expression[]>,
+  seen = new Set<string>(),
+): string[] {
+  const u = unwrap(expr)
+  if (ts.isNewExpression(u) && ts.isIdentifier(u.expression) && u.expression.text === "Request") {
+    return staticText(u.arguments?.[0], varInits)
+  }
+  if (ts.isIdentifier(u) && !seen.has(u.text) && varInits.has(u.text)) {
+    seen.add(u.text)
+    return varInits.get(u.text)!.flatMap((init) => extractFetchTargetUrls(init, varInits, new Set(seen)))
+  }
+  return staticText(u, varInits)
 }
 
 function detectSinksInSourceFile(relFile: string, sf: ts.SourceFile): BotWakeObservedSite[] {
@@ -496,34 +536,32 @@ function detectSinksInSourceFile(relFile: string, sf: ts.SourceFile): BotWakeObs
 
   const visit = (node: ts.Node) => {
     if (ts.isCallExpression(node)) {
-      const sinkName = env.resolveExprSinkName(node.expression)
-      const callee = canonicalCallee(node.expression, env.aliases)
-      if (sinkName) record(sinkName, node)
-      else if (
+      const resolved = env.resolveExprSinkName(node.expression)
+      const callee = resolved ?? canonicalCallee(node.expression, env.aliases)
+      if (resolved && TRACKED_CALL_SINKS.has(resolved)) {
+        record(resolved, node)
+      } else if (
         callee === "enqueueQueueTasks"
         && node.arguments[1]
         && subtreeHasBotWakeKind(node.arguments[1], env.varInits)
       ) {
         record("enqueueQueueTasks:bot-wake", node)
-      } else if (callee === "postMachinePath") {
-        const suffix = strLit(node.arguments[2])
-        if (suffix === "push" || suffix === "push-batch") record("postMachinePath:push", node)
-        else if (suffix && FORWARD_WAKE_PATHS.some((p) => `/${suffix}` === p)) record("direct-forward-agent-wake", node)
+      } else if (callee === "postMachinePath" || callee === "pushMachineManageCommand") {
+        const suffixes = staticText(node.arguments[2], env.varInits).map((v) => v.replace(/[?#].*$/, ""))
+        if (suffixes.some((v) => v === "push" || v === "push-batch")) record("postMachinePath:push", node)
+        else if (suffixes.some((v) => FORWARD_WAKE_PATHS.some((p) => `/${v}` === p || v.includes(p)))) {
+          record("direct-forward-agent-wake", node)
+        }
       } else if (callee === "wsDoFetch" && node.arguments[1]) {
         const kind = classifyUrlSink(staticText(node.arguments[1], env.varInits))
         if (kind) record(kind, node)
       } else if (callee === "fetch" && node.arguments[0]) {
-        const arg0 = unwrap(node.arguments[0])
-        const isReq = ts.isNewExpression(arg0) && ts.isIdentifier(arg0.expression) && arg0.expression.text === "Request"
-        const urlExpr = isReq ? arg0.arguments?.[0] : arg0
-        const kind = classifyUrlSink(staticText(urlExpr, env.varInits))
-        const isDeliveryRouter = relFile === "src/ws-do/src/routes/community-machine-delivery.ts"
-        if (kind && !(kind === "direct-forward-agent-wake" && isDeliveryRouter)) {
-          record(kind, node)
-        }
+        const kind = classifyUrlSink(extractFetchTargetUrls(node.arguments[0], env.varInits))
+        if (kind) record(kind, node)
       }
     } else if (
-      ts.isPropertyAssignment(node) && propName(node.name) === "type" && env.isTypingStartExpr(node.initializer)
+      (ts.isPropertyAssignment(node) && propName(node.name) === "type" && env.isTypingStartExpr(node.initializer))
+      || (ts.isShorthandPropertyAssignment(node) && node.name.text === "type" && env.isTypingStartExpr(node.name))
     ) {
       record("typing-start-emit", node)
     }
@@ -537,6 +575,16 @@ function isInConditionalContext(node: ts.Node, stopAt: ts.Node): boolean {
   for (let cur: ts.Node | undefined = node; cur && cur !== stopAt; cur = cur.parent) {
     const p: ts.Node | undefined = cur.parent
     if (!p) break
+    if (
+      ts.isObjectLiteralExpression(p)
+      || ts.isArrayLiteralExpression(p)
+      || ts.isPropertyAssignment(p)
+    ) {
+      return false
+    }
+    if (ts.isCallExpression(p)) {
+      return ts.isIdentifier(p.expression) && p.expression.text === "Boolean"
+    }
     if ((ts.isIfStatement(p) && cur === p.expression) || ts.isConditionalExpression(p) || ts.isReturnStatement(p)) {
       return true
     }
@@ -550,7 +598,6 @@ function isInConditionalContext(node: ts.Node, stopAt: ts.Node): boolean {
     ) {
       return true
     }
-    if (ts.isCallExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === "Boolean") return true
   }
   return false
 }
@@ -562,8 +609,17 @@ function callHasOption(call: ts.CallExpression, key: string, expectedVal: string
     for (const prop of u.properties) {
       if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === key && expectedVal === "*") return true
       if (!ts.isPropertyAssignment(prop) || propName(prop.name) !== key) continue
-      if (expectedVal === "*") return true
       const val = unwrap(prop.initializer)
+      if (expectedVal === "*") {
+        if (
+          val.kind === ts.SyntaxKind.FalseKeyword
+          || val.kind === ts.SyntaxKind.NullKeyword
+          || (ts.isIdentifier(val) && val.text === "undefined")
+        ) {
+          continue
+        }
+        return true
+      }
       if (
         (expectedVal === "true" && val.kind === ts.SyntaxKind.TrueKeyword)
         || (expectedVal === "false" && val.kind === ts.SyntaxKind.FalseKeyword)

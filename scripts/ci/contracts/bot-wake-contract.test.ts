@@ -190,4 +190,70 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       }),
     ])
   })
+
+  it("rejects falsy wildcard opt:*, non-conditional object/call returns, and indirect transport bypasses", () => {
+    const falsyWildcard = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/schedule.ts",
+        source: `
+          async function resolveScheduleSourceMessageRef(db: any, row: any) {
+            await resolveMessageTarget(db, "b1", { ref: "r" }, "bot", "communicate")
+            return { a: row.archived }
+          }
+          async function requireScheduleEventCreator(row: any) {
+            const access = evaluateKernelMessageSurfaceAccess(row, "b1", {
+              checkCommunication: true,
+              enforcePostingPolicy: false,
+            })
+            const noop = true ? console.log(access.value.channel.archived) : null
+            if (access.value.writeBlockedReason === "server_read_only") return noop
+            return null
+          }
+        `,
+      },
+    })
+    expect(falsyWildcard.violations.map((v) => `${v.key}:${v.detail}`)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('resolveScheduleSourceMessageRef:Gate function "resolveScheduleSourceMessageRef"'),
+        expect.stringContaining('"cond:archived"'),
+        expect.stringContaining('"opt:evaluateKernelMessageSurfaceAccess:enforcePostingPolicy=*"'),
+      ]),
+    )
+    expect(falsyWildcard.violations.filter((v) => v.detail.includes('"cond:archived"'))).toHaveLength(2)
+
+    const indirectBypasses = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/channels/indirect-bypass.ts",
+        source: `
+          import { Hono } from "hono"
+          import { postMachinePath, pushMachineManageCommand } from "../../services/bot-push"
+          export const r = new Hono().post("/:id/bypass", async (c: any, client: any, stub: any) => {
+            const pm = postMachinePath
+            const suffix = "push"
+            const { wsDoFetch: wf } = client
+            const eq = enqueueQueueTasks
+            const kind = "bot-wake"
+            const type = WS_EVENTS.TYPING_START
+            const req = new Request("http://internal/room/typing?x=1", { method: "POST" })
+            await pm(c.env, "m1", suffix, "agent:event", {})
+            await pushMachineManageCommand(c.env, "m1", "push?v=1", "agent:event", {})
+            await wf(c.env, "/community-machine/by-id/m1/push?x=1", { method: "POST" })
+            await eq(c.env, [{ kind }])
+            await stub.fetch(req)
+            return c.json({ type })
+          })
+        `,
+      },
+      allowlist: {},
+      gateRules: [],
+    })
+    expect(indirectBypasses.violations.map((v) => `${v.kind}:${v.key}`)).toEqual([
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#postMachinePath:push",
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#postMachinePath:push",
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#direct-machine-push",
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#enqueueQueueTasks:bot-wake",
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#room-typing-fetch",
+      "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#typing-start-emit",
+    ])
+  })
 })

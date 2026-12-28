@@ -147,7 +147,7 @@ const MESSAGE_DELETE_REL = "src/shared/src/db/queries/community/message-delete.t
 const BOT_QUERIES_REL = "src/shared/src/db/queries/community/bot.ts"
 const MIGRATIONS_DIR_REL = "src/web/migrations"
 const NON_FK_ACTOR_COL_RE =
-  /^(?:user_?id|bot_?id|creator_?id|owner_?user_?id|owner_?id|agent_?id|target_?bot_?id|account_?id)$/i
+  /^(?:user_?id|bot_?(?:user_?)?id|creator_?id|owner_?user_?id|owner_?id|agent_?id|target_?bot_?id|account_?id)$/i
 
 function strLit(node: ts.Expression | undefined): string | null {
   if (!node) return null
