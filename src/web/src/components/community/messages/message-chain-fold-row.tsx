@@ -94,7 +94,10 @@ function ChainRootReplyHeader({
           onClick={() => onJumpTo?.(replyTo.id)}
           className={cn(
             rowClass,
-            "relative cursor-pointer rounded text-left transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring before:absolute before:-top-2 before:bottom-0 before:inset-x-0 before:content-[''] sm:before:hidden",
+            "relative cursor-pointer rounded text-left transition-colors hover:text-foreground",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset",
+            "focus-visible:ring-ring before:absolute before:-top-2 before:bottom-0",
+            "before:inset-x-0 before:content-[''] sm:before:hidden",
           )}
         >
           {body}
@@ -202,7 +205,8 @@ function FoldedAttachmentsShelf({
                 className={cn(
                   "inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 text-xs font-medium",
                   "text-muted-foreground tabular-nums transition-colors hover:bg-muted hover:text-foreground",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset",
+                  "focus-visible:ring-ring",
                 )}
               >
                 +{hiddenFileCount} more {hiddenFileCount === 1 ? "file" : "files"}

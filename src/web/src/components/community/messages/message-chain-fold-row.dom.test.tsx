@@ -73,6 +73,7 @@ describe("MessageChainFoldRow", () => {
 
     const quote = container.querySelector('[data-slot="message-chain-reply-quote"]') as HTMLButtonElement
     expect(quote.tagName).toBe("BUTTON")
+    expect(quote.className).toContain("focus-visible:ring-inset")
     fireEvent.click(quote)
     expect(onJumpTo).toHaveBeenCalledWith("a1")
 
@@ -549,9 +550,10 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     expect(onPreviewAttachment).toHaveBeenCalledWith(fourFiles[0]!.attachment)
     expect(onToggleGroup).not.toHaveBeenCalled()
 
-    // Clicking "+1 more file" expands the fold.
+    // Clicking "+1 more file" expands the fold and keeps its focus ring inset against scroll clips.
     const moreBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="message-chain-fold-more-files"]')!
     expect(moreBtn.textContent).toBe("+1 more file")
+    expect(moreBtn.className).toContain("focus-visible:ring-inset")
     fireEvent.click(moreBtn)
     expect(onToggleGroup).toHaveBeenCalledWith("m1", ["m1", "m2", "m3", "m4"])
 
