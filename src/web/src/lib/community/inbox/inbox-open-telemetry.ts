@@ -10,7 +10,7 @@ import {
 } from "@/lib/analytics-foundation"
 
 export type InboxOpenSurface = "desktop" | "mobile"
-export type InboxOpenTarget = "warm" | "cold_chunk" | "cold_messages"
+type InboxOpenTarget = "warm" | "cold_chunk" | "cold_messages"
 
 const TIMER_KEY = "inbox.open"
 const EVENT_NAME = "inbox.open"
