@@ -1,5 +1,18 @@
 [
   {
+    "version": "v26.12.2803",
+    "date": "2026-12-28",
+    "summary": "Persistent image caching, faster mobile sharing, and unified feedback UX",
+    "highlights": [
+      "Added persistent local image caching across sessions with separate Temporary files and Cached images breakdown and clearing in Advanced Storage settings.",
+      "Hardened mobile push notification warm-resume routing with a 60-second pending-tap TTL so notifications open the right chat reliably without stale cold-start jumps.",
+      "Sped up mobile Share Image generation with post-settle pre-rendering, faster WebKit rendering, and 512 KiB chunked transfer negotiation.",
+      "Unified loading spinners, skeletons, calm inline alerts, and single-signal button completion states across dialogs and settings, and removed the redundant Download button in mobile image previews.",
+      "Refined Dark and Light Mode contrast and borderless surface parity across themes, added scrollable tabs with edge fade on mobile, and shipped read-only bot server access mode."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2803"
+  },
+  {
     "version": "v26.12.2802",
     "date": "2026-12-28",
     "summary": "Reply media previews, faster video uploads, and full Desktop & Mobile rollout",
