@@ -18,6 +18,8 @@ import {
   type ClientErrorKind,
   type ClientErrorPlatform,
   type ClientErrorState,
+  type MobilePushWakeOutcome,
+  type MobilePushWakeSource,
 } from "./client-core"
 import { collectorState } from "./collector-state"
 
@@ -53,6 +55,8 @@ export {
   type ClientErrorKind,
   type ClientErrorPlatform,
   type ClientErrorState,
+  type MobilePushWakeOutcome,
+  type MobilePushWakeSource,
   type SafeExtractedErrorFields,
 } from "./client-core"
 
@@ -94,6 +98,7 @@ export const CLIENT_ERROR_KINDS = [
   "daemon_update_outcome",
   "external_bridge_reused",
   "api_request_failed",
+  "mobile_push_wake",
 ] as const satisfies readonly ClientErrorKind[]
 
 export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
@@ -103,7 +108,28 @@ export const LOW_SEVERITY_CLIENT_ERROR_KINDS = [
   "daemon_lifecycle_event",
   "daemon_update_outcome",
   "external_bridge_reused",
+  "mobile_push_wake",
 ] as const satisfies readonly ClientErrorKind[]
+
+export const MOBILE_PUSH_WAKE_SOURCES = [
+  "channel",
+  "resume",
+  "visibility",
+  "mount",
+  "online",
+] as const satisfies readonly MobilePushWakeSource[]
+
+export const MOBILE_PUSH_WAKE_OUTCOMES = [
+  "navigated",
+  "viewer_mismatch",
+  "aborted",
+  "peek_failed",
+  "navigate_failed",
+  "ack_failed",
+] as const satisfies readonly MobilePushWakeOutcome[]
+
+const MOBILE_PUSH_WAKE_SOURCE_SET = new Set<string>(MOBILE_PUSH_WAKE_SOURCES)
+const MOBILE_PUSH_WAKE_OUTCOME_SET = new Set<string>(MOBILE_PUSH_WAKE_OUTCOMES)
 
 export const DAEMON_UPDATE_OUTCOMES = ["updated", "failed", "rolled_back", "timed_out"] as const
 export const DAEMON_INSTALL_SOURCES = ["external", "managed"] as const
@@ -282,6 +308,18 @@ export function normalizeClientErrorEvent(
     if (typeof rawState.ipcFailureReason === "string" && BOOT_IPC_FAILURE_REASON_SET.has(rawState.ipcFailureReason)) {
       state.ipcFailureReason = rawState.ipcFailureReason as BootIpcFailureReason
     }
+    if (
+      typeof rawState.wakeSource === "string"
+      && MOBILE_PUSH_WAKE_SOURCE_SET.has(rawState.wakeSource)
+    ) {
+      state.wakeSource = rawState.wakeSource as MobilePushWakeSource
+    }
+    if (
+      typeof rawState.wakeOutcome === "string"
+      && MOBILE_PUSH_WAKE_OUTCOME_SET.has(rawState.wakeOutcome)
+    ) {
+      state.wakeOutcome = rawState.wakeOutcome as MobilePushWakeOutcome
+    }
   }
   const hasState = Object.keys(state).length > 0
   const fingerprint = typeof input.fingerprint === "string" && /^[a-z0-9_-]{4,48}$/.test(input.fingerprint)
@@ -331,6 +369,9 @@ export function toClientErrorWaeDataPoint(e: NormalizedClientErrorEvent): Client
   }
   if (e.kind === "daemon_update_outcome" || e.kind === "external_bridge_reused") {
     point.blobs.push(e.state?.updateOutcome ?? "", e.state?.installSource ?? "")
+    point.doubles.push(e.state?.durationMs ?? 0)
+  } else if (e.kind === "mobile_push_wake") {
+    point.blobs.push("", "", e.state?.wakeSource ?? "", e.state?.wakeOutcome ?? "")
     point.doubles.push(e.state?.durationMs ?? 0)
   }
   return point

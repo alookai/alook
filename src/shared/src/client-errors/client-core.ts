@@ -27,6 +27,7 @@ export type ClientErrorKind =
   | "daemon_update_outcome"
   | "external_bridge_reused"
   | "api_request_failed"
+  | "mobile_push_wake"
 
 export const CLIENT_ERROR_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024
 export const CLIENT_ERROR_MAX_STACK_FRAMES = 8
@@ -45,6 +46,21 @@ export type BootIpcFailureReason =
   | "ipc_command_not_found"
   | "ipc_timeout"
   | "ipc_unknown"
+
+export type MobilePushWakeSource =
+  | "channel"
+  | "resume"
+  | "visibility"
+  | "mount"
+  | "online"
+
+export type MobilePushWakeOutcome =
+  | "navigated"
+  | "viewer_mismatch"
+  | "aborted"
+  | "peek_failed"
+  | "navigate_failed"
+  | "ack_failed"
 
 export interface ClientErrorState {
   swState?: string
@@ -77,6 +93,8 @@ export interface ClientErrorState {
   durationMs?: number
   shellVersion?: string
   ipcFailureReason?: BootIpcFailureReason
+  wakeSource?: MobilePushWakeSource
+  wakeOutcome?: MobilePushWakeOutcome
 }
 
 export interface ClientErrorEventInput {

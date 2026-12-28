@@ -242,7 +242,8 @@ final class MobilePushPluginTests: XCTestCase {
     let suite = "mobile-push-tests-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
-    let store = MobilePushStore(defaults: defaults)
+    var nowMs: Int64 = 1_700_000_000_000
+    let store = MobilePushStore(defaults: defaults, nowMs: { nowMs })
     XCTAssertEqual(store.installationId(), store.installationId())
 
     let first = MobilePushRoute(
@@ -262,27 +263,44 @@ final class MobilePushPluginTests: XCTestCase {
     store.saveActivation(first)
     store.saveActivation(second)
     XCTAssertEqual(store.peekActivation(), first)
+    let encodedRoute = try! JSONEncoder().encode(store.peekActivation()!)
+    let encodedRouteJson = String(data: encodedRoute, encoding: .utf8)!
+    XCTAssertFalse(encodedRouteJson.contains("savedAtMs"))
+
+    nowMs += mobilePushActivationTtlMs
     XCTAssertEqual(store.peekActivation(), first)
     XCTAssertTrue(store.ackActivation(first.notificationId))
     XCTAssertEqual(store.peekActivation(), second)
     store.clearViewerPending("viewer_b")
     XCTAssertNil(store.peekActivation())
 
+    // Legacy JSON without savedAtMs is dropped and pruned fail-safe.
     let legacyJson = Data(
       """
       [{"notificationId":"6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e","messageId":"m3","targetId":"c3","viewerUserId":"v3"}]
       """.utf8
     )
     defaults.set(legacyJson, forKey: "alook.mobilePush.pendingActivations")
-    XCTAssertEqual(
-      store.peekActivation(),
-      MobilePushRoute(
-        notificationId: "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
-        messageId: "m3",
-        targetId: "c3",
-        viewerUserId: "v3"
-      )
-    )
+    defaults.set("7f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e", forKey: "alook.mobilePush.pendingNotificationId")
+    XCTAssertNil(store.peekActivation())
+    XCTAssertNil(defaults.data(forKey: "alook.mobilePush.pendingActivations"))
+    XCTAssertNil(defaults.object(forKey: "alook.mobilePush.pendingNotificationId"))
+
+    // TTL expiry, duplicate refresh, and negative clock skew.
+    store.saveActivation(first)
+    nowMs += 40_000
+    store.saveActivation(first)
+    nowMs += 40_000
+    XCTAssertEqual(store.peekActivation(), first)
+
+    nowMs += mobilePushActivationTtlMs + 1
+    XCTAssertNil(store.peekActivation())
+    XCTAssertNil(defaults.data(forKey: "alook.mobilePush.pendingActivations"))
+
+    store.saveActivation(second)
+    nowMs -= 1
+    XCTAssertNil(store.peekActivation())
+    XCTAssertNil(defaults.data(forKey: "alook.mobilePush.pendingActivations"))
   }
 
   func testDeliveredViewerSelectionMatchesOnlyExactViewerAcrossConversations() {

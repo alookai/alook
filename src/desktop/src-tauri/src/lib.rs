@@ -159,6 +159,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder
         .manage(mobile_share_image::MobileShareImageState::default())
         .manage(share_intake_runtime::ShareInState::default())
+        .manage(mobile_system_notification_runtime::MobilePushListenerState::default())
         .plugin(tauri_plugin_file_save::init())
         .plugin(tauri_plugin_mobile_push::init());
     builder = builder.invoke_handler(tauri::generate_handler![
@@ -210,6 +211,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
             eprintln!("file save storage unavailable");
         }
         share_intake_runtime::setup(app.handle());
+        mobile_system_notification_runtime::setup(app.handle());
         native_telemetry::setup(app.handle());
         if let Some(window) = app.get_webview_window("main") {
             webview_recovery::attach(&window);
@@ -556,6 +558,7 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                         startup_log::lifecycle(true);
                         window_lifecycle::record_lifecycle(app, false);
                         share_intake_runtime::notify_if_pending(app);
+                        mobile_system_notification_runtime::notify_if_pending(app);
                     }
                     _ => {}
                 }

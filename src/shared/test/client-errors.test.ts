@@ -6,6 +6,8 @@ import {
   CLIENT_ERROR_MAX_INDEX_BYTES,
   CLIENT_ERROR_MAX_STACK_FRAMES,
   LOW_SEVERITY_CLIENT_ERROR_KINDS,
+  MOBILE_PUSH_WAKE_OUTCOMES,
+  MOBILE_PUSH_WAKE_SOURCES,
   NATIVE_CLIENT_ERROR_KINDS,
   buildClientErrorEvent,
   computeClientErrorFingerprint,
@@ -505,6 +507,7 @@ describe("@alook/shared/client-errors", () => {
       "daemon_lifecycle_event",
       "daemon_update_outcome",
       "external_bridge_reused",
+      "mobile_push_wake",
     ])
     expect(isLowSeverityClientErrorKind("agent_runtime_error")).toBe(true)
     expect(isLowSeverityClientErrorKind("sync_online_reconciled")).toBe(true)
@@ -696,8 +699,72 @@ describe("@alook/shared/client-errors", () => {
     const invalidIsJson = normalizeClientErrorEvent({
       platform: "web",
       kind: "api_request_failed",
-      state: { isJson: "false" as unknown as boolean },
+      state: { httpStatus: 502, isJson: "false" as unknown as boolean },
     })
-    expect(invalidIsJson.state).toBeUndefined()
+    expect(invalidIsJson.state).toEqual({ httpStatus: 502 })
+  })
+
+  it("normalizes mobile_push_wake with globally disjoint WAE tail columns and drops invalid enums", () => {
+    expect(CLIENT_ERROR_KINDS).toContain("mobile_push_wake")
+    expect(NATIVE_CLIENT_ERROR_KINDS).not.toContain("mobile_push_wake")
+    expect(isLowSeverityClientErrorKind("mobile_push_wake")).toBe(true)
+    expect(MOBILE_PUSH_WAKE_SOURCES).toEqual(["channel", "resume", "visibility", "mount", "online"])
+    expect(MOBILE_PUSH_WAKE_OUTCOMES).toEqual([
+      "navigated",
+      "viewer_mismatch",
+      "aborted",
+      "peek_failed",
+      "navigate_failed",
+      "ack_failed",
+    ])
+
+    const valid = normalizeClientErrorEvent({
+      platform: "android",
+      kind: "mobile_push_wake",
+      appVersion: "26.12.2802",
+      webBuildId: "build-1",
+      schemaVersion: 4,
+      surface: "/c/me",
+      boundary: "mobile_push_wake",
+      code: "navigated",
+      message: "Mobile push activation wake",
+      state: {
+        wakeSource: "resume",
+        wakeOutcome: "navigated",
+        durationMs: 37,
+      },
+    })
+    expect(valid.state).toEqual({
+      wakeSource: "resume",
+      wakeOutcome: "navigated",
+      durationMs: 37,
+    })
+
+    const point = toClientErrorWaeDataPoint(valid)
+    expect(point.indexes[0]).toBe("android:26.12.2802:mobile_push_wake")
+    expect(point.blobs).toHaveLength(17)
+    expect(point.blobs[5]).toBe("mobile_push_wake")
+    expect(point.blobs[13]).toBe("")
+    expect(point.blobs[14]).toBe("")
+    expect(point.blobs[15]).toBe("resume")
+    expect(point.blobs[16]).toBe("navigated")
+    expect(point.doubles).toEqual([1, 0, 37])
+
+    const emptyWake = toClientErrorWaeDataPoint(
+      normalizeClientErrorEvent({ platform: "ios", kind: "mobile_push_wake" }),
+    )
+    expect(emptyWake.blobs).toHaveLength(17)
+    expect(emptyWake.blobs.slice(13)).toEqual(["", "", "", ""])
+    expect(emptyWake.doubles).toEqual([1, 0, 0])
+
+    const poisoned = normalizeClientErrorEvent({
+      platform: "android",
+      kind: "mobile_push_wake",
+      state: {
+        wakeSource: "channel_123" as never,
+        wakeOutcome: "/c/me/dm_secret" as never,
+      },
+    })
+    expect(poisoned.state).toBeUndefined()
   })
 })

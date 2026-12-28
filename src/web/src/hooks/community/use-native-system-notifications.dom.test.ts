@@ -41,6 +41,9 @@ const hookMocks = vi.hoisted(() => ({
   webClearViewer: vi.fn(async () => undefined),
   webDismissConversation: vi.fn(async () => undefined),
   webListen: vi.fn(),
+  lifecycleHandlers: null as { resumed: () => void; suspended: () => void } | null,
+  lifecycleUnlisten: vi.fn(),
+  reportClientError: vi.fn(() => true),
 }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -100,6 +103,19 @@ vi.mock("@/lib/community/notifications/web-system-notification", async () => {
     clearWebSystemNotificationsForViewer: hookMocks.webClearViewer,
     dismissWebSystemNotificationConversation: hookMocks.webDismissConversation,
     listenWebSystemNotificationActivations: hookMocks.webListen,
+  }
+})
+vi.mock("@/lib/native-window-lifecycle", () => ({
+  listenNativeWindowLifecycle: (handlers: { resumed: () => void; suspended: () => void }) => {
+    hookMocks.lifecycleHandlers = handlers
+    return hookMocks.lifecycleUnlisten
+  },
+}))
+vi.mock("@/lib/client-errors", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/client-errors")>("@/lib/client-errors")
+  return {
+    ...actual,
+    reportClientError: hookMocks.reportClientError,
   }
 })
 
@@ -931,5 +947,126 @@ describe("current native conversation",()=>{
     )
     expect(retiredReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
   })
+
+  it(
+    "wakes mobile activation drain on native resume/pageshow without visibilitychange and emits zero-PII diag",
+    async () => {
+      hookMocks.desktop = false
+      hookMocks.mobile = true
+      hookMocks.lifecycleHandlers = null
+      hookMocks.lifecycleUnlisten.mockReset()
+      hookMocks.reportClientError.mockReset()
+      hookMocks.mobileListen.mockResolvedValue(vi.fn())
+      hookMocks.mobileCheck.mockResolvedValue("granted")
+      hookMocks.mobileSnapshot.mockResolvedValue({
+        installationId: "11111111-1111-4111-8111-111111111111",
+        platform: "android",
+        providerEnvironment: "production",
+        providerToken: "0123456789abcdef",
+      })
+      hookMocks.mobilePost.mockResolvedValue(undefined)
+      hookMocks.mobileAck.mockResolvedValue(undefined)
+      hookMocks.mobilePeek.mockReset()
+      hookMocks.mobilePeek.mockResolvedValueOnce(null)
+
+      setRoute("/c/me")
+      const owner = await createCommunityQueryOwner("viewer")
+      const wrapped = ({ children }: PropsWithChildren) =>
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+          createElement(wrapper, null, children),
+        )
+      const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+      const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+      try {
+        await waitFor(() => expect(hookMocks.lifecycleHandlers).not.toBeNull())
+        await waitFor(() => expect(hookMocks.mobilePeek).toHaveBeenCalledTimes(1))
+        expect(hookMocks.reportClientError).not.toHaveBeenCalled()
+
+        let resolveResumePeek!: (
+          value: {
+            notificationId: string
+            messageId: string
+            targetId: string
+            viewerUserId: string
+            serverId: string
+            seq: number
+          } | null,
+        ) => void
+        hookMocks.mobilePeek
+          .mockImplementationOnce(
+            () => new Promise((resolve) => {
+              resolveResumePeek = resolve
+            }),
+          )
+          .mockResolvedValueOnce(null)
+
+        armPushActivationLock(30_000)
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+        act(() => {
+          hookMocks.lifecycleHandlers?.resumed()
+        })
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+        await waitFor(() => expect(resolveResumePeek).toBeTypeOf("function"))
+        expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+        resolveResumePeek({
+          notificationId: "99999999-9999-4999-8999-999999999999",
+          messageId: "msg_warm_1",
+          targetId: "channel_warm",
+          viewerUserId: "viewer",
+          serverId: "server_warm",
+          seq: 11,
+        })
+
+        await waitFor(() =>
+          expect(route.navigation.pushImmediate).toHaveBeenCalledWith(
+            "/c/channels/server_warm/channel_warm?seq=11",
+          ),
+        )
+        await waitFor(() =>
+          expect(hookMocks.mobileAckActivation).toHaveBeenCalledWith(
+            "99999999-9999-4999-8999-999999999999",
+          ),
+        )
+        expect(hookMocks.reportClientError).toHaveBeenCalledWith(
+          "Mobile push activation wake",
+          expect.objectContaining({
+            kind: "mobile_push_wake",
+            boundary: "mobile_push_wake",
+            code: "navigated",
+            noStack: true,
+            breadcrumbs: [],
+            force: true,
+            state: expect.objectContaining({
+              wakeSource: "resume",
+              wakeOutcome: "navigated",
+            }),
+          }),
+        )
+        const serializedReport = JSON.stringify(hookMocks.reportClientError.mock.calls[0])
+        expect(serializedReport).not.toContain("msg_warm_1")
+        expect(serializedReport).not.toContain("channel_warm")
+        expect(serializedReport).not.toContain("server_warm")
+        expect(serializedReport).not.toContain("99999999-9999-4999-8999-999999999999")
+
+        hookMocks.reportClientError.mockClear()
+        hookMocks.mobilePeek.mockResolvedValue(null)
+        act(() => {
+          window.dispatchEvent(new Event("pageshow"))
+          document.dispatchEvent(new Event("resume"))
+          window.dispatchEvent(new Event("online"))
+        })
+        await waitFor(() => expect(hookMocks.mobilePeek.mock.calls.length).toBeGreaterThanOrEqual(4))
+        expect(hookMocks.reportClientError).not.toHaveBeenCalled()
+
+        rendered.unmount()
+        expect(hookMocks.lifecycleUnlisten).toHaveBeenCalledOnce()
+      } finally {
+        removeProbe()
+      }
+    },
+  )
 
 })

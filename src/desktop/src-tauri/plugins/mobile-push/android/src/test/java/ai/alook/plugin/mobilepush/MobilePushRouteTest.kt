@@ -199,7 +199,8 @@ class MobilePushRouteTest {
     }
 
     @Test
-    fun pendingQueuePreservesViewerServerIdSeqAndDecodesLegacyFourPartEntries() {
+    fun pendingQueueEnforcesTtlClockRollbackDuplicateRefreshAndDropsLegacyEntries() {
+        val t0 = 1_700_000_000_000L
         val first = MobilePushRoute(
             "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
             "message_1",
@@ -215,28 +216,60 @@ class MobilePushRouteTest {
             "viewer_b",
         )
         val queued = mobilePushPendingQueueEnqueue(
-            mobilePushPendingQueueEnqueue(emptyList(), first),
+            mobilePushPendingQueueEnqueue(emptyList(), first, t0),
             second,
+            t0 + 10_000L,
         )
-        val roundTripped = mobilePushPendingQueueDecode(mobilePushPendingQueueEncode(queued))
-        assertEquals(listOf(first, second), roundTripped)
-        assertEquals(listOf(second), mobilePushPendingQueueAck(roundTripped, first.notificationId))
-        assertEquals(listOf(second), mobilePushPendingQueueClearViewer(roundTripped, "viewer_a"))
+        val encoded = mobilePushPendingQueueEncode(queued)
 
-        val legacyDecoded = mobilePushPendingQueueDecode(
-            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e|message_3|channel_3|viewer_c",
+        val exactBoundary = mobilePushPendingQueueDecode(encoded, t0 + MOBILE_PUSH_ACTIVATION_TTL_MS)
+        assertFalse(exactBoundary.pruned)
+        assertEquals(listOf(first, second), exactBoundary.live.map { it.route })
+        assertEquals(
+            listOf(second),
+            mobilePushPendingQueueAck(exactBoundary.live, first.notificationId).map { it.route },
         )
         assertEquals(
-            listOf(
-                MobilePushRoute(
-                    "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
-                    "message_3",
-                    "channel_3",
-                    "viewer_c",
-                ),
-            ),
-            legacyDecoded,
+            listOf(second),
+            mobilePushPendingQueueClearViewer(exactBoundary.live, "viewer_a").map { it.route },
         )
+
+        val firstExpired = mobilePushPendingQueueDecode(encoded, t0 + MOBILE_PUSH_ACTIVATION_TTL_MS + 1L)
+        assertTrue(firstExpired.pruned)
+        assertEquals(listOf(second), firstExpired.live.map { it.route })
+
+        val clockRollback = mobilePushPendingQueueDecode(encoded, t0 - 1L)
+        assertTrue(clockRollback.pruned)
+        assertTrue(clockRollback.live.isEmpty())
+
+        val refreshed = mobilePushPendingQueueEnqueue(queued, first, t0 + 50_000L)
+        val afterRefresh = mobilePushPendingQueueDecode(
+            mobilePushPendingQueueEncode(refreshed),
+            t0 + 90_000L,
+        )
+        assertTrue(afterRefresh.pruned)
+        assertEquals(listOf(first), afterRefresh.live.map { it.route })
+
+        val legacyFourPart = mobilePushPendingQueueDecode(
+            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e|message_3|channel_3|viewer_c",
+            t0,
+        )
+        assertTrue(legacyFourPart.pruned)
+        assertTrue(legacyFourPart.live.isEmpty())
+
+        val legacySixPart = mobilePushPendingQueueDecode(
+            "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e|message_3|channel_3|viewer_c|server_1|7",
+            t0,
+        )
+        assertTrue(legacySixPart.pruned)
+        assertTrue(legacySixPart.live.isEmpty())
+    }
+
+    @Test
+    fun detectsLaunchedFromHistoryIntentFlag() {
+        assertFalse(mobilePushIntentLaunchedFromHistory(0))
+        assertTrue(mobilePushIntentLaunchedFromHistory(MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY))
+        assertTrue(mobilePushIntentLaunchedFromHistory(MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY or 0x10000000))
     }
 
     @Test

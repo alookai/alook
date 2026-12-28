@@ -5,8 +5,26 @@ import java.util.UUID
 
 internal const val MOBILE_PUSH_NOTIFICATION_AUTO_CANCEL = true
 internal const val MOBILE_PUSH_MAX_PENDING_ACTIVATIONS = 32
+internal const val MOBILE_PUSH_ACTIVATION_TTL_MS = 60_000L
+internal const val MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY = 0x00100000
 internal const val EXTRA_INTENT_SECRET = "alookIntentSecret"
 internal const val MOBILE_PUSH_SYSTEM_TRAY_ACTION = "android.intent.action.MAIN"
+
+internal data class PendingMobilePushActivation(
+    val route: MobilePushRoute,
+    val savedAtMs: Long,
+)
+
+internal data class PendingQueueDecodeResult(
+    val live: List<PendingMobilePushActivation>,
+    val pruned: Boolean,
+)
+
+internal fun mobilePushIntentLaunchedFromHistory(flags: Int): Boolean =
+    (flags and MOBILE_PUSH_FLAG_LAUNCHED_FROM_HISTORY) != 0
+
+internal fun mobilePushActivationIsFresh(savedAtMs: Long, nowMs: Long): Boolean =
+    savedAtMs > 0L && nowMs >= savedAtMs && (nowMs - savedAtMs) <= MOBILE_PUSH_ACTIVATION_TTL_MS
 
 internal fun mobilePushNotificationRequestCode(notificationId: String): Int =
     notificationId.hashCode() and Int.MAX_VALUE
@@ -37,29 +55,45 @@ internal fun mobilePushNotificationContent(
     return (title ?: "Alook") to (body ?: "New message")
 }
 
-internal fun mobilePushPendingQueueDecode(raw: String?): List<MobilePushRoute> {
-    if (raw.isNullOrEmpty()) return emptyList()
-    return raw.lineSequence()
-        .filter { it.isNotEmpty() }
-        .mapNotNull { line ->
-            val parts = line.split('|')
-            if (parts.size != 4 && parts.size != 6) return@mapNotNull null
-            MobilePushRoute.create(
-                parts[0],
-                parts[1],
-                parts[2],
-                parts[3].ifEmpty { null },
-                if (parts.size == 6) parts[4].ifEmpty { null } else null,
-                if (parts.size == 6) parts[5].ifEmpty { null } else null,
-            )
+internal fun mobilePushPendingQueueDecode(
+    raw: String?,
+    nowMs: Long,
+): PendingQueueDecodeResult {
+    if (raw.isNullOrEmpty()) return PendingQueueDecodeResult(emptyList(), false)
+    val live = mutableListOf<PendingMobilePushActivation>()
+    var pruned = false
+    for (line in raw.lineSequence()) {
+        if (line.isEmpty()) continue
+        val parts = line.split('|')
+        if (parts.size != 7) {
+            pruned = true
+            continue
         }
-        .toList()
-        .takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
+        val savedAtMs = parseMobilePushPositiveSeq(parts[6])
+        val route = MobilePushRoute.create(
+            parts[0],
+            parts[1],
+            parts[2],
+            parts[3].ifEmpty { null },
+            parts[4].ifEmpty { null },
+            parts[5].ifEmpty { null },
+        )
+        if (route == null || savedAtMs == null || !mobilePushActivationIsFresh(savedAtMs, nowMs)) {
+            pruned = true
+            continue
+        }
+        live += PendingMobilePushActivation(route, savedAtMs)
+    }
+    val bounded = live.takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
+    return PendingQueueDecodeResult(bounded, pruned || bounded.size != live.size)
 }
 
-internal fun mobilePushPendingQueueEncode(routes: List<MobilePushRoute>): String =
-    routes.takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
-        .joinToString("\n") { route ->
+internal fun mobilePushPendingQueueEncode(
+    entries: List<PendingMobilePushActivation>,
+): String =
+    entries.takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
+        .joinToString("\n") { entry ->
+            val route = entry.route
             listOf(
                 route.notificationId,
                 route.messageId,
@@ -67,28 +101,34 @@ internal fun mobilePushPendingQueueEncode(routes: List<MobilePushRoute>): String
                 route.viewerUserId.orEmpty(),
                 route.serverId.orEmpty(),
                 route.seq?.toString().orEmpty(),
+                entry.savedAtMs.toString(),
             ).joinToString("|")
         }
 
 internal fun mobilePushPendingQueueEnqueue(
-    current: List<MobilePushRoute>,
+    current: List<PendingMobilePushActivation>,
     route: MobilePushRoute,
-): List<MobilePushRoute> {
-    if (current.any { it.notificationId == route.notificationId }) return current
-    return (current + route).takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
+    savedAtMs: Long,
+): List<PendingMobilePushActivation> {
+    val nextEntry = PendingMobilePushActivation(route, savedAtMs)
+    val existingIndex = current.indexOfFirst { it.route.notificationId == route.notificationId }
+    if (existingIndex >= 0) {
+        return current.toMutableList().apply { this[existingIndex] = nextEntry }
+    }
+    return (current + nextEntry).takeLast(MOBILE_PUSH_MAX_PENDING_ACTIVATIONS)
 }
 
 internal fun mobilePushPendingQueueAck(
-    current: List<MobilePushRoute>,
+    current: List<PendingMobilePushActivation>,
     notificationId: String,
-): List<MobilePushRoute> =
-    current.filterNot { it.notificationId == notificationId.lowercase() }
+): List<PendingMobilePushActivation> =
+    current.filterNot { it.route.notificationId == notificationId.lowercase() }
 
 internal fun mobilePushPendingQueueClearViewer(
-    current: List<MobilePushRoute>,
+    current: List<PendingMobilePushActivation>,
     viewerUserId: String,
-): List<MobilePushRoute> =
-    current.filterNot { it.viewerUserId == viewerUserId }
+): List<PendingMobilePushActivation> =
+    current.filterNot { it.route.viewerUserId == viewerUserId }
 
 internal fun mobilePushLaunchIntentAuthorized(
     packageName: String,

@@ -1,16 +1,64 @@
+use crate::current_listener::CurrentListener;
 use crate::mobile_system_notification::{
     validate_activation, validate_notification_id, validate_permission, validate_provider_token,
     validate_snapshot, validate_target_id, Activation, MobileSystemNotificationError,
     PermissionResponse, RegistrationSnapshot,
 };
 use crate::native_command_guard::guard;
+use std::sync::Mutex;
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 use tauri_plugin_mobile_push::{Activation as NativeActivation, MobilePushExt};
 
-pub fn retire_listener(app: &AppHandle) {
+#[derive(Default)]
+pub struct MobilePushListenerState {
+    listener: Mutex<CurrentListener<Channel<()>>>,
+}
+
+pub fn setup(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = handle.mobile_push().retire_listener().await;
+        let notify_handle = handle.clone();
+        let channel = Channel::new(move |_| {
+            notify_updated(&notify_handle);
+            Ok(())
+        });
+        if handle.mobile_push().listen(channel).await.is_err() {
+            eprintln!("mobile push listener registration unavailable");
+            return;
+        }
+        notify_if_pending(&handle);
+    });
+}
+
+pub fn retire_listener(app: &AppHandle) {
+    if let Some(state) = app.try_state::<MobilePushListenerState>() {
+        if let Ok(mut listener) = state.listener.lock() {
+            listener.retire();
+        }
+    }
+}
+
+pub fn notify_updated(app: &AppHandle) {
+    if let Some(state) = app.try_state::<MobilePushListenerState>() {
+        if let Ok(mut listener) = state.listener.lock() {
+            listener.notify(|channel| channel.send(()).is_ok());
+        }
+    }
+}
+
+pub fn notify_if_pending(app: &AppHandle) {
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let has_pending = handle
+            .mobile_push()
+            .peek_activation()
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        if has_pending {
+            notify_updated(&handle);
+        }
     });
 }
 
@@ -172,27 +220,49 @@ pub async fn mobile_system_notification_dismiss_conversation(
 }
 
 #[tauri::command]
-pub async fn mobile_system_notification_listen(
+pub fn mobile_system_notification_listen(
     window: WebviewWindow,
     channel: Channel<()>,
 ) -> Result<u64, MobileSystemNotificationError> {
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
-    Ok(window.app_handle().mobile_push().listen(channel).await?)
+    let app = window.app_handle();
+    let state = app
+        .try_state::<MobilePushListenerState>()
+        .ok_or_else(|| {
+            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+        })?;
+    let registration_id = state
+        .listener
+        .lock()
+        .map_err(|_| {
+            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+        })?
+        .install(channel);
+    notify_if_pending(app);
+    Ok(registration_id)
 }
 
 #[tauri::command]
-pub async fn mobile_system_notification_unlisten(
+pub fn mobile_system_notification_unlisten(
     window: WebviewWindow,
     registration_id: u64,
 ) -> Result<(), MobileSystemNotificationError> {
     guard(&window)
         .map_err(|code| MobileSystemNotificationError::new(code, "Caller is not trusted"))?;
-    window
+    let state = window
         .app_handle()
-        .mobile_push()
-        .unlisten(registration_id)
-        .await?;
+        .try_state::<MobilePushListenerState>()
+        .ok_or_else(|| {
+            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+        })?;
+    state
+        .listener
+        .lock()
+        .map_err(|_| {
+            MobileSystemNotificationError::new("state_unavailable", "Listener state is unavailable")
+        })?
+        .remove(registration_id);
     Ok(())
 }
 
