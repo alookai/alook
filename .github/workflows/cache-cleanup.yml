@@ -67,8 +67,8 @@ jobs:
               + (
                 [.[].actions_caches[]
                   | select(
-                      (.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|node-cache-Windows-|setup-java-|gradle-v1-|v0-rust-|web-nm-v2-|web-nm-v3-|prev-release-web-v1-)"))
-                      and ((.key | test("^(turbo-Linux-X64-app-packed-artifact-|v0-rust-macos-ios-pr-)")) | not)
+                      (.key | test("^(next-e2e-web-|next-e2e-blog-|vitest-fs-|turbo-|tsc-buildinfo-|codeql-overlay-base-database-|node-cache-Linux-|node-cache-Windows-|node-cache-macOS-|setup-java-|gradle-v1-|v0-rust-|web-nm-v2-|web-nm-v3-|prev-release-web-v1-|playwright-chromium-|playwright-webkit-|pw-merge-cli-|ci-ts-|d1-migrated-v1-|ui-perf-seed-v2-|db-query-check-v1-)"))
+                      and ((.key | test("^(turbo-Linux-X64-app-packed-artifact-|playwright-chromium-webkit-|v0-rust-macos-ios-pr-)")) | not)
                     )
                   | . + {
                       group: (
@@ -80,6 +80,7 @@ jobs:
                         | sub("-[0-9a-f]{64}$"; "")
                         | sub("-[0-9a-f]{40}$"; "")
                         | sub("-[0-9a-f]{8}-[0-9a-f]{8}$"; "")
+                        | sub("-[0-9]+\\.[0-9]+\\.[0-9]+$"; "")
                       )
                     }
                 ]
