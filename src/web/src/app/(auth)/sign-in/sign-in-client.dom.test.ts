@@ -894,6 +894,17 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     })
   })
 
+  it("strips internal service-worker update params when redirecting signed-in users", async () => {
+    await withStubbedLocationReplace((replaceSpy) => {
+      mocks.searchParams = new URLSearchParams(
+        "redirect=%2Fc%3F__alook_schema_update%3D26%253Ab1%26__alook_update_budget%3D1",
+      )
+      mocks.useSession.mockReturnValue({ data: { user: { id: "u1" } }, isPending: false, error: null })
+      render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      expect(replaceSpy).toHaveBeenCalledExactlyOnceWith("/c")
+    })
+  })
+
   it.each(["logout=1", "account_deleted=1", "account_deleted=pending"])(
     "bypasses signed-in redirect on ?%s to prevent redirect loops",
     async (query) => {

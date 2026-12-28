@@ -41,6 +41,25 @@ describe("native-oauth-schema zero-zod parsers", () => {
     expect(parseNativeOauthRegistration(registration)).toEqual(
       nativeOauthRegistrationSchema.parse(registration),
     )
+
+    const taintedRegistration = {
+      ...registration,
+      redirectPath: "/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+    }
+    expect(parseNativeOauthRegistration(taintedRegistration)).toEqual(
+      nativeOauthRegistrationSchema.parse(taintedRegistration),
+    )
+    expect(parseNativeOauthRegistration(taintedRegistration).redirectPath).toBe("/c")
+
+    expect(
+      parseNullableNativeOauthSnapshot({
+        attemptId: ATTEMPT_ID,
+        provider: "github",
+        redirectPath: "/c/me?tab=bots&__alook_schema_update=26%3Ab1&__alook_update_budget=2",
+        expiresAt: 1000,
+        waiting: true,
+      })?.redirectPath,
+    ).toBe("/c/me?tab=bots")
   })
 
   it("enforces strict keys, regexes, and safe redirects", () => {

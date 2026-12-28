@@ -194,6 +194,33 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(exchangeRes.headers.getSetCookie().some((c) => c.startsWith("is_sign_in=github"))).toBe(true)
     expect(mockEnrichUserAttribution).not.toHaveBeenCalled()
 
+    mockRegisterAttempt.mockClear()
+    const taintedAttemptRes = await postNativeAuth("attempt", {
+      ...defaultAttemptPayload,
+      redirectPath: "/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+    })
+    expect(taintedAttemptRes.status).toBe(200)
+    expect(mockRegisterAttempt).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ redirectPath: "/c" }),
+    )
+
+    mockClaimExchange.mockResolvedValueOnce({ id: validAttemptId, provider: "github", isNewUser: false })
+    mockFinishExchange.mockResolvedValueOnce({
+      authKind: "signin",
+      provider: "github",
+      redirectPath: "/c/me?tab=bots&__alook_schema_update=26%3Ab1&__alook_update_budget=2",
+    })
+    mockGetAuth.mockReturnValueOnce({
+      api: { verifyOneTimeToken: vi.fn(async () => ({ headers: exchangeHeaders })) },
+    })
+    const taintedExchangeRes = await postNativeAuth("exchange", {
+      ...defaultNativeProof,
+      code: "w".repeat(32),
+    })
+    expect(taintedExchangeRes.status).toBe(200)
+    await expect(taintedExchangeRes.json()).resolves.toEqual({ redirectPath: "/c/me?tab=bots" })
+
     for (const signupCase of [
       { provider: "google", platform: "macos", userId: "u_desktop_1", entrySource: "desktop", codeChar: "y" },
       { provider: "apple", platform: "ios", userId: "u_mobile_1", entrySource: "mobile", codeChar: "z" },
