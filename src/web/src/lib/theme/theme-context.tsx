@@ -7,6 +7,7 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import {
   CLEAN_WARM_STARTUP_BACKGROUND,
   DEFAULT_THEME_PACK_ID,
+  PERSONAL_STYLE_ATTR,
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,
   THEME_PACK_CHANGE_EVENT,
@@ -17,6 +18,7 @@ import {
   type ThemePackId,
 } from "./registry-core"
 import {
+  DEFAULT_THEME_PACK_BODY_CLASS,
   getLoadedThemePackBodyClass,
   getLoadedThemePackBodyClasses,
 } from "./theme-styles"
@@ -25,6 +27,7 @@ import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 interface ThemePackContextValue {
   packId: ThemePackId
   activePackId: ThemePackId
+  bodyClass: string
   isAppRoute: boolean
   effectiveMode: ThemeMode
 }
@@ -32,6 +35,7 @@ interface ThemePackContextValue {
 const DEFAULT_CONTEXT: ThemePackContextValue = {
   packId: DEFAULT_THEME_PACK_ID,
   activePackId: DEFAULT_THEME_PACK_ID,
+  bodyClass: DEFAULT_THEME_PACK_BODY_CLASS,
   isAppRoute: false,
   effectiveMode: "light",
 }
@@ -58,6 +62,27 @@ function readScopedHostActive(): boolean {
 
 function readServerScopedHostActive(): boolean {
   return false
+}
+
+function subscribeRootPersonalStyle(listener: () => void) {
+  window.addEventListener(THEME_PACK_CHANGE_EVENT, listener)
+  const observer = new MutationObserver(listener)
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: [PERSONAL_STYLE_ATTR],
+  })
+  return () => {
+    window.removeEventListener(THEME_PACK_CHANGE_EVENT, listener)
+    observer.disconnect()
+  }
+}
+
+function readRootPersonalStyle(): string | null {
+  return document.documentElement.getAttribute(PERSONAL_STYLE_ATTR)
+}
+
+function readServerRootPersonalStyle(): string | null {
+  return null
 }
 
 export function useScopedThemeHost(enabled = true) {
@@ -87,6 +112,11 @@ export function ThemePackProvider({
     readScopedHostActive,
     readServerScopedHostActive,
   )
+  const rootStyle = useSyncExternalStore(
+    subscribeRootPersonalStyle,
+    readRootPersonalStyle,
+    readServerRootPersonalStyle,
+  )
   const wasForcedRef = useRef(false)
   const prevModeRef = useRef<ThemeMode | null>(null)
 
@@ -98,6 +128,7 @@ export function ThemePackProvider({
   const activePack = getThemePackRuntimeMeta(activePackId)
   const loadedActiveBundle = useEnsureThemePack(activePackId)
   const activePackBodyClass = loadedActiveBundle?.bodyClass ?? getLoadedThemePackBodyClass(activePackId)
+  const bodyClass = isAppRoute && rootStyle === "clean-warm" ? "" : activePackBodyClass
   const systemMode: ThemeMode = systemTheme === "dark" || resolvedTheme === "dark" ? "dark" : "light"
   const effectiveMode = resolveEffectiveMode(activePack, hydrated ? theme : undefined, systemMode)
 
@@ -105,13 +136,13 @@ export function ThemePackProvider({
     if (!hydrated && !forcedPackId) return
     const root = document.documentElement
     const body = document.body
-    const style = root.getAttribute("data-alook-style")
+    const style = root.getAttribute(PERSONAL_STYLE_ATTR)
     const targetClass = scopedHostActive || (isAppRoute && style === "clean-warm") ? "" : activePackBodyClass
     const prevPackAttr = root.getAttribute(THEME_PACK_ATTR)
 
     root.setAttribute(THEME_PACK_ATTR, activePackId)
     if (!isAppRoute && style) {
-      root.removeAttribute("data-alook-style")
+      root.removeAttribute(PERSONAL_STYLE_ATTR)
       root.removeAttribute("data-alook-preset")
     }
 
@@ -157,16 +188,27 @@ export function ThemePackProvider({
     if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, { detail: { packId: activePackId, mode: effectiveMode } }))
     }
-  }, [activePack, activePackBodyClass, activePackId, effectiveMode, forcedPackId, hydrated, isAppRoute, scopedHostActive])
+  }, [
+    activePack,
+    activePackBodyClass,
+    activePackId,
+    effectiveMode,
+    forcedPackId,
+    hydrated,
+    isAppRoute,
+    rootStyle,
+    scopedHostActive,
+  ])
 
   const value = useMemo<ThemePackContextValue>(
     () => ({
       packId,
       activePackId,
+      bodyClass,
       isAppRoute,
       effectiveMode,
     }),
-    [activePackId, effectiveMode, isAppRoute, packId],
+    [activePackId, bodyClass, effectiveMode, isAppRoute, packId],
   )
 
   return <ThemePackContext.Provider value={value}>{children}</ThemePackContext.Provider>

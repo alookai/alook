@@ -29,7 +29,13 @@ export function NewDivider({ dateLabel }: { dateLabel?: string }) {
           </>
         )}
       </div>
-      <span className="pointer-events-none col-start-1 row-start-1 justify-self-end rounded-sm bg-destructive px-1.5 py-0.5 text-xs font-bold text-white">
+      <span
+        className={[
+          "pointer-events-none col-start-1 row-start-1 justify-self-end rounded-sm",
+          "bg-destructive px-1.5 py-0.5 text-xs font-bold",
+        ].join(" ")}
+        style={{ color: "var(--destructive-foreground)" }}
+      >
         New
       </span>
     </div>

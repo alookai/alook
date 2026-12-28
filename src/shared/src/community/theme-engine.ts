@@ -360,6 +360,9 @@ export function derivePaletteTokens(
   const cardHex = mode === "light"
     ? oklchToHex({ l: 0.988, c: Math.min(0.011, canvasChroma * 0.7), h: surfaceHue })
     : oklchToHex({ l: 0.178, c: Math.min(0.030, sidebarChroma * 0.88), h: surfaceHue })
+  const popoverHex = mode === "light"
+    ? oklchToHex({ l: 0.992, c: Math.min(0.010, canvasChroma * 0.6), h: surfaceHue })
+    : oklchToHex({ l: 0.205, c: Math.min(0.032, sidebarChroma * 0.95), h: surfaceHue })
   const mutedHex = mode === "light"
     ? oklchToHex({ l: 0.916, c: Math.min(0.035, sidebarChroma * 1.05), h: surfaceHue })
     : oklchToHex({ l: 0.214, c: Math.min(0.034, sidebarChroma * 1.02), h: surfaceHue })
@@ -444,6 +447,8 @@ export function derivePaletteTokens(
     "--background": backgroundHex,
     "--sidebar": sidebarHex,
     "--card": cardHex,
+    "--popover": popoverHex,
+    "--secondary": tnPlasticHex,
     "--muted": mutedHex,
     "--border": borderHex,
     "--input": borderHex,
