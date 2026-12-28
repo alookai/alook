@@ -149,8 +149,17 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
             setConfirmOpen(false)
           } catch (error) {
             try { assertActive() } catch { return }
-            setClearError(error instanceof Error ? error.message : "Couldn’t finish clearing temporary files. Please try again.")
-            toastApiError(error, "Couldn’t clear temporary files", assertActive)
+            if (error instanceof DOMException && error.name === "AbortError") return
+            const rawMsg = error instanceof DOMException
+              ? ""
+              : error instanceof Error
+                ? error.message.trim()
+                : ""
+            const clearErr = !rawMsg || /indexeddb|cachestorage/i.test(rawMsg)
+              ? "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again."
+              : rawMsg
+            setClearError(clearErr)
+            toastApiError(null, clearErr, assertActive)
             setConfirmOpen(false)
           }
         }}

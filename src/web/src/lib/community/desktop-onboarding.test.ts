@@ -61,7 +61,7 @@ describe("desktop-onboarding storage and prompt", () => {
 
   it("restores pre-#2233 butler bio, wake prompt, and capitalized randomBotName helper", () => {
     expect(MANUAL_BUTLER_BIO).toContain("Your personal Alook butler")
-    expect(MANUAL_BUTLER_WAKE_PROMPT).toContain("I just set you up as my first Alook butler.")
+    expect(MANUAL_BUTLER_WAKE_PROMPT).toContain("Hi! You're my first Alook assistant.")
     const name = randomBotName()
     expect(name.length).toBeGreaterThan(0)
     expect(name[0]).toBe(name[0]!.toUpperCase())
@@ -106,7 +106,7 @@ describe("formatDesktopAgentLabel and extractHealthyDesktopAgents", () => {
     expect(formatDesktopAgentLabel("agy", ["agy"])).toBe("Antigravity CLI")
     expect(formatDesktopAgentLabel("opencode", ["opencode"])).toBe("OpenCode")
     expect(formatDesktopAgentLabel("cursor", ["cursor"])).toBe("Cursor")
-    expect(formatDesktopAgentLabel("cursor-sdk", ["cursor-sdk"])).toBe("Cursor SDK")
+    expect(formatDesktopAgentLabel("cursor-sdk", ["cursor-sdk"])).toBe("Cursor (Built-in)")
     expect(formatDesktopAgentLabel("custom-agent", ["custom-agent"])).toBe("custom-agent")
   })
 
@@ -201,8 +201,8 @@ describe("formatDesktopAgentLabel and extractHealthyDesktopAgents", () => {
     })
     expect(extractHealthyDesktopAgents(explicitModelFallback)).toEqual([
       { id: "opencode", label: "OpenCode", defaultModelId: "openai/gpt-5" },
-      { id: "pi-durable", label: "Pi Durable", defaultModelId: "anthropic/claude-sonnet-4-6" },
-      { id: "cursor-sdk", label: "Cursor SDK", defaultModelId: null },
+      { id: "pi-durable", label: "Pi (Background)", defaultModelId: "anthropic/claude-sonnet-4-6" },
+      { id: "cursor-sdk", label: "Cursor (Built-in)", defaultModelId: null },
     ])
   })
 })

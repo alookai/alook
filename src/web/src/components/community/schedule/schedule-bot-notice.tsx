@@ -91,7 +91,7 @@ export function ScheduleBotNotice({
             <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
           </PopoverTrigger>
           <PopoverContent align="end" className="w-56 p-1.5">
-            <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            <div className="px-2 py-1 text-2xs font-medium text-muted-foreground">
               Choose a bot to message
             </div>
             <div className="flex flex-col gap-0.5">

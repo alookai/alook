@@ -632,8 +632,14 @@ export function DashboardSurfaceState({
   if (!parsed.ok) {
     return (
       <ArtifactErrorState
-        error={{ kind: "error", title: "Could not display dashboard", description: parsed.error, retryable: true }}
-        onRetry={onRetry} onClose={onClose}
+        error={{
+          kind: "error",
+          title: "Couldn’t open this dashboard",
+          description: "This dashboard has a formatting problem. Try again or ask the sender to fix it.",
+          retryable: true,
+        }}
+        onRetry={onRetry}
+        onClose={onClose}
       />
     )
   }

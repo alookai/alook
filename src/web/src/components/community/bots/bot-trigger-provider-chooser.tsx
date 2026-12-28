@@ -57,8 +57,15 @@ export function BotTriggerProviderChooser({
           ? "Connect a messaging platform"
           : category === "email"
             ? "Connect an email account"
-            : "Choose a source"}
+            : "Connect an app"}
       </h3>
+      <p className="text-xs leading-5 text-muted-foreground">
+        {category === "im"
+          ? "Chat with your bot directly from Telegram, Feishu, Slack, or WeChat."
+          : category === "email"
+            ? "Let your bot read chosen emails, save drafts, and ask before sending."
+            : "Let other apps notify your bot automatically when events happen."}
+      </p>
       {disabled && disabledReason ? (
         <p className="text-xs leading-5 text-muted-foreground">{disabledReason}</p>
       ) : null}

@@ -136,7 +136,7 @@ const PLAYGROUND_STATES = [
   {
     label: "4 · Error",
     value: BLOCKED_DRAFT,
-    error: "Filter “Custom rule” must return true or false. Disable or update it and try again.",
+    error: "Filter “Custom rule” isn't working properly. Turn it off or edit it, then try again.",
   },
 ] as const
 

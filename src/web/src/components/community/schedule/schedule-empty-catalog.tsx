@@ -80,8 +80,8 @@ export function ScheduleEmptyCatalog({
     const jumpTimeLabel = formatScheduleJumpTime(outsideRangeJump.iso)
     const jumpPrefix = outsideRangeJump.kind === "next" ? "Next scheduled:" : "Last scheduled:"
     const emptyTitle = selectedBot
-      ? `No scheduled tasks for ${selectedBot.name} in this range`
-      : "No scheduled tasks in this range"
+      ? `No scheduled tasks for ${selectedBot.name} in these dates`
+      : "No scheduled tasks in these dates"
     const targetEvent = outsideRangeJump.event
 
     return (
@@ -118,7 +118,7 @@ export function ScheduleEmptyCatalog({
             <span className="text-xs font-medium text-muted-foreground">
               {jumpPrefix}
             </span>
-            <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+            <span className="text-sm font-semibold tabular-nums text-foreground">
               {jumpTimeLabel}
             </span>
           </div>
@@ -191,7 +191,7 @@ export function ScheduleEmptyCatalog({
                   onAskBot(bot.id)
                 }}
                 className={cn(
-                  "inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/50",
+                  "inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border/50 sm:min-h-8",
                   "bg-background px-2.5 py-1 text-xs font-medium text-foreground",
                   "transition-colors duration-150 hover:bg-accent motion-reduce:transition-none",
                   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -213,7 +213,7 @@ export function ScheduleEmptyCatalog({
         <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
           <EmptyState
             icon={CalendarDays}
-            label="No scheduled tasks in this range."
+            label="No scheduled tasks in these dates."
           />
         </div>
       )
@@ -247,7 +247,7 @@ export function ScheduleEmptyCatalog({
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12">
         <EmptyState
           icon={CalendarDays}
-          label={`No scheduled tasks for ${selectedBot.name} in this range`}
+          label={`No scheduled tasks for ${selectedBot.name} in these dates`}
           description={`Ask ${selectedBot.name} to set up a recurring or one-time schedule, or view all bots.`}
           action={
             <>
@@ -290,7 +290,7 @@ export function ScheduleEmptyCatalog({
         <div data-slot="empty-state-icon" className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
           <CalendarDays aria-hidden="true" className="size-6" />
         </div>
-        <h2 className="text-base font-medium text-foreground">No scheduled tasks in this range</h2>
+        <h2 className="text-base font-medium text-foreground">No scheduled tasks in these dates</h2>
         <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
           <span>
             Pick a starter schedule to draft a message to{" "}
@@ -331,7 +331,7 @@ export function ScheduleEmptyCatalog({
                     <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                     {template.title}
                   </span>
-                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {template.cadence}
                   </span>
                 </div>

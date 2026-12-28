@@ -63,11 +63,15 @@ describe("summarizeAuditEvent", () => {
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "customCommand" },
-    })).toBe("Custom command")
+    })).toBe("Ran an action")
     expect(summarizeAuditEvent({
       kind: "tool_call",
       payload: { name: "Exec_Command", target: "cat /workspace/alook/private.txt" },
-    })).toBe("exec_command")
+    })).toBe("Ran a command")
+    expect(summarizeAuditEvent({
+      kind: "tool_call",
+      payload: { name: "custom_internal_tool" },
+    })).toBe("Used a tool")
   })
 
   it("never derives preview text from thinking, path, URL, or error payloads", () => {
@@ -80,14 +84,14 @@ describe("summarizeAuditEvent", () => {
         error: "credential failed",
       },
     }
-    expect(summarizeAuditEvent(event)).toBe("Updated its reasoning")
+    expect(summarizeAuditEvent(event)).toBe("Thinking")
     expect(summarizeAuditEvent(event)).not.toMatch(/secret|private|credential|Users/)
   })
   it("keeps completed text and its truncation details out of the preview summary", () => {
     expect(summarizeAuditEvent({
       kind: "text",
       payload: { text: "private body https://private.example", truncated: true, chars: 500 },
-    })).toBe("Completed text output")
+    })).toBe("Finished replying")
   })
 
   it("distinguishes trigger, schedule, and message wake summaries without leaking payload details", () => {

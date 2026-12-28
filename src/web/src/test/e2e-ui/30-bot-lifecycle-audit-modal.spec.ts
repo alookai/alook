@@ -143,7 +143,7 @@ let caseJourneyFailure2Present = false
 
     const sticker = alice.page.getByTestId(tid.botMarkSticker)
     await expect(sticker).toBeVisible()
-    await expect(sticker).toHaveAttribute("aria-label", "Bot log")
+    await expect(sticker).toHaveAttribute("aria-label", "Bot activity")
     await expect(sticker.getByRole("tab")).toHaveCount(2)
     await expect(sticker.getByTestId(tid.botMarkStickerTabTasks)).toHaveAttribute("aria-selected", "true")
     const expectEmptyTasksToFit = async (description: string) => {
@@ -160,7 +160,7 @@ let caseJourneyFailure2Present = false
       expect(clientHeight).toBeGreaterThan(0)
       expect(scrollHeight).toBeLessThanOrEqual(clientHeight + 1)
     }
-    await expectEmptyTasksToFit("Ready when you are.")
+    await expectEmptyTasksToFit("Appears here when this bot splits work into extra chats at the same time.")
     await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(4)
@@ -217,7 +217,9 @@ let caseJourneyFailure2Present = false
     await expect(sticker.getByTestId(tid.botAuditPreviewActive)).toBeVisible()
     await attachPageScreenshot(testInfo, "bot-work-sticker-marked-running-desktop", alice.page)
     await sticker.getByTestId(tid.botMarkStickerTabTasks).click()
-    await expectEmptyTasksToFit("Working on its current task.")
+    await expectEmptyTasksToFit(
+      "Working on its current task. Extra chats appear here when this bot splits work.",
+    )
     await sticker.getByTestId(tid.botMarkStickerTabMarks).click()
     await expect(markedBody).toBeVisible()
     const interruptFrame = new Promise<unknown>((resolveFrame) => {

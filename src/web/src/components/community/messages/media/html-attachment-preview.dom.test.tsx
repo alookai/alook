@@ -84,7 +84,7 @@ describe("HTML attachment frame", () => {
   it("keeps the filename out of content without host actions or hidden download controls", () => {
     const view = setup()
     expect(view.queryByText(file.name)).toBeNull()
-    expect(view.queryByRole("group", { name: "HTML preview actions" })).toBeNull()
+    expect(view.queryByRole("group", { name: "Web preview actions" })).toBeNull()
     expect(view.container.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
     expect(view.queryByRole("dialog")).toBeNull()
     expect(view.getByTestId(tid.htmlPreview("a1"))).not.toHaveAttribute("aria-modal")
@@ -233,7 +233,7 @@ describe("HTML attachment frame", () => {
     expect(frame).toHaveClass("bg-transparent")
     expect(view.getByTestId(tid.htmlPreviewFrame("a1"))).toBe(frame)
     expect(preview).toHaveAttribute("data-html-preview-status", "ready")
-    const toolbar = view.getByRole("toolbar", { name: "HTML preview actions" })
+    const toolbar = view.getByRole("toolbar", { name: "Web preview actions" })
     expect(preview.querySelectorAll("a[download], [data-html-preview-actions]")).toHaveLength(0)
     expect(toolbar.querySelectorAll("button")).toHaveLength(1)
     expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()

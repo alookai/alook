@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   formatCanonicalMessageRef,
+  lookupKnownBotErrorTitle,
   type BotWebhookProvider,
 } from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -156,17 +157,21 @@ function RowBody({ event }: { event: AuditEvent }) {
       model?: string | null
     } | null
     const message = p?.message || "Something went wrong"
-    // The code/scope is the machine detail; the model names the common
-    // bad-model culprit inline. Both muted so the message reads first.
-    const detail = p?.model ? `${p?.code ?? "error"} · ${p.model}` : p?.code ?? p?.scope ?? "error"
+    const codeLabel = p?.code ? lookupKnownBotErrorTitle(p.code) : undefined
+    const detail = [codeLabel, p?.model].filter(Boolean).join(" · ")
     return (
       <TruncatedAuditLog
-        fullText={`${message} · ${detail}`}
+        fullText={detail ? `${message} · ${detail}` : message}
         data-testid="bot-activity-event-error"
       >
-        <span className="text-destructive">{message}</span>{" "}
-        <span className="text-muted-foreground/60">·</span>{" "}
-        <span className="text-2xs text-muted-foreground/70">{detail}</span>
+        <span className="text-destructive">{message}</span>
+        {detail ? (
+          <>
+            {" "}
+            <span className="text-muted-foreground/60">·</span>{" "}
+            <span className="text-2xs text-muted-foreground/70">{detail}</span>
+          </>
+        ) : null}
       </TruncatedAuditLog>
     )
   }

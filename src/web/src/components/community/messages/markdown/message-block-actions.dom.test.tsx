@@ -1172,7 +1172,7 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     const card = view.container.querySelector("[data-share-html-preview]")!
     expect(card).toBeInTheDocument()
     expect(card.textContent).toContain("report.html")
-    expect(card.textContent).toContain("HTML preview")
+    expect(card.textContent).toContain("Web preview")
   })
 
   it("shows MessageBlockActionBar only in main message surfaces and hides it in default previews, InboxMessagePreview, and ShareCard", () => {

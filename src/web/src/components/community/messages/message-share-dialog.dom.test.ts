@@ -772,7 +772,7 @@ describe("MessageShareDialog exports", () => {
 
     await act(async () => buttonWithText(renderer.container, "Copy").click())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't generate image — rendering the image took too long",
+      "Couldn't generate image — creating the image took too long",
     ))
     const item = write.mock.calls[0]?.[0]?.[0] as ClipboardItemStub | undefined
     await expect(item?.items["image/png"]).rejects.toMatchObject({ stage: "rasterize", timedOut: true })
@@ -1106,7 +1106,7 @@ describe("MessageShareDialog exports", () => {
 
     await act(async () => buttonWithText(renderer.container, "Download").click())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't generate image — rendering the image failed",
+      "Couldn't generate image — creating the image failed",
     ))
 
     expect(click).not.toHaveBeenCalled()
@@ -1200,8 +1200,8 @@ describe("share image action helpers", () => {
     ["source", "preparing the preview"],
     ["assets", "preparing images"],
     ["fonts", "loading fonts"],
-    ["freeze", "freezing the preview"],
-    ["rasterize", "rendering the image"],
+    ["freeze", "preparing the image"],
+    ["rasterize", "creating the image"],
   ] as const)("maps %s failures to stage-specific feedback", (stage, copy) => {
     expect(shareCardRenderErrorMessage(new ShareImageSessionError(stage))).toBe(
       `Couldn't generate image — ${copy} failed`,

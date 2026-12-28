@@ -120,7 +120,7 @@ describe("BotList — card model segment", () => {
   it("never presents the previous model after a same-backend change", () => {
     const prior = { agentId: "b1", machineId: "mac1", backendId: "claude", runtimeConfigRevision: 0, sessionInstanceId: "epoch", model: "claude-sonnet-4-6", source: "response" as const, observedAt: "2026-11-17T04:00:00.000Z" }
     useBotsMock.mockReturnValue({ bots: [bot({ modelName: "claude-opus-4-6", runtimeConfigRevision: 1, modelObservation: prior })], isLoading: false })
-    expect(modelSegments(render())).toEqual(["opus-4-6 · Pending"])
+    expect(modelSegments(render())).toEqual(["opus-4-6 · Applying next"])
   })
 
   it("renders `opus-4-6` after the runtime when a model is set", () => {
@@ -146,7 +146,10 @@ describe("BotList — card model segment", () => {
     expect(modelSegments(renderer)).toEqual(["sonnet-4-6", "Using sonnet-4-6 · Selected opus-4-6", "gpt-5.4"])
     const models = renderer.container.querySelectorAll(`[data-testid="${tid.botCardModel}"]`)
     expect(models[0]).toHaveAttribute("title", "claude-sonnet-4-6")
-    expect(models[1]).toHaveAttribute("title", "Actual: claude-sonnet-4-6 · Selected: claude-opus-4-6")
+    expect(models[1]).toHaveAttribute(
+      "title",
+      "Currently using claude-sonnet-4-6 · Switching to claude-opus-4-6 on next reply",
+    )
     expect(models[2]).toHaveAttribute("title", "gpt-5.4")
   })
 
@@ -157,8 +160,11 @@ describe("BotList — card model segment", () => {
       bot({ id: "b2", modelName: "claude-sonnet-4-6", runtimeConfigRevision: 2, modelObservation }),
     ], isLoading: false })
     const renderer = render()
-    expect(modelSegments(renderer)).toEqual(["Default · Pending", "sonnet-4-6"])
-    expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute("title", "Default — Claude chooses the model · Pending")
+    expect(modelSegments(renderer)).toEqual(["Default · Applying next", "sonnet-4-6"])
+    expect(renderer.container.querySelector(`[data-testid="${tid.botCardModel}"]`)).toHaveAttribute(
+      "title",
+      "Default — Claude chooses the model · Applying next",
+    )
   })
 
   it("treats legacy Antigravity effort-suffixed models as matching while keeping genuine mismatches readable on narrow cards", () => {
@@ -189,7 +195,10 @@ describe("BotList — card model segment", () => {
     const models = renderer.container.querySelectorAll(`[data-testid="${tid.botCardModel}"]`)
     expect(models[0]).toHaveAttribute("title", "gemini-4-neon")
     expect(models[1]).toHaveAttribute("title", "gemini-4-neon-high")
-    expect(models[2]).toHaveAttribute("title", "Actual: gemini-4-neon · Selected: gemini-4-carbon")
+    expect(models[2]).toHaveAttribute(
+      "title",
+      "Currently using gemini-4-neon · Switching to gemini-4-carbon on next reply",
+    )
     expect(models[2]).toHaveClass("@max-md:basis-full", "@max-md:flex-wrap")
   })
 

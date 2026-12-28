@@ -101,9 +101,14 @@ body {
 }
 .doc-article {
   width: 100%;
+  max-width: min(820px, 100%);
+  margin: 0 auto;
+}
+.doc-title,
+.doc-meta,
+.doc-prose > :where(p, ul, ol, blockquote, aside, hr, h1, h2, h3, h4) {
   max-width: 65ch;
   max-width: min(65ch, 40ic);
-  margin: 0 auto;
 }
 .doc-title {
   margin: 0 0 8px;
@@ -261,6 +266,7 @@ body {
   color: var(--primary);
 }
 .doc-prose .doc-code-copy {
+  position: relative;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -271,6 +277,12 @@ body {
   padding: 0 0.55rem;
   border-radius: 6px;
   cursor: pointer;
+}
+@media (max-width: 639px), (pointer: coarse) {
+  .doc-prose .doc-code-copy {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
 }
 .doc-prose .doc-code-copy:hover {
   color: var(--primary);
@@ -306,8 +318,7 @@ body {
 .doc-toc { display: none; }
 @media (min-width: 1024px) {
   .doc-shell[data-has-toc="true"] {
-    grid-template-columns: minmax(0, 65ch) 210px;
-    grid-template-columns: minmax(0, min(65ch, 40ic)) 210px;
+    grid-template-columns: minmax(0, 820px) 210px;
     justify-content: center;
   }
   .doc-shell[data-has-toc="true"] .doc-article { margin: 0; }

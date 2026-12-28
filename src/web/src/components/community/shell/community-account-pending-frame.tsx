@@ -33,7 +33,7 @@ export function CommunityAccountPendingFrame({
         data-community-main-kind={children == null ? "route-resolution" : undefined}
         data-community-target-href={children == null ? "/c" : undefined}
         aria-busy={children == null ? true : undefined}
-        aria-label={children == null ? "Resolving community route" : undefined}
+        aria-label={children == null ? "Loading page" : undefined}
       >
         {children ?? <UnresolvedMainSkeleton />}
       </AppSurface>

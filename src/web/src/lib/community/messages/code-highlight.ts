@@ -87,10 +87,10 @@ function lineCount(content: string): number {
 
 function codeHighlightBudgetReason(content: string): string | null {
   if (new TextEncoder().encode(content).byteLength > MAX_CODE_HIGHLIGHT_BYTES) {
-    return "Syntax highlighting disabled for large files"
+    return "Shown as plain text because this file is large."
   }
   if (lineCount(content) > MAX_CODE_HIGHLIGHT_LINES) {
-    return "Syntax highlighting disabled for long files"
+    return "Shown as plain text because this file is very long."
   }
   return null
 }
@@ -156,7 +156,7 @@ export async function highlightCode(
     return {
       kind: "plain",
       lines: null,
-      reason: "Syntax highlighting unavailable",
+      reason: "Shown as plain text.",
     }
   }
 }

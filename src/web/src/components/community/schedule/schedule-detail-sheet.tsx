@@ -288,7 +288,7 @@ export function ScheduleDetailSheet({
           {askingBot
             ? "Opening chat…"
             : sourceUnavailable
-              ? `Ask ${event.creator.name} to re-link chat`
+              ? `Ask ${event.creator.name} to pick a new chat`
               : `Ask ${event.creator.name} to update or cancel`}
         </Button>
       ) : undefined}

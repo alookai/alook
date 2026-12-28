@@ -77,7 +77,7 @@ function UsageDetailDialogShell({
           <DialogTitle className={cn("pr-6 text-balance", titleClassName)}>
             {title}
           </DialogTitle>
-          <DialogDescription className="text-pretty">{description}</DialogDescription>
+          <DialogDescription>{description}</DialogDescription>
           {headerExtra}
         </DialogHeader>
 
@@ -402,7 +402,9 @@ export function BotUsageDetailDialogs({
         description={`Token usage · ${model.backendLabel} · Last ${windowDays} days · ${pluralCount(model.botCount, "bot")}`}
         headerExtra={(
           <p className="font-mono text-xs text-muted-foreground">
-            {model.pricing ? `API list rate: ${formatModelRateLine(model.pricing)}` : "No public API list rate mapped"}
+            {model.pricing
+              ? `Pay-as-you-go rate: ${formatModelRateLine(model.pricing)}`
+              : "No pay-as-you-go price available for this model"}
           </p>
         )}
         windowDays={windowDays}

@@ -38,8 +38,8 @@ export function GentleRemindersRailAlert({
 
   const first = reminders[0]!
   const label = reminders.length === 1
-    ? `Low usage left · ${first.title} (${first.remainingPercent}% left)`
-    : `Low usage left · ${reminders.length} AI agents under 5%`
+    ? `Usage running low · ${first.title} (${first.remainingPercent}% left)`
+    : `Usage running low · ${reminders.length} AI agents under 5% left`
 
   return (
     <Popover open={open} onOpenChange={setOpen} modal={false}>
@@ -84,7 +84,7 @@ export function GentleRemindersRailAlert({
         className="flex max-h-[min(34rem,calc(var(--app-overlay-safe-height)-2rem))] w-[calc(100vw-1.5rem)] max-w-96 flex-col overflow-hidden p-0 sm:w-96"
       >
         <div className="flex items-baseline justify-between gap-2 border-b border-border/60 px-4 py-3">
-          <h2 className="truncate text-sm font-medium text-foreground">Low AI agent usage</h2>
+          <h2 className="truncate text-sm font-medium text-foreground">AI usage running low</h2>
           <span className="shrink-0 text-xs text-muted-foreground">Under 5% left</span>
         </div>
 

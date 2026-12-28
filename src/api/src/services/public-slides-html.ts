@@ -32,11 +32,23 @@ ${SLIDE_BUILTIN_THEME_CSS}
 .slide{position:absolute;inset:0;display:none;flex-direction:column;justify-content:center}
 .slide[data-active="true"]{display:flex}
 .nav{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;width:max-content;max-width:calc(100vw - 360px);white-space:nowrap;display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:9999px;background:var(--surface);border:1px solid var(--badge-border);box-shadow:var(--shadow)}
-.nav>button{width:30px;height:30px;flex-shrink:0;border:0;border-radius:9999px;background:transparent;color:var(--nav-ink);cursor:pointer;display:inline-grid;place-items:center;font-size:15px}.nav>button:hover{background:var(--pill-bg)}.nav>button:disabled{opacity:.35;cursor:default}
-.dots{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;min-width:0;overflow:hidden}.dot{width:6px;height:6px;flex-shrink:0;border-radius:9999px;background:color-mix(in oklab,var(--nav-ink) 22%,transparent);transition:width 150ms,background 150ms;border:0;padding:0;cursor:pointer}.dot[data-active="true"]{width:18px;background:var(--slide-accent)}
-.count{font-family:"DM Mono",ui-monospace,monospace;font-size:12px;color:var(--nav-muted);padding-inline:4px;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
+.nav>button{position:relative;width:30px;height:30px;flex-shrink:0;border:0;border-radius:9999px;background:transparent;
+  color:var(--nav-ink);cursor:pointer;display:inline-grid;place-items:center;font-size:15px}
+.nav>button:hover{background:var(--pill-bg)}.nav>button:disabled{opacity:.35;cursor:default}
+.dots{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;min-width:0;overflow:hidden}
+.dot{width:6px;height:6px;flex-shrink:0;border-radius:9999px;border:0;padding:0;cursor:pointer;
+  background:color-mix(in oklab,var(--nav-ink) 22%,transparent);opacity:.75;
+  transition:transform 150ms ease-out,opacity 150ms ease-out,background-color 150ms ease-out}
+.dot[data-active="true"]{opacity:1;transform:scale(1.45);background:var(--slide-accent)}
+.count{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;color:var(--nav-muted);
+  padding-inline:4px;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0}
 ${PUBLIC_BADGE_CSS}
-@media (max-width:760px){.nav{left:calc(16px + env(safe-area-inset-left));transform:none;max-width:calc(100vw - 32px);height:36px;gap:4px;padding:4px 8px}.nav>button{width:28px;height:28px}.dots{display:none}}
+@media (max-width:760px){.nav{left:calc(16px + env(safe-area-inset-left));transform:none;
+  max-width:calc(100vw - 32px);height:36px;gap:4px;padding:4px 8px}
+  .nav>button{width:28px;height:28px}.dots{display:none}}
+@media (max-width:760px),(pointer:coarse){
+  .nav>button::after{content:"";position:absolute;inset:min(0px,calc((100% - 44px) / 2))}
+}
 @media (max-height:500px){.deck{padding:8px 12px calc(54px + env(safe-area-inset-bottom))}.nav{bottom:calc(10px + env(safe-area-inset-bottom));height:32px;gap:4px;padding:2px 8px}.nav>button{width:26px;height:26px}.badge-anchor{right:calc(12px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom))}}
 @media (prefers-reduced-motion:reduce){.dot{transition:none}}`
 

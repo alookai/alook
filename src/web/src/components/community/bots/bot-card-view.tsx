@@ -89,8 +89,10 @@ export function BotCardView({
     !isObservedModelMatchingSelection(bot.runtime, observed?.model ?? null, bot.modelName, bot.reasoningEffort),
   )
   const label = actual ?? selected ?? "Default"
-  const title = different ? `Actual: ${observed?.model} · Selected: ${bot.modelName}`
-    : (observed?.model ?? bot.modelName ?? `Default — ${runtimeLabel(bot.runtime)} chooses the model`) + (pending ? " · Pending" : "")
+  const title = different
+    ? `Currently using ${observed?.model} · Switching to ${bot.modelName} on next reply`
+    : (observed?.model ?? bot.modelName ?? `Default — ${runtimeLabel(bot.runtime)} chooses the model`)
+      + (pending ? " · Applying next" : "")
   const handleClick = onClick
     ? (event: MouseEvent<HTMLDivElement>) => {
         if (!shouldActivateCardClick(event)) return
@@ -183,7 +185,7 @@ export function BotCardView({
                 data-testid={tid.botCardModel}
                 title={title}
                 className={cn(
-                  "flex min-w-0 items-center font-mono",
+                  "flex min-w-0 items-center tabular-nums",
                   different
                     && "@max-md:order-3 @max-md:basis-full @max-md:flex-wrap @max-md:gap-x-3 @max-md:gap-y-0.5",
                 )}
@@ -191,19 +193,19 @@ export function BotCardView({
                 {different ? (
                   <>
                     <span className="inline-flex max-w-full min-w-0 items-center">
-                      <span className="shrink-0 whitespace-pre font-sans">{"Using "}</span>
+                      <span className="shrink-0 whitespace-pre">{"Using "}</span>
                       <span className="min-w-0 truncate">{label}</span>
                     </span>
-                    <span className="shrink-0 whitespace-pre font-sans @max-md:sr-only">{" · "}</span>
+                    <span className="shrink-0 whitespace-pre @max-md:sr-only">{" · "}</span>
                     <span className="inline-flex max-w-full min-w-0 items-center">
-                      <span className="shrink-0 whitespace-pre font-sans">{"Selected "}</span>
+                      <span className="shrink-0 whitespace-pre">{"Selected "}</span>
                       <span className="min-w-0 truncate">{selected}</span>
                     </span>
                   </>
                 ) : (
                   <>
                     <span className="min-w-0 truncate">{label}</span>
-                    {pending && <span className="shrink-0 whitespace-pre font-sans">{" · Pending"}</span>}
+                    {pending && <span className="shrink-0 whitespace-pre">{" · Applying next"}</span>}
                   </>
                 )}
               </span>

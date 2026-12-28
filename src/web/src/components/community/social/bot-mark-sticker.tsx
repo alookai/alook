@@ -272,11 +272,16 @@ export function BotMarkStickerView({
   )
 
   return (
-    <section data-testid={tid.botMarkSticker} aria-label="Bot log" className={styles.card}>
+    <section
+      data-slot="bot-mark-sticker"
+      data-testid={tid.botMarkSticker}
+      aria-label="Bot activity"
+      className={styles.card}
+    >
       <header className={styles.header}>
         <FollowingBotsWorkingIndicator active={active || activeTaskCount > 0} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>
-          Bot log
+          Bot activity
         </span>
         {active && (
           <div className={styles.orbitWrap}>
@@ -349,7 +354,11 @@ export function BotMarkStickerView({
               fallbackModelProvider={fallbackModelProvider}
               fallbackModelLabel={fallbackModelLabel}
               emptyLabel="No parallel tasks"
-              emptyDescription={active ? "Working on its current task." : "Ready when you are."}
+              emptyDescription={
+                active
+                  ? "Working on its current task. Extra chats appear here when this bot splits work."
+                  : "Appears here when this bot splits work into extra chats at the same time."
+              }
               className={styles.bodySurface}
               viewportClassName="rounded-b-xl"
             />
@@ -388,7 +397,11 @@ function EmptyMarks({ active }: { active: boolean }) {
       <EmptyState
         icon={Bookmark}
         label="No marked messages"
-        description={active ? "Working without a marked message." : "Ready when you are."}
+        description={
+          active
+            ? "Working without a marked message. Messages this bot marks appear here."
+            : "Messages this bot marks with notes while working appear here."
+        }
       />
     </div>
   )

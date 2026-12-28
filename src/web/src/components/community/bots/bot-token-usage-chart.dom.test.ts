@@ -28,6 +28,7 @@ vi.mock("@/components/ui/dialog", () => ({
 }))
 
 import { BotTokenUsagePanel } from "./bot-token-usage-chart"
+import { DayTooltipBody } from "./bot-token-usage-series-primitives"
 
 const unavailable = null
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
@@ -93,6 +94,30 @@ describe("BotTokenUsagePanel", () => {
       }),
     },
   } as BotSummary
+
+  it("uses Est. value instead of Est. API in DayTooltipBody across token and active_time modes", () => {
+    const day = {
+      day: "2026-08-30",
+      period: "in_progress" as const,
+      input: 1_000_000,
+      output: 200_000,
+      cache: 800_000,
+      total: 2_000_000,
+      unavailable: false,
+      activeMs: 600_000,
+      activeUnavailable: false,
+      estimatedCostUsd: 4.5,
+      estimatedCostPartial: false,
+    }
+    const tokenView = rtlRender(React.createElement(DayTooltipBody, { day, metricMode: "tokens" }))
+    expect(tokenView.container).toHaveTextContent("Est. value")
+    expect(tokenView.container).not.toHaveTextContent("Est. API")
+    tokenView.unmount()
+
+    const activeView = rtlRender(React.createElement(DayTooltipBody, { day, metricMode: "active_time" }))
+    expect(activeView.container).toHaveTextContent("Est. value")
+    expect(activeView.container).not.toHaveTextContent("Est. API")
+  })
 
   it("renders total overview, switches By bot / By machine leaderboard, and opens machine detail dialog", () => {
     const onWindowDaysChange = vi.fn()
@@ -270,8 +295,10 @@ describe("BotTokenUsagePanel", () => {
     fireEvent.click(renderer.getByRole("button", { name: /claude-opus-4-6/ }))
     const modelDialog = renderer.getByTestId(tid.botUsageModelDetail("claude:claude-opus-4-6"))
     expect(modelDialog).toHaveTextContent("claude-opus-4-6")
-    expect(modelDialog).toHaveTextContent("API list rate: $5 in · $25 out · $0.5 read · $6.25 write / 1M")
-    expect(modelDialog).toHaveTextContent("Est. API")
+    expect(modelDialog).toHaveTextContent(
+      "Pay-as-you-go rate: $5 in · $25 out · $0.5 reused · $6.25 saved / 1M tokens",
+    )
+    expect(modelDialog).toHaveTextContent("Est. value")
     expect(modelDialog).toHaveTextContent("~$19.90")
     expect(modelDialog).toHaveTextContent("(~$19.90/d)")
     expect(modelDialog).toHaveTextContent("Bots using this model")
@@ -531,5 +558,43 @@ describe("BotTokenUsagePanel", () => {
     for (const label of [/By bot/, /By machine/, /By agent/, /By model/]) {
       expect(renderer.getByRole("tab", { name: label })).toHaveClass("shrink-0", "whitespace-nowrap")
     }
+  })
+
+  it("shows fallback pricing note in model detail dialog when model has no pay-as-you-go rate", () => {
+    const unpricedBot = {
+      id: "b_unpriced",
+      name: "CustomBot",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          30: { input: 500_000, output: 100_000, cache: 0 },
+        }).map((d, idx) =>
+          idx === 29
+            ? {
+                ...d,
+                breakdowns: [
+                  {
+                    backendId: "opencode",
+                    model: "custom-unpriced-local-v1",
+                    metrics: { input: 500_000, output: 100_000, cache: 0 },
+                  },
+                ],
+              }
+            : d,
+        ),
+      },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [unpricedBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By model/ }))
+    fireEvent.click(renderer.getByRole("button", { name: /custom-unpriced-local-v1/i }))
+    expect(renderer.getByText("No pay-as-you-go price available for this model")).toBeTruthy()
   })
 })

@@ -413,7 +413,7 @@ describe("DesktopOnboardingPrompt", () => {
     expect(screen.queryByTestId(tid.desktopOnboardingInstallCard("codex"))).toBeNull()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
-    expect(screen.getByText(/restart Alook/i)).toBeVisible()
+    expect(screen.getByText(/quit and reopen Alook/i)).toBeVisible()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
     expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)

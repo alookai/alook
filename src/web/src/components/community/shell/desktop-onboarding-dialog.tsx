@@ -265,7 +265,7 @@ export function DesktopOnboardingDialog({
         ) : state.kind === "pick-agent" ? (
           <>
             <DialogHeader className="gap-1.5 text-left">
-              <DialogTitle className="text-xl leading-tight font-semibold tracking-tight">
+              <DialogTitle className="text-xl leading-snug font-semibold tracking-tight">
                 Pick an agent
               </DialogTitle>
               <DialogDescription className="leading-relaxed">
@@ -351,7 +351,12 @@ export function DesktopOnboardingDialog({
             <>
               <DialogHeader className="gap-1.5 text-left">
                 <div className="flex items-center justify-between gap-3">
-                  <DialogTitle className="flex min-w-0 items-center gap-2.5 text-xl leading-tight font-semibold tracking-tight">
+                  <DialogTitle
+                    className={cn(
+                      "flex min-w-0 items-center gap-2.5 text-xl",
+                      "leading-snug font-semibold tracking-tight",
+                    )}
+                  >
                     <span
                       aria-hidden="true"
                       className="grid size-6 shrink-0 place-items-center text-foreground"
@@ -379,7 +384,7 @@ export function DesktopOnboardingDialog({
                   </a>
                 </div>
                 <DialogDescription className="leading-relaxed">
-                  Run in Terminal, sign in once in the CLI, then refresh.
+                  Paste and run this in Terminal, finish signing in there, then click Refresh.
                 </DialogDescription>
               </DialogHeader>
 
@@ -443,15 +448,20 @@ export function DesktopOnboardingDialog({
                     <span>Already installed?</span>
                   </Button>
                   {troubleshootOpen ? (
-                    <ul className="list-disc space-y-1 rounded-lg border border-border/60 bg-muted/20 py-2.5 pr-3 pl-7 text-xs leading-relaxed text-muted-foreground">
+                    <ul
+                      className={cn(
+                        "list-disc space-y-1 rounded-lg bg-muted/35",
+                        "py-2.5 pr-3 pl-7 text-xs leading-relaxed text-muted-foreground",
+                      )}
+                    >
                       <li>
-                        Make sure the CLI is on your <code className="font-mono text-foreground">PATH</code> in a new Terminal window.
+                        Open a new Terminal window and check that the agent command runs there.
                       </li>
                       <li>
-                        Sign in once inside the CLI in Terminal before chatting.
+                        Sign in to the agent once in Terminal before chatting.
                       </li>
                       <li>
-                        If you installed it after opening Alook, restart Alook to pick up your updated <code className="font-mono text-foreground">PATH</code>, then click Refresh.
+                        If you installed it while Alook was already open, quit and reopen Alook, then click Refresh.
                       </li>
                     </ul>
                   ) : null}
@@ -499,7 +509,7 @@ export function DesktopOnboardingDialog({
           ) : (
             <>
               <DialogHeader className="gap-1.5 text-left">
-                <DialogTitle className="text-xl leading-tight font-semibold tracking-tight">
+                <DialogTitle className="text-xl leading-snug font-semibold tracking-tight">
                   Pick an agent
                 </DialogTitle>
                 <DialogDescription className="leading-relaxed">

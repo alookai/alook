@@ -121,8 +121,8 @@ describe("Frameless sticker attachments and 1-click Save", () => {
     expect(saveBtn).toHaveTextContent("Saved")
 
     // Deleting the collected meme clears its session-collected state so the attachment can be saved again (#371#56).
-    await waitFor(() => expect(screen.getByRole("button", { name: "Remove sticker" })).toBeTruthy())
-    fireEvent.click(screen.getByRole("button", { name: "Remove sticker" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove meme" })).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: "Remove meme" }))
     await waitFor(() => expect(saveBtn.getAttribute("data-saved")).toBe("false"))
   })
 

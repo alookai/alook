@@ -113,7 +113,7 @@ export function GenUiAttachmentPreview({
   if (inlineSource === undefined && query.isError) {
     return (
       <div role="alert" data-genui-error="" data-base-ui-swipe-ignore="x" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-sm text-muted-foreground">
-        <span>Couldn&apos;t load {attachment.name} ({query.error instanceof Error ? query.error.message : "network error"}).</span>
+        <span>Couldn&apos;t load this card. Check your connection and try again.</span>
         <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>Retry</Button>
       </div>
     )

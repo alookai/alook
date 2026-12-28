@@ -1,13 +1,14 @@
 import React from "react"
 import { describe, expect, it, vi } from "vitest"
 import type { BotWebhookDelivery } from "@alook/shared"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
-import { ImPairingCodeWell } from "./bot-trigger-shared"
+import { ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
 import {
   BotTriggerHistoryList,
   BotTriggersListPanel,
+  formatDeliveryError,
   type BotTriggerDisplayItem,
 } from "./bot-triggers-list-panel"
 
@@ -206,12 +207,16 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(okWarnRow.children).toHaveLength(2)
     expect(okWarnRow.querySelectorAll(".rounded-full")).toHaveLength(1)
     expect(okWarnRow.children[0]!.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(okWarnRow).toHaveTextContent("Retry succeeded after transient 502")
+    expect(okWarnRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
 
     const errRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-err"))
     expect(errRow.children).toHaveLength(2)
     expect(errRow.querySelectorAll(".rounded-full")).toHaveLength(1)
-    expect(errRow).toHaveTextContent("Upstream 504 gateway timeout")
+    expect(errRow).toHaveTextContent(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
 
     const blockedRow = ui.getByTestId(tid.botWebhookDeliveryRow("del-blocked"))
     expect(blockedRow.children).toHaveLength(2)
@@ -255,5 +260,60 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(note.className).not.toMatch(/\bflex\b/)
     expect(note.querySelector("svg")?.getAttribute("class")).toContain("inline-block")
     ui.unmount()
+  })
+
+  it("hides unknown delivery error codes and raw daemonLastError behind plain guidance", () => {
+    expect(formatDeliveryError("unmapped_internal_code")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("toString")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("constructor")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("invalid_credentials")).toBe(
+      "Sign-in failed — update your connection details to reconnect",
+    )
+    const ui = render(
+      <BotTriggersListPanel
+        botName="Maia"
+        activeTab="webhook"
+        imTriggers={[]}
+        emailTriggers={[]}
+        webhookTriggers={[
+          {
+            ...sampleItem("t-err", "webhook"),
+            connectionStatus: "error",
+            daemonLastError: "ECONNREFUSED 127.0.0.1:9999",
+          },
+        ]}
+      />,
+    )
+    expect(ui.getByText("Connection error — edit or reconnect to fix it.")).toBeInTheDocument()
+    expect(ui.queryByText(/ECONNREFUSED/)).toBeNull()
+  })
+
+  it("shows plain fallback error when ExternalSecretSaveForm save rejects without message", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(new Error(""))
+    const ui = render(
+      <ExternalSecretSaveForm
+        id="ext-sec-err"
+        provider="stripe"
+        value="whsec_live_1234567890"
+        onChange={vi.fn()}
+        saving={false}
+        saved={false}
+        onSave={onSave}
+        inputTestId="ext-sec-input"
+        saveTestId="ext-sec-save"
+      />,
+    )
+    fireEvent.click(ui.getByTestId("ext-sec-save"))
+    await waitFor(() =>
+      expect(ui.getByRole("alert")).toHaveTextContent(
+        "Could not save security key. Try again.",
+      ),
+    )
   })
 })

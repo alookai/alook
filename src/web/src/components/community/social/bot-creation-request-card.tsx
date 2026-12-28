@@ -2,7 +2,11 @@
 
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
-import type { BotCreationItem, BotCreationPayload } from "@alook/shared"
+import {
+  formatReasoningEffortLabel,
+  type BotCreationItem,
+  type BotCreationPayload,
+} from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { RubberStamp } from "@/components/ui/rubber-stamp"
@@ -134,7 +138,16 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         </Badge>
         <Badge variant="secondary" className={badgeClass} title={`Machine: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>
         {bot.model && <Badge variant="secondary" className={badgeClass} title={`Model: ${bot.model}`}><Box aria-hidden className="shrink-0" /><span className="truncate">{bot.model}</span></Badge>}
-        {bot.reasoningEffort && <Badge variant="secondary" className={badgeClass} title={`Effort: ${bot.reasoningEffort}`}><Gauge aria-hidden className="shrink-0" /><span className="truncate">{bot.reasoningEffort}</span></Badge>}
+        {bot.reasoningEffort && (
+          <Badge
+            variant="secondary"
+            className={badgeClass}
+            title={`Thinking effort: ${formatReasoningEffortLabel(bot.reasoningEffort)}`}
+          >
+            <Gauge aria-hidden className="shrink-0" />
+            <span className="truncate">{formatReasoningEffortLabel(bot.reasoningEffort)}</span>
+          </Badge>
+        )}
       </OverlayScrollArea>
     </div>
   </article>

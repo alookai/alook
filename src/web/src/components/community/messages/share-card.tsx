@@ -31,7 +31,7 @@ function shareFileKindMeta(attachment: FileAttachment): {
   const mime = attachment.contentType?.toLowerCase() ?? ""
   if (mime.startsWith("video/")) return { label: "Video", icon: "video" }
   if (mime.startsWith("audio/")) return { label: "Audio", icon: "audio" }
-  if (mime === "text/html" || /\.html?$/i.test(attachment.name)) return { label: "HTML preview", icon: "html" }
+  if (mime === "text/html" || /\.html?$/i.test(attachment.name)) return { label: "Web preview", icon: "html" }
   return { label: "File", icon: "file" }
 }
 

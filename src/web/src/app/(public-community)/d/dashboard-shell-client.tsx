@@ -60,8 +60,8 @@ function PublicDashboardInner({ token }: { token: string }) {
   const fetchError = query.isError && (!query.data || isTerminalDashboardStatus(errStatus))
     ? {
         kind: "error" as const,
-        title: "Could not display dashboard",
-        description: query.error instanceof Error ? query.error.message : "Dashboard unavailable.",
+        title: "Couldn’t open this dashboard",
+        description: "This dashboard couldn’t load right now. Check your connection and try again.",
         retryable: true,
       }
     : null

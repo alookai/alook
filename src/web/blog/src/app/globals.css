@@ -98,7 +98,6 @@
   pointer-events: none;
   transition:
     transform 280ms cubic-bezier(0.25, 0.8, 0.25, 1),
-    height 280ms cubic-bezier(0.25, 0.8, 0.25, 1),
     opacity 160ms ease-out;
 }
 [data-tn-mode="dark"] .tn-blog-toc-indicator,

@@ -42,11 +42,12 @@ describe("open-artifact", () => {
     })
     expect(classifyPageViewerError(new ApiError("Unavailable", 503))).toMatchObject({
       kind: "unavailable",
+      title: "Page temporarily unavailable",
       retryable: true,
     })
     expect(classifyPageViewerError(new Error("Network down"))).toMatchObject({
       kind: "error",
-      description: "Network down",
+      description: "Something went wrong while opening this page. Try again in a moment.",
       retryable: true,
     })
   })

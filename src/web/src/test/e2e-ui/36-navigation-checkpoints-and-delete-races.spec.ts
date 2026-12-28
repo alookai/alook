@@ -697,7 +697,7 @@ test.describe("community navigation checkpoint matrix", () => {
       `[data-slot="community-conversation-surface"][data-channel-id="${channelA}"]`,
     )
     await expect(pendingMain.or(targetReady).first()).toBeVisible()
-    await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
+    await expect(page.locator('main[data-community-conversation-subtype="unknown"]')).toHaveCount(0)
     await expect(channelHeader(page, channelAName)).toHaveCount(0)
     await expect(oldMain).toHaveCount(0)
     await page.waitForTimeout(150)
@@ -717,10 +717,10 @@ test.describe("community navigation checkpoint matrix", () => {
     await page.getByRole("banner").getByRole("button", { name: "Back" }).click()
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}`)
     await page.setViewportSize({ width: 1280, height: 900 })
-    await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
+    await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
     await expect(channelHeader(page, channelBName)).toBeVisible()
     await page.waitForTimeout(150)
-    await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
+    await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
     await expect(channelHeader(page, channelBName)).toBeVisible({ timeout: 30_000 })
 
     await page.goto("/c/me/friends")
@@ -733,7 +733,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await page.getByRole("link", { name: "Machines", exact: true }).click()
     await expect.poll(machineDataGate.held).toBeGreaterThan(0)
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
-    await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
+    await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
     await expect(page.locator('[data-slot="community-machines-heading"] [data-slot="skeleton"]').first()).toBeVisible()
     await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toHaveCount(0)
     await expect(page.getByTestId(tid.machinePairOpen)).toHaveCount(0)
@@ -864,7 +864,7 @@ test.describe("community navigation checkpoint matrix", () => {
       `[data-slot="community-conversation-surface"][data-channel-id="${pendingChannel}"]`,
     ).filter({ has: page.getByTestId(tid.composerInput) }) })
     await expect(pendingMain.or(targetReady).first()).toBeVisible()
-    await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
+    await expect(page.locator('main[data-community-conversation-subtype="unknown"]')).toHaveCount(0)
     await expect(channelHeader(page, fastName)).toHaveCount(0)
     await expect(page.locator(
       `[data-slot="community-conversation-surface"][data-channel-id="${fastChannel}"]`,

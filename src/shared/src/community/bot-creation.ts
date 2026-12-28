@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { CommunityResourceProfileSchema } from "./profile-resource"
-import { resolveReasoningEffort } from "./bot-reasoning-effort"
+import { formatReasoningEffortLabel, resolveReasoningEffort } from "./bot-reasoning-effort"
 import { requiresExplicitModel, validateRuntimeModelFormat } from "./bot-model"
 import type { CommunityMachineRuntime } from "../schemas"
 import { CommunityBotCreateRequestSchema } from "../schemas"
@@ -74,6 +74,14 @@ export function resolveBotCreationConfiguration(machine: { id: string; status: s
   const formatError = validateRuntimeModelFormat(bot.backendId, bot.model, runtime.reasoning?.models.map((item) => item.id))
   if (formatError) throw new BotCreationError("INVALID_MODEL_FORMAT", formatError)
   const effort = resolveReasoningEffort(runtime, bot.model ?? null, bot.reasoningEffort ?? null)
-  if (!effort.supported) throw new BotCreationError("INVALID_REASONING_EFFORT", `Reasoning effort "${bot.reasoningEffort}" isn't supported by this AI agent and model.`, 400, { allowedValues: effort.options.map((option) => option.value) })
+  if (!effort.supported) {
+    const effortName = formatReasoningEffortLabel(bot.reasoningEffort ?? "")
+    throw new BotCreationError(
+      "INVALID_REASONING_EFFORT",
+      `This AI model doesn't support the "${effortName}" thinking effort. Pick another option.`,
+      400,
+      { allowedValues: effort.options.map((option) => option.value) },
+    )
+  }
   return effort
 }

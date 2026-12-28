@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { formatReasoningEffortLabel } from "./bot-reasoning-effort"
 import { resolveBotCreationConfiguration } from "./bot-creation"
 
 const machine = { id: "machine", status: "online" }
@@ -11,7 +12,16 @@ describe("new backend creation configuration", () => {
   it.each(backends)("preserves the reported %s model and effort", (backendId) => {
     const runtime = { id: backendId, status: "healthy" as const, reasoning: { updateMode: "unsupported" as const, models: [{ id: "provider/model", supportedReasoningEfforts: [{ value: "high" }] }] } }
     expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider/model", reasoningEffort: "high" }).supported).toBe(true)
-    expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider/model", reasoningEffort: "invalid" })).toThrow("isn't supported")
+    expect(() => resolveBotCreationConfiguration(
+      machine,
+      runtime,
+      { backendId, model: "provider/model", reasoningEffort: "invalid" },
+    )).toThrow('doesn\'t support the "Invalid" thinking effort')
+    expect(() => resolveBotCreationConfiguration(
+      machine,
+      runtime,
+      { backendId, model: "provider/model", reasoningEffort: "xhigh" },
+    )).toThrow('doesn\'t support the "Extra high" thinking effort')
     expect(() => resolveBotCreationConfiguration(machine, { ...runtime, status: "unhealthy" }, { backendId, model: "provider/model" })).toThrow("isn't available on that machine right now")
   })
   it.each(["pi-durable", "cursor-sdk"])("rejects %s without an explicit model", (backendId) => {
@@ -32,15 +42,40 @@ describe("new backend creation configuration", () => {
           models: [{ id: "legacy-catalog-model", supportedReasoningEfforts: [] }],
         },
       }
-      expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "claude-sonnet-4-5" })).toThrow("provider/model")
-      expect(() => resolveBotCreationConfiguration(machine, runtime, { backendId, model: "provider//" })).toThrow("provider/model")
+      expect(() => resolveBotCreationConfiguration(
+        machine,
+        runtime,
+        { backendId, model: "claude-sonnet-4-5" },
+      )).toThrow("company and model name")
+      expect(() => resolveBotCreationConfiguration(
+        machine,
+        runtime,
+        { backendId, model: "provider//" },
+      )).toThrow("company and model name")
       expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "anthropic/claude-sonnet-4-5" }).supported).toBe(true)
       expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "opencode/space-bunny-free#high" }).supported).toBe(true)
       expect(resolveBotCreationConfiguration(machine, runtime, { backendId, model: "legacy-catalog-model" }).supported).toBe(true)
     }
     const claude = { id: "claude", status: "healthy" as const }
-    expect(() => resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "--bad-flag" })).toThrow("unsupported characters")
-    expect(() => resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "opus;id" })).toThrow("unsupported characters")
+    expect(() => resolveBotCreationConfiguration(
+      machine,
+      claude,
+      { backendId: "claude", model: "--bad-flag" },
+    )).toThrow("Use only letters, numbers")
+    expect(() => resolveBotCreationConfiguration(
+      machine,
+      claude,
+      { backendId: "claude", model: "opus;id" },
+    )).toThrow("Use only letters, numbers")
     expect(resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "claude-sonnet-4-6" }).supported).toBe(true)
+  })
+
+  it("formats reasoning effort labels safely without prototype key leaks", () => {
+    expect(formatReasoningEffortLabel("xhigh")).toBe("Extra high")
+    expect(formatReasoningEffortLabel("XHIGH")).toBe("Extra high")
+    expect(formatReasoningEffortLabel("high")).toBe("High")
+    expect(formatReasoningEffortLabel("toString")).toBe("ToString")
+    expect(formatReasoningEffortLabel("constructor")).toBe("Constructor")
+    expect(formatReasoningEffortLabel("   ")).toBe("")
   })
 })

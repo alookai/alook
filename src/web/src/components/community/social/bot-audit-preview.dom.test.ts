@@ -61,7 +61,7 @@ describe("BotAuditPreview", () => {
       payload: { text: "private body https://private.example", truncated: true, chars: 500 },
     }]
     const renderer = render(React.createElement(BotAuditPreview, { botId: "bot-1", active: false, onOpen: () => {} }))
-    expect(renderer.container).toHaveTextContent("Completed text output")
+    expect(renderer.container).toHaveTextContent("Finished replying")
     expect(renderer.container).not.toHaveTextContent("private body")
     expect(renderer.container.innerHTML).not.toContain("private.example")
   })
@@ -202,7 +202,7 @@ describe("BotAuditPreview", () => {
       .map((node) => node.textContent)
       .join(" ")
     expect(text).toContain("Checked inbox")
-    expect(text).toContain("tool 2")
+    expect(text).toContain("Used a tool")
     expect(text).not.toContain("/private/")
   })
 
@@ -210,7 +210,7 @@ describe("BotAuditPreview", () => {
     Object.assign(mocks.result, { events: empty ? [] : [event("e1")], hasData: true, isError: true })
     const renderer = render(React.createElement(BotAuditPreview, { botId: "bot-1", active: false, onOpen: vi.fn() }))
     expect(renderer.container).toHaveTextContent("Could not refresh activity")
-    expect(renderer.container).toHaveTextContent(empty ? "No recent activity" : "tool 1")
+    expect(renderer.container).toHaveTextContent(empty ? "No recent activity" : "Used a tool")
     expect(renderer.container).not.toHaveTextContent("Activity unavailable")
     expect(renderer.container.querySelector("button button")).toBeNull()
   })

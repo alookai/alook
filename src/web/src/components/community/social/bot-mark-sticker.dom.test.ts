@@ -98,7 +98,7 @@ describe("BotMarkSticker", () => {
 
   it("defaults to the Parallel tasks tab with a calm empty state and switches cleanly to Marks", () => {
     const { renderer } = render()
-    expect(renderer.container.textContent).toContain("Bot log")
+    expect(renderer.container.textContent).toContain("Bot activity")
     expect(renderer.container.textContent).not.toContain("Only you")
     expect(renderer.container.textContent).not.toContain("Local clones")
     expect(renderer.container.textContent).not.toContain("Thoughts")
@@ -111,7 +111,7 @@ describe("BotMarkSticker", () => {
     expect(marksTab).toHaveTextContent("Marks")
     expect(tasksTab).toHaveAttribute("aria-selected", "true")
     expect(renderer.container.textContent).toContain("No parallel tasks")
-    expect(renderer.container.textContent).toContain("Ready when you are")
+    expect(renderer.container.textContent).toContain("splits work into extra chats")
 
     fireEvent.click(marksTab)
     expect(marksTab).toHaveAttribute("aria-selected", "true")
@@ -353,5 +353,14 @@ describe("BotMarkSticker", () => {
     expect(sourceMetaRule).not.toContain("flex-shrink: 0;")
     expect(sourceLocRule).toContain("min-width: 0;")
     expect(sourceLocRule).toContain("flex-shrink: 1;")
+  })
+
+  it("shows active empty-marks copy when the bot is working without a marked message", () => {
+    Object.assign(mocks.result, { marks: [], hasData: true, isLoading: false, isError: false })
+    const { renderer } = render({ active: true })
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+    expect(renderer.container).toHaveTextContent(
+      "Working without a marked message. Messages this bot marks appear here.",
+    )
   })
 })

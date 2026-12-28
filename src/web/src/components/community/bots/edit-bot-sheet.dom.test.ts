@@ -304,7 +304,7 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
   it.each(["opencode", "pi", "pi-durable"])("blocks malformed %s custom model format with inline error and re-enables Save on valid provider/model", (runtime) => {
     const renderer = renderSheet({ ...BOT, runtime, modelName: "anthropic/claude-sonnet-4-5" })
     fireEvent.click(renderer.getByTestId("set-invalid-model"))
-    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/provider\/model/i)
+    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/company and model name/i)
     expect(saveButton(renderer)).toBeDisabled()
 
     fireEvent.click(renderer.getByTestId("set-model"))
@@ -315,7 +315,7 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
   it("blocks unsafe model characters on free-form runtimes and re-enables Save on valid model", () => {
     const renderer = renderSheet({ ...BOT, runtime: "claude", modelName: null })
     fireEvent.click(renderer.getByTestId("set-unsafe-model"))
-    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/unsupported characters/i)
+    expect(renderer.getByTestId("mock-model-error")).toHaveTextContent(/letters, numbers/i)
     expect(saveButton(renderer)).toBeDisabled()
 
     fireEvent.click(renderer.getByTestId("set-model"))
@@ -448,7 +448,24 @@ describe("EditBotSheet — reasoning effort", () => {
       expect.objectContaining({ id: "b1", reasoningEffort: "xhigh" }),
     )
     expect(renderer.queryAllByTestId("provider-confirm")).toHaveLength(0)
-    expect(toastSuccess).toHaveBeenCalledWith("Reasoning effort saved — applies on the next reply.")
+    expect(toastSuccess).toHaveBeenCalledWith("Thinking effort saved — applies on the next reply.")
+  })
+
+  it("reports offline application when saving thinking effort while bot is offline", async () => {
+    updateMutateAsync.mockResolvedValue({
+      bot: { ...BOT, reasoningEffort: "xhigh", runtimeConfigRevision: 2 },
+      application: "saved_not_applied",
+    })
+    const renderer = renderSheet()
+    fireEvent.click(renderer.getByTestId("set-reasoning-effort"))
+    act(() => {
+      fireEvent.click(saveButton(renderer))
+    })
+    await flush()
+
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Thinking effort saved — applies when the bot comes online.",
+    )
   })
 })
 

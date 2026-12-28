@@ -441,7 +441,7 @@ describe("social sign-in stack and native boundary", () => {
     expect(button("native-oauth-google")).toBeEnabled()
     expect(button("native-oauth-google").querySelector(".animate-spin")).not.toBeInTheDocument()
     expect(screen.getByTestId("native-oauth-status")).toHaveTextContent(
-      "Sign-in finished in your browser, but didn't return to Alook.",
+      "Sign-in finished in your browser, but didn't switch back here.",
     )
     expect(button("native-oauth-retry")).toBeEnabled()
     expect(button("native-oauth-cancel")).toBeEnabled()

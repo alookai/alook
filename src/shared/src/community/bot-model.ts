@@ -17,10 +17,10 @@ const CATALOG_STRICT_RUNTIMES: ReadonlySet<string> = new Set([
 export const BOT_MODEL_NAME_MAX_LENGTH = 100;
 
 export const MODEL_FORMAT_CHARS_ERROR =
-  "Model name contains unsupported characters (no spaces, shell symbols, or leading -)";
+  "Use only letters, numbers, dots, dashes, or slashes — no spaces or special symbols.";
 
 export const PROVIDER_MODEL_FORMAT_ERROR =
-  "Use provider/model format (e.g. anthropic/claude-sonnet-4-5)";
+  "Include the company and model name, like anthropic/claude-sonnet-4-5.";
 
 export const OPENCODE_MODEL_FORMAT_ERROR = PROVIDER_MODEL_FORMAT_ERROR;
 

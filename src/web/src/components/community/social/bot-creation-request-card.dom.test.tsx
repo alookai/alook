@@ -65,12 +65,12 @@ describe("bot creation request gallery", () => {
     expect(view.getByText("Check sources independently")).toBeVisible()
     expect(view.getByText("Review the result")).toBeVisible()
     expect(view.getByText("model-a")).toBeVisible()
-    expect(view.getByText("high")).toBeVisible()
+    expect(view.getByText("High")).toBeVisible()
     const firstConfig = view.getByLabelText(`${first.name} configuration`)
     expect(firstConfig.querySelector('[title^="Runtime: "]')).not.toBeNull()
     expect(firstConfig.querySelector('[title^="Machine: "]')).not.toBeNull()
     expect(firstConfig.querySelector('[title="Model: model-a"]')).not.toBeNull()
-    expect(firstConfig.querySelector('[title="Effort: high"]')).not.toBeNull()
+    expect(firstConfig.querySelector('[title="Thinking effort: High"]')).not.toBeNull()
     expect(view.getAllByRole("article")[0]!.querySelectorAll('[title^="Runtime: "]')).toHaveLength(1)
     expect(view.queryByText("Runtime default")).toBeNull()
     expect(view.queryByText("Local default")).toBeNull()
@@ -105,6 +105,17 @@ describe("bot creation request gallery", () => {
     view.rerender(<BotCreationRequestCard request={request} messageId="message-1" viewerUserId="viewer" />)
     expect(view.getByRole("alert")).toHaveTextContent("Free a slot")
     expect(view.getByRole("button", { name: "Create bot" })).toBeEnabled()
+  })
+
+  it("formats xhigh reasoningEffort as Extra high on BotCreationRequestCard", () => {
+    const first = botCreationFixture().bots[0]!
+    const request = botCreationFixture({ bots: [{ ...first, reasoningEffort: "xhigh" }] })
+    const view = render(
+      <BotCreationRequestCard request={request} messageId="message-1" viewerUserId="viewer" />,
+    )
+    const badge = view.getByTitle("Thinking effort: Extra high")
+    expect(badge).toHaveTextContent("Extra high")
+    expect(view.queryByText("xhigh")).toBeNull()
   })
 
   it("shows no decisions to the requester or on terminal cards, and hides a retired error", () => {

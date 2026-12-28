@@ -40,7 +40,7 @@ type BugReportDialogProps =
 
 function statusTitle(phase: BugReportPhase, errorCode: BugReportUiErrorCode | null): string {
   if (phase === "failed" && errorCode === "rate_limited") return "A report was sent recently"
-  if (phase === "collecting") return "Collecting diagnostics"
+  if (phase === "collecting") return "Gathering app logs"
   if (phase === "uploaded") return "Report uploaded"
   if (phase === "timeout") return "Collection timed out"
   return "Report failed"
@@ -86,7 +86,7 @@ function BugReportDialogView(props: DialogViewProps) {
     ? "Try again"
     : props.isSubmitting
       ? "Submitting…"
-      : "Confirm"
+      : "Send report"
   const showSubmit = props.phase !== "collecting"
     && props.phase !== "uploaded"
     && !(props.phase === "failed" && props.errorCode === "rate_limited")
@@ -98,7 +98,7 @@ function BugReportDialogView(props: DialogViewProps) {
           <AlertDialogTitle>Report a problem with {props.bot.name}?</AlertDialogTitle>
           <AlertDialogDescription className="space-y-3 text-left">
             <span className="block">
-              We’ll upload only program logs needed to diagnose the problem.
+              We’ll only send app logs to help figure out what went wrong.
             </span>
             <span className="block">
               We won’t read or upload your agent’s local chat history or files.

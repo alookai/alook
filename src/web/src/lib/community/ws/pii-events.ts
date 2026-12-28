@@ -12,11 +12,11 @@ function formatPreviewError(
   const target = pluginName ? `Filter “${pluginName}”` : "A privacy filter"
   switch (code) {
     case "PII_INVALID_RESULT":
-      return `${target} must return true or false. Disable or update it and try again.`
+      return `${target} isn't working properly. Turn it off or edit it, then try again.`
     case "PII_PLUGIN_TIMEOUT":
       return `${target} timed out. Disable or simplify it and try again.`
     case "PII_INVALID_SOURCE":
-      return `${target} has invalid code. Disable or update it and try again.`
+      return `${target} has a setup error. Turn it off or fix it, then try again.`
     default:
       return pluginName
         ? `${target} failed while checking this message. Disable or update it and try again.`
@@ -46,7 +46,7 @@ export function handleBotPii(event: { machineId: string; botId: string; requestI
     requestId: event.requestId, operation: pending.operation, status: "error", snapshot,
     uncertain: !preview && !result.snapshot,
     error: result.code === "PII_CONFLICT" ? "Filters changed elsewhere. Review the updated list and try again."
-      : result.code === "PII_PLUGIN_NOT_FOUND" ? "This plugin was removed. Reload filters."
+      : result.code === "PII_PLUGIN_NOT_FOUND" ? "This filter was removed. Reload to refresh the list."
       : preview ? formatPreviewError(result.code, result.pluginId, snapshot)
       : "Filters are unavailable. Reload to try again.",
   })

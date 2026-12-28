@@ -160,13 +160,13 @@ describe("highlightCode", () => {
       .resolves.toEqual({
         kind: "plain",
         lines: null,
-        reason: "Syntax highlighting disabled for large files",
+        reason: "Shown as plain text because this file is large.",
       })
     await expect(highlightCode("line\n".repeat(MAX_CODE_HIGHLIGHT_LINES), "json"))
       .resolves.toEqual({
         kind: "plain",
         lines: null,
-        reason: "Syntax highlighting disabled for long files",
+        reason: "Shown as plain text because this file is very long.",
       })
     expect(shikiMocks.createHighlighterCore).not.toHaveBeenCalled()
   })
@@ -177,7 +177,7 @@ describe("highlightCode", () => {
     await expect(highlightCode("source", "missing" as "json")).resolves.toEqual({
       kind: "plain",
       lines: null,
-      reason: "Syntax highlighting unavailable",
+      reason: "Shown as plain text.",
     })
 
     shikiMocks.highlighter.codeToTokensWithThemes.mockImplementation(() => {
@@ -186,7 +186,7 @@ describe("highlightCode", () => {
     await expect(highlightCode("{}", "json")).resolves.toEqual({
       kind: "plain",
       lines: null,
-      reason: "Syntax highlighting unavailable",
+      reason: "Shown as plain text.",
     })
   })
 })

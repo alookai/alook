@@ -12,6 +12,7 @@ import {
   formatBotErrorFallbackContent,
   formatBotErrorFixPrompt,
   formatBotErrorTitle,
+  lookupKnownBotErrorTitle,
 } from "./bot-error-card";
 import { messagePreviewText } from "../lib/message-preview";
 
@@ -295,5 +296,16 @@ describe("community-bot-error-card", () => {
     const repeat = classifyBotErrorAlert({ scope: "runtime", code: "stall_timeout", message });
     expect(first.disposition).toBe("actionable");
     expect(first.signature).toBe(repeat.signature);
+  });
+
+  it("exposes prototype-safe lookupKnownBotErrorTitle with vendor-prefix stripping", () => {
+    expect(lookupKnownBotErrorTitle("codex.usage_limit_exceeded")).toBe("Usage limit exceeded");
+    expect(lookupKnownBotErrorTitle("AGY.PROMPT_FAILED")).toBe("Couldn't send message to AI");
+    expect(lookupKnownBotErrorTitle("native_execution_failed")).toBe("Couldn't finish that step");
+    expect(lookupKnownBotErrorTitle("reset_required")).toBe("Fresh chat required");
+    expect(lookupKnownBotErrorTitle("toString")).toBeUndefined();
+    expect(lookupKnownBotErrorTitle("constructor")).toBeUndefined();
+    expect(lookupKnownBotErrorTitle("__proto__")).toBeUndefined();
+    expect(lookupKnownBotErrorTitle("   ")).toBeUndefined();
   });
 });
