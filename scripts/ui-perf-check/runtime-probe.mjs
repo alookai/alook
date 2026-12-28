@@ -3,43 +3,49 @@ import { resolve } from 'node:path'
 import {
   assertLocalUrl,
   installPerfObservers,
-  sampleCdpMetrics,
-  settleFrames,
 } from './lib.mjs'
 import { ALL_DECLARED_SURFACES } from './config.mjs'
 import { BENCH_PASSWORD, OWNER_EMAIL, seedDataset } from './probes/dataset-seeder.mjs'
 import {
+  analyzeColdChannelSwitchFloor,
   analyzeRichPreviewRevisitFloor,
   collectCommunityBootJsChunks,
   runBootAndScalingProbes,
   runChannelInteractionProbes,
   runMemberForumAndDmProbes,
   runServerResizeAndDragProbes,
-  withAlookCdpTrace,
 } from './probes/shell-and-channel-probes.mjs'
 import {
+  createLiveActiveSessionsFixture,
   HOME_MODULE_ROUTE_PATHS,
   MOBILE_CPU_THROTTLE_RATE,
   MOBILE_VIEWPORT_METRICS,
+  runActiveSessionsPopoverProbe,
   runHomeModuleRoutesProbe,
   runMemberProfileCardProbe,
   runMobileViewportNavigation,
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
   runServerRailFolderProbe,
+  runThemeSwitchProbe,
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
 import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
+import { analyzeThemeSwitchFloor } from './probes/journey-floor-analyzers.mjs'
 
 export {
   ALL_DECLARED_SURFACES,
+  analyzeColdChannelSwitchFloor,
   analyzeDocsSheetProbe,
   analyzeRichPreviewRevisitFloor,
+  analyzeThemeSwitchFloor,
   collectCommunityBootJsChunks,
+  createLiveActiveSessionsFixture,
   DOCS_SHEET_BUDGET,
   HOME_MODULE_ROUTE_PATHS,
   MOBILE_CPU_THROTTLE_RATE,
   MOBILE_VIEWPORT_METRICS,
+  runActiveSessionsPopoverProbe,
   runDocsSheetProbe,
   runHomeModuleRoutesProbe,
   runMemberProfileCardProbe,
@@ -47,6 +53,7 @@ export {
   runOfflineMachineAlertProbe,
   runQuickSwitcherProbe,
   runServerRailFolderProbe,
+  runThemeSwitchProbe,
 }
 
 export async function runRuntimeProbe({ root, webUrl }) {
@@ -114,10 +121,12 @@ export async function runRuntimeProbe({ root, webUrl }) {
 
     const boot = await runBootAndScalingProbes({
       page,
+      cdp,
       baseUrl,
       dataset,
       coveredSurfaces,
       scalingProbes,
+      scenarioTraces,
     })
     communityBootBundle = boot.communityBootBundle
     communityBootApis = boot.communityBootApis
@@ -150,6 +159,16 @@ export async function runRuntimeProbe({ root, webUrl }) {
 
     await runQuickSwitcherProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
     await runOfflineMachineAlertProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
+    await runActiveSessionsPopoverProbe({
+      page,
+      cdp,
+      baseUrl,
+      replaceMachineId: dataset.offlineMachineId ?? null,
+      coveredSurfaces,
+      scenarioTraces,
+      leakProbes,
+    })
+    await runThemeSwitchProbe({ page, cdp, coveredSurfaces, scenarioTraces })
     await runServerRailFolderProbe({ page, cdp, dataset, coveredSurfaces, scenarioTraces })
 
     const geom = await runServerResizeAndDragProbes({

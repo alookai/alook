@@ -1,9 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { HOME_MODULE_ROUTE_PATHS, runDocsSheetProbe, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from '../runtime-probe.mjs'
-import { runChannelInteractionProbes, runMemberForumAndDmProbes } from '../probes/shell-and-channel-probes.mjs'
-import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from '../probes/thread-and-inbox-jump-probes.mjs'
+import {
+  createLiveActiveSessionsFixture,
+  HOME_MODULE_ROUTE_PATHS,
+  runActiveSessionsPopoverProbe,
+  runDocsSheetProbe,
+  runHomeModuleRoutesProbe,
+  runMobileViewportNavigation,
+  runOfflineMachineAlertProbe,
+  runQuickSwitcherProbe,
+  runThemeSwitchProbe,
+} from '../runtime-probe.mjs'
+import {
+  runBootAndScalingProbes,
+  runChannelInteractionProbes,
+  runMemberForumAndDmProbes,
+} from '../probes/shell-and-channel-probes.mjs'
+import {
+  runInboxChannelJumpProbe,
+  runThreadFirstOpenAndCreateProbe,
+} from '../probes/thread-and-inbox-jump-probes.mjs'
 
 function makeTraceRecorder(events) {
   return async (_cdp, _page, scenario, fn) => {
@@ -372,15 +389,29 @@ test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unrea
     let attempt = 0
     const requestListeners = new Set()
 
+    const matchesEntry = (selector, entry) => {
+      if (!entry) return false
+      const prefix = entry.kind === 'dm'
+        ? 'community-inbox-unread-dm-'
+        : 'community-inbox-unread-channel-'
+      const fullTestId = `${prefix}${entry.id}`
+      if (selector.includes(`:not([data-testid="${fullTestId}"])`)) return false
+      if (selector.includes(`[data-testid="${fullTestId}"]`)) return true
+      if (selector.includes(`[data-testid^="${prefix}"]`)) return true
+      return false
+    }
+
+    const normalizeEntry = item => (
+      typeof item === 'string' ? { id: item, kind: 'channel' } : item
+    )
+
     const makeLocator = (selector) => ({
       first() { return this },
       async count() {
         if (selector === '[data-testid="community-inbox-trigger"]') return 1
-        if (selector.includes('community-inbox-unread-channel-ch-beta')) return activeUnread === 'ch-beta' ? 1 : 0
-        if (selector.includes('[data-testid^="community-inbox-unread-channel-"]')) return activeUnread ? 1 : 0
         if (selector.includes('community-channel-row-ch-large')) return 1
         if (selector.includes('community-inbox-deck-dots')) return 0
-        return 0
+        return matchesEntry(selector, activeUnread) ? 1 : 0
       },
       async isVisible() {
         if (selector === '[data-testid="community-inbox-tab-list"]') return inboxOpen
@@ -388,24 +419,33 @@ test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unrea
       },
       async waitFor() {},
       async getAttribute(attr) {
-        if (attr === 'data-testid' && activeUnread) return `community-inbox-unread-channel-${activeUnread}`
+        if (attr === 'data-testid' && activeUnread) {
+          const prefix = activeUnread.kind === 'dm'
+            ? 'community-inbox-unread-dm-'
+            : 'community-inbox-unread-channel-'
+          return `${prefix}${activeUnread.id}`
+        }
         return null
       },
-      async hover() { events.push(`hover:${activeUnread}`) },
+      async hover() { events.push(`hover:${activeUnread?.id}`) },
       async click() {
         if (selector === '[data-testid="community-inbox-trigger"]') {
           inboxOpen = true
-          activeUnread = queue.shift() ?? null
-          events.push(`open-inbox:${activeUnread ?? 'empty'}`)
+          const next = queue.shift()
+          activeUnread = next ? normalizeEntry(next) : null
+          events.push(`open-inbox:${activeUnread?.id ?? 'empty'}`)
           return
         }
         if (selector.includes('community-channel-row-ch-large')) {
           events.push('return:ch-large')
           return
         }
-        if (selector.includes('community-inbox-unread-channel-')) {
+        if (
+          selector.includes('community-inbox-unread-channel-')
+          || selector.includes('community-inbox-unread-dm-')
+        ) {
           inboxOpen = false
-          events.push(`jump:${activeUnread}`)
+          events.push(`jump:${activeUnread?.id}`)
         }
       },
     })
@@ -516,6 +556,32 @@ test('runInboxChannelJumpProbe uses 3-sample timing retry with re-prepared unrea
   assert.equal(returnedFloors.length, 3)
   assert.strictEqual(traces5[0].inboxJumpFloor, returnedFloors[1])
   assert.equal(traces5[0].hazards.length, 0)
+
+  // Case 6: When text channels exhaust after attempt 1, beforeRetry falls back cleanly to unread DM cards
+  const c6 = await runCase({
+    unreadQueue: [
+      { id: 'ch-beta', kind: 'channel' },
+      { id: 'dm-1', kind: 'dm' },
+      { id: 'dm-2', kind: 'dm' },
+    ],
+    sampleHazards: [spike, [], []],
+  })
+  assert.equal(c6.trace.sampleCount, 3)
+  assert.equal(c6.trace.hazards.length, 0)
+  assert.deepEqual(
+    c6.events.filter(e => e.startsWith('jump:') || e.startsWith('return:')),
+    ['jump:ch-beta', 'return:ch-large', 'jump:dm-1', 'return:ch-large', 'jump:dm-2', 'return:ch-large'],
+  )
+
+  // Case 7: Already-attempted channel is excluded via :not(...) on retry so stale deck cards are skipped
+  const c7 = await runCase({
+    unreadQueue: [
+      { id: 'ch-beta', kind: 'channel' },
+      { id: 'ch-beta', kind: 'channel' },
+    ],
+    sampleHazards: [spike, [], []],
+  })
+  assert.equal(c7.trace.sampleCount, 1)
 })
 
 test('popover_inbox_toggle aligns inboxFloor with the selected median attempt across withCdpTrace retries', async () => {
@@ -706,4 +772,448 @@ test('runMemberForumAndDmProbes warms dm1 and dm2 with settleChannelWarmVisit an
     { channelId: 'dm-1', opts: {} },
   ])
   assert.equal(scenarioTraces.find(t => t.scenario === 'warm_dm_switch')?.hazards.length, 0)
+})
+
+test('runBootAndScalingProbes traces cold_channel_switch with click-to-paint timing and waterfall checks', async () => {
+  const runBootCase = async ({ elapsedMs, withCdp = true }) => {
+    const events = []
+    let now = 100
+    const emitter = new EventEmitter()
+    emitter.goto = async (url) => { events.push(`goto:${url}`) }
+    emitter.locator = selector => ({
+      first() { return this },
+      async click() {
+        events.push(`click:${selector}`)
+        now += elapsedMs
+      },
+    })
+    emitter.evaluate = async (fn, arg) => {
+      if (typeof arg === 'string') {
+        return { domNodes: 400, mountedRows: 15 }
+      }
+      if (arg && typeof arg === 'object' && 'prefix' in arg) {
+        return [{ name: 'shell.js', decodedBytes: 120 * 1024, transferBytes: 40 * 1024 }]
+      }
+      const src = fn.toString()
+      if (src.includes('getEntriesByType')) return []
+      return { domNodes: 400, mountedRows: 15 }
+    }
+    const coveredSurfaces = new Set()
+    const scalingProbes = []
+    const scenarioTraces = []
+    const res = await runBootAndScalingProbes({
+      page: emitter,
+      cdp: withCdp ? {} : null,
+      baseUrl: 'http://localhost:3000',
+      dataset: {
+        smallCount: 25,
+        largeCount: 50,
+        serverA: { id: 'srv-a', smallCh: 'ch-small', largeCh: 'ch-large' },
+      },
+      coveredSurfaces,
+      scalingProbes,
+      scenarioTraces: withCdp ? scenarioTraces : null,
+      waitForPaintedFn: async (_p, cid) => { events.push(`painted:${cid}`) },
+      settleFramesFn: async () => {},
+      collectLiveCssomFn: async () => ({ rootHasRules: [], leakedContainerRules: [] }),
+      nowFn: () => now,
+      withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
+        assert.equal(opts.confirmTimingBreach, false)
+        const result = await fn()
+        return { result, analysis: { scenario, metrics: { maxLoafMs: 80, clsScore: 0 }, hazards: [] } }
+      },
+    })
+    return { res, coveredSurfaces, scalingProbes, scenarioTraces, events }
+  }
+
+  const fast = await runBootCase({ elapsedMs: 185 })
+  assert.equal(fast.coveredSurfaces.has('cold_channel_switch'), true)
+  assert.equal(fast.coveredSurfaces.has('channel_message_list'), true)
+  assert.equal(fast.coveredSurfaces.has('community_shell_cssom'), true)
+  assert.equal(fast.scenarioTraces.length, 1)
+  assert.equal(fast.scenarioTraces[0].scenario, 'cold_channel_switch')
+  assert.equal(fast.scenarioTraces[0].coldChannelSwitchFloor.clickToPaintMs, 185)
+  assert.equal(fast.scenarioTraces[0].hazards.length, 0)
+
+  const slow = await runBootCase({ elapsedMs: 1500 })
+  assert.deepEqual(
+    slow.scenarioTraces[0].hazards.map(h => h.ruleId),
+    ['runtime-cold-channel-switch-budget'],
+  )
+
+  const noCdp = await runBootCase({ elapsedMs: 120, withCdp: false })
+  assert.equal(noCdp.coveredSurfaces.has('cold_channel_switch'), false)
+  assert.equal(noCdp.scenarioTraces.length, 0)
+})
+
+test('createLiveActiveSessionsFixture connects WS, reports working bot+clone, and cleans up resources', async () => {
+  const sentFrames = []
+  const reqLog = []
+  let closed = false
+
+  const makeSocket = ({ failOnOpen = false } = {}) => {
+    const emitter = new EventEmitter()
+    emitter.readyState = 1
+    emitter.addEventListener = (ev, fn) => emitter.once(ev, fn)
+    emitter.send = frame => sentFrames.push(JSON.parse(frame))
+    emitter.close = () => {
+      closed = true
+      emitter.readyState = 3
+      queueMicrotask(() => emitter.emit('close'))
+    }
+    queueMicrotask(() => emitter.emit(failOnOpen ? 'error' : 'open', new Error('ws boom')))
+    return emitter
+  }
+
+  const fakeClient = {
+    async auth() { return { user: { id: 'u1' } } },
+    async req(method, path) {
+      reqLog.push(`${method} ${path}`)
+      if (path === '/api/community/machines/pair') return { tokenId: 'tok_1' }
+      if (path === '/api/community/machines?view=list') {
+        return { machines: [{ id: 'm_1', status: 'online' }] }
+      }
+      if (path === '/api/community/bots') return { bot: { id: 'bot_1' } }
+      return {}
+    },
+  }
+
+  const fixture = await createLiveActiveSessionsFixture({
+    baseUrl: 'http://localhost:3000',
+    httpClientFactory: () => fakeClient,
+    webSocketFactory: (url, opts) => {
+      assert.equal(url, 'ws://localhost:3000/api/ws/community-machine')
+      assert.equal(opts.headers.authorization, 'Bearer cred_1')
+      return makeSocket()
+    },
+    fetchFn: async () => ({
+      ok: true,
+      async json() { return { machineId: 'm_1', credential: 'cred_1' } },
+    }),
+    pollDelayMs: 0,
+  })
+
+  assert.equal(fixture.botId, 'bot_1')
+  assert.equal(fixture.machineId, 'm_1')
+  assert.equal(sentFrames[0].type, 'ready')
+  assert.equal(sentFrames[1].type, 'agent_activity')
+  assert.equal(sentFrames[1].agentId, 'bot_1')
+  assert.equal(sentFrames[1].state, 'running')
+  assert.equal(sentFrames[1].clones[0].status, 'working')
+
+  await fixture.cleanup()
+  assert.equal(closed, true)
+  assert.ok(reqLog.includes('DELETE /api/community/bots/bot_1'))
+  assert.ok(reqLog.includes('DELETE /api/community/machines/m_1'))
+
+  // Fails closed returning null when pairing does not yield tokenId
+  const missingPair = await createLiveActiveSessionsFixture({
+    baseUrl: 'http://localhost:3000',
+    httpClientFactory: () => ({
+      async auth() {},
+      async req() { return {} },
+    }),
+    pollDelayMs: 0,
+  })
+  assert.equal(missingPair, null)
+
+  // Cleans up machine when WebSocket fails to open
+  reqLog.length = 0
+  await assert.rejects(
+    () => createLiveActiveSessionsFixture({
+      baseUrl: 'http://localhost:3000',
+      httpClientFactory: () => fakeClient,
+      webSocketFactory: () => makeSocket({ failOnOpen: true }),
+      fetchFn: async () => ({
+        ok: true,
+        async json() { return { machineId: 'm_err', credential: 'cred_err' } },
+      }),
+      pollDelayMs: 0,
+    }),
+    /ws boom/,
+  )
+  assert.ok(reqLog.includes('DELETE /api/community/machines/m_err'))
+
+  // Returns null and cleans up when bot creation returns no bot id
+  reqLog.length = 0
+  const missingBot = await createLiveActiveSessionsFixture({
+    baseUrl: 'http://localhost:3000',
+    httpClientFactory: () => ({
+      async auth() { return { user: { id: 'u1' } } },
+      async req(method, path) {
+        reqLog.push(`${method} ${path}`)
+        if (path === '/api/community/machines/pair') return { tokenId: 'tok_2' }
+        if (path === '/api/community/machines?view=list') {
+          return { machines: [{ id: 'm_nobot', status: 'online' }] }
+        }
+        return {}
+      },
+    }),
+    webSocketFactory: () => makeSocket(),
+    fetchFn: async () => ({
+      ok: true,
+      async json() { return { machineId: 'm_nobot', credential: 'cred_2' } },
+    }),
+    pollDelayMs: 0,
+  })
+  assert.equal(missingBot, null)
+  assert.ok(reqLog.includes('DELETE /api/community/machines/m_nobot'))
+
+  // Recovers from 409 MACHINE_LIMIT_REACHED by cascade-deleting the existing machine slot and retrying pair
+  const retryLog = []
+  let pairAttempts = 0
+  const quotaFixture = await createLiveActiveSessionsFixture({
+    baseUrl: 'http://localhost:3000',
+    httpClientFactory: () => ({
+      async auth() { return { user: { id: 'u1' } } },
+      async req(method, path, body) {
+        retryLog.push({ method, path, body })
+        if (path === '/api/community/machines/pair') {
+          pairAttempts += 1
+          if (pairAttempts === 1) {
+            const err = new Error('MACHINE_LIMIT_REACHED')
+            err.status = 409
+            throw err
+          }
+          return { tokenId: 'tok_retry' }
+        }
+        if (path === '/api/community/machines?view=list') {
+          return { machines: [{ id: 'm_old', status: pairAttempts === 1 ? 'offline' : 'online' }] }
+        }
+        if (path === '/api/community/bots') return { bot: { id: 'bot_retry' } }
+        return {}
+      },
+    }),
+    webSocketFactory: () => makeSocket(),
+    fetchFn: async () => ({
+      ok: true,
+      async json() { return { machineId: 'm_old', credential: 'cred_retry' } },
+    }),
+    pollDelayMs: 0,
+  })
+  assert.equal(quotaFixture.botId, 'bot_retry')
+  assert.ok(
+    retryLog.some(r => r.method === 'DELETE' && r.path === '/api/community/machines/m_old' && r.body?.cascade === true),
+  )
+  await quotaFixture.cleanup()
+})
+
+test(
+  'runActiveSessionsPopoverProbe exercises pinned open/close, traces, runs 4-cycle leak probe, and cleans up',
+  async () => {
+  const events = []
+  let popoverOpen = false
+  let cleanedUp = false
+  const makeLoc = selector => ({
+    first() { return this },
+    async isVisible() {
+      if (selector.includes('active-sessions-popover')) return popoverOpen
+      if (selector.includes('active-sessions-close')) return popoverOpen
+      return true
+    },
+    async click() {
+      events.push(`click:${selector}`)
+      if (selector.includes('active-sessions-close')) popoverOpen = false
+      else if (selector.includes('active-sessions')) popoverOpen = !popoverOpen
+    },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  const page = {
+    locator: makeLoc,
+    mouse: { async move(x, y) { events.push(`mouse.move:${x},${y}`) } },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const leakProbes = []
+  let sampleIdx = 0
+
+  await runActiveSessionsPopoverProbe({
+    page,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    coveredSurfaces,
+    scenarioTraces,
+    leakProbes,
+    setupActiveSessionFn: async () => ({
+      botId: 'bot_1',
+      machineId: 'm_1',
+      async cleanup() { cleanedUp = true },
+    }),
+    settleFramesFn: async (_p, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      popoverOpen = true
+      await opts.beforeRetry()
+      assert.equal(popoverOpen, false)
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+    sampleCdpMetricsFn: async () => {
+      sampleIdx += 1
+      return { nodes: 1400, listeners: 800 }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('active_sessions_popover'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'active_sessions_popover_toggle')
+  assert.equal(sampleIdx, 4)
+  assert.equal(leakProbes.length, 1)
+  assert.equal(leakProbes[0].cycleName, 'active_sessions_popover_open_close')
+  assert.equal(leakProbes[0].hazards.length, 0)
+  assert.equal(cleanedUp, true)
+  assert.equal(popoverOpen, false)
+
+  const traceStart = events.indexOf('trace:start:active_sessions_popover_toggle')
+  const traceEnd = events.indexOf('trace:end:active_sessions_popover_toggle')
+  const traced = events.slice(traceStart + 1, traceEnd)
+  assert.ok(traced.includes('click:[data-testid="community-server-rail-active-sessions"]'))
+  assert.ok(traced.includes('click:[data-testid="community-server-rail-active-sessions-close"]'))
+
+  // Returns cleanly without marking surface covered when fixture setup returns null
+  const emptyCovered = new Set()
+  await runActiveSessionsPopoverProbe({
+    page,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    coveredSurfaces: emptyCovered,
+    scenarioTraces: [],
+    leakProbes: [],
+    setupActiveSessionFn: async () => null,
+  })
+  assert.equal(emptyCovered.size, 0)
+})
+
+test(
+  'runThemeSwitchProbe toggles Light<->Dark, checks root parity, flags drift, and restores initial theme',
+  async () => {
+  const runThemeCase = async ({ initialMode = 'light', brokenDarkAttr = false, settingsCount = 1 } = {}) => {
+    const events = []
+    let mode = initialMode
+    let settingsOpen = false
+    const makeLoc = selector => ({
+      first() { return this },
+      async count() {
+        if (selector.includes('community-user-settings-open')) return settingsCount
+        return 1
+      },
+      async isVisible() {
+        if (selector.includes('community-settings-shell')) return settingsOpen
+        return true
+      },
+      async click() {
+        events.push(`click:${selector}`)
+        if (selector.includes('community-user-settings-open')) settingsOpen = true
+        else if (selector.includes('community-settings-close')) settingsOpen = false
+        else if (selector.includes('button:has-text("Dark")')) mode = 'dark'
+        else if (selector.includes('button:has-text("Light")')) mode = 'light'
+      },
+      async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+    })
+    const page = {
+      locator: makeLoc,
+      async waitForTimeout() {},
+      async waitForFunction() {},
+      async evaluate() {
+        return {
+          hasDarkClass: mode === 'dark',
+          hasLightClass: mode === 'light',
+          colorMode: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
+          tnMode: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
+          colorScheme: brokenDarkAttr && mode === 'dark' ? 'light' : mode,
+        }
+      },
+    }
+    const coveredSurfaces = new Set()
+    const scenarioTraces = []
+    await runThemeSwitchProbe({
+      page,
+      cdp: {},
+      coveredSurfaces,
+      scenarioTraces,
+      settleFramesFn: async () => {},
+      transitionWaitMs: 0,
+      withCdpTraceFn: async (_cdp, _page, scenario, fn, opts) => {
+        const result = await fn()
+        if (opts?.beforeRetry) {
+          mode = 'dark'
+          await opts.beforeRetry()
+          assert.equal(mode, 'light')
+        }
+        return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+      },
+    })
+    return { coveredSurfaces, scenarioTraces, finalMode: mode, settingsOpen, events }
+  }
+
+  const clean = await runThemeCase({ initialMode: 'light' })
+  assert.equal(clean.coveredSurfaces.has('theme_switch'), true)
+  assert.equal(clean.scenarioTraces.length, 1)
+  assert.equal(clean.scenarioTraces[0].scenario, 'theme_switch')
+  assert.equal(clean.scenarioTraces[0].themeSwitchFloor.transitionsCompleted, 2)
+  assert.equal(clean.scenarioTraces[0].hazards.length, 0)
+  assert.equal(clean.finalMode, 'light')
+  assert.equal(clean.settingsOpen, false)
+
+  const restoreDark = await runThemeCase({ initialMode: 'dark' })
+  assert.equal(restoreDark.finalMode, 'dark')
+  assert.equal(restoreDark.settingsOpen, false)
+
+  const drifted = await runThemeCase({ initialMode: 'light', brokenDarkAttr: true })
+  assert.deepEqual(
+    drifted.scenarioTraces[0].hazards.map(h => h.ruleId),
+    ['runtime-theme-switch-incomplete', 'runtime-theme-switch-mode-mismatch'],
+  )
+
+  const missingBtn = await runThemeCase({ settingsCount: 0 })
+  assert.equal(missingBtn.coveredSurfaces.size, 0)
+  assert.equal(missingBtn.scenarioTraces.length, 0)
+
+  // Bidirectional restore: an error thrown after switching to dark from initial light still restores light & closes
+  let thrownMode = 'light'
+  let thrownSettingsOpen = false
+  const makeThrowLoc = selector => ({
+    first() { return this },
+    async count() { return 1 },
+    async isVisible() { return selector.includes('community-settings-shell') ? thrownSettingsOpen : true },
+    async click() {
+      if (selector.includes('community-user-settings-open')) thrownSettingsOpen = true
+      else if (selector.includes('community-settings-close')) thrownSettingsOpen = false
+      else if (selector.includes('button:has-text("Dark")')) thrownMode = 'dark'
+      else if (selector.includes('button:has-text("Light")')) thrownMode = 'light'
+    },
+    async waitFor() {},
+  })
+  const throwPage = {
+    locator: makeThrowLoc,
+    async waitForTimeout() {},
+    async waitForFunction() {},
+    async evaluate() {
+      return {
+        hasDarkClass: thrownMode === 'dark',
+        hasLightClass: thrownMode === 'light',
+        colorMode: thrownMode,
+        tnMode: thrownMode,
+        colorScheme: thrownMode,
+      }
+    },
+  }
+  await assert.rejects(
+    () => runThemeSwitchProbe({
+      page: throwPage,
+      cdp: {},
+      coveredSurfaces: new Set(),
+      scenarioTraces: [],
+      settleFramesFn: async () => {},
+      transitionWaitMs: 0,
+      withCdpTraceFn: async () => {
+        thrownMode = 'dark'
+        throw new Error('simulated mid-trace theme abort')
+      },
+    }),
+    /simulated mid-trace theme abort/,
+  )
+  assert.equal(thrownMode, 'light')
+  assert.equal(thrownSettingsOpen, false)
 })

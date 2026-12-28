@@ -13,6 +13,7 @@ import {
 import {
   ALL_DECLARED_SURFACES,
   alookConfig,
+  COLD_CHANNEL_SWITCH_BUDGET,
   COLD_SWITCH_WATERFALL_BUDGET,
   COMMUNITY_BOOT_API_BUDGET,
   COMMUNITY_BOOT_API_RULE_IDS,
@@ -22,12 +23,14 @@ import {
   LEAK_PROBE_STEADY_BUDGET,
 } from '../config.mjs'
 import {
+  analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
   analyzeWarmSwitchFloor,
 } from '../probes/shell-and-channel-probes.mjs'
 import {
   analyzeInboxJumpFloor,
+  analyzeThemeSwitchFloor,
   analyzeThreadOpenFloor,
 } from '../probes/journey-floor-analyzers.mjs'
 import {
@@ -143,10 +146,10 @@ export function NewCard() {
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 23)
+  assert.equal(ALL_DECLARED_SURFACES.length, 26)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
-  assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 17)
+  assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 16)
 
   const override = {
     'src/web/src/components/community/shell/settings-overlay.tsx': `
@@ -368,6 +371,26 @@ test('Alook boot JS and API budgets reject bloated chunks and eager /friends/* o
     'runtime-thread-create-followup-messages',
     'runtime-thread-redundant-opener-fetch',
   ])
+
+  const coldClean = analyzeColdChannelSwitchFloor({ clickToPaintMs: 240.5 })
+  assert.equal(coldClean.hazards.length, 0)
+  assert.equal(coldClean.budget.maxClickToPaintMs, COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs)
+  const coldSlow = analyzeColdChannelSwitchFloor({
+    clickToPaintMs: COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs + 45.2,
+  })
+  assert.deepEqual(coldSlow.hazards.map(h => h.ruleId), ['runtime-cold-channel-switch-budget'])
+
+  const themeClean = analyzeThemeSwitchFloor({ transitionsCompleted: 2, modeMismatches: [] })
+  assert.equal(themeClean.hazards.length, 0)
+  const themeBad = analyzeThemeSwitchFloor({
+    transitionsCompleted: 1,
+    expectedTransitions: 2,
+    modeMismatches: ['missing html.dark'],
+  })
+  assert.deepEqual(themeBad.hazards.map(h => h.ruleId), [
+    'runtime-theme-switch-incomplete',
+    'runtime-theme-switch-mode-mismatch',
+  ])
 })
 
 test('analyzeDocsSheetProbe passes fast isolated 50KB Docs open and catches >260ms, /cover, iframe, Tiptap, and micromark leaks', () => {
@@ -425,7 +448,17 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.equal(LEAK_PROBE_STEADY_BUDGET.maxSteadyListeners, 2200)
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('message_list_scroll'))
   assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('quick_switcher_spotlight'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('cold_channel_switch'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('theme_switch'))
+  assert.ok(alookConfig.trace.forcedReflowLoopScenarios.has('active_sessions_popover_toggle'))
   assert.ok(alookConfig.trace.localO1Scenarios.has('popover_inbox_toggle'))
+  assert.ok(alookConfig.trace.localO1Scenarios.has('active_sessions_popover_toggle'))
+  assert.equal(alookConfig.trace.localO1Scenarios.has('theme_switch'), false)
+  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('cold_channel_switch'), 45)
+  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('theme_switch'), 480)
+  assert.deepEqual(alookConfig.trace.loafForcedLayoutBudgets.get('theme_switch'), { warnMs: 215, errorMs: 240 })
+  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('theme_switch'), { warnMs: 260, errorMs: 290 })
+  assert.equal(alookConfig.trace.loafInpBudgets.has('cold_channel_switch'), false)
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
 
@@ -526,7 +559,49 @@ test('Alook report configuration preserves Community (/c), Alook Docs 50KB, User
         budget: { maxOpenToPaintMs: 500, maxCoverRequests: 0, maxIframeCount: 0, maxTiptapReadChunks: 0, maxMicromarkReadChunks: 0 },
         hazards: [],
       },
-      scenarioTraces: [],
+      scenarioTraces: [
+        {
+          scenario: 'cold_channel_switch',
+          metrics: {
+            totalDomNodes: 1400,
+            recalcMaxElements: 320,
+            layoutMaxDirtyObjects: 410,
+            forcedReflowSites: 3,
+            forcedLayoutTotalMs: 12.4,
+            timerFireCount: 8,
+            maxLoafMs: 92.1,
+            clsScore: 0,
+          },
+          hazards: [],
+          coldChannelSwitchFloor: {
+            scenario: 'cold_channel_switch',
+            clickToPaintMs: 184.5,
+            budget: { maxClickToPaintMs: COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs },
+            hazards: [],
+          },
+        },
+        {
+          scenario: 'theme_switch',
+          metrics: {
+            totalDomNodes: 1400,
+            recalcMaxElements: 1400,
+            layoutMaxDirtyObjects: 120,
+            forcedReflowSites: 2,
+            forcedLayoutTotalMs: 24.2,
+            timerFireCount: 4,
+            maxLoafMs: 68.5,
+            clsScore: 0,
+          },
+          hazards: [],
+          themeSwitchFloor: {
+            scenario: 'theme_switch',
+            transitionsCompleted: 2,
+            expectedTransitions: 2,
+            modeMismatches: [],
+            hazards: [],
+          },
+        },
+      ],
       surfaceCoverage: {
         declared: ALL_DECLARED_SURFACES.length,
         covered: [...ALL_DECLARED_SURFACES],
@@ -541,5 +616,9 @@ test('Alook report configuration preserves Community (/c), Alook Docs 50KB, User
   assert.match(md, /Community \(`\/c\/channels\/\*`\) Authenticated Boot API Requests/)
   assert.match(md, /Sidebar Drag & Post-Drag UserBar Alignment/)
   assert.match(md, /Alook Docs 50KB Sheet Open & Read Isolation/)
+  assert.match(md, /Cold Channel Switch Timing/)
+  assert.match(md, /click-to-paint=\*\*184\.5ms\*\*/)
+  assert.match(md, /Theme Switch Parity/)
+  assert.match(md, /transitions=\*\*2\/2\*\*/)
   assert.match(md, /`CommunityModuleRoute` entries/)
 })

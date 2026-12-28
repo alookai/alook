@@ -6,6 +6,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 export const ALL_DECLARED_SURFACES = [
   'community_shell_cssom',
   'channel_message_list',
+  'cold_channel_switch',
   'channel_switch',
   'message_click',
   'message_hover',
@@ -16,6 +17,8 @@ export const ALL_DECLARED_SURFACES = [
   'settings_modal',
   'quick_switcher',
   'offline_machine_alert',
+  'active_sessions_popover',
+  'theme_switch',
   'server_rail_folder_toggle',
   'server_switch',
   'dm_switch',
@@ -60,6 +63,10 @@ export const COMMUNITY_BOOT_API_BUDGET = {
       label: 'channel /read-state -> /messages serial waterfall (readStateBlocksMessages)',
     },
   ],
+}
+
+export const COLD_CHANNEL_SWITCH_BUDGET = {
+  maxClickToPaintMs: 900,
 }
 
 export const COLD_SWITCH_WATERFALL_BUDGET = {
@@ -260,7 +267,7 @@ export const alookConfig = defineUiPerfCheckConfig({
     ],
     legacyBacklogHardCeiling: 47,
     primitiveWrapperHardCeiling: 6,
-    unexercisedOverlayBacklogHardCeiling: 17,
+    unexercisedOverlayBacklogHardCeiling: 16,
   },
   trace: {
     localO1Scenarios: [
@@ -273,6 +280,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'popover_inbox_toggle',
       'quick_switcher_spotlight',
       'offline_machine_alert_popover',
+      'active_sessions_popover_toggle',
       'settings_modal_toggle',
     ],
     styleRecalcBlastBudgets: {
@@ -292,6 +300,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'inbox_channel_jump',
     ],
     forcedReflowLoopScenarios: [
+      'cold_channel_switch',
       'warm_channel_switch',
       'warm_server_switch',
       'warm_dm_switch',
@@ -307,6 +316,8 @@ export const alookConfig = defineUiPerfCheckConfig({
       'settings_modal_toggle',
       'quick_switcher_spotlight',
       'offline_machine_alert_popover',
+      'active_sessions_popover_toggle',
+      'theme_switch',
       'member_sidebar_toggle',
       'forum_channel_switch_and_scroll',
       'docs_sheet_open_50kb',
@@ -315,17 +326,25 @@ export const alookConfig = defineUiPerfCheckConfig({
     ],
     forcedReflowLoopMinCount: 6,
     forcedLayoutTotalMaxMs: 42,
-    // Calibrated above real 4x CPU-throttled GH runner baseline for mobile_viewport_navigation
-    // (forced-layout-total=305ms, loaf-forced-layout=70.1ms, loaf-inp=393-463ms with 476ms runner jitter).
-    // All 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
+    // Calibrated above real GH runner baselines:
+    // - mobile_viewport_navigation (4x CPU): forced=305ms, loaf-forced=70.1ms, loaf-inp=393-476ms
+    // - cold_channel_switch (cold 50-msg mount): forced=24.6-29.8ms, loaf-inp=139.5-149.3ms, click-to-paint=516-648ms
+    // - theme_switch (2 full-tree Light<->Dark ViewTransitions): forced=312-398ms, loaf-forced=119-175ms,
+    //   loaf-inp=171-235ms. Temporary pre-fix ceilings (480/528ms forced, 215/240ms loaf-forced) prevent
+    //   runner-jitter flakes on main; tighten once Track 1 eliminates ViewTransitionCallback sync layout thrash.
+    // All other 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
     forcedLayoutTotalBudgets: {
       mobile_viewport_navigation: 340,
+      cold_channel_switch: 45,
+      theme_switch: 480,
     },
     loafForcedLayoutBudgets: {
       mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
+      theme_switch: { warnMs: 215, errorMs: 240 },
     },
     loafInpBudgets: {
       mobile_viewport_navigation: { warnMs: 430, errorMs: 520 },
+      theme_switch: { warnMs: 260, errorMs: 290 },
     },
     switchLoafInpWarnMs: 136,
     switchLoafInpErrorMs: 150,
@@ -401,6 +420,28 @@ export const alookConfig = defineUiPerfCheckConfig({
           )
         }
         sections.push('')
+      }
+      const coldSwitchFloor = (report.runtime?.scenarioTraces ?? [])
+        .map(trace => trace?.coldChannelSwitchFloor)
+        .find(Boolean)
+      if (coldSwitchFloor) {
+        sections.push(
+          '### Cold Channel Switch Timing',
+          `- \`${coldSwitchFloor.scenario}\`: click-to-paint=**${coldSwitchFloor.clickToPaintMs}ms**` +
+            ` (budget: <= ${coldSwitchFloor.budget.maxClickToPaintMs}ms)`,
+          '',
+        )
+      }
+      const themeSwitchFloor = (report.runtime?.scenarioTraces ?? [])
+        .map(trace => trace?.themeSwitchFloor)
+        .find(Boolean)
+      if (themeSwitchFloor) {
+        sections.push(
+          '### Theme Switch Parity',
+          `- \`${themeSwitchFloor.scenario}\`: transitions=**${themeSwitchFloor.transitionsCompleted}/` +
+            `${themeSwitchFloor.expectedTransitions}**, mismatches=**${themeSwitchFloor.modeMismatches.length}**`,
+          '',
+        )
       }
       return sections
     },
