@@ -150,8 +150,9 @@ export function contentTypeFromFilename(filename: string): string {
   const dot = filename.lastIndexOf(".");
   if (dot < 0) return "application/octet-stream";
   const ext = filename.slice(dot + 1).toLowerCase();
-  const media = MEDIA_EXTENSION_CONTENT_TYPES[ext];
-  if (media) return media;
+  if (Object.hasOwn(MEDIA_EXTENSION_CONTENT_TYPES, ext)) {
+    return MEDIA_EXTENSION_CONTENT_TYPES[ext];
+  }
   switch (ext) {
     case "png": return "image/png";
     case "jpg": case "jpeg": return "image/jpeg";

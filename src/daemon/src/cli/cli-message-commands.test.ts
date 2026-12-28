@@ -122,12 +122,14 @@ describe("Bot CLI video attachment upload", () => {
     return JSON.parse(stdout) as Record<string, unknown>;
   }
 
-  it("maps media extensions to proper MIME types and guards dotless filenames", () => {
+  it("maps media extensions to proper MIME types and guards dotless or prototype filenames", () => {
     expect(contentTypeFromFilename("demo.mp4")).toBe("video/mp4");
     expect(contentTypeFromFilename("clip.MOV")).toBe("video/quicktime");
     expect(contentTypeFromFilename("screen.webm")).toBe("video/webm");
     expect(contentTypeFromFilename("voice.mp3")).toBe("audio/mpeg");
     expect(contentTypeFromFilename("mp4")).toBe("application/octet-stream");
+    expect(contentTypeFromFilename("report.constructor")).toBe("application/octet-stream");
+    expect(contentTypeFromFilename("data.__proto__")).toBe("application/octet-stream");
   });
 
   it("forwards prepared faststart bytes, dims, and thumbnail on CLI upload and fails open on empty prep", async () => {
@@ -183,6 +185,27 @@ describe("Bot CLI video attachment upload", () => {
     expect(corruptReq.height).toBeUndefined();
     expect(corruptReq.thumbnail).toBeUndefined();
     expect(corruptOut).toMatchObject({ success: { hasThumbnail: false } });
+
+    // Unexpected video-prep rejection must fail open and still upload original bytes.
+    prepSpy.mockRejectedValueOnce(new Error("unexpected prep failure"));
+    const failOpenOut = await runUploadCli(["message", "attachment", "upload", "--file", corruptPath], {
+      attachmentUpload: uploadSpy,
+    });
+    const failOpenReq = uploadSpy.mock.calls[2]![0];
+    expect(failOpenReq.file.data).toEqual(corruptBytes);
+    expect(failOpenReq.width).toBeUndefined();
+    expect(failOpenReq.height).toBeUndefined();
+    expect(failOpenReq.thumbnail).toBeUndefined();
+    expect(failOpenOut).toMatchObject({ success: { hasThumbnail: false } });
+
+    // Prototype-key filename extensions must fall back to application/octet-stream without crashing.
+    const protoPath = path.join(root, "report.constructor");
+    fs.writeFileSync(protoPath, new Uint8Array([7, 8, 9]));
+    const protoOut = await runUploadCli(["message", "attachment", "upload", "--file", protoPath], {
+      attachmentUpload: uploadSpy,
+    });
+    expect(uploadSpy.mock.calls[3]![0].file.contentType).toBe("application/octet-stream");
+    expect(protoOut).toMatchObject({ success: { contentType: "application/octet-stream", hasThumbnail: false } });
   });
 
   it("rejects non-regular/oversized files pre-read and retries 400 only on thumbnail rejection", async () => {

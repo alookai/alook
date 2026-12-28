@@ -153,17 +153,21 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
       }
     }
   } else if (isVideo) {
-    const { prepareCommunityVideoUpload } = await import("./video-upload.js");
-    const prepared = await prepareCommunityVideoUpload(uploadBytes, contentType, { filePath });
-    uploadBytes = prepared.data;
-    if (prepared.width !== undefined) width = prepared.width;
-    if (prepared.height !== undefined) height = prepared.height;
-    if (prepared.thumbnail) {
-      thumbnail = {
-        data: prepared.thumbnail,
-        filename: "thumbnail.jpg",
-        contentType: "image/jpeg",
-      };
+    try {
+      const { prepareCommunityVideoUpload } = await import("./video-upload.js");
+      const prepared = await prepareCommunityVideoUpload(uploadBytes, contentType, { filePath });
+      uploadBytes = prepared.data;
+      if (prepared.width !== undefined) width = prepared.width;
+      if (prepared.height !== undefined) height = prepared.height;
+      if (prepared.thumbnail) {
+        thumbnail = {
+          data: prepared.thumbnail,
+          filename: "thumbnail.jpg",
+          contentType: "image/jpeg",
+        };
+      }
+    } catch {
+      // Fail open to original bytes if local video preparation throws unexpectedly.
     }
   }
 
@@ -367,7 +371,9 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
   silentCommand(
     attachment,
     "upload",
-    "upload a local file (max 25 MiB; auto-computes image dimensions/thumbnails) and return its reusable attachment id; files are not delivered until sent via `message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>`",
+    "upload a local file (max 25 MiB; auto-computes image/video dimensions, thumbnails, and MP4 faststart where "
+      + "applicable) and return its reusable attachment id; files are not delivered until sent via "
+      + "`message send -a <id>`, `mail draft -a <id>`, or `mail send -a <id>`",
   )
     .option("--target <ref>", "optional legacy channel/DM/thread ref")
     .option("--file <path>", "local file to upload (required)")

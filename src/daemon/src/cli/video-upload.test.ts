@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ const makeTmpDir = () => {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of tmpRoots.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -230,6 +232,17 @@ describe("prepareCommunityVideoUpload", () => {
     })).toEqual({ data: raw, faststartRelocated: false });
     expect(execWebmDarwin).toHaveBeenCalledTimes(1);
     expect(execWebmDarwin.mock.calls[0]![0]).toBe("ffmpeg");
+
+    // Failing mkdtemp inside qlmanage fallback must fail open without throwing or calling fs.rm.
+    const mkdtempSpy = vi.spyOn(fsPromises, "mkdtemp").mockRejectedValueOnce(new Error("ENOSPC"));
+    const rmSpy = vi.spyOn(fsPromises, "rm");
+    expect(await prepareCommunityVideoUpload(raw, "video/mp4", {
+      filePath: "/tmp/no-tmp.mp4",
+      platform: "darwin",
+      execFileBuffer: vi.fn<ExecFileBufferFn>().mockRejectedValue(enoent),
+    })).toEqual({ data: raw, faststartRelocated: false });
+    expect(mkdtempSpy).toHaveBeenCalledTimes(1);
+    expect(rmSpy).not.toHaveBeenCalled();
   });
 
   it("executes defaultExecFileBuffer cleanly for stdout and non-zero exits without external ffmpeg", async () => {

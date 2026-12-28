@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import * as fs from "node:fs/promises";
+import fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
@@ -115,8 +115,9 @@ async function extractFrameWithQlmanage(
   execFn: ExecFileBufferFn,
   timeoutMs: number,
 ): Promise<Uint8Array | null> {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alook-vthumb-"));
+  let tmpDir: string | undefined;
   try {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "alook-vthumb-"));
     await execFn(
       "/usr/bin/qlmanage",
       ["-t", "-s", String(MAX_ATTACHMENT_THUMBNAIL_EDGE_PX), "-o", tmpDir, resolvedPath],
@@ -127,7 +128,9 @@ async function extractFrameWithQlmanage(
   } catch {
     return null;
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    if (tmpDir) {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 }
 
