@@ -159,12 +159,12 @@
 
 :global(.dark) .activeIndicator {
   background:
-    radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 34%), transparent 65%),
-    #14161c;
+    radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon, 91 124 255) / 34%), transparent 65%),
+    var(--tn-plastic, #14161c);
   box-shadow:
-    inset 0 0 0 1px rgb(120 150 255 / 48%),
-    0 2px 0 rgb(91 124 255 / 42%),
-    0 0 16px rgb(91 124 255 / 26%);
+    inset 0 1px 0 rgb(255 255 255 / 16%),
+    0 2px 0 rgb(var(--tn-neon, 91 124 255) / 42%),
+    0 0 16px rgb(var(--tn-neon, 91 124 255) / 26%);
 }
 
 .activeIndicator[data-visible="true"] {

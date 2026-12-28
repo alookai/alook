@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { relative, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
-import { parseCssDecls, splitTopLevel, stripCssComments } from "./css-scan-utils"
+import { findClose, listCssFiles, parseCssDecls, splitTopLevel, stripCssComments } from "./css-scan-utils"
 
 const webRoot = resolve(import.meta.dirname, "../../..")
 
@@ -23,12 +23,18 @@ const GUARDED_THEME_STYLESHEETS = [
 
 const FORBIDDEN_PRIMITIVE_DARK_TOKEN_RE = /^dark:(?:border-|bg-|hover:|disabled:bg-)/
 
-const DARK_SELECTOR_RE =
-  /(?:^|[\s>+~:(,])\.dark(?=$|[\s>+~:.#[,)])|data-tn-mode="dark"|data-theme-mode="dark"|data-color-mode="dark"/
+const DARK_SELECTOR_RE = new RegExp(
+  [
+    String.raw`(?:^|[\s>+~:(,])\.dark(?=$|[\s>+~:.#[,)])`,
+    String.raw`data-(?:tn|theme|color|tn-page)-mode="dark"`,
+  ].join("|"),
+)
 
 const BORDER_WIDTH_PROP_RE = /^border(?:-(?:top|right|bottom|left|inline|block))?-width$/
 const BORDER_SHORTHAND_PROP_RE = /^border(?:-(?:top|right|bottom|left|inline|block))?$/
 const BORDER_STRIP_VALUE_RE = /^(?:0(?:px|rem|em)?|none)(?:\s+!important)?$/i
+const ZERO_LEN_RE = /^0(?:\.0+)?(?:px|rem|em)?$/i
+const LENGTH_OR_VAR_RE = /^(?:-?(?:\d+\.?\d*|\.\d+)(?:px|rem|em)|0|var\(.+\))$/i
 
 type PrimitiveViolation = {
   file: string
@@ -257,6 +263,136 @@ function collectCssDarkGeometryViolations(fileLabel: string, cssText: string): C
   return violations
 }
 
+function splitTopLevelTokens(expr: string): string[] {
+  const tokens: string[] = []
+  let i = 0
+  while (i < expr.length) {
+    while (i < expr.length && /\s/.test(expr[i]!)) i += 1
+    if (i >= expr.length) break
+    const start = i
+    let depth = 0
+    while (i < expr.length) {
+      const ch = expr[i]!
+      if (ch === "(") depth += 1
+      else if (ch === ")" && depth > 0) depth -= 1
+      else if (/\s/.test(ch) && depth === 0) break
+      i += 1
+    }
+    tokens.push(expr.slice(start, i))
+  }
+  return tokens
+}
+
+function isUniformInsetRingLayer(layer: string): boolean {
+  const tokens = splitTopLevelTokens(layer)
+  if (!tokens.some((t) => t.toLowerCase() === "inset")) return false
+  for (let i = 0; i + 3 < tokens.length; i += 1) {
+    if (
+      ZERO_LEN_RE.test(tokens[i]!)
+      && ZERO_LEN_RE.test(tokens[i + 1]!)
+      && ZERO_LEN_RE.test(tokens[i + 2]!)
+      && LENGTH_OR_VAR_RE.test(tokens[i + 3]!)
+      && !ZERO_LEN_RE.test(tokens[i + 3]!)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function hasUniformInsetRingLayer(rawValue: string): boolean {
+  const value = rawValue.replace(/\s*!important\s*$/i, "").trim()
+  const inspectSegments = (expr: string): boolean => {
+    for (const part of splitTopLevel(expr, ",")) {
+      const layer = part.trim()
+      if (!layer) continue
+      if (isUniformInsetRingLayer(layer)) return true
+      let idx = 0
+      while (idx < layer.length) {
+        const varStart = layer.indexOf("var(", idx)
+        if (varStart === -1) break
+        const close = findClose(layer, varStart + 3, "(", ")")
+        const inner = layer.slice(varStart + 4, close - 1)
+        const parts = splitTopLevel(inner, ",")
+        if (parts.length > 1 && inspectSegments(parts.slice(1).join(","))) {
+          return true
+        }
+        idx = close
+      }
+    }
+    return false
+  }
+  return inspectSegments(value)
+}
+
+function expandSelectorBranches(selector: string): string[] {
+  const isIdx = selector.indexOf(":is(")
+  if (isIdx === -1) return [selector.replace(/\s+/g, " ").trim()]
+  const close = findClose(selector, isIdx + 3, "(", ")")
+  const prefix = selector.slice(0, isIdx)
+  const suffix = selector.slice(close)
+  const inner = selector.slice(isIdx + 4, close - 1)
+  return splitTopLevel(inner, ",").flatMap((branch) =>
+    expandSelectorBranches(`${prefix}${branch.trim()}${suffix}`),
+  )
+}
+
+function normalizeParitySubject(selector: string): string {
+  return selector
+    .replace(/\[data-tn-mode="dark"\]\s+\.alook-tn:not\(\[data-tn-mode="light"\]\)/g, ".alook-tn")
+    .replace(/\.alook-tn\[data-tn-mode="dark"\]/g, ".alook-tn")
+    .replace(/:global\(\s*(?:html)?(?:\.dark|\[data-(?:tn|theme|color|tn-page)-mode="dark"\])\s*\)/g, "")
+    .replace(/(?:html)?(?:\.dark|\[data-(?:tn|theme|color|tn-page)-mode="dark"\])/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+function collectDarkOnlyInsetRingViolations(fileLabel: string, cssText: string): CssDarkGeometryViolation[] {
+  const blocks = walkCssBlocks(stripCssComments(cssText))
+  const lightRingKeys = new Set<string>()
+  const violations: CssDarkGeometryViolation[] = []
+
+  for (const block of blocks) {
+    if (block.selectors.length === 0) continue
+    const isDarkOnly = block.selectors.every((sel) => DARK_SELECTOR_RE.test(sel))
+    if (isDarkOnly) continue
+    for (const decl of block.declarations) {
+      if (decl.property !== "box-shadow" && !decl.property.startsWith("--")) continue
+      if (!hasUniformInsetRingLayer(decl.value)) continue
+      for (const sel of block.selectors) {
+        if (DARK_SELECTOR_RE.test(sel)) continue
+        for (const branch of expandSelectorBranches(sel)) {
+          lightRingKeys.add(`${normalizeParitySubject(branch)}::${decl.property}`)
+        }
+      }
+    }
+  }
+
+  for (const block of blocks) {
+    if (block.selectors.length === 0) continue
+    if (!block.selectors.every((sel) => DARK_SELECTOR_RE.test(sel))) continue
+    for (const decl of block.declarations) {
+      if (decl.property !== "box-shadow" && !decl.property.startsWith("--")) continue
+      if (!hasUniformInsetRingLayer(decl.value)) continue
+      const subjects = block.selectors.flatMap((sel) =>
+        expandSelectorBranches(sel).map((branch) => normalizeParitySubject(branch)),
+      )
+      const allPairedWithLight =
+        subjects.length > 0 && subjects.every((subj) => lightRingKeys.has(`${subj}::${decl.property}`))
+      if (!allPairedWithLight) {
+        violations.push({
+          file: fileLabel,
+          selector: block.selectors.join(", ").replace(/\s+/g, " "),
+          property: decl.property,
+          value: decl.value,
+        })
+      }
+    }
+  }
+
+  return violations
+}
+
 describe("light-vs-dark parity static contracts", () => {
   it("forbids single-sided dark:border-*, dark:bg-*, and dark:hover:* overrides in UI primitives", () => {
     const violations = GUARDED_UI_PRIMITIVES.flatMap((relPath) =>
@@ -323,6 +459,61 @@ describe("light-vs-dark parity static contracts", () => {
         .alook-tn button.composer-send,
         .alook-tn[data-tn-mode="dark"] button.composer-send { border-width: 0 !important; }
         .alook-tn[data-tn-mode="dark"] .card { border-color: rgb(255 255 255 / 12%); background: #0f0f10; }
+      `,
+    )
+    expect(good).toEqual([])
+  })
+
+  it("forbids dark-only uniform inset pseudo-border box-shadows across all web CSS files", () => {
+    const srcDir = resolve(webRoot, "src")
+    const violations = listCssFiles(srcDir).flatMap((absPath) =>
+      collectDarkOnlyInsetRingViolations(
+        relative(webRoot, absPath).replaceAll("\\", "/"),
+        readFileSync(absPath, "utf8"),
+      ),
+    )
+    expect(violations).toEqual([])
+  })
+
+  it("catches dark-only inset pseudo-border patterns while allowing Light+Dark pairs", () => {
+    const bad = collectDarkOnlyInsetRingViolations(
+      "synthetic-inset.css",
+      `
+        .alook-tn .row { box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 12%); }
+        .alook-tn[data-tn-mode="dark"] .row {
+          box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 28%) !important;
+        }
+        :global(.dark) .tray {
+          box-shadow: var(--recessed, inset 0 1px 2px #000, inset 0px 0px 0px 0.5px #fff);
+        }
+        [data-theme-mode="dark"] .pill {
+          box-shadow: 0 2px 4px #000, 0 0 0 1.5px rgb(255 255 255 / 20%) inset;
+        }
+        .dark .section { --bed-shadow: inset 0 2px 6px #000, inset 0 0 0 1px var(--border); }
+      `,
+    )
+    expect(bad.map((v) => `${v.selector}::${v.property}`)).toEqual([
+      '.alook-tn[data-tn-mode="dark"] .row::box-shadow',
+      ":global(.dark) .tray::box-shadow",
+      '[data-theme-mode="dark"] .pill::box-shadow',
+      ".dark .section::--bed-shadow",
+    ])
+
+    const good = collectDarkOnlyInsetRingViolations(
+      "synthetic-inset-good.css",
+      `
+        .alook-tn .well {
+          box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 0 0 1px rgb(60 45 20 / 6%);
+        }
+        .alook-tn[data-tn-mode="dark"] .well {
+          box-shadow: inset 0 1px 2px #000, inset 0 0 0 1px rgb(255 255 255 / 6%);
+        }
+        .alook-tn[data-tn-mode="dark"] .row {
+          box-shadow: inset 0 4px 6px -2px #000, inset 0 -1px 0 rgb(210 220 240 / 30%);
+        }
+        .focusable:focus-visible, :global(.dark) .focusable:focus-visible {
+          box-shadow: inset 0 0 0 2px var(--ring);
+        }
       `,
     )
     expect(good).toEqual([])

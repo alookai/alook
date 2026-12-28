@@ -664,7 +664,7 @@ body[data-tn-page-mode="dark"] {
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"])[data-highlighted] {
   background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), var(--muted) !important;
   color: #f2f5ff !important;
-  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 0 rgb(var(--tn-neon) / 38%);
 }
 
 .alook-tn :is([data-slot$="menu-item"], [data-slot="select-item"])[data-variant="destructive"][data-highlighted] {
@@ -682,7 +682,7 @@ body[data-tn-page-mode="dark"] {
   [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):hover {
     background: radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon) / 28%), transparent 65%), var(--muted) !important;
     color: #f2f5ff !important;
-    box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 35%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 0 rgb(var(--tn-neon) / 38%);
   }
 
   .alook-tn :is([data-slot$="menu-item"], [data-slot="select-item"])[data-variant="destructive"]:hover {
@@ -957,7 +957,7 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"] [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)),
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)) {
   background-color: rgb(255 255 255 / 3%) !important;
-  box-shadow: inset 0 1.5px 3px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(var(--tn-neon) / 14%);
+  box-shadow: inset 0 1.5px 3px rgb(0 0 0 / 80%), inset 0 -1px 0 rgb(255 255 255 / 12%);
 }
 
 .alook-tn [data-testid^="community-reaction-chip-"] {
@@ -1388,8 +1388,8 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) :is([data-channel-tree-row], [data-testid^="community-forum-sidebar-thread-"], [data-slot="forward-channel-row"], [data-testid^="community-dm-row-"], [data-slot="forward-dm-row"])[class~="bg-sidebar-accent"] {
-  background: var(--tn-blue-tint) !important;
-  box-shadow: inset 0 0 0 1px rgb(var(--tn-neon) / 28%) !important;
+  background: linear-gradient(var(--tn-blue-tint), var(--tn-blue-tint)), var(--tn-recessed-background) !important;
+  box-shadow: var(--tn-recessed-shadow) !important;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1668,9 +1668,9 @@ body[data-tn-page-mode="dark"] {
     radial-gradient(120% 90% at 50% 130%, rgb(var(--tn-neon) / 16%), transparent 60%),
     linear-gradient(#151517, #0e0e10) !important;
   box-shadow:
-    inset 0 0 0 1px rgb(140 160 220 / 14%),
-    inset 0 1px 0 rgb(255 255 255 / 8%),
-    0 1.5px 0 rgb(140 160 220 / 30%),
+    inset 0 1px 0 rgb(255 255 255 / 10%),
+    inset 0 -1px 0 rgb(var(--tn-neon) / 16%),
+    0 1.5px 0 rgb(var(--tn-neon) / 30%),
     0 6px 14px -8px rgb(var(--tn-neon) / 26%) !important;
 }
 
@@ -1697,9 +1697,9 @@ body[data-tn-page-mode="dark"] {
 
 :is(.alook-tn[data-tn-mode="dark"], [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active, [data-slot="empty-state-icon"]:active, [class~="size-10"][class~="rounded-xl"][class~="bg-secondary"]:active, [class~="size-14"][class~="rounded-full"][class~="bg-muted"]:active)) {
   box-shadow:
-    inset 0 0 0 1px rgb(140 160 220 / 22%),
+    inset 0 1px 0 rgb(255 255 255 / 10%),
     inset 0 2px 6px rgb(0 0 0 / 50%),
-    0 1px 0 rgb(140 160 220 / 32%),
+    0 1px 0 rgb(var(--tn-neon) / 32%),
     0 0 14px -4px rgb(var(--tn-neon) / 35%) !important;
 }
 
