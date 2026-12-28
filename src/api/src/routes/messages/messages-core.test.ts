@@ -1,5 +1,5 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, WS_EVENTS } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createRouteRequester,
@@ -164,21 +164,108 @@ describe("community/messages core, channel messages, batch, and forward routes",
     q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValue(makeChannelSurfaceContext())
     q.communityMessageDelete.softDeleteMessage.mockResolvedValue({
       deleted: true,
+      deletedAt: "2026-01-01T00:01:00.000Z",
       orphanedR2Keys: ["att/msg_1/file.png"],
       readStateRevisions: [],
       deletedThreadId: null,
+      unfollowedBots: [{ botId: "bot_1", ownerUserId: "human_1" }],
     })
 
+    const wsPayloads: Array<{ url: string; body: Record<string, unknown> }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (typeof init?.body === "string") {
+        wsPayloads.push({ url, body: JSON.parse(init.body) as Record<string, unknown> })
+      }
+      return Response.json({ ok: true, sent: 1 })
+    })
     const r2Delete = vi.fn(async () => undefined)
     const exec = makeExecutionCtx()
     const res = await req.human("DELETE", "/api/community/messages/msg_1", {
-      env: makeEnv({ r2Delete }),
+      env: makeEnv({ r2Delete, wsFetch }),
       execCtx: exec.ctx,
     })
     await exec.flush()
     expect(res.status).toBe(204)
     expect(q.communityMessageDelete.softDeleteMessage).toHaveBeenCalledOnce()
     expect(r2Delete).toHaveBeenCalledWith(["att/msg_1/file.png"])
+    const followDeliveries = wsPayloads.filter((p) => p.body.type === WS_EVENTS.BOT_FOLLOW_UPDATE)
+    expect(followDeliveries).toEqual([
+      {
+        url: expect.stringContaining("/broadcast/community/user/u:human_1"),
+        body: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "ch_1",
+          serverId: "srv_1",
+          botId: "bot_1",
+          state: "unfollowed",
+          updatedAt: "2026-01-01T00:01:00.000Z",
+        }),
+      },
+    ])
+
+    // Group DM (serverId: null) delete also emits owner-only BOT_FOLLOW_UPDATE with serverId: null
+    wsPayloads.length = 0
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_gdm_1",
+      channelId: "gdm_1",
+      authorId: "human_1",
+      seq: 2,
+      content: "gdm bye",
+      type: "default",
+      deletedAt: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    })
+    q.communityChannel.getMessageSurfaceAccessContext.mockResolvedValueOnce(
+      makeChannelSurfaceContext({
+        channel: {
+          id: "gdm_1",
+          serverId: null,
+          categoryId: null,
+          name: "Crew",
+          type: "group_dm",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "human_1",
+          archived: 0,
+          postingPolicy: "everyone",
+          botDefaultPermission: "write",
+          lastMessageAt: null,
+          lastSeq: 2,
+          lastVisibleSeq: 2,
+          messageCount: 2,
+        },
+        memberRole: null,
+      }),
+    )
+    q.communityMessageDelete.softDeleteMessage.mockResolvedValueOnce({
+      deleted: true,
+      deletedAt: "2026-01-01T00:02:00.000Z",
+      orphanedR2Keys: [],
+      readStateRevisions: [],
+      deletedThreadId: null,
+      unfollowedBots: [{ botId: "bot_1", ownerUserId: "human_1" }],
+    })
+    const gdmExec = makeExecutionCtx()
+    const gdmRes = await req.human("DELETE", "/api/community/messages/msg_gdm_1", {
+      env: makeEnv({ wsFetch }),
+      execCtx: gdmExec.ctx,
+    })
+    await gdmExec.flush()
+    expect(gdmRes.status).toBe(204)
+    expect(wsPayloads.filter((p) => p.body.type === WS_EVENTS.BOT_FOLLOW_UPDATE)).toEqual([
+      {
+        url: expect.stringContaining("/broadcast/community/user/u:human_1"),
+        body: expect.objectContaining({
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: "gdm_1",
+          serverId: null,
+          botId: "bot_1",
+          state: "unfollowed",
+          updatedAt: "2026-01-01T00:02:00.000Z",
+        }),
+      },
+    ])
   })
 
   it("returns 204 without waiting on pending side-thread cascade broadcast while registering it in waitUntil", async () => {

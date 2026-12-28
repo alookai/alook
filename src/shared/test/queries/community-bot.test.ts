@@ -1055,6 +1055,9 @@ describe("native model observations", () => {
         { userId: "bot_keep", machineId: "machine_1", runtime: "codex", isActive: true, createdAt: nowIso },
       ]).run()
       sqlite.exec(`
+        INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+          ('bot_del', 'Del bio', '⚡', 'Working'),
+          ('bot_keep', 'Keep bio', '💭', 'Thinking');
         INSERT INTO community_channel (id, server_id, name, type, position, creator_id, created_at) VALUES
           ('ch_dm_1', NULL, NULL, 'dm', 0, 'owner_1', '${nowIso}'),
           ('ch_gdm_1', NULL, 'Team', 'group_dm', 0, 'owner_1', '${nowIso}');
@@ -1123,6 +1126,13 @@ describe("native model observations", () => {
         .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'ch_dm_1' ORDER BY user_id")
         .all()
       expect(dmMembers).toEqual([{ user_id: "bot_del" }, { user_id: "owner_1" }])
+      const profiles = sqlite
+        .prepare("SELECT user_id, status_emoji, status_text FROM community_user_profile ORDER BY user_id")
+        .all()
+      expect(profiles).toEqual([
+        { user_id: "bot_del", status_emoji: null, status_text: null },
+        { user_id: "bot_keep", status_emoji: "💭", status_text: "Thinking" },
+      ])
     } finally { sqlite.close() }
   })
 })

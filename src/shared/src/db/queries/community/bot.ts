@@ -1148,50 +1148,35 @@ export async function updateBotRuntimeConfig(
   return rows[0] ?? null;
 }
 
-export {
-  touchBotRefreshContext,
-  touchBotRefreshContextForAuditEventStatement,
-} from "./bot-audit-log";
-
+export { touchBotRefreshContext, touchBotRefreshContextForAuditEventStatement } from "./bot-audit-log";
 export { listBotScheduleEventIds };
 
-export async function softDeleteBot(
-  db: Database,
-  botId: string,
-  ownerId: string,
-): Promise<boolean> {
+export async function softDeleteBot(db: Database, botId: string, ownerId: string): Promise<boolean> {
   const nowIso = new Date().toISOString();
   const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId, { includeDeleted: true });
-  const s1 = db
-    .update(user)
-    .set({ deletedAt: nowIso, updatedAt: nowIso })
-    .where(ownerBotWhere(botId, ownerId))
-    .returning({ id: user.id });
-  const s2 = db
-    .delete(communityServerMember)
-    .where(inArray(communityServerMember.userId, ownerScopedIds));
-  const s3 = db
-    .update(communityAgentRunnerKey)
-    .set({ revokedAt: nowIso })
-    .where(
-      and(
-        eq(communityAgentRunnerKey.userId, ownerId),
-        inArray(communityAgentRunnerKey.agentId, ownerScopedIds),
-        isNull(communityAgentRunnerKey.revokedAt),
-      ),
-    );
-  const s4 = db
-    .delete(communityBotBinding)
-    .where(inArray(communityBotBinding.userId, ownerScopedIds));
-  const s5 = db
-    .delete(communityBotChannelFollow)
-    .where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
   const results = (await db.batch([
-    s1,
-    s2,
-    s3,
-    s4,
-    s5,
+    db
+      .update(user)
+      .set({ deletedAt: nowIso, updatedAt: nowIso })
+      .where(ownerBotWhere(botId, ownerId))
+      .returning({ id: user.id }),
+    db.delete(communityServerMember).where(inArray(communityServerMember.userId, ownerScopedIds)),
+    db
+      .update(communityAgentRunnerKey)
+      .set({ revokedAt: nowIso })
+      .where(
+        and(
+          eq(communityAgentRunnerKey.userId, ownerId),
+          inArray(communityAgentRunnerKey.agentId, ownerScopedIds),
+          isNull(communityAgentRunnerKey.revokedAt),
+        ),
+      ),
+    db.delete(communityBotBinding).where(inArray(communityBotBinding.userId, ownerScopedIds)),
+    db.delete(communityBotChannelFollow).where(inArray(communityBotChannelFollow.botId, ownerScopedIds)),
+    db
+      .update(communityUserProfile)
+      .set({ statusEmoji: null, statusText: null })
+      .where(and(eq(communityUserProfile.userId, botId), exists(ownerScopedIds))),
     ...buildSoftDeleteBotWebhookStatements(db, ownerId, ownerScopedIds),
     ...buildSoftDeleteBotTaskStatements(db, ownerScopedIds),
     ...buildSoftDeleteBotScheduleAndInboxStatements(db, ownerId, ownerScopedIds),

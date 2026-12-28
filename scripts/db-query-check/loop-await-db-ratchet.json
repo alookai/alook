@@ -11,7 +11,7 @@
     "src/api/src/services/account-maintenance/maintain.ts#maintainAccounts": 3,
     "src/api/src/services/automation-setup.ts#runAutomationSetup": 4,
     "src/api/src/services/billing/reconcile.ts#notifyDeactivated": 2,
-    "src/api/src/services/billing/reconcile.ts#notifyDisconnectedMachines": 3,
+    "src/api/src/services/billing/reconcile.ts#notifyDisconnectedMachines": 2,
     "src/api/src/services/billing/reconcile.ts#reconcileBilling": 6,
     "src/api/src/services/billing/service.ts#createCheckout": 8,
     "src/api/src/services/bot-dm-system-event.ts#emitBotDmSystemEvents": 1,

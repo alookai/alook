@@ -13,7 +13,9 @@ import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getDb, getPrimaryDb } from "../../services/db"
 import {
+  broadcastDeliveriesSafe,
   broadcastReadStateRevisions,
+  buildBotFollowUpdateEvent,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -311,6 +313,23 @@ export const messageItemRoutes = new Hono<AppEnv>()
           channelId: result.deletedThreadId,
           parentChannelId: message.channelId,
         })
+      }
+      const unfollowedBots = result.unfollowedBots ?? []
+      if (unfollowedBots.length > 0) {
+        const updatedAt = result.deletedAt ?? new Date().toISOString()
+        void broadcastDeliveriesSafe(
+          fanoutDeps,
+          unfollowedBots.map(({ botId, ownerUserId }) => ({
+            userId: ownerUserId,
+            event: buildBotFollowUpdateEvent({
+              channelId: message.channelId,
+              serverId,
+              botId,
+              state: "unfollowed",
+              updatedAt,
+            }),
+          })),
+        )
       }
     }
 

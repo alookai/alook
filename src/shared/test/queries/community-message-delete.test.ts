@@ -364,4 +364,207 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(delFirst.deleted).toBe(true)
     expect(delFirst.lastMessageAt).toBeNull()
   })
+
+  it("prunes community_bot_channel_follow only when deleting a bot's last following mark in channel", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+
+    const t1 = "2026-08-24T01:00:00.000Z"
+    const t2 = "2026-08-24T01:01:00.000Z"
+
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('u_owner', 'o@example.com', 'Owner', '0001', 0, NULL),
+        ('bot_one', 'b1@bots.test', 'BotOne', '1001', 1, 'u_owner'),
+        ('bot_two', 'b2@bots.test', 'BotTwo', '1002', 1, 'u_owner'),
+        ('bot_forum', 'bf@bots.test', 'BotForum', '1003', 1, 'u_owner');
+      INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator)
+      VALUES ('s1', 'srv', '', 'u_owner', '${t1}', '0001');
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES
+        ('c1', 's1', 'general', 'text', 2, '${t2}', '${t1}'),
+        ('f1', 's1', 'forum', 'forum', 1, '${t1}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m1', 'u_owner', 'first', 'default', '${t1}', 'c1', 1),
+        ('m2', 'u_owner', 'second', 'default', '${t2}', 'c1', 2),
+        ('f_open', 'u_owner', 'opener', 'default', '${t1}', 'f1', 1);
+      INSERT INTO community_channel (
+        id, server_id, name, type, parent_channel_id, parent_message_id,
+        message_count, last_message_at, created_at
+      ) VALUES ('f_th', 's1', 'post', 'thread', 'f1', 'f_open', 1, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+      VALUES ('f_rep', 'u_owner', 'reply', 'default', '${t2}', 'f_th', 1);
+      INSERT INTO community_message_mark (id, user_id, channel_id, message_id, following, created_at) VALUES
+        ('mk_b1_m1', 'bot_one', 'c1', 'm1', 1, '${t1}'),
+        ('mk_b2_m1', 'bot_two', 'c1', 'm1', 1, '${t1}'),
+        ('mk_b2_m2', 'bot_two', 'c1', 'm2', 1, '${t2}'),
+        ('mk_bf_open', 'bot_forum', 'f1', 'f_open', 1, '${t1}'),
+        ('mk_bf_rep', 'bot_forum', 'f_th', 'f_rep', 1, '${t2}');
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+        ('bot_one', 'c1', 's1', '${t1}', '${t1}'),
+        ('bot_two', 'c1', 's1', '${t1}', '${t1}'),
+        ('bot_forum', 'f_th', 's1', '${t1}', '${t1}');
+    `)
+
+    // Deleting m1 removes bot_one's ONLY following mark (pruned) while bot_two still has m2 (preserved).
+    const res1 = await softDeleteMessage(db as never, { messageId: "m1", channelId: "c1" })
+    expect(res1.deleted).toBe(true)
+    expect(res1.unfollowedBots).toEqual([{ botId: "bot_one", ownerUserId: "u_owner" }])
+    const followsAfter1 = sqlite
+      .prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1' ORDER BY bot_id")
+      .all()
+    expect(followsAfter1).toEqual([{ bot_id: "bot_two" }])
+
+    // Deleting m2 removes bot_two's last following mark -> pruned now too.
+    const res2 = await softDeleteMessage(db as never, { messageId: "m2", channelId: "c1" })
+    expect(res2.deleted).toBe(true)
+    expect(res2.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1'").all(),
+    ).toEqual([])
+
+    // Deleting f_rep in forum thread preserves bot_forum follow because bot_forum still marks f_open.
+    const resForum = await softDeleteMessage(db as never, { messageId: "f_rep", channelId: "f_th" })
+    expect(resForum.deleted).toBe(true)
+    expect(resForum.unfollowedBots).toEqual([])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'f_th'").all(),
+    ).toEqual([{ bot_id: "bot_forum" }])
+
+    // Non-forum side threads (text + group_dm) and direct Group DM (server_id IS NULL):
+    // Always prune direct community_bot_channel_follow in D1, suppressing WS only when parent-root mark remains.
+    sqlite.exec(`
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES ('gdm1', NULL, 'Squad', 'group_dm', 2, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('txt_root', 'u_owner', 'text root', 'default', '${t1}', 'c1', 3),
+        ('gdm_root', 'u_owner', 'gdm root', 'default', '${t1}', 'gdm1', 1),
+        ('gdm_msg', 'u_owner', 'gdm msg', 'default', '${t2}', 'gdm1', 2);
+      INSERT INTO community_channel (
+        id, server_id, name, type, parent_channel_id, parent_message_id,
+        message_count, last_message_at, created_at
+      ) VALUES
+        ('th_text', 's1', 'txt-sub', 'thread', 'c1', 'txt_root', 1, '${t2}', '${t1}'),
+        ('th_gdm', NULL, 'gdm-sub', 'thread', 'gdm1', 'gdm_root', 1, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('txt_sub_rep', 'u_owner', 'txt reply', 'default', '${t2}', 'th_text', 1),
+        ('gdm_sub_rep', 'u_owner', 'gdm reply', 'default', '${t2}', 'th_gdm', 1);
+      INSERT INTO community_message_mark (id, user_id, channel_id, message_id, following, created_at) VALUES
+        ('mk_b1_txt_root', 'bot_one', 'c1', 'txt_root', 1, '${t1}'),
+        ('mk_b1_txt_rep', 'bot_one', 'th_text', 'txt_sub_rep', 1, '${t2}'),
+        ('mk_b2_txt_rep', 'bot_two', 'th_text', 'txt_sub_rep', 1, '${t2}'),
+        ('mk_b1_gdm_root', 'bot_one', 'gdm1', 'gdm_root', 1, '${t1}'),
+        ('mk_b1_gdm_rep', 'bot_one', 'th_gdm', 'gdm_sub_rep', 1, '${t2}'),
+        ('mk_b2_gdm_rep', 'bot_two', 'th_gdm', 'gdm_sub_rep', 1, '${t2}'),
+        ('mk_b2_gdm_msg', 'bot_two', 'gdm1', 'gdm_msg', 1, '${t2}');
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+        ('bot_one', 'th_text', 's1', '${t1}', '${t1}'),
+        ('bot_two', 'th_text', 's1', '${t1}', '${t1}'),
+        ('bot_one', 'th_gdm', NULL, '${t1}', '${t1}'),
+        ('bot_two', 'th_gdm', NULL, '${t1}', '${t1}'),
+        ('bot_two', 'gdm1', NULL, '${t1}', '${t1}');
+    `)
+
+    // Text side thread: BOTH direct rows pruned in D1; WS emitted only for bot_two (bot_one keeps txt_root mark).
+    const resTxtSub = await softDeleteMessage(db as never, { messageId: "txt_sub_rep", channelId: "th_text" })
+    expect(resTxtSub.deleted).toBe(true)
+    expect(resTxtSub.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'th_text'").all(),
+    ).toEqual([])
+
+    // Group DM side thread: BOTH direct rows pruned in D1; WS emitted only for bot_two (bot_one keeps gdm_root).
+    const resGdmSub = await softDeleteMessage(db as never, { messageId: "gdm_sub_rep", channelId: "th_gdm" })
+    expect(resGdmSub.deleted).toBe(true)
+    expect(resGdmSub.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'th_gdm'").all(),
+    ).toEqual([])
+
+    // Direct Group DM (server_id IS NULL): prunes follow and returns unfollowedBots.
+    const resGdmDirect = await softDeleteMessage(db as never, { messageId: "gdm_msg", channelId: "gdm1" })
+    expect(resGdmDirect.deleted).toBe(true)
+    expect(resGdmDirect.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'gdm1'").all(),
+    ).toEqual([])
+  })
+
+  it("retries when a concurrent bot following mark is inserted before batch execution", async () => {
+    const store = createMigratedDb()
+    handles.push(store)
+    const { sqlite, db } = store
+    const t1 = "2026-08-24T01:00:00.000Z"
+
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId) VALUES
+        ('u_owner', 'o@example.com', 'Owner', '0001', 0, NULL),
+        ('bot_race', 'br@bots.test', 'BotRace', '1009', 1, 'u_owner');
+      INSERT INTO community_server (id, name, description, owner_id, created_at, discriminator)
+      VALUES ('s1', 'srv', '', 'u_owner', '${t1}', '0001');
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES ('c1', 's1', 'general', 'text', 1, '${t1}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+      VALUES ('m_race', 'u_owner', 'race msg', 'default', '${t1}', 'c1', 1);
+    `)
+
+    const origBatch = db.batch.bind(db)
+    let batchCalls = 0
+    let stateAfterAttempt1: { deletedAt: string | null; marks: number; follows: number } | null = null
+    const wrappedDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+      async batch(stmts: Parameters<typeof origBatch>[0]) {
+        batchCalls += 1
+        if (batchCalls === 1) {
+          sqlite
+            .prepare(`
+              INSERT INTO community_message_mark
+                (id, user_id, channel_id, message_id, following, created_at)
+              VALUES (?, ?, ?, ?, ?, ?)
+            `)
+            .run("mk_race", "bot_race", "c1", "m_race", 1, t1)
+          sqlite
+            .prepare(`
+              INSERT INTO community_bot_channel_follow
+                (bot_id, channel_id, server_id, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?)
+            `)
+            .run("bot_race", "c1", "s1", t1, t1)
+        }
+        const out = await origBatch(stmts)
+        if (batchCalls === 1) {
+          const msg = sqlite
+            .prepare("SELECT deleted_at FROM community_message WHERE id = 'm_race'")
+            .get() as { deleted_at: string | null }
+          const marks = (
+            sqlite
+              .prepare("SELECT COUNT(*) AS n FROM community_message_mark WHERE message_id = 'm_race'")
+              .get() as { n: number }
+          ).n
+          const follows = (
+            sqlite
+              .prepare("SELECT COUNT(*) AS n FROM community_bot_channel_follow WHERE channel_id = 'c1'")
+              .get() as { n: number }
+          ).n
+          stateAfterAttempt1 = { deletedAt: msg.deleted_at, marks, follows }
+        }
+        return out
+      },
+    })
+
+    const res = await softDeleteMessage(wrappedDb as never, { messageId: "m_race", channelId: "c1" })
+    expect(batchCalls).toBe(2)
+    expect(stateAfterAttempt1).toEqual({ deletedAt: null, marks: 1, follows: 1 })
+    expect(res.deleted).toBe(true)
+    expect(res.unfollowedBots).toEqual([{ botId: "bot_race", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'c1'").all(),
+    ).toEqual([])
+    expect(
+      sqlite.prepare("SELECT id FROM community_message_mark WHERE message_id = 'm_race'").all(),
+    ).toEqual([])
+  })
 })
