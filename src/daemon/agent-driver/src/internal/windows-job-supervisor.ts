@@ -531,43 +531,41 @@ $loaded = $false
 if ($assemblyPath) {
   try {
     $sidType = [Security.Principal.SecurityIdentifier]
+    $allowedSids = @($sidType::new('S-1-5-18'), $sidType::new('S-1-5-32-544'))
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     try {
-      $rawSids = @(
-        $identity.User,
-        $identity.Owner,
-        ($sidType::new('S-1-5-18')),
-        ($sidType::new('S-1-5-32-544'))
-      )
+      if ($null -ne $identity.User) {
+        $allowedSids += $identity.User
+      }
+      if ($null -ne $identity.Owner) {
+        $allowedSids += $identity.Owner
+      }
     } finally {
       $identity.Dispose()
     }
-    $allowedSids = @($rawSids | Where-Object { $null -ne $_ })
     $creatorOwnerSid = $sidType::new('S-1-3-0')
+    $reparse = [IO.FileAttributes]::ReparsePoint
     $fsr = [Security.AccessControl.FileSystemRights]
     $writeMask = [int](
       $fsr::WriteData -bor $fsr::AppendData -bor $fsr::WriteAttributes -bor
       $fsr::WriteExtendedAttributes -bor $fsr::Delete -bor $fsr::DeleteSubdirectoriesAndFiles -bor
       $fsr::ChangePermissions -bor $fsr::TakeOwnership
     ) -bor 0x50000000
-    $isSafeEntry = {
-      param([string]$entryPath, [bool]$isDir)
-      $attrs = [IO.File]::GetAttributes($entryPath)
-      if (($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    $isSafeAcl = {
+      param($acl)
+      if ($null -eq $acl) {
         return $false
-      }
-      $acl = if ($isDir) {
-        [IO.Directory]::GetAccessControl($entryPath)
-      } else {
-        [IO.File]::GetAccessControl($entryPath)
       }
       $owner = $acl.GetOwner($sidType)
       if (($null -eq $owner) -or -not ($allowedSids -contains $owner)) {
         return $false
       }
       $rules = $acl.GetAccessRules($true, $true, $sidType)
+      if ($null -eq $rules -or $rules.Count -eq 0) {
+        return $false
+      }
       foreach ($rule in $rules) {
-        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) {
+        if ($rule.AccessControlType -ne 'Allow') {
           continue
         }
         $ref = $rule.IdentityReference
@@ -580,20 +578,57 @@ if ($assemblyPath) {
       }
       return $true
     }
-    $readSharedBytes = {
+    $isSafeDir = {
+      param([string]$dirPath)
+      if (([IO.File]::GetAttributes($dirPath) -band $reparse) -ne 0) {
+        return $false
+      }
+      return (& $isSafeAcl ([IO.Directory]::GetAccessControl($dirPath)))
+    }
+    $tryLoadAssembly = {
       param([string]$filePath)
-      $share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
-      $stream = New-Object IO.FileStream($filePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+      if (-not [IO.File]::Exists($filePath)) {
+        return 'missing'
+      }
       try {
-        $ms = New-Object IO.MemoryStream
-        try {
-          $stream.CopyTo($ms)
-          return ,$ms.ToArray()
-        } finally {
-          $ms.Dispose()
+        if (([IO.File]::GetAttributes($filePath) -band $reparse) -ne 0) {
+          return 'unsafe'
         }
-      } finally {
-        $stream.Dispose()
+        $stream = [IO.FileStream]::new(
+          $filePath,
+          [IO.FileMode]::Open,
+          [IO.FileAccess]::Read,
+          [IO.FileShare]'Read, Delete'
+        )
+        try {
+          if (-not (& $isSafeAcl $stream.GetAccessControl())) {
+            return 'unsafe'
+          }
+          $ms = [IO.MemoryStream]::new()
+          try {
+            $stream.CopyTo($ms)
+            [byte[]]$bytes = $ms.ToArray()
+          } finally {
+            $ms.Dispose()
+          }
+        } finally {
+          $stream.Dispose()
+        }
+        if ($null -eq $bytes -or $bytes.Length -eq 0) {
+          return 'invalid'
+        }
+        if (('AlookAgentJob' -as [type]) -eq $null) {
+          [void][Reflection.Assembly]::Load($bytes)
+        }
+        if (('AlookAgentJob' -as [type]) -ne $null) {
+          return 'loaded'
+        }
+        return 'invalid'
+      } catch {
+        if ($_.Exception.GetBaseException() -is [UnauthorizedAccessException]) {
+          return 'unsafe'
+        }
+        return 'invalid'
       }
     }
     $assemblyDir = [IO.Path]::GetDirectoryName($assemblyPath)
@@ -601,13 +636,21 @@ if ($assemblyPath) {
     $alookDir = if ($cacheDir) { [IO.Path]::GetDirectoryName($cacheDir) } else { $null }
     $localBase = if ($alookDir) { [IO.Path]::GetDirectoryName($alookDir) } else { $null }
     if ($localBase -and $alookDir -and $cacheDir -and $assemblyDir) {
-      $dirsSafe = [IO.Directory]::Exists($localBase) -and (& $isSafeEntry $localBase $true)
+      $dirsSafe = [IO.Directory]::Exists($localBase) -and (& $isSafeDir $localBase)
+      $ancestor = [IO.Path]::GetDirectoryName($localBase)
+      while ($dirsSafe -and $ancestor) {
+        if (([IO.File]::GetAttributes($ancestor) -band $reparse) -ne 0) {
+          $dirsSafe = $false
+          break
+        }
+        $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+      }
       if ($dirsSafe) {
         foreach ($dir in @($alookDir, $cacheDir, $assemblyDir)) {
           if (-not [IO.Directory]::Exists($dir)) {
             [void][IO.Directory]::CreateDirectory($dir)
           }
-          if (-not (& $isSafeEntry $dir $true)) {
+          if (-not (& $isSafeDir $dir)) {
             $dirsSafe = $false
             break
           }
@@ -616,53 +659,34 @@ if ($assemblyPath) {
       if ($dirsSafe) {
         $canCache = $true
         $replaceExisting = $false
-        if ([IO.File]::Exists($assemblyPath)) {
-          if (-not (& $isSafeEntry $assemblyPath $false)) {
-            $canCache = $false
-          } else {
-            try {
-              [byte[]]$cachedBytes = & $readSharedBytes $assemblyPath
-              if ($null -ne $cachedBytes -and $cachedBytes.Length -gt 0) {
-                [void][Reflection.Assembly]::Load($cachedBytes)
-              }
-              if (('AlookAgentJob' -as [type]) -ne $null) {
-                $loaded = $true
-              } else {
-                $replaceExisting = $true
-              }
-            } catch {
-              $replaceExisting = $true
-            }
-          }
+        $status = & $tryLoadAssembly $assemblyPath
+        if ($status -eq 'loaded') {
+          $loaded = $true
+        } elseif ($status -eq 'unsafe') {
+          $canCache = $false
+        } elseif ($status -eq 'invalid') {
+          $replaceExisting = $true
         }
         if (-not $loaded -and $canCache) {
           $tmpSuffix = [Guid]::NewGuid().ToString('N').Substring(0, 8)
           $tmpAssembly = "$assemblyPath.$PID.$tmpSuffix.dll"
           try {
             Add-Type -TypeDefinition $jobSource -OutputAssembly $tmpAssembly
-            [byte[]]$tmpBytes = & $readSharedBytes $tmpAssembly
-            if (
-              ('AlookAgentJob' -as [type]) -eq $null -and
-              $null -ne $tmpBytes -and
-              $tmpBytes.Length -gt 0
-            ) {
-              [void][Reflection.Assembly]::Load($tmpBytes)
-            }
-            if (('AlookAgentJob' -as [type]) -ne $null) {
+            if ((& $tryLoadAssembly $tmpAssembly) -eq 'loaded') {
               $loaded = $true
-            }
-            $stalePath = $null
-            try {
-              if ($replaceExisting -and [IO.File]::Exists($assemblyPath)) {
-                $stalePath = "$assemblyPath.stale.$PID.$tmpSuffix"
-                [IO.File]::Move($assemblyPath, $stalePath)
-              }
-              [IO.File]::Move($tmpAssembly, $assemblyPath)
-            } catch {}
-            if ($stalePath -and [IO.File]::Exists($stalePath)) {
+              $stalePath = $null
               try {
-                [IO.File]::Delete($stalePath)
+                if ($replaceExisting -and [IO.File]::Exists($assemblyPath)) {
+                  $stalePath = "$assemblyPath.stale.$PID.$tmpSuffix"
+                  [IO.File]::Move($assemblyPath, $stalePath)
+                }
+                [IO.File]::Move($tmpAssembly, $assemblyPath)
               } catch {}
+              if ($stalePath -and [IO.File]::Exists($stalePath)) {
+                try {
+                  [IO.File]::Delete($stalePath)
+                } catch {}
+              }
             }
           } finally {
             if ([IO.File]::Exists($tmpAssembly)) {

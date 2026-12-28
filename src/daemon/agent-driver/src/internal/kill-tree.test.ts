@@ -963,7 +963,7 @@ describe("spawnAgentProcess", () => {
               "$share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete",
               "$s = New-Object IO.FileStream($env:LOCK_PATH, 'Open', 'Read', $share)",
               "Write-Output 'LOCKED'",
-              "Start-Sleep -Seconds 20",
+              "Start-Sleep -Seconds 60",
               "$s.Dispose()",
             ].join("\n"),
           ],
@@ -990,7 +990,7 @@ describe("spawnAgentProcess", () => {
   );
 
   it.skipIf(process.platform !== "win32")(
-    "rejects NTFS junctions and untrusted-writable ACLs on the Windows job assembly cache",
+    "rejects direct and ancestor NTFS junctions on the Windows job assembly cache",
     async () => {
       const prevLocalAppData = process.env.LOCALAPPDATA;
       try {
@@ -1003,6 +1003,29 @@ describe("spawnAgentProcess", () => {
         expect(await runWinSupervisorEcho("junction-fallback")).toBe("junction-fallback");
         expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: junctionRoot })!)).toBe(false);
 
+        const ancestorBase = mkdtempSync(join(tmpdir(), "agent-driver-win-anc-"));
+        const ancestorReal = mkdtempSync(join(tmpdir(), "agent-driver-win-anc-real-"));
+        tempDirs.push(ancestorBase, ancestorReal);
+        mkdirSync(join(ancestorReal, "nested-local"), { recursive: true });
+        const ancestorLink = join(ancestorBase, "junction-parent");
+        symlinkSync(ancestorReal, ancestorLink, "junction");
+        const nestedLocal = join(ancestorLink, "nested-local");
+        process.env.LOCALAPPDATA = nestedLocal;
+        expect(await runWinSupervisorEcho("ancestor-fallback")).toBe("ancestor-fallback");
+        expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: nestedLocal })!)).toBe(false);
+      } finally {
+        if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = prevLocalAppData;
+      }
+    },
+    60_000,
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "rejects untrusted ACLs and empty DACLs on the Windows job assembly cache",
+    async () => {
+      const prevLocalAppData = process.env.LOCALAPPDATA;
+      try {
         const aclRoot = mkdtempSync(join(tmpdir(), "agent-driver-win-acl-"));
         tempDirs.push(aclRoot);
         const aclDir = join(aclRoot, "alook", "cache", "win-job");
@@ -1011,6 +1034,45 @@ describe("spawnAgentProcess", () => {
         process.env.LOCALAPPDATA = aclRoot;
         expect(await runWinSupervisorEcho("acl-fallback")).toBe("acl-fallback");
         expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: aclRoot })!)).toBe(false);
+
+        const emptyDaclRoot = mkdtempSync(join(tmpdir(), "agent-driver-win-empty-dacl-"));
+        tempDirs.push(emptyDaclRoot);
+        const cacheDir = join(emptyDaclRoot, "alook", "cache");
+        const winJobDir = join(cacheDir, "win-job");
+        mkdirSync(winJobDir, { recursive: true });
+        try {
+          execFileSync(
+            "powershell.exe",
+            [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              [
+                "$winJobAcl = [IO.Directory]::GetAccessControl($env:WIN_JOB_DIR)",
+                "$winJobAcl.SetAccessRuleProtection($true, $true)",
+                "[IO.Directory]::SetAccessControl($env:WIN_JOB_DIR, $winJobAcl)",
+                "$acl = [IO.Directory]::GetAccessControl($env:CACHE_DIR)",
+                "$acl.SetAccessRuleProtection($true, $false)",
+                "foreach ($r in @($acl.GetAccessRules($true, $false, [Security.Principal.SecurityIdentifier]))) {",
+                "  [void]$acl.RemoveAccessRuleSpecific($r)",
+                "}",
+                "[IO.Directory]::SetAccessControl($env:CACHE_DIR, $acl)",
+                "$check = [IO.Directory]::GetAccessControl($env:CACHE_DIR)",
+                "if ($check.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]).Count -ne 0) {",
+                "  throw 'expected empty DACL'",
+                "}",
+              ].join("\n"),
+            ],
+            { env: { ...process.env, CACHE_DIR: cacheDir, WIN_JOB_DIR: winJobDir }, windowsHide: true },
+          );
+          process.env.LOCALAPPDATA = emptyDaclRoot;
+          expect(await runWinSupervisorEcho("empty-dacl-fallback")).toBe("empty-dacl-fallback");
+        } finally {
+          execFileSync("icacls.exe", [cacheDir, "/reset"], { windowsHide: true });
+          execFileSync("icacls.exe", [winJobDir, "/reset"], { windowsHide: true });
+        }
+        expect(existsSync(resolveWindowsJobAssemblyPath({ LOCALAPPDATA: emptyDaclRoot })!)).toBe(false);
       } finally {
         if (prevLocalAppData === undefined) delete process.env.LOCALAPPDATA;
         else process.env.LOCALAPPDATA = prevLocalAppData;

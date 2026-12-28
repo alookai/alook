@@ -21,6 +21,7 @@ function writeFakeAgy(file: string, options: {
   helpDelayMs?: number;
   hangHelp?: boolean;
   hangInitialize?: boolean;
+  oversizeInitialize?: boolean;
   callsFile?: string;
   envFile?: string;
   geminiDirFile?: string;
@@ -66,6 +67,10 @@ if (process.argv.includes('--help')) {
     if (msg.method === 'initialize') {
       if (clientInfoFile) fs.writeFileSync(clientInfoFile, JSON.stringify(msg.params?.clientInfo ?? null));
       if (${JSON.stringify(Boolean(options.hangInitialize))}) return;
+      if (${JSON.stringify(Boolean(options.oversizeInitialize))}) {
+        process.stdout.write('x'.repeat(1024 * 1024 + 16));
+        return;
+      }
       send({
         id: msg.id,
         result: {
@@ -386,6 +391,13 @@ describe("AGY pure ACP model catalog", () => {
       status: "unhealthy",
       version: "1.5.17",
       lastError: "agy_acp_probe_timeout",
+    });
+
+    writeFakeAgy(command, { version: "1.5.17", oversizeInitialize: true });
+    expect(await probeAgy(command, true, { modelTimeoutMs: 2_000 })).toMatchObject({
+      status: "unhealthy",
+      version: "1.5.17",
+      lastError: "agy_model_probe_failed",
     });
   });
 
