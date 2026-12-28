@@ -9,10 +9,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.WebView
 import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
@@ -51,6 +53,11 @@ class ShareTextArgs {
 @InvokeArg
 class CancelArgs {
     lateinit var attemptId: String
+}
+
+@InvokeArg
+class RegisterShareIntakeListenerArgs {
+    lateinit var channel: Channel
 }
 
 internal enum class PhotoMediaKind(val destination: String, val relativePath: String) {
@@ -517,8 +524,66 @@ private object FileExporter {
 
 @TauriPlugin
 class FileSavePlugin(private val activity: Activity) : Plugin(activity) {
+    private val shareIntakeExecutor = Executors.newSingleThreadExecutor()
+    private val shareIntakeLock = Any()
+    private var shareIntakeChannel: Channel? = null
+
     init {
         FileExporter.executor.execute { FileExporter.repair(activity.applicationContext) }
+        shareIntakeExecutor.execute {
+            val root = File(activity.applicationContext.cacheDir, ShareIntakeRules.DIRECTORY_NAME)
+            FileSaveShareCache.sweep(
+                root = root,
+                maxAgeMs = ShareIntakeRules.TTL_MS,
+                maxTotalBytes = ShareIntakeRules.MAX_CACHE_BYTES,
+            )
+        }
+    }
+
+    override fun load(webView: WebView) {
+        super.load(webView)
+        intakeShareIntent(activity.intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intakeShareIntent(intent)
+    }
+
+    @Command
+    fun registerShareIntakeListener(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(RegisterShareIntakeListenerArgs::class.java)
+        } catch (_: Exception) {
+            invoke.reject("Invalid share intake listener", "invalid_request")
+            return
+        }
+        synchronized(shareIntakeLock) {
+            shareIntakeChannel = args.channel
+        }
+        invoke.resolve()
+        shareIntakeExecutor.execute {
+            val root = File(activity.applicationContext.cacheDir, ShareIntakeRules.DIRECTORY_NAME)
+            if (ShareIntakeStager.hasPendingManifest(root)) {
+                notifyShareIntake()
+            }
+        }
+    }
+
+    private fun intakeShareIntent(intent: Intent?) {
+        val extracted = ShareIntakeAndroid.consumeShareIntent(activity, intent) ?: return
+        val appContext = activity.applicationContext
+        shareIntakeExecutor.execute {
+            val staged = ShareIntakeAndroid.stageExtracted(appContext, extracted)
+            if (staged != null) {
+                notifyShareIntake()
+            }
+        }
+    }
+
+    private fun notifyShareIntake() {
+        val channel = synchronized(shareIntakeLock) { shareIntakeChannel } ?: return
+        runCatching { channel.send(JSObject()) }
     }
 
     @Command
