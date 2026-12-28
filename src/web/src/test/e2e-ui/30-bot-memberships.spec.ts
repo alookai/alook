@@ -163,7 +163,9 @@ test.describe("bot memberships", () => {
     await page.getByTestId(tid.botMembershipsLeave(studio.privateRef)).click()
     const confirm = page.getByTestId(tid.botMembershipsConfirm)
     await confirm.click()
-    await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText("QA temporary failure")
+    await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText(
+      "Something went wrong — please try again",
+    )
     expect(membershipRows(studio.id,[first.id,second.id])).toEqual(before)
     fail=false
     await confirm.click()

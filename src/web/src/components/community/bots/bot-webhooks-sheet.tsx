@@ -1198,22 +1198,14 @@ function BotWebhooksSheetContent({
             onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
               if (emailConnect) {
+                const fallback = "Could not verify your Google App Password. Try again."
                 const res = await runEmailConnectSafely(
                   webhooksApi.connectEmail,
-                  webhookId,
-                  emailConnect,
-                  "Could not verify your Google App Password. Try again.",
+                  webhookId, emailConnect,
+                  fallback,
                 )
                 if (!res.ok) {
-                  if (!res.aborted) {
-                    const message = res.error || "Could not verify your Google App Password. Try again."
-                    throw new ApiError(message, 400, undefined, undefined, {
-                      kind: "validation",
-                      code: "invalid_input",
-                      retryable: false,
-                      isJson: true,
-                    })
-                  }
+                  if (!res.aborted) throw new ApiError(res.error || fallback, 400)
                   return
                 }
               }
