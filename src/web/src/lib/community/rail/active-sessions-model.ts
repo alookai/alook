@@ -6,6 +6,7 @@ import {
   type StoredModelObservation,
 } from "@alook/shared"
 import { resolveKnownRuntimeLogoProvider } from "@/lib/community/bots/model-logo-provider"
+import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { filterLiveBotClones, resolveBotClonePurpose } from "@/lib/community/channels/dm-cache"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -100,7 +101,7 @@ export function buildActiveSessionsSnapshot(input: {
   for (const bot of input.ownedBots) {
     if (bot.isActive === false) continue
     const runtime = input.botRuntimeById.get(bot.id)
-    if (!runtime || !runtime.online || runtime.state === "offline") continue
+    if (!isOwnedBotRuntimeOnline(runtime)) continue
     const isWorking = runtime.state === "working"
     const liveClones = input.channelAccessScopes
       ? filterLiveBotClones(runtime.clones, input.channelAccessScopes)

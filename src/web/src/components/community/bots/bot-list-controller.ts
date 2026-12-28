@@ -42,6 +42,7 @@ import type { UsageWindowDays } from "./bot-token-usage-model"
 const emptyBotRuntimeWsStore = createStore({
   botContextUsageById: new Map<string, BotContextUsage>(),
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  botRuntimeHydrated: false,
 })
 
 export function useBotListController(): BotListController {
@@ -85,6 +86,10 @@ export function useBotListController(): BotListController {
   const botRuntimeById = useSelector(
     communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
     (state) => state.botRuntimeById,
+  )
+  const botRuntimeHydrated = useSelector(
+    communityRegistry?.runtime.ws ?? emptyBotRuntimeWsStore,
+    (state) => state.botRuntimeHydrated,
   )
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
@@ -192,6 +197,7 @@ export function useBotListController(): BotListController {
         item,
         profilesByUserId.get(item.id)?.presence,
         botRuntimeById.get(item.id),
+        botRuntimeHydrated,
       ).online,
     ) ?? bots[0]
     if (bot) await startBotChat({
@@ -462,6 +468,7 @@ export function useBotListController(): BotListController {
     profilesByUserId,
     botContextUsageById,
     botRuntimeById,
+    botRuntimeHydrated,
     createOpen,
     setCreateOpen,
     editingBot,

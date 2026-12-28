@@ -1,11 +1,19 @@
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, FORUM_ARCHIVE_TAG, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  CommunityChannelResourceSchema,
+  FORUM_ARCHIVE_TAG,
+  type CommunityContract,
+  type CommunityUserCardRead,
+  type CommunityWsEvent,
+} from "@alook/shared"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectCommunityMessageCreate } from "@/lib/community/messages/message-wire"
 import { communityKeys } from "@/lib/query-keys"
+import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -293,6 +301,9 @@ export function projectCommunityWsEventToDb(
       return
     case "community:channel.child_create": {
       const full = CommunityChannelResourceSchema.parse(event.channel)
+      if (normalizeSidechatTopic(full.name)) {
+        registry.runtime.ws.actions.setChannelTitle(full.id, full.name)
+      }
       const parent = collectionRows(registry, "channels").find(row => row.id === event.parentChannelId)
       if (!parent || (parent.serverId === null && parent.type !== "group_dm" && parent.type !== "dm")) return
       if (full.serverId !== parent.serverId || full.parentChannelId !== parent.id || full.parentMessageId !== event.parentMessageId) throw new Error("Child channel scope mismatch")
@@ -308,6 +319,12 @@ export function projectCommunityWsEventToDb(
       return
     }
     case "community:channel.child_update": {
+      if (event.changes.name !== undefined) {
+        registry.runtime.ws.actions.setChannelTitle(
+          event.channelId,
+          normalizeSidechatTopic(event.changes.name) || null,
+        )
+      }
       const archived = event.changes.archived === true || (event.changes.tags?.includes(FORUM_ARCHIVE_TAG) ?? false)
       patchRows(
         registry,
@@ -349,6 +366,12 @@ export function projectCommunityWsEventToDb(
       return
     }
     case "community:channel.update":
+      if (
+        event.changes.name !== undefined
+        && registry.runtime.ws.get().channelTitleById.has(event.channelId)
+      ) {
+        registry.runtime.ws.actions.setChannelTitle(event.channelId, event.changes.name)
+      }
       patchRows(
         registry,
         "channels",
@@ -359,6 +382,7 @@ export function projectCommunityWsEventToDb(
       )
       return
     case "community:channel.delete": {
+      registry.runtime.ws.actions.deleteChannelTitles([event.channelId])
       const parent = event.parentChannelId
         ? collectionRows(registry, "channels").find((row) => row.id === event.parentChannelId)
         : undefined
@@ -478,6 +502,29 @@ export function projectCommunityWsEventToDb(
       const changeKeys = Object.keys(event.changes)
       if (changeKeys.length === 0 && event.userId) {
         maskCachedMemberQueriesForBot(registry, queryClient, event.userId, true, event.serverId)
+        const profileKey = communityKeys.profile(event.userId, event.serverId)
+        queryClient.removeQueries({ queryKey: profileKey, exact: true, type: "inactive" })
+        const activeCard = queryClient.getQueryData<CommunityUserCardRead>(profileKey)
+        if (activeCard?.kind === "bot" && !activeCard.ownedByViewer) {
+          queryClient.setQueryData<CommunityUserCardRead>(profileKey, {
+            id: activeCard.id,
+            name: activeCard.name,
+            discriminator: activeCard.discriminator,
+            image: activeCard.image,
+            avatarVersion: activeCard.avatarVersion,
+            aboutMe: "",
+            bannerColor: activeCard.bannerColor,
+            statusEmoji: null,
+            statusText: null,
+            mutualServers: activeCard.mutualServers,
+            kind: "human",
+          })
+        }
+        void queryClient.invalidateQueries({
+          queryKey: profileKey,
+          exact: true,
+          refetchType: "active",
+        })
         return
       }
       patchRows(

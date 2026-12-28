@@ -8,6 +8,7 @@ import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { useCommunityOnlineAccount } from "./community-origin"
@@ -39,6 +40,7 @@ const EMPTY_WORKING_BOTS: ReadonlyArray<{ id: string; name: string }> = []
 const FOLLOWING_BOTS_STALE_MS = 30_000
 const absentBotRuntimeStore = createStore({
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  botRuntimeHydrated: false,
 })
 
 function parseIsoMs(iso: string): number {
@@ -232,14 +234,17 @@ function projectFollowingBotWithCanonicalProfile(
   bot: ChannelFollowingBotRelation,
   liveProfiles: ReadonlyMap<string, CommunityProfile>,
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
+  botRuntimeHydrated: boolean,
+  viewerId: string | null | undefined,
 ): ChannelFollowingBot {
   const profile = liveProfiles.get(bot.id)
+  const ownedHydrated = botRuntimeHydrated && isViewerOwnedBotProfile(profile, viewerId)
   return {
     id: bot.id,
     name: profile?.name || bot.name,
     discriminator: profile?.discriminator || bot.discriminator,
     avatar: profile && profile.avatar !== undefined ? profile.avatar : bot.avatar,
-    running: deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id)).isWorking,
+    running: deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id), ownedHydrated).isWorking,
     lastActivityAt: bot.lastActivityAt,
   }
 }
@@ -258,21 +263,29 @@ function useCanonicalSidebarFollowingBots(
     return ids.size > 0 ? [...ids] : EMPTY_IDS
   }, [rawChannels])
   const liveProfiles = useCanonicalProfilesByUserId(botIds, active && botIds.length > 0)
-  const botRuntimeById = useSelector(
-    active && botIds.length > 0 ? (registry?.runtime.ws ?? absentBotRuntimeStore) : absentBotRuntimeStore,
-    (state) => state.botRuntimeById,
-  )
+  const wsStore = active && botIds.length > 0
+    ? (registry?.runtime.ws ?? absentBotRuntimeStore)
+    : absentBotRuntimeStore
+  const botRuntimeById = useSelector(wsStore, (state) => state.botRuntimeById)
+  const botRuntimeHydrated = useSelector(wsStore, (state) => state.botRuntimeHydrated)
+  const viewerId = registry?.accountId
 
   return useMemo(() => {
     if (!rawChannels) return EMPTY_SIDEBAR_MAP
     const next: Record<string, ChannelFollowingBot[]> = {}
     for (const [channelId, list] of Object.entries(rawChannels)) {
       next[channelId] = sortFollowingBots(
-        list.map((bot) => projectFollowingBotWithCanonicalProfile(bot, liveProfiles, botRuntimeById)),
+        list.map((bot) => projectFollowingBotWithCanonicalProfile(
+          bot,
+          liveProfiles,
+          botRuntimeById,
+          botRuntimeHydrated,
+          viewerId,
+        )),
       )
     }
     return next
-  }, [botRuntimeById, liveProfiles, rawChannels])
+  }, [botRuntimeById, botRuntimeHydrated, liveProfiles, rawChannels, viewerId])
 }
 
 function normalizeFollowingBotsResponse(
@@ -363,21 +376,22 @@ export function useFollowedWorkingBotsInChannel(channelId: string | null): Reado
   const relations = useSyncExternalStore(subscribe, getSnapshot, () => EMPTY_RELATIONS)
   const botIds = useMemo(() => (relations.length > 0 ? relations.map((bot) => bot.id) : EMPTY_IDS), [relations])
   const liveProfiles = useCanonicalProfilesByUserId(botIds, Boolean(channelId) && botIds.length > 0)
-  const botRuntimeById = useSelector(
-    Boolean(channelId) && botIds.length > 0
-      ? (registry?.runtime.ws ?? absentBotRuntimeStore)
-      : absentBotRuntimeStore,
-    (state) => state.botRuntimeById,
-  )
+  const wsStore = Boolean(channelId) && botIds.length > 0
+    ? (registry?.runtime.ws ?? absentBotRuntimeStore)
+    : absentBotRuntimeStore
+  const botRuntimeById = useSelector(wsStore, (state) => state.botRuntimeById)
+  const botRuntimeHydrated = useSelector(wsStore, (state) => state.botRuntimeHydrated)
+  const viewerId = registry?.accountId
 
   return useMemo(() => {
     if (relations.length === 0) return EMPTY_WORKING_BOTS
     const working = relations
       .filter((bot) => {
         const profile = liveProfiles.get(bot.id)
-        return deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id)).isWorking
+        const ownedHydrated = botRuntimeHydrated && isViewerOwnedBotProfile(profile, viewerId)
+        return deriveBotRuntimeState(profile, profile?.presence, botRuntimeById.get(bot.id), ownedHydrated).isWorking
       })
       .map((bot) => ({ id: bot.id, name: liveProfiles.get(bot.id)?.name || bot.name }))
     return working.length > 0 ? working : EMPTY_WORKING_BOTS
-  }, [botRuntimeById, liveProfiles, relations])
+  }, [botRuntimeById, botRuntimeHydrated, liveProfiles, relations, viewerId])
 }

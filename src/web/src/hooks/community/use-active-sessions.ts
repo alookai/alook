@@ -6,10 +6,11 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
 import {
   useCanonicalProfilesByUserId,
-  useChannelsByIds,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
+import { useResolvedChannelTitles } from "./use-channel-title-hydration"
 import { botsOptions } from "@/lib/community/bots/bots"
+import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
 import {
   buildActiveSessionsSnapshot,
@@ -63,7 +64,7 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     for (const bot of ownedBots) {
       if (bot.isActive === false) continue
       const runtime = botRuntimeById.get(bot.id)
-      if (!runtime || !runtime.online || runtime.state === "offline") continue
+      if (!isOwnedBotRuntimeOnline(runtime)) continue
       const liveClones = filterLiveBotClones(runtime.clones, channelAccessScopes)
       for (const task of liveClones) {
         if (task.status === "working" && !isSyntheticCloneId(task.id)) ids.push(task.id)
@@ -72,7 +73,7 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
     ids.sort()
     return ids
   }, [ownedBots, botRuntimeById, channelAccessScopes])
-  const channelsById = useChannelsByIds(workingChannelIds, enabled && workingChannelIds.length > 0)
+  const channelsById = useResolvedChannelTitles(workingChannelIds, enabled && workingChannelIds.length > 0)
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
   const allSourcesSettled = enabled && botsReady && botRuntimeHydrated

@@ -27,7 +27,10 @@ import { useOptionalCommunityDbRegistry, useCanonicalCommunityProfile } from "@/
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
-import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
+import {
+  deriveBotRuntimeState,
+  isOwnedBotRuntimeOnline,
+} from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { BotMarkSticker } from "./bot-mark-sticker"
 import styles from "./profile-card.module.css"
@@ -41,6 +44,7 @@ export { resolveAuditPreviewPlacement }
 
 const absentProfileRuntimeStore = createStore({
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
+  botRuntimeHydrated: false,
 })
 
 // Live cards resolve status from the global profile map. Seed props are used
@@ -156,6 +160,10 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     ownedBotId ? (registry?.runtime.ws ?? absentProfileRuntimeStore) : absentProfileRuntimeStore,
     (state) => (ownedBotId ? state.botRuntimeById.get(ownedBotId) : undefined),
   )
+  const ownedBotRuntimeHydrated = useSelector(
+    ownedBotId ? (registry?.runtime.ws ?? absentProfileRuntimeStore) : absentProfileRuntimeStore,
+    (state) => (ownedBotId ? state.botRuntimeHydrated : false),
+  )
   const liveStatus = isScopedHidden
     ? {
         statusEmoji: data.statusEmoji !== undefined ? data.statusEmoji : (initialStatusEmoji ?? null),
@@ -169,8 +177,10 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       : undefined
   const rawPresence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
   const presence = ownedBotRuntime
-    ? (ownedBotRuntime.online && ownedBotRuntime.state !== "offline" ? "online" : "offline")
-    : rawPresence
+    ? (isOwnedBotRuntimeOnline(ownedBotRuntime) ? "online" : "offline")
+    : ownedBotId && ownedBotRuntimeHydrated
+      ? "offline"
+      : rawPresence
   const botPresence = presence === "online" || presence === "offline" ? presence : "offline"
   const isBotProfile = isScopedHidden || isExplicitHuman
     ? false
@@ -181,6 +191,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
         { statusEmoji: rawCardStatus.emoji, statusText: rawCardStatus.text },
         botPresence,
         ownedBotRuntime,
+        Boolean(ownedBotId) && ownedBotRuntimeHydrated,
       )
     : null
   const statusEmoji = cardBotState ? cardBotState.statusEmoji : rawCardStatus.emoji
@@ -190,6 +201,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     { statusEmoji: activityStatus.emoji, statusText: activityStatus.text },
     botPresence,
     ownedBotRuntime,
+    Boolean(ownedBotId) && ownedBotRuntimeHydrated,
   )
   const activityIdle = !botRuntimeState.isWorking
   useEffect(() => {

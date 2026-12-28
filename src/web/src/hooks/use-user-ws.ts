@@ -54,6 +54,7 @@ export type UseUserWsOptions = {
   onInitialAuthenticated?: () => void | Promise<void>
   onForeground?: (info?: { willReconnect?: boolean }) => void | Promise<void>
   onNetworkChange?: () => void | Promise<void>
+  onValidated?: () => void | Promise<void>
   onConnectionStateChange?: (phase: UserWsConnectionPhase) => void | Promise<void>
 }
 
@@ -85,6 +86,7 @@ function createUserWsController(
   let networkChangeDebounceTimer: ReturnType<typeof setTimeout> | null = null
   let offline = isBrowserOffline()
   let offlineCleanupApplied = false
+  let pendingOnlineValidation = false
   let activityReporter: DesktopWsActivityReporter | null = null
 
   const isBackground = () => isPageHidden() || nativeSuspended
@@ -159,6 +161,7 @@ function createUserWsController(
     onPhaseChange: (phase) =>
       runLifecycleCallback("connection-state", () => currentOptions?.onConnectionStateChange?.(phase)),
     onAuthenticated: ({ isReconnect, reconnectDurationMs }) => {
+      pendingOnlineValidation = false
       reconcileOnlineManager()
       runLifecycleCallback("authenticated", currentOptions?.onAuthenticated)
       if (!stream.isAuthenticated()) return
@@ -167,12 +170,19 @@ function createUserWsController(
       if (stream.isAuthenticated()) activityReporter?.onAuthenticated()
     },
     onValidated: ({ reconnectDurationMs }) => {
+      const fromOnline = pendingOnlineValidation
+      pendingOnlineValidation = false
       reconcileOnlineManager()
       if (reconnectDurationMs !== null) {
         runLifecycleCallback("reconnect", () => currentOptions?.onReconnect?.({ reconnectDurationMs }))
+      } else if (fromOnline) {
+        runLifecycleCallback("validated", currentOptions?.onValidated)
       }
     },
-    onDisconnect: () => runLifecycleCallback("disconnect", currentOptions?.onDisconnect),
+    onDisconnect: () => {
+      pendingOnlineValidation = false
+      runLifecycleCallback("disconnect", currentOptions?.onDisconnect)
+    },
     onSocketClosed: () => activityReporter?.onSocketClosed(),
     onClose: ({ code }) => { if (Number.isInteger(code)) recordClientErrorBreadcrumb(`ws:close:${code}`) },
     onCredentialRejected: () => {
@@ -206,12 +216,14 @@ function createUserWsController(
   })
 
   const suspend = (retireSocket: boolean) => {
+    pendingOnlineValidation = false
     validationNeeded = true
     suspendedAt ??= Date.now()
     stream.pause({ retireSocket, phase: "suspended" })
   }
 
   const suspendOffline = () => {
+    pendingOnlineValidation = false
     offline = true
     if (offlineCleanupApplied) return
     offlineCleanupApplied = true
@@ -310,6 +322,7 @@ function createUserWsController(
     if (previousViewerUserId !== nextViewerUserId) {
       previousViewerUserId = nextViewerUserId
       refetchUsed = false
+      pendingOnlineValidation = false
       wsPort = resolveLocalDefaultWsPort(useLocalServices)
       suspendedAt = null
       stream.resetAccount()
@@ -422,6 +435,7 @@ function createUserWsController(
       ["online", () => {
         if (recoverFromOfflineEdge() || isPaused() || stream.getStatus().hasPendingToken) return
         if (!stream.isAuthenticated()) return
+        pendingOnlineValidation = true
         reconcileOnlineManager()
         stream.validateConnection()
       }],
@@ -450,6 +464,7 @@ function createUserWsController(
       clearNetworkDebounce()
       connection?.removeEventListener?.("change", onBrowserNetworkChange)
       lastNetworkRecoveryAt = null
+      pendingOnlineValidation = false
       nativeSuspended = false
       suspendedAt = null
       toggle("removeEventListener")
