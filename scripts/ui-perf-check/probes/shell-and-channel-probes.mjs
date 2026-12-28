@@ -1,35 +1,22 @@
 import {
-  analyzeBootApis,
-  analyzeBootBundle,
-  analyzeListScaling,
-  analyzeLiveCssom,
   analyzeNavigationLeak,
   analyzeResizeGeometry,
   analyzeSidebarDragGeometry,
-  collectBootJsChunks,
-  collectLiveCssomSnapshot,
   sampleCdpMetrics,
   settleFrames,
   withCdpTrace,
 } from '../lib.mjs'
 import {
   alookConfig,
-  COLD_SWITCH_WATERFALL_BUDGET,
-  COMMUNITY_BOOT_API_BUDGET,
-  COMMUNITY_BOOT_API_RULE_IDS,
-  COMMUNITY_BOOT_BUNDLE_RULE_ID,
-  COMMUNITY_BOOT_JS_BUDGET,
-  COMMUNITY_LIVE_ROOT_HAS_PATTERN,
-  COMMUNITY_UNRELATED_CONTAINER_PATTERN,
   LEAK_PROBE_STEADY_BUDGET,
   RICH_PREVIEW_REVISIT_FLOOR_BUDGET,
 } from '../config.mjs'
 import {
+  analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
   analyzeRichPreviewRevisitFloor,
   analyzeWarmSwitchFloor,
-  collectApiRequestsDuring,
   INBOX_ERROR_SELECTOR,
   INBOX_SKELETON_SELECTOR,
   MENTION_OPTION_SELECTOR,
@@ -42,8 +29,14 @@ import {
   waitForRichPreviewReady,
   WARM_SWITCH_SKELETON_SELECTOR,
 } from './journey-floor-analyzers.mjs'
+export {
+  collectCommunityBootJsChunks,
+  collectMessageListScalingSnapshot,
+  runBootAndScalingProbes,
+} from './boot-and-cold-switch-probes.mjs'
 
 export {
+  analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
   analyzeRichPreviewRevisitFloor,
@@ -152,106 +145,6 @@ export async function waitForPainted(page, channelId, minRows = 5) {
     { timeout: 30000 },
   )
   await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
-}
-
-export async function collectCommunityBootJsChunks(page) {
-  return collectBootJsChunks(page, {
-    chunkPrefix: '/_next/static/chunks/',
-    chunkExtension: '.js',
-  })
-}
-
-export async function collectMessageListScalingSnapshot(page, channelId = null) {
-  return page.evaluate((cid) => {
-    const surface = cid
-      ? document.querySelector(`[data-slot="community-conversation-surface"][data-channel-id="${cid}"]`)
-      : document.querySelector('[data-slot="community-conversation-surface"]')
-    const scroller = surface?.querySelector('[data-testid="community-message-scroller"]')
-      ?? document.querySelector('[data-testid="community-message-scroller"]')
-    return {
-      domNodes: scroller ? scroller.getElementsByTagName('*').length : 0,
-      mountedRows: scroller ? scroller.querySelectorAll('[data-msg-id]').length : 0,
-    }
-  }, channelId)
-}
-
-export async function runBootAndScalingProbes({
-  page,
-  baseUrl,
-  dataset,
-  coveredSurfaces,
-  scalingProbes,
-}) {
-  const smallUrl = `${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.smallCh}`
-  const baseOrigin = new URL(baseUrl).origin
-  const bootApiRequests = await collectApiRequestsDuring(page, baseOrigin, async () => {
-    await page.goto(smallUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
-    await waitForPainted(page, dataset.serverA.smallCh, 5)
-    await settleFrames(page, 4)
-  })
-  const bootChunks = await collectCommunityBootJsChunks(page)
-  const communityBootBundle = analyzeBootBundle({
-    route: '/c',
-    chunks: bootChunks,
-    budget: COMMUNITY_BOOT_JS_BUDGET,
-    ruleId: COMMUNITY_BOOT_BUNDLE_RULE_ID,
-  })
-  const communityBootApis = analyzeBootApis({
-    route: '/c/channels/*',
-    requests: bootApiRequests,
-    budget: COMMUNITY_BOOT_API_BUDGET,
-    apiLabel: '/api/community/*',
-    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
-  })
-  const smallSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.smallCh)
-
-  const coldSwitchRequests = await collectApiRequestsDuring(
-    page,
-    baseOrigin,
-    async () => {
-      await page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).click()
-      await waitForPainted(page, dataset.serverA.largeCh, 5)
-      await settleFrames(page, 4)
-    },
-    { slicePreviousEntries: true },
-  )
-  const coldSwitchWaterfall = analyzeBootApis({
-    route: '/c/channels/* (cold switch)',
-    requests: coldSwitchRequests,
-    budget: COLD_SWITCH_WATERFALL_BUDGET,
-    apiLabel: '/api/community/*',
-    ruleIds: COMMUNITY_BOOT_API_RULE_IDS,
-  })
-  communityBootApis.serialWaterfalls.push(...coldSwitchWaterfall.serialWaterfalls)
-  communityBootApis.errorResponses.push(...coldSwitchWaterfall.errorResponses)
-  communityBootApis.hazards.push(...coldSwitchWaterfall.hazards)
-  const largeSnap = await collectMessageListScalingSnapshot(page, dataset.serverA.largeCh)
-
-  coveredSurfaces.add('channel_message_list')
-  scalingProbes.push(
-    analyzeListScaling({
-      surface: 'channel_message_list',
-      smallItems: dataset.smallCount,
-      smallDomNodes: smallSnap.domNodes,
-      smallMountedRows: smallSnap.mountedRows,
-      largeItems: dataset.largeCount,
-      largeDomNodes: largeSnap.domNodes,
-      largeMountedRows: largeSnap.mountedRows,
-    }),
-  )
-
-  coveredSurfaces.add('community_shell_cssom')
-  const liveCssom = await collectLiveCssomSnapshot(page, {
-    rootHasPattern: COMMUNITY_LIVE_ROOT_HAS_PATTERN,
-    unrelatedContainerPattern: COMMUNITY_UNRELATED_CONTAINER_PATTERN,
-  })
-  const cssomAnalysis = analyzeLiveCssom({
-    route: '/c',
-    rootHasRules: liveCssom.rootHasRules,
-    leakedContainerRules: liveCssom.leakedContainerRules,
-  })
-
-  return { communityBootBundle, communityBootApis, cssomAnalysis }
 }
 
 export async function runChannelInteractionProbes({

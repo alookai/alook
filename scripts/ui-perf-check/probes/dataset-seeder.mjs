@@ -293,7 +293,9 @@ export async function seedDataset(baseUrl, root) {
   const largeCh = serverA.channels.find(c => c.name === 'perf-large')
   const betaCh = serverA.channels.find(c => c.name === 'beta-dense')
   const designReviewCh = serverA.channels.find(c => c.name === 'design-review')
+  const releaseOpsCh = serverA.channels.find(c => c.name === 'release-ops')
   const serverBCh = serverB.channels.find(c => c.name === 'perf-large')
+  const serverBBetaCh = serverB.channels.find(c => c.name === 'beta-dense')
 
   const smallMsgs = await seedMessages(smallCh.id, 25, [owner, peer1, peer2])
   const latestSmallMsg = [...smallMsgs].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).at(-1)
@@ -319,7 +321,13 @@ export async function seedDataset(baseUrl, root) {
       { pace: true },
     )
   }
+  if (releaseOpsCh) {
+    await seedMessages(releaseOpsCh.id, 15, [owner, peer1, peer2])
+  }
   await seedMessages(serverBCh.id, 50, [owner, peer1, peer2])
+  if (serverBBetaCh) {
+    await seedMessages(serverBBetaCh.id, 15, [owner, peer1, peer2])
+  }
   await seedMessages(dm1.id, 40, [owner, peer1])
   await seedMessages(dm2.id, 40, [owner, peer2])
 
@@ -522,6 +530,7 @@ export async function seedDataset(baseUrl, root) {
       betaCh: betaCh.id,
       htmlPreviewAttachmentId,
       docsCh: designReviewCh?.id ?? null,
+      releaseOpsCh: releaseOpsCh?.id ?? null,
       docsPageId,
       docsBytes,
       forumCh: forumCh.id,
@@ -529,7 +538,7 @@ export async function seedDataset(baseUrl, root) {
       threadAnchorMsgId: anchor?.id ?? null,
       threadId,
     },
-    serverB: { id: serverB.id, largeCh: serverBCh.id },
+    serverB: { id: serverB.id, largeCh: serverBCh.id, betaCh: serverBBetaCh?.id ?? null },
     railFolder,
     dm1: dm1.id,
     dm2: dm2.id,

@@ -4,6 +4,8 @@ import {
   settleFrames,
 } from '../lib.mjs'
 import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
+import { communityHeaders, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
+import { analyzeThemeSwitchFloor } from './journey-floor-analyzers.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -152,6 +154,335 @@ export async function runOfflineMachineAlertProbe({
       budget: LEAK_PROBE_STEADY_BUDGET,
     }),
   )
+}
+
+export async function createLiveActiveSessionsFixture({
+  baseUrl,
+  httpClientFactory = url => new HttpClient(url),
+  webSocketFactory = (url, opts) => new globalThis.WebSocket(url, opts),
+  fetchFn = globalThis.fetch,
+  pollDelayMs = 100,
+}) {
+  const owner = httpClientFactory(baseUrl)
+  await owner.auth(OWNER_EMAIL, 'PerfCheck Owner')
+
+  const pair = await owner.req('POST', '/api/community/machines/pair')
+  if (!pair?.tokenId) return null
+
+  const activateRes = await fetchFn(`${baseUrl}/api/community/daemon/activate`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${pair.tokenId}`,
+      ...communityHeaders(baseUrl),
+    },
+    body: JSON.stringify({
+      hostname: 'perf-active-host',
+      platform: 'darwin',
+      arch: 'arm64',
+      runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
+    }),
+  })
+  if (!activateRes.ok) return null
+  const activated = await activateRes.json()
+  const machineId = activated?.machineId ?? null
+  const credential = activated?.credential ?? null
+  if (!machineId || !credential) return null
+
+  const wsUrl = `${baseUrl.replace(/^http/, 'ws')}/api/ws/community-machine`
+  const socket = webSocketFactory(wsUrl, {
+    headers: { authorization: `Bearer ${credential}` },
+  })
+  let botId = null
+  const cleanup = async () => {
+    try {
+      if (socket.readyState === 0 || socket.readyState === 1) {
+        const closed = new Promise(resolveClose => {
+          const timer = setTimeout(resolveClose, 2000)
+          socket.addEventListener('close', () => {
+            clearTimeout(timer)
+            resolveClose()
+          }, { once: true })
+        })
+        socket.close()
+        await closed
+      }
+    } catch {}
+    if (botId) {
+      await owner.req('DELETE', `/api/community/bots/${encodeURIComponent(botId)}`).catch(() => {})
+    }
+    await owner.req('DELETE', `/api/community/machines/${encodeURIComponent(machineId)}`).catch(() => {})
+  }
+
+  try {
+    await new Promise((resolveOpen, rejectOpen) => {
+      const timer = setTimeout(() => rejectOpen(new Error('Active sessions WS open timeout')), 10000)
+      socket.addEventListener('open', () => {
+        clearTimeout(timer)
+        resolveOpen()
+      }, { once: true })
+      socket.addEventListener('error', err => {
+        clearTimeout(timer)
+        rejectOpen(err instanceof Error ? err : new Error('Active sessions WS error'))
+      }, { once: true })
+    })
+
+    socket.send(JSON.stringify({
+      type: 'ready',
+      hostname: 'perf-active-host',
+      platform: 'darwin',
+      arch: 'arm64',
+      osRelease: '24.0',
+      daemonVersion: '0.1.84',
+      runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
+      runningAgents: [],
+      capabilities: ['control-heartbeat-v1'],
+    }))
+
+    for (let i = 0; i < 30; i += 1) {
+      const current = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
+      if ((current?.machines ?? []).some(m => m.id === machineId && m.status === 'online')) break
+      if (pollDelayMs > 0) await new Promise(r => setTimeout(r, pollDelayMs))
+    }
+
+    const createdBot = await owner.req('POST', '/api/community/bots', {
+      name: 'PerfActiveBot',
+      machineId,
+      runtime: 'codex-cli',
+    })
+    botId = createdBot?.bot?.id ?? null
+    if (!botId) {
+      await cleanup()
+      return null
+    }
+
+    const nowIso = new Date().toISOString()
+    socket.send(JSON.stringify({
+      type: 'agent_activity',
+      agentId: botId,
+      state: 'running',
+      mainState: 'running',
+      clones: [
+        {
+          handle: 'PerfActiveBot#0001',
+          purpose: 'PerfCheck active task',
+          status: 'working',
+          createdAt: nowIso,
+          workingSince: nowIso,
+          backend: 'codex-cli',
+        },
+      ],
+    }))
+    return { botId, machineId, cleanup }
+  } catch (err) {
+    await cleanup()
+    throw err
+  }
+}
+
+export async function runActiveSessionsPopoverProbe({
+  page,
+  cdp,
+  baseUrl,
+  coveredSurfaces,
+  scenarioTraces,
+  leakProbes,
+  setupActiveSessionFn = createLiveActiveSessionsFixture,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withAlookCdpTrace,
+  sampleCdpMetricsFn = sampleCdpMetrics,
+}) {
+  const fixture = await setupActiveSessionFn({ baseUrl })
+  if (!fixture) return
+
+  const triggerBtn = page.locator('[data-testid="community-server-rail-active-sessions"]').first()
+  const popover = page.locator('[data-testid="community-server-rail-active-sessions-popover"]').first()
+  const closeBtn = page.locator('[data-testid="community-server-rail-active-sessions-close"]').first()
+
+  const closePopover = async () => {
+    if (await closeBtn.isVisible().catch(() => false)) {
+      await closeBtn.click()
+    } else if (await popover.isVisible().catch(() => false)) {
+      await triggerBtn.click().catch(() => {})
+    }
+    await popover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+    if (page.mouse?.move) await page.mouse.move(4, 4)
+    await settleFramesFn(page, 2)
+  }
+
+  const openPopover = async () => {
+    await triggerBtn.click()
+    await popover.waitFor({ state: 'visible', timeout: 8000 })
+    await closeBtn.waitFor({ state: 'visible', timeout: 8000 })
+    await settleFramesFn(page, 2)
+  }
+
+  const ensureClosed = async () => {
+    if (await popover.isVisible().catch(() => false)) {
+      await closePopover()
+    }
+  }
+
+  try {
+    await triggerBtn.waitFor({ state: 'visible', timeout: 15000 })
+    await settleFramesFn(page, 2)
+
+    await openPopover()
+    await closePopover()
+
+    coveredSurfaces.add('active_sessions_popover')
+    const { analysis } = await withCdpTraceFn(
+      cdp,
+      page,
+      'active_sessions_popover_toggle',
+      async () => {
+        await openPopover()
+        await closePopover()
+      },
+      { beforeRetry: ensureClosed },
+    )
+    scenarioTraces.push(analysis)
+
+    const sessionSamples = []
+    for (let c = 1; c <= 4; c += 1) {
+      await openPopover()
+      await closePopover()
+      const m = await sampleCdpMetricsFn(cdp)
+      sessionSamples.push({ cycle: c, ...m })
+    }
+    leakProbes.push(
+      analyzeNavigationLeak({
+        cycleName: 'active_sessions_popover_open_close',
+        samples: sessionSamples,
+        budget: LEAK_PROBE_STEADY_BUDGET,
+      }),
+    )
+  } finally {
+    await ensureClosed().catch(() => {})
+    await fixture.cleanup().catch(() => {})
+    await triggerBtn.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+    await settleFramesFn(page, 2)
+  }
+}
+
+export async function runThemeSwitchProbe({
+  page,
+  cdp,
+  coveredSurfaces,
+  scenarioTraces,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withAlookCdpTrace,
+  transitionWaitMs = 520,
+}) {
+  const settingsBtn = page.locator('[data-testid="community-user-settings-open"]').first()
+  if ((await settingsBtn.count()) === 0) return
+
+  const settingsShell = page.locator('[data-testid="community-settings-shell"]').first()
+  const settingsClose = page.locator('[data-testid="community-settings-close"]').first()
+  const appearanceTab = page.locator('[data-testid="community-settings-tab-appearance"]').first()
+  const lightBtn = page.locator('[data-testid="community-settings-shell"] button:has-text("Light")').first()
+  const darkBtn = page.locator('[data-testid="community-settings-shell"] button:has-text("Dark")').first()
+
+  const readRootThemeState = () => page.evaluate(() => {
+    const root = document.documentElement
+    return {
+      hasDarkClass: root.classList.contains('dark'),
+      hasLightClass: root.classList.contains('light'),
+      colorMode: root.getAttribute('data-color-mode'),
+      tnMode: root.getAttribute('data-tn-mode'),
+      colorScheme: root.style.colorScheme || '',
+    }
+  })
+
+  const switchToMode = async (targetMode) => {
+    const btn = targetMode === 'dark' ? darkBtn : lightBtn
+    await btn.click()
+    await page.waitForFunction(
+      expected => {
+        const root = document.documentElement
+        return root.classList.contains(expected)
+          && root.getAttribute('data-color-mode') === expected
+      },
+      targetMode,
+      { timeout: 5000 },
+    ).catch(() => {})
+    if (transitionWaitMs > 0) await page.waitForTimeout(transitionWaitMs)
+    await settleFramesFn(page, 2)
+
+    const state = await readRootThemeState()
+    const mismatches = []
+    const expectedClassOk = targetMode === 'dark' ? state.hasDarkClass : state.hasLightClass
+    if (!expectedClassOk) mismatches.push(`missing html.${targetMode}`)
+    if (state.colorMode !== targetMode) {
+      mismatches.push(`data-color-mode=${state.colorMode ?? 'null'} (expected ${targetMode})`)
+    }
+    if (state.tnMode !== targetMode) {
+      mismatches.push(`data-tn-mode=${state.tnMode ?? 'null'} (expected ${targetMode})`)
+    }
+    if (state.colorScheme && !state.colorScheme.includes(targetMode)) {
+      mismatches.push(`colorScheme=${state.colorScheme} (expected ${targetMode})`)
+    }
+    return { ok: mismatches.length === 0, mismatches }
+  }
+
+  let initialMode = 'light'
+  try {
+    await settingsBtn.click()
+    await settingsShell.waitFor({ state: 'visible', timeout: 8000 })
+    await appearanceTab.click()
+    await darkBtn.waitFor({ state: 'visible', timeout: 8000 })
+    await settleFramesFn(page, 2)
+
+    initialMode = (await readRootThemeState()).hasDarkClass ? 'dark' : 'light'
+
+    await switchToMode('dark')
+    await switchToMode('light')
+
+    const ensureLightMode = async () => {
+      const state = await readRootThemeState()
+      if (state.hasDarkClass || state.colorMode !== 'light') {
+        await switchToMode('light')
+      }
+    }
+
+    coveredSurfaces.add('theme_switch')
+    const attemptFloors = []
+    const { result: floorResult, analysis } = await withCdpTraceFn(
+      cdp,
+      page,
+      'theme_switch',
+      async () => {
+        const toDark = await switchToMode('dark')
+        const toLight = await switchToMode('light')
+        const floor = analyzeThemeSwitchFloor({
+          scenario: 'theme_switch',
+          transitionsCompleted: Number(toDark.ok) + Number(toLight.ok),
+          expectedTransitions: 2,
+          modeMismatches: [...toDark.mismatches, ...toLight.mismatches],
+        })
+        attemptFloors.push(floor)
+        return floor
+      },
+      { beforeRetry: ensureLightMode },
+    )
+    const selectedFloor =
+      floorResult && typeof floorResult === 'object' && Array.isArray(floorResult.hazards)
+        ? floorResult
+        : (attemptFloors.at(-1) ?? null)
+    if (selectedFloor) {
+      analysis.themeSwitchFloor = selectedFloor
+      analysis.hazards.push(...selectedFloor.hazards)
+    }
+    scenarioTraces.push(analysis)
+  } finally {
+    if (initialMode === 'dark') {
+      await switchToMode('dark').catch(() => {})
+    }
+    if (await settingsShell.isVisible().catch(() => false)) {
+      await settingsClose.click().catch(() => {})
+      await settingsShell.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
+      await settleFramesFn(page, 2)
+    }
+  }
 }
 
 export async function runServerRailFolderProbe({

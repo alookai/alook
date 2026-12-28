@@ -207,16 +207,34 @@ export async function runInboxChannelJumpProbe({
     await settleFramesFn(page, 2)
   }
 
-  const preferredSel = dataset.serverA.betaCh
-    ? `[data-deck-active="true"] [data-testid="community-inbox-unread-channel-${dataset.serverA.betaCh}"]`
+  const preferredChannelId = dataset.serverA.betaCh ?? null
+  const preferredSel = preferredChannelId
+    ? `[data-deck-active="true"] [data-testid="community-inbox-unread-channel-${preferredChannelId}"]`
     : null
-  const excludedSelectors = [dataset.serverA.largeCh, dataset.serverA.forumCh]
+  const baseExcludedIds = [dataset.serverA.largeCh, dataset.serverA.forumCh, dataset.serverA.docsCh]
     .filter(Boolean)
-    .map(id => `:not([data-testid="community-inbox-unread-channel-${id}"])`)
-    .join('')
-  const fallbackSel = `[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]${excludedSelectors}`
+  const attemptedChannelIds = new Set()
+  const buildFallbackSelectors = () => {
+    const excludedIds = [...new Set([...baseExcludedIds, ...attemptedChannelIds])]
+    const notChannel = excludedIds
+      .map(id => `:not([data-testid="community-inbox-unread-channel-${id}"])`)
+      .join('')
+    const notDm = excludedIds
+      .map(id => `:not([data-testid="community-inbox-unread-dm-${id}"])`)
+      .join('')
+    return {
+      channelSel: `[data-deck-active="true"] [data-testid^="community-inbox-unread-channel-"]${notChannel}`,
+      dmSel: `[data-deck-active="true"] [data-testid^="community-inbox-unread-dm-"]${notDm}`,
+    }
+  }
   const nextDot = page.locator('[data-testid="community-inbox-deck-dots"] button[aria-current="true"] + button').first()
   const firstDot = page.locator('[data-testid="community-inbox-deck-dots"] button').first()
+  const rewindDeck = async () => {
+    if (await firstDot.count()) {
+      await firstDot.click()
+      await waitForDeckSettled()
+    }
+  }
   const stepToMatch = async (sel) => {
     const loc = page.locator(sel).first()
     if (await loc.count()) return loc
@@ -236,13 +254,16 @@ export async function runInboxChannelJumpProbe({
     await page.locator(INBOX_SKELETON_SELECTOR).first().waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {})
     await waitForDeckSettled()
 
-    let channelLink = preferredSel ? await stepToMatch(preferredSel) : null
+    const canUsePreferred = Boolean(preferredSel && !attemptedChannelIds.has(preferredChannelId))
+    let channelLink = canUsePreferred ? await stepToMatch(preferredSel) : null
     if (!channelLink) {
-      if (await firstDot.count()) {
-        await firstDot.click()
-        await waitForDeckSettled()
+      const { channelSel, dmSel } = buildFallbackSelectors()
+      await rewindDeck()
+      channelLink = await stepToMatch(channelSel)
+      if (!channelLink) {
+        await rewindDeck()
+        channelLink = await stepToMatch(dmSel)
       }
-      channelLink = await stepToMatch(fallbackSel)
     }
     if (!channelLink) {
       await ensureClosed()
@@ -250,7 +271,7 @@ export async function runInboxChannelJumpProbe({
     }
 
     const testId = await channelLink.getAttribute('data-testid')
-    const targetChannelId = testId?.replace('community-inbox-unread-channel-', '') ?? null
+    const targetChannelId = testId?.replace(/^community-inbox-unread-(?:channel|dm)-/, '') ?? null
     if (!targetChannelId) {
       await ensureClosed()
       return null
@@ -314,6 +335,7 @@ export async function runInboxChannelJumpProbe({
     async () => {
       settledCurrentTarget = false
       const { channelLink, targetChannelId } = target
+      attemptedChannelIds.add(targetChannelId)
       const blockingMessageRequests = []
       const onRequest = req => {
         if (req.method() !== 'GET') return

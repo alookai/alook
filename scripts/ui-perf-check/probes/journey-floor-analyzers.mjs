@@ -1,4 +1,4 @@
-import { INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
+import { COLD_CHANNEL_SWITCH_BUDGET, INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
 
 export const WARM_SWITCH_SKELETON_SELECTOR =
   '[data-message-list-skeleton], [data-slot="community-conversation-surface"] [data-slot="skeleton"]:not([data-html-preview] [data-slot="skeleton"])'
@@ -15,6 +15,72 @@ export const RICH_PREVIEW_SKELETON_SELECTOR =
   '[data-html-preview] [data-slot="skeleton"], [data-html-preview][data-html-preview-status="loading"]'
 export const RICH_PREVIEW_FRAME_SELECTOR =
   '[data-html-preview][data-html-preview-status="ready"], iframe[data-testid^="community-html-preview-frame-"]'
+
+export function analyzeColdChannelSwitchFloor({
+  scenario = 'cold_channel_switch',
+  clickToPaintMs = 0,
+  budget = COLD_CHANNEL_SWITCH_BUDGET,
+}) {
+  const roundedMs = Math.round(Number(clickToPaintMs ?? 0) * 100) / 100
+  const maxClickToPaintMs = Number(budget?.maxClickToPaintMs ?? COLD_CHANNEL_SWITCH_BUDGET.maxClickToPaintMs)
+  const hazards = []
+  if (roundedMs > maxClickToPaintMs) {
+    hazards.push({
+      ruleId: 'runtime-cold-channel-switch-budget',
+      category: 'cold-channel-switch-floor',
+      severity: 'error',
+      scenario,
+      clickToPaintMs: roundedMs,
+      maxClickToPaintMs,
+      reason:
+        `Cold channel switch "${scenario}" took ${roundedMs}ms click-to-paint ` +
+        `(budget: <= ${maxClickToPaintMs}ms).`,
+    })
+  }
+  return {
+    scenario,
+    clickToPaintMs: roundedMs,
+    budget: { maxClickToPaintMs },
+    hazards,
+  }
+}
+
+export function analyzeThemeSwitchFloor({
+  scenario = 'theme_switch',
+  transitionsCompleted = 0,
+  expectedTransitions = 2,
+  modeMismatches = [],
+}) {
+  const hazards = []
+  if (transitionsCompleted < expectedTransitions) {
+    hazards.push({
+      ruleId: 'runtime-theme-switch-incomplete',
+      category: 'theme-switch-floor',
+      severity: 'error',
+      scenario,
+      transitionsCompleted,
+      expectedTransitions,
+      reason: `Theme switch "${scenario}" completed ${transitionsCompleted}/${expectedTransitions} mode transitions.`,
+    })
+  }
+  if (modeMismatches.length > 0) {
+    hazards.push({
+      ruleId: 'runtime-theme-switch-mode-mismatch',
+      category: 'theme-switch-floor',
+      severity: 'error',
+      scenario,
+      modeMismatches,
+      reason: `Theme switch "${scenario}" observed root attribute/class drift: ${modeMismatches.join('; ')}.`,
+    })
+  }
+  return {
+    scenario,
+    transitionsCompleted,
+    expectedTransitions,
+    modeMismatches,
+    hazards,
+  }
+}
 
 export function analyzeInboxJumpFloor({
   scenario = 'inbox_channel_jump',
