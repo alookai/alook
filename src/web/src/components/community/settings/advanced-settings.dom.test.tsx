@@ -8,12 +8,21 @@ import { AdvancedSettings } from "./user-settings"
 const cache = vi.hoisted(() => ({
   clearAll: vi.fn(),
   size: vi.fn(),
+  mediaClearAll: vi.fn(),
+  mediaSize: vi.fn(),
 }))
 
 vi.mock("@/lib/query-persister", () => ({
   clearAllPersistedCaches: cache.clearAll,
   getPersistedCacheSizeBytes: cache.size,
-  formatBytes: (bytes: number) => bytes === 1536 ? "1.5 KB" : `${bytes} B`,
+  formatBytes: (bytes: number) => bytes === 1536 ? "1.5 KB" : bytes === 4096 ? "4 KB" : `${bytes} B`,
+}))
+
+vi.mock("@/lib/media-cache", () => ({
+  mediaCache: {
+    getUsageBytes: cache.mediaSize,
+    clearAll: cache.mediaClearAll,
+  },
 }))
 
 vi.mock("@/components/ui/confirm-dialog", () => ({
@@ -31,6 +40,10 @@ describe("AdvancedSettings cache size", () => {
   beforeEach(() => {
     cache.clearAll.mockReset()
     cache.size.mockReset()
+    cache.mediaClearAll.mockReset()
+    cache.mediaSize.mockReset()
+    cache.mediaSize.mockResolvedValue(0)
+    cache.mediaClearAll.mockResolvedValue(undefined)
   })
 
   afterEach(() => {
@@ -85,7 +98,55 @@ describe("AdvancedSettings cache size", () => {
 
     await waitFor(() => {
       expect(cache.clearAll).toHaveBeenCalledOnce()
+      expect(cache.mediaClearAll).not.toHaveBeenCalled()
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("0 B")
+    })
+  })
+
+  it("measures and clears cached images independently of temporary files", async () => {
+    const user = setupUser()
+    let resolveMediaSize!: (bytes: number) => void
+    cache.size.mockResolvedValue(1536)
+    cache.mediaSize
+      .mockReturnValueOnce(new Promise<number>((resolve) => { resolveMediaSize = resolve }))
+      .mockResolvedValue(0)
+
+    render(<AdvancedSettings />)
+
+    expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("Calculating…")
+    resolveMediaSize(4096)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("1.5 KB")
+      expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("4 KB")
+    })
+
+    await user.click(screen.getByTestId(tid.settingsMediaCacheClear))
+
+    await waitFor(() => {
+      expect(cache.mediaClearAll).toHaveBeenCalledOnce()
+      expect(cache.clearAll).not.toHaveBeenCalled()
+      expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("0 B")
+      expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("1.5 KB")
+    })
+  })
+
+  it("shows unavailable and plain error guidance when cached images fail to read or clear", async () => {
+    const user = setupUser()
+    cache.size.mockResolvedValue(0)
+    cache.mediaSize.mockRejectedValue(new Error("IndexedDB unavailable"))
+    cache.mediaClearAll.mockRejectedValue(new Error("IndexedDB transaction aborted"))
+
+    render(<AdvancedSettings />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("Unavailable")
+    })
+
+    await user.click(screen.getByRole("button", { name: "Clear cached images" }))
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Couldn’t finish clearing cached images. Refresh the page and try again.",
+      )
     })
   })
 })

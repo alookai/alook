@@ -30,7 +30,12 @@ import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
 import { registerAccountCacheResetHook, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
-import { clearKnownLoadedImageSources } from "@/components/remote-image/remote-image-attempt"
+import {
+  clearKnownLoadedImageSources,
+  MediaCacheAdapterContext,
+  registerMediaCacheAdapter,
+  type MediaCacheAdapter,
+} from "@/components/remote-image/remote-image-attempt"
 import { clearDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding"
 import { isCommunityAccountCleanForAutoReload } from "@/lib/community/auto-reload-cleanliness"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
@@ -217,10 +222,22 @@ function ScopedQueryProvider({
       await settleRestoredAccount({}, false)
     },
   })
+  const mediaCacheAdapter = useMemo<MediaCacheAdapter | null>(() => (
+    userId
+      ? {
+          canCacheUrl: (url) => mediaCache.canonicalizeUrl(url) !== null,
+          peekObjectUrl: (url) => mediaCache.peekObjectUrl(userId, url),
+          readCachedObjectUrl: (url) => mediaCache.readCachedObjectUrl(userId, url),
+          warmCache: (url) => { void mediaCache.warmCache(userId, url) },
+        }
+      : null
+  ), [userId])
   useLayoutEffect(() => {
     bindAccountLocalStorageOwner(userId)
     communityDb.bindAuthentication(sessionViewer, persister.retireAccount, persister.retireChannels, persister.retireAuxiliaryScopes, persister.captureAuxiliaryReadEpoch)
-  }, [communityDb, sessionViewer, persister, userId])
+    if (!mediaCacheAdapter) return
+    return registerMediaCacheAdapter(mediaCacheAdapter)
+  }, [communityDb, mediaCacheAdapter, sessionViewer, persister, userId])
   useLayoutEffect(() => {
     if (!communityDb.confirmAuthentication()) return
     void queryClient.invalidateQueries(
@@ -308,16 +325,18 @@ function ScopedQueryProvider({
 
   return (
     <QueryClientProvider client={queryClient}>
-      <IsRestoringProvider value={isRestoring}>
-        {active && !identityChanged ? <CommunityDbRuntime
-          onRestoreComplete={restoreGate.release}
-          queryClient={queryClient}
-          registry={communityDb}
-        >
-          {children}
-          {showDevtools ? <ReactQueryDevtools initialIsOpen={false} /> : null}
-        </CommunityDbRuntime> : null}
-      </IsRestoringProvider>
+      <MediaCacheAdapterContext value={mediaCacheAdapter}>
+        <IsRestoringProvider value={isRestoring}>
+          {active && !identityChanged ? <CommunityDbRuntime
+            onRestoreComplete={restoreGate.release}
+            queryClient={queryClient}
+            registry={communityDb}
+          >
+            {children}
+            {showDevtools ? <ReactQueryDevtools initialIsOpen={false} /> : null}
+          </CommunityDbRuntime> : null}
+        </IsRestoringProvider>
+      </MediaCacheAdapterContext>
     </QueryClientProvider>
   )
 }

@@ -3,9 +3,9 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { CommunityProfile } from "@/lib/community/models/people"
 
-import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
-import { useEffect, useLayoutEffect } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { useEffect } from "react"
+import { useMutation } from "@tanstack/react-query"
 import { toastApiError } from "@/lib/api/client"
 import {
   User,
@@ -30,11 +30,8 @@ import { useTransientState } from "@/hooks/use-transient-state"
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { PrivacyPolicyContent } from "@/components/privacy/privacy-policy-content"
 import { TermsContent } from "@/components/terms/terms-content"
-import {
-  clearAllPersistedCaches,
-  formatBytes,
-  getPersistedCacheSizeBytes,
-} from "@/lib/query-persister"
+import { formatBytes } from "@/lib/query-persister"
+import { useStorageSettings, type StorageSizeState } from "@/hooks/community/use-storage-settings"
 import { tid } from "@/lib/community/testids"
 import { Avatar } from "../community-avatar"
 import { StatusEditor, hasStatus } from "../social/status-editor"
@@ -94,7 +91,11 @@ const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
   { value: "terms", label: "Terms of Service", icon: FileText },
 ]
 
-const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const
+function formatStorageSize(state: StorageSizeState): string {
+  if (state === "loading") return "Calculating…"
+  if (state === "unavailable") return "Unavailable"
+  return formatBytes(state)
+}
 
 function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSION }: { webVersion?: string }) {
   if (!webVersion) return null
@@ -110,87 +111,68 @@ function AdvancedVersionFooter({ webVersion = process.env.NEXT_PUBLIC_APP_VERSIO
 }
 
 export function AdvancedSettings({ showVersionFooter = true }: { showVersionFooter?: boolean } = {}) {
-  const [confirmOpen, setConfirmOpen] = useAtom(useCreateAtom(false))
-  const [clearError, setClearError] = useAtom(useCreateAtom<string | null>(null))
-  const queryClient = useQueryClient()
-  const size = useQuery({ queryKey: CACHE_SIZE_QUERY_KEY, queryFn: ({ signal }) => getPersistedCacheSizeBytes(signal), retry: false, staleTime: 0 })
-  const clear = useMutation({ mutationFn: clearAllPersistedCaches })
-  const clearing = clear.isPending
-  const cacheSize = size.isPending ? "loading" : size.isError ? "unavailable" : size.data
-  const view = useCreateStore({ active: true, generation: 0 })
-
-  useLayoutEffect(() => {
-    view.setState((state) => ({ ...state, active: true }))
-    return () => view.setState((state) => ({ active: false, generation: state.generation + 1 }))
-  }, [view])
+  const storage = useStorageSettings()
 
   return (
     <>
       <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={(o) => { if (!o) setConfirmOpen(false) }}
+        open={storage.confirmTemporaryClearOpen}
+        onOpenChange={(open) => { if (!open) storage.setConfirmTemporaryClearOpen(false) }}
         title="Clear temporary files?"
         description="Deletes saved copies on this device to free space or fix loading glitches. Your messages stay safe and reload automatically."
         confirmLabel="Clear temporary files"
         loadingLabel="Clearing..."
-        loading={clearing}
-        onConfirm={async () => {
-          setClearError(null)
-          const generation = view.get().generation
-          const query = queryClient.getQueryCache().find({ queryKey: CACHE_SIZE_QUERY_KEY, exact: true })
-          const assertActive = () => {
-            const state = view.get()
-            if (!state.active || state.generation !== generation) throw new DOMException("Retired cache settings view", "AbortError")
-          }
-          try {
-            await queryClient.cancelQueries({ queryKey: CACHE_SIZE_QUERY_KEY, exact: true })
-            assertActive()
-            await clear.mutateAsync()
-            assertActive()
-            if (query && queryClient.getQueryCache().find({ queryKey: CACHE_SIZE_QUERY_KEY, exact: true }) === query) await queryClient.refetchQueries({ queryKey: CACHE_SIZE_QUERY_KEY, exact: true })
-            assertActive()
-            setConfirmOpen(false)
-          } catch (error) {
-            try { assertActive() } catch { return }
-            if (error instanceof DOMException && error.name === "AbortError") return
-            const rawMsg = error instanceof DOMException
-              ? ""
-              : error instanceof Error
-                ? error.message.trim()
-                : ""
-            const clearErr = !rawMsg || /indexeddb|cachestorage/i.test(rawMsg)
-              ? "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again."
-              : rawMsg
-            setClearError(clearErr)
-            setConfirmOpen(false)
-          }
-        }}
+        loading={storage.clearingTemporaryFiles}
+        onConfirm={storage.clearTemporaryFiles}
       />
       <div className="flex min-h-full w-full flex-col">
-        <section className="space-y-3">
-          <div className="flex items-baseline justify-between gap-4">
-            <h2 className="text-base font-medium tracking-tight">Temporary files</h2>
-            <span
-              data-testid={tid.settingsCacheSize}
-              className="font-mono text-sm tabular-nums text-foreground"
-            >
-              {cacheSize === "loading"
-                ? "Calculating…"
-                : cacheSize === "unavailable"
-                  ? "Unavailable"
-                  : formatBytes(cacheSize)}
-            </span>
+        <section aria-label="Storage" className="space-y-3">
+          {storage.clearError ? <Alert variant="error" compact>{storage.clearError}</Alert> : null}
+          <div className="divide-y divide-border">
+            <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
+              <span className="min-w-0 text-sm font-medium text-foreground">Temporary files</span>
+              <div className="flex shrink-0 items-center gap-3">
+                <span
+                  data-testid={tid.settingsCacheSize}
+                  className="font-mono text-sm tabular-nums text-muted-foreground"
+                >
+                  {formatStorageSize(storage.temporaryFilesSize)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Clear temporary files"
+                  disabled={storage.clearingTemporaryFiles}
+                  loading={storage.clearingTemporaryFiles}
+                  onClick={() => storage.setConfirmTemporaryClearOpen(true)}
+                >
+                  <span>Clear</span>
+                </Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-4 py-3">
+              <span className="min-w-0 text-sm font-medium text-foreground">Cached images</span>
+              <div className="flex shrink-0 items-center gap-3">
+                <span
+                  data-testid={tid.settingsMediaCacheSize}
+                  className="font-mono text-sm tabular-nums text-muted-foreground"
+                >
+                  {formatStorageSize(storage.mediaCacheSize)}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid={tid.settingsMediaCacheClear}
+                  aria-label="Clear cached images"
+                  disabled={storage.clearingMediaCache}
+                  loading={storage.clearingMediaCache}
+                  onClick={() => { void storage.clearMediaCache() }}
+                >
+                  <span>Clear</span>
+                </Button>
+              </div>
+            </div>
           </div>
-          {clearError ? <Alert variant="error" compact>{clearError}</Alert> : null}
-          <p className="text-sm text-muted-foreground">
-            Clear saved copies on this device to free space or fix loading glitches. Your messages stay safe.
-          </p>
-          <Button
-            variant="outline"
-            onClick={() => setConfirmOpen(true)}
-          >
-            Clear temporary files
-          </Button>
         </section>
         {showVersionFooter ? <AdvancedVersionFooter /> : null}
       </div>

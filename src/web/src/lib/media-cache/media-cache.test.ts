@@ -27,7 +27,9 @@ function pngResponse(size = 64, extraHeaders: Record<string, string> = {}): Resp
   })
 }
 
-async function readRawEntry(key: string): Promise<{ lastAccessedAt: number } | undefined> {
+async function readRawEntry(
+  key: string,
+): Promise<{ lastAccessedAt: number; data?: ArrayBuffer; blob?: Blob } | undefined> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(mediaCache.dbName)
     req.onsuccess = () => resolve(req.result)
@@ -36,7 +38,9 @@ async function readRawEntry(key: string): Promise<{ lastAccessedAt: number } | u
   try {
     return await new Promise((resolve, reject) => {
       const req = db.transaction(mediaCache.storeName, "readonly").objectStore(mediaCache.storeName).get(key)
-      req.onsuccess = () => resolve(req.result as { lastAccessedAt: number } | undefined)
+      req.onsuccess = () => resolve(
+        req.result as { lastAccessedAt: number; data?: ArrayBuffer; blob?: Blob } | undefined,
+      )
       req.onerror = () => reject(req.error)
     })
   } finally {
@@ -397,5 +401,211 @@ describe("dedicated media cache policy and store", () => {
 
     const dbs = await indexedDB.databases()
     expect(dbs.some((db) => db.name === mediaCache.dbName)).toBe(true)
+  })
+
+  it(
+    "stores ArrayBuffer bytes for WebKit safety, reads IDB-only via readCachedObjectUrl, and warms via force-cache",
+    async () => {
+    const url = "/api/community/channels/ch_wk/attachments/att_wk"
+    const key = `acct_wk:${url}`
+    expect(await mediaCache.readCachedObjectUrl(null, url, { origin: ORIGIN })).toBeNull()
+    expect(await mediaCache.readCachedObjectUrl("acct_wk", url, { origin: ORIGIN })).toBeNull()
+    expect(await mediaCache.warmCache(null, url, { origin: ORIGIN })).toBeNull()
+
+    const fetcher = vi.fn<typeof fetch>(async () => pngResponse(128))
+    const warmed = await mediaCache.warmCache("acct_wk", url, { origin: ORIGIN, fetcher })
+    expect(warmed).toBe(createdUrls[0])
+    expect(fetcher).toHaveBeenCalledWith(url, { credentials: "same-origin", cache: "force-cache" })
+    // Calling warmCache again while warm in memory pool hits synchronously with zero extra fetch.
+    expect(await mediaCache.warmCache("acct_wk", url, { origin: ORIGIN, fetcher })).toBe(warmed)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    const raw = await readRawEntry(key)
+    expect(raw?.data).toBeInstanceOf(ArrayBuffer)
+    expect(raw?.data?.byteLength).toBe(128)
+    expect(raw?.blob).toBeUndefined()
+
+    mediaCache.evictMemoryUrls("acct_wk")
+    const [diskA, diskB] = await Promise.all([
+      mediaCache.readCachedObjectUrl("acct_wk", url, { origin: ORIGIN }),
+      mediaCache.readCachedObjectUrl("acct_wk", url, { origin: ORIGIN }),
+    ])
+    expect(diskA).toBe(createdUrls[1])
+    expect(diskB).toBe(diskA)
+    expect(fetcher).toHaveBeenCalledTimes(1)
+
+    // Legacy Blob-backed IDB rows still reconstruct cleanly on read.
+    const legacyUrl = "/api/community/channels/ch_wk/attachments/att_legacy"
+    const legacyKey = `acct_wk:${legacyUrl}`
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(mediaCache.dbName)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(mediaCache.storeName, "readwrite")
+        tx.objectStore(mediaCache.storeName).put({
+          key: legacyKey,
+          accountId: "acct_wk",
+          url: legacyUrl,
+          blob: new Blob([new Uint8Array(64).fill(3)], { type: "image/png" }),
+          contentType: "image/png",
+          size: 64,
+          lastAccessedAt: Date.now(),
+        })
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+    } finally {
+      db.close()
+    }
+    const legacyRestored = await mediaCache.readCachedObjectUrl("acct_wk", legacyUrl, { origin: ORIGIN })
+    expect(legacyRestored).toBe(createdUrls[2])
+
+    // Corrupted IDB row without valid ArrayBuffer or Blob returns null cleanly.
+    const corruptUrl = "/api/community/channels/ch_wk/attachments/att_corrupt"
+    const db2 = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(mediaCache.dbName)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db2.transaction(mediaCache.storeName, "readwrite")
+        tx.objectStore(mediaCache.storeName).put({
+          key: `acct_wk:${corruptUrl}`,
+          accountId: "acct_wk",
+          url: corruptUrl,
+          contentType: "image/png",
+          size: 0,
+          lastAccessedAt: Date.now(),
+        })
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+    } finally {
+      db2.close()
+    }
+    expect(await mediaCache.readCachedObjectUrl("acct_wk", corruptUrl, { origin: ORIGIN })).toBeNull()
+  })
+
+  it("prevents IDB error bubbling across open, database, transaction, and cursor failures", async () => {
+    const prevented: string[] = []
+    const makeErrorEvent = (tag: string) => ({
+      preventDefault: () => { prevented.push(tag) },
+    }) as unknown as Event
+
+    // Trigger db.onversionchange so dbPromise resets, then stub openDb error + recovery.
+    const originalIdb = globalThis.indexedDB
+    const fakeDb = {
+      onerror: null as ((event: Event) => void) | null,
+      onclose: null as (() => void) | null,
+      onversionchange: null as (() => void) | null,
+      close: vi.fn(),
+      transaction: vi.fn(),
+    }
+
+    // 1. Failing open() calls preventDefault() and fails open to null.
+    let mode: "fail-open" | "cursor-error" | "tx-error" | "tx-abort" = "fail-open"
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const req: Record<string, unknown> = {
+          result: fakeDb,
+          error: new DOMException("Open denied", "UnknownError"),
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+        }
+        queueMicrotask(() => {
+          if (mode === "fail-open") {
+            ;(req.onerror as ((e: Event) => void) | null)?.(makeErrorEvent("open"))
+          } else {
+            ;(req.onsuccess as (() => void) | null)?.()
+          }
+        })
+        return req
+      },
+    })
+
+    // First force existing cached dbPromise to reset by deleting real DB before stubbing.
+    vi.stubGlobal("indexedDB", originalIdb)
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase(mediaCache.dbName)
+      req.onsuccess = () => resolve()
+      req.onerror = () => resolve()
+      req.onblocked = () => resolve()
+    })
+
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const req: Record<string, unknown> = {
+          result: fakeDb,
+          error: new DOMException("Open denied", "UnknownError"),
+          onsuccess: null,
+          onerror: null,
+          onupgradeneeded: null,
+        }
+        queueMicrotask(() => {
+          if (mode === "fail-open") {
+            ;(req.onerror as ((e: Event) => void) | null)?.(makeErrorEvent("open"))
+          } else {
+            ;(req.onsuccess as (() => void) | null)?.()
+          }
+        })
+        return req
+      },
+    })
+    try {
+      expect(await mediaCache.getUsageBytes()).toBe(0)
+      expect(prevented).toContain("open")
+
+      // 2. Cursor error, tx.onerror, tx.onabort, and db.onerror all call preventDefault().
+      mode = "cursor-error"
+      fakeDb.transaction.mockImplementation(() => {
+        const tx: Record<string, unknown> = {
+          error: new DOMException("Tx failed", "UnknownError"),
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          objectStore: () => ({
+            openCursor: () => {
+              const creq: Record<string, unknown> = {
+                result: null,
+                error: new DOMException("Cursor failed", "UnknownError"),
+                onsuccess: null,
+                onerror: null,
+              }
+              queueMicrotask(() => {
+                if (mode === "cursor-error") {
+                  ;(creq.onerror as ((e: Event) => void) | null)?.(makeErrorEvent("cursor"))
+                } else if (mode === "tx-error") {
+                  ;(creq.onsuccess as (() => void) | null)?.()
+                  ;(tx.onerror as ((e: Event) => void) | null)?.(makeErrorEvent("tx-error"))
+                } else if (mode === "tx-abort") {
+                  ;(creq.onsuccess as (() => void) | null)?.()
+                  ;(tx.onabort as ((e: Event) => void) | null)?.(makeErrorEvent("tx-abort"))
+                }
+              })
+              return creq
+            },
+          }),
+        }
+        return tx
+      })
+
+      expect(await mediaCache.getUsageBytes()).toBe(0)
+      fakeDb.onerror?.(makeErrorEvent("db"))
+      mode = "tx-error"
+      expect(await mediaCache.getUsageBytes()).toBe(0)
+      mode = "tx-abort"
+      expect(await mediaCache.getUsageBytes()).toBe(0)
+      fakeDb.onversionchange?.()
+
+      expect(prevented).toEqual(expect.arrayContaining(["open", "cursor", "db", "tx-error", "tx-abort"]))
+      expect(fakeDb.close).toHaveBeenCalled()
+    } finally {
+      vi.stubGlobal("indexedDB", originalIdb)
+    }
   })
 })

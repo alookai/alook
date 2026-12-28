@@ -89,7 +89,7 @@
     "src/web/src/components/community/settings/create-server-dialog.tsx": 2,
     "src/web/src/components/community/settings/server-settings-editor.ts": 1,
     "src/web/src/components/community/settings/server-settings.tsx": 2,
-    "src/web/src/components/community/settings/user-settings.tsx": 2,
+    "src/web/src/components/community/settings/user-settings.tsx": 1,
     "src/web/src/components/community/shell/community-module-route.tsx": 1,
     "src/web/src/components/community/shell/community-navigation-link.tsx": 1,
     "src/web/src/components/community/shell/community-restore-bootstrap.tsx": 1,

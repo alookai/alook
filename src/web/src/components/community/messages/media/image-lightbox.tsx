@@ -50,6 +50,8 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     thumbnailRef,
     onThumbnailLoad,
     onThumbnailError,
+    ,
+    thumbnailTransition,
   ] = useRemoteImageAttempt({ source: image.thumbnailUrl })
   const [
     originalStatus,
@@ -59,6 +61,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     onOriginalLoad,
     onOriginalError,
     retryOriginal,
+    originalTransition,
   ] = useRemoteImageAttempt({ source: image.originalUrl })
 
   const thumbnailReady = !!image.thumbnailUrl && thumbnailStatus === "ready"
@@ -425,7 +428,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               data-testid={tid.imageLightboxThumbnail}
               data-remote-image-kind="content"
               data-remote-image-state={thumbnailStatus}
-              src={image.thumbnailUrl}
+              src={thumbnailTransition.resolvedSource}
               alt={image.name}
               draggable={false}
               style={imageStyle}
@@ -441,7 +444,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               data-testid={tid.imageLightboxOriginal}
               data-remote-image-kind="content"
               data-remote-image-state={originalStatus}
-              src={image.originalUrl}
+              src={originalTransition.resolvedSource}
               alt={image.name}
               draggable={false}
               style={imageStyle}

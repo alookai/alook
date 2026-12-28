@@ -1,0 +1,118 @@
+"use client"
+
+import { useLayoutEffect } from "react"
+import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  clearAllPersistedCaches,
+  getPersistedCacheSizeBytes,
+} from "@/lib/query-persister"
+import { mediaCache } from "@/lib/media-cache"
+
+export type StorageSizeState = "loading" | "unavailable" | number
+
+const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const
+const MEDIA_CACHE_SIZE_QUERY_KEY = ["device", "media-cache", "size"] as const
+
+function toStorageSizeState(isPending: boolean, isError: boolean, data: number | undefined): StorageSizeState {
+  if (isPending) return "loading"
+  if (isError || data === undefined) return "unavailable"
+  return data
+}
+
+function formatClearError(error: unknown, label: string, suggestClosingTabs: boolean): string {
+  const rawMsg = error instanceof DOMException
+    ? ""
+    : error instanceof Error
+      ? error.message.trim()
+      : ""
+  if (!rawMsg || /indexeddb|cachestorage/i.test(rawMsg)) {
+    return suggestClosingTabs
+      ? `Couldn’t finish clearing ${label}. Close other Alook tabs or refresh the page and try again.`
+      : `Couldn’t finish clearing ${label}. Refresh the page and try again.`
+  }
+  return rawMsg
+}
+
+export function useStorageSettings() {
+  const [confirmTemporaryClearOpen, setConfirmTemporaryClearOpen] = useAtom(useCreateAtom(false))
+  const [clearError, setClearError] = useAtom(useCreateAtom<string | null>(null))
+  const queryClient = useQueryClient()
+  const temporarySize = useQuery({
+    queryKey: CACHE_SIZE_QUERY_KEY,
+    queryFn: ({ signal }) => getPersistedCacheSizeBytes(signal),
+    retry: false,
+    staleTime: 0,
+  })
+  const mediaSize = useQuery({
+    queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
+    queryFn: ({ signal }) => mediaCache.getUsageBytes(signal),
+    retry: false,
+    staleTime: 0,
+  })
+  const clearTemporaryMutation = useMutation({ mutationFn: clearAllPersistedCaches })
+  const clearMediaMutation = useMutation({ mutationFn: () => mediaCache.clearAll() })
+  const view = useCreateStore({ active: true, generation: 0 })
+
+  useLayoutEffect(() => {
+    view.setState((state) => ({ ...state, active: true }))
+    return () => view.setState((state) => ({ active: false, generation: state.generation + 1 }))
+  }, [view])
+
+  const runClear = async (options: {
+    queryKey: readonly string[]
+    mutate: () => Promise<void>
+    label: string
+    suggestClosingTabs: boolean
+    closeConfirm?: boolean
+  }) => {
+    setClearError(null)
+    const generation = view.get().generation
+    const query = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true })
+    const assertActive = () => {
+      const state = view.get()
+      if (!state.active || state.generation !== generation) {
+        throw new DOMException("Retired cache settings view", "AbortError")
+      }
+    }
+    try {
+      await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true })
+      assertActive()
+      await options.mutate()
+      assertActive()
+      if (query && queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true }) === query) {
+        await queryClient.refetchQueries({ queryKey: options.queryKey, exact: true })
+      }
+      assertActive()
+      if (options.closeConfirm) setConfirmTemporaryClearOpen(false)
+    } catch (error) {
+      try { assertActive() } catch { return }
+      if (error instanceof DOMException && error.name === "AbortError") return
+      setClearError(formatClearError(error, options.label, options.suggestClosingTabs))
+      if (options.closeConfirm) setConfirmTemporaryClearOpen(false)
+    }
+  }
+
+  return {
+    confirmTemporaryClearOpen,
+    setConfirmTemporaryClearOpen,
+    clearError,
+    temporaryFilesSize: toStorageSizeState(temporarySize.isPending, temporarySize.isError, temporarySize.data),
+    mediaCacheSize: toStorageSizeState(mediaSize.isPending, mediaSize.isError, mediaSize.data),
+    clearingTemporaryFiles: clearTemporaryMutation.isPending,
+    clearingMediaCache: clearMediaMutation.isPending,
+    clearTemporaryFiles: () => runClear({
+      queryKey: CACHE_SIZE_QUERY_KEY,
+      mutate: () => clearTemporaryMutation.mutateAsync(),
+      label: "temporary files",
+      suggestClosingTabs: true,
+      closeConfirm: true,
+    }),
+    clearMediaCache: () => runClear({
+      queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
+      mutate: () => clearMediaMutation.mutateAsync(),
+      label: "cached images",
+      suggestClosingTabs: false,
+    }),
+  }
+}

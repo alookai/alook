@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { RemoteContentImage, RemoteIdentityImage } from "./remote-image"
-import { clearKnownLoadedImageSources } from "./remote-image-attempt"
+import {
+  clearKnownLoadedImageSources,
+  getMediaCacheAdapter,
+  MediaCacheAdapterContext,
+  registerMediaCacheAdapter,
+  type MediaCacheAdapter,
+} from "./remote-image-attempt"
 import { scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
 import { RemoteMarkdownImage } from "./remote-markdown-image"
 import { ShareImagePreparationContext, ShareImageResolvedAssetsContext } from "./share-image-context"
@@ -1148,6 +1154,175 @@ describe("sent-image transition continuity (Stage 1 & Stage 2)", () => {
       expect(keptView.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
       expect(contentImage(keptView.container)).toHaveAttribute("loading", "eager")
       keptView.unmount()
+    }
+  })
+
+  it("serves warm media-cache hits synchronously and holds blob leases until unmount", async () => {
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const blobUrl = "blob:https://alook.test/cached-warm-1"
+    const readCachedObjectUrl = vi.fn(async () => blobUrl)
+    const warmCache = vi.fn()
+    const adapter: MediaCacheAdapter = {
+      canCacheUrl: (url) => url.startsWith("/api/community/"),
+      peekObjectUrl: (url) => (url === "/api/community/channels/ch_1/attachments/a_1" ? blobUrl : null),
+      readCachedObjectUrl,
+      warmCache,
+    }
+    const unregister = registerMediaCacheAdapter(adapter)
+    expect(getMediaCacheAdapter()).toBe(adapter)
+    try {
+      const view = render(React.createElement(RemoteContentImage, {
+        src: "/api/community/channels/ch_1/attachments/a_1",
+        alt: "Cached photo",
+        loading: "lazy",
+      }))
+      const img = contentImage(view.container)
+      expect(img).toHaveAttribute("src", blobUrl)
+      expect(img).toHaveAttribute("loading", "eager")
+      expect(view.container.querySelector("[data-remote-image-placeholder]")).toBeNull()
+      expect(readCachedObjectUrl).not.toHaveBeenCalled()
+
+      setImageMetrics(img)
+      fireEvent.load(img)
+      await act(async () => { await Promise.resolve() })
+      expect(warmCache).not.toHaveBeenCalled()
+
+      // Evicting from the backing pool must wait until the mounted image releases its lease.
+      scheduleBlobUrlRevoke(blobUrl)
+      expect(revokeSpy).not.toHaveBeenCalled()
+
+      view.unmount()
+      expect(revokeSpy).toHaveBeenCalledWith(blobUrl)
+    } finally {
+      unregister()
+      expect(getMediaCacheAdapter()).toBeNull()
+    }
+  })
+
+  it("reads IDB first, loads native img on miss then warms cache, and falls back on blob error", async () => {
+    const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const blobUrl = "blob:https://alook.test/cached-async-1"
+    let resolvePending!: (url: string | null) => void
+    const readCachedObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
+      resolvePending = resolve
+    }))
+    const warmCache = vi.fn()
+    const adapter: MediaCacheAdapter = {
+      canCacheUrl: (url) => url.startsWith("/api/community/"),
+      peekObjectUrl: () => null,
+      readCachedObjectUrl,
+      warmCache,
+    }
+
+    const view = render(
+      React.createElement(
+        MediaCacheAdapterContext,
+        { value: adapter },
+        React.createElement(RemoteContentImage, {
+          src: "/api/community/channels/ch_1/attachments/a_2",
+          alt: "Async photo",
+        }),
+      ),
+    )
+    expect(contentImage(view.container).getAttribute("src")).toBeNull()
+    expect(readCachedObjectUrl).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolvePending(blobUrl)
+      await Promise.resolve()
+    })
+    const img = contentImage(view.container)
+    expect(img).toHaveAttribute("src", blobUrl)
+
+    // Failing to decode a cached blob URL falls back cleanly to the raw network source.
+    fireEvent.error(img)
+    const fallbackImg = contentImage(view.container)
+    expect(fallbackImg).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_2")
+    expect(fallbackImg).toHaveAttribute("data-remote-image-state", "pending")
+    scheduleBlobUrlRevoke(blobUrl)
+    expect(revokeSpy).toHaveBeenCalledWith(blobUrl)
+
+    // Native img load after fallback warms the persistent media cache in the background.
+    setImageMetrics(fallbackImg)
+    fireEvent.load(fallbackImg)
+    await act(async () => { await Promise.resolve() })
+    expect(warmCache).toHaveBeenCalledWith("/api/community/channels/ch_1/attachments/a_2")
+
+    // Cold IDB miss falls back to raw source and retry re-checks IDB cleanly.
+    view.rerender(
+      React.createElement(
+        MediaCacheAdapterContext,
+        { value: adapter },
+        React.createElement(RemoteContentImage, {
+          src: "/api/community/channels/ch_1/attachments/a_3",
+          alt: "Cold miss",
+        }),
+      ),
+    )
+    await act(async () => {
+      resolvePending(null)
+      await Promise.resolve()
+    })
+    const coldImg = contentImage(view.container)
+    expect(coldImg).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_3")
+    fireEvent.error(coldImg)
+    expect(contentImage(view.container)).toHaveAttribute("data-remote-image-state", "error")
+    readCachedObjectUrl.mockRejectedValueOnce(new Error("idb unavailable"))
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    await act(async () => { await Promise.resolve() })
+    expect(readCachedObjectUrl).toHaveBeenCalledTimes(3)
+    expect(contentImage(view.container)).toHaveAttribute("src", "/api/community/channels/ch_1/attachments/a_3")
+    view.unmount()
+  })
+
+  it("bypasses non-cacheable URLs and recovers cleanly when Activity hides during async resolve", async () => {
+    let warmUrl: string | null = null
+    let resolveFirst!: (url: string | null) => void
+    const readCachedObjectUrl = vi.fn(() => new Promise<string | null>((resolve) => {
+      resolveFirst = resolve
+    }))
+    const warmCache = vi.fn()
+    const adapter: MediaCacheAdapter = {
+      canCacheUrl: (url) => url.startsWith("/api/community/"),
+      peekObjectUrl: () => warmUrl,
+      readCachedObjectUrl,
+      warmCache,
+    }
+    const unregister = registerMediaCacheAdapter(adapter)
+    try {
+      const nonCacheable = render(React.createElement(RemoteIdentityImage, {
+        src: "/external-plain.png",
+        alt: "Plain",
+      }))
+      expect(nonCacheable.container.querySelector('img[src="/external-plain.png"]')).toBeTruthy()
+      expect(readCachedObjectUrl).not.toHaveBeenCalled()
+      nonCacheable.unmount()
+
+      const ActivityHost = React.Activity as React.ComponentType<{
+        mode: "visible" | "hidden"
+        children?: React.ReactNode
+      }>
+      const tree = (mode: "visible" | "hidden") => React.createElement(
+        ActivityHost,
+        { mode },
+        React.createElement(RemoteIdentityImage, {
+          src: "/api/community/users/u_1/avatar?v=2",
+          alt: "User",
+        }),
+      )
+      const view = render(tree("visible"))
+      expect(readCachedObjectUrl).toHaveBeenCalledTimes(1)
+      view.rerender(tree("hidden"))
+      await act(async () => {
+        resolveFirst("blob:https://alook.test/stale-hidden")
+        await Promise.resolve()
+      })
+      warmUrl = "blob:https://alook.test/warm-on-resume"
+      view.rerender(tree("visible"))
+      expect(view.container.querySelector('img[src="blob:https://alook.test/warm-on-resume"]')).toBeTruthy()
+      view.unmount()
+    } finally {
+      unregister()
     }
   })
 })

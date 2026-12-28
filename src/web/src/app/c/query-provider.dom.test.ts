@@ -41,6 +41,7 @@ vi.mock("@/lib/query-persister", async (importOriginal) => ({ ...await importOri
 }))
 vi.mock("@/lib/community-db/sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/sync")>(), installCommunityDbSync: () => () => undefined }))
 import { QueryProvider } from "./query-provider"
+import { getMediaCacheAdapter } from "@/components/remote-image/remote-image-attempt"
 
 beforeEach(() => {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -200,5 +201,22 @@ describe("QueryProvider profile account lifecycle", () => {
       else delete (document as { visibilityState?: string }).visibilityState
       act(() => renderer.unmount())
     }
+  })
+
+  it("registers the media-cache adapter for an authenticated account and cleans up on unmount", async () => {
+    expect(getMediaCacheAdapter()).toBeNull()
+    const renderer = mount("viewer-media-cache")
+    try {
+      const adapter = getMediaCacheAdapter()
+      expect(adapter).not.toBeNull()
+      expect(adapter?.canCacheUrl("/api/community/channels/ch_1/attachments/att_1")).toBe(true)
+      expect(adapter?.canCacheUrl("https://external.example/image.png")).toBe(false)
+      expect(adapter?.peekObjectUrl("/api/community/channels/ch_1/attachments/att_1")).toBeNull()
+      expect(await adapter?.readCachedObjectUrl("/api/community/channels/ch_1/attachments/att_1")).toBeNull()
+      adapter?.warmCache("https://external.example/image.png")
+    } finally {
+      act(() => renderer.unmount())
+    }
+    expect(getMediaCacheAdapter()).toBeNull()
   })
 })
