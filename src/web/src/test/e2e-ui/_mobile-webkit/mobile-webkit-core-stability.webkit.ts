@@ -485,4 +485,89 @@ test.describe("Mobile WebKit real touch core stability", () => {
     expect(trackers.serverErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
+
+  test("chat markdown keeps full-width natural wrap and Appearance FieldSets hold 0px shift on WebKit", async ({
+    caseActors,
+  }) => {
+    const actors = await caseActors(["alice"])
+    const serverId = await actors.seed.seedServer("alice", `WebKit Layout ${Date.now()}`)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "layout-check")
+    const headingText = "WebKit chat heading stays full width without balanced wrapping"
+    const bodyText = "WebKit chat paragraph text stays full width and wraps naturally across lines."
+    await actors.seed.seedMessage("alice", channelId, `# ${headingText}\n\n${bodyText}`)
+
+    const { page } = await actors.asUser("alice", MOBILE_WEBKIT_CONTEXT)
+    const trackers = attachStabilityTrackers(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const chatRoot = page.locator(".markdown.markdown-chat").filter({ hasText: headingText }).first()
+    await expect(chatRoot).toBeVisible()
+    const chatStyles = await chatRoot.evaluate((el) => {
+      const h1 = el.querySelector("h1")
+      const p = el.querySelector("p") ?? el.querySelector("[data-md-p]")
+      const read = (node: Element | null) => {
+        if (!node) return null
+        const cs = getComputedStyle(node)
+        return { maxWidth: cs.maxWidth, textWrap: cs.textWrap }
+      }
+      return { h1: read(h1), p: read(p) }
+    })
+    expect(chatStyles.h1).toEqual({ maxWidth: "none", textWrap: "wrap" })
+    expect(chatStyles.p).toEqual({ maxWidth: "none", textWrap: "wrap" })
+
+    await page.getByRole("banner").getByRole("button", { name: "Back" }).tap()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}`)
+    await page.getByTestId(tid.userSettingsOpen).tap()
+    const shell = page.getByTestId(tid.settingsShell)
+    await expect(shell).toBeVisible()
+
+    const appearanceTab = shell.getByTestId(tid.settingsTab("appearance"))
+    const profileTab = shell.getByTestId(tid.settingsTab("profile"))
+    const advancedTab = shell.getByTestId(tid.settingsTab("advanced"))
+    await appearanceTab.tap()
+    await expect(shell.locator('fieldset[data-slot="field-set"]')).toHaveCount(2)
+
+    const measureFieldsets = () =>
+      shell.evaluate((root) => {
+        const panel = root.querySelector('[data-slot="tabs-content"]:not([hidden])')!
+        const base = panel.getBoundingClientRect().top
+        return Array.from(panel.querySelectorAll('fieldset[data-slot="field-set"]')).map((fs) => {
+          const legend = fs.querySelector('legend[data-slot="field-legend"]')!
+          const grid = legend.nextElementSibling!
+          const rFs = fs.getBoundingClientRect()
+          const rLeg = legend.getBoundingClientRect()
+          const rGrid = grid.getBoundingClientRect()
+          return {
+            display: getComputedStyle(fs).display,
+            top: Number((rFs.top - base).toFixed(2)),
+            height: Number(rFs.height.toFixed(2)),
+            gap: Number((rGrid.top - rLeg.bottom).toFixed(2)),
+          }
+        })
+      })
+
+    const initial = await measureFieldsets()
+    expect(initial.map((m) => m.display)).toEqual(["block", "block"])
+
+    await profileTab.tap()
+    await appearanceTab.tap()
+    await expect.poll(measureFieldsets).toEqual(initial)
+
+    await advancedTab.tap()
+    await appearanceTab.tap()
+    await expect.poll(measureFieldsets).toEqual(initial)
+
+    await shell.getByRole("button", { name: "Dark" }).tap()
+    await expect.poll(measureFieldsets).toEqual(initial)
+    await shell.getByRole("button", { name: "Light" }).tap()
+    await expect.poll(measureFieldsets).toEqual(initial)
+
+    await page.getByTestId(tid.settingsClose).tap()
+    await expect(shell).toBeHidden()
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
 })
