@@ -1,4 +1,5 @@
 import { and, eq, exists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import type { SQLiteInsertSelectQueryBuilder } from "drizzle-orm/sqlite-core";
 import { communityReadStateRevision } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -81,10 +82,11 @@ export const readStateRevisionSelectColumns = (userId: SQLWrapper) => ({
   fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
 });
 
+export type ReadStateRevisionSelectQuery = SQLiteInsertSelectQueryBuilder<typeof communityReadStateRevision>;
+
 export function upsertReadStateRevisionsFromSelect(
   db: Database,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  selected: any,
+  selected: ReadStateRevisionSelectQuery,
 ) {
   return db
     .insert(communityReadStateRevision)

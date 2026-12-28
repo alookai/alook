@@ -19,6 +19,7 @@ import {
 import {
   readStateRevisionSelectColumns,
   upsertReadStateRevisionsFromSelect,
+  type ReadStateRevisionSelectQuery,
 } from "./read-state-revision";
 import type { NotificationLevelValue } from "../../../constants/community";
 import {
@@ -351,8 +352,7 @@ const DIRECT_REVISION_BATCH_SIZE = 500;
 
 async function drainDirectRevisionBatches(
   db: Database,
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  buildPageSelect: (cursorUserId: string | null) => any,
+  buildPageSelect: (cursorUserId: string | null) => ReadStateRevisionSelectQuery,
   onBatch?: (updated: Array<{ userId: string; revision: number }>) => void,
 ): Promise<Array<{ userId: string; revision: number }>> {
   const revisions: Array<{ userId: string; revision: number }> = [];
