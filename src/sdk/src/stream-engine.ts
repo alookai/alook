@@ -311,6 +311,29 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     scheduleReconnect(gen)
   }
 
+  const armConnectTimer = (
+    ws: AlookStreamSocketLike,
+    gen: number,
+    delayMs: number,
+    budgetMs: number,
+    immediateRetry: boolean,
+  ) => {
+    clearT("connect")
+    activeConnectTimeoutMs = budgetMs
+    timers.connect = setTimeout(() => {
+      if (!owns(ws, gen)) return
+      if (Date.now() - connectStartedAt > budgetMs + SLEEP_JUMP_GRACE_MS) {
+        cfg.onConnectAttemptClear?.()
+        reconnectAttempt = 0
+        recoverTimedOut(ws, gen, true)
+        return
+      }
+      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
+      reconnectAttempt += 1
+      recoverTimedOut(ws, gen, immediateRetry)
+    }, delayMs)
+  }
+
   const armPongTimeout = (ws: AlookStreamSocketLike, gen: number) => {
     if (timers.pong !== null) return
     const pongMs = num("pongTimeoutMs")
@@ -464,6 +487,11 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     ws.onopen = () => {
       if (!owns(ws, gen)) return
       if (isOffline()) return ws.close()
+      const fullConnectMs = num("connectTimeoutMs")
+      if (activeConnectTimeoutMs < fullConnectMs && authenticatedGeneration !== gen) {
+        const remainingMs = Math.max(1, fullConnectMs - Math.max(0, Date.now() - connectStartedAt))
+        armConnectTimer(ws, gen, remainingMs, fullConnectMs, false)
+      }
       if (creds.token) return sendAuthFrame(creds.token)
       clearT("upgradeFallback")
       timers.upgradeFallback = setTimeout(() => {
@@ -613,21 +641,9 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
     const effectiveTimeoutMs = isFirstReconnect
       ? Math.min(num("reconnectConnectTimeoutMs"), connectMs)
       : connectMs
-    activeConnectTimeoutMs = effectiveTimeoutMs
     socket = ws
     connectStartedAt = Date.now()
-    timers.connect = setTimeout(() => {
-      if (!owns(ws, gen)) return
-      if (Date.now() - connectStartedAt > effectiveTimeoutMs + SLEEP_JUMP_GRACE_MS) {
-        cfg.onConnectAttemptClear?.()
-        reconnectAttempt = 0
-        recoverTimedOut(ws, gen, true)
-        return
-      }
-      cfg.onConnectAttemptFinish?.({ generation: gen, outcome: "timeout", errorCode: "connect_timeout" })
-      reconnectAttempt += 1
-      recoverTimedOut(ws, gen, isFirstReconnect)
-    }, effectiveTimeoutMs)
+    armConnectTimer(ws, gen, effectiveTimeoutMs, effectiveTimeoutMs, isFirstReconnect)
 
     attachSocketHandlers(ws, gen, creds, cfg.getCommunityContract?.() ?? COMMUNITY_CONTRACT_VERSION)
   }

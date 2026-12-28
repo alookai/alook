@@ -797,4 +797,79 @@ describe("createAlookStream", () => {
       randomSpy.mockRestore()
     }
   })
+
+  it("extends first-reconnect timeout from 4.5s to full connectTimeoutMs after ws.onopen succeeds", async () => {
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    try {
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(tokenRes())
+      const finishes: Array<{ generation: number; outcome: string; errorCode?: string }> = []
+      const onClear = vi.fn()
+      const ctrl = createWebWsController({
+        transport: createAlookTransport({ baseUrl: "https://alook.test", auth: tokenAuth("t"), fetch: fetchMock }),
+        WebSocket: FakeSocket,
+        resolveUrl: (c) => `wss://alook.test/api/ws/user?userId=${c.userId}`,
+        onConnectAttemptFinish: (info) => finishes.push(info),
+        onConnectAttemptClear: onClear,
+      })
+
+      ctrl.start()
+      await flush()
+      FakeSocket.instances[0]!.emitAuthOk()
+
+      // First reconnect opens at 200ms while auth.ok is held until 6_000ms: must survive past 4.5s without redialing.
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws2 = FakeSocket.instances[1]!
+      await vi.advanceTimersByTimeAsync(200)
+      ws2.emitOpen()
+      await vi.advanceTimersByTimeAsync(5_800)
+      expect(ws2.closeCalls).toHaveLength(0)
+      expect(FakeSocket.instances).toHaveLength(2)
+      expect(ctrl.getStatus().isAwaitingAuth).toBe(true)
+
+      ws2.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+      expect(ctrl.isAuthenticated()).toBe(true)
+      expect(finishes.at(-1)).toEqual({ generation: 2, outcome: "ok" })
+
+      // If auth.ok never arrives after onopen, it still times out at 10_000ms total and uses backoff (not immediate retry).
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws3 = FakeSocket.instances[2]!
+      await vi.advanceTimersByTimeAsync(200)
+      ws3.emitOpen()
+      await vi.advanceTimersByTimeAsync(9_799)
+      expect(ws3.closeCalls).toHaveLength(0)
+      expect(FakeSocket.instances).toHaveLength(3)
+
+      await vi.advanceTimersByTimeAsync(1)
+      await flush()
+      expect(ws3.closeCalls).toHaveLength(1)
+      expect(finishes.at(-1)).toEqual({ generation: 3, outcome: "timeout", errorCode: "connect_timeout" })
+      expect(FakeSocket.instances).toHaveLength(3)
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      await flush()
+      expect(FakeSocket.instances).toHaveLength(4)
+
+      // OS sleep jump while awaiting auth.ok after onopen still clears telemetry and redials immediately.
+      FakeSocket.instances[3]!.emitAuthOk()
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws5 = FakeSocket.instances[4]!
+      await vi.advanceTimersByTimeAsync(200)
+      ws5.emitOpen()
+      const finishCountBeforeSleep = finishes.length
+      onClear.mockClear()
+      vi.setSystemTime(Date.now() + 35_000)
+      await vi.advanceTimersByTimeAsync(9_800)
+      await flush()
+      expect(ws5.closeCalls).toHaveLength(1)
+      expect(onClear).toHaveBeenCalledTimes(1)
+      expect(finishes).toHaveLength(finishCountBeforeSleep)
+      expect(FakeSocket.instances).toHaveLength(6)
+      ctrl.close()
+    } finally {
+      randomSpy.mockRestore()
+    }
+  })
 })
