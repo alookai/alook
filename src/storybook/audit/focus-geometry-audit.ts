@@ -176,10 +176,10 @@ export async function checkKeyboardFocusGeometry(
       if (sampled >= maxSamples) break
       if (el === popupRestingSentinel) continue
       if (activePopup && (!activePopup.isConnected || !isElementVisible(activePopup))) break
-      if (!isElementVisible(el)) continue
       if (el.tabIndex < 0) continue
       if (el.getAttribute("aria-hidden") === "true") continue
       if (el.closest('[inert], [aria-hidden="true"]')) continue
+      if (!isElementVisible(el)) continue
 
       const rect = el.getBoundingClientRect()
       if (rect.width < 4 || rect.height < 4) continue

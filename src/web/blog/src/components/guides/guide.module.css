@@ -29,6 +29,9 @@
 .stage { position: relative; height: 58.93cqw; background: var(--background); border-radius: var(--radius-lg); overflow: hidden; }
 .stage [data-demo-frame] { position: absolute; inset: 0; padding: 0; visibility: hidden; opacity: 0; display: flex; flex-direction: column; justify-content: center; }
 .stage [data-demo-frame]:first-child { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-demo-status="static"] .stage [data-demo-frame]:not(:first-child) { display: none; }
+}
 .mock { max-width: 460px; width: 100%; margin: 0 auto; background: var(--background); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 24px; font-size: 14px; line-height: 1.5; }
 .online { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground); font-size: 12px; }
 .online svg { color: var(--status-online); }
@@ -66,7 +69,7 @@
 .textCaret { display: inline-block; height: 1em; border-left: 2px solid var(--foreground); vertical-align: -0.15em; }
 @media (prefers-reduced-motion: reduce) {
   .demo .stage { height: auto !important; }
-  .stage [data-demo-frame] { position: relative; inset: auto; visibility: visible; opacity: 1; }
+  .demo .stage [data-demo-frame] { position: relative; inset: auto; visibility: visible; opacity: 1; display: flex; }
   .demoCaption { display: none; }
 }
 

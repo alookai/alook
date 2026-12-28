@@ -311,19 +311,59 @@ function hasOwnRunningAnimation(node: Element, subtree = false): boolean {
   }
 }
 
-function hasElementRunningAnimation(el: Element, root?: HTMLElement): boolean {
-  if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
-  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-    if (hasOwnRunningAnimation(cur)) return true
-    if (cur === root || cur === document.body || cur === document.documentElement) break
-  }
-  if (el instanceof SVGElement) {
-    if (hasOwnRunningAnimation(el, true)) return true
-    for (const desc of el.querySelectorAll("*")) {
-      if (hasOwnRunningAnimation(desc)) return true
+type VisibleCandidate = {
+  el: Element
+  style: CSSStyleDeclaration
+  isSvgGroup: boolean
+  opacity: number
+}
+
+function createRunningAnimationChecker(root: HTMLElement, hasMockedGetAnimations: boolean): (el: Element) => boolean {
+  let targets: Set<Element> | null = null
+  const svgWithDescendant = new Set<Element>()
+  if (typeof document !== "undefined" && typeof document.getAnimations === "function") {
+    try {
+      targets = new Set<Element>()
+      for (const anim of document.getAnimations()) {
+        if (anim.playState !== "running") continue
+        const target = (anim.effect as KeyframeEffect | null)?.target
+        if (!(target instanceof Element)) continue
+        targets.add(target)
+        for (let cur = target.parentElement; cur; cur = cur.parentElement) {
+          if (cur instanceof SVGElement) svgWithDescendant.add(cur)
+          if (cur === root || cur === document.body || cur === document.documentElement) break
+        }
+      }
+    } catch {
+      targets = null
     }
   }
-  return false
+  const ancestorCache = new Map<Element, boolean>()
+  const hasOwn = (node: Element): boolean =>
+    targets && !Object.prototype.hasOwnProperty.call(node, "getAnimations")
+      ? targets.has(node)
+      : hasOwnRunningAnimation(node)
+  const hasAncestor = (node: Element | null): boolean => {
+    if (!node) return false
+    const cached = ancestorCache.get(node)
+    if (cached !== undefined) return cached
+    const stop = node === root || node === document.body || node === document.documentElement
+    const found = hasOwn(node) || (!stop && hasAncestor(node.parentElement))
+    ancestorCache.set(node, found)
+    return found
+  }
+  return (el: Element): boolean => {
+    if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
+    if (hasAncestor(el)) return true
+    if (!(el instanceof SVGElement)) return false
+    if (targets && svgWithDescendant.has(el)) return true
+    if (targets && !hasMockedGetAnimations) return false
+    if (hasOwnRunningAnimation(el, true)) return true
+    for (const desc of el.querySelectorAll("*")) {
+      if (hasOwn(desc)) return true
+    }
+    return false
+  }
 }
 
 function isAllowedDarkNeonGlow(el: Element): boolean {
@@ -340,47 +380,55 @@ function isLiveTimeDrivenElement(el: Element): boolean {
   // INT-6: Continuous ticking or async demo surfaces whose dimensions/opacity
   // evolve over wall-clock time independently of Light/Dark theme state.
   if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
+  if (el.closest('[role="status"] > span[aria-hidden="true"][style*="1080px"]')) return true
   if (el.classList.contains("ot-pct") || el.closest(".ot-pct")) return true
   if (el.closest("[data-share-card-width]")) return true
   if (el.closest('[data-testid="landing-hero-papers"], [data-testid="landing-closing-avatars"]')) return true
   return false
 }
 
-function collectCandidateElements(root: HTMLElement): Set<Element> {
-  const collected = new Set<Element>()
-  const addSubtree = (container: Element) => {
-    const isSvg = container instanceof SVGElement
-    if (!isSvg && !SKIPPED_HTML_TAGS.has(container.tagName)) {
-      collected.add(container)
+function collectVisibleCandidateStyles(root: HTMLElement): {
+  candidates: VisibleCandidate[]
+  hasMockedGetAnimations: boolean
+} {
+  const candidates: VisibleCandidate[] = []
+  const seen = new Set<Element>()
+  let hasMockedGetAnimations = false
+  const visitNode = (el: Element): boolean => {
+    if (seen.has(el) || !el.isConnected) return false
+    if (el.hasAttribute("data-alook-parity-probe") || el.hasAttribute(PARITY_TRANSITION_FREEZE_ATTR)) return false
+    const isSvg = el instanceof SVGElement
+    const tag = el.tagName.toUpperCase()
+    const style = window.getComputedStyle(el)
+    if (style.display === "none") return false
+    const opacity = Number.parseFloat(style.opacity) || 0
+    const isSvgGroup = isSvg && tag === "G"
+    if (!isSvgGroup && opacity === 0) return false
+    seen.add(el)
+    if (!hasMockedGetAnimations && Object.prototype.hasOwnProperty.call(el, "getAnimations")) {
+      hasMockedGetAnimations = true
     }
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT)
-    let current = walker.nextNode()
-    while (current) {
-      const el = current as Element
-      if (el.hasAttribute("data-alook-parity-probe") || el.hasAttribute(PARITY_TRANSITION_FREEZE_ATTR)) {
-        current = walker.nextNode()
-        continue
-      }
-      if (el instanceof SVGElement) {
-        if (el.tagName.toUpperCase() === "G" || el.tagName.toUpperCase() === "SVG") {
-          collected.add(el)
-        } else if (!SKIPPED_SVG_TAGS.has(el.tagName.toUpperCase())) {
-          collected.add(el)
-        }
-      } else if (!SKIPPED_HTML_TAGS.has(el.tagName)) {
-        collected.add(el)
-      }
-      current = walker.nextNode()
+    if (style.visibility !== "hidden") {
+      const shouldRecord = isSvg
+        ? tag === "G" || tag === "SVG" || !SKIPPED_SVG_TAGS.has(tag)
+        : !SKIPPED_HTML_TAGS.has(el.tagName)
+      if (shouldRecord) candidates.push({ el, style, isSvgGroup, opacity })
     }
+    return true
+  }
+  const visitSubtree = (container: Element) => {
+    if (!visitNode(container)) return
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (node) => (visitNode(node as Element) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT),
+    })
+    walker.nextNode()
   }
 
-  addSubtree(root)
+  visitSubtree(root)
   for (const portal of document.body.querySelectorAll(PORTAL_SELECTORS)) {
-    if (!root.contains(portal)) {
-      addSubtree(portal)
-    }
+    if (!root.contains(portal)) visitSubtree(portal)
   }
-  return collected
+  return { candidates, hasMockedGetAnimations }
 }
 
 function isElementVisibleForParity(el: Element, style: CSSStyleDeclaration): boolean {
@@ -399,14 +447,16 @@ export function captureThemeParitySnapshot(
   root: HTMLElement,
   surface: HTMLElement = root.querySelector<HTMLElement>("[data-storybook-product-surface]") ?? document.documentElement,
 ): ThemeParitySnapshot {
-  const candidates = collectCandidateElements(root)
+  const { candidates, hasMockedGetAnimations } = collectVisibleCandidateStyles(root)
   const elements = new Map<Element, ElementThemeSnapshot>()
+  const hasRunningAnimation = createRunningAnimationChecker(root, hasMockedGetAnimations)
 
-  for (const el of candidates) {
-    const style = window.getComputedStyle(el)
-    const visible = isElementVisibleForParity(el, style)
-    const rect = visible ? el.getBoundingClientRect() : { width: 0, height: 0 }
-    const isSvgGroup = el instanceof SVGElement && el.tagName.toUpperCase() === "G"
+  for (const { el, style, isSvgGroup, opacity } of candidates) {
+    const rect = el.getBoundingClientRect()
+    const visible = isSvgGroup
+      ? rect.width > 0.5 || rect.height > 0.5
+      : rect.width > 0.5 && rect.height > 0.5
+    if (!visible) continue
     const slot = el.getAttribute("data-slot")
     const isScrollbarPart =
       slot === "scroll-area-scrollbar" ||
@@ -415,9 +465,9 @@ export function captureThemeParitySnapshot(
 
     elements.set(el, {
       selector: describeElement(el),
-      visible,
+      visible: true,
       isSvgGroup,
-      hasRunningAnimation: hasElementRunningAnimation(el, root) || isLiveTimeDrivenElement(el),
+      hasRunningAnimation: isLiveTimeDrivenElement(el) || hasRunningAnimation(el),
       isScrollbarPart,
       allowDarkNeonGlow: isAllowedDarkNeonGlow(el),
       borderWidths: [
@@ -443,7 +493,7 @@ export function captureThemeParitySnapshot(
       lineHeight: style.lineHeight,
       hasBoxShadow: hasEffectiveBoxShadow(style.boxShadow),
       boxShadow: style.boxShadow,
-      opacity: Number.parseFloat(style.opacity) || 0,
+      opacity,
       width: rect.width,
       height: rect.height,
       borderColors: [

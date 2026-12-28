@@ -562,6 +562,8 @@ function startService(definition: ServiceDefinition): ManagedService {
   }
 }
 
+export const HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS = 6_000
+
 let healthSupervisor: ReturnType<typeof setInterval> | null = null
 let healthProbeInFlight = false
 
@@ -600,14 +602,21 @@ function startHealthSupervisor(services: ManagedService[]): void {
         }
         if (manifest) {
           readExpectedPhase()
-          const stable = await hasExactHealth(`http://127.0.0.1:${8789 + EFFECTIVE_PORT_OFFSET}/health`)
+          const stable = await hasExactHealth(
+            `http://127.0.0.1:${8789 + EFFECTIVE_PORT_OFFSET}/health`,
+            fetch,
+            { timeoutMs: HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS },
+          )
           if (recordHealthProbe("stable-ws-queue", { ok: stable.ok, healthStatus: stable.status, detail: stable.detail })) return
           sample = readExpectedPhase()
           if (sample.status === "switching") continue
           let blogStatus: number | null = null
           let blogFailure: string | undefined
           try {
-            const blog = await fetch(`${WEB_URL}/blog`, { redirect: "manual", signal: AbortSignal.timeout(3_000) })
+            const blog = await fetch(`${WEB_URL}/blog`, {
+              redirect: "manual",
+              signal: AbortSignal.timeout(HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS),
+            })
             blogStatus = blog.status
             if (blog.status !== 200 || !(blog.headers.get("content-type") ?? "").includes("text/html")) blogFailure = "Blog phase health did not return its public document"
             await blog.body?.cancel()
@@ -617,7 +626,11 @@ function startHealthSupervisor(services: ManagedService[]): void {
           sample = after
           if (recordHealthProbe("blog", { ok: !blogFailure, healthStatus: blogStatus, detail: blogFailure ?? "blog phase health matched" })) return
         }
-        const result = await hasExactHealth(service.healthUrl)
+        const result = await hasExactHealth(
+          service.healthUrl,
+          fetch,
+          { timeoutMs: HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS },
+        )
         if (manifest && sample && phaseProbeCrossed(sample, readExpectedPhase(), Date.now())) continue
         if (recordHealthProbe(service.name, { ok: result.ok, healthStatus: result.status, detail: result.detail })) return
       }

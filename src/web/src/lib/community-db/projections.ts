@@ -625,7 +625,7 @@ export function useNotificationSettingsProjection() {
   }, [rows.notificationSettings])
 }
 
-export function useCanonicalIdentitiesProjection(userIds?: readonly string[], enabled = true) {
+function useCanonicalIdentitiesProjection(userIds?: readonly string[], enabled = true) {
   const previewProfiles = useCommunityPreviewProfiles()
   const stableIds = useStableIds(userIds)
   const active = enabled && (stableIds === undefined || stableIds.length > 0)
@@ -913,7 +913,7 @@ export function useAttentionScopes(enabled = true): readonly AttentionScopeRow[]
   return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
-export function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {
+function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {
   const { data } = useCollectionQuery("attentionScopes", ({ row }) => eq(row.serverId, serverId ?? ""), enabled && !!serverId, ["by-server", serverId ?? ""])
   return data ?? EMPTY_ATTENTION_SCOPES
 }

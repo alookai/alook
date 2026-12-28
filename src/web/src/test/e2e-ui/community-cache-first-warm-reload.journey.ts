@@ -1421,8 +1421,19 @@ test("restored real machines stay unknown when observations beat the current lis
   const listPattern = (url: URL) => url.pathname === "/api/community/machines" && url.searchParams.get("view") === "list"
   const observationPattern = (url: URL) => url.pathname === "/api/community/machines" && url.searchParams.get("view") === "observations"
   let observed: { machineCapacity: { onlineCount: number }; quotas: unknown[] } | undefined
+  let listening = true
   await page.route(listPattern, async route => { await listGate; await route.continue() })
-  page.on("response", async response => { if (observationPattern(new URL(response.url())) && response.ok()) observed = await response.json() })
+  const onObservationResponse = async (response: import("@playwright/test").Response) => {
+    if (!listening || page.isClosed()) return
+    if (!observationPattern(new URL(response.url())) || !response.ok()) return
+    try {
+      const body = await response.json() as { machineCapacity: { onlineCount: number }; quotas: unknown[] }
+      if (listening) observed = body
+    } catch {
+      // Ignore late background observation responses aborted as the page closes.
+    }
+  }
+  page.on("response", onObservationResponse)
   try {
     const requested = page.waitForRequest(request => listPattern(new URL(request.url())))
     await page.goto("/c/me/friends")
@@ -1449,6 +1460,8 @@ test("restored real machines stay unknown when observations beat the current lis
     await expect(page.getByRole("button", { name: /^Online machines: / })).toBeEnabled()
     await testInfo.attach("machines-observations-before-primary", { body: JSON.stringify({ machineId, actualStatus: actual!.status, observationOnlineCount: observed!.machineCapacity.onlineCount, persistedStatusAbsent: true }), contentType: "application/json" })
   } finally {
+    listening = false
+    page.off("response", onObservationResponse)
     releaseList()
     await page.unroute(listPattern)
   }

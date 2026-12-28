@@ -1,6 +1,7 @@
 import { aroundEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, setupUser } from "@/test/react-dom-harness";
 import { DeferredDemo } from "./deferred-demo";
+import guideCss from "./guide.module.css?raw";
 import { demoMotion } from "./scenes/motion";
 
 const factories = vi.hoisted(() => ({ connect: vi.fn(), bots: vi.fn(), server: vi.fn(), message: vi.fn() }));
@@ -235,15 +236,40 @@ describe("deferred guide demos", () => {
     expect(screen.getByRole("button", { name: "Pause Bots" })).toBeVisible();
   });
 
-  it("does not create animation for reduced motion", async () => {
+  it("does not create animation for reduced motion and keeps all static frames visible in CSS", async () => {
     reduced = true;
-    render(<DeferredDemo scene="bots" label="Bots"><p>Both runtimes</p></DeferredDemo>);
+    const view = render(
+      <DeferredDemo scene="bots" label="Bots">
+        <div data-demo-frame="">Frame 1</div>
+        <div data-demo-frame="">Frame 2</div>
+      </DeferredDemo>,
+    );
     act(() => enter());
     await settlePlayback();
     for (const factory of Object.values(factories)) expect(factory).not.toHaveBeenCalled();
-    expect(screen.getByText("Both runtimes")).toBeVisible();
+    expect(view.container.querySelector("figure")).toHaveAttribute("data-demo-status", "static");
+    expect(screen.getByText("Frame 1")).toBeVisible();
+    expect(screen.getByText("Frame 2")).toBeVisible();
     expect(screen.getByRole("button", { name: "Play Bots" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Replay Bots" })).toBeDisabled();
+    const mediaBlock = (query: string) => {
+      const start = guideCss.indexOf(`@media (${query})`);
+      expect(start).toBeGreaterThan(-1);
+      const open = guideCss.indexOf("{", start);
+      let depth = 0;
+      for (let i = open; i < guideCss.length; i++) {
+        if (guideCss[i] === "{") depth += 1;
+        else if (guideCss[i] === "}" && --depth === 0) return guideCss.slice(open + 1, i);
+      }
+      return "";
+    };
+    const noPreference = mediaBlock("prefers-reduced-motion: no-preference");
+    const reducedMotion = mediaBlock("prefers-reduced-motion: reduce");
+    expect(noPreference).toContain(
+      '[data-demo-status="static"] .stage [data-demo-frame]:not(:first-child) { display: none; }',
+    );
+    expect(guideCss.replace(noPreference, "")).not.toContain("[data-demo-frame]:not(:first-child)");
+    expect(reducedMotion).toMatch(/\.demo\s+\.stage\s+\[data-demo-frame\][^{]*\{[^}]*display:\s*flex;/);
   });
 
   it("retains the static scene if animation setup fails and permits retry", async () => {

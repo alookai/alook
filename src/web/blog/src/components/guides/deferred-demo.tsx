@@ -114,9 +114,15 @@ export function DeferredDemo({ scene, label, children }: { scene: keyof typeof l
   }
 
   const enabled = ["ready", "playing", "paused", "ended"].includes(status);
+  const noscriptCss = [
+    `.${styles.stage}{height:auto!important}`,
+    `.${styles.stage} [data-demo-frame]{`,
+    "position:relative;inset:auto;visibility:visible;opacity:1;display:flex!important}",
+    `.${styles.demoCaption}{display:none}`,
+  ].join("");
   return (
     <figure className={styles.demo} aria-label={label} data-guide-demo={scene} data-demo-status={status}>
-      <noscript><style>{`.${styles.stage}{height:auto!important}.${styles.stage} [data-demo-frame]{position:relative;inset:auto;visibility:visible;opacity:1}.${styles.demoCaption}{display:none}`}</style></noscript>
+      <noscript><style>{noscriptCss}</style></noscript>
       <div ref={root} className={`${technostalgia.theme} ${styles.stage}`} aria-hidden="true" inert>{children}</div>
       <div className={`${technostalgia.theme} ${styles.demoCaption}`} role="group" aria-label={`${label} playback`}>
         <div className={styles.controls}>

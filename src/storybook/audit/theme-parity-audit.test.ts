@@ -413,4 +413,66 @@ describe("theme-parity-audit", () => {
     expect(snap.elements.get(svg)?.hasRunningAnimation).toBe(true)
     expect(snap.elements.get(child)?.hasRunningAnimation).toBe(true)
   })
+
+  it("treats AlookLoading animated frame canvases as time-driven while still auditing regular status elements", () => {
+    const host = createHost()
+    const { light, dark } = withDarkToggle(host, () => {
+      host.innerHTML = `
+        <style>
+          .loader-piece { width: 79px; height: 79px; }
+          .dark .loader-piece { width: 98px; }
+        </style>
+        <span role="status" aria-label="Setting up" style="display:inline-block;width:128px;height:128px;">
+          <span aria-hidden="true" style="display:block;width:1080px;height:1080px;">
+            <div data-testid="live-loader-piece" class="loader-piece"></div>
+          </span>
+        </span>
+        <span role="status" aria-label="Regular status">
+          <div data-testid="regular-status-piece" class="loader-piece"></div>
+        </span>
+      `
+    })
+
+    const livePiece = host.querySelector('[data-testid="live-loader-piece"]')!
+    const regularPiece = host.querySelector('[data-testid="regular-status-piece"]')!
+
+    expect(light.elements.get(livePiece)?.hasRunningAnimation).toBe(true)
+    expect(light.elements.get(regularPiece)?.hasRunningAnimation).toBe(false)
+
+    const sizeSelectors = compareThemeParitySnapshots(light, dark)
+      .filter((v) => v.kind === "layout-size")
+      .map((v) => v.selector)
+
+    expect(sizeSelectors).not.toContain('div[data-testid="live-loader-piece"]')
+    expect(sizeSelectors).toContain('div[data-testid="regular-status-piece"]')
+  })
+
+  it("skips invisible subtrees without losing parity detection on visible elements", () => {
+    const host = createHost()
+    const { light, dark } = withDarkToggle(host, () => {
+      host.innerHTML = `
+        <style>
+          .visible-shift { width: 40px; height: 20px; }
+          .dark .visible-shift { width: 52px; }
+          .hidden-shift { display: none; width: 40px; height: 20px; }
+          .dark .hidden-shift { width: 52px; }
+        </style>
+        <div data-testid="visible-shift" class="visible-shift">Visible</div>
+        <div data-testid="hidden-shift" class="hidden-shift">Hidden</div>
+      `
+    })
+
+    const visibleEl = host.querySelector('[data-testid="visible-shift"]')!
+    const hiddenEl = host.querySelector('[data-testid="hidden-shift"]')!
+    expect(light.elements.has(visibleEl)).toBe(true)
+    expect(light.elements.has(hiddenEl)).toBe(false)
+
+    const violations = compareThemeParitySnapshots(light, dark)
+    expect(violations).toEqual([
+      expect.objectContaining({
+        kind: "layout-size",
+        selector: 'div[data-testid="visible-shift"]',
+      }),
+    ])
+  })
 })

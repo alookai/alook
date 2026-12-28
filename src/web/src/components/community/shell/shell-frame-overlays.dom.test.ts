@@ -403,4 +403,16 @@ describe("ShellFrameOverlays", () => {
     view.unmount()
     vi.doUnmock("./shell-overlays-bundle")
   })
+
+  it("uses trap-focus modal mode for User Settings on desktop/unknown and full modal on mobile", () => {
+    const view = render(createElement(ShellFrameOverlays, { controller, breakpoint: "desktop" }))
+    expect(hostProps.get("dialog-root")?.modal).toBe("trap-focus")
+
+    view.rerender(createElement(ShellFrameOverlays, { controller, breakpoint: "unknown" }))
+    expect(hostProps.get("dialog-root")?.modal).toBe("trap-focus")
+
+    view.rerender(createElement(ShellFrameOverlays, { controller, breakpoint: "mobile" }))
+    expect(hostProps.get("dialog-root")?.modal).toBe(true)
+    view.unmount()
+  })
 })
