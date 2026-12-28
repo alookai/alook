@@ -109,8 +109,6 @@ function renderProfile(
       bp: "desktop",
       onClose: () => undefined,
       isSelf,
-      activityStatusEmoji: activityStatus?.emoji,
-      activityStatusText: activityStatus?.text,
     }),
   ))
 }

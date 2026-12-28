@@ -1,8 +1,8 @@
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
-import { createStore, useSelector } from "@tanstack/react-store"
 import { applyLiveBotRuntimeToProfile, resolveWsLivePresence } from "@/lib/community/bots/bot-activity-status"
 import type { CommunityProfile, Presence } from "@/lib/community/models/people"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import type { CommunityDbRegistry } from "./collections"
 
 type LiveBotActivity = { statusEmoji: string | null; statusText: string | null }
@@ -22,13 +22,6 @@ type SingleProfileLiveTuple = readonly [
   OwnedBotRuntimeEntry | undefined,
   boolean,
 ]
-
-const absentWsLiveProfileStore = createStore({
-  presenceByUserId: new Map<string, Presence>(),
-  botActivityById: new Map<string, LiveBotActivity | null>(),
-  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
-  botRuntimeHydrated: false,
-})
 
 function sameTuple(left: readonly unknown[] | undefined, right: readonly unknown[] | undefined): boolean {
   return left === right || (
@@ -104,8 +97,8 @@ export function useDmLivePresence(
   enabled: boolean,
   peerIds: readonly string[],
 ): DmLivePresenceSelection | null {
-  return useSelector(
-    enabled ? (registry?.runtime.ws ?? absentWsLiveProfileStore) : absentWsLiveProfileStore,
+  return useCommunityWsSelector(
+    registry?.runtime.ws,
     (state): DmLivePresenceSelection | null => (!enabled ? null : {
       hydrated: state.botRuntimeHydrated,
       entries: peerIds.map((id) => [
@@ -114,7 +107,7 @@ export function useDmLivePresence(
         state.botRuntimeById.has(id),
       ] as const),
     }),
-    { compare: sameSelection },
+    { enabled, compare: sameSelection },
   )
 }
 
@@ -123,8 +116,8 @@ export function useProfilesLiveOverlay(
   enabled: boolean,
   stableIds: readonly string[] | undefined,
 ): ProfilesLiveSelection | null {
-  return useSelector(
-    enabled ? (registry?.runtime.ws ?? absentWsLiveProfileStore) : absentWsLiveProfileStore,
+  return useCommunityWsSelector(
+    registry?.runtime.ws,
     (state): ProfilesLiveSelection | null => {
       if (!enabled) return null
       const ids = stableIds ?? [
@@ -144,7 +137,7 @@ export function useProfilesLiveOverlay(
         ] as const),
       }
     },
-    { compare: sameSelection },
+    { enabled, compare: sameSelection },
   )
 }
 
@@ -152,14 +145,14 @@ export function useSingleProfileLive(
   registry: CommunityDbRegistry | null,
   userId: string | null | undefined,
 ): SingleProfileLiveTuple | undefined {
-  return useSelector(
-    userId ? (registry?.runtime.ws ?? absentWsLiveProfileStore) : absentWsLiveProfileStore,
+  return useCommunityWsSelector(
+    registry?.runtime.ws,
     (state): SingleProfileLiveTuple | undefined => (userId ? [
       state.presenceByUserId.get(userId),
       state.botActivityById.get(userId),
       state.botRuntimeById.get(userId),
       state.botRuntimeHydrated,
     ] as const : undefined),
-    { compare: sameTuple },
+    { enabled: Boolean(userId), compare: sameTuple },
   )
 }

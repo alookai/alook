@@ -17,7 +17,6 @@ import {
   type InfiniteData,
   type QueryClient,
 } from "@tanstack/react-query"
-import { createStore, useSelector } from "@tanstack/react-store"
 import type {
   BotTask,
   BotTaskDetailResponse,
@@ -34,12 +33,9 @@ import {
   fetchBotTaskDetailPage,
 } from "@/lib/community/ws/bot-task-detail-refresh"
 import { communityKeys } from "@/lib/query-keys"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 const EMPTY_TASKS: readonly BotTask[] = Object.freeze([])
-const ABSENT_WS_STORE = createStore<{ botRuntimeHydrated: boolean; hasBotTasks: boolean }>({
-  botRuntimeHydrated: false,
-  hasBotTasks: false,
-})
 
 export function pruneBotTasksForRemovedBots(
   queryClient: QueryClient,
@@ -70,9 +66,9 @@ export function pruneBotTasksForRemovedBots(
 
 export function useBotTasks({ enabled }: { enabled: boolean }) {
   const queryClient = useQueryClient()
-  const wsStore = useOptionalCommunityDbRegistry()?.runtime.ws ?? ABSENT_WS_STORE
-  const botRuntimeHydrated = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.botRuntimeHydrated)
-  const hasBotTasks = useSelector(enabled ? wsStore : ABSENT_WS_STORE, (s) => s.hasBotTasks)
+  const ws = useOptionalCommunityDbRegistry()?.runtime.ws
+  const botRuntimeHydrated = useCommunityWsSelector(ws, (s) => s.botRuntimeHydrated, { enabled })
+  const hasBotTasks = useCommunityWsSelector(ws, (s) => s.hasBotTasks, { enabled })
   const botsQuery = useQuery({ ...botsOptions(), enabled })
   const hasOwnedActiveBots = useMemo(
     () => (botsQuery.data?.bots ?? []).some((b) => b.isActive !== false),

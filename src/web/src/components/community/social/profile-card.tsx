@@ -1,10 +1,10 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode } from "react"
 import { Bot, Check, Eye, EyeOff, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
-import { pickMaskedBotStatus, type OwnedBotRuntimeEntry } from "@alook/shared"
+import { pickMaskedBotStatus } from "@alook/shared"
 import { cn } from "@/lib/utils"
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover"
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -28,10 +28,11 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
 import {
-  deriveBotRuntimeState,
   isOwnedBotRuntimeOnline,
+  resolveScopedMemberBotState,
 } from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import type { HiddenBotScope } from "../members/hidden-bot-badge"
 import { BotMarkSticker } from "./bot-mark-sticker"
 import styles from "./profile-card.module.css"
@@ -43,10 +44,7 @@ import {
 
 export { resolveAuditPreviewPlacement }
 
-const absentProfileRuntimeStore = createStore({
-  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
-  botRuntimeHydrated: false,
-})
+const EMPTY_OWNED_BOT_TUPLE = [undefined, false] as const
 
 // Live cards resolve status from the global profile map. Seed props are used
 // only by static, id-less showcase cards.
@@ -103,8 +101,6 @@ type ProfileCardProps = {
   onOpenOwnerProfile?: (owner: OwnerProfileRef) => void
   initialStatusEmoji?: string | null
   initialStatusText?: string | null
-  activityStatusEmoji?: string | null
-  activityStatusText?: string | null
   // Static card surface for contexts such as product previews. The regular
   // profile interaction still uses the anchored popover / mobile sheet.
   secondaryCard?: ReactNode
@@ -148,8 +144,6 @@ function ProfileCardContent({
   onOpenOwnerProfile,
   initialStatusEmoji,
   initialStatusText,
-  activityStatusEmoji,
-  activityStatusText,
   secondaryCard,
   embedded,
   extension,
@@ -187,13 +181,14 @@ function ProfileCardContent({
     && (Boolean(botIdentity?.ownedByViewer) || isViewerOwnedBotProfile(globalProfile, registry?.accountId))
     ? data.userId
     : null
-  const ownedBotRuntime = useSelector(
-    ownedBotId ? (registry?.runtime.ws ?? absentProfileRuntimeStore) : absentProfileRuntimeStore,
-    (state) => (ownedBotId ? state.botRuntimeById.get(ownedBotId) : undefined),
-  )
-  const ownedBotRuntimeHydrated = useSelector(
-    ownedBotId ? (registry?.runtime.ws ?? absentProfileRuntimeStore) : absentProfileRuntimeStore,
-    (state) => (ownedBotId ? state.botRuntimeHydrated : false),
+  const [ownedBotRuntime, ownedBotRuntimeHydrated] = useCommunityWsSelector(
+    registry?.runtime.ws,
+    (state) => (
+      ownedBotId
+        ? ([state.botRuntimeById.get(ownedBotId), state.botRuntimeHydrated] as const)
+        : EMPTY_OWNED_BOT_TUPLE
+    ),
+    { enabled: Boolean(ownedBotId), compare: (a, b) => a[0] === b[0] && a[1] === b[1] },
   )
   const liveStatus = isScopedHidden
     ? {
@@ -201,10 +196,7 @@ function ProfileCardContent({
         statusText: data.statusText !== undefined ? data.statusText : (initialStatusText ?? null),
       }
     : data.userId
-      ? {
-          statusEmoji: globalProfile?.statusEmoji,
-          statusText: globalProfile?.statusText,
-        }
+      ? { statusEmoji: globalProfile?.statusEmoji, statusText: globalProfile?.statusText }
       : undefined
   const rawPresence = data.userId ? (globalProfile?.presence ?? "offline") : data.presence
   const presence = ownedBotRuntime
@@ -213,28 +205,21 @@ function ProfileCardContent({
       ? "offline"
       : rawPresence
   const botPresence = presence === "online" || presence === "offline" ? presence : "offline"
-  const isBotProfile = isScopedHidden || isExplicitHuman
-    ? false
-    : Boolean(botIdentity) || (Boolean(data.userId) && globalProfile?.kind === "bot")
+  const isBotProfile = !isScopedHidden && !isExplicitHuman
+    && (Boolean(botIdentity) || (Boolean(data.userId) && globalProfile?.kind === "bot"))
   const rawCardStatus = resolveCardStatus(liveStatus, initialStatusEmoji, initialStatusText)
-  const cardBotState = isBotProfile
-    ? deriveBotRuntimeState(
-        { statusEmoji: rawCardStatus.emoji, statusText: rawCardStatus.text },
-        botPresence,
-        ownedBotRuntime,
-        Boolean(ownedBotId) && ownedBotRuntimeHydrated,
-      )
-    : null
-  const statusEmoji = cardBotState ? cardBotState.statusEmoji : rawCardStatus.emoji
-  const statusText = cardBotState ? cardBotState.statusText : rawCardStatus.text
-  const activityStatus = resolveCardStatus(liveStatus, activityStatusEmoji, activityStatusText)
-  const botRuntimeState = deriveBotRuntimeState(
-    { statusEmoji: activityStatus.emoji, statusText: activityStatus.text },
-    botPresence,
-    ownedBotRuntime,
-    Boolean(ownedBotId) && ownedBotRuntimeHydrated,
-  )
-  const activityIdle = !botRuntimeState.isWorking
+  const cardStatusFields = { statusEmoji: rawCardStatus.emoji, statusText: rawCardStatus.text }
+  const { statusEmoji, statusText, runtimeState: botRuntimeState } = resolveScopedMemberBotState({
+    userId: data.userId ?? "",
+    isScopedBot: isBotProfile,
+    liveProfile: { kind: globalProfile?.kind, ...cardStatusFields, presence: botPresence },
+    resourceProfile: isScopedHidden ? null : cardStatusFields,
+    scopedStatus: cardStatusFields,
+    ownedRuntime: ownedBotRuntime,
+    ownedRuntimeHydrated: Boolean(ownedBotId) && ownedBotRuntimeHydrated,
+    presence: botPresence,
+  })
+  const activityIdle = !(botRuntimeState?.isWorking)
   useEffect(() => {
     if (!interruptPending) return
     if (activityIdle) {
@@ -299,14 +284,9 @@ function ProfileCardContent({
     setCloakState({ preview: false, generation: 0 })
     setOpen(false)
   }
+  const maskedPreset = previewingAsOthers && !maskedStatus && data.userId ? pickMaskedBotStatus(data.userId) : null
   const resolvedMaskedStatus = previewingAsOthers
-    ? maskedStatus
-      ?? (data.userId
-        ? (() => {
-            const preset = pickMaskedBotStatus(data.userId)
-            return { emoji: preset.statusEmoji, text: preset.statusText }
-          })()
-        : null)
+    ? (maskedStatus ?? (maskedPreset ? { emoji: maskedPreset.statusEmoji, text: maskedPreset.statusText } : null))
     : null
   const displayBotIdentity = previewingAsOthers ? null : botIdentity
   const displayStatusEmoji = previewingAsOthers ? (resolvedMaskedStatus?.emoji ?? null) : statusEmoji
@@ -691,8 +671,8 @@ function ProfileCardContent({
     : (secondaryCard !== undefined ? secondaryCard : (showOwnedBotCard && data.userId ? (
         <OwnedBotMarkSticker
           botId={data.userId}
-          active={botRuntimeState.isWorking}
-          showStop={botRuntimeState.canStop
+          active={Boolean(botRuntimeState?.isWorking)}
+          showStop={Boolean(botRuntimeState?.canStop)
             || (interruptPending && !activityIdle)}
           stopPending={interruptPending}
           onStop={interruptAgent}

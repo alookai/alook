@@ -60,8 +60,8 @@ export function handlePresenceUpdate(
   if (!event.online) {
     clearTypingIndicatorForUser(queryClient, event.userId)
     if (
-      runtime.ws.get().botActivityById.has(event.userId)
-      || getCommunityDbRegistry(queryClient)?.collections.profiles.get(event.userId)?.kind === "bot"
+      !runtime.ws.get().botActivityById.has(event.userId)
+      && getCommunityDbRegistry(queryClient)?.collections.profiles.get(event.userId)?.kind === "bot"
     ) {
       runtime.ws.actions.setBotActivity(event.userId, null, null)
     }
@@ -129,29 +129,10 @@ function syncOwnedBotRuntimeSideEffects(
   bots: readonly OwnedBotRuntimeEntry[],
   removedBotIds: readonly string[],
 ) {
-  const wsActions = getCommunityRuntime(queryClient).ws.actions
-  const presencePatches: Array<[string, "online" | "offline"]> = []
-  const clearActivityIds: string[] = []
   for (const entry of bots) {
-    const isOnline = isOwnedBotRuntimeOnline(entry)
-    presencePatches.push([entry.botId, isOnline ? "online" : "offline"])
-    if (!isOnline) {
-      clearActivityIds.push(entry.botId)
-      clearTypingIndicatorForUser(queryClient, entry.botId)
-    } else if (
-      entry.state === "idle"
-      && !entry.clones?.some((clone) => clone.status === "working")
-    ) {
-      clearActivityIds.push(entry.botId)
-    }
+    if (!isOwnedBotRuntimeOnline(entry)) clearTypingIndicatorForUser(queryClient, entry.botId)
   }
-  for (const botId of removedBotIds) {
-    presencePatches.push([botId, "offline"])
-    clearActivityIds.push(botId)
-    clearTypingIndicatorForUser(queryClient, botId)
-  }
-  if (presencePatches.length > 0) wsActions.setPresenceBatch(presencePatches)
-  if (clearActivityIds.length > 0) wsActions.applyBotActivitySnapshot(clearActivityIds, [])
+  for (const botId of removedBotIds) clearTypingIndicatorForUser(queryClient, botId)
 
   const invalidateActive = (queryKey: readonly unknown[], exact = false) => {
     void queryClient.invalidateQueries({ queryKey, ...(exact ? { exact: true } : {}), refetchType: "active" })
@@ -202,10 +183,7 @@ export function handleBotRuntimeSnapshot(
   event: CommunityBotRuntimeSnapshot,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  const ws = getCommunityRuntime(queryClient).ws
-  const incomingIds = new Set(event.bots.map((entry) => entry.botId))
-  const droppedBotIds = [...ws.get().botRuntimeById.keys()].filter((id) => !incomingIds.has(id))
-  ws.actions.applyBotRuntimeSnapshot(event.bots)
+  const droppedBotIds = getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeSnapshot(event.bots)
   syncOwnedBotRuntimeSideEffects(queryClient, event.bots, droppedBotIds)
 }
 
@@ -213,10 +191,8 @@ export function handleBotRuntimeUpdate(
   event: CommunityBotRuntimeUpdate,
   { queryClient }: PresenceMachineEventContext,
 ) {
-  const wsActions = getCommunityRuntime(queryClient).ws.actions
-  const removedBotIds = event.removedBotIds ?? []
-  wsActions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
-  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, removedBotIds)
+  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
+  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, event.removedBotIds ?? [])
 }
 
 export function handleBotContextUsage(event: CommunityBotContextUsage, { queryClient }: PresenceMachineEventContext) {

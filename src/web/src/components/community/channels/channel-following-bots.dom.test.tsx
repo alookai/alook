@@ -26,19 +26,21 @@ function makeBot(index: number, overrides: Partial<ChannelFollowingBot> = {}): C
 }
 
 describe("channel following bots sidebar helpers", () => {
-  it("sorts running bots first, then most recent activity descending, then name ascending", () => {
+  it("sorts running bots first, then most recent activity descending, then name and id ascending", () => {
     const bots = [
-      makeBot(1, { name: "Zeta", running: false, lastActivityAt: "2026-12-04T11:59:00.000Z" }),
+      makeBot(1, { id: "bot_z", name: "Gamma", running: false, lastActivityAt: "2026-12-04T11:59:00.000Z" }),
       makeBot(2, { name: "Beta", running: true, lastActivityAt: "2026-12-04T11:50:00.000Z" }),
       makeBot(3, { name: "Alpha", running: true, lastActivityAt: "2026-12-04T11:58:00.000Z" }),
-      makeBot(4, { name: "Gamma", running: false, lastActivityAt: "2026-12-04T11:59:00.000Z" }),
+      makeBot(4, { id: "bot_a", name: "Gamma", running: false, lastActivityAt: "2026-12-04T11:59:00.000Z" }),
+      makeBot(5, { name: "Zeta", running: false, lastActivityAt: "2026-12-04T11:59:00.000Z" }),
     ]
 
-    expect(sortFollowingBots(bots).map((bot) => bot.name)).toEqual([
-      "Alpha",
-      "Beta",
-      "Gamma",
-      "Zeta",
+    expect(sortFollowingBots(bots).map((bot) => `${bot.name}:${bot.id}`)).toEqual([
+      "Alpha:bot_3",
+      "Beta:bot_2",
+      "Gamma:bot_a",
+      "Gamma:bot_z",
+      "Zeta:bot_5",
     ])
   })
 

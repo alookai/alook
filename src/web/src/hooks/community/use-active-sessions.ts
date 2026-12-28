@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { createStore, useSelector } from "@tanstack/react-store"
-import type { OwnedBotRuntimeEntry } from "@alook/shared"
 import {
   useCanonicalProfilesByUserId,
   useOptionalCommunityDbRegistry,
@@ -12,6 +10,7 @@ import { useResolvedChannelTitles } from "./use-channel-title-hydration"
 import { botsOptions } from "@/lib/community/bots/bots"
 import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { filterLiveBotClones, isSyntheticCloneId } from "@/lib/community/channels/dm-cache"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import {
   buildActiveSessionsSnapshot,
   EMPTY_ACTIVE_SESSIONS_SNAPSHOT,
@@ -23,42 +22,17 @@ import {
 const EMPTY_BOTS: readonly OwnedBotSessionInput[] = Object.freeze([])
 export const ACTIVE_SESSIONS_HYDRATION_FALLBACK_MS = 1_500
 
-const absentRuntimeStore = createStore<{
-  botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>
-  channelAccessScopes: ReadonlyMap<string, { revoked?: boolean }>
-  botRuntimeHydrated: boolean
-  profileAccountEpoch: number
-}>({
-  botRuntimeById: new Map(),
-  channelAccessScopes: new Map(),
-  botRuntimeHydrated: true,
-  profileAccountEpoch: 0,
-})
-
 export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSessionsSnapshot {
-  const registry = useOptionalCommunityDbRegistry()
-  const wsStore = registry?.runtime.ws ?? absentRuntimeStore
+  const ws = useOptionalCommunityDbRegistry()?.runtime.ws
   const botsQuery = useQuery({ ...botsOptions(), enabled })
   const ownedBots = useMemo<readonly OwnedBotSessionInput[]>(() => botsQuery.data?.bots ?? EMPTY_BOTS, [botsQuery.data?.bots])
   const ownedBotIds = useMemo(() => ownedBots.filter((b) => b.isActive !== false).map((b) => b.id), [ownedBots])
   const profilesByUserId = useCanonicalProfilesByUserId(ownedBotIds, enabled && ownedBotIds.length > 0)
 
-  const botRuntimeById = useSelector(
-    enabled ? wsStore : absentRuntimeStore,
-    (s) => s.botRuntimeById,
-  )
-  const channelAccessScopes = useSelector(
-    enabled ? wsStore : absentRuntimeStore,
-    (s) => s.channelAccessScopes,
-  )
-  const botRuntimeHydrated = useSelector(
-    enabled ? wsStore : absentRuntimeStore,
-    (s) => s.botRuntimeHydrated,
-  )
-  const accountEpoch = useSelector(
-    enabled ? wsStore : absentRuntimeStore,
-    (s) => s.profileAccountEpoch,
-  )
+  const botRuntimeById = useCommunityWsSelector(ws, (s) => s.botRuntimeById, { enabled })
+  const channelAccessScopes = useCommunityWsSelector(ws, (s) => s.channelAccessScopes, { enabled })
+  const botRuntimeHydrated = useCommunityWsSelector(ws, (s) => s.botRuntimeHydrated, { enabled })
+  const accountEpoch = useCommunityWsSelector(ws, (s) => s.profileAccountEpoch, { enabled })
   const workingChannelIds = useMemo(() => {
     const ids: string[] = []
     for (const bot of ownedBots) {
@@ -76,7 +50,7 @@ export function useActiveSessions({ enabled }: { enabled: boolean }): ActiveSess
   const channelsById = useResolvedChannelTitles(workingChannelIds, enabled && workingChannelIds.length > 0)
 
   const botsReady = botsQuery.data !== undefined || botsQuery.isError
-  const allSourcesSettled = enabled && botsReady && botRuntimeHydrated
+  const allSourcesSettled = enabled && botsReady && (!ws || botRuntimeHydrated)
 
   const [fallbackEpoch, setFallbackEpoch] = useState<number | null>(null)
   const isRevealed = enabled && (allSourcesSettled || fallbackEpoch === accountEpoch)

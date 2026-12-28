@@ -1,7 +1,6 @@
 "use client"
 
 import { useMemo } from "react"
-import { createStore, useSelector } from "@tanstack/react-store"
 import type { OwnedBotRuntimeEntry } from "@alook/shared"
 import { useBots, type BotSummary } from "@/hooks/community/use-bots"
 import {
@@ -14,17 +13,12 @@ import {
   isOwnedBotRuntimeOnline,
 } from "@/lib/community/bots/bot-activity-status"
 import { filterLiveBotClones } from "@/lib/community/channels/dm-cache"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 type RunningOwnedBot = BotSummary & {
   activityEmoji: string
   activityText: string
 }
-
-const absentRuntimeStore = createStore({
-  botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
-  channelAccessScopes: new Map<string, { revoked?: boolean }>(),
-  botRuntimeHydrated: false,
-})
 
 function resolveRunningOwnedBots(
   bots: readonly BotSummary[],
@@ -63,11 +57,12 @@ export function useRunningOwnedBots() {
   const registry = useOptionalCommunityDbRegistry()
   const botsQuery = useBots()
   const botIds = useMemo(() => botsQuery.bots.map((bot) => bot.id), [botsQuery.bots])
-  const profilesByUserId = useCanonicalProfilesByUserId(botIds, botIds.length > 0)
-  const wsStore = botIds.length > 0 ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore
-  const botRuntimeById = useSelector(wsStore, (state) => state.botRuntimeById)
-  const channelAccessScopes = useSelector(wsStore, (state) => state.channelAccessScopes)
-  const botRuntimeHydrated = useSelector(wsStore, (state) => state.botRuntimeHydrated)
+  const hasBots = botIds.length > 0
+  const profilesByUserId = useCanonicalProfilesByUserId(botIds, hasBots)
+  const ws = registry?.runtime.ws
+  const botRuntimeById = useCommunityWsSelector(ws, (s) => s.botRuntimeById, { enabled: hasBots })
+  const channelAccessScopes = useCommunityWsSelector(ws, (s) => s.channelAccessScopes, { enabled: hasBots })
+  const botRuntimeHydrated = useCommunityWsSelector(ws, (s) => s.botRuntimeHydrated, { enabled: hasBots })
   const runningBots = useMemo(
     () => resolveRunningOwnedBots(
       botsQuery.bots,

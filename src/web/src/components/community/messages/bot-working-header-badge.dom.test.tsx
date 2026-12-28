@@ -17,7 +17,7 @@ import { MemberList } from "../members/member-list"
 import { DmSidebar } from "../channels/dm/dm-sidebar"
 import { BotTaskSpinner } from "../channels/dm/bot-task-spinner"
 import { DmHeader } from "../channels/dm/dm-header"
-import { useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
+import { useCachedOwnedBotModelMeta, useCanonicalBotClones } from "@/hooks/community/use-bot-clones"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { DM, Member } from "@/lib/community/models/people"
 
@@ -992,5 +992,59 @@ describe("BotWorkingBadge on live bot identity surfaces", () => {
     const updatedRows = screen.getAllByTestId(tid.botMarkStickerTaskRow("th_side_1"))
     expect(updatedRows).toHaveLength(2)
     for (const rowEl of updatedRows) expect(rowEl).toHaveTextContent("Renamed Via WS Event")
+  })
+
+  it(
+    "only reacts to exact communityKeys.bots() events in useCachedOwnedBotModelMeta, ignoring unrelated cache writes",
+    () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let renders = 0
+    function ModelProbe() {
+      renders += 1
+      const meta = useCachedOwnedBotModelMeta("bot_evan", "agy")
+      return <div data-testid="cached-bot-model">{meta.modelLabel ?? ""}</div>
+    }
+    const renderer = renderDom(
+      <QueryClientProvider client={queryClient}>
+        <ModelProbe />
+      </QueryClientProvider>,
+    )
+    expect(renderer.getByTestId("cached-bot-model")).toHaveTextContent("Antigravity CLI")
+    expect(renders).toBe(1)
+
+    // Unrelated community queries MUST NOT wake useCachedOwnedBotModelMeta.
+    act(() => {
+      queryClient.setQueryData(communityKeys.friends(), { friends: [] })
+      queryClient.setQueryData(communityKeys.channelMessages("ch_1"), { pages: [] })
+      queryClient.setQueryData(communityKeys.botUsage(), { usageByBotId: {} })
+    })
+    expect(renders).toBe(1)
+
+    // Exact communityKeys.bots() write updates the rendered model label.
+    const evanBot = {
+      id: "bot_evan",
+      machineId: "m_1",
+      runtime: "agy",
+      modelName: "gemini-4-neon",
+      reasoningEffort: null,
+      runtimeConfigRevision: 1,
+      isActive: true,
+    }
+    act(() => {
+      queryClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+        bots: [evanBot],
+      })
+    })
+    expect(renderer.getByTestId("cached-bot-model")).toHaveTextContent("gemini-4-neon")
+    expect(renders).toBe(2)
+
+    // Updating another bot while keeping the target bot object stable must not re-render.
+    act(() => {
+      queryClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), {
+        bots: [evanBot, { ...evanBot, id: "bot_other", modelName: "gpt-5" }],
+      })
+    })
+    expect(renders).toBe(2)
+    queryClient.clear()
   })
 })

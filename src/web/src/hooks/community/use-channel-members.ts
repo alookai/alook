@@ -11,7 +11,14 @@ import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
-import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, pickMaskedBotStatus, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
+import {
+  MAX_MEMBERS_PAGE_SIZE,
+  parseCommunityServerMembersRead,
+  type CommunityMembersRead,
+  type CommunityRole,
+  type CommunityMemberRelation,
+  type CommunityResourceProfile,
+} from "@alook/shared"
 import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/community/models/people"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -26,6 +33,7 @@ import {
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
+import { resolveScopedMemberBotState } from "@/lib/community/bots/bot-activity-status"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
@@ -469,26 +477,13 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
       const resourceProfile = profileProjection.resourceProfiles.get(participant.userId)
       const profile = readCommunityProfile(rawProfile, participant.userId)
       const windowEntry = windowEntryByUserId.get(participant.userId)
-      const isScopedBot = windowEntry?.isBot === true
-      const isGloballyKnownHiddenBot = !isScopedBot && rawProfile?.kind === "bot"
-      const fallbackMasked =
-        isGloballyKnownHiddenBot && windowEntry?.statusEmoji === undefined && windowEntry?.statusText === undefined
-          ? pickMaskedBotStatus(participant.userId)
-          : null
-      const statusEmoji = isScopedBot
-        ? (profile.statusEmoji ?? null)
-        : isGloballyKnownHiddenBot
-          ? (windowEntry?.statusEmoji !== undefined ? windowEntry.statusEmoji : (fallbackMasked?.statusEmoji ?? null))
-          : resourceProfile !== undefined
-            ? (resourceProfile.statusEmoji ?? null)
-            : (windowEntry?.statusEmoji ?? null)
-      const statusText = isScopedBot
-        ? (profile.statusText ?? "")
-        : isGloballyKnownHiddenBot
-          ? (windowEntry?.statusText !== undefined ? (windowEntry.statusText ?? "") : (fallbackMasked?.statusText ?? ""))
-          : resourceProfile !== undefined
-            ? (resourceProfile.statusText ?? "")
-            : (windowEntry?.statusText ?? "")
+      const scoped = resolveScopedMemberBotState({
+        userId: participant.userId,
+        isScopedBot: windowEntry?.isBot === true,
+        liveProfile: rawProfile,
+        resourceProfile,
+        scopedStatus: windowEntry,
+      })
       return [{
         id: member?.memberId ?? participant.userId,
         userId: participant.userId,
@@ -500,11 +495,11 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
         role: member ? member.role as CommunityRole : null,
         sub: "",
         status: profile.presence,
-        statusEmoji,
-        statusText,
+        statusEmoji: scoped.statusEmoji,
+        statusText: scoped.statusText ?? "",
         source: participant.source,
         isCreator: creatorSet.has(participant.userId),
-        kind: isScopedBot ? ("bot" as const) : ("human" as const),
+        kind: scoped.kind,
         ...(participant.addedBy !== undefined ? { addedBy: participant.addedBy } : {}),
         ...(participant.addedAt !== undefined ? { addedAt: participant.addedAt } : {}),
       }]

@@ -2,6 +2,7 @@ import {
   BOT_ACTIVITY_PRESETS,
   isBotActivityActive,
   isBotActivityRunning,
+  pickMaskedBotStatus,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -21,17 +22,18 @@ export type DerivedBotRuntimeState = {
 const matchesStatus = (emoji: string | null, text: string | null, pair: { emoji: string; text: string }) =>
   emoji === pair.emoji && text === pair.text
 
-function offlineRuntimeState(
+function runtimeResult(
+  state: BotRuntimeState,
   statusEmoji: string | null,
   statusText: string | null,
+  clearStatus = false,
 ): DerivedBotRuntimeState {
-  const suppressActive = isBotActivityActive(statusEmoji, statusText)
   return {
-    state: "offline",
-    isWorking: false,
-    canStop: false,
-    statusEmoji: suppressActive ? null : statusEmoji,
-    statusText: suppressActive ? null : statusText,
+    state,
+    isWorking: state !== "offline" && state !== "idle",
+    canStop: state === "running",
+    statusEmoji: clearStatus ? null : statusEmoji,
+    statusText: clearStatus ? null : statusText,
   }
 }
 
@@ -39,6 +41,15 @@ export function isOwnedBotRuntimeOnline(
   entry: OwnedBotRuntimeEntry | null | undefined,
 ): entry is OwnedBotRuntimeEntry & { online: true } {
   return Boolean(entry && entry.online && entry.state !== "offline")
+}
+
+export function runtimeSuppressesBotActivity(
+  entry: OwnedBotRuntimeEntry | null | undefined,
+  hydrated?: boolean,
+): boolean {
+  if (!entry) return Boolean(hydrated)
+  return !isOwnedBotRuntimeOnline(entry)
+    || (entry.state === "idle" && !entry.clones?.some((clone) => clone.status === "working"))
 }
 
 export function resolveWsLivePresence(
@@ -52,62 +63,37 @@ export function resolveWsLivePresence(
 }
 
 export function deriveBotRuntimeState(
-  profile: {
-    statusEmoji?: string | null
-    statusText?: string | null
-    presence?: "online" | "offline"
-  } | null | undefined,
+  profile: (StatusFields & { presence?: "online" | "offline" }) | null | undefined,
   online?: boolean | "online" | "offline" | null,
   ownedRuntime?: OwnedBotRuntimeEntry | null,
   ownedRuntimeHydrated?: boolean,
 ): DerivedBotRuntimeState {
   const statusEmoji = profile?.statusEmoji ?? null
   const statusText = profile?.statusText ?? null
-  if (ownedRuntime) {
-    if (!isOwnedBotRuntimeOnline(ownedRuntime)) {
-      return offlineRuntimeState(statusEmoji, statusText)
-    }
-    if (ownedRuntime.state === "working") {
-      const state: BotRuntimeState = matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.starting)
-        ? "starting"
-        : matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.stopping)
-          ? "stopping"
-          : "running"
-      const hideStaleIdle = matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.idle)
-      return {
-        state,
-        isWorking: true,
-        canStop: state === "running",
-        statusEmoji: hideStaleIdle ? null : statusEmoji,
-        statusText: hideStaleIdle ? null : statusText,
-      }
-    }
-    const hasWorkingClone = ownedRuntime.clones.some((clone) => clone.status === "working")
-    const suppressActive = !hasWorkingClone && isBotActivityActive(statusEmoji, statusText)
-    return {
-      state: "idle",
-      isWorking: false,
-      canStop: false,
-      statusEmoji: suppressActive ? null : statusEmoji,
-      statusText: suppressActive ? null : statusText,
-    }
-  }
-  if (ownedRuntimeHydrated) {
-    return offlineRuntimeState(statusEmoji, statusText)
-  }
-  const isOnline = online === true || online === "online"
-    || ((online === undefined || online === null) && profile?.presence === "online")
-  if (!isOnline) {
-    return offlineRuntimeState(statusEmoji, statusText)
-  }
-  const state: BotRuntimeState = matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.starting)
+  const isActive = isBotActivityActive(statusEmoji, statusText)
+  const presetState = matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.starting)
     ? "starting"
-    : isBotActivityRunning(statusEmoji, statusText)
-      ? "running"
-      : matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.stopping)
-        ? "stopping"
-        : "idle"
-  return { state, isWorking: state !== "idle", canStop: state === "running", statusEmoji, statusText }
+    : matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.stopping)
+      ? "stopping"
+      : null
+  if (ownedRuntime) {
+    if (!isOwnedBotRuntimeOnline(ownedRuntime)) return runtimeResult("offline", statusEmoji, statusText, isActive)
+    if (ownedRuntime.state === "working") {
+      return runtimeResult(
+        presetState ?? "running",
+        statusEmoji,
+        statusText,
+        matchesStatus(statusEmoji, statusText, BOT_ACTIVITY_PRESETS.idle),
+      )
+    }
+    return runtimeResult("idle", statusEmoji, statusText, runtimeSuppressesBotActivity(ownedRuntime) && isActive)
+  }
+  const isOnline = !ownedRuntimeHydrated && (
+    online === true || online === "online" || (online == null && profile?.presence === "online")
+  )
+  if (!isOnline) return runtimeResult("offline", statusEmoji, statusText, isActive)
+  const state: BotRuntimeState = presetState ?? (isBotActivityRunning(statusEmoji, statusText) ? "running" : "idle")
+  return runtimeResult(state, statusEmoji, statusText)
 }
 
 export function resolveOwnedBotOnlineState(
@@ -118,19 +104,63 @@ export function resolveOwnedBotOnlineState(
 ): { online: boolean; statusKnown: boolean } {
   if (bot.isActive === false) return { online: false, statusKnown: true }
   if (bot.isActive === undefined) return { online: false, statusKnown: false }
-  if (ownedRuntime) {
+  if (ownedRuntime) return { online: isOwnedBotRuntimeOnline(ownedRuntime), statusKnown: true }
+  if (ownedRuntimeHydrated) return { online: false, statusKnown: true }
+  const presence = profilePresence ?? bot.presence
+  return { online: presence === "online", statusKnown: presence !== undefined }
+}
+
+type StatusFields = { statusEmoji?: string | null; statusText?: string | null }
+
+export type ScopedMemberBotState = {
+  kind: "bot" | "human"
+  isHiddenBot: boolean
+  statusEmoji: string | null
+  statusText: string | null
+  runtimeState: DerivedBotRuntimeState | null
+}
+
+export function resolveScopedMemberBotState(input: {
+  userId: string
+  isScopedBot: boolean | undefined
+  liveProfile?: (StatusFields & { kind?: "human" | "bot"; presence?: "online" | "offline" }) | null
+  resourceProfile?: StatusFields | null
+  scopedStatus?: StatusFields | null
+  ownedRuntime?: OwnedBotRuntimeEntry | null
+  ownedRuntimeHydrated?: boolean
+  presence?: "online" | "offline" | null
+}): ScopedMemberBotState {
+  if (input.isScopedBot === true) {
+    const runtimeState = deriveBotRuntimeState(
+      input.liveProfile,
+      input.presence ?? input.liveProfile?.presence,
+      input.ownedRuntime,
+      input.ownedRuntimeHydrated,
+    )
     return {
-      online: isOwnedBotRuntimeOnline(ownedRuntime),
-      statusKnown: true,
+      kind: "bot",
+      isHiddenBot: false,
+      statusEmoji: runtimeState.statusEmoji,
+      statusText: runtimeState.statusText,
+      runtimeState,
     }
   }
-  if (ownedRuntimeHydrated) {
-    return { online: false, statusKnown: true }
+  if (input.liveProfile?.kind === "bot") {
+    const emoji = input.scopedStatus?.statusEmoji ?? null
+    const text = input.scopedStatus?.statusText ?? null
+    const hasScoped = input.scopedStatus?.statusEmoji !== undefined || input.scopedStatus?.statusText !== undefined
+    const resolved = hasScoped && !isBotActivityActive(emoji, text)
+      ? { statusEmoji: emoji, statusText: text }
+      : pickMaskedBotStatus(input.userId)
+    return { kind: "human", isHiddenBot: true, ...resolved, runtimeState: null }
   }
-  const presence = profilePresence ?? bot.presence
+  const source = input.resourceProfile ?? input.scopedStatus
   return {
-    online: presence === "online",
-    statusKnown: presence !== undefined,
+    kind: "human",
+    isHiddenBot: false,
+    statusEmoji: source?.statusEmoji ?? null,
+    statusText: source?.statusText ?? null,
+    runtimeState: null,
   }
 }
 
@@ -147,11 +177,9 @@ export function applyLiveBotRuntimeToProfile(
     : ownedRuntimeHydrated
       ? "offline"
       : presence
-  const runtimeSuppressesActivity = ownedRuntime
-    ? (!isOwnedBotRuntimeOnline(ownedRuntime)
-      || (ownedRuntime.state === "idle" && !ownedRuntime.clones?.some((clone) => clone.status === "working")))
-    : Boolean(ownedRuntimeHydrated)
-  const effectiveActivity = runtimeSuppressesActivity ? null : botActivity
+  const effectiveActivity = runtimeSuppressesBotActivity(ownedRuntime, ownedRuntimeHydrated)
+    ? null
+    : botActivity
   if (!profile && effectivePresence === undefined && !effectiveActivity) return undefined
   const isBotIdentity =
     profile?.kind === "bot"

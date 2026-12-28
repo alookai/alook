@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { onlineManager } from "@tanstack/react-query"
-import { createStore, useSelector } from "@tanstack/react-store"
 import { webSdk } from "@/lib/alook-sdk"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useChannelsByIds, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -10,6 +9,7 @@ import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
+import { useCommunityWsSelector } from "@/stores/community/ws-store"
 
 const MAX_CHANNEL_TITLE_HYDRATE_BATCH = 8
 const MAX_CHANNEL_TITLE_SETTLED = 500
@@ -27,14 +27,6 @@ type SelectedChannelTitles = ReadonlyArray<readonly [string, string | undefined,
 
 const hydrationTrackers = new WeakMap<CommunityDbRegistry, TitleHydrationTracker>()
 const EMPTY_SELECTED_TITLES: SelectedChannelTitles = Object.freeze([])
-
-const absentTitleStore = createStore({
-  channelTitleById: new Map<string, string>(),
-  channelAccessScopes: new Map<string, { revoked?: boolean }>(),
-  profileAccountEpoch: 0,
-  disconnectEpoch: 0,
-  accessConnected: false,
-})
 
 function getTracker(
   registry: CommunityDbRegistry,
@@ -102,9 +94,9 @@ export function useResolvedChannelTitles(
   const previewProfiles = useCommunityPreviewProfiles()
   const active = enabled && !previewProfiles && channelIds.length > 0
   const channelsById = useChannelsByIds(channelIds, active)
-  const wsStore = active ? (registry?.runtime.ws ?? absentTitleStore) : absentTitleStore
-  const wsTitles = useSelector(
-    wsStore,
+  const ws = registry?.runtime.ws
+  const wsTitles = useCommunityWsSelector(
+    ws,
     (state): SelectedChannelTitles => (
       !active
         ? EMPTY_SELECTED_TITLES
@@ -114,11 +106,11 @@ export function useResolvedChannelTitles(
             Boolean(state.channelAccessScopes.get(id)?.revoked),
           ] as const)
     ),
-    { compare: sameSelectedTitles },
+    { enabled: active, compare: sameSelectedTitles },
   )
-  const accountEpoch = useSelector(wsStore, (state) => state.profileAccountEpoch)
-  const disconnectEpoch = useSelector(wsStore, (state) => state.disconnectEpoch)
-  const accessConnected = useSelector(wsStore, (state) => state.accessConnected)
+  const accountEpoch = useCommunityWsSelector(ws, (state) => state.profileAccountEpoch, { enabled: active })
+  const disconnectEpoch = useCommunityWsSelector(ws, (state) => state.disconnectEpoch, { enabled: active })
+  const accessConnected = useCommunityWsSelector(ws, (state) => state.accessConnected, { enabled: active })
   const reconnectKey = `${disconnectEpoch}:${accessConnected ? 1 : 0}`
   const [batchTick, setBatchTick] = useState(0)
 
