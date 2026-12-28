@@ -3,13 +3,14 @@ import { isApprovalCardMessage, type Msg, type RenderMsg } from "../models/messa
 import type { PrivateEventItem } from "../private-events"
 import {
   foldMergeableMessageChains,
+  type MessageChainFoldAttachment,
   type MessageChainFoldOptions,
   type MessageChainParticipant,
   type MessageChainReplyTarget,
   type MessageChainRole,
 } from "./message-chain-fold"
 
-export type { MessageChainFoldOptions, MessageChainParticipant, MessageChainReplyTarget }
+export type { MessageChainFoldAttachment, MessageChainFoldOptions, MessageChainParticipant, MessageChainReplyTarget }
 
 function messageDisplayKey(message: Msg, viewerUserId?: string | null): string {
   const nonce = message.clientNonce
@@ -115,6 +116,7 @@ export type FlatItem = {
   memberIds: readonly string[]
   hiddenMessageIds: readonly string[]
   participants: readonly MessageChainParticipant[]
+  foldedAttachments?: readonly MessageChainFoldAttachment[]
   replyTo?: MessageChainReplyTarget
   paddingTop?: number
   paddingBottom?: number

@@ -102,11 +102,14 @@ export function renderMessageListRow(
           count={item.count}
           expanded={item.expanded}
           participants={item.participants}
+          foldedAttachments={item.foldedAttachments}
           replyTo={item.replyTo}
           groupId={item.groupId}
           memberIds={item.memberIds}
           onToggleGroup={controller.toggleMessageChainGroup}
           onJumpTo={controller.jumpTo}
+          onPreviewImage={props.onPreviewFoldedImage ?? props.onPreviewImage}
+          onPreviewAttachment={props.onPreviewAttachment}
         />
       </div>
     )

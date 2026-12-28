@@ -1,10 +1,12 @@
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
 import {
+  MAX_FOLDED_FILE_CARDS,
   hasStructuredMessageCard,
   parseItemCacheKey,
   resolveItemCacheKey,
   resolveItemHeightFingerprint,
   resolveLeadingItemState,
+  summarizeFoldedAttachments,
   summarizeMessageAttachments,
 } from "@/lib/community/messages/message-list-height-key"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
@@ -296,8 +298,33 @@ export function estimateFlatItemSize(
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const effectiveWidth = viewportWidth > 0 && Number.isFinite(viewportWidth) ? viewportWidth : DEFAULT_VIEWPORT_WIDTH_PX
-    const baseHeight = item.replyTo ? (effectiveWidth < 640 ? 56 : 54) : 28
-    return Math.round(baseHeight * scale) + padTop + padBottom
+    const isMobile = effectiveWidth < 640
+    const baseHeight = item.replyTo ? (isMobile ? 56 : 54) : 28
+    let attachmentsHeight = 0
+    if (!item.expanded && item.foldedAttachments?.length) {
+      const summary = summarizeFoldedAttachments(item.foldedAttachments)
+      attachmentsHeight += 6
+      if (summary.imageCount >= 2) {
+        attachmentsHeight += isMobile ? 144 : 162
+      } else if (summary.imageCount === 1) {
+        const maxH = isMobile ? 120 : 140
+        const textCol = Math.max(200, effectiveWidth - 96)
+        const { firstImageWidth: imgW, firstImageHeight: imgH } = summary
+        if (imgW && imgH && imgW > 0 && imgH > 0) {
+          const renderedW = Math.min(textCol, imgW, (maxH * imgW) / imgH)
+          attachmentsHeight += Math.round((imgH / imgW) * renderedW)
+        } else {
+          attachmentsHeight += maxH
+        }
+      }
+      if (summary.fileCount > 0) {
+        const visibleFiles = Math.min(MAX_FOLDED_FILE_CARDS, summary.fileCount)
+        if (summary.imageCount > 0) attachmentsHeight += 6
+        attachmentsHeight += visibleFiles * FILE_ATTACHMENT_HEIGHT_PX + Math.max(0, visibleFiles - 1) * 6
+        if (summary.fileCount > MAX_FOLDED_FILE_CARDS) attachmentsHeight += 28
+      }
+    }
+    return Math.round(baseHeight * scale) + attachmentsHeight + padTop + padBottom
   }
 
   const { m } = item

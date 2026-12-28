@@ -1,7 +1,14 @@
 import { dateKey } from "../format-time"
-import { isApprovalCardMessage, type Msg, type RenderMsg } from "../models/message"
+import { selectEmbeddedPreviewIds } from "../media/embedded-preview-attachments"
+import { isApprovalCardMessage, type Attachment, type Msg, type RenderMsg } from "../models/message"
 
 export type MessageChainRole = "step-first" | "step-middle" | "step-last"
+
+export type MessageChainFoldAttachment = {
+  messageId: string
+  index: number
+  attachment: Attachment
+}
 
 export type MessageChainParticipant = {
   id: string
@@ -44,6 +51,7 @@ type MessageChainFoldFlatItem = {
   memberIds: string[]
   hiddenMessageIds: string[]
   participants: MessageChainParticipant[]
+  foldedAttachments?: MessageChainFoldAttachment[]
   replyTo?: MessageChainReplyTarget
   paddingTop?: number
   paddingBottom?: number
@@ -70,6 +78,7 @@ type FoldBuildContext = {
 
 const MIN_FOLDED_STEPS = 2
 const FOLD_BOTTOM_PADDING_PX = 4
+const FOLD_WITH_ATTACHMENTS_BOTTOM_PADDING_PX = 8
 const MAX_PARTICIPANTS = 3
 
 /**
@@ -132,6 +141,22 @@ function collectParticipants(steps: readonly MessageFlatItem[]): MessageChainPar
   return out
 }
 
+function collectFoldedAttachments(steps: readonly MessageFlatItem[]): MessageChainFoldAttachment[] {
+  const out: MessageChainFoldAttachment[] = []
+  for (const step of steps) {
+    const attachments = step.m.attachments
+    if (!attachments?.length) continue
+    const embeddedPreviewIds = selectEmbeddedPreviewIds(step.m.content ?? "", attachments)
+    for (let i = 0; i < attachments.length; i += 1) {
+      const attachment = attachments[i]!
+      if (attachment.id && embeddedPreviewIds.has(attachment.id)) continue
+      if (attachment.kind === "image" && attachment.displayMode === "sticker") continue
+      out.push({ messageId: step.m.id, index: i, attachment })
+    }
+  }
+  return out
+}
+
 function isOtherSpeakerMessageItem(item: { kind: string }, viewerUserId: string): item is MessageFlatItem {
   if (item.kind !== "message") return false
   const m = (item as MessageFlatItem).m
@@ -187,6 +212,7 @@ function emitFoldSegment<TItem extends ChainOutputItem>(
 ): void {
   const { groupId, steps: foldedSteps, anchor, replyTo } = plan
   const memberIds = foldedSteps.map((step) => step.m.id)
+  const foldedAttachments = collectFoldedAttachments(foldedSteps)
 
   output.push({
     kind: "message_chain_fold",
@@ -197,9 +223,12 @@ function emitFoldSegment<TItem extends ChainOutputItem>(
     memberIds,
     hiddenMessageIds: memberIds,
     participants: collectParticipants(foldedSteps),
+    ...(foldedAttachments.length > 0 ? { foldedAttachments } : {}),
     ...(replyTo ? { replyTo } : {}),
     paddingTop: anchor.paddingTop ?? ctx.rowVerticalPaddingPx,
-    paddingBottom: FOLD_BOTTOM_PADDING_PX,
+    paddingBottom: !expanded && foldedAttachments.length > 0
+      ? FOLD_WITH_ATTACHMENTS_BOTTOM_PADDING_PX
+      : FOLD_BOTTOM_PADDING_PX,
   } as TItem)
 
   if (!expanded) {
