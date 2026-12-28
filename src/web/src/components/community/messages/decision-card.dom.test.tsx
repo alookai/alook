@@ -476,7 +476,7 @@ describe("DecisionCard", () => {
     view.unmount()
   })
 
-  it("renders DecisionCard inside Message and suppresses plain summary body", async () => {
+  it("renders DecisionCard inside Message and suppresses plain summary body", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const card = sampleCard()
     const view = render(
@@ -489,9 +489,8 @@ describe("DecisionCard", () => {
         />
       </QueryClientProvider>,
     )
-    const rendered = await view.findByTestId(tid.decisionCard)
-    expect(rendered).toBeVisible()
-    expect(rendered).toHaveAttribute("data-surface", "sticker")
+    expect(view.getByTestId(tid.decisionCard)).toBeVisible()
+    expect(view.getByTestId(tid.decisionCard)).toHaveAttribute("data-surface", "sticker")
     expect(view.queryByText("PLAIN_FALLBACK_SUMMARY")).toBeNull()
     view.unmount()
   })
@@ -520,7 +519,7 @@ describe("DecisionCard", () => {
     )
     const view = render(row(true))
 
-    expect(await view.findByTestId(tid.decisionCard)).toBeVisible()
+    expect(view.getByTestId(tid.decisionCard)).toBeVisible()
     const choice = () => view.getByTestId(tid.decisionCardOption("timing", "today"))
     expect(choice().querySelector('[role="radio"]')).toHaveAttribute("aria-disabled", "true")
     const assignee = () => view.getByText("@gus", { exact: true })

@@ -91,7 +91,7 @@ describe("mobile message tap dismissal", () => {
 
     const editor = ui.getByRole("textbox")
     act(() => editor.focus())
-    const option = await ui.findByText("Today")
+    const option = ui.getByText("Today")
     start(option); end(option)
 
     expect(ui.getByRole("radio", { name: "Today" })).toHaveAttribute("aria-checked", "true")

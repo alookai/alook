@@ -5635,7 +5635,6 @@
         "LazyBotApprovalCard",
         "LazyBotCreationRequestCard",
         "LazyBotTriggerRequestCard",
-        "LazyDecisionCard",
         "LazyEmailSendApprovalCard",
         "LazyServerSetupRequestCard"
       ],

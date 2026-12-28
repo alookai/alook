@@ -26,7 +26,6 @@ vi.mock("./message-rich-blocks-bundle", async () => ({
   ServerSetupRequestCard: (await import("../social/server-setup-request-card")).ServerSetupRequestCard,
   BotTriggerRequestCard: (await import("../social/bot-trigger-request-card")).BotTriggerRequestCard,
   LiveEmailSendApprovalCard: (await import("../social/email-send-approval-card")).LiveEmailSendApprovalCard,
-  DecisionCard: (await import("./decision-card")).DecisionCard,
 }))
 
 beforeAll(async () => {

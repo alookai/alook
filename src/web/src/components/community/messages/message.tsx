@@ -20,12 +20,12 @@ import {
   LazyBotApprovalCard as BotApprovalCard,
   LazyBotCreationRequestCard as BotCreationRequestCard,
   LazyBotTriggerRequestCard as BotTriggerRequestCard,
-  LazyDecisionCard as DecisionCard,
   LazyEmailSendApprovalCard as EmailSendApprovalCard,
   LazyServerSetupRequestCard as ServerSetupRequestCard,
 } from "./message-rich-blocks-lazy"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"
+import { DecisionCard } from "./decision-card"
 import { MessageTaskPill } from "../tasks/message-task-pill"
 import type { BotTask } from "@/lib/community/models/bot-task"
 import { EmojiPickerPopover } from "./emoji-picker"

@@ -815,7 +815,7 @@ describe("GenUI catalog, renderer & message integration", () => {
         <Message m={approvalMsg} viewerUserId="u-viewer" hoverCapable={false} onReply={vi.fn()} onReact={vi.fn()} onCopy={vi.fn()} />
       </MessageOverlayHostProvider>,
     )
-    const approvalCard = approvalView.getByTestId("bot-approval-card")
+    const approvalCard = await approvalView.findByTestId("bot-approval-card")
     expect(approvalCard).toHaveAttribute("data-message-interactive-surface", "")
     tap(approvalCard)
     expect(screen.queryByRole("menu")).toBeNull()

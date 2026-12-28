@@ -293,7 +293,7 @@ export function syncThemeColorToVisibleBackground(
       ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-community-mobile-surface]')
       ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-slot="community-frame-paint"]')
     : null
-  const useDefaultReader = readStyle === getComputedStyle
+  const useDefaultReader = typeof getComputedStyle === "function" && readStyle === getComputedStyle
   const cacheKey = useDefaultReader && initialSurface
     ? resolveFramePaintCacheKey(doc, initialSurface)
     : null

@@ -7,13 +7,14 @@ import { tid } from "@/lib/community/testids"
 const scrollToIndex = vi.fn()
 let requestOlder: (() => void) | undefined
 let sentinelEdge: string | undefined
-let lastVirtualizerOptions: { overscan?: number; observeElementRect?: unknown } | undefined
+let lastVirtualizerOptions: { overscan?: number; observeElementRect?: unknown; scrollToFn?: unknown } | undefined
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: (opts: {
     count: number
     getItemKey: (index: number) => string | number
     overscan?: number
     observeElementRect?: unknown
+    scrollToFn?: unknown
   }) => {
     lastVirtualizerOptions = opts
     const { count, getItemKey } = opts

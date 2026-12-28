@@ -93,11 +93,7 @@ import {
   type ShareImageSessionStage,
 } from "./share-image-errors"
 
-export {
-  ShareImageSessionBudgetError,
-  ShareImageSessionError,
-  type ShareImageSessionStage,
-}
+export { ShareImageSessionError }
 
 export type PreparedShareImageSession = Readonly<{
   markup: string
