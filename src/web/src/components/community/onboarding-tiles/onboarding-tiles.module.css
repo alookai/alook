@@ -314,6 +314,20 @@
   37%, 78% { opacity: 1; transform: scale(1); }
 }
 
+@keyframes bpa-invite-glide {
+  0%, 16%, 94%, 100% { transform: translate3d(0px, 0px, 0) scale(1); opacity: 1; }
+  36%, 76% { transform: translate3d(56px, -6px, 0) scale(0.94); opacity: 1; }
+  86% { transform: translate3d(0px, 0px, 0) scale(0.96); opacity: 0.9; }
+}
+
+@keyframes bpa-block-out {
+  0%, 48%, 96%, 100% { transform: translate3d(140px, 84px, 0) scale(0.84); opacity: 0; }
+  54% { transform: translate3d(137px, 84px, 0) scale(1); opacity: 1; }
+  68% { transform: translate3d(126px, 84px, 0) scale(1); opacity: 1; }
+  74% { transform: translate3d(132px, 84px, 0) scale(0.95); opacity: 1; }
+  88% { transform: translate3d(139px, 84px, 0) scale(0.84); opacity: 0; }
+}
+
 /* ==========================================================================
    Per-tile animated bindings (scoped under .svg for single-rule reduced-motion)
    ========================================================================== */
@@ -402,6 +416,25 @@
 .svg .crOnlineDot { animation: cr-online-dot 6s ease-in-out infinite; }
 .svg .crMessage { --ot-dx: -6px; --ot-dy: 0px; animation: ot-reveal 6s ease-in-out -4.2s infinite; }
 
+.svg .bpaInviteBot { animation: bpa-invite-glide 6s ease-in-out infinite; }
+.svg .bpaInvitePacket {
+  --ot-x0: 52px; --ot-y0: 50px; --ot-x1: 56px; --ot-y1: 54px;
+  --ot-x2: 96px; --ot-y2: 66px; --ot-x3: 102px; --ot-y3: 68px;
+  animation: ot-packet-short 6s ease-in-out 0s infinite;
+}
+.svg .bpaInviteCheck { animation: ot-check-pop 6s ease-in-out infinite; }
+.svg .bpaInviteRing { animation: ot-ring-pulse 6s ease-out -4.2s infinite; }
+
+.svg .bpaReadIn {
+  --ot-x0: 86px; --ot-y0: 54px; --ot-x1: 90px; --ot-y1: 54px;
+  --ot-xm: 112px; --ot-ym: 54px; --ot-x2: 134px; --ot-y2: 54px; --ot-x3: 140px; --ot-y3: 54px;
+  animation: ot-packet 6s ease-in-out 0s infinite;
+}
+.svg .bpaReadAlertRing { animation: ot-ring-pulse 6s ease-out -3.8s infinite; }
+.svg .bpaReadBlockOut { animation: bpa-block-out 6s ease-in-out infinite; }
+.svg .bpaReadShield { --ot-scale: 1.13; animation: ot-bump 6s ease-in-out -2.46s infinite; }
+.svg .bpaReadShieldRing { animation: ot-ring-pulse 6s ease-out -2.16s infinite; }
+
 /* ==========================================================================
    Reduced Motion: crisp, complete, calm static hero compositions
    ========================================================================== */
@@ -429,4 +462,7 @@
   .svg .brDot2, .svg .brDot3 { opacity: 0.35; }
   .svg .bsPulseClock { transform: translate3d(68px, 52px, 0); }
   .svg .crAvatar { transform: translate3d(-44px, -2px, 0) scale(0.78); }
+  .svg .bpaInviteBot { transform: translate3d(56px, -6px, 0) scale(0.94); }
+  .svg .bpaReadIn { transform: translate3d(114px, 54px, 0); }
+  .svg .bpaReadBlockOut { transform: translate3d(131px, 84px, 0); }
 }

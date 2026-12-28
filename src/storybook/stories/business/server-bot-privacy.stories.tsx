@@ -1,10 +1,11 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import { pickMaskedBotStatus } from "@alook/shared"
+import { pickMaskedBotStatus, type BotAccessMode } from "@alook/shared"
 import { Bell, Bot, Eye, Hash, Link2, Settings, Shield, Users } from "@/components/icons/lucide"
 import {
   ServerBotPrivacyView,
+  type BotServerPreferenceToggle,
   type ServerBotPrivacyItem,
 } from "@/components/community/settings/server-bot-privacy-panel"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "@/components/community/settings/settings-shell"
@@ -28,25 +29,50 @@ const TABS: SettingsShellTab<SettingsSection>[] = [
 ]
 
 const INITIAL_BOTS: ServerBotPrivacyItem[] = [
-  { id: "bot-alli", name: "Alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
-  { id: "bot-evan", name: "Evan You", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
-  { id: "bot-claudette", name: "Claudette", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+  {
+    id: "bot-alli",
+    name: "Alli",
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
+    botAccessMode: "read_write",
+  },
+  {
+    id: "bot-evan",
+    name: "Evan You",
+    hideMyBots: false,
+    allowBotInPrivateWithoutOwner: true,
+    botAccessMode: "read_only",
+  },
+  {
+    id: "bot-claudette",
+    name: "Claudette",
+    hideMyBots: true,
+    allowBotInPrivateWithoutOwner: false,
+    botAccessMode: "read_write",
+  },
 ]
+
+function nextAccessMode(toggle: BotServerPreferenceToggle): BotAccessMode {
+  return toggle.checked ? "read_only" : "read_write"
+}
 
 function ServerBotPrivacyShowcase({
   mode = "light",
   mobile = false,
   initialHideMyBots = true,
   initialAllowWithoutOwner = false,
+  initialAccessMode = "read_write",
 }: {
   mode?: "light" | "dark"
   mobile?: boolean
   initialHideMyBots?: boolean
   initialAllowWithoutOwner?: boolean
+  initialAccessMode?: BotAccessMode
 }) {
   const [section, setSection] = useState<SettingsSection>("bot-privacy")
   const [hideMyBots, setHideMyBots] = useState(initialHideMyBots)
   const [allowWithoutOwner, setAllowWithoutOwner] = useState(initialAllowWithoutOwner)
+  const [botAccessMode, setBotAccessMode] = useState<BotAccessMode>(initialAccessMode)
   const [bots, setBots] = useState<ServerBotPrivacyItem[]>(INITIAL_BOTS)
 
   return (
@@ -75,14 +101,23 @@ function ServerBotPrivacyShowcase({
             <ServerBotPrivacyView
               hideMyBots={hideMyBots}
               allowWithoutOwner={allowWithoutOwner}
+              botAccessMode={botAccessMode}
               bots={bots}
-              onToggle={({ botId, key, checked }) => {
+              onToggle={(toggle) => {
+                const { botId, key, checked } = toggle
                 if (!botId) {
                   if (key === "hideMyBots") setHideMyBots(checked)
-                  else setAllowWithoutOwner(checked)
+                  else if (key === "allowBotInPrivateWithoutOwner") setAllowWithoutOwner(checked)
+                  else setBotAccessMode(nextAccessMode(toggle))
                 }
                 setBots((prev) =>
-                  prev.map((bot) => (!botId || bot.id === botId ? { ...bot, [key]: checked } : bot)),
+                  prev.map((bot) => {
+                    if (botId && bot.id !== botId) return bot
+                    if (key === "hideMyBots" || key === "allowBotInPrivateWithoutOwner") {
+                      return { ...bot, [key]: checked }
+                    }
+                    return { ...bot, botAccessMode: nextAccessMode(toggle) }
+                  }),
                 )
               }}
             />

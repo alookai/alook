@@ -1,12 +1,13 @@
 "use client"
 
 import { useMemo } from "react"
-import type { AlookServerBotPreference } from "@alook/sdk"
+import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { EyeOff } from "@/components/icons/lucide"
 import { ServerIcon } from "@/components/community/server-icon"
 import {
   buildServerBotPrivacyItems,
   ServerBotPrivacyView,
+  toServerPrivacyUpdateInput,
   trackBotVisibilityToggle,
   type BotServerPreferenceToggle,
 } from "@/components/community/settings/server-bot-privacy-panel"
@@ -33,6 +34,7 @@ export interface BotVisibilityServerItem {
   readonly official?: boolean
   readonly hideMyBots: boolean
   readonly allowBotInPrivateWithoutOwner: boolean
+  readonly botAccessMode?: BotAccessMode
   readonly botPreferences: readonly AlookServerBotPreference[]
 }
 
@@ -44,23 +46,17 @@ interface BotVisibilityBotInfo {
 
 function formatServerTooltip(server: BotVisibilityServerItem): string {
   const n = server.botPreferences.length
-  const hidden = server.botPreferences.filter((item) => item.hideMyBots).length
-  const priv = server.botPreferences.filter((item) => item.allowBotInPrivateWithoutOwner).length
-  const visibility =
-    n > 0 && hidden > 0 && hidden < n
-      ? `${hidden} of ${n} bots hidden`
-      : (n > 0 ? hidden === n : server.hideMyBots)
-        ? "Bots hidden"
-        : "Bots visible"
-  const privateText =
-    n > 0 && priv > 0 && priv < n
-      ? `Private invites (${priv} of ${n})`
-      : (n > 0 ? priv > 0 : server.allowBotInPrivateWithoutOwner)
-        ? "Private invites on"
-        : null
-  return privateText
-    ? `${server.name} · ${visibility} · ${privateText}`
-    : `${server.name} · ${visibility}`
+  const pick = (count: number, fallback: boolean, mixed: string, on: string, off: string | null = null) =>
+    n > 0 && count > 0 && count < n ? mixed : (n > 0 ? count === n : fallback) ? on : off
+  const hidden = server.botPreferences.filter((i) => i.hideMyBots).length
+  const priv = server.botPreferences.filter((i) => i.allowBotInPrivateWithoutOwner).length
+  const ro = server.botPreferences.filter((i) => i.botAccessMode === "read_only").length
+  return [
+    server.name,
+    pick(hidden, server.hideMyBots, `${hidden} of ${n} bots hidden`, "Bots hidden", "Bots visible"),
+    pick(priv, server.allowBotInPrivateWithoutOwner, `Private channels (${priv} of ${n})`, "Private channels on"),
+    pick(ro, server.botAccessMode === "read_only", `Read-only (${ro} of ${n})`, "Read-only"),
+  ].filter(Boolean).join(" · ")
 }
 
 export function BotVisibilityPanel({
@@ -105,7 +101,7 @@ export function BotVisibilityPanel({
     return (
       <div className="flex w-full flex-1 flex-col gap-6 pb-6 sm:pb-8">
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Choose how your bots appear and join private channels in each server.
+          Choose how your bots appear, join private channels, or stay read-only in each server.
         </p>
         <div
           data-slot="empty-state"
@@ -120,7 +116,7 @@ export function BotVisibilityPanel({
           <div className="flex flex-col gap-1">
             <h2 className="text-base font-medium text-foreground">No servers yet</h2>
             <p className="max-w-md text-sm text-muted-foreground">
-              Join or create a server to choose how your bots appear there.
+              Join or create a server to choose how your bots appear, join private channels, or stay read-only there.
             </p>
           </div>
         </div>
@@ -133,7 +129,8 @@ export function BotVisibilityPanel({
   return (
     <div className="flex w-full flex-1 flex-col gap-5">
       <p className="text-sm leading-relaxed text-muted-foreground">
-        Choose how your bots appear and join private channels in each server. Changes stay synced with Server Settings.
+        Choose how your bots appear, join private channels, or stay read-only in each server.
+        {" "}Changes stay synced with Server Settings.
       </p>
 
       <EmbeddedServerRailShell
@@ -145,7 +142,7 @@ export function BotVisibilityPanel({
         serverTestId={tid.privacyVisibilityRailServer}
         className="min-h-104 flex-1 rounded-b-none border-b-0"
       >
-        <div className="flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border/50 px-4 py-2.5">
+        <div className="flex min-h-11 shrink-0 items-center gap-2.5 px-4 pt-3.5 pb-1 sm:px-5 sm:pt-4 sm:pb-1">
           <ServerIcon
             id={activeServer.id}
             name={activeServer.name}
@@ -159,10 +156,11 @@ export function BotVisibilityPanel({
           </h2>
         </div>
 
-        <div className="flex flex-1 flex-col p-4 pb-6 sm:p-5 sm:pb-8">
+        <div className="flex flex-1 flex-col p-4 pt-3 pb-6 sm:p-5 sm:pt-3.5 sm:pb-8">
           <ServerBotPrivacyView
             hideMyBots={activeServer.hideMyBots}
             allowWithoutOwner={activeServer.allowBotInPrivateWithoutOwner}
+            botAccessMode={activeServer.botAccessMode}
             bots={activeBotRows}
             ownedBotCount={activeServer.botPreferences.length}
             botsLoading={botsLoading}
@@ -170,6 +168,7 @@ export function BotVisibilityPanel({
             onRetryBots={onRetryBots}
             disabled={disabledServerIds?.has(activeServer.id)}
             pendingBotIds={pendingBotIds}
+            helpSurface="privacy_visibility"
             onToggle={(toggle) => onToggle(activeServer.id, toggle)}
           />
         </div>
@@ -207,6 +206,7 @@ export function BotVisibilityView({
           official: server.official,
           hideMyBots: pref?.hideMyBots ?? true,
           allowBotInPrivateWithoutOwner: pref?.allowBotInPrivateWithoutOwner ?? false,
+          botAccessMode: pref?.botAccessMode ?? "read_write",
           botPreferences: pref?.botPreferences ?? [],
         }
       }),
@@ -287,11 +287,7 @@ export function BotVisibilityView({
       pendingBotIds={activeServerId ? getPendingBotIds(activeServerId) : undefined}
       onToggle={(serverId, toggle) => {
         trackBotVisibilityToggle("privacy_visibility", toggle)
-        void updatePrivacy({
-          serverId,
-          ...(toggle.botId ? { botId: toggle.botId } : {}),
-          [toggle.key]: toggle.checked,
-        })
+        void updatePrivacy(toServerPrivacyUpdateInput(serverId, toggle))
       }}
     />
   )

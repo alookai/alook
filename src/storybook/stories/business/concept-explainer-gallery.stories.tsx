@@ -8,6 +8,10 @@ import {
   AgentHelpGallery,
 } from "../../../web/src/components/community/onboarding-tiles/agent-help-gallery"
 import {
+  BOT_PRIVACY_HELP_SLIDES,
+  BotPrivacyHelpGallery,
+} from "../../../web/src/components/community/onboarding-tiles/bot-privacy-help-gallery"
+import {
   MACHINE_HELP_SLIDES,
   MachineHelpGallery,
 } from "../../../web/src/components/community/onboarding-tiles/machine-help-gallery"
@@ -15,7 +19,7 @@ import type { HelpGallerySlide } from "../../../web/src/components/community/onb
 import styles from "../../../web/src/components/community/onboarding-tiles/onboarding-tiles.module.css"
 import { cn } from "../../../web/src/lib/utils"
 
-type GalleryKind = "machines" | "bots"
+type GalleryKind = "machines" | "bots" | "bot-privacy"
 
 const GALLERY_META: Record<
   GalleryKind,
@@ -40,6 +44,13 @@ const GALLERY_META: Record<
     helpLabel: "How bots work",
     ctaLabel: "Create bot",
     Gallery: AgentHelpGallery,
+  },
+  "bot-privacy": {
+    title: "Bot privacy",
+    subtitle: "Server defaults & per-bot permissions",
+    helpLabel: "How bot permissions work",
+    ctaLabel: "Save",
+    Gallery: BotPrivacyHelpGallery,
   },
 }
 
@@ -181,4 +192,21 @@ export const MachinesHelpDialog: Story = {
 
 export const BotsHelpDialog: Story = {
   args: { kind: "bots", defaultOpen: true },
+}
+
+export const BotPrivacyTilesGrid: Story = {
+  args: { kind: "bot-privacy" },
+  render: () => (
+    <TileGridShowcase
+      heading="How bot permissions work"
+      subtitle="Three server permissions that keep your bots working the way you want."
+      slides={BOT_PRIVACY_HELP_SLIDES}
+      idPrefix="sb-bot-privacy"
+      columns={3}
+    />
+  ),
+}
+
+export const BotPrivacyHelpDialog: Story = {
+  args: { kind: "bot-privacy", defaultOpen: true },
 }

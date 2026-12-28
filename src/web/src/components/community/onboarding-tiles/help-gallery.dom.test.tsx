@@ -2,6 +2,7 @@ import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import { AgentHelpGallery, AGENT_HELP_SLIDES } from "./agent-help-gallery"
+import { BotPrivacyHelpGallery, BOT_PRIVACY_HELP_SLIDES } from "./bot-privacy-help-gallery"
 import { CreateTile } from "./create-tile"
 import { MachineHelpGallery, MACHINE_HELP_SLIDES } from "./machine-help-gallery"
 
@@ -157,6 +158,23 @@ describe("Concept help galleries", () => {
 
     // Touch-mode Close button (without Tooltip wrapper) also closes dialog
     fireEvent.click(view.getByRole("button", { name: "Close" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    view.unmount()
+  })
+
+  it("renders all 3 BotPrivacyHelpGallery slides (Hide my bots, Private channels, Read-only bots)", () => {
+    const onOpenChange = vi.fn()
+    const view = render(<BotPrivacyHelpGallery open onOpenChange={onOpenChange} />)
+
+    expect(view.getByText("How bot permissions work")).toBeInTheDocument()
+    expect(BOT_PRIVACY_HELP_SLIDES).toHaveLength(3)
+    for (const slide of BOT_PRIVACY_HELP_SLIDES) {
+      fireEvent.click(view.getByRole("button", { name: `Go to ${slide.title}` }))
+      expect(view.getByRole("heading", { name: slide.title, level: 3 })).toBeInTheDocument()
+      expect(view.getByText(slide.body)).toBeInTheDocument()
+      expect(view.container.querySelector("svg[data-ot-svg]")).not.toBeNull()
+    }
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
     view.unmount()
   })

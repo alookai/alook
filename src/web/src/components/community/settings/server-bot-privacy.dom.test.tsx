@@ -13,7 +13,15 @@ import { profileResourceFixture } from "@/test/community-resource-fixtures"
 import { pickMaskedBotStatus } from "@alook/shared"
 import { useServerMembers } from "@/hooks/community/use-server-members"
 import { publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
-import { ServerBotPrivacyView } from "./server-bot-privacy-panel"
+import {
+  buildServerBotPrivacyItems,
+  ServerBotPrivacyView,
+  toServerPrivacyUpdateInput,
+  trackBotVisibilityToggle,
+} from "./server-bot-privacy-panel"
+import * as analyticsFoundation from "@/lib/analytics-foundation"
+import { tid } from "@/lib/community/testids"
+import * as overlayLoadModule from "@/lib/overlay-load"
 
 function seedProfile(
   registry: Awaited<ReturnType<typeof createCommunityQueryOwner>>["registry"],
@@ -112,8 +120,8 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
       }),
     )
 
-    const hideSwitch = screen.getByTestId("community-server-hide-my-bots-switch")
-    const privateSwitch = screen.getByTestId("community-server-bot-privacy-switch")
+    const hideSwitch = screen.getByTestId(tid.serverHideMyBotsSwitch)
+    const privateSwitch = screen.getByTestId(tid.serverBotPrivacySwitch)
     expect(hideSwitch).toHaveAttribute("aria-disabled", "true")
     expect(privateSwitch).toHaveAttribute("aria-disabled", "true")
     const hideDescId = hideSwitch.getAttribute("aria-describedby")
@@ -123,6 +131,176 @@ describe("ServerBotPrivacyView & Hide My Bots Web security invariants", () => {
     expect(document.getElementById(hideDescId!)).toHaveTextContent("1 of 2 hidden")
     expect(document.getElementById(privateDescId!)).toHaveTextContent("1 of 2 allowed")
   })
+
+  it(
+    "renders Read-only switch, compact per-bot checkboxes, payloads, preloadable ? gallery, and overlayLoad dismiss",
+    async () => {
+      const onToggle = vi.fn()
+      const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+      const overlaySpy = vi.spyOn(overlayLoadModule, "overlayLoad")
+      const view = render(
+        createElement(ServerBotPrivacyView, {
+          hideMyBots: true,
+          allowWithoutOwner: false,
+          botAccessMode: "read_write",
+          helpSurface: "server_settings",
+          bots: [
+            {
+              id: "bot_mira",
+              name: "Mira",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_write",
+            },
+            {
+              id: "bot_sam",
+              name: "Sam",
+              hideMyBots: false,
+              allowBotInPrivateWithoutOwner: true,
+              botAccessMode: "read_only",
+            },
+            {
+              id: "bot_nori",
+              name: "Nori",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_write",
+            },
+          ],
+          onToggle,
+        }),
+      )
+
+      // Mixed badge linked via aria-describedby for Read-only server switch
+      const roServer = screen.getByTestId(tid.serverReadOnlyBotsSwitch)
+      expect(roServer).toHaveAttribute("aria-checked", "false")
+      expect(document.getElementById(roServer.getAttribute("aria-describedby")!)).toHaveTextContent(
+        "1 of 3 read-only",
+      )
+      expect(screen.getAllByRole("switch")).toHaveLength(3)
+      expect(screen.getByRole("heading", { name: "Enable for all", level: 3 })).toBeVisible()
+      expect(screen.getAllByText("Private channels")).toHaveLength(4)
+
+      fireEvent.click(roServer)
+      expect(onToggle).toHaveBeenLastCalledWith({ key: "readOnly", checked: true })
+
+      // Per-bot compact circular radio-style checkboxes (role="checkbox") + P1-2 touch/focus invariants
+      const samRo = screen.getByTestId(tid.serverBotReadOnlySwitch("bot_sam"))
+      const miraRo = screen.getByTestId(tid.serverBotReadOnlySwitch("bot_mira"))
+      expect(samRo).toHaveAttribute("role", "checkbox")
+      expect(samRo).toHaveAttribute("aria-checked", "true")
+      expect(miraRo).toHaveAttribute("aria-checked", "false")
+      for (const control of [samRo, miraRo]) {
+        expect(control.className).toContain("min-h-11")
+        expect(control.className).toContain("@md:min-h-0")
+        expect(control.className).toContain("focus-visible:ring-offset-2")
+        expect(control.className).toContain("focus-visible:ring-offset-background")
+      }
+      expect(view.container.querySelector("hr")).toBeNull()
+      for (const el of view.container.querySelectorAll("[class]")) {
+        expect(el.getAttribute("class") ?? "").not.toMatch(/\b(?:border-t|border-b|divide-y)\b/)
+      }
+
+      fireEvent.click(samRo)
+      expect(onToggle).toHaveBeenLastCalledWith({ botId: "bot_sam", key: "readOnly", checked: false })
+      fireEvent.click(miraRo)
+      expect(onToggle).toHaveBeenLastCalledWith({ botId: "bot_mira", key: "readOnly", checked: true })
+
+      // Payload & telemetry mapping helpers
+      expect(toServerPrivacyUpdateInput("srv_1", { key: "hideMyBots", checked: false })).toEqual({
+        serverId: "srv_1",
+        hideMyBots: false,
+      })
+      expect(
+        toServerPrivacyUpdateInput("srv_1", {
+          key: "allowBotInPrivateWithoutOwner",
+          checked: true,
+          botId: "bot_1",
+        }),
+      ).toEqual({
+        serverId: "srv_1",
+        botId: "bot_1",
+        allowBotInPrivateWithoutOwner: true,
+      })
+      expect(toServerPrivacyUpdateInput("srv_1", { key: "readOnly", checked: true })).toEqual({
+        serverId: "srv_1",
+        botAccessMode: "read_only",
+      })
+      expect(
+        toServerPrivacyUpdateInput("srv_1", { key: "readOnly", checked: false, botId: "bot_1" }),
+      ).toEqual({
+        serverId: "srv_1",
+        botId: "bot_1",
+        botAccessMode: "read_write",
+      })
+
+      trackBotVisibilityToggle("server_settings", { key: "readOnly", checked: true })
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "privacy.visibility_toggle",
+        surface: "server_settings",
+        target: "read_only",
+        value: 1,
+      })
+      trackBotVisibilityToggle("privacy_visibility", {
+        key: "readOnly",
+        checked: false,
+        botId: "bot_1",
+      })
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "privacy.visibility_toggle",
+        surface: "privacy_visibility",
+        target: "bot_read_only",
+        value: 0,
+      })
+
+      // buildServerBotPrivacyItems falls back to "read_write" when backend omits botAccessMode
+      expect(
+        buildServerBotPrivacyItems(
+          [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: false }],
+          [{ id: "bot_1", name: "Alpha" }],
+        ),
+      ).toEqual([
+        {
+          id: "bot_1",
+          name: "Alpha",
+          image: undefined,
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          botAccessMode: "read_write",
+        },
+      ])
+
+      // Hover & focus preload BotPrivacyHelpGallery without opening it
+      const helpBtn = screen.getByTestId(tid.serverBotPrivacyHelp)
+      fireEvent.mouseEnter(helpBtn)
+      fireEvent.focus(helpBtn)
+      expect(screen.queryByTestId(tid.botPrivacyHelpGallery)).toBeNull()
+
+      // Shared ? help button opens lazy BotPrivacyHelpGallery and emits privacy.help_open
+      fireEvent.click(helpBtn)
+      expect(trackSpy).toHaveBeenCalledWith({
+        kind: "interaction",
+        name: "privacy.help_open",
+        surface: "server_settings",
+        target: "bot_privacy_help",
+      })
+      expect(await screen.findByTestId(tid.botPrivacyHelpGallery)).toBeVisible()
+
+      // overlayLoad dismiss callback closes the help gallery cleanly
+      const activeOverlayCall = overlaySpy.mock.calls.findLast(([, active]) => active === true)
+      expect(activeOverlayCall).toBeDefined()
+      act(() => { activeOverlayCall![0]() })
+      await waitFor(() => {
+        expect(screen.queryByTestId(tid.botPrivacyHelpGallery)).toBeNull()
+      })
+
+      overlaySpy.mockRestore()
+      trackSpy.mockRestore()
+      view.unmount()
+    },
+  )
 
   it("M6: clears stale bot identity fields (ownerUserId, ownerHandle, ownedByViewer, aboutMe) when a human profile update arrives", async () => {
     const { registry } = await createCommunityQueryOwner("u_me")

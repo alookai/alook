@@ -1628,6 +1628,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/onboarding-tiles/bot-privacy-help-gallery.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-concept-explainer-gallery--bot-privacy-help-dialog",
+        "region": "How bot permissions work dialog with 3 animated pure-GPU explainer slides"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/onboarding-tiles/connect-tile.tsx": {
     "kind": "composition",
     "examples": [

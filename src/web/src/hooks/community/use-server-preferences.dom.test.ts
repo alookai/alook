@@ -332,4 +332,49 @@ describe("useServerMyPreferences & useUpdateServerMyPreferences", () => {
     expect(updatedBatch?.preferences[0]?.botPreferences).toEqual(updatedSingle?.botPreferences)
     expect(updatedBatch?.preferences[1]).toEqual(otherServer)
   })
+
+  it("sends botAccessMode in PATCH payload and syncs server & per-bot botAccessMode across both caches", async () => {
+    const { client, wrapper } = setup()
+    const singleKey = communityKeys.serverMyPreferences("srv_1")
+    const batchKey = communityKeys.allServerMyPreferences()
+    const initial: ServerMyPreferences = {
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      botAccessMode: "read_write",
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_a"],
+      botPreferences: [
+        { botId: "bot_a", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_write" },
+      ],
+    }
+    client.setQueryData(singleKey, initial)
+    client.setQueryData<AllServerMyPreferencesResponse>(batchKey, { preferences: [initial] })
+
+    sdkMock.updateMyPreferences.mockResolvedValueOnce({
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      botAccessMode: "read_only",
+      joinedChannels: [],
+      memberOwnedBotIds: ["bot_a"],
+      botPreferences: [
+        { botId: "bot_a", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_only" },
+      ],
+    })
+
+    const { result } = renderHook(() => useUpdateServerMyPreferences(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ serverId: "srv_1", botAccessMode: "read_only" })
+    })
+
+    expect(sdkMock.updateMyPreferences).toHaveBeenCalledWith(
+      "srv_1",
+      { botAccessMode: "read_only" },
+      expect.anything(),
+    )
+    expect(client.getQueryData<ServerMyPreferences>(singleKey)?.botAccessMode).toBe("read_only")
+    const batchPref = client.getQueryData<AllServerMyPreferencesResponse>(batchKey)?.preferences[0]
+    expect(batchPref?.botPreferences?.[0]?.botAccessMode).toBe("read_only")
+  })
 })
