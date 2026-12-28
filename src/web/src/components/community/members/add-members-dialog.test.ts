@@ -19,11 +19,13 @@ function withRow(adding: boolean, check: (document: Document) => void) {
 }
 
 describe("AddMemberRow server output", () => {
-  it("disables the action and removes its idle label while adding", () => {
+  it("disables the action and shows a spinner with Adding… while adding", () => {
     withRow(true, document => {
       const button = document.querySelector<HTMLButtonElement>("button")!
       expect(button.disabled).toBe(true)
-      expect(button.textContent).toBe("")
+      expect(button.getAttribute("aria-busy")).toBe("true")
+      expect(button.textContent).toBe("Adding…")
+      expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull()
     })
   })
   it("offers the enabled Add action while idle", () => {

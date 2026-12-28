@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from "react"
 import { Forward } from "lucide-react"
-import { Loader2 } from "@/components/icons/lucide"
 import { PeoplePickerHeader } from "@/components/community/people-picker"
 import { Button } from "@/components/ui/button"
 import {
@@ -256,15 +255,13 @@ function ForwardMessageDialogView({
               <Button
                 type="button"
                 data-testid={tid.forwardSubmitButton}
-                disabled={!selectedTarget || !selectedTarget.canWrite || submitting}
+                loading={submitting}
+                loadingText="Forwarding…"
+                disabled={!selectedTarget || !selectedTarget.canWrite}
                 onClick={() => { void handleSubmit() }}
                 className="gap-1.5"
               >
-                {submitting ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Forward className="size-4" />
-                )}
+                <Forward className="size-4" aria-hidden="true" />
                 <span>Forward</span>
               </Button>
             </div>

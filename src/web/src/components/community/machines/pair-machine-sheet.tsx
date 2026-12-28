@@ -14,7 +14,6 @@ import {
   CircleAlert,
   CircleHelp,
   Copy,
-  Loader2,
   RefreshCw,
   Share,
   TerminalIcon,
@@ -43,6 +42,8 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { StepNumber } from "@/components/ui/step-number"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { getErrorMessage } from "@/lib/api/client"
@@ -389,10 +390,22 @@ export function PairMachineSheet({
                 onRetry={() => void generate()}
               />
             ) : generating || !command ? (
-              <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                Preparing your setup prompt…
-              </div>
+              <SkeletonGroup
+                role="status"
+                aria-busy="true"
+                aria-label="Preparing your setup prompt"
+                data-slot="pair-prompt-skeleton"
+                className="flex flex-col gap-2.5 rounded-lg border bg-muted/30 p-3"
+              >
+                <span className="sr-only">Preparing your setup prompt…</span>
+                <div className="flex items-center justify-between gap-2">
+                  <Skeleton className="h-4 w-36" />
+                  <Skeleton className="h-7 w-16 rounded-md" />
+                </div>
+                <Skeleton className="h-3.5 w-full" />
+                <Skeleton className="h-3.5 w-4/5" />
+                <Skeleton className="h-3.5 w-2/3" />
+              </SkeletonGroup>
             ) : (
               <PromptCopyPreview
                 value={agentPrompt}
@@ -661,10 +674,17 @@ function Step1({
           onRetry={onRetry}
         />
       ) : generating ? (
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Preparing your command…
-        </div>
+        <SkeletonGroup
+          role="status"
+          aria-busy="true"
+          aria-label="Preparing your command"
+          data-slot="pair-command-skeleton"
+          className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3"
+        >
+          <span className="sr-only">Preparing your command…</span>
+          <Skeleton className="h-4 flex-1" />
+          <Skeleton className="size-6 shrink-0 rounded-md" />
+        </SkeletonGroup>
       ) : (
         <>
           {desktopNative && (
@@ -673,17 +693,18 @@ function Step1({
                 <Button
                   data-testid={tid.machinePairDesktopConnect}
                   onClick={onConnectDesktop}
-                  disabled={connecting || (started && !connectTimedOut)}
+                  loading={connecting}
+                  loadingText="Connecting…"
+                  disabled={started && !connectTimedOut}
                   className="w-full"
                 >
-                  {connecting && <Loader2 className="size-4 animate-spin" />}
-                  {connecting
-                    ? "Connecting…"
-                    : connectTimedOut
+                  <span>
+                    {connectTimedOut
                       ? "Retry connection"
                       : started
                         ? "Connecting…"
                         : "Connect this computer"}
+                  </span>
                 </Button>
               )}
               {(checkingRuntime || !runtimeCapability?.available || launchError || connectTimedOut) && (

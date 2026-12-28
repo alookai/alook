@@ -1,5 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
+import { LoaderCircle } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
@@ -47,16 +48,41 @@ function Button({
   variant = "default",
   size = "default",
   unstyled = false,
+  loading,
+  loadingText,
+  disabled,
+  children,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & { unstyled?: boolean }) {
+}: ButtonPrimitive.Props &
+  VariantProps<typeof buttonVariants> & {
+    unstyled?: boolean
+    loading?: boolean
+    loadingText?: string
+  }) {
+  const isBusy = Boolean(loading)
   return (
     <ButtonPrimitive
       data-slot="button"
       data-variant={unstyled ? undefined : (variant ?? undefined)}
       data-size={unstyled ? undefined : (size ?? undefined)}
+      aria-busy={isBusy || undefined}
+      disabled={disabled || isBusy}
       className={unstyled ? className : cn(buttonVariants({ variant, size, className }))}
       {...props}
-    />
+    >
+      {isBusy ? (
+        <>
+          <LoaderCircle
+            data-slot="spinner"
+            aria-hidden="true"
+            className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+          />
+          {loadingText !== undefined ? <span>{loadingText}</span> : children}
+        </>
+      ) : (
+        children
+      )}
+    </ButtonPrimitive>
   )
 }
 

@@ -4,13 +4,15 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { memo, useCallback, useEffect, useMemo, useRef } from "react"
-import { ChevronDown, CircleAlert, Link2, Loader2, RefreshCw, Search } from "@/components/icons/lucide";
+import { ChevronDown, CircleAlert, Link2, RefreshCw, Search } from "@/components/icons/lucide"
 import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { Avatar } from "../community-avatar"
 import { PeoplePickerBody, PeoplePickerHeader, PeoplePickerRowsSkeleton, resolvePeoplePickerViewState } from "../people-picker"
 import { hasStatus } from "./status-presets"
@@ -144,18 +146,15 @@ export const InviteFriendRow = memo(function InviteFriendRow({
       <Button
         size="sm"
         variant={invited ? "secondary" : "default"}
-        disabled={!ready || inviting || invited || !friend.userId}
+        loading={inviting}
+        loadingText={directJoin ? "Adding…" : "Sending…"}
+        aria-label={inviting ? (directJoin ? "Adding bot" : "Sending invite") : undefined}
+        disabled={!ready || invited || !friend.userId}
         onClick={() => onInvite(friend)}
       >
-        {inviting ? (
-          <Loader2 aria-label={directJoin ? "Adding bot" : "Sending invite"} className="size-4 animate-spin" />
-        ) : invited ? (
-          directJoin ? "Added" : "Invited"
-        ) : directJoin ? (
-          "Add"
-        ) : (
-          "Invite"
-        )}
+        <span>
+          {invited ? (directJoin ? "Added" : "Invited") : directJoin ? "Add" : "Invite"}
+        </span>
       </Button>
     </div>
   )
@@ -490,22 +489,36 @@ export function InviteDialog({
                 <span>Try again</span>
               </Button>
             </div>
+          ) : !token ? (
+            <SkeletonGroup
+              role="status"
+              aria-busy="true"
+              aria-label="Loading invite link"
+              data-slot="invite-link-skeleton"
+              className="mt-2 space-y-2"
+            >
+              <span className="sr-only">Loading invite link…</span>
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-9 flex-1 rounded-md" />
+                <Skeleton className="h-8 w-14 shrink-0 rounded-md" />
+              </div>
+              <Skeleton className="h-3.5 w-44 rounded" />
+            </SkeletonGroup>
           ) : (
             <>
               <div className="mt-2 flex items-center gap-2">
                 <Input
                   readOnly
-                  value={token ? inviteUrl(token) : ""}
-                  placeholder={token ? "" : "Loading…"}
+                  value={inviteUrl(token)}
                   className="h-9 font-mono text-xs"
                 />
-                <Button size="sm" onClick={copyLink} disabled={!token || isGeneratingCustom}>
-                  Copy
+                <Button size="sm" onClick={copyLink} disabled={isGeneratingCustom}>
+                  <span>Copy</span>
                 </Button>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span data-slot="invite-link-summary" suppressHydrationWarning>
-                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Loading link…"}
+                  {activeInvite ? formatInviteLinkSummary(activeInvite) : ""}
                 </span>
                 <Button
                   type="button"
@@ -572,18 +585,13 @@ export function InviteDialog({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={isGeneratingCustom || resolver.isPending}
+                      loading={isGeneratingCustom}
+                      loadingText="Generating…"
+                      disabled={resolver.isPending}
                       onClick={generateCustomLink}
                       className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"
                     >
-                      {isGeneratingCustom ? (
-                        <>
-                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
-                          <span>Generating…</span>
-                        </>
-                      ) : (
-                        <span>Generate</span>
-                      )}
+                      <span>Generate</span>
                     </Button>
                   </div>
                   {resolveFailure ? (

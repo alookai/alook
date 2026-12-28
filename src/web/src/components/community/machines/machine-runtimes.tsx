@@ -7,11 +7,12 @@ import {
   type CommunityMachineRuntime,
   type MachineAccountPoolState,
 } from "@alook/shared"
-import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
+import { ArrowUp, Check, ChevronDown, CircleAlert, Copy, RefreshCw } from "@/components/icons/lucide"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -160,7 +161,7 @@ export function HealthyRuntimePopoverChip({
         <p className="text-xs text-muted-foreground">Managed by its desktop app</p>
       ) : hasUpdate && canClick ? (
         <Button type="button" size="sm" disabled={isPending} className="w-full gap-1.5" data-testid={btnTestId} onClick={() => void handleTrigger()}>
-          {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
+          {isPending ? <Spinner size="sm" /> : <ArrowUp className="size-3.5" aria-hidden />}
           <span>{isPending ? "Requesting…" : "Update"}</span>
         </Button>
       ) : hasManualUpdate && manualCommand ? (

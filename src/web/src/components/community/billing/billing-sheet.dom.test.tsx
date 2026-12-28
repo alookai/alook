@@ -195,6 +195,10 @@ describe("billing sheet", () => {
     expect(billing.refresh).not.toHaveBeenCalled()
     ui.rerender(<BillingContent billing={state({ data: undefined, isPending: true })} />)
     expect(ui.getByRole("link", { name: "Contact us (opens in a new tab)" })).toHaveAttribute("href", "/contact")
+    const skeleton = ui.container.querySelector('[data-slot="billing-plans-skeleton"]')
+    expect(skeleton).not.toBeNull()
+    expect(skeleton).toHaveAttribute("role", "status")
+    expect(skeleton).toHaveAttribute("aria-busy", "true")
   })
 })
 

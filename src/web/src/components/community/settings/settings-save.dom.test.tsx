@@ -122,7 +122,7 @@ describe("Sidebar-owned settings acceptance", () => {
     await waitFor(() => expect(view.queryByRole("textbox", { name: "Server name" })).toBeNull())
     name = await openServer(view)
     expect(name).toHaveValue("B")
-    expect(view.getByRole("button", { name: "Save changes" })).toBeDisabled()
+    expect(view.getByRole("button", { name: "Saving…" })).toBeDisabled()
     mocks.toast.mockClear(); mocks.error.mockClear()
     await act(async () => outcome === "accept" ? fixture.pending[0].resolve(fixture.pending[0].input) : fixture.pending[0].reject(new Error("rejected")))
     await waitFor(() => expect(view.getByRole("button", { name: "Save changes" })).toBeEnabled())

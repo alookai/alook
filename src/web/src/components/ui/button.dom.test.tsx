@@ -134,4 +134,38 @@ describe("Button", () => {
     expect(neutral).toHaveClass("hover:bg-accent")
     expect(neutral.className).not.toMatch(/\bdark:hover:/)
   })
+
+  it("supports loading and loadingText with auto-disabled, aria-busy, and reduced-motion spinner", () => {
+    const { rerender } = render(
+      <Button loading={false} loadingText="Saving…">
+        <span>Save changes</span>
+      </Button>,
+    )
+    const idle = screen.getByRole("button", { name: "Save changes" })
+    expect(idle).toBeEnabled()
+    expect(idle).not.toHaveAttribute("aria-busy")
+    expect(idle.querySelector('[data-slot="spinner"]')).toBeNull()
+
+    rerender(
+      <Button loading loadingText="Saving…">
+        <span>Save changes</span>
+      </Button>,
+    )
+    const busy = screen.getByRole("button", { name: "Saving…" })
+    expect(busy).toBeDisabled()
+    expect(busy).toHaveAttribute("aria-busy", "true")
+    const spinner = busy.querySelector('[data-slot="spinner"]')
+    expect(spinner).not.toBeNull()
+    expect(spinner).toHaveClass("animate-spin", "motion-reduce:animate-none")
+    expect(spinner).toHaveAttribute("aria-hidden", "true")
+
+    rerender(
+      <Button loading>
+        <span>Submit</span>
+      </Button>,
+    )
+    const busyDefault = screen.getByRole("button", { name: "Submit" })
+    expect(busyDefault).toBeDisabled()
+    expect(busyDefault.querySelector('[data-slot="spinner"]')).not.toBeNull()
+  })
 })

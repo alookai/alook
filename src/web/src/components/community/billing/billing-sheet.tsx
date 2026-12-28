@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
 import styles from "./billing-plan.module.css"
@@ -68,7 +69,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
     <section className="pb-2" aria-label="Current plan">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
-          {billing.isPending && <Skeleton className="h-14 w-36" aria-label="Loading billing" />}
+          {billing.isPending && (
+            <Skeleton className="h-14 w-36" aria-label="Loading billing" />
+          )}
           {summary && <div className="flex flex-wrap items-start gap-2">
             <h2 className={styles.currentName}>{summary.isFounder ? "Founder" : summary.plan.displayName}</h2>
             <Badge variant="secondary" className="mt-1 rounded-md text-muted-foreground">Current</Badge>
@@ -86,7 +89,19 @@ export function BillingContent({ billing }: { billing: BillingController }) {
         {(subscription?.scheduledChange || subscription?.cancelAt || subscription?.currentPeriodEnd || subscription?.status === "past_due") && <div className="mt-5 flex flex-col gap-3 border-t border-border pt-4 text-sm">
           {subscription?.scheduledChange && <div className="flex flex-wrap items-center justify-between gap-3">
             <p>Changes to {subscription.scheduledChange.plan.displayName} on {dateLabel(subscription.scheduledChange.effectiveAt)}</p>
-            {!summary.isFounder && <Button variant="outline" size="sm" onClick={() => void billing.cancelChange()} disabled={billing.isBusy || !currentRead} data-testid={tid.billingCancelChange}>{billing.isCancelingChange ? "Keeping current plan…" : "Keep current plan"}</Button>}
+            {!summary.isFounder && (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={billing.isCancelingChange}
+                loadingText="Keeping current plan…"
+                onClick={() => void billing.cancelChange()}
+                disabled={billing.isBusy || !currentRead}
+                data-testid={tid.billingCancelChange}
+              >
+                <span>Keep current plan</span>
+              </Button>
+            )}
           </div>}
           {subscription?.cancelAt && <p>Ends {dateLabel(subscription.cancelAt)}. Your current access stays until then.</p>}
           {subscription && !subscription.cancelAt && !subscription.scheduledChange && subscription.currentPeriodEnd && <p className="text-muted-foreground">Current period ends {dateLabel(subscription.currentPeriodEnd)}</p>}
@@ -105,7 +120,13 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           <span className="min-w-0">{errorMessage}</span>
         </div>
         {billing.isError && (
-          <Button variant="outline" size="sm" onClick={billing.refresh} disabled={billing.isFetching}>
+          <Button
+            variant="outline"
+            size="sm"
+            loading={billing.isFetching}
+            loadingText="Retrying…"
+            onClick={billing.refresh}
+          >
             <span>Try again</span>
           </Button>
         )}
@@ -114,6 +135,40 @@ export function BillingContent({ billing }: { billing: BillingController }) {
     {billing.returnFrom && <p role="status" className="text-sm text-muted-foreground">
       {billing.returnFrom === "cancel" ? "Checkout closed. Your current plan is shown above." : checkoutPending ? billing.polling ? "Waiting for payment confirmation. Your current access stays in place." : "Payment confirmation hasn't arrived yet. Refresh status to check again." : billing.polling ? "Refreshing your plan and billing status…" : "Your current plan is shown above. Refresh status to check for further changes."}
     </p>}
+    {billing.isPending && !summary && (
+      <SkeletonGroup
+        role="status"
+        aria-busy="true"
+        aria-label="Loading plans"
+        data-slot="billing-plans-skeleton"
+        className="flex flex-col gap-4"
+      >
+        <span className="sr-only">Loading plans…</span>
+        <Skeleton className="h-6 w-28" />
+        <div className={styles.offers}>
+          {[0, 1].map((idx) => (
+            <div
+              key={idx}
+              className="flex flex-col gap-5 rounded-xl border bg-muted/30 px-6 pt-8 pb-5"
+            >
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-9 w-28" />
+                <Skeleton className="h-5 w-36" />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-4 w-40" />
+              </div>
+              <Skeleton className="mt-auto h-11 w-full rounded-lg" />
+              <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-3">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-6 w-20" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </SkeletonGroup>
+    )}
     {summary && <section className="flex flex-col gap-4" aria-label="Available plans">
       <h2 className="text-base font-medium">{subscription ? "Change plan" : "Choose a plan"}</h2>
       {summary.offers.length === 0 && <p className="text-sm text-muted-foreground">Paid plans are unavailable right now. Refresh status to try again.</p>}

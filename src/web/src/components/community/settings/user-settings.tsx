@@ -396,7 +396,9 @@ export function UserSettings({
               </div>
               <div className="flex items-center justify-end gap-2">
                 <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
-                <Button onClick={handleSave} disabled={!dirty || save.isPending}>Save changes</Button>
+                <Button onClick={handleSave} loading={save.isPending} loadingText="Saving…" disabled={!dirty}>
+                  <span>Save changes</span>
+                </Button>
               </div>
               {/* Danger zone: kept apart from the profile's primary actions via generous whitespace. */}
               <div data-slot="settings-danger-zone" className="flex items-center justify-between gap-4 pt-4">

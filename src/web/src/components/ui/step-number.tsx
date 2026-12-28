@@ -34,7 +34,12 @@ export function StepNumber({
       )}
     >
       {spinning ? (
-        <span className="absolute -inset-0.75 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+        <span
+          className={
+            "absolute -inset-0.75 rounded-full border-2 border-primary/30 border-t-primary "
+            + "animate-spin motion-reduce:animate-none"
+          }
+        />
       ) : null}
       {state === "done" && showCheckWhenDone ? (
         <Check aria-hidden="true" className="size-3.5" />

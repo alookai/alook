@@ -12,7 +12,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { memo, useCallback, useMemo, useRef, type ReactNode } from "react"
-import { Search, Loader2 } from "@/components/icons/lucide";
+import { Search } from "@/components/icons/lucide"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -89,8 +89,14 @@ export const AddMemberRow = memo(function AddMemberRow({
           </span>
         )}
       </div>
-      <Button size="sm" disabled={adding || disabled || restricted} onClick={() => onAdd(candidate.userId)}>
-        {adding ? <Loader2 className="size-4 animate-spin" /> : <span>Add</span>}
+      <Button
+        size="sm"
+        loading={adding}
+        loadingText="Adding…"
+        disabled={disabled || restricted}
+        onClick={() => onAdd(candidate.userId)}
+      >
+        <span>Add</span>
       </Button>
     </div>
   )

@@ -224,8 +224,14 @@ export function ServerSettings({
                     invitesKnown ? "Could not refresh invites." : "Could not load invites.",
                   )}
                 </span>
-                <Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>
-                  Retry
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={invitesFetching}
+                  loadingText="Retrying…"
+                  onClick={() => { void retryInvites() }}
+                >
+                  <span>Retry</span>
                 </Button>
               </div>
             )}
@@ -363,7 +369,14 @@ function SettingsOverview({
             </div>
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button variant="ghost" onClick={cancel} disabled={!dirty}>Cancel</Button>
-              <Button onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
+              <Button
+                onClick={save}
+                loading={editor.pending}
+                loadingText="Saving…"
+                disabled={!dirty || namePreview.invalid}
+              >
+                <span>Save changes</span>
+              </Button>
             </div>
           </section>
 
