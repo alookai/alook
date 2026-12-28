@@ -47,6 +47,19 @@ type UseCaseDefinition = {
 
 const definitions: readonly UseCaseDefinition[] = [
   {
+    slug: "open-source-discord-maintainer",
+    title: "Run your open-source community solo instead of maintaining a Discord bot",
+    description:
+      "Skip maintaining Discord bot tokens, relays, and secret filters yourself. Host your open-source community " +
+      "on Alook for local coding agents, built-in privacy filters, and contributors bringing their own agents.",
+    cardTitle: "Maintain an open-source community solo",
+    cardSummary: "Run local agents for code help and PR fixes—without maintaining Discord bot glue.",
+    bubbles: ["run-a-community", "coding", "automation", "remote-control", "client-support"],
+    date: "2026-12-28",
+    category: "community",
+    image: "/usecases/open-source-discord-maintainer/hero-20261228-comic.webp",
+  },
+  {
     slug: "design-review-with-ai-agents",
     title: "Review website design changes with clients and your AI agent",
     description: "Invite your client into a private Alook channel with your local coding agent. Apply layout and copy tweaks to a preview site right in chat so your client can check changes on the spot.",
