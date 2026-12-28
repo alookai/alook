@@ -2,124 +2,152 @@
 
 import { useEffect } from "react"
 import { ANALYTICS_PUBLIC_MAX_VALUE, type AnalyticsEventOutcome } from "@alook/shared/analytics"
+import { analyticsNowMs, finishAnalyticsTimer } from "@/lib/analytics-foundation"
 import {
-  analyticsNowMs,
-  cancelAnalyticsTimer,
-  finishAnalyticsTimer,
-  startAnalyticsTimer,
-} from "@/lib/analytics-foundation"
+  cancelInboxOpenTelemetry,
+  clearActiveInboxOpen,
+  getActiveInboxOpen,
+  INBOX_OPEN_TIMER_KEY,
+  type ActiveInboxOpen,
+} from "./inbox-open-telemetry-state"
 
-export type InboxOpenSurface = "desktop" | "mobile"
 type InboxOpenTarget = "warm" | "cold_chunk" | "cold_messages"
 
-const TIMER_KEY = "inbox.open"
-const EVENT_NAME = "inbox.open"
+export const MAX_INBOX_OPEN_SAMPLE_MS = 15_000
 
-type ActiveInboxOpen = {
-  token: number
-  startedAt: number
-  coldChunk: boolean
-  coldMessages: boolean
-  worstFrameMs: number
-  lastFrameAt: number
-  completing: boolean
-  rafId: number | null
-  finishRafId: number | null
-  observer: PerformanceObserver | null
-}
+function attachSamplers(entry: ActiveInboxOpen): void {
+  if (entry.samplersAttached || typeof window === "undefined") return
+  entry.samplersAttached = true
+  let rafId: number | null = null
+  let finishRafId: number | null = null
+  let observer: PerformanceObserver | null = null
+  let visibilityBound = false
 
-let activeOpen: ActiveInboxOpen | null = null
-
-function stopSampling(entry: ActiveInboxOpen): void {
-  if (entry.rafId !== null) {
-    window.cancelAnimationFrame?.(entry.rafId)
-    entry.rafId = null
+  const handleVisibility = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      if (getActiveInboxOpen() === entry) cancelInboxOpenTelemetry()
+    }
   }
-  if (entry.finishRafId !== null) {
-    window.cancelAnimationFrame?.(entry.finishRafId)
-    entry.finishRafId = null
-  }
-  if (entry.observer) {
-    try {
-      entry.observer.disconnect()
-    } catch {}
-    entry.observer = null
-  }
-}
 
-function attachFrameSamplers(entry: ActiveInboxOpen): void {
-  if (typeof window === "undefined") return
+  const cleanup = () => {
+    if (rafId !== null) {
+      window.cancelAnimationFrame?.(rafId)
+      rafId = null
+    }
+    if (finishRafId !== null) {
+      window.cancelAnimationFrame?.(finishRafId)
+      finishRafId = null
+    }
+    if (observer) {
+      try {
+        observer.disconnect()
+      } catch {}
+      observer = null
+    }
+    if (visibilityBound && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", handleVisibility)
+      visibilityBound = false
+    }
+  }
+  entry.cleanup = cleanup
+
+  if (typeof document !== "undefined") {
+    if (document.visibilityState === "hidden") {
+      cancelInboxOpenTelemetry()
+      return
+    }
+    document.addEventListener("visibilitychange", handleVisibility)
+    visibilityBound = true
+  }
+
   if (typeof PerformanceObserver === "function") {
     const supported = PerformanceObserver.supportedEntryTypes
     if (Array.isArray(supported) && supported.includes("long-animation-frame")) {
       try {
-        const observer = new PerformanceObserver((list) => {
-          if (activeOpen !== entry) return
+        observer = new PerformanceObserver((list) => {
+          if (getActiveInboxOpen() !== entry) return
           for (const item of list.getEntries()) {
-            if (item.startTime + item.duration >= entry.startedAt && item.duration > entry.worstFrameMs) {
+            if (
+              item.startTime + item.duration >= entry.startedAt
+              && item.duration > entry.worstFrameMs
+            ) {
               entry.worstFrameMs = item.duration
             }
           }
         })
-        observer.observe({ type: "long-animation-frame", buffered: false })
-        entry.observer = observer
+        observer.observe({ type: "long-animation-frame", buffered: true })
       } catch {}
     }
   }
+
   if (typeof window.requestAnimationFrame === "function") {
     const tick = () => {
-      if (activeOpen !== entry || entry.completing) return
+      rafId = null
+      if (getActiveInboxOpen() !== entry || entry.completing) return
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        cancelInboxOpenTelemetry()
+        return
+      }
       const now = analyticsNowMs()
+      if (now - entry.startedAt >= MAX_INBOX_OPEN_SAMPLE_MS) {
+        cancelInboxOpenTelemetry()
+        return
+      }
       const delta = now - entry.lastFrameAt
       if (delta > entry.worstFrameMs) entry.worstFrameMs = delta
       entry.lastFrameAt = now
-      entry.rafId = window.requestAnimationFrame(tick)
+      rafId = window.requestAnimationFrame(tick)
     }
-    entry.rafId = window.requestAnimationFrame(tick)
+    rafId = window.requestAnimationFrame(tick)
   }
+
+  // Expose finish-rAF handle through cleanup closure when completeInboxOpenTelemetry runs.
+  entry.cleanup = () => {
+    cleanup()
+  }
+  const setFinishRaf = (id: number | null) => {
+    finishRafId = id
+  }
+  const stopTick = () => {
+    if (rafId !== null) {
+      window.cancelAnimationFrame?.(rafId)
+      rafId = null
+    }
+  }
+  samplerControls.set(entry, { setFinishRaf, stopTick })
 }
 
-export function beginInboxOpenTelemetry(surface: InboxOpenSurface, coldChunk: boolean): number {
-  if (activeOpen) {
-    stopSampling(activeOpen)
-    cancelAnalyticsTimer(TIMER_KEY, activeOpen.token)
-    activeOpen = null
-  }
-  const token = startAnalyticsTimer(TIMER_KEY, EVENT_NAME, { surface })
-  if (!token) return 0
-  const now = analyticsNowMs()
-  const entry: ActiveInboxOpen = {
-    token,
-    startedAt: now,
-    coldChunk,
-    coldMessages: false,
-    worstFrameMs: 0,
-    lastFrameAt: now,
-    completing: false,
-    rafId: null,
-    finishRafId: null,
-    observer: null,
-  }
-  activeOpen = entry
-  attachFrameSamplers(entry)
-  return token
-}
+const samplerControls = new WeakMap<
+  ActiveInboxOpen,
+  { setFinishRaf: (id: number | null) => void; stopTick: () => void }
+>()
 
 export function markInboxOpenColdMessages(): void {
-  if (activeOpen) activeOpen.coldMessages = true
+  const entry = getActiveInboxOpen()
+  if (!entry) return
+  attachSamplers(entry)
+  if (getActiveInboxOpen() === entry) entry.coldMessages = true
 }
 
 export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"): boolean {
-  const entry = activeOpen
+  const entry = getActiveInboxOpen()
   if (!entry || entry.completing) return false
+  attachSamplers(entry)
+  if (getActiveInboxOpen() !== entry) return false
   entry.completing = true
-  if (entry.rafId !== null) {
-    window.cancelAnimationFrame?.(entry.rafId)
-    entry.rafId = null
-  }
+  const controls = samplerControls.get(entry)
+  controls?.stopTick()
+
   const flush = () => {
-    if (activeOpen !== entry) return
+    if (getActiveInboxOpen() !== entry) return
     const now = analyticsNowMs()
+    if (
+      (typeof document !== "undefined" && document.visibilityState === "hidden")
+      || now - entry.startedAt >= MAX_INBOX_OPEN_SAMPLE_MS
+    ) {
+      cancelInboxOpenTelemetry()
+      return
+    }
     const finalDelta = now - entry.lastFrameAt
     if (finalDelta > entry.worstFrameMs) entry.worstFrameMs = finalDelta
     const target: InboxOpenTarget = entry.coldChunk
@@ -131,37 +159,23 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
       ANALYTICS_PUBLIC_MAX_VALUE,
       Math.max(0, Math.round(entry.worstFrameMs)),
     )
-    stopSampling(entry)
-    activeOpen = null
-    finishAnalyticsTimer(TIMER_KEY, { outcome, target, value: worstFrameMs })
+    const cleanup = entry.cleanup
+    entry.cleanup = null
+    cleanup?.()
+    clearActiveInboxOpen(entry)
+    finishAnalyticsTimer(INBOX_OPEN_TIMER_KEY, { outcome, target, value: worstFrameMs })
   }
+
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-    entry.finishRafId = window.requestAnimationFrame(() => {
-      entry.finishRafId = null
+    const id = window.requestAnimationFrame(() => {
+      controls?.setFinishRaf(null)
       flush()
     })
+    controls?.setFinishRaf(id)
   } else {
     flush()
   }
   return true
-}
-
-export function cancelInboxOpenTelemetry(): void {
-  const entry = activeOpen
-  if (!entry) return
-  stopSampling(entry)
-  activeOpen = null
-  cancelAnalyticsTimer(TIMER_KEY, entry.token)
-}
-
-export function isInboxOpenTelemetryPending(): boolean {
-  return activeOpen !== null
-}
-
-export function useInboxOpenTelemetryLifecycle(): void {
-  useEffect(() => () => {
-    cancelInboxOpenTelemetry()
-  }, [])
 }
 
 export function useInboxMessagesOpenTelemetry({
@@ -194,7 +208,10 @@ export function useInboxMessagesOpenTelemetry({
     }
     if (flattenedCount > 0 || empty) {
       completeInboxOpenTelemetry("ok")
+      return
     }
+    // Terminal incomplete/abort/anchor window: settle cleanly so samplers never spin.
+    completeInboxOpenTelemetry("cancelled")
   }, [accessAllowed, empty, failed, flattenedCount, loading, messageCount])
 }
 
@@ -215,7 +232,14 @@ export function useInboxUnreadsOpenTelemetry({
   loading?: boolean
   error?: boolean
 }): void {
+  useEffect(() => () => {
+    const pending = getActiveInboxOpen()
+    if (pending && !pending.completing) cancelInboxOpenTelemetry()
+  }, [])
+
   useEffect(() => {
+    const pending = getActiveInboxOpen()
+    if (pending) attachSamplers(pending)
     if (hasEntries) {
       if (activeEntryKind === "todo" || !liveUnreadMessages || hasCustomRenderer) {
         completeInboxOpenTelemetry("ok")

@@ -331,13 +331,13 @@ export const alookConfig = defineUiPerfCheckConfig({
     // All other 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
     forcedLayoutTotalBudgets: {
       mobile_viewport_navigation: 340,
-      mobile_inbox_drawer_open: 220,
+      mobile_inbox_drawer_open: 140,
       cold_channel_switch: 45,
       theme_switch: 480,
     },
     loafForcedLayoutBudgets: {
       mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
-      mobile_inbox_drawer_open: { warnMs: 75, errorMs: 85 },
+      mobile_inbox_drawer_open: { warnMs: 65, errorMs: 75 },
       theme_switch: { warnMs: 215, errorMs: 240 },
     },
     loafInpBudgets: {

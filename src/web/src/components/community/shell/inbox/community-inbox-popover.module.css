@@ -812,7 +812,10 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.11);
 }
 
-/* 100% opaque smooth matte surface for lazy/unmounted rear deck cards (0 dot-grid, 0 transparency, 0 backdrop-filter, 0 SVG filters) */
+/*
+ * 100% opaque smooth matte surface for lazy/unmounted rear deck cards
+ * (zero dot-grid, zero transparency, zero backdrop-filter, zero SVG filters).
+ */
 .deckCardRear {
   position: relative;
   background-color: var(--popover);
@@ -849,7 +852,8 @@
   background-color: color-mix(in oklab, var(--popover), white 36%);
 }
 
-:global(.dark) .deckCardRear {
+:global(.dark) .deckCardRear,
+:global([data-theme-mode="dark"]) .deckCardRear {
   background-color: var(--popover);
   background-color: color-mix(in oklab, var(--popover), white 3.5%);
   box-shadow:
@@ -859,7 +863,8 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.11);
 }
 
-:global(.dark) .deckCardRear::after {
+:global(.dark) .deckCardRear::after,
+:global([data-theme-mode="dark"]) .deckCardRear::after {
   background-image: linear-gradient(
     108deg,
     transparent 24%,
@@ -871,7 +876,9 @@
 }
 
 :global(.dark) .deckSlot[data-deck-slot="-2"] .deckCardRear,
-:global(.dark) .deckSlot[data-deck-slot="2"] .deckCardRear {
+:global(.dark) .deckSlot[data-deck-slot="2"] .deckCardRear,
+:global([data-theme-mode="dark"]) .deckSlot[data-deck-slot="-2"] .deckCardRear,
+:global([data-theme-mode="dark"]) .deckSlot[data-deck-slot="2"] .deckCardRear {
   background-color: color-mix(in oklab, var(--popover), white 1.5%);
 }
 
@@ -913,12 +920,32 @@
   }
 }
 
-.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+.deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
+  .deckSlot[data-deck-slot="1"] .deckCardRear::after {
   animation: deckCardSheenNext 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+.deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
+  .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
   animation: deckCardSheenPrev 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
+  .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  opacity: 0;
+  transform: translate3d(48%, 0, 0);
+  transition:
+    transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+}
+
+.deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
+  .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  opacity: 0;
+  transform: translate3d(-48%, 0, 0);
+  transition:
+    transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
 }
 
 /* Seamless matte body placeholder (continuous with parent .deckCardRear surface, 0 divider seams) */
@@ -960,7 +987,8 @@
   color: var(--tn-blue, var(--primary));
 }
 
-:global(.dark) .deckTailCard {
+:global(.dark) .deckTailCard,
+:global([data-theme-mode="dark"]) .deckTailCard {
   background-color: #191816;
   background-color: color-mix(in oklab, var(--popover), white 1%);
   box-shadow:
@@ -970,11 +998,13 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.14);
 }
 
-:global(.dark) .deckTailCard {
+:global(.dark) .deckTailCard,
+:global([data-theme-mode="dark"]) .deckTailCard {
   color: rgb(255 250 242 / 0.72);
 }
 
-:global(.dark) .deckTailScript {
+:global(.dark) .deckTailScript,
+:global([data-theme-mode="dark"]) .deckTailScript {
   color: color-mix(in oklab, var(--tn-blue, #7da8f5) 88%, white 12%);
 }
 
@@ -998,11 +1028,13 @@
   background-color: color-mix(in oklab, var(--popover) 62%, #dfd4c1 38%);
 }
 
-:global(.dark) .deckSkeletonBack {
+:global(.dark) .deckSkeletonBack,
+:global([data-theme-mode="dark"]) .deckSkeletonBack {
   background-color: color-mix(in oklab, var(--popover) 84%, #0e0d0c 16%);
 }
 
-:global(.dark) .deckSkeletonFar {
+:global(.dark) .deckSkeletonFar,
+:global([data-theme-mode="dark"]) .deckSkeletonFar {
   background-color: color-mix(in oklab, var(--popover) 70%, #070606 30%);
 }
 
@@ -1061,6 +1093,10 @@
   .deckDotsRow,
   .deckViewport[data-deck-phase="settling"] .deckSlot,
   .deckViewport[data-deck-phase="settling"][data-deck-commit="up"] .deckSlot[data-deck-slot="0"],
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
   .deckViewport[data-deck-phase="settling"] .swipeUpCue,
   .swipeUpCuePill,
   :global([data-inbox-keyboard-transitioning="true"]) .deckViewport[data-deck-phase="idle"] .deckSlot:not([data-deck-slot="0"]),
@@ -1069,8 +1105,10 @@
     transition: none;
   }
   .deckViewport[data-deck-entering="true"] .deckSlot,
-  .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="1"] .deckCardRear::after,
-  .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
+  .deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
   :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo,
   .deckCardPromote,
   .emptyPillReveal,

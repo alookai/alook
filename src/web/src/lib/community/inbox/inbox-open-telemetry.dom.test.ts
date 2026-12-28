@@ -5,11 +5,14 @@ import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/an
 import {
   beginInboxOpenTelemetry,
   cancelInboxOpenTelemetry,
-  completeInboxOpenTelemetry,
   isInboxOpenTelemetryPending,
-  markInboxOpenColdMessages,
-  useInboxMessagesOpenTelemetry,
   useInboxOpenTelemetryLifecycle,
+} from "./inbox-open-telemetry-state"
+import {
+  completeInboxOpenTelemetry,
+  markInboxOpenColdMessages,
+  MAX_INBOX_OPEN_SAMPLE_MS,
+  useInboxMessagesOpenTelemetry,
   useInboxUnreadsOpenTelemetry,
 } from "./inbox-open-telemetry"
 
@@ -35,12 +38,18 @@ function flushQueuedRafs(queue: Array<{ id: number; cb: FrameRequestCallback }>,
   for (const item of batch) item.cb(time)
 }
 
+function setDocumentVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true })
+}
+
 beforeEach(() => {
+  setDocumentVisibility("visible")
   resetAnalyticsFoundationForTests()
   cancelInboxOpenTelemetry()
 })
 
 afterEach(() => {
+  setDocumentVisibility("visible")
   cancelInboxOpenTelemetry()
   resetAnalyticsFoundationForTests()
   vi.restoreAllMocks()
@@ -69,8 +78,6 @@ describe("inbox-open-telemetry", () => {
     expect(beginInboxOpenTelemetry("desktop", false)).toBeGreaterThan(0)
     expect(isInboxOpenTelemetryPending()).toBe(true)
     now = 1_042
-    flushQueuedRafs(rafQueue, now)
-    now = 1_060
     expect(completeInboxOpenTelemetry("ok")).toBe(true)
     now = 1_076
     flushQueuedRafs(rafQueue, now)
@@ -106,7 +113,7 @@ describe("inbox-open-telemetry", () => {
       target: "warm",
       outcome: "ok",
       durationMs: 76,
-      value: 42,
+      value: 76,
     })
     expect(events[1]).toMatchObject({
       kind: "operation",
@@ -161,19 +168,26 @@ describe("inbox-open-telemetry", () => {
     expect(payloads.flatMap((batch) => batch.events)).toHaveLength(0)
   })
 
-  it("captures long-animation-frame observer entries when supported", () => {
+  it("auto-cancels rAF loop on hard TTL ceiling and visibilitychange hidden without leaking", () => {
     const { payloads } = installBeaconCapture()
-    let now = 500
+    let now = 1_000
     vi.spyOn(performance, "now").mockImplementation(() => now)
-    vi.stubGlobal("requestAnimationFrame", undefined)
 
-    const loafCallbacks: PerformanceObserverCallback[] = []
+    const rafQueue: Array<{ id: number; cb: FrameRequestCallback }> = []
+    let nextRafId = 1
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextRafId++
+      rafQueue.push({ id, cb })
+      return id
+    })
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      const idx = rafQueue.findIndex((item) => item.id === id)
+      if (idx !== -1) rafQueue.splice(idx, 1)
+    })
+
     const disconnectSpy = vi.fn()
     class MockPerformanceObserver {
       static supportedEntryTypes = ["long-animation-frame"]
-      constructor(cb: PerformanceObserverCallback) {
-        loafCallbacks.push(cb)
-      }
       observe() {}
       disconnect() {
         disconnectSpy()
@@ -181,7 +195,57 @@ describe("inbox-open-telemetry", () => {
     }
     vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
 
+    // 1. Hard TTL cap stops rAF loop and disconnects observer
     beginInboxOpenTelemetry("desktop", false)
+    markInboxOpenColdMessages()
+    expect(rafQueue).toHaveLength(1)
+    now = 1_000 + MAX_INBOX_OPEN_SAMPLE_MS + 10
+    flushQueuedRafs(rafQueue, now)
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    expect(rafQueue).toHaveLength(0)
+    expect(disconnectSpy).toHaveBeenCalledTimes(1)
+
+    // 2. visibilitychange -> hidden cancels pending telemetry and stops rAF loop
+    now = 20_000
+    beginInboxOpenTelemetry("desktop", false)
+    markInboxOpenColdMessages()
+    expect(rafQueue).toHaveLength(1)
+    setDocumentVisibility("hidden")
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    expect(rafQueue).toHaveLength(0)
+    expect(disconnectSpy).toHaveBeenCalledTimes(2)
+
+    flushAnalyticsEvents()
+    expect(payloads.flatMap((batch) => batch.events)).toHaveLength(0)
+  })
+
+  it("captures buffered long-animation-frame observer entries when supported", () => {
+    const { payloads } = installBeaconCapture()
+    let now = 500
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    vi.stubGlobal("requestAnimationFrame", undefined)
+
+    const loafCallbacks: PerformanceObserverCallback[] = []
+    const observeOptions: PerformanceObserverInit[] = []
+    const disconnectSpy = vi.fn()
+    class MockPerformanceObserver {
+      static supportedEntryTypes = ["long-animation-frame"]
+      constructor(cb: PerformanceObserverCallback) {
+        loafCallbacks.push(cb)
+      }
+      observe(options: PerformanceObserverInit) {
+        observeOptions.push(options)
+      }
+      disconnect() {
+        disconnectSpy()
+      }
+    }
+    vi.stubGlobal("PerformanceObserver", MockPerformanceObserver)
+
+    beginInboxOpenTelemetry("desktop", true)
+    markInboxOpenColdMessages()
+    expect(observeOptions[0]).toMatchObject({ type: "long-animation-frame", buffered: true })
     loafCallbacks[0]?.({
       getEntries: () => [{ startTime: 490, duration: 137.6 } as PerformanceEntry],
       getEntriesByName: () => [],
@@ -196,12 +260,12 @@ describe("inbox-open-telemetry", () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({
       name: "inbox.open",
-      target: "warm",
+      target: "cold_chunk",
       value: 138,
     })
   })
 
-  it("drives open completion, cold_messages marking, error outcome, and unmount cancel via hooks", () => {
+  it("drives open completion, terminal incomplete settle, unmount cancel, and cold_messages via hooks", () => {
     const { payloads } = installBeaconCapture()
     vi.stubGlobal("requestAnimationFrame", undefined)
 
@@ -240,7 +304,21 @@ describe("inbox-open-telemetry", () => {
     })
     expect(isInboxOpenTelemetryPending()).toBe(false)
 
-    // 3. Access-denied messages hook completes immediately with ok
+    // 3. Terminal incomplete/abort/anchor window (!loading && !failed && !empty && flattenedCount === 0) settles
+    beginInboxOpenTelemetry("desktop", false)
+    act(() => {
+      msgHook.rerender({
+        accessAllowed: true,
+        loading: false,
+        failed: false,
+        empty: false,
+        messageCount: 0,
+        flattenedCount: 0,
+      })
+    })
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+
+    // 4. Access-denied messages hook completes immediately with ok
     beginInboxOpenTelemetry("mobile", false)
     act(() => {
       msgHook.rerender({
@@ -255,7 +333,27 @@ describe("inbox-open-telemetry", () => {
     expect(isInboxOpenTelemetryPending()).toBe(false)
     msgHook.unmount()
 
-    // 4. Unreads hook marks cold_messages while loading, then completes with error/ok
+    // 5. Unreads hook cancels pending open on unmount while loading
+    beginInboxOpenTelemetry("desktop", false)
+    const unreadsUnmountHook = renderHook(
+      (props: Parameters<typeof useInboxUnreadsOpenTelemetry>[0]) => useInboxUnreadsOpenTelemetry(props),
+      {
+        initialProps: {
+          hasEntries: false,
+          activeEntryKind: null as string | null,
+          liveUnreadMessages: true,
+          hasCustomRenderer: false,
+          hasFriendRequests: false,
+          loading: true,
+          error: false,
+        },
+      },
+    )
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    unreadsUnmountHook.unmount()
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+
+    // 6. Unreads hook completes error and friend-request ready states
     beginInboxOpenTelemetry("desktop", false)
     const unreadsHook = renderHook(
       (props: Parameters<typeof useInboxUnreadsOpenTelemetry>[0]) => useInboxUnreadsOpenTelemetry(props),
@@ -271,7 +369,6 @@ describe("inbox-open-telemetry", () => {
         },
       },
     )
-    expect(isInboxOpenTelemetryPending()).toBe(true)
     act(() => {
       unreadsHook.rerender({
         hasEntries: false,
@@ -302,10 +399,11 @@ describe("inbox-open-telemetry", () => {
 
     flushAnalyticsEvents()
     const events = payloads.flatMap((batch) => batch.events)
-    expect(events).toHaveLength(4)
+    expect(events).toHaveLength(5)
     expect(events[0]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
-    expect(events[1]).toMatchObject({ name: "inbox.open", surface: "mobile", target: "warm", outcome: "ok" })
-    expect(events[2]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
-    expect(events[3]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "ok" })
+    expect(events[1]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "cancelled" })
+    expect(events[2]).toMatchObject({ name: "inbox.open", surface: "mobile", target: "warm", outcome: "ok" })
+    expect(events[3]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
+    expect(events[4]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "ok" })
   })
 })

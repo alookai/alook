@@ -275,7 +275,12 @@ export function useUserBarMorph({
     }
     if (openRef.current) {
       attachResizeObserver(node)
-      triggerMorph(node)
+      // Only fire the open morph from the ref callback on async deferred portal
+      // mounts before initial open; same-commit mode switches wait for
+      // useLayoutEffect so modeKeyRef is fresh and prevRectRef stays intact.
+      if (!animatedOpenRef.current) {
+        triggerMorph(node)
+      }
     }
   }, [attachResizeObserver, cardRef, clearWaitRaf, detachResizeObserver, stopActiveMorph, triggerMorph])
 

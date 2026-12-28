@@ -659,7 +659,7 @@ test('popover_inbox_toggle aligns inboxFloor with the selected median attempt ac
   assert.deepEqual(regressedMedian.hazards.map(h => h.ruleId), ['runtime-inbox-skeleton-flash'])
 })
 
-test('runChannelInteractionProbes traces popover_inbox_cold_open before warm popover_inbox_toggle and flags cold load errors', async () => {
+test('runChannelInteractionProbes traces cold open before warm toggle and flags cold errors', async () => {
   const emitter = new EventEmitter()
   const makeLoc = selector => ({
     first() { return this },
@@ -716,6 +716,35 @@ test('runChannelInteractionProbes traces popover_inbox_cold_open before warm pop
   assert.ok(coldIdx >= 0 && warmIdx > coldIdx, 'expected popover_inbox_cold_open before popover_inbox_toggle')
   assert.deepEqual(
     scenarioTraces[coldIdx].hazards.map(h => h.ruleId),
+    ['runtime-inbox-load-error-flash'],
+  )
+})
+
+test('runMobileViewportNavigation flags load errors during mobile_inbox_drawer_open', async () => {
+  const events = []
+  const page = createFakePage(events)
+  page.evaluate = async (_fn, arg) => (arg === 'mobile-inbox-error' ? 1 : undefined)
+  const scenarioTraces = []
+
+  await runMobileViewportNavigation({
+    page,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
+    coveredSurfaces: new Set(),
+    scenarioTraces,
+    waitForPaintedFn: async () => {},
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+
+  const drawerTrace = scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
+  assert.ok(drawerTrace, 'expected mobile_inbox_drawer_open trace')
+  assert.deepEqual(
+    drawerTrace.hazards.map(h => h.ruleId),
     ['runtime-inbox-load-error-flash'],
   )
 })

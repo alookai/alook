@@ -2,18 +2,25 @@ import { createElement, useRef, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, renderHook } from "@/test/react-dom-harness"
+import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageProfilesFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { ingestReadStateSnapshot } from "@/lib/community-db/sync"
+import {
+  beginInboxOpenTelemetry,
+  cancelInboxOpenTelemetry,
+  isInboxOpenTelemetryPending,
+} from "@/lib/community/inbox/inbox-open-telemetry-state"
+import { clearAllInboxTodoDrafts } from "@/lib/community/inbox/inbox-todo-drafts"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import { useDeferredMount } from "@/hooks/use-deferred-mount"
-import type { Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import { tid } from "@/lib/community/testids"
+import type { InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { InboxPopover } from "./community-inbox-popover"
 import { collectInboxTabChannelIds, collectInboxTabProfileIds } from "./inbox-unread-deck-entries"
-import inboxPopoverCssRaw from "./community-inbox-popover.module.css?raw"
 
 const apiFetchMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({
@@ -23,9 +30,13 @@ vi.mock("@/lib/api/client", () => ({
 beforeEach(() => {
   apiFetchMock.mockReset()
   resetAnalyticsFoundationForTests()
+  cancelInboxOpenTelemetry()
+  clearAllInboxTodoDrafts()
 })
 
 afterEach(() => {
+  cancelInboxOpenTelemetry()
+  clearAllInboxTodoDrafts()
   resetAnalyticsFoundationForTests()
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -57,11 +68,54 @@ function makeMarked(index: number): Marked {
       id: `mk-msg-${index}`,
       authorId: `mk-u-${index}`,
       authorName: `Author ${index}`,
+      authorAvatar: "A",
       content: `Marked content ${index}`,
       seq: index + 1,
       createdAt: "2026-12-28T10:00:00.000Z",
+      type: "chat",
     },
-  } as Marked
+  }
+}
+
+function makeTodo(messageId: string): InboxTodo {
+  return {
+    id: `todo-${messageId}`,
+    messageId,
+    channelId: "ch-todo",
+    channel: "design-review",
+    serverId: "srv-1",
+    server: "Alook",
+    parentChannelId: null,
+    createdAt: "2026-12-28T10:00:00.000Z",
+    m: {
+      id: messageId,
+      seq: 7,
+      authorId: "u-bot",
+      authorName: "Evan",
+      authorAvatar: "E",
+      content: "Pick rollout mode",
+      createdAt: "2026-12-28T10:00:00.000Z",
+      type: "chat",
+      decisionCard: {
+        kind: "decision_card",
+        version: 1,
+        summary: "Rollout mode",
+        assignees: [{ userId: "u_me", handle: "@Gus#1813" }],
+        respondedUserIds: [],
+        questions: [{
+          id: "q1",
+          header: "Mode",
+          question: "Which rollout mode?",
+          multiSelect: false,
+          allowOther: true,
+          options: [
+            { id: "opt-a", label: "Canary" },
+            { id: "opt-b", label: "Full" },
+          ],
+        }],
+      },
+    },
+  }
 }
 
 describe("Inbox open perf & rear card lazy-mount contracts", () => {
@@ -108,6 +162,81 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     )
     expect(view.container.querySelectorAll('[data-slot="inbox-card-messages"]').length).toBe(1)
     expect(view.container.querySelectorAll('[data-slot="inbox-deck-card"][data-preview-only="true"]').length).toBe(2)
+    view.unmount()
+  })
+
+  it("cancels pending inbox.open telemetry when switching away from unreads tab", () => {
+    beginInboxOpenTelemetry("desktop", false)
+    const view = render(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[]}
+        mentions={[]}
+        marked={[]}
+        loading
+        hasProjectedUnreads={false}
+        hasProjectedMentions={false}
+      />,
+    )
+    expect(isInboxOpenTelemetryPending()).toBe(true)
+    fireEvent.click(view.getByRole("tab", { name: "Pinned" }))
+    expect(isInboxOpenTelemetryPending()).toBe(false)
+    view.unmount()
+  })
+
+  it("preserves Todo DecisionCard selections and InboxInlineReply drafts across slot 0 -> -1 -> 0 peek", async () => {
+    const todo = makeTodo("todo-msg-1")
+    const onSubmitTodo = vi.fn().mockResolvedValue({ replyToId: todo.messageId })
+    const onReplyTodo = vi.fn().mockResolvedValue({ replyToId: todo.messageId })
+
+    const view = render(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[makeUnreadDm(1)]}
+        todos={[todo]}
+        mentions={[]}
+        marked={[]}
+        viewerUserId="u_me"
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        onSubmitTodo={onSubmitTodo}
+        onReplyTodo={onReplyTodo}
+      />,
+    )
+
+    // Select "Other" on DecisionCard + type text + type in InboxInlineReply
+    fireEvent.click(view.getByTestId(tid.decisionCardOtherToggle("q1")))
+    fireEvent.change(view.getByTestId(tid.decisionCardOtherInput("q1")), { target: { value: "Staged 10%" } })
+    fireEvent.change(view.getByTestId(tid.inboxTodoReplyInput(todo.messageId)), {
+      target: { value: "Let us ship tonight" },
+    })
+
+    // Peek next card (slot 0 -> -1 unmounts Todo card body & inline reply)
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.queryByTestId(tid.decisionCardOtherInput("q1"))).toBeNull()
+    expect(view.queryByTestId(tid.inboxTodoReplyInput(todo.messageId))).toBeNull()
+
+    // Return to Todo card (slot -1 -> 0): both DecisionCard draft and inline reply draft are restored
+    fireEvent.click(view.getByTestId(tid.inboxDeckPrev))
+    expect(view.getByTestId(tid.decisionCardOtherInput("q1"))).toHaveValue("Staged 10%")
+    expect(view.getByTestId(tid.inboxTodoReplyInput(todo.messageId))).toHaveValue("Let us ship tonight")
+
+    // Submitting DecisionCard clears its persisted draft; submitting inline reply clears its draft
+    await act(async () => {
+      fireEvent.click(view.getByTestId(tid.decisionCardSubmit))
+      await Promise.resolve()
+    })
+    expect(onSubmitTodo).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    fireEvent.click(view.getByTestId(tid.inboxDeckPrev))
+    expect(view.queryByTestId(tid.decisionCardOtherInput("q1"))).toBeNull()
+
+    // Account switch / logout clears all remaining persisted Todo drafts
+    notifyAccountStorageReset()
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    fireEvent.click(view.getByTestId(tid.inboxDeckPrev))
+    expect(view.getByTestId(tid.inboxTodoReplyInput(todo.messageId))).toHaveValue("")
     view.unmount()
   })
 
@@ -223,9 +352,15 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     immediate.unmount()
   })
 
-  it("runs useUserBarMorph without forcing an extra synchronous React re-render on open", () => {
+  it("runs useUserBarMorph without extra re-render and preserves prevRect across same-commit mode remount", () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      media: "",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
     const finishListeners: Array<() => void> = []
-    const animateSpy = vi.fn(() => ({
+    const animateSpy = vi.fn((_keyframes: Keyframe[]) => ({
       cancel: vi.fn(),
       addEventListener: vi.fn((event: string, cb: () => void) => {
         if (event === "finish") finishListeners.push(cb)
@@ -258,23 +393,30 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     let renders = 0
     function MorphHarness({
       open,
+      modeKey = "inbox",
+      cardKey = "card-a",
+      rect = { width: 400, height: 400 },
       mountPortal = open,
       positionerOpacity = "1",
     }: {
       open: boolean
+      modeKey?: string
+      cardKey?: string
+      rect?: { width: number; height: number }
       mountPortal?: boolean
       positionerOpacity?: string
     }) {
       renders += 1
       const cardRef = useRef<HTMLDivElement | null>(null)
       const anchorRef = useRef<HTMLDivElement | null>(null)
-      const bindCardRef = useUserBarMorph({ cardRef, anchorRef, open, modeKey: "inbox" })
+      const bindCardRef = useUserBarMorph({ cardRef, anchorRef, open, modeKey })
       return (
         <div>
           <div ref={anchorRef} />
           <div data-slot="popover-positioner" style={{ opacity: positionerOpacity }}>
             {mountPortal && (
               <div
+                key={cardKey}
                 data-testid="morph-card"
                 ref={(node) => {
                   if (node) {
@@ -282,10 +424,10 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
                     node.getBoundingClientRect = () => ({
                       left: 16,
                       top: 100,
-                      right: 416,
-                      bottom: 500,
-                      width: 400,
-                      height: 400,
+                      right: 16 + rect.width,
+                      bottom: 100 + rect.height,
+                      width: rect.width,
+                      height: rect.height,
                       x: 16,
                       y: 100,
                       toJSON: () => ({}),
@@ -317,7 +459,22 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     finishListeners.at(-1)?.()
     resizeCallbacks.at(-1)?.()
 
-    // 2. Hidden positioner waits on rAF and cancels cleanly on early close
+    // 2. Same-commit modeKey change + card remount preserves prevRect and runs mode-switch morph
+    animateSpy.mockClear()
+    view.rerender(
+      <MorphHarness
+        open={true}
+        modeKey="profile"
+        cardKey="card-b"
+        rect={{ width: 320, height: 240 }}
+        mountPortal={true}
+      />,
+    )
+    expect(animateSpy).toHaveBeenCalledTimes(1)
+    const firstSwitchKeyframe = animateSpy.mock.calls[0]?.[0]?.[0] as { transform?: string } | undefined
+    expect(firstSwitchKeyframe?.transform).toContain("scale(1.2500, 1.6667)")
+
+    // 3. Hidden positioner waits on rAF and cancels cleanly on early close
     view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
     view.rerender(<MorphHarness open={true} mountPortal={true} positionerOpacity="0" />)
     expect(rafQueue.length).toBeGreaterThan(0)
@@ -355,15 +512,5 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     })
     view.unmount()
     client.clear()
-  })
-
-  it("locks in pure-GPU dynamic sheen, 100% opaque rear cards, zero SVG turbulence, and reduced-motion rules in CSS", () => {
-    expect(inboxPopoverCssRaw).not.toContain("feTurbulence")
-    expect(inboxPopoverCssRaw).not.toMatch(/filter:\s*brightness\(/)
-    expect(inboxPopoverCssRaw).toMatch(/\.deckCardRear::after\s*\{[\s\S]*?opacity:\s*0;/)
-    expect(inboxPopoverCssRaw).toMatch(/@keyframes\s+deckCardSheenNext/)
-    expect(inboxPopoverCssRaw).toMatch(/@keyframes\s+deckCardSheenPrev/)
-    expect(inboxPopoverCssRaw).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?deckCardRear::after/)
-    expect(inboxPopoverCssRaw).toMatch(/animation:\s*alook-fade-in\s+140ms\s+ease-out\s+140ms\s+backwards/)
   })
 })

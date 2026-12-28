@@ -30,7 +30,7 @@ import {
   cancelInboxOpenTelemetry,
   useInboxOpenTelemetryLifecycle,
   type InboxOpenSurface,
-} from "@/lib/community/inbox/inbox-open-telemetry"
+} from "@/lib/community/inbox/inbox-open-telemetry-state"
 import { selectInboxWarmupTargets } from "./inbox-unread-deck-entries"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"

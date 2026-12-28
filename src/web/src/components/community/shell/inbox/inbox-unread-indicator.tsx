@@ -49,7 +49,10 @@ export function InboxIconAction({ children, className, compact, ...props }:
       className={cn(
         compact
           ? "size-11 shrink-0 bg-transparent!"
-          : `${CARD_ACTION_CLASS_NAME} rounded-full max-sm:bg-transparent! hover:bg-foreground/7 dark:hover:bg-foreground/9`,
+          : cn(
+              CARD_ACTION_CLASS_NAME,
+              "rounded-full max-sm:bg-transparent! hover:bg-foreground/7 dark:hover:bg-foreground/9",
+            ),
         "focus-visible:ring-inset",
         className,
       )}

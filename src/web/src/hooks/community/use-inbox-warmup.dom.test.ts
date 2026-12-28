@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 describe("useInboxWarmup", () => {
-  it("idle-preloads the Inbox chunk and bounded top-1 unread target after cold boot, then warms remaining targets on user intent", async () => {
+  it("idle-preloads Inbox chunk + top-1 unread target after cold boot, then warms remaining on intent", async () => {
     const owner = await createCommunityQueryOwner("u_me")
     owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
     owner.registry.runtime.ws.actions.grantServerAccess("srv-1")

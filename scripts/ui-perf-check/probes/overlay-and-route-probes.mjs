@@ -5,7 +5,13 @@ import {
 } from '../lib.mjs'
 import { LEAK_PROBE_STEADY_BUDGET } from '../config.mjs'
 import { communityHeaders, HttpClient, OWNER_EMAIL } from './dataset-seeder.mjs'
-import { analyzeThemeSwitchFloor } from './journey-floor-analyzers.mjs'
+import {
+  analyzeInboxToggleFloor,
+  analyzeThemeSwitchFloor,
+  INBOX_ERROR_SELECTOR,
+  startDomSelectorObserver,
+  stopDomSelectorObserver,
+} from './journey-floor-analyzers.mjs'
 import { waitForPainted, withAlookCdpTrace } from './shell-and-channel-probes.mjs'
 
 export const HOME_MODULE_ROUTE_PATHS = [
@@ -812,20 +818,42 @@ export async function runMobileViewportNavigation({
             await settleFramesFn(page, 2)
           }
         }
-        const { analysis: drawerAnalysis } = await withCdpTraceFn(
+        const { result: drawerFloor, analysis: drawerAnalysis } = await withCdpTraceFn(
           cdp,
           page,
           'mobile_inbox_drawer_open',
           async () => {
-            await mobileInboxBtn.click()
-            await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
-            await settleFramesFn(page, 2)
-            await page.keyboard?.press('Escape')
-            await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
-            await settleFramesFn(page, 2)
+            const canObserve = typeof page.evaluate === 'function'
+            if (canObserve) {
+              await startDomSelectorObserver(page, 'mobile-inbox-error', INBOX_ERROR_SELECTOR)
+            }
+            let loadErrorCount = 0
+            try {
+              await mobileInboxBtn.click()
+              await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
+              await settleFramesFn(page, 2)
+              await page.keyboard?.press('Escape')
+              await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+              await settleFramesFn(page, 2)
+            } finally {
+              if (canObserve) {
+                loadErrorCount = await stopDomSelectorObserver(page, 'mobile-inbox-error')
+              }
+            }
+            return analyzeInboxToggleFloor({
+              scenario: 'mobile_inbox_drawer_open',
+              loadErrorCount,
+              skeletonCount: 0,
+              attentionRequests: [],
+              messageRequests: [],
+            })
           },
           { beforeRetry: ensureMobileInboxClosed },
         )
+        if (drawerFloor && typeof drawerFloor === 'object' && Array.isArray(drawerFloor.hazards)) {
+          drawerAnalysis.inboxFloor = drawerFloor
+          drawerAnalysis.hazards.push(...drawerFloor.hazards)
+        }
         scenarioTraces.push(drawerAnalysis)
         await ensureMobileInboxClosed()
       }

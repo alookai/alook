@@ -87,6 +87,7 @@ import { flattenMessageItems } from "@/lib/community/messages/message-list-items
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
 import { useInboxUnreadsOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
+import { cancelInboxOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry-state"
 import { useIsMobile } from "@/hooks/use-mobile"
 import styles from "./community-inbox-popover.module.css"
 import {
@@ -865,14 +866,15 @@ function UnreadsTab({
               <DecisionCard
                 embedded
                 messageId={todo.messageId}
+                draftKey={`todo:${todo.messageId}`}
                 card={card}
                 authorId={todo.m.authorId}
                 viewerUserId={viewerUserId ?? undefined}
                 onSubmit={onSubmitTodo
                   ? (_messageId, content, nonce) => {
-                    latchActiveSelection()
-                    return onSubmitTodo(todo, content, nonce)
-                  }
+                      latchActiveSelection()
+                      return onSubmitTodo(todo, content, nonce)
+                    }
                   : undefined}
                 onOpenProfile={onOpenProfile}
               />
@@ -885,6 +887,7 @@ function UnreadsTab({
             >
               {meta.isActive && !meta.isPreviewOnly ? (
                 <InboxInlineReply
+                  draftKey={`todo:${todo.messageId}`}
                   placeholder="Or reply directly…"
                   inputLabel="Reply directly to question"
                   inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
@@ -1147,6 +1150,7 @@ export const InboxPopover = memo(function InboxPopover({
   const hasMessageUnread = hasMarkableUnreads || hasMentions
   const showMarkAllRead = currentTab === "unreads" && Boolean(onMarkAllRead) && hasMessageUnread
   const selectTab = useCallback((tab: InboxTab) => {
+    if (tab !== "unreads") cancelInboxOpenTelemetry()
     if (activeTab === undefined) setInternalTab(tab)
     onActiveTabChange?.(tab)
     if (tab === "pinned") onPinnedTabSelected?.()
