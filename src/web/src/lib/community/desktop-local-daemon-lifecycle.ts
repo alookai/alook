@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
-import { ApiError, CommunityApiError, isAbortError } from "@/lib/errors"
+import { ApiError, CommunityApiError, isAbortError, isApiErrorCode } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { discoverLocalDaemonMachines, fetchDaemonAutoPairEligibility, isDesktopCoordinatorOutdated, pairLocalDaemon, recordAutoPairedLocalMachine } from "./desktop-local-daemon"
 import type { DesktopBootReceiptTiming, DesktopRuntimeBootPhase, DesktopRuntimeBootSnapshot, DesktopRuntimeStartingStage } from "./desktop-runtime-boot"
@@ -143,7 +143,7 @@ export async function confirmLocalMachineDeletedOnPrimary(
 function isPairConflictError(error: unknown): boolean {
   if (error instanceof ApiError && error.status === 409) return true
   if (typeof error === "object" && error !== null && "status" in error && (error as { status?: unknown }).status === 409) return true
-  return error instanceof Error && error.message === "MACHINE_LIMIT_REACHED"
+  return isApiErrorCode(error, "MACHINE_LIMIT_REACHED")
 }
 
 export function isBrowserOffline(): boolean {

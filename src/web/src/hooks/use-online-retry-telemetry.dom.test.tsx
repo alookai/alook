@@ -114,13 +114,13 @@ describe("online Retry surface telemetry guardrails", () => {
     expect(events[0]).toMatchObject({
       kind: "ui_load_failed",
       boundary: "conversation_resolution_error:message_list",
-      code: "http_502",
+      code: "server_error",
       surface: "/c/channel",
       name: "CommunityResourceError",
       state: expect.objectContaining({
         httpStatus: 502,
         endpoint: "/api/community/channels/:id/messages",
-        cause: expect.stringContaining("ApiError(502)"),
+        cause: expect.stringContaining("ApiError(502,server_error):"),
       }),
     })
     expect(events[1]).toMatchObject({

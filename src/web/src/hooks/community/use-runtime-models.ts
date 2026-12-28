@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { isAbortError } from "@/lib/errors"
+import { isAbortError, isApiErrorCode } from "@/lib/errors"
 import { handleRuntimeModels, type RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { webSdk } from "@/lib/alook-sdk"
@@ -53,10 +53,14 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
       await handleRuntimeModels({ type: "community:runtime.models", requestId, machineId, runtimeId, result: result.data }, { queryClient }, "http")
     }).catch((error: unknown) => {
       if (isAbortError(error)) return
-      const message = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError" ? "Couldn’t load models in time. Try again."
-        : error instanceof Error ? error.message : "Could not load models."
-      finishError(requestId, message === "UPGRADE_REQUIRED" ? "Update Alook on this machine to see available models."
-        : message === "MACHINE_OFFLINE" ? "This machine is offline." : message)
+      const message = typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError"
+        ? "Couldn’t load models in time. Try again."
+        : isApiErrorCode(error, "UPGRADE_REQUIRED")
+          ? "Update Alook on this machine to see available models."
+          : isApiErrorCode(error, "MACHINE_OFFLINE")
+            ? "This machine is offline."
+            : error instanceof Error ? error.message : "Could not load models."
+      finishError(requestId, message)
     })
   }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])
 

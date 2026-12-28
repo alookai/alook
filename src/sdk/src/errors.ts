@@ -2,10 +2,91 @@ import type { CommunityReadError } from "@alook/shared/community-resources"
 
 export type CommunityApiErrorPayload = CommunityReadError["error"]
 
+export type AlookApiErrorKind =
+  | "unauthorized"
+  | "permission"
+  | "network_blocked"
+  | "validation"
+  | "not_found"
+  | "conflict"
+  | "rate_limited"
+  | "server"
+  | "network"
+  | "timeout"
+  | "unknown"
+
+export type AlookApiErrorMeta = {
+  kind?: AlookApiErrorKind
+  code?: string
+  serverCode?: string
+  retryable?: boolean
+  isJson?: boolean
+  traceId?: string
+  retryAfterSec?: number
+}
+
 const ERROR_CODES = new Set<string>([
   "invalid_input", "invalid_reply_target", "unauthenticated", "not_found",
   "not_allowed", "blocked", "idempotency_conflict", "rate_limited", "temporarily_unavailable",
 ])
+
+const TRACE_ID_RE = /^[A-Za-z0-9._-]{4,64}$/
+const DOMAIN_CODE_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/
+const UNSAFE_HTML_RE = /<\/?[a-z][\s\S]*>|<!doctype\b/i
+const UNSAFE_STACK_RE = /\bat\s+\S+\s*\(|\r|\n/
+const UNSAFE_INTERNAL_RE = new RegExp(
+  "\\b(?:sql|sqlite\\w*|d1_\\w+|drizzle|cloudflare|cf-ray|error\\s+1\\d{3}|internal\\s+(?:server\\s+)?error"
+  + "|bad\\s+gateway|service\\s+unavailable|gateway\\s+time-?out|forbidden|unauthorized|access\\s+denied)\\b",
+  "i",
+)
+
+const MAX_SAFE_MESSAGE_LEN = 160
+const MAX_RETRY_AFTER_SEC = 3600
+
+export const sanitizeTraceId = (raw: string | null | undefined): string | undefined => {
+  const trimmed = typeof raw === "string" ? raw.trim() : ""
+  return TRACE_ID_RE.test(trimmed) ? trimmed : undefined
+}
+
+export function parseRetryAfterSec(raw: string | null | undefined, nowMs = Date.now()): number | undefined {
+  const trimmed = typeof raw === "string" ? raw.trim() : ""
+  if (!trimmed) return undefined
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed)
+    return secs >= 1 ? Math.min(secs, MAX_RETRY_AFTER_SEC) : undefined
+  }
+  const atMs = Date.parse(trimmed)
+  if (!Number.isFinite(atMs)) return undefined
+  const delta = Math.ceil((atMs - nowMs) / 1000)
+  return delta >= 1 ? Math.min(delta, MAX_RETRY_AFTER_SEC) : undefined
+}
+
+export function isSafeServerMessage(raw: string | undefined): boolean {
+  const trimmed = typeof raw === "string" ? raw.trim() : ""
+  if (!trimmed || trimmed.length > MAX_SAFE_MESSAGE_LEN) return false
+  if (DOMAIN_CODE_RE.test(trimmed)) return false
+  if (UNSAFE_HTML_RE.test(trimmed) || UNSAFE_STACK_RE.test(trimmed) || UNSAFE_INTERNAL_RE.test(trimmed)) return false
+  return true
+}
+
+function extractDomainCode(raw: string | undefined): string | undefined {
+  const trimmed = typeof raw === "string" ? raw.trim() : ""
+  return trimmed.length <= 64 && DOMAIN_CODE_RE.test(trimmed) ? trimmed : undefined
+}
+
+function defaultMetaForStatus(status: number): { kind: AlookApiErrorKind; code: string; retryable: boolean } {
+  if (status === 0) return { kind: "network", code: "network_error", retryable: true }
+  if (status === 401) return { kind: "unauthorized", code: "unauthenticated", retryable: false }
+  if (status === 403) return { kind: "permission", code: "not_allowed", retryable: false }
+  if (status === 400 || status === 422) return { kind: "validation", code: "invalid_input", retryable: false }
+  if (status === 404 || status === 410) return { kind: "not_found", code: "not_found", retryable: false }
+  if (status === 409) return { kind: "conflict", code: "conflict", retryable: false }
+  if (status === 429) return { kind: "rate_limited", code: "rate_limited", retryable: true }
+  if (status >= 500) {
+    return { kind: "server", code: status === 503 ? "temporarily_unavailable" : "server_error", retryable: true }
+  }
+  return { kind: "unknown", code: "request_failed", retryable: false }
+}
 
 export const isAbortError = (error: unknown): error is { name: "AbortError" } =>
   typeof error === "object" && error !== null && "name" in error && error.name === "AbortError"
@@ -20,30 +101,68 @@ export class AlookApiError extends Error {
   status: number
   details?: string[]
   readonly endpoint?: string
-  constructor(message: string, status: number, details?: string[], endpoint?: string) {
+  readonly kind: AlookApiErrorKind
+  readonly code: string
+  readonly serverCode?: string
+  readonly retryable: boolean
+  readonly isJson: boolean
+  readonly traceId?: string
+  readonly retryAfterSec?: number
+  constructor(message: string, status: number, details?: string[], endpoint?: string, meta?: AlookApiErrorMeta) {
     super(message)
+    const defaults = defaultMetaForStatus(status)
     this.name = "ApiError"
     this.status = status
     this.details = details
     this.endpoint = endpoint
+    this.kind = meta?.kind ?? defaults.kind
+    this.code = meta?.code ?? defaults.code
+    this.serverCode = meta?.serverCode
+    this.retryable = meta?.retryable ?? defaults.retryable
+    this.isJson = meta?.isJson ?? false
+    this.traceId = sanitizeTraceId(meta?.traceId)
+    this.retryAfterSec = meta?.retryAfterSec
   }
   get isNetworkError(): boolean { return this.status === 0 }
+  get isTimeoutError(): boolean { return this.kind === "timeout" }
   get isRateLimit(): boolean { return this.status === 429 }
   get isUnauthorized(): boolean { return this.status === 401 }
+  get isBlocked(): boolean { return this.kind === "network_blocked" }
+  get isPermissionError(): boolean { return this.kind === "permission" }
+  get isServerError(): boolean { return this.kind === "server" }
 }
 
 export class AlookCommunityError extends AlookApiError {
-  readonly code: CommunityApiErrorPayload["code"]
-  readonly retryable: CommunityApiErrorPayload["retryable"]
-  constructor(error: CommunityApiErrorPayload, status: number, message = error.message, endpoint?: string) {
-    super(message, status, error.details, endpoint)
+  override readonly code: CommunityApiErrorPayload["code"]
+  override readonly retryable: CommunityApiErrorPayload["retryable"]
+  constructor(
+    error: CommunityApiErrorPayload,
+    status: number,
+    message = error.message,
+    endpoint?: string,
+    meta?: Omit<AlookApiErrorMeta, "code" | "retryable">,
+  ) {
+    super(message, status, error.details, endpoint, {
+      ...meta,
+      code: error.code,
+      retryable: error.retryable,
+      isJson: meta?.isJson ?? true,
+    })
     this.code = error.code
     this.retryable = error.retryable
   }
 }
 
 export class AlookUnauthorizedError extends AlookApiError {
-  constructor(endpoint?: string) { super("Unauthorized", 401, undefined, endpoint) }
+  constructor(endpoint?: string, meta?: Pick<AlookApiErrorMeta, "isJson" | "traceId">) {
+    super("Sign in again to continue.", 401, undefined, endpoint, {
+      kind: "unauthorized",
+      code: "unauthenticated",
+      retryable: false,
+      isJson: meta?.isJson ?? false,
+      traceId: meta?.traceId,
+    })
+  }
 }
 
 export class AlookResourceError extends Error {
@@ -57,6 +176,118 @@ export class AlookSchemaMismatchError extends Error {
   constructor(public readonly expectedVersion: number, message = "This page needs an update") {
     super(message)
     this.name = "AlookSchemaMismatchError"
+  }
+}
+
+export function isApiErrorCode(error: unknown, code: string): boolean {
+  if (error instanceof AlookApiError) {
+    return error.code === code || error.serverCode === code || error.message === code
+  }
+  if (typeof error === "object" && error !== null) {
+    const rec = error as { code?: unknown; serverCode?: unknown; message?: unknown }
+    return rec.code === code || rec.serverCode === code || rec.message === code
+  }
+  return false
+}
+
+export type ClassifyApiErrorInput = {
+  status: number
+  isJson: boolean
+  serverError?: string
+  serverCode?: string
+  communityCode?: CommunityApiErrorPayload["code"]
+  details?: string[]
+  traceId?: string
+  retryAfterSec?: number
+  isTimeout?: boolean
+}
+
+export type ClassifiedApiError = {
+  message: string
+  meta: Required<Pick<AlookApiErrorMeta, "kind" | "code" | "retryable" | "isJson">> &
+    Pick<AlookApiErrorMeta, "serverCode" | "traceId" | "retryAfterSec">
+}
+
+export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiError {
+  const traceId = sanitizeTraceId(input.traceId)
+  const serverCode = extractDomainCode(input.serverCode) ?? extractDomainCode(input.serverError)
+  const shared = {
+    isJson: input.isJson,
+    ...(serverCode ? { serverCode } : {}),
+    ...(traceId ? { traceId } : {}),
+    ...(input.retryAfterSec !== undefined ? { retryAfterSec: input.retryAfterSec } : {}),
+  }
+
+  if (input.status === 0) {
+    if (input.isTimeout) {
+      return {
+        message: "Request timed out — check your network",
+        meta: { ...shared, kind: "timeout", code: "timeout", retryable: true, isJson: false },
+      }
+    }
+    return {
+      message: "Unable to connect — check your network",
+      meta: { ...shared, kind: "network", code: "network_error", retryable: true, isJson: false },
+    }
+  }
+  if (input.status === 401) {
+    return {
+      message: "Sign in again to continue.",
+      meta: { ...shared, kind: "unauthorized", code: "unauthenticated", retryable: false },
+    }
+  }
+  if (input.status === 403 && !input.isJson) {
+    return {
+      message: "Request was blocked by a network filter. Try again or switch networks.",
+      meta: { ...shared, kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+    }
+  }
+  if (input.status === 429) {
+    return {
+      message: "Please wait a moment before trying again",
+      meta: { ...shared, kind: "rate_limited", code: "rate_limited", retryable: true },
+    }
+  }
+  if (input.status >= 500) {
+    const code = input.communityCode ?? (input.status === 503 ? "temporarily_unavailable" : "server_error")
+    return {
+      message: "Something went wrong — please try again",
+      meta: { ...shared, kind: "server", code, retryable: true },
+    }
+  }
+
+  const readable = getReadableErrorMessage(input.serverError, input.details)?.trim()
+  const safeMsg = isSafeServerMessage(readable) ? readable! : undefined
+
+  if (input.status === 403) {
+    const code = input.communityCode ?? serverCode ?? "not_allowed"
+    return {
+      message: safeMsg ?? "You don't have permission to do that.",
+      meta: { ...shared, kind: "permission", code, retryable: false },
+    }
+  }
+  if (input.status === 400 || input.status === 422) {
+    const code = input.communityCode ?? serverCode ?? "invalid_input"
+    return {
+      message: safeMsg ?? "Check your input and try again.",
+      meta: { ...shared, kind: "validation", code, retryable: false },
+    }
+  }
+  if (input.status === 404 || input.status === 410) {
+    return {
+      message: safeMsg ?? "Not found.",
+      meta: { ...shared, kind: "not_found", code: input.communityCode ?? serverCode ?? "not_found", retryable: false },
+    }
+  }
+  if (input.status === 409) {
+    return {
+      message: safeMsg ?? "That couldn't be completed because of a conflict.",
+      meta: { ...shared, kind: "conflict", code: input.communityCode ?? serverCode ?? "conflict", retryable: false },
+    }
+  }
+  return {
+    message: safeMsg ?? "Something went wrong",
+    meta: { ...shared, kind: "unknown", code: input.communityCode ?? serverCode ?? "request_failed", retryable: false },
   }
 }
 

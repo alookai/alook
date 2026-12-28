@@ -2,6 +2,7 @@ import React from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { AutomationPermissionSchema, RATE_LIMITS, type AutomationAccessCode } from "@alook/shared"
+import { ApiError } from "@/lib/errors"
 import { AutomationCodeForm, AutomationSettings } from "./automation-settings"
 
 vi.mock("./automation-setup-prompt", () => ({ AutomationSetupPrompt: () => null }))
@@ -184,7 +185,8 @@ describe("Automation form", () => {
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ expiresIn: "7d" }), true)
   })
   it("omits a removed permission and preserves draft when save fails", async () => {
-    const user = setupUser(), save = vi.fn().mockRejectedValue(new Error("Try again later"))
+    const user = setupUser()
+    const save = vi.fn().mockRejectedValue(new ApiError("Try again later", 429))
     render(<AutomationCodeForm code={fixture} pending={false} onCancel={() => {}} onSave={save} />)
     await user.click(screen.getByRole("switch", { name: "Create bots" }))
     await user.click(screen.getByRole("switch", { name: "Create servers" }))
@@ -324,7 +326,8 @@ describe("Automation settings", () => {
     expect(state.execute).toHaveBeenCalledWith({ kind: "update", id: fixture.id, data: { name: `${fixture.name} v2`, permissions: fixture.permissions } })
   })
   it("confirms the named code before deletion and retains it on failure", async () => {
-    state.data = { accessCodes: [fixture] }; state.execute.mockRejectedValue(new Error("Deletion unavailable"))
+    state.data = { accessCodes: [fixture] }
+    state.execute.mockRejectedValue(new ApiError("Deletion unavailable", 409))
     const user = setupUser()
     render(<AutomationSettings userId="owner" />)
     await user.click(screen.getByRole("button", { name: "Delete Build script" }))

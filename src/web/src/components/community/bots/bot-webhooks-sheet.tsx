@@ -43,7 +43,7 @@ import {
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
-import { isAbortError } from "@/lib/errors"
+import { ApiError, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { CommunitySheet } from "../shell/community-sheet"
@@ -1198,14 +1198,14 @@ function BotWebhooksSheetContent({
             onSubmitUpdate={async (webhookId, input, emailConnect) => {
               const updated = await webhooksApi.updateWebhook(webhookId, input)
               if (emailConnect) {
+                const fallback = "Could not verify your Google App Password. Try again."
                 const res = await runEmailConnectSafely(
                   webhooksApi.connectEmail,
-                  webhookId,
-                  emailConnect,
-                  "Could not verify your Google App Password. Try again.",
+                  webhookId, emailConnect,
+                  fallback,
                 )
                 if (!res.ok) {
-                  if (!res.aborted) throw new Error(res.error)
+                  if (!res.aborted) throw new ApiError(res.error || fallback, 400)
                   return
                 }
               }

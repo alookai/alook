@@ -259,7 +259,7 @@ describe("confirmed native DM receipt", () => {
       })
       expect(await owner.settle(receipt)).toMatchObject({ ok: false, error: expect.any(Error) })
       expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
-        ["operation", "decision_card.respond", "dm", "error", "http_503"],
+        ["operation", "decision_card.respond", "dm", "error", "temporarily_unavailable"],
       ])
 
       expect(await owner.retry("fresh_nonce")).toMatchObject({ ok: true, message: { id: "server_dc", seq: 19 } })

@@ -153,7 +153,7 @@ describe("apiFetch", () => {
     }
   });
 
-  it("uses server error message on 500 with JSON body", async () => {
+  it("returns safe server copy on 500 with JSON body instead of leaking internal error text", async () => {
     mockFetch.mockResolvedValueOnce(await currentReply(500, { error: "database connection failed" }));
 
     const { apiFetch } = await getApiFetch();
@@ -161,7 +161,9 @@ describe("apiFetch", () => {
       await apiFetch("/api/community/bots");
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
-      expect((e as ApiError).message).toBe("database connection failed");
+      expect((e as ApiError).kind).toBe("server");
+      expect((e as ApiError).retryable).toBe(true);
+      expect((e as ApiError).message).toBe("Something went wrong — please try again");
     }
   });
 
@@ -187,7 +189,9 @@ describe("apiFetch", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(401);
-      expect((e as ApiError).message).toBe("Unauthorized");
+      expect((e as ApiError).kind).toBe("unauthorized");
+      expect((e as ApiError).code).toBe("unauthenticated");
+      expect((e as ApiError).message).toBe("Sign in again to continue.");
       expect((e as ApiError).isUnauthorized).toBe(true);
       expect(locationAssignMock).toHaveBeenCalledWith(new URL("/sign-in", "https://alook.test"));
     }

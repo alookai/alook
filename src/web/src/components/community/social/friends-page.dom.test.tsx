@@ -186,7 +186,11 @@ describe("FriendsPage search owner", () => {
       if (retired) {
         expect(queryClient.getQueryState(["community", "user-search", "alice"])?.error).toMatchObject({ name: "AbortError" })
         expect(mocks.toastError).not.toHaveBeenCalled()
-      } else await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Search unavailable"))
+      } else {
+        await waitFor(() => {
+          expect(mocks.toastError).toHaveBeenCalledWith("Something went wrong — please try again")
+        })
+      }
       expect(rendered.queryByText("alice#0001")).toBeNull()
     } finally { rendered.unmount(); vi.unstubAllGlobals() }
   })

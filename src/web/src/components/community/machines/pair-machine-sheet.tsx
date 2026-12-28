@@ -35,6 +35,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { StepNumber } from "@/components/ui/step-number"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toastApiError } from "@/lib/api/client"
+import { isApiErrorCode } from "@/lib/errors"
 import { webSdk } from "@/lib/alook-sdk"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
@@ -166,7 +167,10 @@ export function PairMachineSheet({
       setPendingTokenId(result.tokenId)
     } catch (error) {
       try { assert() } catch { return }
-      if (error instanceof Error && error.message === "MACHINE_LIMIT_REACHED" && onLimitReached) { onLimitReached(); return }
+      if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED") && onLimitReached) {
+        onLimitReached()
+        return
+      }
       toastApiError(error, "Couldn't generate a key — try again.", assert)
     }
   }, [mutateGeneration, source, origin, setPendingTokenId, onLimitReached])

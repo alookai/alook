@@ -157,7 +157,7 @@ describe("real public invitation identity boundary", () => {
     mount(known("A"))
     await waitFor(() => expect(posts).toHaveLength(1))
     await complete(posts[0]!, failure(500))
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledExactlyOnceWith("Join failed"))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledExactlyOnceWith("Something went wrong — please try again"))
     await transition(known("A"))
     await preview()
     expect(posts).toHaveLength(1)

@@ -125,9 +125,28 @@ describe("@alook/sdk transport", () => {
     await expect(mockT(async () => new Response("slow", { status: 429 }))
       .get("/api/other")).rejects.toMatchObject({ status: 429 })
     const valErr = mockT(async () =>
-      Response.json({ error: "validation error", details: ["name: required"] }, { status: 500 }),
+      Response.json({ error: "validation error", details: ["name: required"] }, { status: 400 }),
     )
-    await expect(valErr.get("/api/other")).rejects.toMatchObject({ status: 500, message: "Name is required" })
+    await expect(valErr.get("/api/other")).rejects.toMatchObject({
+      status: 400,
+      kind: "validation",
+      message: "Name is required",
+      isJson: true,
+    })
+    const serverErr = mockT(async () =>
+      Response.json(
+        { error: "internal server error" },
+        { status: 500, headers: { "X-Request-ID": "req-500-abc" } },
+      ),
+    )
+    await expect(serverErr.get("/api/other")).rejects.toMatchObject({
+      status: 500,
+      kind: "server",
+      retryable: true,
+      isJson: true,
+      traceId: "req-500-abc",
+      message: "Something went wrong — please try again",
+    })
     const commErr = (code: string, status: number, cv: number = V) =>
       Response.json(
         { contractVersion: cv, error: { code, message: "E", retryable: status === 429 } },
@@ -144,6 +163,53 @@ describe("@alook/sdk transport", () => {
     )
     await expect(badJson.get("/api/community/bots")).rejects.toBeInstanceOf(AlookResourceError)
     expect(onParseError).toHaveBeenCalledOnce()
+
+    // Non-JSON 403 (WAF HTML) vs JSON 403 (permission), CF-Ray fallback, Retry-After, serverCode, and onRequestError
+    const onRequestError = vi.fn()
+    const wafRes = mockT(
+      async () => new Response("<html>Attention Required!</html>", {
+        status: 403,
+        headers: { "Content-Type": "text/html", "CF-Ray": "8f1234abcd-SJC" },
+      }),
+      { hooks: { onRequestError } },
+    )
+    await expect(wafRes.post("/api/community/machines/pair")).rejects.toMatchObject({
+      status: 403,
+      kind: "network_blocked",
+      code: "network_blocked",
+      isJson: false,
+      retryable: true,
+      isBlocked: true,
+      traceId: "8f1234abcd-SJC",
+      message: "Request was blocked by a network filter. Try again or switch networks.",
+    })
+    expect(onRequestError).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "network_blocked", status: 403 }),
+      { method: "POST", path: "/api/community/machines/pair" },
+    )
+
+    const limitErr = mockT(async () => Response.json(
+      { contractVersion: V, error: { code: "not_allowed", message: "MACHINE_LIMIT_REACHED", retryable: false } },
+      { status: 403, headers: { ...okHeaders, "X-Request-ID": "req-limit-1" } },
+    ))
+    await expect(limitErr.post("/api/community/machines/pair")).rejects.toMatchObject({
+      status: 403,
+      kind: "permission",
+      code: "not_allowed",
+      serverCode: "MACHINE_LIMIT_REACHED",
+      isJson: true,
+      retryable: false,
+      traceId: "req-limit-1",
+      message: "You don't have permission to do that.",
+    })
+
+    const rateRes = mockT(async () => new Response("slow", {
+      status: 429,
+      headers: { "Retry-After": "12", "X-Request-ID": "bad header!" },
+    }))
+    const rateErr = await rateRes.get("/api/other").catch((e) => e)
+    expect(rateErr).toMatchObject({ status: 429, kind: "rate_limited", retryable: true, retryAfterSec: 12 })
+    expect((rateErr as AlookApiError).traceId).toBeUndefined()
   })
 
   it("retries lagging reads, runs hooks/decoders, and validates contract headers", async () => {
