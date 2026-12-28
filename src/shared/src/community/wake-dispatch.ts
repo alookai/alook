@@ -58,21 +58,6 @@ async function unreadWakeLaunchId(input: {
 }
 
 /**
- * One bot-wake queue task — deliberately minimal (plan
- * minimal-wake-queue-unread-notice §1): just enough to rebuild the wake
- * command from CURRENT D1 state at consume time. No `machineId`, `runtime`,
- * `launchId`, message text, sender, or preview — all of that is re-derived
- * by `buildUnreadWakeCommand` in `src/queue-worker` so a stale queue item
- * never wakes an old machine or carries stale content. `launchId` is derived
- * deterministically from the bot/message tuple so retry and reconnect replay
- * retain one semantic command identity.
- */
-export interface WakePayload {
-  messageId: string;
-  botUserId: string;
-}
-
-/**
  * Thin wake-dispatch seam. Lives in `src/shared` (not `src/web`) because
  * BOTH the `src/web` queue producer AND the `src/queue-worker` queue consumer
  * need it, and the consumer has no `@opennextjs/cloudflare` / Next.js

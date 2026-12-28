@@ -340,7 +340,4 @@ export function SwipePortal({
     onClick={(event) => { onClick?.(event); event.stopPropagation() }}
     onContextMenu={(event) => { onContextMenu?.(event); event.stopPropagation() }}>{portalChildren}</Drawer.Portal>
 }
-export const SwipeTrigger = Drawer.Trigger
-export const SwipeClose = Drawer.Close
 export const SwipeTitle = Drawer.Title
-export const SwipeDescription = Drawer.Description

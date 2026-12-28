@@ -892,16 +892,8 @@
 }
 
 @media (max-width: 639px) {
-  .header,
   .main {
     width: min(100% - 32px, 520px);
-  }
-
-  .header {
-    height: 72px;
-  }
-
-  .main {
     padding: 48px 0 64px;
   }
 

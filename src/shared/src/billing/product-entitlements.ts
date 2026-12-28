@@ -30,10 +30,6 @@ export const CommunityBotActivationRequestSchema = z.strictObject({
   active: z.boolean(),
 });
 
-export type CommunityBotActivationRequest = z.infer<
-  typeof CommunityBotActivationRequestSchema
->;
-
 export type ResolvedProductPlan = {
   id: string;
   displayName: string;

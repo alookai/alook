@@ -52,6 +52,170 @@ function expectAtBottom(root: HTMLElement, tolerance = 1): void {
   expect(distanceToBottom(root)).toBeLessThanOrEqual(tolerance)
 }
 
+function expectNear(actual: number, expected: number, tolerance = 1): void {
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance)
+}
+
+function scrollAndRun(root: HTMLElement, top?: number, frames?: number): void {
+  setScrollAndDispatch(root, top)
+  runFrames(frames)
+}
+
+function growAndResize(id: string, height: number): void {
+  scrollFixture.bodyHeights.set(id, height)
+  resize()
+}
+
+function wheelAndRun(root: HTMLElement, deltaY: number): void {
+  fireEvent.wheel(root, { deltaY })
+  runFrames()
+}
+
+function mountTrackingBelow(input?: MountArgs[0], opts: { recordImmediately?: boolean } = {}) {
+  const observed: number[] = []
+  let recording = opts.recordImmediately ?? true
+  const h = mount(input, false, () => {
+    if (recording) observed.push(scrollFixture.latest.belowCount)
+  })
+  return {
+    h,
+    observed,
+    setRecording: (active: boolean) => { recording = active },
+    reset: () => { observed.length = 0 },
+    expectAllZero: () => expect(observed.every((count) => count === 0)).toBe(true),
+  }
+}
+
+function resizeTo(height: number, runFramesAfter = false): void {
+  scrollFixture.height = height
+  resize()
+  if (runFramesAfter) runFrames()
+}
+
+function appendMessages(
+  h: ReturnType<typeof rawMount>,
+  items: ReturnType<typeof message>[],
+  extra: NonNullable<MountArgs[0]> = {},
+): void {
+  h.update({ items: [...h.input.items, ...items], ...extra })
+}
+
+function expectStillFollowing(onTakeover?: ReturnType<typeof vi.fn>): void {
+  expect(scrollFixture.latest.followingTail).toBe(true)
+  if (onTakeover) expect(onTakeover).not.toHaveBeenCalled()
+}
+
+function fireDownwardInputs(root: HTMLElement, wheelDelta: number, onEach?: () => void): void {
+  for (const action of [
+    () => fireEvent.wheel(root, { deltaY: wheelDelta }),
+    () => fireEvent.keyDown(root, { key: "ArrowDown" }),
+    () => fireEvent.keyDown(root, { key: "PageDown" }),
+    () => fireEvent.keyDown(root, { key: "End" }),
+    () => fireEvent.keyDown(root, { key: " " }),
+  ]) {
+    action()
+    onEach?.()
+  }
+}
+
+function expectPinnedTail(
+  root: HTMLElement,
+  opts: {
+    reading?: boolean
+    zeroBelow?: boolean
+    noTakeover?: ReturnType<typeof vi.fn>
+    abs?: boolean
+    exact?: boolean
+    tolerance?: number
+  } = {},
+): void {
+  const tol = opts.tolerance ?? 1
+  if (opts.exact) expect(root.scrollTop).toBe(maxScrollOf(root))
+  else if (opts.abs) expectNear(root.scrollTop, maxScrollOf(root), tol)
+  else expectAtBottom(root, tol)
+  expect(scrollFixture.latest.followingTail).toBe(true)
+  if (opts.reading) expect(scrollFixture.latest.readingTail).toBe(true)
+  if (opts.zeroBelow) expect(scrollFixture.latest.belowCount).toBe(0)
+  if (opts.noTakeover) expect(opts.noTakeover).not.toHaveBeenCalled()
+}
+
+function expectResizeClampHolds(root: HTMLElement, nextHeight: number): number {
+  const beforeTop = root.scrollTop
+  resizeTo(nextHeight)
+  const expectedTop = Math.min(beforeTop, Math.max(0, maxScrollOf(root)))
+  expectNear(root.scrollTop, expectedTop)
+  return expectedTop
+}
+
+function dispatchScrollBurst(root: HTMLElement, tops: number[]): void {
+  act(() => {
+    for (const top of tops) {
+      root.scrollTop = top
+      root.dispatchEvent(new Event("scroll"))
+    }
+  })
+}
+
+async function actMicrotasks(fn?: () => void): Promise<void> {
+  await act(async () => {
+    fn?.()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
+function notifyDeferredSize(totalSize: number): void {
+  act(() => {
+    scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true, totalSize })
+  })
+}
+
+function startActiveTouchDrag(opts: {
+  hasMoreNewer?: boolean
+  hasMoreOlder?: boolean
+  moveTo: number | ((root: HTMLElement) => number)
+  startY: number
+  moveY: number
+}) {
+  const initialItems = makeSizedMessages(40, "m")
+  const h = mount({
+    items: initialItems,
+    hasMoreNewer: opts.hasMoreNewer,
+    hasMoreOlder: opts.hasMoreOlder,
+  })
+  const target = typeof opts.moveTo === "function" ? opts.moveTo(h.root) : opts.moveTo
+  h.move(target)
+  expect(scrollFixture.latest.followingTail).toBe(false)
+  const anchor = captureVisibleAnchor(h.root)
+  const beforeScrollTop = h.root.scrollTop
+  fireEvent.touchStart(h.root, { touches: [{ clientY: opts.startY }] })
+  fireEvent.touchMove(h.root, { touches: [{ clientY: opts.moveY }] })
+  return {
+    h,
+    initialItems,
+    anchor,
+    beforeScrollTop,
+    endTouch: () => fireEvent.touchEnd(h.root, { touches: [] }),
+  }
+}
+
+function createDeferredResult() {
+  let complete!: (result: MessageRequestResult) => void
+  const completed = new Promise<MessageRequestResult>((resolve) => {
+    complete = resolve
+  })
+  return {
+    request: { accepted: true as const, completed },
+    completed,
+    async resolve(result: MessageRequestResult) {
+      await act(async () => {
+        complete(result)
+        await completed
+      })
+    },
+  }
+}
+
 function captureVisibleAnchor(root: HTMLElement) {
   const visible = Array.from(root.querySelectorAll<HTMLElement>("[data-msg-id]"))
     .find((el) => el.getBoundingClientRect().bottom > 1)!
@@ -110,22 +274,16 @@ function spySmoothScrollTo(options: { suppress?: boolean; target?: HTMLElement }
 }
 
 function capturePageRequest(captureFn: () => false | PageAnchorReceive) {
-  let complete!: (result: MessageRequestResult) => void
-  const completed = new Promise<MessageRequestResult>((resolve) => { complete = resolve })
+  const deferred = createDeferredResult()
   let receive!: false | PageAnchorReceive
   act(() => { receive = captureFn() })
   expect(receive).toBeTypeOf("function")
   return {
-    completed,
+    completed: deferred.completed,
     attach() {
-      act(() => { if (typeof receive === "function") receive({ accepted: true, completed }) })
+      act(() => { if (typeof receive === "function") receive(deferred.request) })
     },
-    async resolve(result: MessageRequestResult) {
-      await act(async () => {
-        complete(result)
-        await completed
-      })
-    },
+    resolve: deferred.resolve,
   }
 }
 
@@ -220,11 +378,14 @@ async function withOverlayKeyboardHarness(
     kbSync.unmount()
     for (const prop of KEYBOARD_CSS_PROPS) document.documentElement.style.removeProperty(prop)
     document.documentElement.removeAttribute("data-alook-kb-animating")
-    if (originalWebkit) Object.defineProperty(window, "webkit", originalWebkit)
-    else Reflect.deleteProperty(window, "webkit")
-    if (originalTauri) Object.defineProperty(window, "__TAURI__", originalTauri)
-    else Reflect.deleteProperty(window, "__TAURI__")
-    if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth)
+    for (const [key, desc] of [
+      ["webkit", originalWebkit],
+      ["__TAURI__", originalTauri],
+      ["innerWidth", originalWidth],
+    ] as const) {
+      if (desc) Object.defineProperty(window, key, desc)
+      else Reflect.deleteProperty(window, key)
+    }
   }
 }
 
@@ -258,21 +419,19 @@ describe("useConversationScroll", () => {
     mockNoReducedMotion()
     const smooth = spySmoothScrollTo({ suppress: false })
 
-    const observedBelow: number[] = []
-    const h = mount(undefined, false, () => { observedBelow.push(scrollFixture.latest.belowCount) })
-    observedBelow.length = 0
+    const tracker = mountTrackingBelow()
+    const { h } = tracker
+    tracker.reset()
     smooth.clear()
 
-    h.update({ items: [...h.input.items, message("live-1")] })
-    expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
+    appendMessages(h, [message("live-1")])
     expect(smooth.smoothCalls).toHaveLength(0)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
+    expectPinnedTail(h.root, { exact: true, reading: true })
 
-    h.update({ items: [...h.input.items, message("live-2")] })
+    appendMessages(h, [message("live-2")])
     expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
     expect(smooth.smoothCalls).toHaveLength(0)
-    expect(observedBelow.every((count) => count === 0)).toBe(true)
+    tracker.expectAllZero()
   })
 
   it("preserves exact reading anchor synchronously across older prepends, above-fold row growth, and viewport resizes (WebKit-safe)", () => {
@@ -288,12 +447,11 @@ describe("useConversationScroll", () => {
     h.update({ items: [message("old-1"), message("old-2"), message("old-3"), ...h.input.items] })
     expectAnchorStable(h.root, anchor)
 
-    scrollFixture.bodyHeights.set("old-1", 260)
-    resize()
+    growAndResize("old-1", 260)
     expectAnchorStable(h.root, anchor)
 
     const topBeforePeer = h.root.scrollTop
-    h.update({ items: [...h.input.items, message("peer-while-reading")] })
+    appendMessages(h, [message("peer-while-reading")])
     expect(h.root.scrollTop).toBe(topBeforePeer)
     expect(scrollFixture.latest.followingTail).toBe(false)
   })
@@ -306,20 +464,17 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(false)
 
     // 600px away from physical bottom must stay detached even when belowCount === 0.
-    fireEvent.wheel(h.root, { deltaY: 20 })
-    runFrames()
+    wheelAndRun(h.root, 20)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(scrollFixture.latest.readingTail).toBe(false)
 
     // Scrolling down into the physical 40px tail zone re-attaches cleanly.
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 20)
-    runFrames()
+    scrollAndRun(h.root, maxScrollOf(h.root) - 20)
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readingTail).toBe(true)
 
     const before = h.root.scrollTop
-    scrollFixture.height -= 160
-    resize()
+    resizeTo(scrollFixture.height - 160)
     expect(h.root.scrollTop).toBe(before + 160)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
@@ -329,7 +484,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(scrollFixture.latest.followingTail).toBe(false)
     const detachedTop = h.root.scrollTop
-    h.update({ items: [...h.input.items, message("peer-detached")] })
+    appendMessages(h, [message("peer-detached")])
     expect(h.root.scrollTop).toBe(detachedTop)
   })
 
@@ -337,8 +492,7 @@ describe("useConversationScroll", () => {
     scrollFixture.bodyHeights.set("m13", 1200)
     const h = mount({ hasMoreNewer: true })
     h.move(maxScrollOf(h.root) - 600)
-    fireEvent.wheel(h.root, { deltaY: 20 })
-    runFrames()
+    wheelAndRun(h.root, 20)
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(true)
     expect(scrollFixture.latest.followingTail).toBe(false)
@@ -420,11 +574,9 @@ describe("useConversationScroll", () => {
 
     const smooth = spySmoothScrollTo({ suppress: false, target: h.root })
     scrollFixture.bodyHeights.set("tall-append", 260)
-    h.update({ items: [...h.input.items, message("tall-append")] })
+    appendMessages(h, [message("tall-append")])
     expect(smooth.smoothCalls).toHaveLength(0)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    expectPinnedTail(h.root, { reading: true, zeroBelow: true, tolerance: 0 })
     expect(distanceToBottom(h.root)).toBe(0)
   })
 
@@ -448,8 +600,7 @@ describe("useConversationScroll", () => {
     setScrollAndDispatch(h.root, Math.round((200 + max) / 2))
     expect(smoothCalls).toHaveLength(1)
 
-    setScrollAndDispatch(h.root, max)
-    runFrames()
+    scrollAndRun(h.root, max)
     expect(smoothCalls).toHaveLength(1)
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(distanceToBottom(h.root)).toBe(0)
@@ -464,59 +615,42 @@ describe("useConversationScroll", () => {
     runFrames()
     expect(scrollFixture.latest.followingTail).toBe(true)
 
-    for (const action of [
-      () => fireEvent.wheel(h.root, { deltaY: 120 }),
-      () => fireEvent.keyDown(h.root, { key: "ArrowDown" }),
-      () => fireEvent.keyDown(h.root, { key: "PageDown" }),
-      () => fireEvent.keyDown(h.root, { key: "End" }),
-      () => fireEvent.keyDown(h.root, { key: " " }),
-    ]) {
-      action()
+    fireDownwardInputs(h.root, 120, () => {
       runFrames()
       expect(scrollFixture.latest.followingTail).toBe(true)
-    }
+    })
 
-    h.update({ items: [...h.input.items, message("after-clamped-input")] })
+    appendMessages(h, [message("after-clamped-input")])
     expectAtBottom(h.root)
   })
 
   it("follows passive appends within CONVERSATION_TAIL_SPACE_PX and preserves distance=2 on viewport resize", () => {
     const h = mount()
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 2)
-    runFrames()
+    scrollAndRun(h.root, maxScrollOf(h.root) - 2)
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(distanceToBottom(h.root)).toBe(2)
 
-    scrollFixture.height += 120
-    resize()
+    resizeTo(scrollFixture.height + 120)
     expect(distanceToBottom(h.root)).toBe(2)
 
-    scrollFixture.height -= 120
-    resize()
+    resizeTo(scrollFixture.height - 120)
     expect(distanceToBottom(h.root)).toBe(2)
 
-    h.update({ items: [...h.input.items, message("passive-within-tail")] })
+    appendMessages(h, [message("passive-within-tail")])
     expectAtBottom(h.root)
 
     const nextMax = maxScrollOf(h.root)
-    setScrollAndDispatch(h.root, nextMax - 40)
-    runFrames()
+    scrollAndRun(h.root, nextMax - 40)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
-    setScrollAndDispatch(h.root, nextMax - 41)
-    runFrames()
+    scrollAndRun(h.root, nextMax - 41)
     expect(scrollFixture.latest.followingTail).toBe(false)
-    const beforeAwayTop = h.root.scrollTop
-    scrollFixture.height += 120
-    resize()
-    const expectedClampedTop = Math.min(beforeAwayTop, Math.max(0, maxScrollOf(h.root)))
-    expect(Math.abs(h.root.scrollTop - expectedClampedTop)).toBeLessThanOrEqual(1)
-    scrollFixture.height -= 120
-    resize()
-    expect(Math.abs(h.root.scrollTop - expectedClampedTop)).toBeLessThanOrEqual(1)
+    const expectedClampedTop = expectResizeClampHolds(h.root, scrollFixture.height + 120)
+    resizeTo(scrollFixture.height - 120)
+    expectNear(h.root.scrollTop, expectedClampedTop)
 
-    h.update({ items: [...h.input.items, message("passive-beyond-tail")] })
-    expect(Math.abs(h.root.scrollTop - expectedClampedTop)).toBeLessThanOrEqual(1)
+    appendMessages(h, [message("passive-beyond-tail")])
+    expectNear(h.root.scrollTop, expectedClampedTop)
   })
 
   it("clears retired older viewport-fill suppression after user scroll reports a new reading message", async () => {
@@ -529,8 +663,7 @@ describe("useConversationScroll", () => {
 
     expect(scrollFixture.latest.captureOlderPageAnchor(false)).toBe(false)
 
-    setScrollAndDispatch(h.root, 0)
-    runFrames()
+    scrollAndRun(h.root, 0)
 
     expect(reading).toHaveBeenCalledWith("m0")
     expect(typeof scrollFixture.latest.captureOlderPageAnchor(false)).toBe("function")
@@ -586,11 +719,10 @@ describe("useConversationScroll", () => {
     const beforeScrollTop = h.root.scrollTop
 
     fireEvent.pointerDown(h.root, { pointerId: 9 })
-    scrollFixture.bodyHeights.set("m1", 340)
-    resize()
+    growAndResize("m1", 340)
 
     expect(h.root.scrollTop).toBeGreaterThan(beforeScrollTop + 200)
-    expect(Math.abs(bodyTop(h.root, "m5") - beforeTop)).toBeLessThanOrEqual(1)
+    expectNear(bodyTop(h.root, "m5"), beforeTop)
     fireEvent.pointerUp(document, { pointerId: 9 })
   })
 
@@ -609,14 +741,11 @@ describe("useConversationScroll", () => {
     smooth.clear()
 
     const beforeTop = h.root.scrollTop
-    h.update({ items: [...h.input.items, message("local-bottom-1")], localSubmitVersion: 1 })
+    appendMessages(h, [message("local-bottom-1")], { localSubmitVersion: 1 })
     const expectedTarget = maxScrollOf(h.root)
     expect(expectedTarget).toBeGreaterThan(beforeTop)
     expect(smooth.smoothCalls).toHaveLength(0)
-    expect(h.root.scrollTop).toBe(expectedTarget)
-    expect(scrollFixture.latest.belowCount).toBe(0)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
+    expectPinnedTail(h.root, { exact: true, reading: true, zeroBelow: true })
     expect(scrollFixture.latest.paginationEnabled).toBe(true)
     expect(observedBelowCounts.every((count) => count === 0)).toBe(true)
     expect(observedPagination.every(Boolean)).toBe(true)
@@ -626,40 +755,35 @@ describe("useConversationScroll", () => {
     mockNoReducedMotion()
     const smooth = spySmoothScrollTo()
 
-    const observedAfterSubmit: number[] = []
-    let recording = false
-    const h = mount(undefined, false, () => {
-      if (recording) observedAfterSubmit.push(scrollFixture.latest.belowCount)
-    })
+    const tracker = mountTrackingBelow(undefined, { recordImmediately: false })
+    const { h } = tracker
     h.move(200)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(scrollFixture.latest.belowCount).toBeGreaterThan(0)
 
     smooth.clear()
-    h.update({ items: [...h.input.items, message("local-history-1")], localSubmitVersion: 1 })
+    appendMessages(h, [message("local-history-1")], { localSubmitVersion: 1 })
     const expectedTarget = maxScrollOf(h.root)
     expect(smooth.targets().at(-1)).toBe(expectedTarget)
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    recording = true
+    tracker.setRecording(true)
     setScrollAndDispatch(h.root, Math.round((200 + expectedTarget) / 2))
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    setScrollAndDispatch(h.root, expectedTarget)
-    runFrames()
+    scrollAndRun(h.root, expectedTarget)
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(observedAfterSubmit.length).toBeGreaterThan(0)
-    expect(observedAfterSubmit.every((count) => count === 0)).toBe(true)
+    expect(tracker.observed.length).toBeGreaterThan(0)
+    tracker.expectAllZero()
 
-    recording = false
+    tracker.setRecording(false)
     h.move(200)
     expect(scrollFixture.latest.belowCount).toBeGreaterThan(0)
-    h.update({ items: [...h.input.items, message("local-history-2")], localSubmitVersion: 2 })
+    appendMessages(h, [message("local-history-2")], { localSubmitVersion: 2 })
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    fireEvent.wheel(h.root, { deltaY: -40 })
-    runFrames()
+    wheelAndRun(h.root, -40)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(scrollFixture.latest.belowCount).toBeGreaterThan(0)
   })
@@ -669,40 +793,30 @@ describe("useConversationScroll", () => {
 
     const beforeWindow = { tag: "older" }
     const newestWindow = { tag: "newest" }
-    let resolveFail!: (result: MessageRequestResult) => void
-    const failing = new Promise<MessageRequestResult>((resolve) => { resolveFail = resolve })
+    const failing = createDeferredResult()
     const h = mount({ hasMoreNewer: true, messageWindow: beforeWindow, presentPending: true })
     h.move(200)
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(true)
 
-    h.update({ localSubmitVersion: 1, presentRequest: { accepted: true, completed: failing } })
+    h.update({ localSubmitVersion: 1, presentRequest: failing.request })
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(true)
 
-    await act(async () => {
-      resolveFail({ status: "error" })
-      await failing
-    })
+    await failing.resolve({ status: "error" })
     runFrames()
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(true)
     expect(scrollFixture.latest.followingTail).toBe(false)
 
-    let resolveOk!: (result: MessageRequestResult) => void
-    const succeeding = new Promise<MessageRequestResult>((resolve) => { resolveOk = resolve })
-    h.update({ localSubmitVersion: 2, presentRequest: { accepted: true, completed: succeeding } })
-    await act(async () => {
-      resolveOk({ status: "success", window: newestWindow })
-      await succeeding
-    })
-    h.update({
+    const succeeding = createDeferredResult()
+    h.update({ localSubmitVersion: 2, presentRequest: succeeding.request })
+    await succeeding.resolve({ status: "success", window: newestWindow })
+    appendMessages(h, [message("local-detached-2")], {
       hasMoreNewer: false,
       presentPending: false,
       messageWindow: newestWindow,
-      items: [...h.input.items, message("local-detached-2")],
     })
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(false)
     expect(scrollFixture.latest.belowCount).toBe(0)
-    setScrollAndDispatch(h.root, maxScrollOf(h.root))
-    runFrames()
+    scrollAndRun(h.root, maxScrollOf(h.root))
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(scrollFixture.latest.followingTail).toBe(true)
   })
@@ -711,64 +825,42 @@ describe("useConversationScroll", () => {
     mockNoReducedMotion()
     const smooth = spySmoothScrollTo()
 
-    const observedBelowCounts: number[] = []
-    let recording = false
-    const h = mount(undefined, false, () => {
-      if (recording) observedBelowCounts.push(scrollFixture.latest.belowCount)
-    })
+    const tracker = mountTrackingBelow(undefined, { recordImmediately: false })
+    const { h } = tracker
     expect(scrollFixture.latest.followingTail).toBe(true)
-    recording = true
+    tracker.setRecording(true)
 
     const initialBeforeHeight = scrollFixture.height
-    const tallSent1 = sizedMessage("local-mobile-kb-close", 120)
-    h.update({ items: [...h.input.items, tallSent1], localSubmitVersion: 1 })
+    appendMessages(h, [sizedMessage("local-mobile-kb-close", 120)], { localSubmitVersion: 1 })
     expect(smooth.smoothCalls).toHaveLength(0)
     expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    scrollFixture.height = initialBeforeHeight + 240
-    resize()
-    runFrames()
+    resizeTo(initialBeforeHeight + 240, true)
     const maxAfterKbClose = maxScrollOf(h.root)
-    expect(Math.abs(h.root.scrollTop - maxAfterKbClose)).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    expectPinnedTail(h.root, { abs: true, reading: true, zeroBelow: true })
 
-    setScrollAndDispatch(h.root)
-    runFrames()
+    scrollAndRun(h.root)
     expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(Math.abs(h.root.scrollTop - maxAfterKbClose)).toBeLessThanOrEqual(1)
+    expectNear(h.root.scrollTop, maxAfterKbClose)
 
-    const tallSent2 = sizedMessage("local-mobile-kb-open", 120)
-    h.update({ items: [...h.input.items, tallSent2], localSubmitVersion: 2 })
+    appendMessages(h, [sizedMessage("local-mobile-kb-open", 120)], { localSubmitVersion: 2 })
     expect(smooth.smoothCalls).toHaveLength(0)
     expect(h.root.scrollTop).toBe(maxScrollOf(h.root))
-    scrollFixture.height = initialBeforeHeight - 80
-    resize()
-    runFrames()
-    expect(Math.abs(h.root.scrollTop - maxScrollOf(h.root))).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    resizeTo(initialBeforeHeight - 80, true)
+    expectPinnedTail(h.root, { abs: true, zeroBelow: true })
 
-    const tallSent3 = sizedMessage("local-mobile-tail-pad", 120)
-    h.update({ items: [...h.input.items, tallSent3], localSubmitVersion: 3 })
+    appendMessages(h, [sizedMessage("local-mobile-tail-pad", 120)], { localSubmitVersion: 3 })
     h.update({ tailPaddingEnd: 64 })
     resize()
     runFrames()
-    expect(Math.abs(h.root.scrollTop - maxScrollOf(h.root))).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    expectPinnedTail(h.root, { abs: true, zeroBelow: true })
 
-    const tallSent4 = sizedMessage("local-mobile-clamp-scroll", 120)
-    h.update({ items: [...h.input.items, tallSent4], localSubmitVersion: 4 })
+    appendMessages(h, [sizedMessage("local-mobile-clamp-scroll", 120)], { localSubmitVersion: 4 })
     scrollFixture.height = initialBeforeHeight + 280
-    setScrollAndDispatch(h.root, Math.max(0, maxScrollOf(h.root)))
-    runFrames()
-    expect(Math.abs(h.root.scrollTop - maxScrollOf(h.root))).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
-    expect(observedBelowCounts.every((count) => count === 0)).toBe(true)
+    scrollAndRun(h.root, Math.max(0, maxScrollOf(h.root)))
+    expectPinnedTail(h.root, { abs: true, zeroBelow: true })
+    tracker.expectAllZero()
     expect(smooth.smoothCalls).toHaveLength(0)
   })
 
@@ -784,74 +876,64 @@ describe("useConversationScroll", () => {
     onReadingMessage.mockClear()
 
     smooth.clear()
-    h.update({ items: [...h.input.items, sizedMessage("history-resize-1", 120)], localSubmitVersion: 1 })
+    appendMessages(h, [sizedMessage("history-resize-1", 120)], { localSubmitVersion: 1 })
     expect(scrollFixture.latest.belowCount).toBe(0)
     expect(smooth.targets().at(-1)).toBe(maxScrollOf(h.root))
 
-    scrollFixture.height = baseHeight + 140
-    resize()
+    resizeTo(baseHeight + 140)
     expect(smooth.targets().at(-1)).toBe(maxScrollOf(h.root))
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    scrollFixture.height = baseHeight - 60
-    resize()
+    resizeTo(baseHeight - 60)
     const retargetedAfterShrink = maxScrollOf(h.root)
     expect(smooth.targets().at(-1)).toBe(retargetedAfterShrink)
     expect(scrollFixture.latest.belowCount).toBe(0)
 
-    setScrollAndDispatch(h.root, retargetedAfterShrink)
-    runFrames()
-    expect(Math.abs(h.root.scrollTop - retargetedAfterShrink)).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    scrollAndRun(h.root, retargetedAfterShrink)
+    expectPinnedTail(h.root, { abs: true, zeroBelow: true })
 
     h.move(maxScrollOf(h.root) - 160)
     expect(scrollFixture.latest.followingTail).toBe(false)
-    h.update({ items: [...h.input.items, sizedMessage("history-resize-clamp", 120)], localSubmitVersion: 2 })
+    appendMessages(h, [sizedMessage("history-resize-clamp", 120)], { localSubmitVersion: 2 })
     expect(scrollFixture.latest.belowCount).toBe(0)
 
     scrollFixture.height = baseHeight + 240
     const clampedMax = Math.max(0, maxScrollOf(h.root))
-    setScrollAndDispatch(h.root, clampedMax)
-    runFrames()
-    expect(Math.abs(h.root.scrollTop - clampedMax)).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    scrollAndRun(h.root, clampedMax)
+    expectPinnedTail(h.root, { abs: true, reading: true, zeroBelow: true })
   })
 
   it("compensates scrollTop synchronously on overlay-gpu keyboard settle without false user takeover or resize rollback", async () => {
     const onTakeover = vi.fn()
     await withOverlayKeyboardHarness({ onUserTakeover: onTakeover }, (h, dispatchKbChange) => {
+      const settleAndCheck = (
+        detail: { targetInset: number; sequence: number; durationMs?: number; phase?: string },
+        expectedTop: number,
+      ) => {
+        dispatchKbChange(detail)
+        expect(h.root.scrollTop).toBe(expectedTop)
+        resize()
+        expect(h.root.scrollTop).toBe(expectedTop)
+        expect(onTakeover).not.toHaveBeenCalled()
+      }
       const baseHeight = scrollFixture.height
       const pinnedBefore = h.root.scrollTop
 
       scrollFixture.height = baseHeight - 200
-      dispatchKbChange({ targetInset: 200, sequence: 1 })
-      expect(h.root.scrollTop).toBe(pinnedBefore + 200)
-      resize()
-      expect(h.root.scrollTop).toBe(pinnedBefore + 200)
+      settleAndCheck({ targetInset: 200, sequence: 1 }, pinnedBefore + 200)
       expect(scrollFixture.latest.followingTail).toBe(true)
-      expect(onTakeover).not.toHaveBeenCalled()
 
       scrollFixture.height = baseHeight
-      dispatchKbChange({ targetInset: 0, sequence: 2 })
-      expect(h.root.scrollTop).toBe(pinnedBefore)
-      resize()
-      expect(h.root.scrollTop).toBe(pinnedBefore)
-      expect(onTakeover).not.toHaveBeenCalled()
+      settleAndCheck({ targetInset: 0, sequence: 2 }, pinnedBefore)
 
       h.move(260)
       onTakeover.mockClear()
       const historyBefore = h.root.scrollTop
       scrollFixture.height = baseHeight - 150
-      dispatchKbChange({ targetInset: 150, sequence: 3 })
-      expect(h.root.scrollTop).toBe(historyBefore + 150)
-      resize()
-      expect(h.root.scrollTop).toBe(historyBefore + 150)
-      expect(onTakeover).not.toHaveBeenCalled()
+      settleAndCheck({ targetInset: 150, sequence: 3 }, historyBefore + 150)
 
-      // Dismiss FLIP: browser grows clientHeight and auto-clamps scrollTop near bottom; settle avoids double-subtraction
+      // Dismiss FLIP: browser grows clientHeight and auto-clamps scrollTop near bottom;
+      // settle avoids double-subtraction.
       const openMax = h.root.scrollHeight - scrollFixture.height
       const nearBottomTop = openMax - 90
       h.move(openMax)
@@ -859,11 +941,7 @@ describe("useConversationScroll", () => {
       onTakeover.mockClear()
       scrollFixture.height = baseHeight
       h.root.scrollTop = h.root.scrollHeight - baseHeight
-      dispatchKbChange({ targetInset: 0, durationMs: 220, phase: "animating", sequence: 4 })
-      expect(h.root.scrollTop).toBe(nearBottomTop - 150)
-      resize()
-      expect(h.root.scrollTop).toBe(nearBottomTop - 150)
-      expect(onTakeover).not.toHaveBeenCalled()
+      settleAndCheck({ targetInset: 0, durationMs: 220, phase: "animating", sequence: 4 }, nearBottomTop - 150)
     })
   })
 
@@ -880,8 +958,7 @@ describe("useConversationScroll", () => {
     // Mouse click while pinned at rest: zero takeover, zero unpin, zero re-render.
     const rendersBeforeClick = renders
     fireEvent.pointerDown(btn, { pointerId: 11, pointerType: "mouse", clientY: 420 })
-    expect(onTakeover).not.toHaveBeenCalled()
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectStillFollowing(onTakeover)
     expect(renders).toBe(rendersBeforeClick)
 
     // Message arrives between mouse pointerdown and pointerup: snaps synchronously without smooth scroll.
@@ -894,13 +971,11 @@ describe("useConversationScroll", () => {
     fireEvent.pointerDown(btn, { pointerId: 12, pointerType: "mouse", clientY: 420 })
     fireEvent.pointerUp(document, { pointerId: 11, pointerType: "mouse", clientY: 420 })
     fireEvent.pointerUp(document, { pointerId: 12, pointerType: "mouse", clientY: 420 })
-    expect(onTakeover).not.toHaveBeenCalled()
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectStillFollowing(onTakeover)
     expect(scrollFixture.latest.belowCount).toBe(0)
 
     runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(onTakeover)
   })
 
   it("ignores touch taps on interactive controls and defers touch takeover until vertical drag on non-control content", () => {
@@ -911,19 +986,19 @@ describe("useConversationScroll", () => {
     const row = h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')!
     row.appendChild(btn)
 
+    const touchSwipe = (target: HTMLElement, pointerId: number, endY: number) => {
+      fireEvent.pointerDown(target, { pointerId, pointerType: "touch", clientY: 300 })
+      fireEvent.pointerMove(document, { pointerId, pointerType: "touch", clientY: endY })
+      fireEvent.pointerUp(document, { pointerId, pointerType: "touch", clientY: endY })
+    }
+
     // Touch tap + slight move on interactive button does not trigger takeover.
-    fireEvent.pointerDown(btn, { pointerId: 21, pointerType: "touch", clientY: 300 })
-    fireEvent.pointerMove(document, { pointerId: 21, pointerType: "touch", clientY: 312 })
-    fireEvent.pointerUp(document, { pointerId: 21, pointerType: "touch", clientY: 312 })
-    expect(onTakeover).not.toHaveBeenCalled()
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    touchSwipe(btn, 21, 312)
+    expectStillFollowing(onTakeover)
 
     // Touch tap on non-control row without vertical drag does not trigger takeover.
-    fireEvent.pointerDown(row, { pointerId: 22, pointerType: "touch", clientY: 300 })
-    fireEvent.pointerMove(document, { pointerId: 22, pointerType: "touch", clientY: 302 })
-    fireEvent.pointerUp(document, { pointerId: 22, pointerType: "touch", clientY: 302 })
-    expect(onTakeover).not.toHaveBeenCalled()
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    touchSwipe(row, 22, 302)
+    expectStillFollowing(onTakeover)
 
     // Real vertical touch drag on non-control row triggers takeover and unpins until release.
     fireEvent.pointerDown(row, { pointerId: 23, pointerType: "touch", clientY: 300 })
@@ -973,22 +1048,23 @@ describe("useConversationScroll", () => {
     expect(observedTargets.some((entry) => entry.target !== document.body && entry.options?.subtree === true)).toBe(false)
 
     // Mount accessory slot and nested unified composer subtree inside footer.
-    const accessorySlot = document.createElement("div")
-    accessorySlot.setAttribute("data-slot", "community-composer-accessory-slot")
-    const composerHost = document.createElement("div")
-    const heightSlot = document.createElement("div")
-    heightSlot.setAttribute("data-slot", "composer-height-slot")
-    const composerBase = document.createElement("div")
-    composerBase.setAttribute("data-slot", "community-composer-base")
-    const clipWrapper = document.createElement("div")
-    const composerContent = document.createElement("div")
-    composerContent.setAttribute("data-slot", "composer-content")
-    const editable = document.createElement("div")
+    const slotEl = (slot?: string) => {
+      const el = document.createElement("div")
+      if (slot) el.setAttribute("data-slot", slot)
+      return el
+    }
+    const accessorySlot = slotEl("community-composer-accessory-slot")
+    const composerHost = slotEl()
+    const heightSlot = slotEl("composer-height-slot")
+    const composerBase = slotEl("community-composer-base")
+    const clipWrapper = slotEl()
+    const composerContent = slotEl("composer-content")
+    const editable = slotEl()
     editable.setAttribute("contenteditable", "true")
     const inlineParagraph = document.createElement("p")
     inlineParagraph.textContent = "hello"
     editable.appendChild(inlineParagraph)
-    const nestedToolbar = document.createElement("div")
+    const nestedToolbar = slotEl()
     composerContent.appendChild(editable)
     clipWrapper.appendChild(composerContent)
     composerBase.appendChild(clipWrapper)
@@ -997,10 +1073,7 @@ describe("useConversationScroll", () => {
     composerHost.appendChild(heightSlot)
     footer.appendChild(accessorySlot)
     footer.appendChild(composerHost)
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await actMicrotasks()
     fireEvent.focusIn(editable)
 
     // Accessory updates and deep non-editable mutations (tooltips/inline marks) must not trigger scroll layout reads.
@@ -1009,7 +1082,7 @@ describe("useConversationScroll", () => {
     const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get")
     clientHeightSpy.mockClear()
 
-    await act(async () => {
+    await actMicrotasks(() => {
       const typingChip = document.createElement("span")
       typingChip.textContent = "Alice is typing"
       accessorySlot.appendChild(typingChip)
@@ -1019,65 +1092,45 @@ describe("useConversationScroll", () => {
       const mark = document.createElement("strong")
       mark.textContent = "!"
       inlineParagraph.appendChild(mark)
-      await Promise.resolve()
-      await Promise.resolve()
     })
 
     expect(clientHeightSpy).not.toHaveBeenCalled()
     expect(renders).toBe(rendersBeforeChurn)
     expect(h.root.scrollTop).toBe(scrollTopBefore)
 
-    // Mounting reply bar and pending attachments inside [data-slot="composer-content"] compensates scroll pre-rAF when pinned to bottom.
+    // Mounting reply bar and pending attachments inside [data-slot="composer-content"] compensates scroll pre-rAF.
     const beforeReplyHeight = scrollFixture.height
     scrollFixture.height = beforeReplyHeight - 40
     editable.focus()
-    const replyBar = document.createElement("div")
-    replyBar.setAttribute("data-slot", "composer-reply-bar")
-    await act(async () => {
-      composerContent.insertBefore(replyBar, composerContent.firstChild)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    const replyBar = slotEl("composer-reply-bar")
+    await actMicrotasks(() => { composerContent.insertBefore(replyBar, composerContent.firstChild) })
     expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
 
     scrollFixture.height = beforeReplyHeight - 88
-    const attachmentsRow = document.createElement("div")
-    attachmentsRow.setAttribute("data-slot", "composer-pending-attachments")
-    await act(async () => {
-      composerContent.insertBefore(attachmentsRow, editable)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    const attachmentsRow = slotEl("composer-pending-attachments")
+    await actMicrotasks(() => { composerContent.insertBefore(attachmentsRow, editable) })
     expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
 
     // Unmounting reply bar and attachments + settling data-composer-morphing reconciles scroll pre-rAF without drift.
     heightSlot.setAttribute("data-composer-morphing", "true")
-    await act(async () => {
+    await actMicrotasks(() => {
       replyBar.remove()
       attachmentsRow.remove()
-      await Promise.resolve()
-      await Promise.resolve()
     })
     scrollFixture.height = beforeReplyHeight
-    await act(async () => {
-      heightSlot.removeAttribute("data-composer-morphing")
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await actMicrotasks(() => { heightSlot.removeAttribute("data-composer-morphing") })
     expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
 
-    // Multi-line composer growth shrinks the flex sibling viewport immediately; pre-rAF microtask must compensate before ResizeObserver or rAF runs.
+    // Multi-line composer growth shrinks the flex sibling viewport immediately; pre-rAF microtask must compensate.
     const beforeHeight = scrollFixture.height
     scrollFixture.height = beforeHeight - 168
-    await act(async () => {
+    await actMicrotasks(() => {
       for (let i = 0; i < 8; i += 1) {
         const line = document.createElement("p")
         line.textContent = `line ${i}`
         editable.appendChild(line)
       }
       fireEvent.input(editable)
-      await Promise.resolve()
-      await Promise.resolve()
     })
 
     expect(Math.max(0, distanceToBottom(h.root))).toBeLessThanOrEqual(1)
@@ -1092,6 +1145,16 @@ describe("useConversationScroll", () => {
     const maxScroll = maxScrollOf(h.root)
     expect(h.root.scrollTop).toBe(maxScroll)
 
+    const assertJumpCancelledAt = (targetTop: number, expectedFollow: boolean) => {
+      setScrollAndDispatch(h.root, targetTop)
+      resize()
+      runFrames(4)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+      expect(smooth.smoothCalls).toHaveLength(1)
+      expect(h.root.scrollTop).toBe(targetTop)
+      expect(scrollFixture.latest.followingTail).toBe(expectedFollow)
+    }
+
     smooth.clear()
     act(() => { scrollFixture.latest.jumpTo("m12", "smooth") })
     expect(smooth.smoothCalls).toHaveLength(1)
@@ -1102,43 +1165,22 @@ describe("useConversationScroll", () => {
     setScrollAndDispatch(h.root, midFrameTop)
     expect(onTakeover).not.toHaveBeenCalled()
     expect(smooth.smoothCalls).toHaveLength(1)
-
-    setScrollAndDispatch(h.root, maxScroll)
-    resize()
-    runFrames(4)
-    expect(onTakeover).toHaveBeenCalledTimes(1)
-    expect(smooth.smoothCalls).toHaveLength(1)
-    expect(h.root.scrollTop).toBe(maxScroll)
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    assertJumpCancelledAt(maxScroll, true)
 
     onTakeover.mockClear()
     smooth.clear()
     act(() => { scrollFixture.latest.jumpTo("m12", "smooth") })
     expect(smooth.smoothCalls).toHaveLength(1)
     setScrollAndDispatch(h.root, midFrameTop)
-    const midHistoryTop = maxScroll - 200
-    setScrollAndDispatch(h.root, midHistoryTop)
-    resize()
-    runFrames(4)
-    expect(onTakeover).toHaveBeenCalledTimes(1)
-    expect(smooth.smoothCalls).toHaveLength(1)
-    expect(h.root.scrollTop).toBe(midHistoryTop)
-    expect(scrollFixture.latest.followingTail).toBe(false)
+    assertJumpCancelledAt(maxScroll - 200, false)
 
     onTakeover.mockClear()
     smooth.clear()
-    setScrollAndDispatch(h.root, maxScroll)
-    runFrames()
+    scrollAndRun(h.root, maxScroll)
     act(() => { scrollFixture.latest.jumpTo("m20", "smooth") })
     expect(smooth.smoothCalls).toHaveLength(1)
     expect(smooth.targets()[0]!).toBeGreaterThan(200)
-    setScrollAndDispatch(h.root, 0)
-    resize()
-    runFrames(4)
-    expect(onTakeover).toHaveBeenCalledTimes(1)
-    expect(smooth.smoothCalls).toHaveLength(1)
-    expect(h.root.scrollTop).toBe(0)
-    expect(scrollFixture.latest.followingTail).toBe(false)
+    assertJumpCancelledAt(0, false)
   })
 
   it("keeps pinned-to-bottom across async layout growth, shrink clamps, and WebKit scroll-before-ResizeObserver without false user takeover", () => {
@@ -1154,14 +1196,10 @@ describe("useConversationScroll", () => {
     setScrollAndDispatch(h.root)
     const grownMax = maxScrollOf(h.root)
     expect(grownMax).toBeGreaterThan(initialMax + 200)
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     resize()
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // Subsequent async shrink clamps scrollTop downward (delta < -0.5) before ResizeObserver runs.
     scrollFixture.bodyHeights.set("m13", 120)
@@ -1177,16 +1215,11 @@ describe("useConversationScroll", () => {
     scrollFixture.bodyHeights.set("m12", 260)
     expect(maxScrollOf(h.root) - h.root.scrollTop).toBeGreaterThan(40)
     setScrollAndDispatch(h.root)
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // Reconciled newer messages arriving next must still follow to the newest tail.
-    h.update({ items: [...h.input.items, ...makeMessages(20, "new-")], positionDataState: "ready" })
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    appendMessages(h, makeMessages(20, "new-"), { positionDataState: "ready" })
+    expectPinnedTail(h.root, { reading: true, noTakeover: onTakeover })
   })
 
   it("keeps pinTail instant when onLoadOlder resolves alongside a concurrent messageWindow update and never smooth-scrolls prepended history", async () => {
@@ -1209,10 +1242,7 @@ describe("useConversationScroll", () => {
 
     expect(smooth.smoothCalls).toHaveLength(0)
     expect(scrollFixture.latest.paginationRequestPending).toBe(false)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
-    expectAtBottom(h.root)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { reading: true, noTakeover: onTakeover })
 
     // Even outside a tracked pagination receipt, a commit that prepends older rows alongside a tail append
     // must compensate instantaneously rather than smooth-scrolling across the prepended history.
@@ -1222,9 +1252,7 @@ describe("useConversationScroll", () => {
       messageWindow: { tag: "prepend-and-append" },
     })
     expect(smooth.smoothCalls).toHaveLength(0)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
   })
 
   it("restores bottom immediately on hidden-to-visible resume during pending state without mistaking WebKit scrollTop=0 reset for user scroll", () => {
@@ -1245,21 +1273,15 @@ describe("useConversationScroll", () => {
     expect(onTakeover).not.toHaveBeenCalled()
 
     // A delayed WebKit scroll event with scrollTop=0 before dataState becomes ready must not trigger user takeover.
-    setScrollAndDispatch(h.root, 0)
-    runFrames()
+    scrollAndRun(h.root, 0)
     expect(h.root.scrollTop).toBe(maxWhilePending)
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(onTakeover).not.toHaveBeenCalled()
 
     // Once revalidation settles with newer messages, resume completes cleanly at the newest tail.
-    h.update({
-      positionDataState: "ready",
-      items: [...h.input.items, message("resume-new-1"), message("resume-new-2")],
-    })
+    appendMessages(h, [message("resume-new-1"), message("resume-new-2")], { positionDataState: "ready" })
     expect(scrollFixture.latest.readPositionReady).toBe(true)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // Genuine user wheel scroll during a subsequent pending resume still takes over immediately.
     h.update({ active: false })
@@ -1277,85 +1299,63 @@ describe("useConversationScroll", () => {
     const baseHeight = scrollFixture.height
     // Establish 40px tail-zone position first, then step by a subpixel increment to 41px (> CONVERSATION_TAIL_SPACE_PX).
     const initialMax = maxScrollOf(h.root)
-    setScrollAndDispatch(h.root, initialMax - 40)
-    runFrames()
+    scrollAndRun(h.root, initialMax - 40)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
-    setScrollAndDispatch(h.root, initialMax - 40.6)
-    runFrames()
+    scrollAndRun(h.root, initialMax - 40.6)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(onTakeover).toHaveBeenCalledTimes(1)
 
-    // Reset back to pinned 40px, then verify direct 40 -> 41px positioning followed by composer shrink (viewport growth).
-    setScrollAndDispatch(h.root, initialMax)
-    runFrames()
+    // Reset back to pinned 40px, then verify direct 40 -> 41px positioning
+    // followed by composer shrink (viewport growth).
+    scrollAndRun(h.root, initialMax)
     expect(scrollFixture.latest.followingTail).toBe(true)
     onTakeover.mockClear()
 
-    setScrollAndDispatch(h.root, initialMax - 40)
-    runFrames()
+    scrollAndRun(h.root, initialMax - 40)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
-    setScrollAndDispatch(h.root, initialMax - 41)
-    runFrames()
+    scrollAndRun(h.root, initialMax - 41)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(onTakeover).toHaveBeenCalledTimes(1)
 
-    const beforeShrinkTop = h.root.scrollTop
-    scrollFixture.height = baseHeight + 140
-    resize()
-    const expectedTop = Math.min(beforeShrinkTop, Math.max(0, maxScrollOf(h.root)))
-    expect(Math.abs(h.root.scrollTop - expectedTop)).toBeLessThanOrEqual(1)
+    expectResizeClampHolds(h.root, baseHeight + 140)
     expect(scrollFixture.latest.followingTail).toBe(false)
 
     // Downward jump from history to 41px (belowCount === 0) followed by an async delta=0 scroll event
     // must re-enter reading-history so a subsequent composer shrink clamps without preserving a 41px tail gap.
-    scrollFixture.height = baseHeight
-    resize()
+    resizeTo(baseHeight)
     const restoredMax = maxScrollOf(h.root)
     h.move(restoredMax - 168)
     expect(scrollFixture.latest.followingTail).toBe(false)
     setScrollAndDispatch(h.root, restoredMax - 41)
-    setScrollAndDispatch(h.root)
-    runFrames()
+    scrollAndRun(h.root)
     expect(scrollFixture.latest.followingTail).toBe(false)
 
-    const beforeSecondShrinkTop = h.root.scrollTop
-    scrollFixture.height = baseHeight + 140
-    resize()
-    const expectedSecondTop = Math.min(beforeSecondShrinkTop, Math.max(0, maxScrollOf(h.root)))
-    expect(Math.abs(h.root.scrollTop - expectedSecondTop)).toBeLessThanOrEqual(1)
+    expectResizeClampHolds(h.root, baseHeight + 140)
   })
 
   it("snaps tall live appends synchronously with zero belowCount flicker and tolerates HiDPI fractional scrollTop", () => {
     const onTakeover = vi.fn()
-    const observedBelow: number[] = []
-    const h = mount({ onUserTakeover: onTakeover }, false, () => {
-      observedBelow.push(scrollFixture.latest.belowCount)
-    })
-    observedBelow.length = 0
+    const tracker = mountTrackingBelow({ onUserTakeover: onTakeover })
+    const { h } = tracker
+    tracker.reset()
     scrollFixture.bodyHeights.set("tall-live-append", 420)
-    h.update({ items: [...h.input.items, message("tall-live-append")] })
+    appendMessages(h, [message("tall-live-append")])
     expect(distanceToBottom(h.root)).toBe(0)
     expect(scrollFixture.latest.readingTail).toBe(true)
-    expect(observedBelow.every((c) => c === 0)).toBe(true)
+    tracker.expectAllZero()
 
     // Simulated HiDPI fractional rounding offset on programmatic write scroll event.
-    setScrollAndDispatch(h.root, maxScrollOf(h.root) - 1.25)
-    runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    scrollAndRun(h.root, maxScrollOf(h.root) - 1.25)
+    expectStillFollowing(onTakeover)
   })
 
   it("never unpins on downward inputs at bottom during pending state, first rAF, or touch+pointer overlap", () => {
     const onTakeover = vi.fn()
     const h = mount({ positionDataState: "pending", onUserTakeover: onTakeover }, false, undefined, undefined, 0)
     expect(scrollFixture.latest.followingTail).toBe(true)
-    fireEvent.wheel(h.root, { deltaY: 80 })
-    fireEvent.keyDown(h.root, { key: "ArrowDown" })
-    fireEvent.keyDown(h.root, { key: "PageDown" })
-    fireEvent.keyDown(h.root, { key: "End" })
-    fireEvent.keyDown(h.root, { key: " " })
+    fireDownwardInputs(h.root, 80)
 
     // Touch + pointer overlap moving finger upward (scrolling downward toward bottom).
     fireEvent.touchStart(h.root, { touches: [{ clientY: 300 }] })
@@ -1366,10 +1366,9 @@ describe("useConversationScroll", () => {
     fireEvent.pointerUp(document, { pointerId: 31, pointerType: "touch", clientY: 260 })
 
     runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(onTakeover)
 
-    h.update({ positionDataState: "ready", items: [...h.input.items, message("after-downward-input")] })
+    appendMessages(h, [message("after-downward-input")], { positionDataState: "ready" })
     expectAtBottom(h.root)
   })
 
@@ -1379,8 +1378,7 @@ describe("useConversationScroll", () => {
     // 1. Sub-threshold trackpad jitter (-1px)
     fireEvent.wheel(h.root, { deltaY: -1 })
     fireEvent.wheel(h.root, { deltaY: -3.5 })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(onTakeover)
 
     // 2. Scrollable descendant that can still scroll up
     const child = document.createElement("div")
@@ -1390,8 +1388,7 @@ describe("useConversationScroll", () => {
     Object.defineProperty(child, "scrollTop", { configurable: true, writable: true, value: 50 })
     h.root.appendChild(child)
     fireEvent.wheel(child, { deltaY: -40 })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(onTakeover)
 
     // 3. Interactive ArrowUp targets inside scroller
     const input = document.createElement("input")
@@ -1401,8 +1398,7 @@ describe("useConversationScroll", () => {
     h.root.appendChild(listbox)
     fireEvent.keyDown(input, { key: "ArrowUp" })
     fireEvent.keyDown(listbox, { key: "ArrowUp" })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(onTakeover)
     unmountHandle(h)
 
     // 4. Short non-overflowing conversation
@@ -1411,23 +1407,19 @@ describe("useConversationScroll", () => {
     expect(short.root.scrollHeight).toBe(short.root.clientHeight)
     fireEvent.wheel(short.root, { deltaY: -60 })
     fireEvent.keyDown(short.root, { key: "ArrowUp" })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(shortTakeover).not.toHaveBeenCalled()
+    expectStillFollowing(shortTakeover)
   })
 
   it("stays pinned at maxScroll across multi-line local submit with simultaneous footer shrink", () => {
     const h = mount()
     const baseHeight = scrollFixture.height
-    scrollFixture.height = baseHeight - 120
-    resize()
+    resizeTo(baseHeight - 120)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
     // Submit message while composer simultaneously shrinks back (+120px viewport growth).
     scrollFixture.height = baseHeight
-    h.update({ items: [...h.input.items, sizedMessage("multi-line-sent", 140)], localSubmitVersion: 1 })
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.belowCount).toBe(0)
+    appendMessages(h, [sizedMessage("multi-line-sent", 140)], { localSubmitVersion: 1 })
+    expectPinnedTail(h.root, { zeroBelow: true })
   })
 
   it("snaps to maxScroll on tail height growth, streaming edit, and pending-to-ready transitions while following", () => {
@@ -1436,14 +1428,11 @@ describe("useConversationScroll", () => {
     // Simulate streaming growth + pending->ready transition.
     scrollFixture.bodyHeights.set("m13", 320)
     h.update({ positionDataState: "ready" })
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    expectPinnedTail(h.root)
 
     // Subsequent reaction wrap / streaming edit growth without changing message list identity.
-    scrollFixture.bodyHeights.set("m13", 480)
-    resize()
-    expectAtBottom(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
+    growAndResize("m13", 480)
+    expectPinnedTail(h.root)
   })
 
   it("settles smooth scrollToBottom via scrollend and timeout fallback when browser stops short", () => {
@@ -1461,23 +1450,18 @@ describe("useConversationScroll", () => {
       },
     })
 
+    const settleSmoothBottom = (trigger: () => void) => {
+      h.move(200)
+      act(() => { scrollFixture.latest.scrollToBottom() })
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      act(trigger)
+      runFrames(4)
+      expectPinnedTail(h.root)
+    }
     // 1. Settles via scrollend even when stopped 4px short.
-    h.move(200)
-    act(() => { scrollFixture.latest.scrollToBottom() })
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    act(() => { h.root.dispatchEvent(new Event("scrollend")) })
-    runFrames(4)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
-
+    settleSmoothBottom(() => { h.root.dispatchEvent(new Event("scrollend")) })
     // 2. Settles via timeout fallback if scrollend never fires.
-    h.move(200)
-    act(() => { scrollFixture.latest.scrollToBottom() })
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    act(() => { vi.advanceTimersByTime(700) })
-    runFrames(4)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    settleSmoothBottom(() => { vi.advanceTimersByTime(700) })
   })
 
   it("ignores messages and stray scroll events while hidden and restores tail cleanly on return", () => {
@@ -1491,15 +1475,13 @@ describe("useConversationScroll", () => {
 
     // Stray onScroll and incoming messages while hidden must not detach or poison state.
     setScrollAndDispatch(h.root, 100)
-    h.update({ items: [...h.input.items, message("hidden-1"), message("hidden-2")] })
+    appendMessages(h, [message("hidden-1"), message("hidden-2")])
     expect(onTakeover).not.toHaveBeenCalled()
 
     // Returning to tab restores tail cleanly and re-enables readPositionReady.
     h.update({ active: true })
-    expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readPositionReady).toBe(true)
-    expectAtBottom(h.root)
-    expect(onTakeover).not.toHaveBeenCalled()
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
   })
 
   it("settles scrollToMessageId landing at physical bottom directly into following", () => {
@@ -1509,9 +1491,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(false)
     h.update({ scrollToMessageId: "m19" })
     expect(onPositioned).toHaveBeenCalledWith("m19")
-    expectAtBottom(h.root, 2)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(scrollFixture.latest.readingTail).toBe(true)
+    expectPinnedTail(h.root, { reading: true, tolerance: 2 })
 
     // Subsequent peer message auto-follows.
     h.update({ items: [...rows, message("m20")], scrollToMessageId: null })
@@ -1523,19 +1503,13 @@ describe("useConversationScroll", () => {
     const h = mount({ onUserTakeover: onTakeover })
     const max = maxScrollOf(h.root)
     // Rubber-band overscroll rebound while already following near maxScroll.
-    act(() => {
-      h.root.scrollTop = max
-      h.root.dispatchEvent(new Event("scroll"))
-      h.root.scrollTop = max - 1
-      h.root.dispatchEvent(new Event("scroll"))
-      h.root.scrollTop = max
-      h.root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollBurst(h.root, [max, max - 1, max])
     runFrames()
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(onTakeover).not.toHaveBeenCalled()
 
-    // Detached touch/pointer drag overscrolling past bottom and rebounding back to maxScroll (delta < 0, dist === 0) must re-attach.
+    // Detached touch/pointer drag overscrolling past bottom and rebounding back to maxScroll
+    // (delta < 0, dist === 0) must re-attach.
     h.move(max - 200)
     expect(scrollFixture.latest.followingTail).toBe(false)
     fireEvent.touchStart(h.root, { touches: [{ clientY: 360 }] })
@@ -1569,8 +1543,7 @@ describe("useConversationScroll", () => {
       scrollFixture.bodyHeights.set("mid-kb-tall", 180)
       h.stage({ items: [...h.input.items, message("mid-kb-tall")] })
       dispatchKbChange({ targetInset: 200, sequence: 1 })
-      expectAtBottom(h.root)
-      expect(scrollFixture.latest.followingTail).toBe(true)
+      expectPinnedTail(h.root)
     })
   })
 
@@ -1584,21 +1557,19 @@ describe("useConversationScroll", () => {
     const page = capturePageRequest(() => scrollFixture.latest.captureNewerPageAnchor())
     page.attach()
     await page.resolve({ status: "success", window: liveWindow })
-    h.update({
+    appendMessages(h, [message("newer-1"), message("newer-2")], {
       hasMoreNewer: false,
       messageWindow: liveWindow,
-      items: [...h.input.items, message("newer-1"), message("newer-2")],
     })
     expect(scrollFixture.latest.paginationRequestPending).toBe(false)
     expect(scrollFixture.latest.jumpToPresentVisible).toBe(false)
 
     // Scrolling down into the live tail re-attaches smoothly into following.
-    setScrollAndDispatch(h.root, maxScrollOf(h.root))
-    runFrames()
+    scrollAndRun(h.root, maxScrollOf(h.root))
     expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readingTail).toBe(true)
 
-    h.update({ items: [...h.input.items, message("live-after-newer-page")] })
+    appendMessages(h, [message("live-after-newer-page")])
     expectAtBottom(h.root)
   })
 
@@ -1609,14 +1580,7 @@ describe("useConversationScroll", () => {
     onReadingMessage.mockClear()
 
     // Burst of scroll events within a single frame coalesces bookkeeping to 1 rAF flush.
-    act(() => {
-      h.root.scrollTop = 180
-      h.root.dispatchEvent(new Event("scroll"))
-      h.root.scrollTop = 150
-      h.root.dispatchEvent(new Event("scroll"))
-      h.root.scrollTop = 120
-      h.root.dispatchEvent(new Event("scroll"))
-    })
+    dispatchScrollBurst(h.root, [180, 150, 120])
     expect(onReadingMessage).not.toHaveBeenCalled()
     runFrames()
     expect(onReadingMessage).toHaveBeenCalledTimes(1)
@@ -1631,30 +1595,24 @@ describe("useConversationScroll", () => {
 
   it("detaches instead of snapping back when scrollHeight changes or ResizeObserver fires during an upward scroll in following mode", () => {
     const h = mount()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(Math.abs(h.root.scrollTop - maxScrollOf(h.root))).toBeLessThanOrEqual(1)
+    expectPinnedTail(h.root, { abs: true })
 
-    scrollFixture.bodyHeights.set("m12", 260)
-    resize()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    growAndResize("m12", 260)
+    expectPinnedTail(h.root)
 
     scrollFixture.bodyHeights.set("m12", 100)
     setScrollAndDispatch(h.root, Math.max(0, maxScrollOf(h.root)))
     resize()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
 
     scrollFixture.bodyHeights.set("m0", 240)
-    setScrollAndDispatch(h.root, 0)
-    runFrames()
+    scrollAndRun(h.root, 0)
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(h.root.scrollTop).toBe(0)
 
     act(() => { h.root.scrollTo({ top: h.root.scrollHeight }) })
     resize()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
 
     scrollFixture.bodyHeights.set("m1", 260)
     h.root.scrollTop = 0
@@ -1743,98 +1701,79 @@ describe("useConversationScroll", () => {
     { name: "net positive shDelta (+3600 append, -3400 top eviction, drift*shDelta < 0)", appendCount: 18, evictCount: 17 },
     { name: "zero shDelta (+3400 append, -3400 top eviction)", appendCount: 17, evictCount: 17 },
   ])("anchors active touch drag during simultaneous append + top eviction: $name", ({ appendCount, evictCount }) => {
-    const initialItems = makeSizedMessages(40, "m")
-    const h = mount({ items: initialItems, hasMoreNewer: true })
-    // Scroll into the lower half of the window so top eviction removes rows strictly above anchor.
-    h.move(5000)
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    const anchor = captureVisibleAnchor(h.root)
-    const beforeScrollTop = h.root.scrollTop
-
-    // Start an active touch drag downward.
-    fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
-    fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
+    const { h, initialItems, anchor, beforeScrollTop, endTouch } = startActiveTouchDrag({
+      hasMoreNewer: true,
+      moveTo: 5000,
+      startY: 320,
+      moveY: 300,
+    })
 
     const appended = makeSizedMessages(appendCount, "new-")
     h.update({ items: [...initialItems.slice(evictCount), ...appended], hasMoreNewer: true })
 
     expect(h.root.scrollTop).toBeLessThan(beforeScrollTop - 2500)
     expectAnchorStable(h.root, anchor)
-    fireEvent.touchEnd(h.root, { touches: [] })
+    endTouch()
   })
 
   it.each([
     { name: "net positive shDelta (+3600 prepend, -3400 bottom eviction, |drift| > |shDelta|)", prependCount: 18, evictCount: 17 },
     { name: "net negative shDelta (+3400 prepend, -3600 bottom eviction, drift*shDelta < 0)", prependCount: 17, evictCount: 18 },
   ])("anchors active touch drag during simultaneous prepend + bottom eviction: $name", ({ prependCount, evictCount }) => {
-    const initialItems = makeSizedMessages(40, "m")
-    const h = mount({ items: initialItems, hasMoreOlder: true })
-    h.move(800)
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    const anchor = captureVisibleAnchor(h.root)
-    const beforeScrollTop = h.root.scrollTop
-
-    // Start an active touch drag upward.
-    fireEvent.touchStart(h.root, { touches: [{ clientY: 300 }] })
-    fireEvent.touchMove(h.root, { touches: [{ clientY: 320 }] })
+    const { h, initialItems, anchor, beforeScrollTop, endTouch } = startActiveTouchDrag({
+      hasMoreOlder: true,
+      moveTo: 800,
+      startY: 300,
+      moveY: 320,
+    })
 
     const prepended = makeSizedMessages(prependCount, "old-")
     h.update({ items: [...prepended, ...initialItems.slice(0, initialItems.length - evictCount)], hasMoreOlder: true })
 
     expect(h.root.scrollTop).toBeGreaterThan(beforeScrollTop + 2500)
     expectAnchorStable(h.root, anchor)
-    fireEvent.touchEnd(h.root, { touches: [] })
+    endTouch()
   })
 
   it("does not double-count browser scrollTop auto-clamping when shorter append + taller top eviction shrinks maxScroll during active touch drag", () => {
-    const initialItems = makeSizedMessages(40, "m")
-    const h = mount({ items: initialItems, hasMoreNewer: true })
-    // Position near the bottom of the 40-row window so shrinking scrollHeight forces a browser scrollTop auto-clamp.
-    h.move(maxScrollOf(h.root) - 100)
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    const anchor = captureVisibleAnchor(h.root)
-
-    fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
-    fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
+    const { h, initialItems, anchor, endTouch } = startActiveTouchDrag({
+      hasMoreNewer: true,
+      moveTo: (root) => maxScrollOf(root) - 100,
+      startY: 320,
+      moveY: 300,
+    })
 
     // Evict 17 taller rows from top while appending only 8 rows at bottom, shrinking scrollHeight by ~1800px.
     const appended = makeSizedMessages(8, "short-new-")
-    // Simulate real browser behavior: clamp scrollTop to the shrunk maxScroll before layout effect reconciliation.
     installClampingScrollTop(h.root)
-
     h.update({ items: [...initialItems.slice(17), ...appended], hasMoreNewer: true })
 
     expectAnchorStable(h.root, anchor)
-    fireEvent.touchEnd(h.root, { touches: [] })
+    endTouch()
   })
 
   it("keeps anchor pinned during active touch drag when commit clamps scrollTop and row measurement grows maxScroll before layout effect", () => {
-    const initialItems = makeSizedMessages(40, "m")
-    const h = mount({ items: initialItems, hasMoreNewer: true })
-    h.move(maxScrollOf(h.root) - 100)
-    expect(scrollFixture.latest.followingTail).toBe(false)
-    const anchor = captureVisibleAnchor(h.root)
+    const { h, initialItems, anchor, endTouch } = startActiveTouchDrag({
+      hasMoreNewer: true,
+      moveTo: (root) => maxScrollOf(root) - 100,
+      startY: 320,
+      moveY: 300,
+    })
 
-    fireEvent.touchStart(h.root, { touches: [{ clientY: 320 }] })
-    fireEvent.touchMove(h.root, { touches: [{ clientY: 300 }] })
-
-    // Simulate commit shrinking maxScroll enough to clamp scrollTop, then row measurement
-    // growing maxScroll by +84px before useLayoutEffect reconciles.
+    // Commit shrinks maxScroll enough to clamp scrollTop, then measurement grows maxScroll by +84px pre-layoutEffect.
     const appended = makeSizedMessages(8, "grow-new-")
     const clamp = installClampingScrollTop(h.root, 84)
-
     h.update({ items: [...initialItems.slice(17), ...appended], hasMoreNewer: true })
 
     expect(clamp.wasClamped()).toBe(true)
     expectAnchorStable(h.root, anchor)
-    fireEvent.touchEnd(h.root, { touches: [] })
+    endTouch()
   })
 
   it("does not snap scrollTop back to bottom when detach syncLayout runs before onScroll after first wheel or flick away from tail, while preserving hidden-resume anchor restore", () => {
     const h = mount()
     const max = maxScrollOf(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(h.root.scrollTop).toBe(max)
+    expectPinnedTail(h.root, { exact: true })
 
     act(() => {
       h.root.dispatchEvent(new WheelEvent("wheel", { deltaY: -48, bubbles: true }))
@@ -1843,8 +1782,7 @@ describe("useConversationScroll", () => {
     expect(scrollFixture.latest.followingTail).toBe(false)
     expect(h.root.scrollTop).toBe(max - 48)
 
-    setScrollAndDispatch(h.root, max)
-    runFrames()
+    scrollAndRun(h.root, max)
     expect(scrollFixture.latest.followingTail).toBe(true)
 
     act(() => {
@@ -1855,14 +1793,13 @@ describe("useConversationScroll", () => {
     })
     expect(h.root.scrollTop).toBe(max - 36)
 
-    setScrollAndDispatch(h.root, max - 80)
-    runFrames()
+    scrollAndRun(h.root, max - 80)
     expect(scrollFixture.latest.followingTail).toBe(false)
     const detachedTop = h.root.scrollTop
     h.update({ active: false })
     h.root.scrollTop = 0
     h.update({ active: true })
-    expect(Math.abs(h.root.scrollTop - detachedTop)).toBeLessThanOrEqual(1)
+    expectNear(h.root.scrollTop, detachedTop)
   })
 
   it.each([
@@ -1872,12 +1809,11 @@ describe("useConversationScroll", () => {
     const onTakeover = vi.fn()
     const items = makeSizedMessages(24, "m", 200)
     const h = mount({ items, onUserTakeover: onTakeover })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
     const beforeTop = h.root.scrollTop
     const beforeHeight = h.root.scrollHeight
 
-    // Shrink first (browser clamps scrollTop down by shrinkPx), then grow in the same frame before rAF snapshots lastGeometry.
+    // Shrink first (browser clamps scrollTop down by shrinkPx), then grow in the same frame before rAF snapshots.
     const getReads = countScrollHeightReads(h.root)
     const shrunkHeight = beforeHeight - shrinkPx
     scrollFixture.bodyHeights.set("m1", Math.max(20, 200 - Math.min(180, shrinkPx)))
@@ -1890,27 +1826,15 @@ describe("useConversationScroll", () => {
       }
     }
     h.root.scrollTop = Math.max(0, beforeTop - shrinkPx)
-    act(() => {
-      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
-        defer: true,
-        totalSize: shrunkHeight,
-      })
-    })
+    notifyDeferredSize(shrunkHeight)
     expect(getReads()).toBe(0)
 
     scrollFixture.bodyHeights.set("m24", 200 + growPx)
-    act(() => {
-      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
-        defer: true,
-        totalSize: shrunkHeight + growPx,
-      })
-    })
+    notifyDeferredSize(shrunkHeight + growPx)
     expect(getReads()).toBe(0)
 
     runFrames()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // Dragging scrollbar upward beyond clamp envelope still detaches immediately.
     setScrollAndDispatch(h.root, 0)
@@ -1922,35 +1846,27 @@ describe("useConversationScroll", () => {
     const onTakeover = vi.fn()
     const items = makeSizedMessages(24, "m", 200)
     const h = mount({ items, onUserTakeover: onTakeover })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
     const beforeTop = h.root.scrollTop
     const beforeHeight = h.root.scrollHeight
 
     // Shrink by 500px (browser clamps scrollTop by -500px), then grow by +500px back to exact original scrollHeight.
     for (let i = 1; i <= 5; i += 1) scrollFixture.bodyHeights.set(`m${i}`, 100)
     h.root.scrollTop = Math.max(0, beforeTop - 500)
-    act(() => {
-      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true, totalSize: beforeHeight - 500 })
-    })
+    notifyDeferredSize(beforeHeight - 500)
     scrollFixture.bodyHeights.set("m24", 700)
-    act(() => {
-      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({ defer: true, totalSize: beforeHeight })
-    })
+    notifyDeferredSize(beforeHeight)
 
     // Browser delivers scroll event for the clamped scrollTop with shChanged === false.
     setScrollAndDispatch(h.root)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
   })
 
   it("stays pinned at bottom on fenced isOwn scroll with height growth and -0.25px subpixel dip", () => {
     const onTakeover = vi.fn()
     const items = makeMessages(18)
     const h = mount({ items, onUserTakeover: onTakeover })
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
 
     // Trigger a programmatic scroll write (sets writeFence) without clearing fenceClearRaf yet.
     h.stage({ items: [...items, message("m18")] })
@@ -1958,27 +1874,22 @@ describe("useConversationScroll", () => {
     // Grow height + simulate -0.25px subpixel dip while writeFence is active, then dispatch scroll.
     scrollFixture.bodyHeights.set("m18", 280)
     setScrollAndDispatch(h.root, fencedTop - 0.25)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // After fence clears, a -0.25px subpixel dip without upward intent must not detach.
     runFrames()
     const settledTop = h.root.scrollTop
     scrollFixture.bodyHeights.set("m18", 380)
     setScrollAndDispatch(h.root, settledTop - 0.25)
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
   })
 
   it("resumes following tail and re-attaches ResizeObserver when hidden before readReady settles", () => {
     const onTakeover = vi.fn()
     // initialFrames=0 leaves pendingReadReady=true (readReady === false) right after resolveInitialTailEntry.
     const h = mount({ onUserTakeover: onTakeover }, false, undefined, undefined, 0)
-    expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readPositionReady).toBe(false)
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root)
 
     // Hide before readReady settles, simulate display:none resetting scrollTop=0 and replacing [data-message-rows].
     h.stage({ active: false })
@@ -1992,17 +1903,13 @@ describe("useConversationScroll", () => {
 
     // Becoming visible again must restore tail without detaching AND observe the newly replaced rows container.
     h.update({ active: true })
-    expect(scrollFixture.latest.followingTail).toBe(true)
     expect(scrollFixture.latest.readPositionReady).toBe(true)
     expect(scrollFixture.latest.paginationEnabled).toBe(true)
     expect(scrollFixture.latest.underfillEnabled).toBe(true)
-    expect(onTakeover).not.toHaveBeenCalled()
-    expectAtBottom(h.root)
+    expectPinnedTail(h.root, { noTakeover: onTakeover })
 
     // Growing a message inside the newly replaced rows container triggers ResizeObserver and stays pinned.
-    scrollFixture.bodyHeights.set("m13", 320)
-    resize()
-    expect(scrollFixture.latest.followingTail).toBe(true)
-    expectAtBottom(h.root)
+    growAndResize("m13", 320)
+    expectPinnedTail(h.root)
   })
 })

@@ -30,21 +30,14 @@ const apiFetch = vi.hoisted(() => vi.fn())
 const reconcileAccountReadState = vi.hoisted(() => vi.fn())
 const reconcileAccountAttention = vi.hoisted(() => vi.fn())
 
-vi.mock("@/lib/api/client", () => ({
-  apiFetch: (...args: unknown[]) => apiFetch(...args),
-}))
-
+vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
 vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
   reconcileAccountReadState: (...args: unknown[]) => reconcileAccountReadState(...args),
 }))
-
-vi.mock("./use-account-attention", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./use-account-attention")>()
-  return {
-    ...actual,
-    reconcileAccountAttention: (...args: unknown[]) => reconcileAccountAttention(...args),
-  }
-})
+vi.mock("./use-account-attention", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./use-account-attention")>()),
+  reconcileAccountAttention: (...args: unknown[]) => reconcileAccountAttention(...args),
+}))
 
 import {
   confirmReadSurface,
@@ -220,6 +213,90 @@ function projectOtherChannelReaction(queryClient: QueryClient, registry: Communi
   })
 }
 
+const readAck = (revision: number, targetSeq: number, changed = true) => ({ changed, revision, targetSeq })
+const advanceDebounce = (multiplier = 1) => vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS * multiplier)
+const projectReadSeq = (queryClient: QueryClient, lastReadSeq: number, channelId = "channel-1") =>
+  projectReadCoordinatorSnapshot(queryClient, { readStates: [{ channelId, lastReadSeq }] })
+const expectCallReadBody = (callIndex: number, messageId: string) =>
+  expect(apiFetch.mock.calls[callIndex]?.[1]).toEqual(
+    expect.objectContaining({ body: JSON.stringify({ lastReadMessageId: messageId }) }),
+  )
+
+function setupTimeline(
+  confirmedSeq = 0,
+  options?: {
+    channelId?: string
+    releasePolicy?: "flush" | "cancel-uncommitted"
+    ack?: [number, number, boolean?]
+    error?: unknown
+  },
+) {
+  const queryClient = createOwnedClient()
+  if (options?.ack) apiFetch.mockResolvedValue(readAck(...options.ack))
+  if (options?.error !== undefined) apiFetch.mockRejectedValue(options.error)
+  return { queryClient, lease: timelineLease(queryClient, confirmedSeq, options) }
+}
+
+async function setupAttention(
+  scopes: AttentionScopeInput[] = [makeAttentionScope()],
+  items: AttentionItemInput[] = [],
+) {
+  const { queryClient, registry } = await createPreloadedClient()
+  seedAttention(registry, scopes, items)
+  return { queryClient, registry, lease: timelineLease(queryClient) }
+}
+
+async function startInFlightRead(lease: ReturnType<typeof timelineLease>, seq: number) {
+  submitTimeline(lease, seq)
+  await advanceDebounce()
+  return apiFetch.mock.calls.at(-1)?.[1]?.signal as AbortSignal
+}
+
+function deferredPut<T = unknown>() {
+  const req = deferred<T>()
+  apiFetch.mockReturnValueOnce(req.promise)
+  return req
+}
+
+function expectReadPut(messageId: string, channelId = "channel-1") {
+  expect(apiFetch).toHaveBeenCalledWith(
+    `/api/community/channels/${channelId}/read`,
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ lastReadMessageId: messageId }),
+      signal: expect.any(AbortSignal),
+    }),
+  )
+}
+
+function activateTicket(
+  queryClient: QueryClient,
+  ticketId: number,
+  overrides: Partial<Extract<InboxRowTarget, { kind: "channel-direct" }>> = {},
+  receipt = vi.fn(),
+) {
+  const ticket = registerInboxProjectionTicket(queryClient, ticketId, makeInboxTarget(overrides), receipt)
+  activateInboxProjectionTicket(ticket)
+  return { ticket, receipt }
+}
+
+function armFocusedCandidate(queryClient: QueryClient, seq = 4) {
+  return armInboxReadReservationCandidate(queryClient, {
+    channelId: "channel-1",
+    lastMessageAt: "2026-09-27T01:00:00.000Z",
+    seq,
+  })
+}
+
+async function startDeferredReconcileFlush(queryClient: QueryClient) {
+  apiFetch.mockResolvedValue(readAck(20, 4))
+  const reconcile = deferred<void>()
+  reconcileAccountReadState.mockReturnValue(reconcile.promise)
+  const work = flushPendingReadIntents(queryClient)
+  await vi.waitFor(() => expect(reconcileAccountReadState).toHaveBeenCalledOnce())
+  return { reconcile, work }
+}
+
 function setupPromotedInboxTicket(
   queryClient: QueryClient,
   options: { serverId?: string; lastMessageAt?: string; reservedThroughSeq?: number; withTicket?: boolean } = {},
@@ -228,12 +305,16 @@ function setupPromotedInboxTicket(
   const lastMessageAt = options.lastMessageAt ?? "2026-08-27T01:00:00.000Z"
   const receipt = vi.fn()
   if (options.withTicket !== false) {
-    const target = makeInboxTarget({
-      serverId,
-      fingerprint: inboxReadCandidateFingerprint({ channelId: "channel-1", lastMessageAt, openerUnread: false }),
-      ...(options.reservedThroughSeq !== undefined ? { reservedThroughSeq: options.reservedThroughSeq } : {}),
-    })
-    activateInboxProjectionTicket(registerInboxProjectionTicket(queryClient, 1, target, receipt))
+    activateTicket(
+      queryClient,
+      1,
+      {
+        serverId,
+        fingerprint: inboxReadCandidateFingerprint({ channelId: "channel-1", lastMessageAt, openerUnread: false }),
+        ...(options.reservedThroughSeq !== undefined ? { reservedThroughSeq: options.reservedThroughSeq } : {}),
+      },
+      receipt,
+    )
   }
   const reservation = registerInboxReadReservationSurface(queryClient, "channel-1", vi.fn())
   armInboxReadReservationCandidate(queryClient, { channelId: "channel-1", lastMessageAt })
@@ -267,9 +348,7 @@ describe("read coordinator", () => {
   })
 
   it("retains exact normal reading after ACK and failed reconciliation without lowering local progress", async () => {
-    const client = createOwnedClient()
-    const lease = timelineLease(client)
-    apiFetch.mockResolvedValue({ changed: true, revision: 1, targetSeq: 8 })
+    const { queryClient: client, lease } = setupTimeline(0, { ack: [1, 8] })
     reconcileAccountReadState.mockRejectedValue(new Error("readback unavailable"))
     expect(submitTimeline(lease, 8)).toBe(true)
     expect(submitTimeline(lease, 4)).toBe(false)
@@ -283,8 +362,7 @@ describe("read coordinator", () => {
   })
 
   it("does not lend an opener handoff as a viewport reading position", () => {
-    const client = createOwnedClient()
-    const lease = timelineLease(client, 0, { releasePolicy: "cancel-uncommitted" })
+    const { queryClient: client, lease } = setupTimeline(0, { releasePolicy: "cancel-uncommitted" })
     expect(submitTimeline(lease, 8)).toBe(true)
     expect(getLocalReadingPosition(client, "channel-1")).toBeNull()
     releaseReadSurface(lease)
@@ -297,7 +375,10 @@ describe("read coordinator", () => {
     runtime.ws.actions.rememberChannelAccess("server", "channel-1")
     const old = timelineLease(client, 40)
     expect(submitTimeline(old, 80)).toBe(true)
-    client.setQueryData(communityKeys.accountReadStateSnapshot(), { revision: 1, readStates: [{ channelId: "channel-1", lastReadSeq: 80 }] })
+    client.setQueryData(communityKeys.accountReadStateSnapshot(), {
+      revision: 1,
+      readStates: [{ channelId: "channel-1", lastReadSeq: 80 }],
+    })
     runtime.ws.actions.revokeChannelAccess("server", "channel-1")
     runtime.ws.actions.rememberChannelAccess("server", "channel-1")
     expect(getLocalReadingPosition(client, "channel-1")).toBeNull()
@@ -309,8 +390,7 @@ describe("read coordinator", () => {
   })
 
   it("drops local position when its original account retires", () => {
-    const client = createOwnedClient()
-    const lease = timelineLease(client)
+    const { queryClient: client, lease } = setupTimeline()
     expect(submitTimeline(lease, 8)).toBe(true)
     getCommunityDbRegistry(client)!.runtime.ws.actions.activateProfileAccount("replacement")
     expect(getLocalReadingPosition(client, "channel-1")).toBeNull()
@@ -329,42 +409,30 @@ describe("read coordinator", () => {
   })
 
   it("coalesces a visible timeline burst to its maximum target and hands off the returned revision", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: false, revision: 9, targetSeq: 7 })
+    const { queryClient, lease } = setupTimeline(0, { ack: [9, 7, false] })
 
     expect(submitTimeline(lease, 3)).toBe(true)
     expect(submitTimeline(lease, 7)).toBe(true)
     expect(submitTimeline(lease, 5)).toBe(false)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
 
     expect(apiFetch).toHaveBeenCalledTimes(1)
-    expect(apiFetch).toHaveBeenCalledWith(
-      "/api/community/channels/channel-1/read",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({ lastReadMessageId: "message-7" }),
-        signal: expect.any(AbortSignal),
-      }),
-    )
+    expectReadPut("message-7")
     expect(reconcileAccountReadState).toHaveBeenCalledWith(queryClient, { targetRevision: 9 })
     expect(submitTimeline(lease, 7)).toBe(false)
   })
 
   it("rejects hidden submissions without accepting a target", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
+    const { lease } = setupTimeline()
     vi.stubGlobal("document", { visibilityState: "hidden" })
 
     expect(submitTimeline(lease, 4)).toBe(false)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS * 2)
+    await advanceDebounce(2)
     expect(apiFetch).not.toHaveBeenCalled()
   })
 
   it("does not automatically retry terminal responses", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockRejectedValue(new ApiError("forbidden", 403))
+    const { lease } = setupTimeline(0, { error: new ApiError("forbidden", 403) })
 
     submitTimeline(lease, 4)
     await vi.advanceTimersByTimeAsync(10_000)
@@ -372,23 +440,20 @@ describe("read coordinator", () => {
   })
 
   it("clears canonical attention while the read PUT is pending and restores it on failure", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
     const scope = makeAttentionScope({ lastAttentionSeq: 4, attentionCount: 1 })
     const item = makeMentionItem(4, {
       id: "mention:mention-1",
       sourceId: "mention-1",
       createdAt: "2026-09-27T01:00:00.000Z",
     })
-    seedAttention(registry, [scope], [item])
-    const put = deferred()
-    apiFetch.mockReturnValueOnce(put.promise)
+    const { registry, lease } = await setupAttention([scope], [item])
+    const put = deferredPut()
 
-    const lease = timelineLease(queryClient)
     expect(submitTimeline(lease, 4)).toBe(true)
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
     expect(registry.collections.attentionItems.get(item.id)).toBeUndefined()
 
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     expect(apiFetch).toHaveBeenCalledOnce()
     seedAttention(registry, [scope], [item])
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
@@ -402,18 +467,19 @@ describe("read coordinator", () => {
   })
 
   it("advances a coalesced attention fence and restores every cleared target on failure", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
+    const items = [3, 4].map((seq) => makeMentionItem(seq))
+    const scope = makeAttentionScope({ lastAttentionSeq: 4, attentionCount: 2 })
+    const { registry, lease } = await setupAttention([scope], items)
     ingestMessages(
       registry,
       "channel-1",
-      messageSeedFixture("channel-1", [3, 4].map((seq) => ({ id: `message-${seq}`, type: "chat" as const, authorId: "user-2", seq }))),
+      messageSeedFixture(
+        "channel-1",
+        [3, 4].map((seq) => ({ id: `message-${seq}`, type: "chat" as const, authorId: "user-2", seq })),
+      ),
     )
-    const items = [3, 4].map((seq) => makeMentionItem(seq))
-    const scope = makeAttentionScope({ lastAttentionSeq: 4, attentionCount: 2 })
-    seedAttention(registry, [scope], items)
     apiFetch.mockRejectedValueOnce(new ApiError("forbidden", 403))
 
-    const lease = timelineLease(queryClient)
     expect(submitTimeline(lease, 3)).toBe(true)
     expect(registry.collections.attentionScopes.get("channel-1")?.attentionCount).toBe(1)
     expect(registry.collections.attentionItems.get("mention:3")).toBeUndefined()
@@ -423,7 +489,7 @@ describe("read coordinator", () => {
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
     expect(registry.collections.attentionItems.get("mention:4")).toBeUndefined()
 
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     expect(apiFetch).toHaveBeenCalledOnce()
     expect(registry.collections.attentionScopes.get("channel-1")).toMatchObject(scope)
     expect(registry.collections.attentionItems.get("mention:3")).toMatchObject(items[0])
@@ -431,19 +497,17 @@ describe("read coordinator", () => {
   })
 
   it("reconciles canonical attention when a retry succeeds after its fence rolled back", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
     const scope = makeAttentionScope()
-    seedAttention(registry, [scope])
+    const { registry, lease } = await setupAttention([scope])
     apiFetch
       .mockRejectedValueOnce(new ApiError("unavailable", 500))
-      .mockResolvedValueOnce({ changed: true, revision: 9, targetSeq: 4 })
+      .mockResolvedValueOnce(readAck(9, 4))
     reconcileAccountAttention.mockImplementationOnce(async () => {
       seedAttention(registry, [])
     })
 
-    const lease = timelineLease(queryClient)
     expect(submitTimeline(lease, 4)).toBe(true)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
 
     expect(apiFetch).toHaveBeenCalledOnce()
     expect(reconcileAccountAttention).not.toHaveBeenCalled()
@@ -456,14 +520,10 @@ describe("read coordinator", () => {
   })
 
   it("restores its attention transaction without replacing an intervening unrelated canonical fact", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
-    const put = deferred()
-    apiFetch.mockReturnValueOnce(put.promise)
+    const { queryClient, registry, lease } = await setupAttention()
+    const put = deferredPut()
 
-    const lease = timelineLease(queryClient)
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 4)
     projectOtherChannelReaction(queryClient, registry)
 
     put.reject(new ApiError("forbidden", 403))
@@ -473,16 +533,11 @@ describe("read coordinator", () => {
   })
 
   it("keeps canonical attention cleared when a failed request has a newer generation", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry, [makeAttentionScope({ lastUnreadSeq: 3 })])
-    const first = deferred()
-    apiFetch
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(new Promise(() => undefined))
+    const { registry, lease } = await setupAttention([makeAttentionScope({ lastUnreadSeq: 3 })])
+    const first = deferredPut()
+    apiFetch.mockReturnValueOnce(new Promise(() => undefined))
 
-    const lease = timelineLease(queryClient)
-    submitTimeline(lease, 3)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 3)
     submitTimeline(lease, 4)
 
     first.reject(new ApiError("forbidden", 403))
@@ -492,35 +547,29 @@ describe("read coordinator", () => {
   })
 
   it("reconciles canonical attention after a committed read", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
-    apiFetch.mockResolvedValue({ changed: true, revision: 9, targetSeq: 4 })
+    const { registry, lease } = await setupAttention()
+    apiFetch.mockResolvedValue(readAck(9, 4))
     reconcileAccountAttention.mockRejectedValueOnce(new Error("attention unavailable"))
 
-    const lease = timelineLease(queryClient)
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 4)
 
     expect(reconcileAccountAttention).toHaveBeenCalledWith(registry)
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
   })
 
   it("lets an activated Inbox ticket own the pre-observer canonical clear", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
+    const { queryClient, registry, lease } = await setupAttention()
     const lastMessageAt = "2026-09-27T01:00:00.000Z"
-    const target = makeInboxTarget({
+    const targetOverrides = {
       fingerprint: inboxReadCandidateFingerprint({ channelId: "channel-1", lastMessageAt, openerUnread: false }),
       reservedThroughSeq: 4,
-    })
-    const receipt = vi.fn()
+    }
     const reservation = registerInboxReadReservationSurface(queryClient, "channel-1", vi.fn())
     armInboxReadReservationCandidate(queryClient, { channelId: "channel-1", lastMessageAt })
-    activateInboxProjectionTicket(registerInboxProjectionTicket(queryClient, 1, target, receipt))
-    activateInboxProjectionTicket(registerInboxProjectionTicket(queryClient, 2, target, vi.fn()))
+    const { receipt } = activateTicket(queryClient, 1, targetOverrides)
+    activateTicket(queryClient, 2, targetOverrides)
 
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
-    const lease = timelineLease(queryClient)
     const generation = submitReadIntentGeneration(lease, timelineIntent(4))!
     promoteInboxReadReservation(reservation, generation)
     publishInboxProjectionGenerationTerminal(queryClient, generation, "success")
@@ -531,16 +580,18 @@ describe("read coordinator", () => {
 
   it("restores a canceled Inbox ticket and reconciles a conflicted cancellation", async () => {
     const run = async (conflict: boolean) => {
-      const { queryClient, registry } = await createPreloadedClient()
-      seedAttention(registry)
-      const ticket = registerInboxProjectionTicket(queryClient, 1, makeInboxTarget({ reservedThroughSeq: 4 }), vi.fn())
-      activateInboxProjectionTicket(ticket)
+      const { queryClient, registry } = await setupAttention()
+      const { ticket } = activateTicket(queryClient, 1, { reservedThroughSeq: 4 })
       if (conflict) projectOtherChannelReaction(queryClient, registry)
 
       expect(cancelInboxProjectionTicket(ticket)).toBe(true)
       expect(registry.collections.attentionScopes.get("channel-1")?.lastUnreadSeq).toBe(4)
       expect(reconcileAccountAttention).not.toHaveBeenCalled()
-      if (conflict) expect(registry.collections.messages.get("event")?.reactions).toMatchObject([{ emoji: "👍", userIds: ["peer"] }])
+      if (conflict) {
+        expect(registry.collections.messages.get("event")?.reactions).toMatchObject([
+          { emoji: "👍", userIds: ["peer"] },
+        ])
+      }
       disposeInboxReadReservation(queryClient)
     }
 
@@ -550,11 +601,8 @@ describe("read coordinator", () => {
   })
 
   it("commits an active Inbox attention fence on reservation disposal", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
-    activateInboxProjectionTicket(
-      registerInboxProjectionTicket(queryClient, 1, makeInboxTarget({ identity: "dispose", fingerprint: "dispose", reservedThroughSeq: 4 }), vi.fn()),
-    )
+    const { queryClient, registry } = await setupAttention()
+    activateTicket(queryClient, 1, { identity: "dispose", fingerprint: "dispose", reservedThroughSeq: 4 })
 
     disposeInboxReadReservation(queryClient)
     await vi.waitFor(() => expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined())
@@ -563,15 +611,10 @@ describe("read coordinator", () => {
   it.each(["commit", "rollback"] as const)(
     "%s settles a focused WS attention fence at its exact sequence",
     async (terminal) => {
-      const { queryClient, registry } = await createPreloadedClient()
-      seedAttention(registry)
+      const { queryClient, registry } = await setupAttention()
       const lease = registerInboxReadReservationSurface(queryClient, "channel-1", vi.fn())
 
-      expect(armInboxReadReservationCandidate(queryClient, {
-        channelId: "channel-1",
-        lastMessageAt: "2026-09-27T01:00:00.000Z",
-        seq: 4,
-      })).toBe(true)
+      expect(armFocusedCandidate(queryClient, 4)).toBe(true)
       expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
 
       if (terminal === "commit") {
@@ -586,36 +629,27 @@ describe("read coordinator", () => {
   )
 
   it("does not duplicate a focused WS fence already owned by an Inbox ticket", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
-    activateInboxProjectionTicket(
-      registerInboxProjectionTicket(
-        queryClient,
-        1,
-        makeInboxTarget({ identity: "existing-fence", fingerprint: "existing-fence", reservedThroughSeq: 4 }),
-        vi.fn(),
-      ),
-    )
+    const { queryClient, registry } = await setupAttention()
+    activateTicket(queryClient, 1, {
+      identity: "existing-fence",
+      fingerprint: "existing-fence",
+      reservedThroughSeq: 4,
+    })
     registerInboxReadReservationSurface(queryClient, "channel-1", vi.fn())
 
-    expect(armInboxReadReservationCandidate(queryClient, {
-      channelId: "channel-1",
-      lastMessageAt: "2026-09-27T01:00:00.000Z",
-      seq: 4,
-    })).toBe(true)
+    expect(armFocusedCandidate(queryClient, 4)).toBe(true)
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
   })
 
   it("keeps canonical attention restored while a transient retry waits", async () => {
-    const { queryClient, registry } = await createPreloadedClient()
-    seedAttention(registry)
+    const { registry, lease } = await setupAttention()
     apiFetch
       .mockRejectedValueOnce(new ApiError("busy", 503))
       .mockReturnValueOnce(new Promise(() => undefined))
 
-    submitTimeline(timelineLease(queryClient), 4)
+    submitTimeline(lease, 4)
     expect(registry.collections.attentionScopes.get("channel-1")).toBeUndefined()
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     expect(registry.collections.attentionScopes.get("channel-1")?.lastUnreadSeq).toBe(4)
 
     await vi.advanceTimersByTimeAsync(251)
@@ -624,14 +658,13 @@ describe("read coordinator", () => {
   })
 
   it("bounds transient retries, retains dirty intent, and resumes it later", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
+    const { queryClient, lease } = setupTimeline()
     apiFetch
       .mockRejectedValueOnce(new ApiError("offline", 0))
       .mockRejectedValueOnce(new ApiError("busy", 503))
       .mockRejectedValueOnce(new ApiError("busy", 503))
       .mockRejectedValueOnce(new ApiError("busy", 503))
-      .mockResolvedValueOnce({ changed: true, revision: 11, targetSeq: 8 })
+      .mockResolvedValueOnce(readAck(11, 8))
 
     submitTimeline(lease, 8)
     await vi.runAllTimersAsync()
@@ -646,45 +679,36 @@ describe("read coordinator", () => {
   })
 
   it("lets an authoritative snapshot cancel scheduled and in-flight work", async () => {
-    const scheduledClient = createOwnedClient()
-    const scheduledLease = timelineLease(scheduledClient)
-    submitTimeline(scheduledLease, 6)
-    projectReadCoordinatorSnapshot(scheduledClient, { readStates: [{ channelId: "channel-1", lastReadSeq: 6 }] })
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    const scheduled = setupTimeline()
+    submitTimeline(scheduled.lease, 6)
+    projectReadSeq(scheduled.queryClient, 6)
+    await advanceDebounce()
     expect(apiFetch).not.toHaveBeenCalled()
 
-    const inFlightClient = createOwnedClient()
-    const inFlightLease = timelineLease(inFlightClient)
-    const req = deferred()
-    apiFetch.mockReturnValueOnce(req.promise)
-    submitTimeline(inFlightLease, 10)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
-    const signal = apiFetch.mock.calls[0]?.[1]?.signal as AbortSignal
-    projectReadCoordinatorSnapshot(inFlightClient, { readStates: [{ channelId: "channel-1", lastReadSeq: 10 }] })
+    const inFlight = setupTimeline()
+    const req = deferredPut()
+    const signal = await startInFlightRead(inFlight.lease, 10)
+    projectReadSeq(inFlight.queryClient, 10)
     expect(signal.aborted).toBe(true)
-    req.resolve({ changed: true, revision: 12, targetSeq: 10 })
+    req.resolve(readAck(12, 10))
     await Promise.resolve()
     expect(reconcileAccountReadState).not.toHaveBeenCalled()
   })
 
   it("preserves accepted work across a deferred StrictMode-style release and remount", async () => {
-    const queryClient = createOwnedClient()
-    const firstLease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 4, targetSeq: 2 })
+    const { queryClient, lease: firstLease } = setupTimeline(0, { ack: [4, 2] })
     submitTimeline(firstLease, 2)
     releaseReadSurface(firstLease)
 
     const secondLease = timelineLease(queryClient)
     await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     expect(apiFetch).toHaveBeenCalledTimes(1)
     expect(submitTimeline(secondLease, 2)).toBe(false)
   })
 
   it("flushes one accepted target on a real route release and rejects the stale lease", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 4, targetSeq: 3 })
+    const { lease } = setupTimeline(0, { ack: [4, 3] })
 
     expect(submitTimeline(lease, 3)).toBe(true)
     releaseReadSurface(lease)
@@ -692,15 +716,11 @@ describe("read coordinator", () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(apiFetch).toHaveBeenCalledTimes(1)
-    expect(apiFetch).toHaveBeenCalledWith(
-      "/api/community/channels/channel-1/read",
-      expect.objectContaining({ body: JSON.stringify({ lastReadMessageId: "message-3" }) }),
-    )
+    expectReadPut("message-3")
   })
 
   it("cancels an uncommitted navigation-owned opener without flushing it", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient, 0, { channelId: "forum-1", releasePolicy: "cancel-uncommitted" })
+    const { lease } = setupTimeline(0, { channelId: "forum-1", releasePolicy: "cancel-uncommitted" })
     expect(submitReadIntentGeneration(lease, timelineIntent(7, "forum-1", "opener"))).toBe(1)
 
     releaseReadSurface(lease)
@@ -721,11 +741,10 @@ describe("read coordinator", () => {
   })
 
   it("aborts and fences an active navigation-owned mutation on release", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient, 0, { channelId: "forum-1", releasePolicy: "cancel-uncommitted" })
+    const { lease } = setupTimeline(0, { channelId: "forum-1", releasePolicy: "cancel-uncommitted" })
     apiFetch.mockReturnValue(new Promise(() => undefined))
     submitReadIntentGeneration(lease, timelineIntent(7, "forum-1", "opener"))
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     const signal = apiFetch.mock.calls[0]?.[1]?.signal as AbortSignal
 
     releaseReadSurface(lease)
@@ -735,11 +754,13 @@ describe("read coordinator", () => {
   })
 
   it("cancels a navigation-owned retry timer and dirty generation on release", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient, 0, { channelId: "forum-1", releasePolicy: "cancel-uncommitted" })
-    apiFetch.mockRejectedValue(new ApiError("busy", 503))
+    const { lease } = setupTimeline(0, {
+      channelId: "forum-1",
+      releasePolicy: "cancel-uncommitted",
+      error: new ApiError("busy", 503),
+    })
     submitReadIntentGeneration(lease, timelineIntent(7, "forum-1", "opener"))
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
     expect(apiFetch).toHaveBeenCalledOnce()
 
     releaseReadSurface(lease)
@@ -748,48 +769,46 @@ describe("read coordinator", () => {
     expect(apiFetch).toHaveBeenCalledOnce()
   })
 
-  it.each(["snapshot", "surface"] as const)("sends a queued newer target when %s confirmation retires the active request after debounce", async (confirmation) => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch
-      .mockImplementationOnce((_path: string, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
-        options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true })
-      }))
-      .mockResolvedValueOnce({ changed: true, revision: 6, targetSeq: 8 })
+  it.each(["snapshot", "surface"] as const)(
+    "sends a queued newer target when %s confirmation retires the active request after debounce",
+    async (confirmation) => {
+      const { queryClient, lease } = setupTimeline()
+      apiFetch
+        .mockImplementationOnce(
+          (_path: string, options: { signal: AbortSignal }) =>
+            new Promise((_resolve, reject) => {
+              options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), {
+                once: true,
+              })
+            }),
+        )
+        .mockResolvedValueOnce(readAck(6, 8))
 
-    submitTimeline(lease, 3)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
-    const signal = apiFetch.mock.calls[0]?.[1]?.signal as AbortSignal
-    submitTimeline(lease, 8)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
-    expect(apiFetch).toHaveBeenCalledTimes(1)
+      const signal = await startInFlightRead(lease, 3)
+      submitTimeline(lease, 8)
+      await advanceDebounce()
+      expect(apiFetch).toHaveBeenCalledTimes(1)
 
-    if (confirmation === "snapshot") {
-      projectReadCoordinatorSnapshot(queryClient, { readStates: [{ channelId: "channel-1", lastReadSeq: 3 }] })
-    } else {
-      confirmReadSurface(lease, 3)
-    }
-    expect(signal.aborted).toBe(true)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
-    expect(apiFetch).toHaveBeenCalledTimes(2)
-    expect(apiFetch.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ lastReadMessageId: "message-8" }))
-  })
+      if (confirmation === "snapshot") projectReadSeq(queryClient, 3)
+      else confirmReadSurface(lease, 3)
+      expect(signal.aborted).toBe(true)
+      await advanceDebounce()
+      expect(apiFetch).toHaveBeenCalledTimes(2)
+      expectCallReadBody(1, "message-8")
+    },
+  )
 
   it("serializes a newer visible target behind the active request", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const first = deferred()
-    apiFetch
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValueOnce({ changed: true, revision: 6, targetSeq: 8 })
+    const { lease } = setupTimeline()
+    const first = deferredPut()
+    apiFetch.mockResolvedValueOnce(readAck(6, 8))
 
-    submitTimeline(lease, 3)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 3)
     submitTimeline(lease, 8)
     expect(apiFetch).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(100)
-    first.resolve({ changed: true, revision: 5, targetSeq: 3 })
+    first.resolve(readAck(5, 3))
     await vi.advanceTimersByTimeAsync(0)
 
     await vi.advanceTimersByTimeAsync(399)
@@ -797,53 +816,37 @@ describe("read coordinator", () => {
     await vi.advanceTimersByTimeAsync(1)
 
     expect(apiFetch).toHaveBeenCalledTimes(2)
-    expect(apiFetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
-      body: JSON.stringify({ lastReadMessageId: "message-8" }),
-    }))
+    expectCallReadBody(1, "message-8")
   })
 
   it("aborts and fences an in-flight completion on account disposal", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const req = deferred()
-    apiFetch.mockReturnValue(req.promise)
+    const { queryClient, lease } = setupTimeline()
+    const req = deferredPut()
 
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
-    const signal = apiFetch.mock.calls[0]?.[1]?.signal as AbortSignal
+    const signal = await startInFlightRead(lease, 4)
     disposeReadCoordinator(queryClient)
     expect(signal.aborted).toBe(true)
 
-    req.resolve({ changed: true, revision: 7, targetSeq: 4 })
+    req.resolve(readAck(7, 4))
     await Promise.resolve()
     expect(reconcileAccountReadState).not.toHaveBeenCalled()
     expect(submitTimeline(lease, 5)).toBe(false)
   })
 
   it("coalesces visible forum cards through the ordinary channel transport", async () => {
-    const queryClient = createOwnedClient()
-    const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "forum-1" })
-    apiFetch.mockResolvedValue({ changed: true, revision: 8, targetSeq: 12 })
+    const { lease } = setupTimeline(0, { channelId: "forum-1", ack: [8, 12] })
 
     expect(submitReadIntent(lease, timelineIntent(9, "forum-1", "opener"))).toBe(true)
     expect(submitReadIntent(lease, timelineIntent(12, "forum-1", "opener"))).toBe(true)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
 
-    expect(apiFetch).toHaveBeenCalledWith(
-      "/api/community/channels/forum-1/read",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({ lastReadMessageId: "opener-12" }),
-        signal: expect.any(AbortSignal),
-      }),
-    )
+    expectReadPut("opener-12", "forum-1")
     expect(submitReadIntent(lease, timelineIntent(9, "forum-1", "opener"))).toBe(false)
   })
 
   it("treats the ordinary forum channel cursor as card confirmation", async () => {
-    const queryClient = createOwnedClient()
-    const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "forum-1" })
-    projectReadCoordinatorSnapshot(queryClient, { readStates: [{ channelId: "forum-1", lastReadSeq: 12 }] })
+    const { queryClient, lease } = setupTimeline(0, { channelId: "forum-1" })
+    projectReadSeq(queryClient, 12, "forum-1")
     expect(submitReadIntent(lease, timelineIntent(12, "forum-1", "opener"))).toBe(false)
     await vi.runAllTimersAsync()
     expect(apiFetch).not.toHaveBeenCalled()
@@ -914,13 +917,10 @@ describe("read coordinator", () => {
   })
 
   it("absorbs reconciliation failures after a committed read response", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 14, targetSeq: 4 })
+    const { queryClient, lease } = setupTimeline(0, { ack: [14, 4] })
     reconcileAccountReadState.mockRejectedValue(new Error("snapshot unavailable"))
 
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 4)
     await Promise.resolve()
 
     expect(apiFetch).toHaveBeenCalledOnce()
@@ -928,60 +928,45 @@ describe("read coordinator", () => {
   })
 
   it("cancels a queued transient retry when a snapshot confirms its target", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockRejectedValue(new ApiError("busy", 503))
+    const { queryClient, lease } = setupTimeline(0, { error: new ApiError("busy", 503) })
 
-    submitTimeline(lease, 6)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 6)
     expect(apiFetch).toHaveBeenCalledOnce()
 
-    projectReadCoordinatorSnapshot(queryClient, { readStates: [{ channelId: "channel-1", lastReadSeq: 6 }] })
+    projectReadSeq(queryClient, 6)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(apiFetch).toHaveBeenCalledOnce()
   })
 
   it("flushes accepted work before its debounce and consumes only after reconciliation", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 15, targetSeq: 4 })
+    const { queryClient, lease } = setupTimeline(0, { ack: [15, 4] })
 
     submitTimeline(lease, 4)
-    const work = flushPendingReadIntents(queryClient)
-    await expect(work).resolves.toEqual({ consumed: true, cutoff: 1 })
+    await expect(flushPendingReadIntents(queryClient)).resolves.toEqual({ consumed: true, cutoff: 1 })
     expect(apiFetch).toHaveBeenCalledOnce()
     expect(reconcileAccountReadState).toHaveBeenCalledWith(queryClient, { targetRevision: 15 })
   })
 
   it("joins an active attempt and drains only work accepted by its cutoff", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const first = deferred()
-    apiFetch
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValueOnce({ changed: true, revision: 17, targetSeq: 8 })
+    const { queryClient, lease } = setupTimeline()
+    const first = deferredPut()
+    apiFetch.mockResolvedValueOnce(readAck(17, 8))
 
-    submitTimeline(lease, 3)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 3)
     submitTimeline(lease, 8)
     const work = flushPendingReadIntents(queryClient)
-    first.resolve({ changed: true, revision: 16, targetSeq: 3 })
+    first.resolve(readAck(16, 3))
 
     await expect(work).resolves.toEqual({ consumed: true, cutoff: 2 })
     expect(apiFetch).toHaveBeenCalledTimes(2)
-    expect(apiFetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
-      body: JSON.stringify({ lastReadMessageId: "message-8" }),
-    }))
+    expectCallReadBody(1, "message-8")
   })
 
   it("freezes the cutoff and preserves a later intent's original debounce", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const put = deferred()
+    const { queryClient, lease } = setupTimeline()
+    const put = deferredPut()
     const reconcile = deferred<void>()
-    apiFetch
-      .mockReturnValueOnce(put.promise)
-      .mockResolvedValueOnce({ changed: true, revision: 19, targetSeq: 9 })
+    apiFetch.mockResolvedValueOnce(readAck(19, 9))
     reconcileAccountReadState
       .mockReturnValueOnce(reconcile.promise)
       .mockResolvedValue(undefined)
@@ -990,7 +975,7 @@ describe("read coordinator", () => {
     const firstFlush = flushPendingReadIntents(queryClient)
     submitTimeline(lease, 6)
     await vi.advanceTimersByTimeAsync(100)
-    put.resolve({ changed: true, revision: 18, targetSeq: 3 })
+    put.resolve(readAck(18, 3))
     await vi.waitFor(() => expect(reconcileAccountReadState).toHaveBeenCalledOnce())
     submitTimeline(lease, 9)
     reconcile.resolve()
@@ -1002,15 +987,11 @@ describe("read coordinator", () => {
     expect(apiFetch).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(apiFetch).toHaveBeenCalledTimes(2)
-    expect(apiFetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
-      body: JSON.stringify({ lastReadMessageId: "message-9" }),
-    }))
+    expectCallReadBody(1, "message-9")
   })
 
   it("defers Inbox/DM when the owner already queued a later generation", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 20, targetSeq: 4 })
+    const { queryClient, lease } = setupTimeline(0, { ack: [20, 4] })
 
     submitTimeline(lease, 4)
     const work = flushPendingReadIntents(queryClient, { deferInboxDms: () => true })
@@ -1020,9 +1001,7 @@ describe("read coordinator", () => {
   })
 
   it("returns an unconsumed result without waiting through retry backoff", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockRejectedValue(new ApiError("busy", 503))
+    const { queryClient, lease } = setupTimeline(0, { error: new ApiError("busy", 503) })
 
     submitTimeline(lease, 4)
     await expect(flushPendingReadIntents(queryClient)).resolves.toEqual({ consumed: false, cutoff: 1 })
@@ -1030,13 +1009,10 @@ describe("read coordinator", () => {
   })
 
   it("returns unconsumed when a joined active attempt fails", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const req = deferred()
-    apiFetch.mockReturnValue(req.promise)
+    const { queryClient, lease } = setupTimeline()
+    const req = deferredPut()
 
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 4)
     const work = flushPendingReadIntents(queryClient)
     req.reject(new ApiError("busy", 503))
 
@@ -1045,13 +1021,10 @@ describe("read coordinator", () => {
   })
 
   it("fences a rejected mutation completion after disposal", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    const req = deferred()
-    apiFetch.mockReturnValue(req.promise)
+    const { queryClient, lease } = setupTimeline()
+    const req = deferredPut()
 
-    submitTimeline(lease, 4)
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await startInFlightRead(lease, 4)
     disposeReadCoordinator(queryClient)
     req.reject(new Error("aborted"))
     await vi.waitFor(() => expect(reconcileAccountReadState).not.toHaveBeenCalled())
@@ -1060,12 +1033,8 @@ describe("read coordinator", () => {
   it("fences committed read reconciliation after account disposal", async () => {
     const queryClient = createOwnedClient()
     const { generation } = setupPromotedInboxTicket(queryClient, { withTicket: false })
-    apiFetch.mockResolvedValue({ changed: true, revision: 20, targetSeq: 4 })
-    const reconcile = deferred<void>()
-    reconcileAccountReadState.mockReturnValue(reconcile.promise)
+    const { reconcile, work } = await startDeferredReconcileFlush(queryClient)
 
-    const work = flushPendingReadIntents(queryClient)
-    await vi.waitFor(() => expect(reconcileAccountReadState).toHaveBeenCalledOnce())
     disposeReadCoordinator(queryClient)
     reconcile.resolve()
     await expect(work).resolves.toEqual({ consumed: false, cutoff: generation })
@@ -1073,9 +1042,7 @@ describe("read coordinator", () => {
   })
 
   it("does not consume a committed read whose authoritative refresh fails", async () => {
-    const queryClient = createOwnedClient()
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 20, targetSeq: 4 })
+    const { queryClient, lease } = setupTimeline(0, { ack: [20, 4] })
     reconcileAccountReadState.mockRejectedValue(new Error("surface refresh failed"))
 
     submitTimeline(lease, 4)
@@ -1085,12 +1052,8 @@ describe("read coordinator", () => {
   it("publishes success only after the owned Inbox reconciliation settles", async () => {
     const queryClient = createOwnedClient()
     const { receipt, generation } = setupPromotedInboxTicket(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 20, targetSeq: 4 })
-    const reconcile = deferred<void>()
-    reconcileAccountReadState.mockReturnValue(reconcile.promise)
+    const { reconcile, work } = await startDeferredReconcileFlush(queryClient)
 
-    const work = flushPendingReadIntents(queryClient)
-    await vi.waitFor(() => expect(reconcileAccountReadState).toHaveBeenCalled())
     expect(receipt).not.toHaveBeenCalled()
     reconcile.resolve()
     await expect(work).resolves.toEqual({ consumed: true, cutoff: generation })
@@ -1104,7 +1067,7 @@ describe("read coordinator", () => {
     const run = async (mode: "deferred" | "error") => {
       const queryClient = createOwnedClient()
       const { receipt } = setupPromotedInboxTicket(queryClient)
-      apiFetch.mockResolvedValue({ changed: true, revision: 20, targetSeq: 4 })
+      apiFetch.mockResolvedValue(readAck(20, 4))
       if (mode === "error") reconcileAccountReadState.mockRejectedValue(new Error("refresh failed"))
 
       await flushPendingReadIntents(queryClient, mode === "deferred" ? { deferInboxDms: () => true } : undefined)
@@ -1125,39 +1088,35 @@ describe("read coordinator", () => {
     const coordinator = getReadCoordinator(queryClient, "user-1")
     const initialScopesRef = coordinator.state.get().scopes
     let notifications = 0
-    const subscription = coordinator.state.subscribe(() => {
-      notifications += 1
-    })
+    const subscription = coordinator.state.subscribe(() => { notifications += 1 })
+    const expectScopesStable = (expectedNotifications: number) => {
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(expectedNotifications)
+    }
     try {
       const lease = timelineLease(queryClient)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
-      expect(notifications).toBe(0)
+      expectScopesStable(0)
 
       confirmReadSurface(lease, 1)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
-      expect(notifications).toBe(0)
+      expectScopesStable(0)
 
       // Advancing localPosition via flush-policy submit notifies narrow subscribers without cloning scopes.
-      expect(submitReadIntent(lease, { kind: "timeline", channelId: "channel-1", messageId: "m2", seq: 2 })).toBe(true)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
-      expect(notifications).toBe(1)
+      expect(submitReadIntent(lease, timelineIntent(2, "channel-1", "m"))).toBe(true)
+      expectScopesStable(1)
       expect(getLocalReadingPosition(queryClient, "channel-1")?.seq).toBe(2)
 
       // Cancel-uncommitted release or confirm transitions do not clone scopes or wake localPosition subscribers.
       const cancelLease = timelineLease(queryClient, 0, { channelId: "channel-2", releasePolicy: "cancel-uncommitted" })
-      expect(submitReadIntent(cancelLease, { kind: "timeline", channelId: "channel-2", messageId: "m1", seq: 1 })).toBe(true)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
-      expect(notifications).toBe(1)
+      expect(submitReadIntent(cancelLease, timelineIntent(1, "channel-2", "m"))).toBe(true)
+      expectScopesStable(1)
 
       releaseReadSurface(cancelLease)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
-      expect(notifications).toBe(1)
+      expectScopesStable(1)
 
       // Disposing clears scopes in place and notifies subscribers so localPosition resets to null.
       disposeReadCoordinator(queryClient)
-      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expectScopesStable(2)
       expect(initialScopesRef.size).toBe(0)
-      expect(notifications).toBe(2)
       expect(getLocalReadingPosition(queryClient, "channel-1")).toBeNull()
     } finally {
       subscription.unsubscribe()
@@ -1216,11 +1175,10 @@ describe("read coordinator", () => {
 
   it("advances readStateClock and accountAttention contiguously on own PUT /read without HTTP reconciliation when all 6 guards pass", async () => {
     const { queryClient, registry } = await seedContiguousReadClient({ clock: 10, lastUnreadSeq: 4 })
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue({ changed: true, revision: 11, targetSeq: 4 })
+    apiFetch.mockResolvedValue(readAck(11, 4))
 
-    submitReadIntent(lease, timelineIntent(4))
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    submitReadIntent(timelineLease(queryClient), timelineIntent(4))
+    await advanceDebounce()
 
     expect(apiFetch).toHaveBeenCalledOnce()
     expect(reconcileAccountReadState).not.toHaveBeenCalled()
@@ -1234,45 +1192,45 @@ describe("read coordinator", () => {
   })
 
   it.each([
-    { label: "non-contiguous revision", seed: { clock: 10 }, response: { changed: true, revision: 12, targetSeq: 4 } },
-    { label: "invalidated accountAttention (pending channel B)", seed: { clock: 10, attentionInvalidated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
-    { label: "forum parent channel (openerUnread)", seed: { clock: 10, channelType: "forum" as const }, response: { changed: true, revision: 11, targetSeq: 4 } },
-    { label: "partial read (targetSeq < lastUnreadSeq)", seed: { clock: 10, lastUnreadSeq: 6 }, response: { changed: true, revision: 11, targetSeq: 4 } },
-    { label: "unresolved attention item without seq", seed: { clock: 10, unresolvedItem: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
-    { label: "todosTruncated snapshot", seed: { clock: 10, todosTruncated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
-    { label: "attentionTruncated snapshot", seed: { clock: 10, attentionTruncated: true }, response: { changed: true, revision: 11, targetSeq: 4 } },
-  ])("falls back to reconcileAccountReadState when guard fails: $label", async ({ seed, response }) => {
+    { label: "non-contiguous revision", seed: { clock: 10 }, revision: 12 },
+    { label: "invalidated accountAttention (pending channel B)", seed: { clock: 10, attentionInvalidated: true } },
+    { label: "forum parent channel (openerUnread)", seed: { clock: 10, channelType: "forum" as const } },
+    { label: "partial read (targetSeq < lastUnreadSeq)", seed: { clock: 10, lastUnreadSeq: 6 } },
+    { label: "unresolved attention item without seq", seed: { clock: 10, unresolvedItem: true } },
+    { label: "todosTruncated snapshot", seed: { clock: 10, todosTruncated: true } },
+    { label: "attentionTruncated snapshot", seed: { clock: 10, attentionTruncated: true } },
+  ])("falls back to reconcileAccountReadState when guard fails: $label", async ({ seed, revision = 11 }) => {
     const { queryClient } = await seedContiguousReadClient(seed)
-    const lease = timelineLease(queryClient)
-    apiFetch.mockResolvedValue(response)
+    apiFetch.mockResolvedValue(readAck(revision, 4))
 
-    submitReadIntent(lease, timelineIntent(4))
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    submitReadIntent(timelineLease(queryClient), timelineIntent(4))
+    await advanceDebounce()
 
-    expect(reconcileAccountReadState).toHaveBeenCalledWith(queryClient, { targetRevision: response.revision })
+    expect(reconcileAccountReadState).toHaveBeenCalledWith(queryClient, { targetRevision: revision })
   })
 
   it("waitForInFlightOwnReadIfContiguous yields to an active own PUT /read for clock + 1 and returns null otherwise", async () => {
     const { queryClient, registry } = await seedContiguousReadClient({ clock: 10 })
     const lease = timelineLease(queryClient)
-    const read = deferred<{ changed: boolean; revision: number; targetSeq: number }>()
-    apiFetch.mockReturnValue(read.promise)
+    const read = deferredPut<{ changed: boolean; revision: number; targetSeq: number }>()
 
     expect(waitForInFlightOwnReadIfContiguous(queryClient, 11)).toBeNull()
 
     submitReadIntent(lease, timelineIntent(4))
-    await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS)
+    await advanceDebounce()
 
     expect(waitForInFlightOwnReadIfContiguous(queryClient, 12)).toBeNull()
     const wait = waitForInFlightOwnReadIfContiguous(queryClient, 11)
     expect(wait).not.toBeNull()
 
     let settled = false
-    void wait!.then(() => { settled = true })
+    void wait!.then(() => {
+      settled = true
+    })
     await Promise.resolve()
     expect(settled).toBe(false)
 
-    read.resolve({ changed: true, revision: 11, targetSeq: 4 })
+    read.resolve(readAck(11, 4))
     await wait
     expect(settled).toBe(true)
     expect(registry.collections.readStateClock.get("account")?.revision).toBe(11)

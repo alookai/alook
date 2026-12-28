@@ -41,7 +41,6 @@ export const KNOWN_SERVER_THEME_PACK_IDS = [
   "ai-builders",
 ] as const
 
-export type KnownServerThemePackId = (typeof KNOWN_SERVER_THEME_PACK_IDS)[number]
 
 export const SERVER_THEME_MODES = ["inherit", "light", "dark"] as const
 export type ServerThemeMode = (typeof SERVER_THEME_MODES)[number]

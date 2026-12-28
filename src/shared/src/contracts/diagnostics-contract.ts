@@ -89,7 +89,6 @@ export const OwnerDiagnosticReportSchema = z.discriminatedUnion("status", [
   }).strict(),
 ]);
 
-export type DiagnosticReportCreateRequest = z.infer<typeof DiagnosticReportCreateRequestSchema>;
 export type DiagnosticCollectPayload = z.infer<typeof DiagnosticCollectPayloadSchema>;
 export type DiagnosticCollectCommand = z.infer<typeof DiagnosticCollectCommandSchema>;
 export type OwnerDiagnosticReport = z.infer<typeof OwnerDiagnosticReportSchema>;

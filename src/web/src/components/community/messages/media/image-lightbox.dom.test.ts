@@ -10,18 +10,9 @@ vi.mock("@/components/ui/dialog", () => ({
     onOpenChange: (open: boolean) => void
     onOpenChangeComplete: (open: boolean) => void
   }) => React.createElement("div", { "data-testid": "dialog-mock" },
-    React.createElement("button", {
-      "data-dialog-open-change": "true",
-      onClick: () => onOpenChange(true),
-    }),
-    React.createElement("button", {
-      "data-dialog-open-change": "false",
-      onClick: () => onOpenChange(false),
-    }),
-    React.createElement("button", {
-      "data-dialog-close-complete": "",
-      onClick: () => onOpenChangeComplete(false),
-    }),
+    React.createElement("button", { "data-dialog-open-change": "true", onClick: () => onOpenChange(true) }),
+    React.createElement("button", { "data-dialog-open-change": "false", onClick: () => onOpenChange(false) }),
+    React.createElement("button", { "data-dialog-close-complete": "", onClick: () => onOpenChangeComplete(false) }),
     children,
   ),
   DialogContent: ({ children }: { children: React.ReactNode }) => React.createElement("section", null, children),
@@ -34,16 +25,41 @@ import {
   setTransferCapabilitiesOverrideForTest,
 } from "@/lib/transfer"
 
-function renderLightbox(image: React.ComponentProps<typeof ImageLightbox>["image"], onClose = vi.fn()) {
-  return { renderer: render(React.createElement(ImageLightbox, { image, onClose })), onClose }
+const DEFAULT_FRAME_RECT = { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 }
+type LightboxImageInput = NonNullable<React.ComponentProps<typeof ImageLightbox>["image"]>
+
+const renderLightbox = (image: React.ComponentProps<typeof ImageLightbox>["image"], onClose = vi.fn()) => ({
+  renderer: render(React.createElement(ImageLightbox, { image, onClose })),
+  onClose,
+})
+const renderPhoto = (overrides: Partial<LightboxImageInput> = {}, onClose = vi.fn()) =>
+  renderLightbox({ originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo", ...overrides }, onClose)
+const image = (renderer: RenderResult, testId: string) =>
+  renderer.container.querySelector<HTMLImageElement>(`[data-testid="${testId}"]`)!
+const lightboxStage = (renderer: RenderResult) =>
+  renderer.getByTestId(tid.imageLightbox).querySelector<HTMLElement>('[data-alook="image-lightbox-stage"]')!
+
+function renderFramedPhoto(
+  overrides: Partial<LightboxImageInput> = {},
+  rect: Parameters<typeof mockElementGeometry>[1] = DEFAULT_FRAME_RECT,
+) {
+  const result = renderPhoto(overrides)
+  const frame = result.renderer.getByTestId(tid.imageLightbox)
+  mockElementGeometry(frame, rect)
+  return { ...result, frame }
 }
 
-function image(renderer: RenderResult, testId: string): HTMLImageElement {
-  return renderer.container.querySelector<HTMLImageElement>(`[data-testid="${testId}"]`)!
-}
-
-function lightboxStage(renderer: RenderResult) {
-  return renderer.getByTestId(tid.imageLightbox).querySelector<HTMLElement>('[data-alook="image-lightbox-stage"]')!
+function deferredVoid() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => { resolve = done })
+  return {
+    promise,
+    resolveAndFlush: () =>
+      act(async () => {
+        resolve()
+        await promise
+      }),
+  }
 }
 
 function holdClose(stage: HTMLElement) {
@@ -58,12 +74,7 @@ function holdClose(stage: HTMLElement) {
   return { animate, finish, cancel }
 }
 
-function prepareImage(
-  element: HTMLImageElement,
-  width: number,
-  height: number,
-  decode: () => Promise<void>,
-) {
+function prepareImage(element: HTMLImageElement, width: number, height: number, decode: () => Promise<void>) {
   Object.defineProperties(element, {
     decode: { configurable: true, value: decode },
     naturalHeight: { configurable: true, value: height },
@@ -75,17 +86,99 @@ async function loadImage(
   element: HTMLImageElement,
   width: number,
   height: number,
-  decode: () => Promise<void>,
+  decode: () => Promise<void> = () => Promise.resolve(),
 ) {
   prepareImage(element, width, height, decode)
   fireEvent.load(element)
-  await act(async () => {
-    await Promise.resolve()
-  })
+  await act(async () => { await Promise.resolve() })
 }
 
-async function loadThumbnail(renderer: RenderResult, width: number, height: number) {
-  await loadImage(image(renderer, tid.imageLightboxThumbnail), width, height, () => Promise.resolve())
+const loadThumbnail = (renderer: RenderResult, width: number, height: number) =>
+  loadImage(image(renderer, tid.imageLightboxThumbnail), width, height)
+
+function expectOriginalState(renderer: RenderResult, original: HTMLImageElement, state: "pending" | "ready") {
+  expect(original).toHaveAttribute("data-remote-image-state", state)
+  if (state === "pending") expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
+  else expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
+  expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+}
+
+function dispatchWheel(frame: HTMLElement, init: WheelEventInit) {
+  const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init })
+  fireEvent(frame, wheel)
+  return wheel
+}
+
+function pointer(frame: HTMLElement, type: string, id: number, x: number, y: number, button = 0) {
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button })
+  Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: "touch" } })
+  fireEvent(frame, event)
+}
+
+function dragPointer(
+  frame: HTMLElement,
+  id: number,
+  from: [number, number],
+  to: [number, number],
+  options: { up?: boolean; button?: number } = {},
+) {
+  const button = options.button ?? 0
+  pointer(frame, "pointerdown", id, from[0], from[1], button)
+  pointer(frame, "pointermove", id, to[0], to[1], button)
+  if (options.up !== false) pointer(frame, "pointerup", id, to[0], to[1], button)
+}
+
+function pinchPointers(
+  frame: HTMLElement,
+  p1: [[number, number], [number, number]],
+  p2: [[number, number], [number, number]],
+  releaseBoth = false,
+) {
+  pointer(frame, "pointerdown", 1, p1[0][0], p1[0][1])
+  pointer(frame, "pointerdown", 2, p2[0][0], p2[0][1])
+  pointer(frame, "pointermove", 1, p1[1][0], p1[1][1])
+  pointer(frame, "pointermove", 2, p2[1][0], p2[1][1])
+  if (releaseBoth) {
+    pointer(frame, "pointerup", 1, p1[1][0], p1[1][1])
+    pointer(frame, "pointerup", 2, p2[1][0], p2[1][1])
+  }
+}
+
+function installPointerCaptureMock(frame: HTMLElement) {
+  const captures = new Set<number>()
+  const release = vi.fn((id: number) => captures.delete(id))
+  Object.assign(frame, {
+    setPointerCapture: (id: number) => captures.add(id),
+    hasPointerCapture: (id: number) => captures.has(id),
+    releasePointerCapture: release,
+  })
+  return { captures, release }
+}
+
+function installResizeObserverMock() {
+  let resize!: ResizeObserverCallback
+  const disconnect = vi.fn()
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { resize = callback }
+    observe = vi.fn()
+    disconnect = disconnect
+  })
+  return { triggerResize: () => act(() => resize([], {} as ResizeObserver)), disconnect }
+}
+
+function setTransferCaps(enabled: boolean) {
+  setTransferCapabilitiesOverrideForTest({
+    copyText: true,
+    copyImage: enabled,
+    saveImageToPhotos: enabled,
+    saveVideoToPhotos: enabled,
+    saveToFiles: true,
+    shareText: enabled,
+    shareFile: enabled,
+    maxFileBytes: 100 * 1024 * 1024,
+    maxCopyImageBytes: 10 * 1024 * 1024,
+    nativeMobileTransfer: enabled,
+  })
 }
 
 describe("ImageLightbox", () => {
@@ -130,13 +223,12 @@ describe("ImageLightbox", () => {
   })
 
   it("recreates a failed original on online after its old node is removed and fences the old decode", async () => {
-    let finish!: () => void
-    const oldDecode = new Promise<void>((resolve) => { finish = resolve })
-    const { renderer } = renderLightbox({ originalUrl: "/original?v=3&size=640", thumbnailUrl: "/thumbnail", name: "photo" })
+    const oldDecode = deferredVoid()
+    const { renderer } = renderPhoto({ originalUrl: "/original?v=3&size=640" })
     await loadThumbnail(renderer, 640, 480)
     const thumbnail = image(renderer, tid.imageLightboxThumbnail)
     const old = image(renderer, tid.imageLightboxOriginal)
-    prepareImage(old, 640, 480, () => oldDecode)
+    prepareImage(old, 640, 480, () => oldDecode.promise)
     fireEvent.load(old)
     fireEvent.error(old)
     expect(old.isConnected).toBe(false)
@@ -147,11 +239,11 @@ describe("ImageLightbox", () => {
     expect(retried).toHaveAttribute("src", "/original?v=3&size=640")
     expect(image(renderer, tid.imageLightboxThumbnail)).toBe(thumbnail)
 
-    await act(async () => { finish(); await oldDecode })
+    await oldDecode.resolveAndFlush()
     expect(retried).toHaveAttribute("data-remote-image-state", "pending")
     fireEvent.error(old)
     expect(retried).toHaveAttribute("data-remote-image-state", "pending")
-    await loadImage(retried, 640, 480, () => Promise.resolve())
+    await loadImage(retried, 640, 480)
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
     expect(renderer.queryByTestId(tid.imageLightboxError)).not.toBeInTheDocument()
     fireEvent(window, new Event("online"))
@@ -159,15 +251,8 @@ describe("ImageLightbox", () => {
   })
 
   it("keeps one region and both known dimension caps through decode", async () => {
-    let resolveDecode!: () => void
-    const decodePromise = new Promise<void>((resolve) => { resolveDecode = resolve })
-    const { renderer } = renderLightbox({
-      originalUrl: "/original",
-      thumbnailUrl: "/thumbnail",
-      name: "photo",
-      width: 800,
-      height: 450,
-    })
+    const decode = deferredVoid()
+    const { renderer } = renderPhoto({ width: 800, height: 450 })
     const frame = renderer.getByTestId(tid.imageLightbox)
     const thumbnail = image(renderer, tid.imageLightboxThumbnail)
     const original = image(renderer, tid.imageLightboxOriginal)
@@ -177,30 +262,20 @@ describe("ImageLightbox", () => {
     expect(thumbnail).toHaveStyle({ maxWidth: "800px", maxHeight: "450px" })
     expect(original).toHaveStyle({ maxWidth: "800px", maxHeight: "450px" })
     expect(frame).toHaveAttribute("data-native-context-menu", "true")
-
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeDisabled()
-
-    expect(renderer.getByTestId(tid.imageLightboxLoading))
-      .toHaveTextContent("Loading original image")
+    expect(renderer.getByTestId(tid.imageLightboxLoading)).toHaveTextContent("Loading original image")
 
     await loadThumbnail(renderer, 200, 112)
     expect(renderer.queryByTestId(tid.imageLightboxLoading)).not.toBeInTheDocument()
     expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toHaveTextContent("Loading original…")
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
 
-    prepareImage(original, 800, 450, () => decodePromise)
+    prepareImage(original, 800, 450, () => decode.promise)
     fireEvent.load(original)
-    expect(original).toHaveAttribute("data-remote-image-state", "pending")
-    expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expectOriginalState(renderer, original, "pending")
 
-    await act(async () => {
-      resolveDecode()
-      await decodePromise
-    })
-    expect(original).toHaveAttribute("data-remote-image-state", "ready")
-    expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    await decode.resolveAndFlush()
+    expectOriginalState(renderer, original, "ready")
 
     expect(renderer.getByTestId(tid.imageLightbox)).toBe(frame)
     expect(frame.style.width).toBe("")
@@ -210,21 +285,13 @@ describe("ImageLightbox", () => {
   })
 
   it("keeps the thumbnail and retries only the failed original", async () => {
-    const { renderer } = renderLightbox({
-      originalUrl: "/original",
-      thumbnailUrl: "/thumbnail",
-      name: "photo",
-      width: 640,
-      height: 480,
-    })
+    const { renderer } = renderPhoto({ width: 640, height: 480 })
     await loadThumbnail(renderer, 640, 480)
     fireEvent.error(image(renderer, tid.imageLightboxOriginal))
 
     expect(renderer.queryAllByTestId(tid.imageLightboxOriginal)).toHaveLength(0)
     expect(image(renderer, tid.imageLightboxThumbnail)).toHaveAttribute("src", "/thumbnail")
-
-    expect(renderer.getByTestId(tid.imageLightboxError))
-      .toHaveTextContent("Failed to load original image")
+    expect(renderer.getByTestId(tid.imageLightboxError)).toHaveTextContent("Failed to load original image")
     expect(renderer.getByTestId(tid.imageLightboxRetry)).toHaveTextContent("Retry")
 
     fireEvent.click(renderer.getByTestId(tid.imageLightboxRetry))
@@ -232,14 +299,13 @@ describe("ImageLightbox", () => {
     expect(retriedOriginal).toHaveAttribute("src", "/original")
     expect(renderer.queryAllByTestId(tid.imageLightboxError)).toHaveLength(0)
 
-    await loadImage(retriedOriginal, 640, 480, () => Promise.resolve())
+    await loadImage(retriedOriginal, 640, 480)
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
   })
 
   it("learns legacy dimension caps after decode without replacing the region", async () => {
-    let resolveDecode!: () => void
-    const decodePromise = new Promise<void>((resolve) => { resolveDecode = resolve })
-    const { renderer } = renderLightbox({
+    const decode = deferredVoid()
+    const { renderer } = renderPhoto({
       originalUrl: "/legacy-original",
       thumbnailUrl: "/legacy-thumbnail",
       name: "legacy",
@@ -251,32 +317,22 @@ describe("ImageLightbox", () => {
     expect(renderer.getByTestId(tid.imageLightbox)).toBe(frame)
 
     const original = image(renderer, tid.imageLightboxOriginal)
-    prepareImage(original, 1000, 500, () => decodePromise)
+    prepareImage(original, 1000, 500, () => decode.promise)
     fireEvent.load(original)
     expect(original.style.maxWidth).toBe("")
-    expect(original).toHaveAttribute("data-remote-image-state", "pending")
-    expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expectOriginalState(renderer, original, "pending")
 
-    await act(async () => {
-      resolveDecode()
-      await decodePromise
-    })
+    await decode.resolveAndFlush()
     expect(renderer.getByTestId(tid.imageLightbox)).toBe(frame)
     expect(frame.style.width).toBe("")
     expect(frame.style.aspectRatio).toBe("")
     expect(original).toHaveStyle({ maxWidth: "1000px", maxHeight: "500px" })
     expect(image(renderer, tid.imageLightboxThumbnail)).toHaveStyle({ maxWidth: "1000px", maxHeight: "500px" })
-    expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expectOriginalState(renderer, original, "ready")
   })
 
   it("treats a decode failure like an original load failure", async () => {
-    const { renderer } = renderLightbox({
-      originalUrl: "/original",
-      thumbnailUrl: "/thumbnail",
-      name: "photo",
-    })
+    const { renderer } = renderPhoto()
     await loadThumbnail(renderer, 640, 480)
     await loadImage(
       image(renderer, tid.imageLightboxOriginal),
@@ -285,23 +341,15 @@ describe("ImageLightbox", () => {
       () => Promise.reject(new Error("decode failed")),
     )
     expect(renderer.getByTestId(tid.imageLightboxError)).toBeInTheDocument()
-
   })
 
   it("ignores late load, decode, and error callbacks from a retried attempt", async () => {
-    let resolveOldDecode!: () => void
-    const oldDecode = new Promise<void>((resolve) => { resolveOldDecode = resolve })
-    const { renderer } = renderLightbox({
-      originalUrl: "/original",
-      thumbnailUrl: "/thumbnail",
-      name: "photo",
-      width: 640,
-      height: 480,
-    })
+    const oldDecode = deferredVoid()
+    const { renderer } = renderPhoto({ width: 640, height: 480 })
     await loadThumbnail(renderer, 640, 480)
     const oldOriginal = image(renderer, tid.imageLightboxOriginal)
 
-    prepareImage(oldOriginal, 640, 480, () => oldDecode)
+    prepareImage(oldOriginal, 640, 480, () => oldDecode.promise)
     fireEvent.load(oldOriginal)
     fireEvent.error(oldOriginal)
     fireEvent.click(renderer.getByTestId(tid.imageLightboxRetry))
@@ -309,28 +357,18 @@ describe("ImageLightbox", () => {
 
     fireEvent.error(oldOriginal)
     expect(renderer.queryAllByTestId(tid.imageLightboxError)).toHaveLength(0)
-    expect(retriedOriginal).toHaveAttribute("data-remote-image-state", "pending")
-    expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    expectOriginalState(renderer, retriedOriginal, "pending")
 
-    await act(async () => {
-      resolveOldDecode()
-      await oldDecode
-    })
-    expect(retriedOriginal).toHaveAttribute("data-remote-image-state", "pending")
-    expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    await oldDecode.resolveAndFlush()
+    expectOriginalState(renderer, retriedOriginal, "pending")
 
-    await loadImage(retriedOriginal, 640, 480, () => Promise.resolve())
-    expect(retriedOriginal).toHaveAttribute("data-remote-image-state", "ready")
-    expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
-    expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+    await loadImage(retriedOriginal, 640, 480)
+    expectOriginalState(renderer, retriedOriginal, "ready")
   })
 
   it("shows an explicit original-loading fallback when no thumbnail exists", () => {
     const { renderer } = renderLightbox({ originalUrl: "/original", name: "legacy" })
-    expect(renderer.getByTestId(tid.imageLightboxLoading))
-      .toHaveTextContent("Loading original image")
+    expect(renderer.getByTestId(tid.imageLightboxLoading)).toHaveTextContent("Loading original image")
     expect(renderer.getByTestId(tid.imageLightbox).style.aspectRatio).toBe("")
   })
 
@@ -342,17 +380,17 @@ describe("ImageLightbox", () => {
     await act(async () => vi.advanceTimersByTime(30_000))
     expect(renderer.getByTestId(tid.imageLightboxLoading)).toBe(loading)
     expect(renderer.queryByTestId(tid.imageLightboxError)).not.toBeInTheDocument()
-    await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600, () => Promise.resolve())
+    await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600)
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
     expect(renderer.queryByTestId(tid.imageLightboxLoading)).not.toBeInTheDocument()
   })
 
   it("enables original controls independently of a pending or late thumbnail", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    const { renderer } = renderLightbox({ originalUrl: "/original", thumbnailUrl: "/stalled-thumbnail", name: "Photo" })
+    const { renderer } = renderPhoto({ thumbnailUrl: "/stalled-thumbnail", name: "Photo" })
     await act(async () => vi.advanceTimersByTime(30_000))
     expect(image(renderer, tid.imageLightboxThumbnail)).toHaveAttribute("data-remote-image-state", "pending")
-    await loadImage(image(renderer, tid.imageLightboxOriginal), 1200, 600, () => Promise.resolve())
+    await loadImage(image(renderer, tid.imageLightboxOriginal), 1200, 600)
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
     expect(image(renderer, tid.imageLightboxThumbnail)).toHaveAttribute("data-remote-image-state", "pending")
     expect(renderer.queryByTestId(tid.imageLightboxLoading)).not.toBeInTheDocument()
@@ -367,27 +405,21 @@ describe("ImageLightbox", () => {
     vi.stubGlobal("cancelAnimationFrame", vi.fn())
 
     try {
-      const { renderer } = renderLightbox({
-        originalUrl: "/original",
+      const { renderer } = renderPhoto({
         thumbnailUrl: "/cold-thumbnail",
         name: "cold",
         width: 1200,
         height: 630,
       })
-      const frame = () => renderer.getByTestId(tid.imageLightbox)
       const original = image(renderer, tid.imageLightboxOriginal)
 
       expect(renderer.getByTestId(tid.imageLightboxLoading)).toBeInTheDocument()
       await loadThumbnail(renderer, 512, 269)
 
       expect(renderer.queryByTestId(tid.imageLightboxLoading)).not.toBeInTheDocument()
-      expect(renderer.getByTestId(tid.imageLightboxOriginalLoading)).toBeVisible()
-      expect(original).toHaveAttribute("data-remote-image-state", "pending")
-      expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
-      await loadImage(original, 1200, 630, () => Promise.resolve())
-      expect(original).toHaveAttribute("data-remote-image-state", "ready")
-      expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
-      expect(renderer.getByRole("button", { name: "Zoom in" })).toBeEnabled()
+      expectOriginalState(renderer, original, "pending")
+      await loadImage(original, 1200, 630)
+      expectOriginalState(renderer, original, "ready")
 
       expect(schedule).not.toHaveBeenCalled()
     } finally {
@@ -533,17 +565,11 @@ describe("ImageLightbox", () => {
   it("swipes fitted images left to next and right to previous, clamps at ends, and ignores short drags, pinches, or cancellations", async () => {
     const { renderer, onClose } = renderLightbox({ ...gallery[0], images: gallery })
     let frame = renderer.getByTestId(tid.imageLightbox)
-    pointer(frame, "pointerdown", 1, 200, 200)
-    pointer(frame, "pointermove", 1, 300, 205)
-    pointer(frame, "pointerup", 1, 300, 205)
+    dragPointer(frame, 1, [200, 200], [300, 205])
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/a")
-    pointer(frame, "pointerdown", 1, 300, 200)
-    pointer(frame, "pointermove", 1, 270, 200)
-    pointer(frame, "pointerup", 1, 270, 200)
+    dragPointer(frame, 1, [300, 200], [270, 200])
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/a")
-    pointer(frame, "pointerdown", 1, 300, 200)
-    pointer(frame, "pointermove", 1, 200, 205)
-    pointer(frame, "pointerup", 1, 200, 205)
+    dragPointer(frame, 1, [300, 200], [200, 205])
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
     frame = renderer.getByTestId(tid.imageLightbox)
     pointer(frame, "pointerdown", 1, 300, 200)
@@ -555,9 +581,7 @@ describe("ImageLightbox", () => {
     pointer(frame, "pointerdown", 1, 300, 200)
     pointer(frame, "pointercancel", 1, 200, 200)
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
-    pointer(frame, "pointerdown", 1, 200, 200)
-    pointer(frame, "pointermove", 1, 300, 205)
-    pointer(frame, "pointerup", 1, 300, 205)
+    dragPointer(frame, 1, [200, 200], [300, 205])
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/a")
     expect(onClose).not.toHaveBeenCalled()
   })
@@ -573,24 +597,21 @@ describe("ImageLightbox", () => {
   })
 
   async function readyPreview(width = 800, height = 600, legacy = false) {
-    const result = renderLightbox({ originalUrl: "/zoom-original", thumbnailUrl: "/zoom-thumbnail", name: "detail", ...(legacy ? {} : { width, height }) })
-    const frame = result.renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 })
-    await loadImage(image(result.renderer, tid.imageLightboxOriginal), width, height, () => Promise.resolve())
-    return { ...result, frame, original: image(result.renderer, tid.imageLightboxOriginal) }
-  }
-
-  function pointer(frame: HTMLElement, type: string, id: number, x: number, y: number, button = 0) {
-    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button })
-    Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: "touch" } })
-    fireEvent(frame, event)
+    const result = renderFramedPhoto({
+      originalUrl: "/zoom-original",
+      thumbnailUrl: "/zoom-thumbnail",
+      name: "detail",
+      ...(legacy ? {} : { width, height }),
+    })
+    const original = image(result.renderer, tid.imageLightboxOriginal)
+    await loadImage(original, width, height)
+    return { ...result, original }
   }
 
   it("zooms around the wheel pointer without moving the frame or zooming the page", async () => {
     const { frame, original, renderer } = await readyPreview()
     const frameStyle = frame.getAttribute("style")
-    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 400, clientY: 250, deltaY: -Math.log(2) / 0.002 })
-    fireEvent(frame, wheel)
+    const wheel = dispatchWheel(frame, { clientX: 400, clientY: 250, deltaY: -Math.log(2) / 0.002 })
     expect(wheel.defaultPrevented).toBe(true)
     expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
     expect(original.style.transform).toBe("translate(-100px, 0px) scale(2)")
@@ -602,16 +623,9 @@ describe("ImageLightbox", () => {
 
   it("allows dragging beyond the image region and ignores a right-button drag", async () => {
     const { frame, original, renderer } = await readyPreview()
-    const captures = new Set<number>()
-    const release = vi.fn((id: number) => captures.delete(id))
-    Object.assign(frame, {
-      setPointerCapture: (id: number) => captures.add(id),
-      hasPointerCapture: (id: number) => captures.has(id),
-      releasePointerCapture: release,
-    })
+    const { captures, release } = installPointerCaptureMock(frame)
     fireEvent.doubleClick(frame, { clientX: 300, clientY: 250 })
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 2000, 1800)
+    dragPointer(frame, 1, [300, 250], [2000, 1800], { up: false })
     expect(original.style.transform).toBe("translate(1700px, 1550px) scale(2)")
     pointer(frame, "pointerup", 1, 2000, 1800)
     expect(release).toHaveBeenCalledWith(1)
@@ -619,8 +633,7 @@ describe("ImageLightbox", () => {
     pointer(frame, "pointermove", 1, 100, 100)
     expect(original.style.transform).toBe("translate(1700px, 1550px) scale(2)")
     fireEvent.click(renderer.getByRole("button", { name: "Fit image" }))
-    pointer(frame, "pointerdown", 2, 300, 250, 2)
-    pointer(frame, "pointermove", 2, 500, 400, 2)
+    dragPointer(frame, 2, [300, 250], [500, 400], { up: false, button: 2 })
     expect(original.style.transform).toBe("translate(0px, 0px) scale(1)")
   })
 
@@ -632,8 +645,7 @@ describe("ImageLightbox", () => {
   ])("freely pans a $name without fitted-bitmap bounds", async ({ width, height, legacy }) => {
     const { frame, original } = await readyPreview(width, height, legacy)
     fireEvent.doubleClick(frame, { clientX: 300, clientY: 250 })
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 2000, 1800)
+    dragPointer(frame, 1, [300, 250], [2000, 1800], { up: false })
     expect(original.style.transform).toBe("translate(1700px, 1550px) scale(2)")
     pointer(frame, "pointermove", 1, -2000, -1800)
     expect(original.style.transform).toBe("translate(-2300px, -2050px) scale(2)")
@@ -641,10 +653,7 @@ describe("ImageLightbox", () => {
 
   it("pinches with two pointers, continues panning with one, and stops on cancellation", async () => {
     const { frame, original } = await readyPreview()
-    pointer(frame, "pointerdown", 1, 250, 250)
-    pointer(frame, "pointerdown", 2, 350, 250)
-    pointer(frame, "pointermove", 1, 200, 250)
-    pointer(frame, "pointermove", 2, 400, 250)
+    pinchPointers(frame, [[250, 250], [200, 250]], [[350, 250], [400, 250]])
     expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
     expect(original.style.transform).toBe("translate(0px, 0px) scale(2)")
     pointer(frame, "pointerup", 1, 200, 250)
@@ -678,9 +687,7 @@ describe("ImageLightbox", () => {
 
   it("recovers a freely translated fit and ignores nonrepresentable zoom transforms", async () => {
     const { frame, original, renderer } = await readyPreview()
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 800, 750)
-    pointer(frame, "pointerup", 1, 800, 750)
+    dragPointer(frame, 1, [300, 250], [800, 750])
     expect(original.style.transform).toBe("translate(500px, 500px) scale(1)")
     expect(renderer.getByRole("button", { name: "Fit image" })).toBeEnabled()
     fireEvent.click(renderer.getByRole("button", { name: "Fit image" }))
@@ -718,8 +725,7 @@ describe("ImageLightbox", () => {
   it("does not intercept wheel or enable zoom until the original is decoded", async () => {
     const { renderer } = renderLightbox({ originalUrl: "/pending-original", name: "pending" })
     const frame = renderer.getByTestId(tid.imageLightbox)
-    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 })
-    fireEvent(frame, wheel)
+    const wheel = dispatchWheel(frame, { deltaY: -100 })
     expect(wheel.defaultPrevented).toBe(false)
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeDisabled()
     expect(renderer.getByTestId(tid.imageLightboxLoading)).toBeVisible()
@@ -732,43 +738,29 @@ describe("ImageLightbox", () => {
   })
 
   it("preserves free pan on resize, cancels its drag, and disconnects on close", async () => {
-    let resize!: ResizeObserverCallback
-    const disconnect = vi.fn()
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: ResizeObserverCallback) { resize = callback }
-      observe = vi.fn()
-      disconnect = disconnect
-    })
+    const { triggerResize, disconnect } = installResizeObserverMock()
     const { frame, original, renderer } = await readyPreview()
     fireEvent.doubleClick(frame, { clientX: 300, clientY: 250 })
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 1000, 1000)
+    dragPointer(frame, 1, [300, 250], [1000, 1000], { up: false })
     mockElementGeometry(frame, { left: 100, top: 100, width: 200, height: 150 })
-    act(() => resize([], {} as ResizeObserver))
+    triggerResize()
     expect(original.style.transform).toBe("translate(700px, 750px) scale(2)")
     pointer(frame, "pointermove", 1, 1200, 1200)
     expect(original.style.transform).toBe("translate(700px, 750px) scale(2)")
     renderer.unmount()
     expect(disconnect).toHaveBeenCalledOnce()
-    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 })
-    fireEvent(frame, wheel)
+    const wheel = dispatchWheel(frame, { deltaY: -100 })
     expect(wheel.defaultPrevented).toBe(false)
   })
 
   it("preserves portrait pan after an orientation change without reloading the image", async () => {
-    let resize!: ResizeObserverCallback
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: ResizeObserverCallback) { resize = callback }
-      observe = vi.fn()
-      disconnect = vi.fn()
-    })
+    const { triggerResize } = installResizeObserverMock()
     const { frame, original, renderer } = await readyPreview(100, 400)
     fireEvent.doubleClick(frame, { clientX: 300, clientY: 250 })
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 1000, 1000)
+    dragPointer(frame, 1, [300, 250], [1000, 1000], { up: false })
     expect(original.style.transform).toBe("translate(700px, 750px) scale(2)")
     mockElementGeometry(frame, { left: 100, top: 100, width: 600, height: 200 })
-    act(() => resize([], {} as ResizeObserver))
+    triggerResize()
     expect(original.style.transform).toBe("translate(700px, 750px) scale(2)")
     expect(image(renderer, tid.imageLightboxOriginal)).toBe(original)
     expect(original).toHaveAttribute("data-remote-image-state", "ready")
@@ -788,9 +780,7 @@ describe("ImageLightbox", () => {
     fireEvent.click(renderer.getByRole("toolbar", { name: "Image controls" }))
     expect(onClose).not.toHaveBeenCalled()
 
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 160, 250)
-    pointer(frame, "pointerup", 1, 160, 250)
+    dragPointer(frame, 1, [300, 250], [160, 250])
     fireEvent.click(frame, { clientX: 160, clientY: 250 })
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.click(renderer.getByRole("button", { name: "Fit image" }))
@@ -811,8 +801,7 @@ describe("ImageLightbox", () => {
     expect(original.style.userSelect).toBe("auto")
     expect(frame).toHaveAttribute("data-native-context-menu", "true")
 
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 303, 252)
+    dragPointer(frame, 1, [300, 250], [303, 252], { up: false })
     expect(original.style.transform).toBe("translate(0px, 0px) scale(1)")
 
     const context = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 303, clientY: 252 })
@@ -828,26 +817,23 @@ describe("ImageLightbox", () => {
     const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:lightbox-image")
     const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(new Uint8Array([137, 80, 78, 71]), {
-      status: 200,
-      headers: { "content-type": "image/png" },
-    }))
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      }),
+    )
     try {
       const { renderer } = renderLightbox({ ...gallery[0], images: gallery })
-      const downloadBtn = renderer.getByRole("button", { name: "Download first" })
-
-      fireEvent.click(downloadBtn)
-      await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
-      expect(fetchMock).toHaveBeenCalledWith("/a", expect.objectContaining({ credentials: "same-origin" }))
-      expect(anchorClick.mock.contexts[0]).toMatchObject({ href: "blob:lightbox-image", download: "first" })
-
+      const expectDownload = async (label: string, url: string, download: string, index: number) => {
+        fireEvent.click(renderer.getByRole("button", { name: label }))
+        await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(index + 1))
+        expect(fetchMock).toHaveBeenCalledWith(url, expect.objectContaining({ credentials: "same-origin" }))
+        expect(anchorClick.mock.contexts[index]).toMatchObject({ href: "blob:lightbox-image", download })
+      }
+      await expectDownload("Download first", "/a", "first", 0)
       fireEvent.click(renderer.getByRole("button", { name: "Next image" }))
-      const nextDownloadBtn = renderer.getByRole("button", { name: "Download second" })
-
-      fireEvent.click(nextDownloadBtn)
-      await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(2))
-      expect(fetchMock).toHaveBeenCalledWith("/b", expect.objectContaining({ credentials: "same-origin" }))
-      expect(anchorClick.mock.contexts[1]).toMatchObject({ href: "blob:lightbox-image", download: "second" })
+      await expectDownload("Download second", "/b", "second", 1)
       expect(createObjectUrl).toHaveBeenCalledTimes(2)
       expect(revokeObjectUrl).not.toHaveBeenCalled()
     } finally {
@@ -859,15 +845,13 @@ describe("ImageLightbox", () => {
   })
 
   it("unlocks progressive zoom, pan, wheel, pinch, double-click, keyboard, and toolbar controls on thumbnail while showing the loading pill", async () => {
-    const { renderer } = renderLightbox({
+    const { renderer, frame } = renderFramedPhoto({
       originalUrl: "/slow-original",
       thumbnailUrl: "/fast-thumbnail",
       name: "progressive",
       width: 1200,
       height: 800,
     })
-    const frame = renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 })
 
     expect(renderer.getByRole("button", { name: "Zoom in" })).toBeDisabled()
     expect(renderer.getByRole("button", { name: "Zoom out" })).toBeDisabled()
@@ -903,8 +887,7 @@ describe("ImageLightbox", () => {
     expect(frame.dataset.zoomScale).toBe("1")
 
     // Wheel zoom around pointer
-    const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true, clientX: 400, clientY: 250, deltaY: -Math.log(2) / 0.002 })
-    fireEvent(frame, wheel)
+    const wheel = dispatchWheel(frame, { clientX: 400, clientY: 250, deltaY: -Math.log(2) / 0.002 })
     expect(wheel.defaultPrevented).toBe(true)
     expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
     expect(thumbnail.style.transform).toBe("translate(-100px, 0px) scale(2)")
@@ -916,9 +899,7 @@ describe("ImageLightbox", () => {
     expect(frame.dataset.zoomScale).toBe("2")
 
     // Pointer pan on thumbnail
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 350, 280)
-    pointer(frame, "pointerup", 1, 350, 280)
+    dragPointer(frame, 1, [300, 250], [350, 280])
     expect(thumbnail.style.transform).toBe("translate(50px, 30px) scale(2)")
 
     // Keyboard pan, zoom, and fit
@@ -930,18 +911,13 @@ describe("ImageLightbox", () => {
     expect(thumbnail.style.transform).toBe("translate(0px, 0px) scale(1)")
 
     // Two-finger pinch zoom on thumbnail
-    pointer(frame, "pointerdown", 1, 250, 250)
-    pointer(frame, "pointerdown", 2, 350, 250)
-    pointer(frame, "pointermove", 1, 200, 250)
-    pointer(frame, "pointermove", 2, 400, 250)
-    pointer(frame, "pointerup", 1, 200, 250)
-    pointer(frame, "pointerup", 2, 400, 250)
+    pinchPointers(frame, [[250, 250], [200, 250]], [[350, 250], [400, 250]], true)
     expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
   })
 
   it("swaps HD original in place without resetting zoom, dropping an active drag, or replaying open flight", async () => {
     const originRect = { left: 20, top: 30, width: 120, height: 90 }
-    const { renderer } = renderLightbox({
+    const { renderer, frame } = renderFramedPhoto({
       key: "swap:0",
       originalUrl: "/hd-original",
       thumbnailUrl: "/hd-thumbnail",
@@ -950,20 +926,12 @@ describe("ImageLightbox", () => {
       height: 900,
       originRect,
     })
-    const frame = renderer.getByTestId(tid.imageLightbox)
     const stage = lightboxStage(renderer)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 })
-
-    const animate = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn(), finished: Promise.resolve() }) as unknown as Animation)
+    const animate = vi.fn(
+      () => ({ cancel: vi.fn(), addEventListener: vi.fn(), finished: Promise.resolve() }) as unknown as Animation,
+    )
     stage.animate = animate
-
-    const captures = new Set<number>()
-    const release = vi.fn((id: number) => captures.delete(id))
-    Object.assign(frame, {
-      setPointerCapture: (id: number) => captures.add(id),
-      hasPointerCapture: (id: number) => captures.has(id),
-      releasePointerCapture: release,
-    })
+    const { captures, release } = installPointerCaptureMock(frame)
 
     await loadThumbnail(renderer, 300, 225)
     expect(animate).toHaveBeenCalledTimes(1)
@@ -976,13 +944,12 @@ describe("ImageLightbox", () => {
 
     // Zoom and begin an active drag on the thumbnail
     fireEvent.doubleClick(frame, { clientX: 300, clientY: 250 })
-    pointer(frame, "pointerdown", 9, 300, 250)
-    pointer(frame, "pointermove", 9, 360, 290)
+    dragPointer(frame, 9, [300, 250], [360, 290], { up: false })
     expect(captures.has(9)).toBe(true)
     expect(thumbnail.style.transform).toBe("translate(60px, 40px) scale(2)")
 
     // Original finishes loading & decoding mid-drag
-    await loadImage(original, 1200, 900, () => Promise.resolve())
+    await loadImage(original, 1200, 900)
 
     expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
     expect(original).toHaveClass("opacity-100", "pointer-events-auto")
@@ -1004,19 +971,14 @@ describe("ImageLightbox", () => {
     const frameBounds = { left: 0, top: 0, width: 1000, height: 800, clientWidth: 1000, clientHeight: 800 }
 
     // 1. Zoomed + panned small legacy image keeps identical painted rect after original reveals dimensions
-    const zoomed = renderLightbox({
-      originalUrl: "/legacy-small-original",
-      thumbnailUrl: "/legacy-small-thumbnail",
-      name: "legacy-small",
-    })
-    const frame = zoomed.renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, frameBounds)
+    const zoomed = renderFramedPhoto(
+      { originalUrl: "/legacy-small-original", thumbnailUrl: "/legacy-small-thumbnail", name: "legacy-small" },
+      frameBounds,
+    )
 
     await loadThumbnail(zoomed.renderer, 200, 100)
-    fireEvent.doubleClick(frame, { clientX: 500, clientY: 400 })
-    pointer(frame, "pointerdown", 1, 500, 400)
-    pointer(frame, "pointermove", 1, 550, 370)
-    pointer(frame, "pointerup", 1, 550, 370)
+    fireEvent.doubleClick(zoomed.frame, { clientX: 500, clientY: 400 })
+    dragPointer(zoomed.frame, 1, [500, 400], [550, 370])
     expect(image(zoomed.renderer, tid.imageLightboxThumbnail).style.transform).toBe("translate(50px, -30px) scale(2)")
 
     const beforeRect = computePaintedImageRect({
@@ -1027,10 +989,10 @@ describe("ImageLightbox", () => {
     })!
 
     const original = image(zoomed.renderer, tid.imageLightboxOriginal)
-    await loadImage(original, 300, 150, () => Promise.resolve())
+    await loadImage(original, 300, 150)
 
     expect(original).toHaveStyle({ maxWidth: "300px", maxHeight: "150px" })
-    const afterScale = Number(frame.dataset.zoomScale)
+    const afterScale = Number(zoomed.frame.dataset.zoomScale)
     expect(afterScale).toBeCloseTo(2 * (1000 / 300), 5)
     expect(original.style.transform).toBe(`translate(50px, -30px) scale(${afterScale})`)
 
@@ -1047,36 +1009,33 @@ describe("ImageLightbox", () => {
     zoomed.renderer.unmount()
 
     // 2. Fitted legacy small image (scale === 1, x === 0, y === 0) still learns maxWidth/maxHeight at scale 1
-    const fitted = renderLightbox({
-      originalUrl: "/legacy-small-fitted-original",
-      thumbnailUrl: "/legacy-small-fitted-thumbnail",
-      name: "legacy-small-fitted",
-    })
-    const fittedFrame = fitted.renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(fittedFrame, frameBounds)
+    const fitted = renderFramedPhoto(
+      {
+        originalUrl: "/legacy-small-fitted-original",
+        thumbnailUrl: "/legacy-small-fitted-thumbnail",
+        name: "legacy-small-fitted",
+      },
+      frameBounds,
+    )
     await loadThumbnail(fitted.renderer, 200, 100)
-    await loadImage(image(fitted.renderer, tid.imageLightboxOriginal), 300, 150, () => Promise.resolve())
+    await loadImage(image(fitted.renderer, tid.imageLightboxOriginal), 300, 150)
 
-    expect(fittedFrame.dataset.zoomScale).toBe("1")
+    expect(fitted.frame.dataset.zoomScale).toBe("1")
     expect(image(fitted.renderer, tid.imageLightboxOriginal)).toHaveStyle({ maxWidth: "300px", maxHeight: "150px" })
   })
 
   it("keeps the thumbnail zoomable on original error and preserves view across Retry until original loads", async () => {
-    const { renderer, onClose } = renderLightbox({
+    const { renderer, onClose, frame } = renderFramedPhoto({
       originalUrl: "/flaky-original",
       thumbnailUrl: "/stable-thumbnail",
       name: "flaky",
       width: 800,
       height: 600,
     })
-    const frame = renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 })
 
     await loadThumbnail(renderer, 400, 300)
     fireEvent.click(renderer.getByRole("button", { name: "Zoom in" }))
-    pointer(frame, "pointerdown", 1, 300, 250)
-    pointer(frame, "pointermove", 1, 380, 225)
-    pointer(frame, "pointerup", 1, 380, 225)
+    dragPointer(frame, 1, [300, 250], [380, 225])
     expect(image(renderer, tid.imageLightboxThumbnail).style.transform).toBe("translate(80px, -25px) scale(1.5)")
 
     // Original errors out: thumbnail stays zoomable/pannable alongside error retry bar
@@ -1107,22 +1066,20 @@ describe("ImageLightbox", () => {
 
     // Retried original loads in place with identical view
     const retriedOriginal = image(renderer, tid.imageLightboxOriginal)
-    await loadImage(retriedOriginal, 800, 600, () => Promise.resolve())
+    await loadImage(retriedOriginal, 800, 600)
     expect(renderer.queryByTestId(tid.imageLightboxOriginalLoading)).not.toBeInTheDocument()
     expect(Number(frame.dataset.zoomScale)).toBeCloseTo(expectedScale)
     expect(retriedOriginal.style.transform).toBe(zoomedErroredTransform)
   })
 
   it("hit-tests backdrop clicks against the painted zoomed thumbnail while original is pending", async () => {
-    const { renderer, onClose } = renderLightbox({
+    const { renderer, onClose, frame } = renderFramedPhoto({
       originalUrl: "/pending-backdrop-original",
       thumbnailUrl: "/ready-backdrop-thumbnail",
       name: "portrait-thumb",
       width: 100,
       height: 400,
     })
-    const frame = renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300, clientWidth: 400, clientHeight: 300 })
 
     await loadThumbnail(renderer, 100, 400)
     const thumbnail = image(renderer, tid.imageLightboxThumbnail)
@@ -1140,18 +1097,7 @@ describe("ImageLightbox", () => {
   })
 
   it("adapts lightbox toolbar actions to platform capabilities with zero dead buttons", () => {
-    setTransferCapabilitiesOverrideForTest({
-      copyText: true,
-      copyImage: false,
-      saveImageToPhotos: false,
-      saveVideoToPhotos: false,
-      saveToFiles: true,
-      shareText: false,
-      shareFile: false,
-      maxFileBytes: 100 * 1024 * 1024,
-      maxCopyImageBytes: 10 * 1024 * 1024,
-      nativeMobileTransfer: false,
-    })
+    setTransferCaps(false)
     const { renderer: webLimited } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
     expect(webLimited.queryByTestId(tid.lightboxCopyImage)).not.toBeInTheDocument()
     expect(webLimited.queryByTestId(tid.lightboxSavePhotos)).not.toBeInTheDocument()
@@ -1159,18 +1105,7 @@ describe("ImageLightbox", () => {
     expect(webLimited.getByRole("button", { name: "Download pic.png" })).toBeInTheDocument()
     webLimited.unmount()
 
-    setTransferCapabilitiesOverrideForTest({
-      copyText: true,
-      copyImage: true,
-      saveImageToPhotos: true,
-      saveVideoToPhotos: true,
-      saveToFiles: true,
-      shareText: true,
-      shareFile: true,
-      maxFileBytes: 100 * 1024 * 1024,
-      maxCopyImageBytes: 10 * 1024 * 1024,
-      nativeMobileTransfer: true,
-    })
+    setTransferCaps(true)
     const { renderer: mobile } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
     expect(mobile.getByTestId(tid.lightboxCopyImage)).toHaveAttribute("aria-label", "Copy pic.png")
     expect(mobile.getByTestId(tid.lightboxSavePhotos)).toHaveAttribute("aria-label", "Save photo pic.png")
@@ -1182,18 +1117,7 @@ describe("ImageLightbox", () => {
   })
 
   it("wires Copy, Save photo, Share, and download cancel/error actions on the lightbox toolbar", async () => {
-    setTransferCapabilitiesOverrideForTest({
-      copyText: true,
-      copyImage: true,
-      saveImageToPhotos: true,
-      saveVideoToPhotos: true,
-      saveToFiles: true,
-      shareText: true,
-      shareFile: true,
-      maxFileBytes: 100 * 1024 * 1024,
-      maxCopyImageBytes: 10 * 1024 * 1024,
-      nativeMobileTransfer: true,
-    })
+    setTransferCaps(true)
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]), {
         status: 200,

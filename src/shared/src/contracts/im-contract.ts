@@ -22,7 +22,6 @@ export type BotImProvider = z.infer<typeof BotImProviderSchema>;
 
 export const BOT_DAEMON_IM_PROVIDERS = ["wechat"] as const;
 export const BotDaemonImProviderSchema = z.enum(BOT_DAEMON_IM_PROVIDERS);
-export type BotDaemonImProvider = z.infer<typeof BotDaemonImProviderSchema>;
 
 export const BOT_DAEMON_TRIGGER_PROVIDERS = ["wechat", "gmail"] as const;
 export const BotDaemonTriggerProviderSchema = z.enum(BOT_DAEMON_TRIGGER_PROVIDERS);
@@ -63,7 +62,6 @@ export const BOT_IM_STATUS_FRAME_STATUSES = [
   "scan_required",
 ] as const;
 export const BotImStatusFrameStatusSchema = z.enum(BOT_IM_STATUS_FRAME_STATUSES);
-export type BotImStatusFrameStatus = z.infer<typeof BotImStatusFrameStatusSchema>;
 
 export const BOT_IM_MAX_ALLOWED_SENDERS = 200;
 export const BOT_IM_SENDER_ID_MAX_LENGTH = 128;
@@ -168,7 +166,6 @@ export const ExternalSendRequestSchema = z
     }
   });
 export type ExternalSendRequest = z.input<typeof ExternalSendRequestSchema>;
-export type ParsedExternalSendRequest = z.output<typeof ExternalSendRequestSchema>;
 
 const ExternalSendPlatformSchema = z.enum([...BOT_IM_PROVIDERS, ...BOT_EMAIL_PROVIDERS]);
 const ExternalSendPiiSchema = z.strictObject({

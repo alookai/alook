@@ -171,7 +171,6 @@ export const MailSendApprovalAttachmentSummarySchema = z.strictObject({
   contentType: safeTrimmedHeader(1, 128),
   size: z.number().int().nonnegative(),
 });
-export type MailSendApprovalAttachmentSummary = z.infer<typeof MailSendApprovalAttachmentSummarySchema>;
 
 export const MailSendApprovalSummarySchema = z.strictObject({
   to: z.array(StrictEmailAddressSchema),

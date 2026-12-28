@@ -137,10 +137,6 @@ export interface EligibleUnreadGroupDmRow {
 
 export type EligibleUnreadDmRow = EligibleUnreadGroupDmRow;
 
-export interface EligibleUnreadGroupDmThreadRow extends EligibleUnreadGroupDmRow {
-  parentChannelId: string;
-}
-
 export interface PendingQuestionRow {
   id: string;
   channelId: string;

@@ -1,4 +1,4 @@
-import { AtSign, Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
+import { RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,6 +16,7 @@ import { Avatar } from "../../community-avatar"
 import { BotWorkingBadge } from "../../social/bot-working-badge"
 import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
+import { NotifBellGlyph } from "../channel-header"
 import { MessageHeader, MessageHeaderMobileBack, MessageHeaderTitlePlaceholder, type MessageHeaderTitleState } from "../message-header"
 
 export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "ready", notifLevel, onSetNotifLevel, onRetryIdentity, retryingIdentity }: {
@@ -86,22 +87,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
       aria-label="Direct message notifications"
     />
   )
-  const triggerIcon = muted ? (
-    <BellOff className="size-4" />
-  ) : legacyMentions ? (
-    <span className="relative inline-flex items-center justify-center">
-      <Bell className="size-4" />
-      <span
-        aria-hidden="true"
-        data-notif-indicator="mentions"
-        className="pointer-events-none absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border/80"
-      >
-        <AtSign className="size-2.5" />
-      </span>
-    </span>
-  ) : (
-    <Bell className="size-4" />
-  )
+  const triggerIcon = <NotifBellGlyph state={notifState} />
   return (
     <DropdownMenu>
       {hoverCapable ? (

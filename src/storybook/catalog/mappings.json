@@ -692,6 +692,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/layout/typewriter-status-page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--error",
+        "region": "Shared typewriter failure shell rendered by ErrorContent"
+      },
+      {
+        "story": "web-pages-public-pages--not-found",
+        "region": "Shared typewriter failure shell rendered by NotFoundContent"
+      }
+    ],
+    "reason": "Shared shell rendered by ErrorContent and NotFoundContent in public error stories."
+  },
   "src/web/src/components/brand/gradient-background.tsx": {
     "kind": "nonvisual",
     "examples": [

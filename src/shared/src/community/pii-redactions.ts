@@ -44,7 +44,6 @@ export const PiiRedactionInputSpanSchema = z
   .refine((span) => span.start < span.end, {
     error: "PII redaction span start must be less than end",
   });
-export type PiiRedactionInputSpan = z.infer<typeof PiiRedactionInputSpanSchema>;
 
 export const PiiRedactionSpansInputSchema = z
   .array(PiiRedactionInputSpanSchema)

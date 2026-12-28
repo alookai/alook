@@ -52,7 +52,6 @@ export const DecisionCardOptionInputSchema = z.strictObject({
   description: optionalTrimmedText(DECISION_CARD_OPTION_DESC_MAX_LENGTH),
   recommended: z.boolean().optional(),
 });
-export type DecisionCardOptionInput = z.infer<typeof DecisionCardOptionInputSchema>;
 
 export const DecisionCardQuestionInputSchema = z.strictObject({
   id: idFieldSchema.optional(),
@@ -65,7 +64,6 @@ export const DecisionCardQuestionInputSchema = z.strictObject({
     .min(DECISION_CARD_MIN_OPTIONS)
     .max(DECISION_CARD_MAX_OPTIONS),
 });
-export type DecisionCardQuestionInput = z.infer<typeof DecisionCardQuestionInputSchema>;
 
 function hasDuplicateIds(ids: readonly string[]): boolean {
   return new Set(ids).size !== ids.length;
@@ -169,7 +167,6 @@ export const DecisionCardNormalizedOptionSchema = z.strictObject({
   description: z.string().trim().min(1).max(DECISION_CARD_OPTION_DESC_MAX_LENGTH).optional(),
   recommended: z.boolean().optional(),
 });
-export type DecisionCardNormalizedOption = z.infer<typeof DecisionCardNormalizedOptionSchema>;
 
 export const DecisionCardNormalizedQuestionSchema = z.strictObject({
   id: idFieldSchema,

@@ -691,10 +691,6 @@ export type CommunityTypingStop = Extract<CommunityWsEvent, { type: "community:t
 export type CommunityChildChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.child_create" }>
 export type CommunityChildChannelUpdate = Extract<CommunityWsEvent, { type: "community:channel.child_update" }>
 export type CommunityServerRailChanged = Extract<CommunityWsEvent, { type: "community:server_rail.changed" }>
-export type CommunityChannelPinChanged = Extract<
-  CommunityWsEvent,
-  { type: "community:channel_pin.changed" }
->
 export type CommunityMessageMarkChanged = Extract<
   CommunityWsEvent,
   { type: "community:message_mark.changed" }
@@ -709,7 +705,6 @@ export type CommunityChannelMembershipChange = Extract<CommunityWsEvent, { type:
 export type CommunityChannelPosterChange = Extract<CommunityWsEvent, { type: "community:channel.poster.change" }>
 export type CommunityChannelPermissionChange = Extract<CommunityWsEvent, { type: "community:channel.permission.change" }>
 export type CommunityCategoryCreate = Extract<CommunityWsEvent, { type: "community:category.create" }>
-export type CommunityPageStateUpdated = Extract<CommunityWsEvent, { type: "community:page.state_updated" }>
 export type CommunityCategoryUpdate = Extract<CommunityWsEvent, { type: "community:category.update" }>
 export type CommunityCategoryDelete = Extract<CommunityWsEvent, { type: "community:category.delete" }>
 export type CommunityCategoryReorder = Extract<CommunityWsEvent, { type: "community:category.reorder" }>
@@ -744,11 +739,8 @@ export type CommunityBotRuntimeResyncFrame = {
   schemaVersion: typeof COMMUNITY_CONTRACT_VERSION
 }
 export type CommunityStatusUpdate = Extract<CommunityWsEvent, { type: "community:status.update" }>
-export type CommunityIdentityUpdate = Extract<CommunityWsEvent, { type: "community:identity.update" }>
-export type CommunityProfileUpdate = Extract<CommunityWsEvent, { type: "community:profile.update" }>
 export type CommunityMachineCreated = Extract<CommunityWsEvent, { type: "community:machine.created" }>
 export type CommunityMachineStatus = Extract<CommunityWsEvent, { type: "community:machine.status" }>
-export type CommunityRuntimeModels = Extract<CommunityWsEvent, { type: "community:runtime.models" }>
 export type CommunityMachineUpdated = Extract<CommunityWsEvent, { type: "community:machine.updated" }>
 export type CommunityMachineRemoved = Extract<CommunityWsEvent, { type: "community:machine.removed" }>
 export type CommunityMachineQuotaUpdated = Extract<CommunityWsEvent, { type: "community:machine.quota_updated" }>
@@ -759,7 +751,6 @@ export type CommunityBotRuntimeSnapshot = Extract<CommunityWsEvent, { type: "com
 export type CommunityBotRuntimeUpdate = Extract<CommunityWsEvent, { type: "community:bot.runtime_update" }>
 export type CommunityBotContextUsage = Extract<CommunityWsEvent, { type: "community:bot.context_usage" }>
 export type CommunityBotImStatus = Extract<CommunityWsEvent, { type: "community:bot.im_status" }>
-export type CommunityScheduleChanged = Extract<CommunityWsEvent, { type: "community:schedule.changed" }>
 
 export type BotAddedFrame = {
   type: "bot:added"
@@ -789,12 +780,6 @@ export type SidechatRenamedFrame = {
   channelId: string
   name: string
 }
-export type CommunityBotHostFrame =
-  | BotAddedFrame
-  | BotUpdatedFrame
-  | BotRemovedFrame
-  | SidechatDeletedFrame
-  | SidechatRenamedFrame
 
 export const WS_EVENTS = {
   MESSAGE_CREATE: "community:message.create",

@@ -66,7 +66,6 @@ export const CommunityDmsReadSchema = z.object({
   }
 })
 
-export type CommunityDmReadItem = z.infer<typeof CommunityDmReadItemSchema>
 export type CommunityGroupDmReadItem = z.infer<typeof CommunityGroupDmReadItemSchema>
 export type CommunityDmConversationItem = z.infer<typeof CommunityDmConversationItemSchema>
 export type CommunityDmsRead = z.infer<typeof CommunityDmsReadSchema>

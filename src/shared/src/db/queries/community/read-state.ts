@@ -34,12 +34,6 @@ export type AccountReadStateSnapshot = {
   mode?: "full" | "delta";
 };
 export type AccountReadStateRevisionByUser = { userId: string; revision: number };
-export type ReadStateAdvance = {
-  channelId: string;
-  lastReadMessageId: string;
-  lastReadAt: string;
-  lastReadSeq: number;
-};
 export type ReadAllResult = { count: number; changed: boolean; revision: number };
 
 const MASS_MARK_READ_CHUNK_SIZE = 250;

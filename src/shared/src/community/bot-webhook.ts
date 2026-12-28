@@ -700,12 +700,10 @@ export type BotWebhookUpdateResponse = z.infer<typeof BotWebhookUpdateResponseSc
 export const BotWebhookListResponseSchema = z.strictObject({
   webhooks: z.array(BotWebhookSummarySchema),
 })
-export type BotWebhookListResponse = z.infer<typeof BotWebhookListResponseSchema>
 
 export const BotWebhookDeliveriesResponseSchema = z.strictObject({
   deliveries: z.array(BotWebhookDeliverySchema),
 })
-export type BotWebhookDeliveriesResponse = z.infer<typeof BotWebhookDeliveriesResponseSchema>
 
 export const BotWebhookTestResponseSchema = z.strictObject({
   delivery: BotWebhookDeliverySchema,
@@ -715,7 +713,6 @@ export type BotWebhookTestResponse = z.infer<typeof BotWebhookTestResponseSchema
 export const BotImAllowSenderRequestSchema = z.strictObject({
   senderId: ImAllowedSenderSchema,
 })
-export type BotImAllowSenderRequest = z.infer<typeof BotImAllowSenderRequestSchema>
 
 export const BotImAllowSenderResponseSchema = z.strictObject({
   webhook: BotWebhookSummarySchema,

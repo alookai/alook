@@ -134,8 +134,7 @@
   text-underline-offset: 5px;
 }
 
-.contact:hover .value,
-.back:hover {
+.contact:hover .value {
   text-decoration: underline;
 }
 

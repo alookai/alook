@@ -60,6 +60,4 @@ export type BillingSummary = z.infer<typeof BillingSummarySchema>;
 export type PublicPricing = z.infer<typeof PublicPricingSchema>;
 export type BillingOffer = z.infer<typeof BillingOfferSchema>;
 export type BillingSubscription = z.infer<typeof BillingSubscriptionSchema>;
-export type BillingCheckoutRequest = z.infer<typeof BillingCheckoutRequestSchema>;
-export type BillingPortalRequest = z.infer<typeof BillingPortalRequestSchema>;
 export type BillingRedirectResponse = z.infer<typeof BillingRedirectResponseSchema>;

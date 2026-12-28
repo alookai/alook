@@ -142,7 +142,7 @@ export function useComposerController(
     dragging,
   } = attachments
 
-  const latestRef = useRef({
+  const latestSnapshot = useMemo(() => ({
     hoverCapable,
     isForumThreadBody,
     enterKeyHint,
@@ -161,29 +161,7 @@ export function useComposerController(
     onAcceptSend,
     onDeferredSubmit,
     replyingTo,
-  })
-  useLayoutEffect(() => {
-    latestRef.current = {
-      hoverCapable,
-      isForumThreadBody,
-      enterKeyHint,
-      placeholder: resolvedPlaceholder,
-      hideAttach,
-      addPendingFiles,
-      readPendingFiles,
-      awaitPendingFiles,
-      transferPendingFiles,
-      restorePendingFiles,
-      pendingFiles,
-      onTyping,
-      onDirty,
-      onDraftChange,
-      sendContract,
-      onAcceptSend,
-      onDeferredSubmit,
-      replyingTo,
-    }
-  }, [
+  }), [
     addPendingFiles,
     awaitPendingFiles,
     enterKeyHint,
@@ -203,6 +181,10 @@ export function useComposerController(
     sendContract,
     transferPendingFiles,
   ])
+  const latestRef = useRef(latestSnapshot)
+  useLayoutEffect(() => {
+    latestRef.current = latestSnapshot
+  }, [latestSnapshot])
 
   const typingTimer = useRef<NodeJS.Timeout | null>(null)
   const clearTypingTimer = useCallback(() => {

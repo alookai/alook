@@ -22,5 +22,3 @@ export const AutomationSetupResultSchema = z.strictObject({
   message: z.strictObject({ seq: z.string().regex(/^#[1-9]\d*$/) }),
 })
 
-export type AutomationSetupInput = z.infer<typeof AutomationSetupInputSchema>
-export type AutomationSetupResult = z.infer<typeof AutomationSetupResultSchema>

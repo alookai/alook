@@ -36,6 +36,7 @@ class FakeCloneSession implements CloneManagedSession {
   backendId?: CloneManagedSession["backendId"];
   configuredModel?: string | null;
   midTurnDelivery?: CloneManagedSession["midTurnDelivery"];
+  workingDirectory?: string;
   private listeners = new Set<(e: CloneSessionEvent) => void>();
   sendImpl?: (text: string, steer?: boolean) => Promise<void | { delivered: boolean }>;
 
@@ -106,37 +107,78 @@ function createQueueDaemonSession(opts: {
   return { daemonSession, pushEvent, closeStream, startSpy, sendSpy };
 }
 
+type RuntimeOpts = Partial<ConstructorParameters<typeof LocalCloneRuntime>[0]>;
+
+function createTestRuntime(
+  prefix: string,
+  opts: {
+    mainAgent?: Partial<{
+      handle: string;
+      name: string;
+      runnerKey: string;
+      online: boolean;
+      backendId: string;
+    }>;
+    upstream?: string;
+    midTurnDelivery?: CloneManagedSession["midTurnDelivery"];
+    runtimeOpts?: RuntimeOpts;
+  } = {},
+) {
+  const stateDir = makeTmpDir(prefix);
+  const mainDir = makeTmpDir(`${prefix}main-`);
+  const broker = new CredentialBroker({
+    upstreamBaseUrl: opts.upstream ?? "http://127.0.0.1:9",
+    voucherDir: makeTmpDir(`${prefix}vch-`),
+  });
+  const sessions: FakeCloneSession[] = [];
+  const mainWakes: string[] = [];
+  const errors: unknown[] = [];
+
+  const runtime = new LocalCloneRuntime({
+    stateDir,
+    broker,
+    idleTimeoutMs: 0,
+    stuckTurnTimeoutMs: 0,
+    resolveMainAgent: () => ({
+      handle: "Worker#1234",
+      name: "Worker",
+      runnerKey: "rk_test",
+      online: true,
+      workingDirectory: mainDir,
+      ...opts.mainAgent,
+    }),
+    openSession: async ({ workingDirectory }) => {
+      const session = new FakeCloneSession();
+      session.workingDirectory = workingDirectory;
+      if (opts.midTurnDelivery) session.midTurnDelivery = opts.midTurnDelivery;
+      sessions.push(session);
+      return session;
+    },
+    deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
+    onError: (_agentId, _handle, err) => { errors.push(err); },
+    ...opts.runtimeOpts,
+  });
+
+  const sendMain = (handle: string, text: string, botId = "bot-1") =>
+    runtime.sendMessage(botId, { isMain: true }, { threadSeq: null, text: `@${handle} ${text}` });
+
+  return { runtime, stateDir, mainDir, broker, sessions, mainWakes, errors, sendMain };
+}
+
 describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", () => {
   it("defaults the stuck-turn watchdog timeout to 1 hour (60 * 60_000 ms) and attributes the notice to the clone handle", async () => {
     vi.useFakeTimers();
-    const stateDir = makeTmpDir("alook-rt-default-stuck-");
-    const mainDir = makeTmpDir("alook-rt-default-stuck-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-default-") });
-    const sessions: FakeCloneSession[] = [];
-    const mainWakes: string[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      ownerDmHttp: { retryDelaysMs: [] },
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
+    const { runtime, sessions, mainWakes, sendMain } = createTestRuntime("alook-rt-default-stuck-", {
+      runtimeOpts: {
+        idleTimeoutMs: undefined,
+        stuckTurnTimeoutMs: undefined,
+        ownerDmHttp: { retryDelaysMs: [] },
       },
-      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
     });
 
     try {
       const clone = await runtime.createClone("bot-1", "Long-running turn");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} run long job` });
+      sendMain(clone.handle, "run long job");
       await vi.advanceTimersByTimeAsync(0);
       expect(sessions[0]!.sent).toHaveLength(1);
 
@@ -167,39 +209,23 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("attributes mid-turn error, resume failure, and unexpected exit notices to the clone handle even if deleteClone throws unexpectedly", async () => {
-    const stateDir = makeTmpDir("alook-rt-attr-");
-    const mainDir = makeTmpDir("alook-rt-attr-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-attr-") });
-    const sessions: FakeCloneSession[] = [];
-    const mainWakes: string[] = [];
-    const errors: unknown[] = [];
     let failNextOpen = false;
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Alex Rivera#6524",
-        name: "Alex Rivera",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        if (failNextOpen) throw new Error("backend_429_rate_limited");
-        const s = new FakeCloneSession();
-        sessions.push(s);
-        return s;
+    const sessions: FakeCloneSession[] = [];
+    const { runtime, mainWakes, errors, sendMain } = createTestRuntime("alook-rt-attr-", {
+      mainAgent: { handle: "Alex Rivera#6524", name: "Alex Rivera" },
+      runtimeOpts: {
+        openSession: async () => {
+          if (failNextOpen) throw new Error("backend_429_rate_limited");
+          const s = new FakeCloneSession();
+          sessions.push(s);
+          return s;
+        },
       },
-      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
-      onError: (_agentId, _handle, err) => errors.push(err),
     });
 
     try {
       const c1 = await runtime.createClone("bot-1", "Error attribution worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} start work` });
+      sendMain(c1.handle, "start work");
       await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
       sessions[0]!.emit({ type: "turn_started" });
 
@@ -209,7 +235,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       runtime.pullInbox("bot-1", { isMain: true });
       await runtime.hibernateAgentClones("bot-1");
       failNextOpen = true;
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} resume now` });
+      sendMain(c1.handle, "resume now");
       await vi.waitFor(() => expect(mainWakes.some((w) => w.includes("backend_429_rate_limited"))).toBe(true));
 
       failNextOpen = false;
@@ -233,49 +259,43 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       expect(exitMsg!.content.text).toContain("@Alex Rivera#6524");
       expect(history.some((m) => m.sender === "@system")).toBe(false);
 
-      await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toMatchObject({ deleted: true, handle: c1.handle, softDeleted: true });
-      await expect(runtime.deleteClone("bot-1", c2.handle)).resolves.toMatchObject({ deleted: true, handle: c2.handle, softDeleted: true });
+      await expect(runtime.deleteClone("bot-1", `@${c1.handle}`)).resolves.toMatchObject({
+        deleted: true,
+        handle: c1.handle,
+        softDeleted: true,
+      });
+      await expect(runtime.deleteClone("bot-1", c2.handle)).resolves.toMatchObject({
+        deleted: true,
+        handle: c2.handle,
+        softDeleted: true,
+      });
     } finally {
       await runtime.closeAll();
     }
   });
 
   it("steers mid-turn messages immediately on midTurnDelivery:'steer' sessions and queues until turn_completed on non-steer sessions", async () => {
-    const stateDir = makeTmpDir("alook-rt-steer-");
-    const mainDir = makeTmpDir("alook-rt-steer-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-steer-") });
     const sessions: FakeCloneSession[] = [];
     let nextMode: CloneManagedSession["midTurnDelivery"] = "steer";
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.midTurnDelivery = nextMode;
-        sessions.push(s);
-        return s;
+    const { runtime, sendMain } = createTestRuntime("alook-rt-steer-", {
+      runtimeOpts: {
+        openSession: async () => {
+          const s = new FakeCloneSession();
+          s.midTurnDelivery = nextMode;
+          sessions.push(s);
+          return s;
+        },
       },
-      deliverToMain: () => {},
     });
 
     try {
       const steerClone = await runtime.createClone("bot-1", "Steerable worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${steerClone.handle} start long build` });
+      sendMain(steerClone.handle, "start long build");
       await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(1));
       expect(sessions[0]!.sentInputs[0]!.steer).toBeUndefined();
 
       sessions[0]!.emit({ type: "turn_started" });
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${steerClone.handle} pivot to PR #2` });
+      sendMain(steerClone.handle, "pivot to PR #2");
       await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(2));
       expect(sessions[0]!.sentInputs[1]!.steer).toBe(true);
       expect(sessions[0]!.sentInputs[1]!.text).toContain("pivot to PR #2");
@@ -286,11 +306,11 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
 
       nextMode = "next_turn_queue";
       const queueClone = await runtime.createClone("bot-1", "Queued worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${queueClone.handle} first turn` });
+      sendMain(queueClone.handle, "first turn");
       await vi.waitFor(() => expect(sessions[1]!.sentInputs).toHaveLength(1));
 
       sessions[1]!.emit({ type: "turn_started" });
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${queueClone.handle} wait for next turn` });
+      sendMain(queueClone.handle, "wait for next turn");
       await new Promise((r) => setTimeout(r, 25));
       expect(sessions[1]!.sentInputs).toHaveLength(1);
 
@@ -304,11 +324,6 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("ignores input-scoped command_failed emitted before turn_completed without aborting root turn or stranding the steer message", async () => {
-    const stateDir = makeTmpDir("alook-rt-p0-steer-");
-    const mainDir = makeTmpDir("alook-rt-p0-steer-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-p0-") });
-    const mainWakes: string[] = [];
-
     let releaseSteer!: (receipt: Record<string, unknown>) => void;
     let steerId = "";
     let sendCount = 0;
@@ -323,31 +338,18 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         return { status: "accepted", delivery: "prompt" };
       },
     });
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => adaptDaemonSessionForClone(h.daemonSession),
-      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
+    const { runtime, mainWakes, sendMain } = createTestRuntime("alook-rt-p0-steer-", {
+      runtimeOpts: { openSession: async () => adaptDaemonSessionForClone(h.daemonSession) },
     });
 
     try {
       const clone = await runtime.createClone("bot-1", "Boundary steer worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} turn one task` });
+      sendMain(clone.handle, "turn one task");
       await vi.waitFor(() => expect(h.startSpy).toHaveBeenCalledTimes(1));
       h.pushEvent({ type: "turn_started" });
       await new Promise((r) => setTimeout(r, 15));
 
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} boundary steering msg` });
+      sendMain(clone.handle, "boundary steering msg");
       await vi.waitFor(() => expect(steerId).not.toBe(""));
 
       // Real LogicalSession emits input-scoped command_failed BEFORE turn_completed and rejects the steer receipt
@@ -355,7 +357,10 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
         type: "command_failed",
         scope: "input",
         commandId: steerId,
-        error: { code: "turn_completed_before_command_acceptance", message: "Turn completed before command acceptance" },
+        error: {
+          code: "turn_completed_before_command_acceptance",
+          message: "Turn completed before command acceptance",
+        },
       });
       h.pushEvent({ type: "turn_completed", result: { outcome: "completed" } });
       await new Promise((r) => setTimeout(r, 15));
@@ -372,36 +377,19 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("maps late command_returned after turn_completed to steer_returned (bounded FIFO 64) and retries only the steered batch without double-delivering Turn 1", async () => {
-    const stateDir = makeTmpDir("alook-rt-late-ret-");
-    const mainDir = makeTmpDir("alook-rt-late-ret-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-late-") });
-    const mainWakes: string[] = [];
-
     const h = createQueueDaemonSession({ midTurnDelivery: "steer" });
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => adaptDaemonSessionForClone(h.daemonSession),
-      deliverToMain: (_agentId, msg) => { mainWakes.push(msg.text); },
+    const { runtime, mainWakes, sendMain } = createTestRuntime("alook-rt-late-ret-", {
+      runtimeOpts: { openSession: async () => adaptDaemonSessionForClone(h.daemonSession) },
     });
 
     try {
       const clone = await runtime.createClone("bot-1", "Late return worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} turn one alpha` });
+      sendMain(clone.handle, "turn one alpha");
       await vi.waitFor(() => expect(h.startSpy).toHaveBeenCalledTimes(1));
       h.pushEvent({ type: "turn_started" });
       await new Promise((r) => setTimeout(r, 15));
 
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} steer beta` });
+      sendMain(clone.handle, "steer beta");
       await vi.waitFor(() => expect(h.sendSpy).toHaveBeenCalledTimes(1));
       const sentSteerId = h.sendSpy.mock.calls[0]![0]!.id;
 
@@ -426,12 +414,6 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("matches steer_returned by commandId while another steer is in-flight and ignores unmatched commandIds", async () => {
-    const stateDir = makeTmpDir("alook-rt-cmdid-");
-    const mainDir = makeTmpDir("alook-rt-cmdid-main-");
-    const broker = new CredentialBroker({
-      upstreamBaseUrl: "http://127.0.0.1:9",
-      voucherDir: makeTmpDir("alook-vch-cmdid-"),
-    });
     let resolveSteerB!: (res: { delivered: boolean; commandId: string }) => void;
     let sendCount = 0;
     const sent: string[] = [];
@@ -445,26 +427,13 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       if (sendCount === 2) return new Promise((resolve) => { resolveSteerB = resolve; });
       return Promise.resolve({ delivered: true, commandId: `cmd-${sendCount}` });
     };
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => session,
-      deliverToMain: () => {},
+    const { runtime, sendMain } = createTestRuntime("alook-rt-cmdid-", {
+      runtimeOpts: { openSession: async () => session },
     });
 
     try {
       const clone = await runtime.createClone("bot-1", "CmdId worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} turn one` });
+      sendMain(clone.handle, "turn one");
       await vi.waitFor(() => expect(sent).toHaveLength(1));
       session.emit({ type: "turn_started" });
       await new Promise((r) => setTimeout(r, 10));
@@ -473,7 +442,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       session.emit({ type: "token_usage", usage: { input: 200_000, output: 0, cache: 0 } });
       await vi.waitFor(() => expect(sent).toHaveLength(2));
       expect(sent[1]).toContain("[Memory Compliance Reminder] 200k new tokens");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${clone.handle} steer B` });
+      sendMain(clone.handle, "steer B");
       await vi.waitFor(() => expect(sent).toHaveLength(3));
 
       // While Steer B is in-flight, an unrelated commandId must NOT corrupt Steer B,
@@ -496,51 +465,34 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("clears clone token counters on rolloverIdleSessions, reset_required retry, and stale resume", async () => {
-    const stateDir = makeTmpDir("alook-rt-rollover-");
-    const mainDir = makeTmpDir("alook-rt-rollover-main-");
-    const broker = new CredentialBroker({
-      upstreamBaseUrl: "http://127.0.0.1:9",
-      voucherDir: makeTmpDir("alook-vch-rollover-"),
-    });
     const sessionsByClone = new Map<string, FakeCloneSession[]>();
     const sentByClone = new Map<string, string[]>();
     let failFirstResume = false;
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-        backendId: "codex-cli",
-      }),
-      openSession: async ({ clone, resumeSessionId }) => {
-        if (failFirstResume && resumeSessionId) {
-          failFirstResume = false;
-          const err = new Error("session expired") as Error & { code?: string };
-          err.code = "reset_required";
-          throw err;
-        }
-        const s = new FakeCloneSession();
-        s.backendId = "codex-cli";
-        s.midTurnDelivery = "next_turn_queue";
-        s.send = (input) => {
-          const arr = sentByClone.get(clone.handle) ?? [];
-          arr.push(input.text);
-          sentByClone.set(clone.handle, arr);
-          return Promise.resolve();
-        };
-        const list = sessionsByClone.get(clone.handle) ?? [];
-        list.push(s);
-        sessionsByClone.set(clone.handle, list);
-        return s;
+    const { runtime, sendMain } = createTestRuntime("alook-rt-rollover-", {
+      mainAgent: { backendId: "codex-cli" },
+      runtimeOpts: {
+        openSession: async ({ clone, resumeSessionId }) => {
+          if (failFirstResume && resumeSessionId) {
+            failFirstResume = false;
+            const err = new Error("session expired") as Error & { code?: string };
+            err.code = "reset_required";
+            throw err;
+          }
+          const s = new FakeCloneSession();
+          s.backendId = "codex-cli";
+          s.midTurnDelivery = "next_turn_queue";
+          s.send = (input) => {
+            const arr = sentByClone.get(clone.handle) ?? [];
+            arr.push(input.text);
+            sentByClone.set(clone.handle, arr);
+            return Promise.resolve();
+          };
+          const list = sessionsByClone.get(clone.handle) ?? [];
+          list.push(s);
+          sessionsByClone.set(clone.handle, list);
+          return s;
+        },
       },
-      deliverToMain: () => {},
     });
 
     try {
@@ -553,7 +505,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
 
       // Put 150k on idleClone (idle), 150k on busyClone (busy).
       idleS1.emit({ type: "token_usage", usage: { input: 150_000, output: 0, cache: 0 } });
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${busyClone.handle} busy task` });
+      sendMain(busyClone.handle, "busy task");
       await vi.waitFor(() => expect(sentByClone.get(busyClone.handle)).toHaveLength(1));
       busyS1.emit({ type: "turn_started" });
       busyS1.emit({ type: "token_usage", usage: { input: 150_000, output: 0, cache: 0 } });
@@ -566,7 +518,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await vi.waitFor(() => expect(busyS1.closed).toBe(true));
 
       // Waking idleClone starts a fresh session (no resume): +60k must NOT trigger 200k because rollover cleared 150k.
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} fresh after rollover` });
+      sendMain(idleClone.handle, "fresh after rollover");
       await vi.waitFor(() => expect(sessionsByClone.get(idleClone.handle)).toHaveLength(2));
       const idleS2 = sessionsByClone.get(idleClone.handle)![1]!;
       idleS2.emit({ type: "session_started", externalSessionId: "ext-idle-2" });
@@ -579,14 +531,14 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       idleS2.emit({ type: "token_usage", usage: { input: 100_000, output: 0, cache: 0 } });
       await runtime.hibernateAgentClones("bot-1");
       failFirstResume = true;
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} retry resume` });
+      sendMain(idleClone.handle, "retry resume");
       await vi.waitFor(() => expect(sessionsByClone.get(idleClone.handle)).toHaveLength(3));
       const idleS3 = sessionsByClone.get(idleClone.handle)![2]!;
       idleS3.emit({ type: "session_started", externalSessionId: "ext-idle-3" });
       idleS3.emit({ type: "turn_started" });
       idleS3.emit({ type: "token_usage", usage: { input: 50_000, output: 0, cache: 0 } });
       idleS3.emit({ type: "turn_completed" });
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${idleClone.handle} check no 200k` });
+      sendMain(idleClone.handle, "check no 200k");
       await vi.waitFor(() => expect(sentByClone.get(idleClone.handle)).toHaveLength(3));
       expect(sentByClone.get(idleClone.handle)![2]).not.toContain("Memory Compliance Reminder");
 
@@ -613,38 +565,15 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("handles synchronous steer_returned before send() resolves (commitDelivery race), steer refusal, send() throw, and idle-completion timer guard", async () => {
-    const stateDir = makeTmpDir("alook-rt-races-");
-    const mainDir = makeTmpDir("alook-rt-races-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-races-") });
-    const sessions: FakeCloneSession[] = [];
-    const errors: unknown[] = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      stuckTurnTimeoutMs: 80,
-      resolveMainAgent: () => ({
-        handle: "Worker#1234",
-        name: "Worker",
-        runnerKey: "rk_test",
-        online: true,
-        workingDirectory: mainDir,
-      }),
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.midTurnDelivery = "steer";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => {},
-      onError: (_agentId, _handle, err) => errors.push(err),
+    const { runtime, sessions, errors, sendMain } = createTestRuntime("alook-rt-races-", {
+      midTurnDelivery: "steer",
+      runtimeOpts: { stuckTurnTimeoutMs: 80 },
     });
 
     try {
       // 1. Synchronous steer_returned BEFORE session.send() resolves must NOT commitDelivery() or strand message
       const c1 = await runtime.createClone("bot-1", "Sync return race worker");
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} root turn 1` });
+      sendMain(c1.handle, "root turn 1");
       await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(1));
       sessions[0]!.emit({ type: "turn_started" });
 
@@ -654,7 +583,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
           return { delivered: true };
         }
       };
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} sync race steer` });
+      sendMain(c1.handle, "sync race steer");
       await vi.waitFor(() => expect(sessions[0]!.sentInputs).toHaveLength(2));
 
       sessions[0]!.sendImpl = undefined;
@@ -672,7 +601,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
           return { delivered: false };
         }
       };
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} refused steer` });
+      sendMain(c1.handle, "refused steer");
       await vi.waitFor(() => expect(refusedCalls).toBe(1));
       await new Promise((r) => setTimeout(r, 25));
       expect(refusedCalls).toBe(1);
@@ -687,7 +616,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       sessions[0]!.sendImpl = async (_text, steer) => {
         if (steer) throw new Error("transient_steer_pipe_error");
       };
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} threw steer` });
+      sendMain(c1.handle, "threw steer");
       await vi.waitFor(() =>
         expect(errors.some((e) => e instanceof Error && e.message === "transient_steer_pipe_error")).toBe(true),
       );
@@ -704,7 +633,7 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       sessions[0]!.sendImpl = async (_text, steer) => {
         if (steer) return new Promise<{ delivered: boolean }>((resolve) => { finishSteer = resolve; });
       };
-      runtime.sendMessage("bot-1", { isMain: true }, { threadSeq: null, text: `@${c1.handle} racing completion steer` });
+      sendMain(c1.handle, "racing completion steer");
       await vi.waitFor(() => expect(finishSteer).toBeTypeOf("function"));
       sessions[0]!.emit({ type: "turn_completed" });
       finishSteer({ delivered: true });
@@ -716,39 +645,30 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("reports turn_failed runtime errors with backendId and accountId to onRuntimeError for reactive auto-switch", async () => {
-    const stateDir = makeTmpDir("alook-rt-rate-limit-");
-    const mainDir = makeTmpDir("alook-rt-rate-limit-main-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-rl-") });
-    const sessions: FakeCloneSession[] = [];
-    const runtimeErrors: Array<{ agentId: string; backendId: string; code: string; message: string; accountId?: string | null }> = [];
-
-    const runtime = new LocalCloneRuntime({
-      stateDir,
-      broker,
-      idleTimeoutMs: 0,
-      resolveMainAgent: () => ({
-        handle: "Main#1234",
-        name: "Main",
-        runnerKey: "rk_devin",
-        online: true,
-        workingDirectory: mainDir,
-        backendId: "devin",
-      }),
-      activeAccountIdFor: () => "acct_devin_1",
-      onRuntimeError: (info) => {
-        runtimeErrors.push(info);
+    const runtimeErrors: Array<{
+      agentId: string;
+      backendId: string;
+      code: string;
+      message: string;
+      accountId?: string | null;
+    }> = [];
+    const { runtime, sessions, sendMain } = createTestRuntime("alook-rt-rate-limit-", {
+      mainAgent: { handle: "Main#1234", name: "Main", runnerKey: "rk_devin", backendId: "devin" },
+      runtimeOpts: {
+        stuckTurnTimeoutMs: undefined,
+        activeAccountIdFor: () => "acct_devin_1",
+        onRuntimeError: (info) => { runtimeErrors.push(info); },
+        openSession: async () => {
+          const s = new FakeCloneSession();
+          s.backendId = "devin";
+          sessions.push(s);
+          return s;
+        },
       },
-      openSession: async () => {
-        const s = new FakeCloneSession();
-        s.backendId = "devin";
-        sessions.push(s);
-        return s;
-      },
-      deliverToMain: () => {},
     });
     try {
       const clone = await runtime.createClone("bot-devin", "rate-limit check");
-      runtime.sendMessage("bot-devin", { isMain: true }, { threadSeq: null, text: `@${clone.handle} run check` });
+      sendMain(clone.handle, "run check", "bot-devin");
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await vi.waitFor(() => expect(sessions[0]!.sent).toHaveLength(1));
 
@@ -771,35 +691,20 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
   });
 
   it("merges cloud unread, skips duplicate cold-wakes, recovers expired clones, and gates createClone", async () => {
-    const mainDir = makeTmpDir("alook-sidechat-main-");
-    const sessions: Array<FakeCloneSession & { workingDirectory?: string }> = [];
-    const mainNotices: string[] = [];
-    const makeRt = (
-      prefix: string,
-      opts?: Partial<ConstructorParameters<typeof LocalCloneRuntime>[0]>,
-      upstream = "http://127.0.0.1:9",
-    ) => new LocalCloneRuntime({
-      stateDir: makeTmpDir(prefix),
-      broker: new CredentialBroker({ upstreamBaseUrl: upstream, voucherDir: makeTmpDir(`${prefix}v-`) }),
-      resolveMainAgent: () => ({ handle: "Main#1234", name: "Main", runnerKey: "rk_1", online: true, workingDirectory: mainDir }),
-      openSession: async () => new FakeCloneSession(),
-      deliverToMain: () => {},
-      ...opts,
-    });
-    const stateDir = makeTmpDir("alook-sidechat-reuse-");
-    const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:9", voucherDir: makeTmpDir("alook-vch-sidechat-") });
     const changedAgents: string[] = [];
-    const runtime = makeRt("alook-sidechat-unused-", {
-      stateDir, broker, idleTimeoutMs: 0, inactivityDeleteMs: 5_000, maxLifetimeMs: 0, stuckTurnTimeoutMs: 0, sendRetryBaseMs: 10,
-      onClonesChanged: (id) => { changedAgents.push(id); },
-      openSession: async ({ workingDirectory }) => {
-        const s = Object.assign(new FakeCloneSession(), { workingDirectory });
-        s.midTurnDelivery = "steer";
-        sessions.push(s);
-        return s;
+    const { runtime, stateDir, broker, sessions, mainWakes: mainNotices } = createTestRuntime(
+      "alook-sidechat-reuse-",
+      {
+        mainAgent: { handle: "Main#1234", name: "Main", runnerKey: "rk_1" },
+        midTurnDelivery: "steer",
+        runtimeOpts: {
+          inactivityDeleteMs: 5_000,
+          maxLifetimeMs: 0,
+          sendRetryBaseMs: 10,
+          onClonesChanged: (id) => { changedAgents.push(id); },
+        },
       },
-      deliverToMain: (_agentId, msg) => { mainNotices.push(msg.text); },
-    });
+    );
     const dm9 = "/.dm/gus#1813/#9";
     const wake = (seq: number, ref = dm9, ch = "ch_dm_9", title?: string) =>
       runtime.wakeOrCreateSidechatClone("bot-1", ch, ref, seq, title);
@@ -816,10 +721,18 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       ).toBe(true);
       // P2: owner handle rename persists trimmed ownerDmRef to disk, refreshes voucher & atomically rewrites AGENTS.md
       const liveHandle = runtime.store.listClones("bot-1")[0]!.handle;
-      const renamedVch = broker.mintClone("bot-1", liveHandle, "rk_1", ["read", "send"], { channelId: "ch_dm_9", ref: dm9 });
+      const renamedVch = broker.mintClone(
+        "bot-1",
+        liveHandle,
+        "rk_1",
+        ["read", "send"],
+        { channelId: "ch_dm_9", ref: dm9 },
+      );
       await wake(1, "  /.dm/gus_renamed#1813/#9  ");
       expect(runtime.store.getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
-      expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", liveHandle)?.ownerDmRef).toBe(
+        "/.dm/gus_renamed#1813/#9",
+      );
       const checkedRenamed = broker.check(`Bearer ${renamedVch.voucher}`);
       expect(checkedRenamed.ok && checkedRenamed.reg.clone?.ownerDmRef).toBe("/.dm/gus_renamed#1813/#9");
       const cloneWorkDir = sessions[0]!.workingDirectory!;
@@ -834,10 +747,14 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
 
       // 3. Mid-turn steer #2 accepted then steer_returned -> rolls back admittedSeq -> re-delivered after turn_completed
       expect(await wake(2)).toBe(true);
-      await vi.waitFor(() => expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true));
+      await vi.waitFor(() =>
+        expect(sessions[0]!.sentInputs.some((m) => m.steer && m.text.includes("#2"))).toBe(true),
+      );
       sessions[0]!.emit({ type: "steer_returned", commandId: "steer-2", reason: "turn_closing" });
       sessions[0]!.emit({ type: "turn_completed" });
-      await vi.waitFor(() => expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1));
+      await vi.waitFor(() =>
+        expect(sessions[0]!.sentInputs.filter((m) => !m.steer && m.text.includes("#2")).length).toBe(1),
+      );
       sessions[0]!.emit({ type: "turn_started" });
       sessions[0]!.emit({ type: "turn_completed" });
 
@@ -878,9 +795,16 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       const emptyClone = runtime.store.findByOwnerDmChannelId("bot-1", "ch_dm_empty")!.record;
       expect(await wake(2, emptyClone.ownerDmRef!, "ch_dm_empty", "Renamed via wake title")).toBe(true);
       expect(runtime.store.getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
-      expect(new LocalClonesStore(stateDir).getClone("bot-1", emptyClone.handle)?.purpose).toBe("Renamed via wake title");
+      expect(new LocalClonesStore(stateDir).getClone("bot-1", emptyClone.handle)?.purpose).toBe(
+        "Renamed via wake title",
+      );
       expect(changedAgents).toContain("bot-1");
-      const emptyCloneDir = path.join(stateDir, "workspaces", "bot-1", emptyClone.handle.replace(/[^a-zA-Z0-9._-]/g, "_"));
+      const emptyCloneDir = path.join(
+        stateDir,
+        "workspaces",
+        "bot-1",
+        emptyClone.handle.replace(/[^a-zA-Z0-9._-]/g, "_"),
+      );
       expect(fs.readFileSync(path.join(emptyCloneDir, "AGENTS.md"), "utf8")).toContain("Renamed via wake title");
 
       // P2-1: stale seq <= latestSeq and default "New chat"/"sidechat" titles must NOT clobber custom purpose
@@ -906,11 +830,24 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       lastThreadName = (JSON.parse(String(init?.body ?? "{}")) as { name?: string }).name ?? "";
       await new Promise<void>((r) => { releaseFetch = r; });
       return new Response(JSON.stringify({ id: "ch_late", ref: "/.dm/gus#1813/#99" }), {
-        status: 201, headers: { "content-type": "application/json" },
+        status: 201,
+        headers: { "content-type": "application/json" },
       });
     }) as typeof fetch;
-    const rt2 = makeRt("alook-p13-", { storeOptions: { maxClonesPerAgent: 1 } }, "http://127.0.0.1:9999");
-    const rt3 = makeRt("alook-p13-close-", undefined, "http://127.0.0.1:9999");
+    const { runtime: rt2 } = createTestRuntime("alook-p13-", {
+      mainAgent: { handle: "Main#1234", name: "Main", runnerKey: "rk_1" },
+      upstream: "http://127.0.0.1:9999",
+      runtimeOpts: {
+        idleTimeoutMs: undefined,
+        stuckTurnTimeoutMs: undefined,
+        storeOptions: { maxClonesPerAgent: 1 },
+      },
+    });
+    const { runtime: rt3 } = createTestRuntime("alook-p13-close-", {
+      mainAgent: { handle: "Main#1234", name: "Main", runnerKey: "rk_1" },
+      upstream: "http://127.0.0.1:9999",
+      runtimeOpts: { idleTimeoutMs: undefined, stuckTurnTimeoutMs: undefined },
+    });
     try {
       rt2.store.createClone("bot-1", "Main#1234", "Existing");
       await expect(rt2.createClone("bot-1", "   ")).rejects.toMatchObject({ code: "purpose_required" });

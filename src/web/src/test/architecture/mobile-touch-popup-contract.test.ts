@@ -35,7 +35,7 @@ const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
   "src/app/(auth)/sign-in/sign-in-mobile-typewriter.module.css": 1,
   "src/app/brand-visual/brand-visual.module.css": 1,
   "src/app/community-globals.css": 1,
-  "src/app/contact/contact.module.css": 8,
+  "src/app/contact/contact.module.css": 7,
   "src/app/globals.css": 1,
   "src/app/pricing/pricing.module.css": 8,
   "src/components/agents/agents-pages.module.css": 1,
