@@ -404,7 +404,7 @@ function isLiveTimeDrivenElement(el: Element): boolean {
   // INT-6: Continuous ticking or async demo surfaces whose dimensions/opacity
   // evolve over wall-clock time independently of Light/Dark theme state.
   if (el.closest('[data-slot="number-ticker"], number-flow-react')) return true
-  if (el.closest('[data-slot="alook-loading"]:not([data-paused="true"])')) return true
+  if (el.closest('[role="status"] > span[aria-hidden="true"][style*="1080px"]')) return true
   if (el.classList.contains("ot-pct") || el.closest(".ot-pct")) return true
   if (el.closest("[data-share-card-width]")) return true
   if (el.closest('[data-testid="landing-hero-papers"], [data-testid="landing-closing-avatars"]')) return true

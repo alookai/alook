@@ -56,8 +56,6 @@ export const AlookLoading = ({
       ref={element}
       role="status"
       aria-label={label}
-      data-slot="alook-loading"
-      data-paused={paused ? "true" : undefined}
       className={className}
       style={{
         display: "inline-block",

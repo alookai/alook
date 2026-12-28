@@ -216,7 +216,8 @@ async function twoPages(page: Page, root: Locator, traffic: PageTraffic, directi
   return withScrollTraceAnalysis(page, `${direction}-two-real-pages`, async () => {
     if (phase) positions.push(...await phase.returnToMiddle())
     await root.hover()
-    for (let step = 0; step < 100; step++) {
+    const maxSteps = fast ? 250 : 100
+    for (let step = 0; step < maxSteps; step++) {
       if (receipts.filter(receipt => receipt.direction === direction && receipt.status === 200).length >= initial + 2) break
       const height = await root.evaluate(element => element.clientHeight)
       await page.mouse.wheel(0, (direction === "older" ? -1 : 1) * height * (fast ? 3 : 0.35))

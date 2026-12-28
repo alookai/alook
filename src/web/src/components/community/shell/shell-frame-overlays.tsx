@@ -175,6 +175,7 @@ export function ShellFrameOverlays({
       <Dialog
         open={controller.editingProfile}
         onOpenChange={controller.onUserSettingsOpenChange}
+        modal={breakpoint === "mobile" || "trap-focus"}
       >
         <DialogContent
           data-alook="settings-dialog"

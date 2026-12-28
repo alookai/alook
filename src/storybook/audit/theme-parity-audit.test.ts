@@ -414,7 +414,7 @@ describe("theme-parity-audit", () => {
     expect(snap.elements.get(child)?.hasRunningAnimation).toBe(true)
   })
 
-  it("treats live alook-loading frames as time-driven while still auditing paused loaders", () => {
+  it("treats AlookLoading animated frame canvases as time-driven while still auditing regular status elements", () => {
     const host = createHost()
     const { light, dark } = withDarkToggle(host, () => {
       host.innerHTML = `
@@ -422,27 +422,29 @@ describe("theme-parity-audit", () => {
           .loader-piece { width: 79px; height: 79px; }
           .dark .loader-piece { width: 98px; }
         </style>
-        <span data-slot="alook-loading">
-          <div data-testid="live-loader-piece" class="loader-piece"></div>
+        <span role="status" aria-label="Setting up" style="display:inline-block;width:128px;height:128px;">
+          <span aria-hidden="true" style="display:block;width:1080px;height:1080px;">
+            <div data-testid="live-loader-piece" class="loader-piece"></div>
+          </span>
         </span>
-        <span data-slot="alook-loading" data-paused="true">
-          <div data-testid="paused-loader-piece" class="loader-piece"></div>
+        <span role="status" aria-label="Regular status">
+          <div data-testid="regular-status-piece" class="loader-piece"></div>
         </span>
       `
     })
 
     const livePiece = host.querySelector('[data-testid="live-loader-piece"]')!
-    const pausedPiece = host.querySelector('[data-testid="paused-loader-piece"]')!
+    const regularPiece = host.querySelector('[data-testid="regular-status-piece"]')!
 
     expect(light.elements.get(livePiece)?.hasRunningAnimation).toBe(true)
-    expect(light.elements.get(pausedPiece)?.hasRunningAnimation).toBe(false)
+    expect(light.elements.get(regularPiece)?.hasRunningAnimation).toBe(false)
 
     const sizeSelectors = compareThemeParitySnapshots(light, dark)
       .filter((v) => v.kind === "layout-size")
       .map((v) => v.selector)
 
     expect(sizeSelectors).not.toContain('div[data-testid="live-loader-piece"]')
-    expect(sizeSelectors).toContain('div[data-testid="paused-loader-piece"]')
+    expect(sizeSelectors).toContain('div[data-testid="regular-status-piece"]')
   })
 
   it("skips invisible subtrees without losing parity detection on visible elements", () => {

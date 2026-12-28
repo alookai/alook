@@ -6,10 +6,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
-import {
-  isThemeViewTransitionActive,
-  onThemeViewTransitionSettled,
-} from "@/lib/theme/registry-core"
+import { isThemeViewTransitionActive } from "@/lib/theme/registry-core"
 import type { HtmlPreviewScrollMetrics } from "./use-html-preview-viewport"
 
 const THEME_REVEAL_FALLBACK_MS = 280
@@ -433,13 +430,7 @@ export function useHtmlPreviewBridge({
   useEffect(() => {
     if (!active || !frameListeningRef.current) return
     let pendingFrame: number | null = null
-    let deferredDuringTransition = false
     const schedulePostTheme = () => {
-      if (isThemeViewTransitionActive()) {
-        deferredDuringTransition = true
-        return
-      }
-      deferredDuringTransition = false
       if (pendingFrame !== null) return
       if (typeof requestAnimationFrame !== "function") {
         postTheme()
@@ -447,31 +438,21 @@ export function useHtmlPreviewBridge({
       }
       pendingFrame = requestAnimationFrame(() => {
         pendingFrame = null
-        if (isThemeViewTransitionActive()) {
-          deferredDuringTransition = true
-          return
-        }
         postTheme()
       })
     }
-    const unsubscribeSettled = onThemeViewTransitionSettled(() => {
-      if (!deferredDuringTransition) return
-      deferredDuringTransition = false
-      schedulePostTheme()
-    })
     if (isThemeViewTransitionActive()) {
-      deferredDuringTransition = true
+      schedulePostTheme()
     } else {
       postTheme()
       schedulePostTheme()
     }
     const onPackChange = () => {
-      if (isThemeViewTransitionActive()) deferredDuringTransition = true
+      if (isThemeViewTransitionActive()) schedulePostTheme()
       else postTheme()
     }
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     return () => {
-      unsubscribeSettled()
       if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }

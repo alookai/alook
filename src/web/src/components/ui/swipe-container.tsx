@@ -67,20 +67,7 @@ export function SwipeRoot({
   const cancelledRef = React.useRef(false)
   const cancelActiveSwipeRef = React.useRef<(() => void) | null>(null)
   const back = useNativeBackRoot(onOpenChangeComplete)
-  const swipeEnabledForRoot = mobile && swipeEnabled && active && !passthrough
-  const swipeContextValue = React.useMemo(
-    () => ({
-      enabled: swipeEnabledForRoot,
-      active,
-      passthrough,
-      kind,
-      swipeDirection,
-      cancelledRef,
-      cancelActiveSwipeRef,
-    }),
-    [active, kind, passthrough, swipeDirection, swipeEnabledForRoot],
-  )
-  const root = <SwipeContext value={swipeContextValue}>
+  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active && !passthrough, active, passthrough, kind, swipeDirection, cancelledRef, cancelActiveSwipeRef }}>
     <Drawer.Root {...props} swipeDirection={swipeDirection}
       open={!passthrough && active && (props.open ?? uncontrolledOpen)}
       onOpenChange={(next, details) => {
