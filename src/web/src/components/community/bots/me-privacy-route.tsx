@@ -57,7 +57,7 @@ export function PrivacyPageShell({
             }}
             className="flex flex-1 flex-col gap-6"
           >
-            <TabsList aria-label="Privacy sections" className="w-fit shrink-0 scrollbar-none">
+            <TabsList scrollable aria-label="Privacy sections" scrollClassName="shrink-0">
               <TabsTrigger
                 value="filters"
                 data-testid={tid.privacyTab("filters")}

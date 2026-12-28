@@ -754,7 +754,7 @@ export function DecisionCard({
           onValueChange={(value) => setActiveQuestionId(String(value))}
           className="gap-3"
         >
-          <TabsList className="scrollbar-none">
+          <TabsList scrollable>
             {card.questions.map((question, qIndex) => {
               const answered = isQuestionAnswered(question, draft[question.id])
               return (

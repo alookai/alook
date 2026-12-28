@@ -66,6 +66,55 @@ describe("Tabs nested orientation isolation", () => {
     expect(alphaTab).toHaveClass("alook-tab-touch")
     expect(alphaTab).toHaveAttribute("data-orientation", "horizontal")
   })
+
+  it("wraps horizontal TabsList in a glow-safe scroller when scrollable is set and skips vertical tabs", () => {
+    const listRef = { current: null as HTMLDivElement | null }
+    render(
+      <div>
+        <Tabs defaultValue="one">
+          <TabsList
+            ref={listRef}
+            scrollable
+            scrollClassName="shrink-0"
+            aria-label="Scrollable horizontal"
+            className="custom-list"
+          >
+            <TabsTrigger value="one">Question One</TabsTrigger>
+            <TabsTrigger value="two">Question Two</TabsTrigger>
+            <TabsTrigger value="three">Question Three</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Tabs orientation="vertical" defaultValue="v1">
+          <TabsList scrollable aria-label="Vertical tabs">
+            <TabsTrigger value="v1">Section One</TabsTrigger>
+            <TabsTrigger value="v2">Section Two</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>,
+    )
+
+    const scrollableList = screen.getByRole("tablist", { name: "Scrollable horizontal" })
+    expect(listRef.current).toBe(scrollableList)
+    expect(scrollableList).toHaveAttribute("data-slot", "tabs-list")
+    expect(scrollableList).toHaveClass("overflow-visible", "w-max", "max-w-none", "flex-nowrap", "custom-list")
+
+    const scrollWrapper = scrollableList.parentElement!
+    expect(scrollWrapper).toHaveAttribute("data-slot", "tabs-list-scroll")
+    expect(scrollWrapper).toHaveClass(
+      "max-w-full",
+      "overflow-x-auto",
+      "overscroll-x-contain",
+      "scrollbar-none",
+      "py-2",
+      "-my-2",
+      "shrink-0",
+    )
+
+    const verticalList = screen.getByRole("tablist", { name: "Vertical tabs" })
+    expect(verticalList).toHaveAttribute("data-orientation", "vertical")
+    expect(verticalList.parentElement).not.toHaveAttribute("data-slot", "tabs-list-scroll")
+    expect(verticalList).not.toHaveClass("w-max")
+  })
 })
 
 describe("StepNumber", () => {

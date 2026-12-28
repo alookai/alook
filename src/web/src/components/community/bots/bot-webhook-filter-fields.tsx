@@ -382,7 +382,7 @@ export function BotWebhookFilterFields({
           </div>
           {ruleCount > 0 ? (
             <Tabs value={draft.payloadMatch} onValueChange={(v) => { if (v === "all" || v === "any") onChange({ ...draft, payloadMatch: v }) }}>
-              <TabsList aria-label="Match rule mode" className="w-fit scrollbar-none">
+              <TabsList aria-label="Match rule mode" className="w-fit">
                 <TabsTrigger value="all" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("all")} className="text-xs">All rules</TabsTrigger>
                 <TabsTrigger value="any" disabled={disabled} data-testid={tid.botWebhookPayloadFilterMatch("any")} className="text-xs">Any rule</TabsTrigger>
               </TabsList>

@@ -496,7 +496,7 @@ function DashboardBody({
               const onPick = (k: "tabs" | "select") => (v: unknown) => updateFilter(f.id, String(v ?? DASHBOARD_FILTER_ALL), k)
               return opts.length <= 4 ? (
                 <Tabs key={f.id} value={val} onValueChange={onPick("tabs")} className="max-w-full">
-                  <TabsList aria-label={f.label}>
+                  <TabsList scrollable aria-label={f.label}>
                     <TabsTrigger value={DASHBOARD_FILTER_ALL}>All</TabsTrigger>
                     {opts.map((o) => <TabsTrigger key={o} value={o}>{o}</TabsTrigger>)}
                   </TabsList>
