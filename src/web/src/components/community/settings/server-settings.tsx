@@ -60,7 +60,7 @@ import {
 import { useServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { useHiddenOwnBotIds } from "@/hooks/community/use-hidden-own-bot-ids"
 import { HiddenBotBadge } from "../members/hidden-bot-badge"
-import { toastApiError } from "@/lib/api/client"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
 import { ServerSettingsTrust } from "./server-settings-trust"
@@ -81,7 +81,7 @@ export function ServerSettings({
   notificationLevel, hasServerNotificationOverride, onSetNotificationLevel,
   savingPolicy = false, savingTheme = false, transferPending = false, onUpdatePolicies, onUpdateTheme, onTransferOwnership,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
-  membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
+  membersKnown = true, membersFailed, membersError, membersRefreshing, onRetryMembers,
   onOpenProfile,
   onKickMember, onBanMember, onUnbanMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback,
 }: ServerSettingsProps) {
@@ -193,6 +193,7 @@ export function ServerSettings({
               loading={membersLoading}
               known={membersKnown}
               failed={membersFailed}
+              error={membersError}
               retrying={membersRefreshing}
               onRetry={onRetryMembers}
               loadingMore={membersLoadingMore}
@@ -215,7 +216,19 @@ export function ServerSettings({
         )}
         {isAdmin && (
           <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." source="server_invites" error={invitesQuery.error} retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
-            {(invitesQuery.refreshFailed || invitesFailed) && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {invitesKnown ? "refresh" : "load"} invites.</span><Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>Retry</Button></div>}
+            {(invitesQuery.refreshFailed || invitesFailed) && (
+              <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+                <span>
+                  {getErrorMessage(
+                    invitesQuery.error,
+                    invitesKnown ? "Could not refresh invites." : "Could not load invites.",
+                  )}
+                </span>
+                <Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>
+                  Retry
+                </Button>
+              </div>
+            )}
             <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
           </>}</SettingsShellPanel>
         )}
@@ -390,6 +403,7 @@ export function SettingsMembers({
   loading,
   known,
   failed,
+  error,
   retrying,
   onRetry,
   loadingMore,
@@ -415,6 +429,7 @@ export function SettingsMembers({
   loading?: boolean
   known: boolean
   failed?: boolean
+  error?: unknown
   retrying?: boolean
   onRetry?: () => void
   loadingMore?: boolean
@@ -474,7 +489,14 @@ export function SettingsMembers({
     <SettingsMembersSkeleton showSearch={Boolean(onSearch)} />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col">
-      {failed && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {known ? "refresh" : "load"} members.</span><Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button></div>}
+      {failed && (
+        <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <span>{getErrorMessage(error, known ? "Could not refresh members." : "Could not load members.")}</span>
+          <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
+            {retrying ? "Retrying…" : "Retry"}
+          </Button>
+        </div>
+      )}
       {onSearch && (
         <div className="relative mb-4 shrink-0">
           <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -890,7 +912,7 @@ export function SettingsNotifications({
       )}
       {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>Could not load your bots for this server.</span>
+          <span>{getErrorMessage(prefsQuery.error, "Could not load your bots for this server.")}</span>
           <Button variant="ghost" size="sm" disabled={prefsQuery.isFetching} onClick={() => { void prefsQuery.refetch() }}>
             {prefsQuery.isFetching ? "Retrying…" : "Retry"}
           </Button>

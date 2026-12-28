@@ -80,6 +80,31 @@ describe("PeoplePickerBody", () => {
     expect(html).toContain("Retrying…")
     expect(html).toContain("disabled")
   })
+
+  it("renders default and custom refresh error messages when refreshFailed is true", () => {
+    const defaultHtml = renderToStaticMarkup(createElement(PeoplePickerBody, {
+      state: "ready",
+      loading: createElement("span", null, "loading"),
+      errorMessage: "Couldn't load people.",
+      emptyMessage: "Nobody here.",
+      retrying: false,
+      refreshFailed: true,
+      onRetry: vi.fn(),
+    }, createElement("span", null, "ready")))
+    expect(defaultHtml).toContain("Couldn&#x27;t refresh people.")
+
+    const customHtml = renderToStaticMarkup(createElement(PeoplePickerBody, {
+      state: "ready",
+      loading: createElement("span", null, "loading"),
+      errorMessage: "Couldn't load people.",
+      refreshErrorMessage: "Couldn't connect. Try another network.",
+      emptyMessage: "Nobody here.",
+      retrying: false,
+      refreshFailed: true,
+      onRetry: vi.fn(),
+    }, createElement("span", null, "ready")))
+    expect(customHtml).toContain("Couldn&#x27;t connect. Try another network.")
+  })
 })
 
 describe("PeoplePickerHeader", () => {

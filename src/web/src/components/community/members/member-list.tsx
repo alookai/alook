@@ -33,7 +33,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { toastApiError } from "@/lib/api/client"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   useDeferredVirtualizerScrollElement,
@@ -216,6 +216,7 @@ export function MemberList({
   known = true,
   actionsEnabled = true,
   failed,
+  error,
   retrying,
   onRetry,
 }: {
@@ -225,6 +226,7 @@ export function MemberList({
   known?: boolean
   actionsEnabled?: boolean
   failed?: boolean
+  error?: unknown
   retrying?: boolean
   onRetry?: () => void
   hasMore?: boolean
@@ -452,8 +454,10 @@ export function MemberList({
       <aside className="flex h-full flex-col alook-rounded-inherit bg-background">
         {failed && (
           <div role="alert" className="flex shrink-0 items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-            <span>Could not {known ? "refresh" : "load"} members.</span>
-            <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button>
+            <span>{getErrorMessage(error, known ? "Could not refresh members." : "Could not load members.")}</span>
+            <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
+              {retrying ? "Retrying…" : "Retry"}
+            </Button>
           </div>
         )}
         {(onSearch || showBotPermissions || onAddMember) && (

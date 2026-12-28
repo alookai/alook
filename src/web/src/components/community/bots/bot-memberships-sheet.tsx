@@ -14,6 +14,7 @@ import { ConversationResolutionErrorFrame } from "../channels/conversation-resol
 import { EntityIcon } from "../entity-icon"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
+import { getErrorMessage } from "@/lib/api/client"
 import { useBotMemberships, type BotMembershipTarget } from "@/hooks/community/use-bot-memberships"
 
 export function BotMembershipsSheet({ bot, open, onOpenChange }: {
@@ -34,7 +35,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
       if (await memberships.leave(target)) { assert(); setTarget(null); setError(null) }
     } catch (cause) {
       try { assert() } catch { return }
-      setError(cause instanceof Error ? cause.message : "Could not leave. Try again.")
+      setError(getErrorMessage(cause, "Couldn't leave. Try again."))
     }
   }
   const groupDms = memberships.data?.groupDms ?? []

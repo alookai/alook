@@ -67,6 +67,7 @@ export function ChannelAddMembersDialog({
         actionable: addableQuery.observed,
         loading: addableQuery.isLoading,
         error: addableQuery.isError,
+        errorCause: addableQuery.error,
         retrying: addableQuery.isFetching,
         retry: () => { void addableQuery.refetch() },
       }}

@@ -8,6 +8,7 @@ import { channelMembershipKey } from "@/lib/community-db/schema"
 import type { ChannelMember } from "@/hooks/community/use-channel-members"
 import { useChannelMemberViewModel } from "./channel-member-view-model"
 import { AddMembersDialog } from "./add-members-dialog"
+import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), toastError: vi.fn() }))
 vi.mock("@/lib/api/client", async (importOriginal) => ({
@@ -125,6 +126,35 @@ describe("AddMembersDialog native membership lifecycle", () => {
     expect(add).not.toHaveBeenCalled()
     view.rerender(element(false))
     expect(screen.queryByRole("alert")).toBeNull()
+    view.rerender(
+      <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>
+        <AddMembersDialog
+          scopeId="cached-picker"
+          title="Cached members"
+          subtitle="Add people to this channel."
+          candidates={[]}
+          queryState={{
+            resolved: false,
+            loading: false,
+            error: true,
+            errorCause: new ApiError(
+              "Couldn't connect. Try another network.",
+              403,
+              undefined,
+              "/api/community/members",
+              { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+            ),
+            actionable: false,
+            retrying: false,
+            retry,
+          }}
+          onAdd={add}
+          onClose={() => {}}
+        />
+      </CommunityTestProvider>,
+    )
+    expect(screen.getByText("Couldn't connect. Try another network.")).toBeVisible()
+    view.rerender(element(false))
     fireEvent.click(screen.getByRole("button", { name: "Add" }))
     await waitFor(() => expect(add).toHaveBeenCalledWith("bob", expect.any(Function)))
     view.unmount()

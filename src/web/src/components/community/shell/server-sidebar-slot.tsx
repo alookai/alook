@@ -772,6 +772,7 @@ function ServerSettingsHost({
             membersLoading={membersHook.loading}
             membersKnown={membersHook.displayReady}
             membersFailed={membersHook.failed || membersHook.refreshFailed}
+            membersError={membersHook.error}
             membersRefreshing={membersHook.refreshing}
             onRetryMembers={membersHook.refresh}
             membersLoadingMore={membersHook.loadingMore}

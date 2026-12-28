@@ -5,6 +5,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import type { Member } from "@/lib/community/models/people"
+import { ApiError } from "@/lib/errors"
 import { MemberList } from "./member-list"
 
 const VIEWER_USER = {
@@ -515,6 +516,23 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(headers[1]!.className).toContain("pb-0.5")
     expect(headers[2]!.className).toContain("pt-4")
     expect(headers[2]!.className).toContain("pb-0.5")
+
+    view.rerender(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="heading-proximity"
+            members={roster}
+            failed
+            error={new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/members", {
+              kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+            })}
+            onRetry={vi.fn()}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
     view.unmount()
   })
 })

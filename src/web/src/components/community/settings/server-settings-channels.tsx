@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
-import { toastApiError } from "@/lib/api/client"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
 import { useRenameChannel } from "@/hooks/community/mutations"
 import { useServerAdminChannels, type AdminChannel } from "@/hooks/community/use-server-admin-channels"
 import {
@@ -95,7 +95,7 @@ export function ServerSettingsChannelsView({
     <div data-slot="community-settings-channels" data-testid={tid.settingsChannels} className={channels?.length === 0 ? "flex flex-1 flex-col gap-4" : "space-y-4"}>
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
-          <p>Couldn’t refresh channels.</p>
+          <p>{getErrorMessage(error, "Couldn’t refresh channels.")}</p>
           <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={onRetry} disabled={isFetching}>Retry</Button>
         </div>
       )}

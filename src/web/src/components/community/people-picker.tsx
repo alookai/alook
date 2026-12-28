@@ -12,6 +12,7 @@ export type PeoplePickerAsyncState = {
   resolved: boolean
   loading: boolean
   error: boolean
+  errorCause?: unknown
   retrying: boolean
   retry: () => void
   actionable?: boolean
@@ -100,6 +101,7 @@ export function PeoplePickerBody({
   state,
   loading,
   errorMessage,
+  refreshErrorMessage = "Couldn't refresh people.",
   emptyMessage,
   emptyDescription,
   emptyAction,
@@ -111,6 +113,7 @@ export function PeoplePickerBody({
   state: PeoplePickerViewState
   loading: ReactNode
   errorMessage: string
+  refreshErrorMessage?: string
   emptyMessage: string
   emptyDescription?: string
   emptyAction?: ReactNode
@@ -141,7 +144,14 @@ export function PeoplePickerBody({
   }
   return (
     <>
-      {refreshFailed && <div role="alert" className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground"><span>{"Couldn't refresh people."}</span><Button size="sm" variant="outline" disabled={retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button></div>}
+      {refreshFailed && (
+        <div role="alert" className="flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground">
+          <span>{refreshErrorMessage}</span>
+          <Button size="sm" variant="outline" disabled={retrying} onClick={onRetry}>
+            {retrying ? "Retrying…" : "Retry"}
+          </Button>
+        </div>
+      )}
       {state === "ready" ? children : <EmptyState
       icon={state === "search-empty" ? Search : Users}
       label={state === "search-empty" ? "No matches." : emptyMessage}

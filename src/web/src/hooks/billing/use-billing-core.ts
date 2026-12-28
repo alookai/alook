@@ -8,7 +8,7 @@ import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { readTauriOpenUrl } from "@/lib/external-link"
 import { isAbortError } from "@/lib/errors"
 import { webSdk } from "@/lib/alook-sdk"
-import type { ApiRequestOptions } from "@/lib/api/client"
+import { getErrorMessage, type ApiRequestOptions } from "@/lib/api/client"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
 import { stripeAmountToMajorUnit } from "@alook/shared/analytics"
@@ -262,13 +262,14 @@ export function useBillingCore(
     } catch (error) {
       try { original.assertView() } catch { return }
       if (isAbortError(error) || ui.get().lock !== lock) return
+      const fallback = action.kind === "checkout"
+        ? "Couldn't open checkout. Try again."
+        : "Couldn't open billing management."
       ui.setState((prev) => ({
         ...prev,
         lock: null,
         redirecting: false,
-        actionError: action.kind === "checkout"
-          ? "Couldn't open checkout. Try again to resume your purchase."
-          : "Couldn't open billing management. Try again.",
+        actionError: getErrorMessage(error, fallback),
       }))
       void query.refetch({ cancelRefetch: false })
     }
@@ -307,7 +308,8 @@ export function useBillingCore(
     } catch (error) {
       try { original.assertView() } catch { return }
       if (!isAbortError(error) && ui.get().lock === lock) {
-        ui.setState((prev) => ({ ...prev, actionError: "Couldn't cancel the scheduled plan change. Refresh status and try again." }))
+        const message = getErrorMessage(error, "Couldn't cancel the scheduled plan change.")
+        ui.setState((prev) => ({ ...prev, actionError: message }))
         void query.refetch({ cancelRefetch: false })
       }
     } finally {
@@ -319,6 +321,7 @@ export function useBillingCore(
   }
   const refresh = () => {
     captureView().assertView()
+    ui.setState((prev) => (prev.actionError ? { ...prev, actionError: null } : prev))
     void query.refetch({ cancelRefetch: false })
     invalidateDependents()
   }

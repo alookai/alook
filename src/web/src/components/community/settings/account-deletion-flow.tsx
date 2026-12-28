@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useEffect, useLayoutEffect, useRef } from "react"
-import { MailWarning, Trash2 } from "@/components/icons/lucide";
+import { CircleAlert, MailWarning, Trash2 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import {
@@ -10,7 +10,9 @@ import {
   assertCommunityContractHeader,
   beginAccountDeletionAuthTransition,
   cancelAccountDeletionAuthTransition,
+  getErrorMessage,
   redirectToSignIn,
+  reportApiRequestFailure,
 } from "@/lib/api/client"
 import { webSdk } from "@/lib/alook-sdk"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -19,9 +21,15 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { communityRequestOptions, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
-import { CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
+import {
+  classifyApiError,
+  parseRetryAfterSec,
+  sanitizeTraceId,
+  type CommunityApiErrorPayload,
+} from "@alook/sdk/errors"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
-import { CommunityResourceError, isAbortError } from "@/lib/errors"
+import { ApiError, CommunityResourceError, isAbortError } from "@/lib/errors"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"
 import { tid } from "@/lib/community/testids"
 
@@ -33,28 +41,94 @@ type Props = {
   onDeleted: () => Promise<void>
 }
 
+const ACCOUNT_DELETION_CODE_PATH = "/api/community/users/me/account-deletion/code"
+const ACCOUNT_DELETION_SUBMIT_PATH = "/api/community/users/me/account-deletion"
+const DELETION_ALERT_CLASS =
+  "flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground outline-none"
+
+const DELETION_ERROR_COPY: Record<string, string> = {
+  INVALID_OTP: "That code is incorrect. Try again.",
+  OTP_EXPIRED: "That code expired. Send a new code.",
+  TOO_MANY_ATTEMPTS: "Too many incorrect attempts. Send a new code.",
+  RATE_LIMITED: "Too many requests. Try again when the timer ends.",
+  CODE_SEND_FAILED: "We couldn't send the code. Try again.",
+  ACCOUNT_DELETION_FAILED: "Your account wasn't deleted. Try again.",
+}
+
 const AccountDeletionCodeReceiptSchema = z.strictObject({ ok: z.literal(true), expires_in: z.number().int().nonnegative(), resend_after: z.number().int().nonnegative() })
 
-async function responseError(response: Response, assertActive: () => void): Promise<string> {
-  try {
-    assertCommunityContractHeader(response)
-    const raw: unknown = await response.json()
-    assertActive()
-    const body = CommunityReadErrorSchema.parse(raw)
-    switch (body.error.message) {
-      case "INVALID_OTP": return "That code is incorrect. Try again."
-      case "OTP_EXPIRED": return "That code expired. Send a new code."
-      case "TOO_MANY_ATTEMPTS": return "Too many incorrect attempts. Send a new code."
-      case "RATE_LIMITED": return "Too many requests. Try again when the timer ends."
-      case "CODE_SEND_FAILED": return "We couldn’t send the code. Try again."
-      case "ACCOUNT_DELETION_FAILED": return "Your account wasn’t deleted. Try again."
+async function classifyDeletionResponseError(
+  response: Response,
+  path: string,
+  assertActive: () => void,
+): Promise<string> {
+  const isJson = (response.headers.get("content-type") ?? "").toLowerCase().includes("json")
+  const traceId = sanitizeTraceId(
+    response.headers.get("x-request-id") ?? response.headers.get("cf-ray"),
+  )
+  const retryAfterSec = parseRetryAfterSec(response.headers.get("retry-after"))
+
+  if (response.headers.get(COMMUNITY_CONTRACT_HEADER) !== null) {
+    try {
+      assertCommunityContractHeader(response, path)
+    } catch (err) {
+      assertActive()
+      if (isAbortError(err) || err instanceof BusinessSchemaMismatch) throw err
     }
-  } catch (error) {
-    assertActive()
-    if (isAbortError(error) || error instanceof BusinessSchemaMismatch) throw error
-    throw new CommunityResourceError(error)
   }
-  return "Something went wrong. Try again."
+
+  let parsedJson = false
+  let serverError: string | undefined
+  let communityCode: CommunityApiErrorPayload["code"] | undefined
+  let details: string[] | undefined
+
+  if (isJson) {
+    try {
+      const raw: unknown = await response.json()
+      assertActive()
+      parsedJson = true
+      const community = CommunityReadErrorSchema.safeParse(raw)
+      if (community.success) {
+        serverError = community.data.error.message
+        communityCode = community.data.error.code
+        details = community.data.error.details
+      } else if (raw && typeof raw === "object") {
+        const rec = raw as Record<string, unknown>
+        if (typeof rec.error === "string") serverError = rec.error
+        else if (typeof rec.message === "string") serverError = rec.message
+      }
+    } catch (err) {
+      assertActive()
+      if (isAbortError(err)) throw err
+    }
+  }
+
+  const classified = classifyApiError({
+    status: response.status,
+    isJson: parsedJson,
+    serverError,
+    communityCode,
+    details,
+    traceId,
+    retryAfterSec,
+  })
+  const apiError = new ApiError(classified.message, response.status, details, path, classified.meta)
+  reportApiRequestFailure(apiError, { method: "POST", path })
+  return (serverError && DELETION_ERROR_COPY[serverError]) ?? classified.message
+}
+
+function classifyDeletionCaughtError(err: unknown, path: string, fallback: string): string {
+  if (err instanceof ApiError) {
+    reportApiRequestFailure(err, { method: "POST", path })
+    return getErrorMessage(err, fallback)
+  }
+  if (err instanceof TypeError) {
+    const classified = classifyApiError({ status: 0, isJson: false })
+    const netErr = new ApiError(classified.message, 0, undefined, path, classified.meta)
+    reportApiRequestFailure(netErr, { method: "POST", path })
+    return netErr.message
+  }
+  return getErrorMessage(err, fallback)
 }
 
 export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
@@ -64,7 +138,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
   const [error, setError] = useAtom(useCreateAtom(""))
   const titleRef = useRef<HTMLHeadingElement>(null)
   const otpRef = useRef<HTMLInputElement>(null)
-  const errorRef = useRef<HTMLParagraphElement>(null)
+  const errorRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (step === "code") otpRef.current?.focus()
@@ -134,22 +208,36 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
       if (response.status === 401) { if (await source.options.onUnauthorized?.()) redirectToSignIn(source.registry.accountId); return }
       if (!response.ok) {
         const retryAfter = response.status === 429 ? parseRetryAfterSeconds(response.headers) : null
-        const message = await responseError(response, source.assertActive); source.assertActive()
+        const message = await classifyDeletionResponseError(
+          response,
+          ACCOUNT_DELETION_CODE_PATH,
+          source.assertActive,
+        )
+        source.assertActive()
         if (retryAfter) setResendAfter(retryAfter)
-        setError(message); return
+        setError(message)
+        return
       }
       assertCommunityContractHeader(response)
       let raw: unknown
-      try { raw = await response.json(); source.assertActive() }
-      catch (error) { source.assertActive(); if (isAbortError(error)) throw error; throw new CommunityResourceError(error) }
+      try {
+        raw = await response.json()
+        source.assertActive()
+      } catch (err) {
+        source.assertActive()
+        if (isAbortError(err)) throw err
+        throw new CommunityResourceError(err)
+      }
       const parsed = AccountDeletionCodeReceiptSchema.safeParse(raw)
       if (!parsed.success) throw new CommunityResourceError(parsed.error)
       const body = parsed.data
-      setOtp(""); setResendAfter(body.resend_after); setStep("code")
-    } catch (error) {
-      if (isAbortError(error)) return
+      setOtp("")
+      setResendAfter(body.resend_after)
+      setStep("code")
+    } catch (err) {
+      if (isAbortError(err)) return
       try { source.assertActive() } catch { return }
-      setError("We couldn’t send the code. Check your connection and try again.")
+      setError(classifyDeletionCaughtError(err, ACCOUNT_DELETION_CODE_PATH, "We couldn't send the code. Try again."))
     } finally { source.release() }
   }
   const deleteAccount = async () => {
@@ -164,22 +252,39 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
     try {
       const response = await request.mutateAsync({ action: "delete", otp, source })
       if (!response.ok) {
-        const message = await responseError(response, source.assertActive); source.assertActive()
-        cancelAccountDeletionAuthTransition(lease); transition.current = undefined
-        setOtp(""); setError(message); return
+        const message = await classifyDeletionResponseError(
+          response,
+          ACCOUNT_DELETION_SUBMIT_PATH,
+          source.assertActive,
+        )
+        source.assertActive()
+        cancelAccountDeletionAuthTransition(lease)
+        transition.current = undefined
+        setOtp("")
+        setError(message)
+        return
       }
-      let visible = true; try { source.assertActive() } catch { visible = false }
+      let visible = true
+      try { source.assertActive() } catch { visible = false }
       completed.current = true
       retireCommunityAccount(source.registry)
       await clearPersistedCache(source.registry.accountId).catch(() => undefined)
-      if (!visible || !rootEligible()) { cancelAccountDeletionAuthTransition(lease); transition.current = undefined; return }
+      if (!visible || !rootEligible()) {
+        cancelAccountDeletionAuthTransition(lease)
+        transition.current = undefined
+        return
+      }
       try { await onDeleted() } catch {}
       if (rootEligible()) globalThis.location.replace(response.status === 202 ? "/sign-in?account_deleted=pending" : ACCOUNT_DELETED_SIGN_IN_PATH)
-    } catch (error) {
-      cancelAccountDeletionAuthTransition(lease); transition.current = undefined
-      if (isAbortError(error)) return
+    } catch (err) {
+      cancelAccountDeletionAuthTransition(lease)
+      transition.current = undefined
+      if (isAbortError(err)) return
       try { source.assertActive() } catch { return }
-      setOtp(""); setError("Your account wasn’t deleted. Check your connection and try again.")
+      setOtp("")
+      setError(
+        classifyDeletionCaughtError(err, ACCOUNT_DELETION_SUBMIT_PATH, "Your account wasn't deleted. Try again."),
+      )
     } finally { source.release() }
   }
 
@@ -207,9 +312,15 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             <div className="mt-1 break-all text-sm font-medium">{email}</div>
           </div>
           {error ? (
-            <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive outline-none">
-              {error}
-            </p>
+            <div
+              ref={errorRef}
+              tabIndex={-1}
+              role="alert"
+              className={DELETION_ALERT_CLASS}
+            >
+              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
           ) : null}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="ghost" size="lg" onClick={onCancel} disabled={sending}>
@@ -261,9 +372,15 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             </InputOTPGroup>
           </InputOTP>
           {error ? (
-            <p ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-destructive outline-none">
-              {error}
-            </p>
+            <div
+              ref={errorRef}
+              tabIndex={-1}
+              role="alert"
+              className={DELETION_ALERT_CLASS}
+            >
+              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
           ) : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-1 sm:flex-row">

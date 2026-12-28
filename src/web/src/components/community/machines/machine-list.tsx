@@ -255,7 +255,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     if (!isSelfHosted) {
       if (!capacity) {
         void queryClient.invalidateQueries({ queryKey: communityKeys.machines() })
-        toast.error("Couldn’t load your machine allowance. Refresh and try again.")
+        toast.error(getErrorMessage(machinesError, "Couldn't load your machine allowance."))
         return
       }
       if (capacity.ownedCount >= capacity.limit) {
@@ -267,7 +267,17 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     setConnectedHostname(null)
     getCommunityRuntime(queryClient).ui.actions.setAcceptedMachinePairing(null)
     setPairOpen(true)
-  }, [capacity, isSelfHosted, queryClient, setConnectedHostname, setLimitOpen, setPairMode, setPairOpen, setPendingTokenId])
+  }, [
+    capacity,
+    isSelfHosted,
+    machinesError,
+    queryClient,
+    setConnectedHostname,
+    setLimitOpen,
+    setPairMode,
+    setPairOpen,
+    setPendingTokenId,
+  ])
 
   const closePair = useCallback((open: boolean) => {
     setPairOpen(open)
@@ -286,9 +296,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       await queryClient.query({ queryKey: communityKeys.machines(), queryFn: machinesQueryFn, staleTime: 0, select: undefined })
       assert()
       setLimitOpen(true)
-    } catch {
+    } catch (error) {
       try { assert() } catch { return }
-      toast.error("Couldn’t refresh your machine allowance. Refresh and try again.")
+      toast.error(getErrorMessage(error, "Couldn't refresh your machine allowance."))
     }
   }, [closePair, queryClient, setLimitOpen, source])
 

@@ -27,7 +27,7 @@ import {
   type PeoplePickerAsyncState,
 } from "../people-picker"
 import { displayName } from "@/lib/community/social/display-name"
-import { toastApiError } from "@/lib/api/client"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
 
 export type AddableCandidate = {
   userId: string
@@ -243,7 +243,8 @@ export function AddMembersDialog({
           <PeoplePickerBody
             state={pickerState}
             loading={<PeoplePickerRowsSkeleton actionClassName="w-14" />}
-            errorMessage="Couldn't load people."
+            errorMessage={getErrorMessage(queryState.errorCause, "Couldn't load people.")}
+            refreshErrorMessage={getErrorMessage(queryState.errorCause, "Couldn't refresh people.")}
             emptyMessage={emptyMessage}
             emptyDescription={emptyDescription}
             emptyAction={emptyAction}

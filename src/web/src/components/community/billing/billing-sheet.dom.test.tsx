@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BillingSummary } from "@alook/shared"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import type { BillingController } from "@/hooks/community/use-billing"
+import { ApiError } from "@/lib/errors"
 import { BillingContent, BillingSheet } from "./billing-sheet"
 import { CapacityUpgradeStrip } from "./plan-upgrade-prompts"
 import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
@@ -88,13 +89,38 @@ describe("billing sheet", () => {
     expect(ui.getByRole("status")).toHaveTextContent("Payment confirmation hasn't arrived")
     expect(ui.getByRole("button", { name: "Choose Studio" })).toBeDisabled()
   })
-  it("keeps canceled checkout state and provides retry after read/action failures", () => {
-    const billing = state({ returnFrom: "cancel", isError: true, actionError: "Couldn't open checkout." })
+  it("keeps canceled checkout state and deduplicates simultaneous read/action errors into one calm banner", () => {
+    const billing = state({
+      returnFrom: "cancel",
+      isError: true,
+      error: new ApiError("Something went wrong.", 503, undefined, "/api/community/billing", {
+        kind: "server", code: "temporarily_unavailable", retryable: true, isJson: false, traceId: "req_billing_503",
+      }),
+      actionError: "Couldn't connect. Try another network.",
+    })
     const ui = view(billing)
     expect(ui.getByRole("status")).toHaveTextContent("Checkout closed")
-    expect(ui.getAllByRole("alert")).toHaveLength(2)
-    fireEvent.click(ui.getByRole("button", { name: "Refresh status" }))
+    const alerts = ui.getAllByRole("alert")
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0]).toHaveTextContent("Couldn't connect. Try another network.")
+    expect(alerts[0]).not.toHaveTextContent("Ref:")
+    expect(alerts[0]).not.toHaveClass("text-destructive")
+    fireEvent.click(ui.getByRole("button", { name: "Try again" }))
     expect(billing.refresh).toHaveBeenCalledOnce()
+  })
+
+  it("renders classified query error copy without Ref when refresh fails with an ApiError", () => {
+    const billing = state({
+      isError: true,
+      error: new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/billing", {
+        kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false, traceId: "cf_ray_99",
+      }),
+    })
+    const ui = view(billing)
+    const alert = ui.getByRole("alert")
+    expect(alert).toHaveTextContent("Couldn't connect. Try another network.")
+    expect(alert).not.toHaveTextContent("Ref:")
+    expect(ui.getByRole("button", { name: "Try again" })).toBeEnabled()
   })
   it("uses Portal for a subscriber and shows the confirmed next plan and date", () => {
     const billing = state({ data: { ...free, plan: { id: "house", displayName: "House" }, subscription: {

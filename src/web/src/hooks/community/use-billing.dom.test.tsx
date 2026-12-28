@@ -8,9 +8,13 @@ import { createApplicationOwner, retireApplicationOwner, type ApplicationOwner }
 import { usePublicBilling } from "@/hooks/billing/use-public-billing"
 import { readBillingReturn, useBilling } from "./use-billing"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), beginCheckout: vi.fn() }))
-vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api }))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: mocks.api,
+}))
 vi.mock("@/lib/analytics", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/analytics")>()
   return { ...original, trackBeginCheckout: mocks.beginCheckout }
@@ -208,10 +212,17 @@ describe("billing queries and redirects", () => {
     expect(mocks.api).toHaveBeenCalledWith("/api/community/billing/checkout", expect.objectContaining({ method: "POST", body: '{"priceId":"price_one"}' }))
     await act(async () => { reject(new Error("timeout")); await request })
     expect(view.result.current.isBusy).toBe(false)
-    expect(view.result.current.actionError).toContain("resume your purchase")
-    mocks.api.mockImplementation((url: string) => url.endsWith("/checkout") ? Promise.reject(new Error("timeout")) : Promise.resolve(free))
+    expect(view.result.current.actionError).toBe("Couldn't open checkout. Try again.")
+    mocks.api.mockImplementation((url: string) => url.endsWith("/checkout")
+      ? Promise.reject(new ApiError("Couldn't connect. Try another network.", 403, undefined, url, {
+          kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+        }))
+      : Promise.resolve(free))
     await act(async () => { await view.result.current.checkout("price_one", false, "pricing_page") })
+    expect(view.result.current.actionError).toBe("Couldn't connect. Try another network.")
     expect(mocks.api.mock.calls.filter(([url]) => url.endsWith("/checkout"))).toHaveLength(2)
+    await act(async () => { view.result.current.refresh() })
+    expect(view.result.current.actionError).toBeNull()
     view.unmount()
   })
 

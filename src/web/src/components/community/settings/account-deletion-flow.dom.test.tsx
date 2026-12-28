@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { AccountDeletionFlow } from "./account-deletion-flow"
 import * as schemaLifecycle from "@/lib/business-schema-lifecycle"
+import { ApiError } from "@/lib/errors"
 
 function currentResponse(body: unknown, init?: ResponseInit) {
   return Response.json(body, { ...init, headers: { ...init?.headers, [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
@@ -18,13 +19,20 @@ function currentError(message: string, status: number) {
 const authTransition = vi.hoisted(() => ({
   begin: vi.fn(),
   cancel: vi.fn(),
+  reportFailure: vi.fn(),
 }))
 
 vi.mock("@/lib/api/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api/client")>("@/lib/api/client")
   authTransition.begin.mockImplementation(actual.beginAccountDeletionAuthTransition)
   authTransition.cancel.mockImplementation(actual.cancelAccountDeletionAuthTransition)
-  return { ...actual, beginAccountDeletionAuthTransition: authTransition.begin, cancelAccountDeletionAuthTransition: authTransition.cancel }
+  authTransition.reportFailure.mockImplementation(actual.reportApiRequestFailure)
+  return {
+    ...actual,
+    beginAccountDeletionAuthTransition: authTransition.begin,
+    cancelAccountDeletionAuthTransition: authTransition.cancel,
+    reportApiRequestFailure: authTransition.reportFailure,
+  }
 })
 function render(element: React.ReactNode) {
   const client = new QueryClient()
@@ -36,6 +44,7 @@ describe("AccountDeletionFlow", () => {
     vi.stubGlobal("location", { replace: vi.fn() })
     authTransition.begin.mockClear()
     authTransition.cancel.mockClear()
+    authTransition.reportFailure.mockClear()
     vi.useFakeTimers({ shouldAdvanceTime: true })
     vi.stubGlobal("ResizeObserver", class {
       observe() {}
@@ -80,17 +89,27 @@ describe("AccountDeletionFlow", () => {
     )
   })
 
-  it.each(["same-version-header", "lower-version-header", "missing-header", "incomplete-body"] as const)("keeps a current %s code receipt as a local error without retiring the page", async kind => {
+  it.each([
+    "same-version-header",
+    "lower-version-header",
+    "missing-header",
+    "incomplete-body",
+    "invalid-json",
+  ] as const)("keeps a current %s code receipt as a local error without retiring the page", async kind => {
     const headers = new Headers()
     if (kind === "lower-version-header") headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION - 1))
     else if (kind !== "missing-header") headers.set(COMMUNITY_CONTRACT_HEADER, String(BUSINESS_SCHEMA_VERSION) + (kind === "same-version-header" ? ".0" : ""))
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(kind === "incomplete-body" ? {} : { ok: true, expires_in: 300, resend_after: 60 }, { headers })))
+    vi.stubGlobal("fetch", vi.fn(async () => (
+      kind === "invalid-json"
+        ? new Response("{", { status: 200, headers })
+        : Response.json(kind === "incomplete-body" ? {} : { ok: true, expires_in: 300, resend_after: 60 }, { headers })
+    )))
     const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate")
     const onDeleted = vi.fn()
     try {
       render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={onDeleted} />)
       fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode))
-      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Check your connection"))
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load this content. Try again."))
       expect(upgrade).not.toHaveBeenCalled()
       expect(onDeleted).not.toHaveBeenCalled()
       expect(screen.queryByTestId(tid.accountDeletionOtp)).not.toBeInTheDocument()
@@ -148,9 +167,104 @@ describe("AccountDeletionFlow", () => {
     fireEvent.change(input, { target: { value: "123456" } })
     await user.click(screen.getByTestId(tid.accountDeletionSubmit))
 
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Check your connection"))
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("You're offline. Try again."))
     expect(authTransition.begin).toHaveBeenCalledTimes(1)
     expect(authTransition.cancel).toHaveBeenCalledTimes(1)
+    expect(authTransition.reportFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 0, kind: "network", isJson: false }),
+      { method: "POST", path: "/api/community/users/me/account-deletion" },
+    )
+  })
+
+  it("classifies non-JSON 403 WAF responses on code request and reports telemetry without showing Ref", async () => {
+    const user = setupUser({ advanceTimers: (delay) => vi.advanceTimersByTime(delay) })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(
+      new Response("<html><body>Cloudflare Ray ID</body></html>", {
+        status: 403,
+        headers: { "Content-Type": "text/html", "CF-Ray": "9b1234567890abcd-SJC" },
+      }),
+    ))
+    render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />)
+
+    await user.click(screen.getByTestId(tid.accountDeletionSendCode))
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Couldn't connect. Try another network.")
+    expect(alert).not.toHaveTextContent("Ref:")
+    expect(alert).not.toHaveClass("text-destructive")
+    expect(authTransition.reportFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 403,
+        kind: "network_blocked",
+        isJson: false,
+        traceId: "9b1234567890abcd-SJC",
+      }),
+      { method: "POST", path: "/api/community/users/me/account-deletion/code" },
+    )
+  })
+
+  it("classifies 429 rate-limited JSON, plain JSON errors, malformed JSON 502, and ApiError catches", async () => {
+    const user = setupUser({ advanceTimers: (delay) => vi.advanceTimersByTime(delay) })
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "Please wait a moment." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json", "Retry-After": "15", "X-Request-ID": "req_429_del" },
+        }),
+      )
+      .mockResolvedValueOnce(currentResponse({ ok: true, expires_in: 300, resend_after: 0 }))
+      .mockResolvedValueOnce(
+        new Response("{not-json", { status: 502, headers: { "Content-Type": "application/json" } }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Deletion temporarily locked" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockRejectedValueOnce(new ApiError("Request timed out.", 0, undefined, undefined, {
+        kind: "timeout", code: "timeout", retryable: true, isJson: false,
+      }))
+    vi.stubGlobal("fetch", fetchMock)
+    render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />)
+
+    await user.click(screen.getByTestId(tid.accountDeletionSendCode))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Too many requests. Try again shortly.")
+    expect(authTransition.reportFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 429, kind: "rate_limited", isJson: true, traceId: "req_429_del" }),
+      { method: "POST", path: "/api/community/users/me/account-deletion/code" },
+    )
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000) })
+    await user.click(screen.getByTestId(tid.accountDeletionSendCode))
+    const input = await screen.findByTestId(tid.accountDeletionOtp)
+
+    fireEvent.change(input, { target: { value: "123456" } })
+    await user.click(screen.getByTestId(tid.accountDeletionSubmit))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.")
+
+    fireEvent.change(input, { target: { value: "123456" } })
+    await user.click(screen.getByTestId(tid.accountDeletionSubmit))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Deletion temporarily locked")
+
+    fireEvent.change(input, { target: { value: "123456" } })
+    await user.click(screen.getByTestId(tid.accountDeletionSubmit))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Request timed out.")
+  })
+
+  it("propagates schema mismatch on error responses carrying a higher contract header", async () => {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+      [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION + 1),
+    })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 400, headers })))
+    const upgrade = vi.spyOn(schemaLifecycle, "requestBusinessSchemaUpdate").mockImplementation(
+      (version = BUSINESS_SCHEMA_VERSION) => new schemaLifecycle.BusinessSchemaMismatch(version),
+    )
+    try {
+      render(<AccountDeletionFlow email="owner@example.com" onCancel={vi.fn()} onDeleted={vi.fn()} />)
+      fireEvent.click(screen.getByTestId(tid.accountDeletionSendCode))
+      await waitFor(() => expect(upgrade).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
+    } finally { upgrade.mockRestore() }
   })
 
   it.each([200, 202])("preserves the accepted deletion status %s when local cleanup rejects", async (status) => {
