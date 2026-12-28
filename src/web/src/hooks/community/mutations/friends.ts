@@ -7,8 +7,13 @@ import { beginCommunityCommandRevision, captureCommunityLiveSnapshotToken } from
 import { reconcileAccountAttention } from "../use-account-attention"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
-import { applyCommunityDmBlockAccess, publishCommunityFriendBlock, publishCommunityFriendDecision, removeSettledCommunityFriendCommands } from "@/lib/community-db/sync"
-import { reconcileNonServerFriendBotVisibility } from "@/lib/community/bots/bot-cache-lifecycle"
+import {
+  applyCommunityDmBlockAccess,
+  publishCommunityFriendBlock,
+  publishCommunityFriendDecision,
+  reconcileNonServerFriendBotVisibility,
+  removeSettledCommunityFriendCommands,
+} from "@/lib/community-db/sync"
 import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"

@@ -8,8 +8,6 @@ import {
 } from "@/lib/query-keys"
 import type { AuxiliaryWindowScope } from "../auxiliary-window-contract"
 import { clearTypingIndicator, clearTypingIndicatorForUser } from "../messages/typing"
-import { isViewerOwnedBotProfile } from "../social/bot-ownership"
-import { writeCommunityProfilePatches } from "../social/profile-seed"
 import type { BotTask, BotTasksResponse } from "../models/bot-task"
 import { cancelBotTaskDetailRefresh } from "../ws/bot-task-detail-refresh"
 import { isBotDirectoryWindowKey } from "./bot-directory-window"
@@ -87,7 +85,9 @@ function applyMemberQueryUpdate(
   void qc.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: mask })
 }
 
-function scrubProfileCards(qc: QueryClient, queryKey: readonly unknown[], exact: boolean, maskActive = true): void {
+export function scrubProfileCards(
+  qc: QueryClient, queryKey: readonly unknown[], exact: boolean, maskActive = true,
+): void {
   qc.removeQueries({ queryKey, exact, type: "inactive" })
   if (maskActive) {
     for (const query of qc.getQueryCache().findAll({ queryKey, exact })) {
@@ -423,12 +423,7 @@ export function applyBotVisibilityTransition(
     }
     return
   }
-  if (isDirectOnly) {
-    if (!downgradeBotsWithoutVisibleSource(registry, [userId]).includes(userId)) {
-      scrubProfileCards(qc, communityKeys.profile(userId), true, false)
-    }
-    return
-  }
+  if (isDirectOnly) return
   if (scopedServerId === undefined) clearTypingIndicatorForUser(qc, userId)
   else {
     for (const [scopeKey, users] of [...registry.runtime.ui.get().typingByScope]) {
@@ -452,46 +447,4 @@ export function hasVisibleBotServerCache(registry: CommunityDbRegistry, userId: 
     && (state.data as PagedMembersData | undefined)?.pages?.some(
       (p) => p.members?.some((m) => m.userId === userId && m.isBot === true),
     ) === true)
-}
-
-export function downgradeBotsWithoutVisibleSource(
-  registry: CommunityDbRegistry, candidateUserIds?: Iterable<string>,
-): string[] {
-  const friendships = readCommunityCollectionRows(registry, "friendships")
-  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
-  const acceptedIds = new Set(
-    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
-  )
-  const wsState = registry.runtime.ws.get()
-  const rawIds = candidateUserIds ?? [
-    ...readCommunityCollectionRows(registry, "profiles").filter((p) => p.kind === "bot").map((p) => p.id),
-    ...[...wsState.botActivityById].filter(([, a]) => Boolean(a)).map(([id]) => id),
-  ]
-  const downgraded = [...new Set(rawIds)].filter((userId) => {
-    if (!userId || userId === registry.accountId || acceptedIds.has(userId) || wsState.botRuntimeById.has(userId)) {
-      return false
-    }
-    const profile = registry.collections.profiles.get(userId)
-    return (profile?.kind === "bot" || Boolean(wsState.botActivityById.get(userId)))
-      && !isViewerOwnedBotProfile(profile, registry.accountId) && !hasVisibleBotServerCache(registry, userId)
-  })
-  if (downgraded.length === 0) return downgraded
-  registry.runtime.ws.actions.applyBotActivitySnapshot(downgraded, [])
-  const patches = downgraded
-    .filter((id) => registry.collections.profiles.get(id)?.kind === "bot")
-    .map((id) => ({ id, identityAbout: { kind: "human" as const } }))
-  void writeCommunityProfilePatches(patches, registry)
-  for (const userId of downgraded) scrubProfileCards(registry.queryClient, communityKeys.profile(userId), true)
-  return downgraded
-}
-
-export function reconcileNonServerFriendBotVisibility(
-  registry: CommunityDbRegistry, userId: string, mode: "hide" | "restore",
-): void {
-  if (!userId || userId === registry.accountId) return
-  if (mode === "hide" && isViewerOwnedBotProfile(registry.collections.profiles.get(userId), registry.accountId)) return
-  applyBotVisibilityTransition(registry, {
-    userId, nextKind: mode === "hide" ? "human" : "bot", serverId: null,
-    ...(mode === "restore" ? { prevKind: "human" as const } : {}),
-  })
 }

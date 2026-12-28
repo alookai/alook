@@ -15,13 +15,13 @@ import { displayWindowComplete, readDisplayWindow } from "@/lib/community/naviga
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import { communityKeys } from "@/lib/query-keys"
+import { reconcileNonServerFriendBotVisibility } from "@/lib/community-db/sync-retire"
 import {
   applyBotVisibilityTransition,
   hasVisibleBotServerCache,
   pruneBotMarksQueries,
   pruneBotTasksForRemovedBots,
   pruneSidebarFollowingBots,
-  reconcileNonServerFriendBotVisibility,
   retireBotCaches,
 } from "./bot-cache-lifecycle"
 

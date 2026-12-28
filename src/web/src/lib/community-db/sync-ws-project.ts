@@ -24,12 +24,16 @@ import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRo
 import {
   applyBotVisibilityTransition,
   pruneBotMarksQueries,
-  reconcileNonServerFriendBotVisibility,
   retireBotCaches,
 } from "@/lib/community/bots/bot-cache-lifecycle"
 import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
-import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
+import {
+  collectChannelScopeIds,
+  purgeCommunityChannel,
+  purgeCommunityForumPost,
+  reconcileNonServerFriendBotVisibility,
+} from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
 
