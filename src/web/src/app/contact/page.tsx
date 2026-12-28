@@ -16,7 +16,7 @@ export const metadata = buildPublicPageMetadata({
 })
 
 const contacts = [
-  { icon: Mail, label: "Email", text: "gus@memodb.io", href: "mailto:gus@memodb.io" },
+  { icon: Mail, label: "Email", text: "gus@alook.ai", href: "mailto:gus@alook.ai" },
   { icon: SiX, label: "X", text: "@im_gusye", href: "https://x.com/im_gusye" },
 ]
 
