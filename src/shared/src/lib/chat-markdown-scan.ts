@@ -60,6 +60,42 @@ export function matchInlineQuote(line: string, pos: number): { value: string; en
   return null
 }
 
+export function replaceInlineQuotesForPreview(text: string): string {
+  if (!text.includes("[[> ")) return text
+  const n = text.length
+  let out = ""
+  let plainStart = 0
+  let i = 0
+  while (i < n) {
+    const c = text.charCodeAt(i)
+    if (c === 92 && i + 1 < n) {
+      i += 2
+      continue
+    }
+    if (c === 96) {
+      let run = 0
+      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
+      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      i = closeEnd !== -1 ? closeEnd : i + run
+      continue
+    }
+    if (c === 91 && text.startsWith("[[> ", i)) {
+      const quote = matchInlineQuote(text, i)
+      if (quote) {
+        if (i > plainStart) out += text.slice(plainStart, i)
+        out += `“${quote.value}”`
+        i = quote.end
+        plainStart = i
+        continue
+      }
+    }
+    i += 1
+  }
+  if (plainStart === 0) return text
+  if (plainStart < n) out += text.slice(plainStart)
+  return out
+}
+
 export function isHorizontalSpace(code: number): boolean {
   return code === 32 || code === 9
 }

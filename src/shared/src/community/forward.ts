@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH } from "../constants/community";
+import { replaceInlineQuotesForPreview } from "../lib/chat-markdown-scan";
 import { AlookPageEmbedSchema, type AlookPageEmbed } from "./page";
 
 export const ALOOK_FORWARD_EMBED_KIND = "forwarded_message" as const;
@@ -73,7 +74,7 @@ export function extractForwardedMessageFromEmbeds(
 export function formatForwardedMessagePreview(card: ForwardedMessageEmbed): string {
   if (card.items.length === 1) {
     const first = card.items[0]!;
-    const snippet = first.content.replace(/\s+/gu, " ").trim();
+    const snippet = replaceInlineQuotesForPreview(first.content).replace(/\s+/gu, " ").trim();
     if (snippet) return `Forwarded: ${snippet}`;
     const pageCount = first.pages?.length ?? 0;
     const attCount = first.attachments?.length ?? 0;

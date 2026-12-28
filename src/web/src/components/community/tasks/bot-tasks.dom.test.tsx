@@ -262,6 +262,22 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(formatTaskPreviewText("@Alli#6011", ["Alli"])).toBe("@Alli")
     expect(formatTaskPreviewText("# Heading\n> quote")).toBe("Heading > quote")
     expect(formatTaskPlainText("Fix `task_detail.load` and _italic_ **bold**", ["Alli"])).toBe("Fix task_detail.load and italic bold")
+    expect(
+      formatTaskPreviewText('@Alli#6011 Fix [[> #14560 "bottom shadow clips"]] now', ["Alli"]),
+    ).toBe("Fix “bottom shadow clips” now")
+    expect(
+      formatTaskPreviewText('[[> /team#0042/design#7 "first"]] and [[> "second"]]'),
+    ).toBe("“first” and “second”")
+    expect(
+      formatTaskPreviewText('关于[[> #12 "第一段内容"]]和[[> #13 "第二段！"]]'), // cjk-fixture
+    ).toBe("关于“第一段内容”和“第二段！”") // cjk-fixture
+    expect(
+      formatTaskPreviewText('[[> #1 "outer [[> #2 \\"inner\\"]]"]]'),
+    ).toBe('“outer [[> #2 "inner"]]”')
+    expect(formatTaskPreviewText('Empty [[> ""]] stays literal')).toBe('Empty [[> ""]] stays literal')
+    expect(
+      formatTaskPlainText('@Alli#6011 [[> #14560 "Ship **bold** `pill`"]]', ["Alli"]),
+    ).toBe("“Ship bold pill”")
     expect(formatTaskBlockerLabel([])).toBe("")
     expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
     expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")
@@ -668,6 +684,31 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     fireEvent.click(pill.getByTestId("message-task-pill-m1"))
     expect(onOpen).toHaveBeenCalledWith(MULTI_BOT_TASKS[0])
     pill.unmount()
+
+    const quotedTask = makeTask({
+      id: "m_quote",
+      title: '@Alex#1001 Fix [[> #14560 "bottom shadow clips"]] in drawer',
+      latestNote: 'Verified [[> /team#0042/design#7 "8px clearance"]] on Light & Dark',
+      updatedAt: "2026-12-22T01:15:00.000Z",
+    })
+    const quotedOverview = render(
+      <BotTasksOverview tasks={[quotedTask]} onSelectTask={vi.fn()} />,
+      { wrapper },
+    )
+    const quotedRow = quotedOverview.getByTestId("overview-task-row-m_quote")
+    expect(quotedRow.textContent).toContain("Fix “bottom shadow clips” in drawer")
+    expect(quotedRow.textContent).toContain("Verified “8px clearance” on Light & Dark")
+    expect(quotedRow.textContent).not.toContain("[[>")
+    expect(quotedRow.getAttribute("title")).toContain("Fix “bottom shadow clips” in drawer")
+    expect(quotedRow.getAttribute("title")).not.toContain("[[>")
+    quotedOverview.unmount()
+
+    const quotedPill = render(<MessageTaskPill task={quotedTask} onOpen={vi.fn()} />)
+    const quotedPillBtn = quotedPill.getByTestId("message-task-pill-m_quote")
+    expect(quotedPillBtn.textContent).toContain("Verified “8px clearance” on Light & Dark")
+    expect(quotedPillBtn.textContent).not.toContain("[[>")
+    expect(quotedPillBtn.getAttribute("aria-label")).not.toContain("[[>")
+    quotedPill.unmount()
 
     const events: BotTaskEvent[] = [
       { id: "e0", botId: "b1", botName: "Alli", kind: "marked", note: "Started", createdAt: "2026-12-22T01:00:00.000Z" },

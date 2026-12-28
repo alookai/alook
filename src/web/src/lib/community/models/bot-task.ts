@@ -1,4 +1,4 @@
-import type { BotTaskEventKind } from "@alook/shared"
+import { replaceInlineQuotesForPreview, type BotTaskEventKind } from "@alook/shared"
 import type { Msg } from "@/lib/community/models/message"
 
 export type BotTaskStatus = "blocked" | "running" | "hold" | "done"
@@ -143,7 +143,7 @@ export function formatTaskPreviewText(
   raw: string | null | undefined,
   participantNames?: readonly string[],
 ): string {
-  const collapsed = (raw ?? "")
+  const collapsed = replaceInlineQuotesForPreview(raw ?? "")
     .replace(/\r?\n+/g, " ")
     .replace(BLOCK_PREFIX_RE, "")
     .replace(MARKDOWN_LINK_RE, "$1")

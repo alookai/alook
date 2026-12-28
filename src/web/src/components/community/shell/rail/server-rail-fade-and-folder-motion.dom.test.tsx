@@ -228,6 +228,10 @@ describe("ServerRail folder expand and collapse displacement motion", () => {
       expect(grid).not.toHaveAttribute("inert")
       expect(grid).not.toHaveAttribute("aria-hidden")
       expect(drawerContent).toHaveAttribute("data-open", "true")
+      expect(drawerContent).toHaveClass("py-2")
+      const folderSurface = container.querySelector<HTMLElement>('[data-slot="community-rail-folder-surface"]')!
+      expect(folderSurface).toHaveClass("pt-1")
+      expect(folderSurface).not.toHaveClass("py-1")
 
       const expandAddAnim = animateCalls.find((call) => call.slot === "community-server-rail-add")
       const expandBackdropAnim = animateCalls.find((call) => call.slot === "community-rail-folder-backdrop")

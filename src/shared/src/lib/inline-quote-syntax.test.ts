@@ -6,6 +6,7 @@ import {
   extractChatMentionHandles,
 } from "./chat-markdown"
 import { extractChannelRefsFromText } from "./channel-ref-syntax"
+import { replaceInlineQuotesForPreview } from "./chat-markdown-scan"
 import {
   formatInlineQuote,
   isValidInlineQuoteSourceRef,
@@ -151,5 +152,33 @@ describe("inline-quote-syntax", () => {
       expect(isValidInlineQuoteSourceRef(invalid), invalid).toBe(false)
       expect(formatInlineQuote("valid", invalid), invalid).toBe('[[> "valid"]]')
     }
+  })
+
+  it("replaces inline quotes for preview text while keeping code spans, escapes, and invalid quotes literal", () => {
+    expect(replaceInlineQuotesForPreview("Plain text without quotes")).toBe("Plain text without quotes")
+    expect(
+      replaceInlineQuotesForPreview('Fix [[> #14560 "bottom shadow clips"]] now'),
+    ).toBe("Fix “bottom shadow clips” now")
+    expect(
+      replaceInlineQuotesForPreview('[[> /team#0042/design#7 "first"]] and [[> "second"]]'),
+    ).toBe("“first” and “second”")
+    expect(
+      replaceInlineQuotesForPreview('关于[[> #12 "第一段内容"]]和[[> #13 "第二段！"]]'), // cjk-fixture
+    ).toBe("关于“第一段内容”和“第二段！”") // cjk-fixture
+    expect(
+      replaceInlineQuotesForPreview('[[> #1 "outer [[> #2 \\"inner\\"]]"]]'),
+    ).toBe('“outer [[> #2 "inner"]]”')
+    expect(replaceInlineQuotesForPreview('Keep `[[> #1 "in code"]]` and replace [[> #2 "outside"]]'))
+      .toBe('Keep `[[> #1 "in code"]]` and replace “outside”')
+    expect(replaceInlineQuotesForPreview('Unclosed ` backtick then [[> #3 "still matches"]]'))
+      .toBe("Unclosed ` backtick then “still matches”")
+    expect(replaceInlineQuotesForPreview('Escaped \\[[> #4 "stay literal"]] vs \\\\[[> #5 "parsed"]]'))
+      .toBe('Escaped \\[[> #4 "stay literal"]] vs \\\\“parsed”')
+    expect(
+      replaceInlineQuotesForPreview('Broken [[> ""]] and [[> "   "]] stay literal'),
+    ).toBe('Broken [[> ""]] and [[> "   "]] stay literal')
+    expect(
+      replaceInlineQuotesForPreview('Broken [[> bad [[> #6 "recovered"]] tail'),
+    ).toBe("Broken [[> bad “recovered” tail")
   })
 })
