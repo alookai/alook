@@ -51,6 +51,7 @@ export default defineConfig({
         ...turbo.tasks["@alook/web#build"].outputs.filter(pattern => !pattern.startsWith("!")).map(pattern => "src/web/" + pattern),
         "**/*.test.*",
         "**/*.spec.*",
+        "**/*.webkit.ts",
         "**/node_modules/**",
         "src/page-host/.cache/**",
         "**/.next/**",
