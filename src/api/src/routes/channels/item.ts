@@ -5,6 +5,7 @@ import {
   CommunityResourceWsEventSchema,
   createLogger,
   evaluateChannelCapability,
+  formatAccessDeniedError,
   FORUM_ARCHIVE_TAG,
   isChannelBotDefaultPermission,
   isChannelPostingPolicy,
@@ -165,7 +166,10 @@ export const channelItemRoutes = new Hono<AppEnv>()
         return c.json({ error: "channel is archived" }, 403)
       }
       if (!access.value.canWrite) {
-        return c.json({ error: "This channel is read-only" }, 403)
+        return c.json(
+          { error: formatAccessDeniedError(access.value.writeBlockedReason, "This channel is read-only") },
+          403,
+        )
       }
     } else if (!access.value.canManage) {
       return c.json({ error: "forbidden" }, 403)

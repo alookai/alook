@@ -1,4 +1,5 @@
 import {
+  formatAccessDeniedError,
   isStoredChannelType,
   MAX_MARK_NOTE_BYTES,
   messagePropertyCapabilities,
@@ -8,7 +9,6 @@ import {
   type MessagePropertyMutation,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
-import { resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import type { Context } from "hono"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor } from "../../middleware/auth"
@@ -481,13 +481,11 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "tag") {
-    const auth = await resolveAndAuthorize(db, {
-      kind: "channel_id",
-      channelId: target.channelId,
-      accountId: agentActor.userId,
-    })
-    if (!auth.ok || !auth.resolved.canWrite) {
-      return c.json({ error: "This channel is read-only" }, 403)
+    if (target.canWrite === false) {
+      return c.json(
+        { error: formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only") },
+        403,
+      )
     }
     const result = await mutateForumTagsForActor(fanoutDeps, {
       messageId: target.messageId,
@@ -505,6 +503,12 @@ async function mutateProperty(c: Context<AppEnv>, action: "set" | "remove"): Pro
   }
 
   if (parsed.property.type === "mark") {
+    if (target.writeBlockedReason === "server_read_only") {
+      return c.json(
+        { error: formatAccessDeniedError(target.writeBlockedReason, "This channel is read-only") },
+        403,
+      )
+    }
     if (parsed.property.value !== true) {
       return c.json({ error: "mark value must be true" }, 400)
     }

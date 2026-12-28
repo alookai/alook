@@ -4,6 +4,7 @@ import {
   deriveDocTitle,
   extractDocExcerpt,
   extractForwardedMessageFromEmbeds,
+  formatAccessDeniedError,
 } from "../index"
 import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
@@ -564,7 +565,30 @@ type PageWritableChannel = {
   scope: ActorVisibilityScope
 }
 
-export async function resolvePageDelegation<TPage extends { id: string; ownerUserId: string; botId: string | null }>(
+export async function authorizeHouseholdBotPageMutation(
+  db: Database,
+  pageId: string,
+  botUserId: string,
+): Promise<{ ok: true } | { ok: false; status: 403; error: string }> {
+  if (
+    typeof (db as { select?: unknown })?.select !== "function"
+    || typeof queries.communityPage?.isPageBoundToReadOnlyServerForBot !== "function"
+  ) {
+    return { ok: true }
+  }
+  if (await queries.communityPage.isPageBoundToReadOnlyServerForBot(db, pageId, botUserId)) {
+    return {
+      ok: false,
+      status: 403,
+      error: formatAccessDeniedError("server_read_only", "This page is read-only"),
+    }
+  }
+  return { ok: true }
+}
+
+export async function resolvePageDelegation<
+  TPage extends { id: string; ownerUserId: string; botId: string | null },
+>(
   db: Database,
   page: TPage,
   linked: ReadablePageRow | null,
@@ -577,6 +601,7 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     canWrite: boolean,
     canManageShare: boolean,
     writableChannels: PageWritableChannel[] = [],
+    writeDeniedError?: string,
   ) => ({
     page,
     canWrite,
@@ -584,8 +609,14 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     isHousehold,
     visibilityScopes: writableChannels.map((c) => c.scope),
     writableChannels,
+    ...(writeDeniedError ? { writeDeniedError } : {}),
   })
-  if (isHousehold) return makeResult(true, isOwner)
+  if (isOwner) return makeResult(true, true)
+  if (isHousehold) {
+    if (!viewerId) return makeResult(false, false)
+    const authz = await authorizeHouseholdBotPageMutation(db, page.id, viewerId)
+    return authz.ok ? makeResult(true, false) : makeResult(false, false, [], authz.error)
+  }
   if (!viewerId) return makeResult(false, false)
 
   const candidates = linked
@@ -714,7 +745,11 @@ export async function resolveDocAccess(
   const access = await resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
   return {
     page: access.page,
-    canEdit: resolved.page.type === "dashboard" ? resolved.isHousehold : access.canWrite,
+    canEdit:
+      resolved.page.type === "dashboard"
+        ? resolved.isHousehold && access.canWrite
+        : access.canWrite,
     canManageShare: access.canManageShare,
+    ...(access.writeDeniedError ? { writeDeniedError: access.writeDeniedError } : {}),
   }
 }

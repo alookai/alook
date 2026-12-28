@@ -352,5 +352,64 @@ describe("ChannelAccessCache TTL and jitter", () => {
     expect(cache.getTypingWritable("u-1", "ch-1", baseNow + 19_999)).toBeDefined()
     expect(cache.getTypingWritable("u-1", "ch-1", baseNow + 20_000)).toBeUndefined()
     expect(cache.getReadable("u-1", "ch-1", baseNow + 20_000)).toBeDefined()
+
+    // 5. Targeted bot preference MEMBER_UPDATE (memberId === "", userId === target) invalidates server cache only
+    seed()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv-1",
+      memberId: "",
+      userId: "u-other",
+      changes: {},
+    })
+    expect(cache.getReadable("u-1", "ch-1", baseNow)).toBeDefined()
+    cache.invalidateForControlEvent("u-1", {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv-1",
+      memberId: "",
+      userId: "u-1",
+      changes: {},
+    })
+    expect(cache.getReadable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getTypingWritable("u-1", "ch-1", baseNow)).toBeUndefined()
+    expect(cache.getReadable("u-1", "ch-2", baseNow)).toBeDefined()
+  })
+
+  it("drops TYPING_START for read_only bots and evicts typing cache on preference MEMBER_UPDATE", async () => {
+    const db = createCountingSqliteD1(openDbs as never)
+    seedServerWithMembers(db.sqlite, 1)
+    db.sqlite.exec(`
+      UPDATE user SET isBot = 1, ownerUserId = 'user-0' WHERE id = 'user-1';
+      UPDATE community_server_member SET bot_access_mode = 'read_only'
+        WHERE server_id = 'srv-1' AND user_id = 'user-1';
+    `)
+    const roomFetches: string[] = []
+    const { ctx } = createMockCtx()
+    const env = {
+      DB: db.d1,
+      WS_DO: {
+        idFromName: (name: string) => name,
+        get: () => ({
+          fetch: async (req: Request) => {
+            roomFetches.push(req.url)
+            return new Response("ok")
+          },
+        }),
+      },
+    } as unknown as Env
+    const durable = new WebSocketDurableObject(ctx, env)
+    const ws = createUserSocket({
+      userId: "user-1",
+      targetUserId: "user-1",
+      communityContract: BUSINESS_SCHEMA_VERSION,
+      sessionId: "sess-bot",
+      sessionValidUntil: Date.now() + 60_000,
+    })
+    ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
+    await durable.webSocketMessage(
+      ws as unknown as WebSocket,
+      JSON.stringify({ type: WS_EVENTS.TYPING_START, channelId: "ch-1" }),
+    )
+    expect(roomFetches).toEqual([])
   })
 })

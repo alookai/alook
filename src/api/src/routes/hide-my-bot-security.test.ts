@@ -1596,11 +1596,13 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         botId: "bot_stealth",
         hideMyBots: false,
         allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_write",
       })
       expect(botPatch.botPreferences.find((b) => b.botId === "bot_ban_target")).toEqual({
         botId: "bot_ban_target",
         hideMyBots: true,
         allowBotInPrivateWithoutOwner: false,
+        botAccessMode: "read_write",
       })
 
       // WS fanout only fires for bot_stealth (never for sibling bot_ban_target).

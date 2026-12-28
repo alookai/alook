@@ -1,6 +1,7 @@
 import {
   communityChannelResourceFromStorage,
   DM_SERVER,
+  formatAccessDeniedError,
   formatCanonicalRef,
   formatHandle,
   FORUM_ARCHIVE_TAG,
@@ -9,6 +10,7 @@ import {
   parseNameAndTag,
   parseRef,
   type CommunityChannelResource,
+  type WriteBlockedReason,
 } from "@alook/shared"
 import { channelRowFromKernelHead, resolveAndAuthorize } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
@@ -155,6 +157,8 @@ export type ApiResolveMessageRefResult =
       ok: true
       messageId: string
       channelId: string
+      canWrite?: boolean
+      writeBlockedReason?: WriteBlockedReason | null
       authorId?: string
       authorIsVisibleBot?: boolean
       prevMark?: queries.communityMessageMark.MessageMarkRow | null
@@ -201,6 +205,10 @@ export async function resolveMessageRefForBot(
     ok: true,
     messageId: message.id,
     channelId: message.channelId,
+    ...(resolved.value.canWrite !== undefined ? { canWrite: resolved.value.canWrite } : {}),
+    ...(resolved.value.writeBlockedReason !== undefined
+      ? { writeBlockedReason: resolved.value.writeBlockedReason }
+      : {}),
     ...(message.authorId !== undefined ? { authorId: message.authorId } : {}),
     ...(message.authorIsVisibleBot !== undefined ? { authorIsVisibleBot: Boolean(message.authorIsVisibleBot) } : {}),
     ...(message.prevMark !== undefined ? { prevMark: message.prevMark } : {}),
@@ -272,6 +280,8 @@ export interface ApiDoorTarget {
   isDm: boolean
   dmPeerIsBot?: boolean
   access: ApiMessageSurfaceAccess
+  canWrite?: boolean
+  writeBlockedReason?: WriteBlockedReason | null
   canonicalRef?: string
   prefetchedSeq?: number
   prefetchedReadSeq?: number
@@ -305,12 +315,7 @@ export async function resolveMessageTarget(
         db,
         descriptor.ref !== undefined
           ? { kind: "ref", ref: descriptor.ref, accountId: userId, includeCommunicationChecks }
-          : {
-              kind: "channel_id",
-              channelId: descriptor.id,
-              accountId: userId,
-              includeCommunicationChecks,
-            },
+          : { kind: "channel_id", channelId: descriptor.id, accountId: userId, includeCommunicationChecks },
       ),
     { route: "community/resolve-ref:kernel" },
   )
@@ -368,6 +373,10 @@ export async function resolveMessageTarget(
   const channelRow = channelRowFromKernelHead(ch)
   const canSendField = opts?.computeCanSend ? { canSend: resolved.canWrite } : {}
   const extraMeta = {
+    canWrite: resolved.canWrite,
+    ...(resolved.writeBlockedReason !== undefined
+      ? { writeBlockedReason: resolved.writeBlockedReason }
+      : {}),
     prefetchedSeq: ch.lastSeq,
     ...(resolved.viewerReadSeq !== undefined ? { prefetchedReadSeq: resolved.viewerReadSeq } : {}),
     ...(resolved.viewerIsThreadParticipant !== undefined
@@ -416,7 +425,11 @@ export async function resolveMessageTarget(
     return { ok: false, status: 404, error: "channel not found" }
   }
   if (intent === "communicate" && !resolved.canWrite) {
-    return { ok: false, status: 403, error: "This channel is read-only" }
+    return {
+      ok: false,
+      status: 403,
+      error: formatAccessDeniedError(resolved.writeBlockedReason, "This channel is read-only"),
+    }
   }
   const bearing = requireMessageBearingSurface(ch.type)
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }

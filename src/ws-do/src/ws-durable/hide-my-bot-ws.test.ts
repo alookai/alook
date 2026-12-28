@@ -453,4 +453,86 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       status: 503,
     })
   })
+
+  it("suppresses wake TYPING_START for read_only bots under both hide_my_bots=0 and hide_my_bots=1", async () => {
+    const { createMigratedDb } = await import("../../../shared/test/helpers/migrated-db")
+    const realDb = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+    const migrated = createMigratedDb()
+    try {
+      const stamp = "2026-12-28T00:00:00.000Z"
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, isBot, ownerUserId, deletedAt, discriminator) VALUES
+          ('owner_u', 'Owner', 'owner@t.test', 0, NULL, NULL, '0001'),
+          ('bot_vis_ro', 'VisRO', 'vro@t.test', 1, 'owner_u', NULL, '0011'),
+          ('bot_hid_ro', 'HidRO', 'hro@t.test', 1, 'owner_u', NULL, '0012'),
+          ('bot_vis_rw', 'VisRW', 'vrw@t.test', 1, 'owner_u', NULL, '0013');
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_ro', 'RO', '1001', 'owner_u', '${stamp}');
+        INSERT INTO community_server_member (
+          id, server_id, user_id, role, hide_my_bots,
+          allow_bot_in_private_without_owner, bot_access_mode, joined_at
+        ) VALUES
+          ('sm_own', 'srv_ro', 'owner_u', 'owner', 0, 0, 'read_write', '${stamp}'),
+          ('sm_vro', 'srv_ro', 'bot_vis_ro', 'member', 0, 0, 'read_only', '${stamp}'),
+          ('sm_hro', 'srv_ro', 'bot_hid_ro', 'member', 1, 0, 'read_only', '${stamp}'),
+          ('sm_vrw', 'srv_ro', 'bot_vis_rw', 'member', 0, 0, 'read_write', '${stamp}');
+        INSERT INTO community_channel (
+          id, server_id, name, type, posting_policy, bot_default_permission,
+          last_seq, last_visible_seq, created_at
+        ) VALUES
+          ('ch_srv', 'srv_ro', 'general', 'text', 'everyone', 'write', 1, 1, '${stamp}');
+      `)
+      mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+        async (_db: unknown, pairs: readonly { botId: string; channelId: string }[]) =>
+          realDb.queries.communityUserProfile.resolveHiddenBotChannelKeys(migrated.db, pairs),
+      )
+
+      const { durable, env } = createDO()
+      const { dispatches } = spyWsDoDispatches(env)
+      const makeWake = (agentId: string, name: string) => ({
+        type: "agent:wake" as const,
+        agentId,
+        config: { agentName: name, agentHandle: `@${name}#0001` },
+        unreadNotice: { channelId: "ch_srv" },
+      })
+
+      await broadcastWakeTyping(makeWsDoContext(durable, env), [
+        makeWake("bot_vis_ro", "VisRO"),
+        makeWake("bot_hid_ro", "HidRO"),
+        makeWake("bot_vis_rw", "VisRW"),
+      ])
+
+      const typingBodies = dispatches.map((d) => ({
+        doName: d.doName,
+        url: d.url,
+        body: JSON.parse(d.body) as {
+          senderUserId?: string
+          userId?: string
+          type?: string
+        },
+      }))
+      // read_only bots emit 0 wake TYPING_START frames (both hide_my_bots=0 and hide_my_bots=1)
+      expect(
+        typingBodies.filter(
+          (d) => d.body.senderUserId === "bot_vis_ro" || d.body.userId === "bot_vis_ro",
+        ),
+      ).toEqual([])
+      expect(
+        typingBodies.filter(
+          (d) => d.body.senderUserId === "bot_hid_ro" || d.body.userId === "bot_hid_ro",
+        ),
+      ).toEqual([])
+      // read_write bot on the same server still broadcasts room typing normally
+      expect(
+        typingBodies.some(
+          (d) =>
+            d.doName === "room:channel:ch_srv"
+            && d.url.endsWith("/room/typing")
+            && d.body.senderUserId === "bot_vis_rw",
+        ),
+      ).toBe(true)
+    } finally {
+      migrated.sqlite.close()
+    }
+  })
 })

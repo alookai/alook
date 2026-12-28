@@ -1,4 +1,7 @@
 import type {
+  AccessMode,
+  AccessTier,
+  BotAccessMode,
   ChannelCategoryMove,
   CommunityCategoryResource,
   CommunityInvitesRead,
@@ -9,6 +12,13 @@ import type {
   ServerDefaultNotificationLevel,
   ServerPolicyScope,
 } from "@alook/shared"
+export {
+  ACCESS_MODES,
+  ACCESS_TIERS,
+  CHANNEL_CAPABILITY_ACCESS_TIER,
+  allowsAccessTier,
+} from "@alook/shared/community-capabilities"
+export type { AccessMode, AccessTier, BotAccessMode }
 import type { AlookRequestOptions as Opts, AlookTransport } from "../transport"
 
 const enc = encodeURIComponent
@@ -63,18 +73,21 @@ export type ServerMyPreferencesInput = {
   botId?: string
   allowBotInPrivateWithoutOwner?: boolean
   hideMyBots?: boolean
+  botAccessMode?: BotAccessMode
 }
 
 export type AlookServerBotPreference = {
   botId: string
   hideMyBots: boolean
   allowBotInPrivateWithoutOwner: boolean
+  botAccessMode?: BotAccessMode
 }
 
 export type AlookServerMyPreferencesRecord = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
+  botAccessMode?: BotAccessMode
   unattendedPrivateChannels: Array<{
     channelId: string
     channelName: string

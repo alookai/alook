@@ -24,6 +24,7 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import {
+  authorizeHouseholdBotPageMutation,
   buildDashboardCompositeEtag,
   buildSlideCompositeEtag,
   deleteDocFromR2,
@@ -407,6 +408,12 @@ export const pagesRoutes = new Hono<AppEnv>()
       await c.env.COMMUNITY_MEDIA!.delete(pageCoverKey(pageId))
       return Response.json({ deleted: true }, { headers: PRIVATE_NO_STORE_HEADERS })
     }
+    if (actor.kind === "bot") {
+      const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, actor.userId)
+      if (!mutAuth.ok) {
+        return Response.json({ error: mutAuth.error }, { status: 403, headers: PRIVATE_NO_STORE_HEADERS })
+      }
+    }
     if (!c.env.COMMUNITY_MEDIA) {
       return Response.json({ error: "Page cover storage unavailable" }, { status: 503 })
     }
@@ -567,7 +574,7 @@ export const pagesRoutes = new Hono<AppEnv>()
     }
     if (!access.canEdit) {
       return Response.json(
-        { error: "Read-only access to this Doc" },
+        { error: access.writeDeniedError ?? "Read-only access to this Doc" },
         { status: 403, headers: DOC_NO_CACHE_HEADERS },
       )
     }
@@ -707,7 +714,12 @@ export const pagesRoutes = new Hono<AppEnv>()
     const access = await resolveDocAccess(getPrimaryDb(c.env.DB), pageId, actor, source.sourceMessageId)
     if (!access) return Response.json({ error: "Page not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS })
     if (access.page.type !== "slides") return Response.json({ error: "Assets are only supported for Slides" }, { status: 400, headers: DOC_NO_CACHE_HEADERS })
-    if (!access.canEdit) return Response.json({ error: "Read-only access to this Page" }, { status: 403, headers: DOC_NO_CACHE_HEADERS })
+    if (!access.canEdit) {
+      return Response.json(
+        { error: access.writeDeniedError ?? "Read-only access to this Page" },
+        { status: 403, headers: DOC_NO_CACHE_HEADERS },
+      )
+    }
     if (!c.env.COMMUNITY_MEDIA) return Response.json({ error: "Page asset storage unavailable" }, { status: 503, headers: DOC_NO_CACHE_HEADERS })
     const body = await readPageCoverBody(c.req.raw, PAGE_ASSET_MAX_BYTES)
     if (!body.ok) return Response.json({ error: "Asset must be at most 5 MiB" }, { status: body.status, headers: DOC_NO_CACHE_HEADERS })
@@ -811,6 +823,8 @@ export const pagesRoutes = new Hono<AppEnv>()
     const ownerUserId = agent.ownerUserId
     const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
     if (!page) return failure(404, "Page not found")
+    const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, agent.userId)
+    if (!mutAuth.ok) return failure(403, mutAuth.error)
     if (page.type === "docs" || page.type === "dashboard") {
       const msg = page.type === "dashboard"
         ? "Covers are not supported for Dashboards"

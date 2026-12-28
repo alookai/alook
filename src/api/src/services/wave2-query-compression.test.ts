@@ -246,7 +246,7 @@ describe("Wave 2 API query compression & existence-hiding parity", () => {
     expect(mocks.getChannelType).not.toHaveBeenCalled()
 
     mocks.getMessageById.mockResolvedValueOnce(null)
-    const missing = await authorizeReaction(fakeDb, "u-1", "msg-missing", "read-or-remove")
+    const missing = await authorizeReaction(fakeDb, "u-1", "msg-missing", "remove")
     expect(missing).toEqual({ ok: false, status: 404, error: "not found" })
   })
 })

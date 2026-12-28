@@ -124,6 +124,14 @@ export function communityWriteDb() {
   sqlite.exec(readFileSync(fileURLToPath(new URL("../../../web/migrations/0159_community_user_meme.sql", import.meta.url).href), "utf8"));
   sqlite.exec(readFileSync(fileURLToPath(new URL("../../../web/migrations/0162_community_member_hide_my_bots.sql", import.meta.url).href), "utf8"));
   sqlite.exec(readFileSync(fileURLToPath(new URL("../../../web/migrations/0166_community_attachment_upload_scope.sql", import.meta.url).href), "utf8"));
+  sqlite.exec(
+    readFileSync(
+      fileURLToPath(
+        new URL("../../../web/migrations/0180_bot_server_access_mode.sql", import.meta.url).href,
+      ),
+      "utf8",
+    ),
+  );
   const orm = drizzle(sqlite);
   const batchSizes: number[][] = [];
   const db = orm as unknown as Database;

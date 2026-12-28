@@ -32,6 +32,7 @@
     "./mode": "./src/mode.ts",
     "./runtime-config": "./src/runtime-config.ts",
     "./utils/community-roles": "./src/lib/community-roles.ts",
+    "./community-capabilities": "./src/lib/community-capabilities.ts",
     "./lib/discriminator": "./src/lib/discriminator.ts",
     "./lib/invite-link": "./src/lib/invite-link.ts",
     "./db": "./src/db/exports.ts",

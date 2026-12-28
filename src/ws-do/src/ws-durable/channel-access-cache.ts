@@ -197,7 +197,10 @@ export class ChannelAccessCache {
         }
         return
       case "community:member.update":
-        if (event.changes.role !== undefined && (event.userId === undefined || event.userId === userId)) {
+        if (
+          (event.changes.role !== undefined && (event.userId === undefined || event.userId === userId))
+          || (event.memberId === "" && event.userId === userId)
+        ) {
           this.invalidateServer(userId, event.serverId)
         }
         return

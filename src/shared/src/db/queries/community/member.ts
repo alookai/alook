@@ -28,6 +28,7 @@ import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel
 import { chunk, maxInParams } from "../chunk";
 import { runChunkedBatchDynamic } from "../../batch";
 import { effectiveBotFlagSql } from "./channel-readable-sql";
+import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 
 export async function addMember(
   db: Database,
@@ -54,6 +55,10 @@ export async function addMember(
             WHEN ${user.isBot} = 1 THEN COALESCE(${ownerMember.hideMyBots}, 1)
             ELSE 1
           END`.as("hide_my_bots"),
+          botAccessMode: sql<AccessMode>`CASE
+            WHEN ${user.isBot} = 1 THEN COALESCE(${ownerMember.botAccessMode}, 'read_write')
+            ELSE 'read_write'
+          END`.as("bot_access_mode"),
         })
         .from(user)
         .leftJoin(
@@ -689,6 +694,7 @@ export interface ServerOwnedBotPreference {
   botId: string;
   hideMyBots: boolean;
   allowBotInPrivateWithoutOwner: boolean;
+  botAccessMode: AccessMode;
 }
 
 export async function listOwnedBotPreferencesInServer(
@@ -701,6 +707,7 @@ export async function listOwnedBotPreferencesInServer(
       botId: user.id,
       hideMyBots: communityServerMember.hideMyBots,
       allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+      botAccessMode: communityServerMember.botAccessMode,
     })
     .from(user)
     .innerJoin(
@@ -721,6 +728,7 @@ export async function listOwnedBotPreferencesInServer(
     botId: row.botId,
     hideMyBots: Boolean(row.hideMyBots),
     allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+    botAccessMode: normalizeAccessMode(row.botAccessMode),
   }));
 }
 
@@ -731,6 +739,7 @@ export async function listServerPreferencesForUser(
   serverId: string;
   allowBotInPrivateWithoutOwner: boolean;
   hideMyBots: boolean;
+  botAccessMode: AccessMode;
   memberOwnedBotIds: string[];
   botPreferences: ServerOwnedBotPreference[];
 }>> {
@@ -740,6 +749,7 @@ export async function listServerPreferencesForUser(
         serverId: communityServerMember.serverId,
         allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
         hideMyBots: communityServerMember.hideMyBots,
+        botAccessMode: communityServerMember.botAccessMode,
       })
       .from(communityServerMember)
       .where(eq(communityServerMember.userId, userId)),
@@ -749,6 +759,7 @@ export async function listServerPreferencesForUser(
         botId: user.id,
         hideMyBots: communityServerMember.hideMyBots,
         allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+        botAccessMode: communityServerMember.botAccessMode,
       })
       .from(user)
       .innerJoin(communityServerMember, eq(communityServerMember.userId, user.id))
@@ -766,6 +777,7 @@ export async function listServerPreferencesForUser(
       botId: row.botId,
       hideMyBots: Boolean(row.hideMyBots),
       allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+      botAccessMode: normalizeAccessMode(row.botAccessMode),
     };
     const list = botsByServer.get(row.serverId);
     if (list) list.push(entry);
@@ -777,6 +789,7 @@ export async function listServerPreferencesForUser(
       serverId: member.serverId,
       allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
       hideMyBots: Boolean(member.hideMyBots),
+      botAccessMode: normalizeAccessMode(member.botAccessMode),
       memberOwnedBotIds: botPreferences.map((bot) => bot.botId),
       botPreferences,
     };

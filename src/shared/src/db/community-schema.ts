@@ -11,6 +11,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { and, desc, eq, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import type { AccessMode } from "../lib/community-capabilities";
 import type { ServerRailEntry } from "../community/server-rail";
 import { user } from "./schema";
 
@@ -270,6 +271,7 @@ export const communityServerMember = sqliteTable(
     joinedAt: text("joined_at").notNull().$defaultFn(() => new Date().toISOString()),
     allowBotInPrivateWithoutOwner: integer("allow_bot_in_private_without_owner", { mode: "boolean" }).notNull().default(false),
     hideMyBots: integer("hide_my_bots", { mode: "boolean" }).notNull().default(true),
+    botAccessMode: text("bot_access_mode").$type<AccessMode>().notNull().default("read_write"),
   },
   (t) => [
     unique("uq_server_member_server_user").on(t.serverId, t.userId),

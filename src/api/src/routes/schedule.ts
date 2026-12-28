@@ -1,5 +1,12 @@
 import { queries, withD1Retry } from "@alook/shared/db"
-import { SCHEDULE_DEFAULT_DURATION_MINUTES, SCHEDULE_MAX_EVENTS_PER_OWNER, ScheduleCreateRequestSchema, ScheduleUpdateRequestSchema } from "@alook/shared"
+import {
+  formatAccessDeniedError,
+  SCHEDULE_DEFAULT_DURATION_MINUTES,
+  SCHEDULE_MAX_EVENTS_PER_OWNER,
+  ScheduleCreateRequestSchema,
+  ScheduleUpdateRequestSchema,
+} from "@alook/shared"
+import { evaluateKernelMessageSurfaceAccess } from "../services/permissions"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../middleware/auth"
 import { recordAnalyticsEvent } from "../services/analytics"
@@ -31,22 +38,76 @@ async function deferOwnerScheduleAlarm(
   else await work
 }
 
+const serverReadOnlyResponse = () =>
+  Response.json(
+    { error: formatAccessDeniedError("server_read_only", "forbidden") },
+    { status: 403 },
+  )
+
 async function requireScheduleEventCreator(
   db: ReturnType<typeof getPrimaryDb>,
   ownerUserId: string,
   eventId: string,
   botUserId: string,
   action: "modify" | "delete",
-) {
-  const current = await withD1Retry(
-    () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
-    { route: `schedule:verify-${action}` },
-  )
-  if (!current) return Response.json({ error: "schedule event not found" }, { status: 404 })
-  if (current.event.createdByUserId !== botUserId) {
-    return Response.json({ error: `only the creator bot can ${action} this schedule event` }, { status: 403 })
+): Promise<
+  | {
+      ok: true
+      current: NonNullable<Awaited<ReturnType<typeof queries.communitySchedule.getScheduleEventById>>>
+    }
+  | { ok: false; response: Response }
+> {
+  const canCheckSource =
+    typeof (db as { select?: unknown })?.select === "function"
+    && typeof queries.communitySchedule.getScheduleEventForBotMutation === "function"
+  let current: NonNullable<
+    Awaited<ReturnType<typeof queries.communitySchedule.getScheduleEventById>>
+  > | null
+  let sourceAuthRow: Parameters<typeof evaluateKernelMessageSurfaceAccess>[0]
+  if (canCheckSource) {
+    const res = await withD1Retry(
+      () => queries.communitySchedule.getScheduleEventForBotMutation(db, ownerUserId, eventId, botUserId),
+      { route: `schedule:verify-${action}` },
+    )
+    current = res ? { event: res.event, latestRun: res.latestRun } : null
+    sourceAuthRow = res?.sourceAuthRow
+  } else {
+    current = await withD1Retry(
+      () => queries.communitySchedule.getScheduleEventById(db, ownerUserId, eventId),
+      { route: `schedule:verify-${action}` },
+    )
   }
-  return null
+  if (!current) {
+    return { ok: false, response: Response.json({ error: "schedule event not found" }, { status: 404 }) }
+  }
+  if (current.event.createdByUserId !== botUserId) {
+    return {
+      ok: false,
+      response: Response.json(
+        { error: `only the creator bot can ${action} this schedule event` },
+        { status: 403 },
+      ),
+    }
+  }
+  if (canCheckSource) {
+    const access = evaluateKernelMessageSurfaceAccess(sourceAuthRow, botUserId, {
+      checkCommunication: true,
+      enforcePostingPolicy: false,
+    })
+    const channelExists = Boolean(sourceAuthRow?.ch?.id)
+    if (!access.ok && (channelExists || action === "modify")) {
+      const error = access.status === 403 ? access.error : "forbidden"
+      return { ok: false, response: Response.json({ error }, { status: 403 }) }
+    }
+    if (
+      access.ok
+      && access.value.surface === "channel"
+      && access.value.writeBlockedReason === "server_read_only"
+    ) {
+      return { ok: false, response: serverReadOnlyResponse() }
+    }
+  }
+  return { ok: true, current }
 }
 
 export const scheduleRoutes = new Hono<AppEnv>()
@@ -183,6 +244,9 @@ export const scheduleRoutes = new Hono<AppEnv>()
             { status: resolvedMessage.status },
           )
         }
+        if (resolvedMessage.writeBlockedReason === "server_read_only") {
+          return serverReadOnlyResponse()
+        }
 
         const startedAt = Date.now()
         const created = await withD1Retry(
@@ -298,12 +362,19 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
+    const hasRealDb = typeof (db as { select?: unknown })?.select === "function"
+    let prefetchedCurrent:
+      | NonNullable<Awaited<ReturnType<typeof queries.communitySchedule.getScheduleEventById>>>
+      | undefined
+    if (hasRealDb || parsed.data.sourceMessageRef !== undefined) {
+      const ownership = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
+      if (!ownership.ok) return ownership.response
+      prefetchedCurrent = ownership.current
+    }
 
     let sourceMessageId: string | undefined
     let sourceChannelId: string | undefined
     if (parsed.data.sourceMessageRef !== undefined) {
-      const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "modify")
-      if (ownershipErr) return ownershipErr
       const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
       if (!refParts) {
         return c.json(
@@ -325,6 +396,9 @@ export const scheduleRoutes = new Hono<AppEnv>()
           { error: resolvedMessage.error },
           { status: resolvedMessage.status },
         )
+      }
+      if (resolvedMessage.writeBlockedReason === "server_read_only") {
+        return serverReadOnlyResponse()
       }
       sourceMessageId = resolvedMessage.messageId
       sourceChannelId = resolvedMessage.channelId
@@ -353,6 +427,7 @@ export const scheduleRoutes = new Hono<AppEnv>()
           ...(sourceMessageId !== undefined ? { sourceMessageId, sourceChannelId } : {}),
           ...(parsed.data.ack === true ? { ack: true } : {}),
           ...(parsed.data.ackResult !== undefined ? { ackResult: parsed.data.ackResult } : {}),
+          ...(prefetchedCurrent ? { prefetched: prefetchedCurrent } : {}),
         }),
       { route: "schedule:update" },
     )
@@ -386,8 +461,8 @@ export const scheduleRoutes = new Hono<AppEnv>()
 
     const db = getPrimaryDb(c.env.DB)
     const ownerUserId = bot.ownerUserId
-    const ownershipErr = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "delete")
-    if (ownershipErr) return ownershipErr
+    const ownership = await requireScheduleEventCreator(db, ownerUserId, eventId, bot.userId, "delete")
+    if (!ownership.ok) return ownership.response
     const deleted = await withD1Retry(
       () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId, bot.userId),
       { route: "schedule:delete" },

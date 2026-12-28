@@ -7,6 +7,7 @@ import {
 } from "../index"
 import { queries, type Database } from "../db/exports"
 import {
+  authorizeHouseholdBotPageMutation,
   deleteDocFromR2,
   deletePageAssetsFromR2,
   headDocMetadataFromR2,
@@ -367,6 +368,8 @@ export async function updatePageArchive(
   if (page.type !== "page") {
     return fail(400, "In-place archive updates are only supported for static HTML Pages")
   }
+  const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, botId)
+  if (!mutAuth.ok) return fail(403, mutAuth.error)
   const normalizedTitle = title?.trim() || undefined
   if (page.archiveAttachmentId === attachmentId && (!normalizedTitle || normalizedTitle === page.title)) {
     return {

@@ -270,9 +270,15 @@ describe("migrated schema query plans for server permissions queries", () => {
           serverId: "s1",
           allowBotInPrivateWithoutOwner: false,
           hideMyBots: false,
+          botAccessMode: "read_write",
           memberOwnedBotIds: ["b1"],
           botPreferences: [
-            { botId: "b1", hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+            {
+              botId: "b1",
+              hideMyBots: false,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_write",
+            },
           ],
         },
       ]);
@@ -282,9 +288,15 @@ describe("migrated schema query plans for server permissions queries", () => {
           serverId: "s1",
           allowBotInPrivateWithoutOwner: false,
           hideMyBots: true,
+          botAccessMode: "read_write",
           memberOwnedBotIds: ["b_other"],
           botPreferences: [
-            { botId: "b_other", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+            {
+              botId: "b_other",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_write",
+            },
           ],
         },
       ]);
