@@ -2,11 +2,7 @@
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
-import {
-  clearInboxInlineReplyDraft,
-  readInboxInlineReplyDraft,
-  writeInboxInlineReplyDraft,
-} from "@/lib/community/inbox/inbox-todo-drafts"
+import { useInboxInlineReplyDraftState } from "@/lib/community/inbox/inbox-todo-drafts"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
@@ -49,15 +45,13 @@ export function InboxInlineReply({
   className?: string
   onSend: (content: string, nonce: string) => Promise<InboxInlineReplyOutcome>
 }) {
-  const [value, setValue] = useState(() => (draftKey ? readInboxInlineReplyDraft(draftKey) : ""))
+  const { value, updateValue, clearForSubmit, restoreOnFailure, isMounted } =
+    useInboxInlineReplyDraftState(draftKey)
+  const [trackedDraftKey, setTrackedDraftKey] = useState(draftKey)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-
-  const updateValue = (next: string | ((current: string) => string)) => {
-    setValue((current) => {
-      const resolved = typeof next === "function" ? next(current) : next
-      if (draftKey) writeInboxInlineReplyDraft(draftKey, resolved)
-      return resolved
-    })
+  if (trackedDraftKey !== draftKey) {
+    setTrackedDraftKey(draftKey)
+    setErrorMessage(null)
   }
 
   const trimmed = value.trim()
@@ -69,20 +63,23 @@ export function InboxInlineReply({
     if (!canSend) return
     const payload = trimmed
     const nonce = generateReplyNonce()
-    setValue("")
-    if (draftKey) clearInboxInlineReplyDraft(draftKey)
+    const submitEpoch = clearForSubmit()
     setErrorMessage(null)
     void runWithAutoReloadBlocker(async () => {
       try {
         const outcome = await onSend(payload, nonce)
         if (outcome && outcome.accepted === false) {
-          updateValue((current) => (current.length === 0 ? payload : current))
-          setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+          restoreOnFailure(payload, submitEpoch)
+          if (isMounted()) {
+            setErrorMessage(outcome.error ?? "Could not send reply — try again.")
+          }
         }
       } catch (error) {
         if (isAbortError(error)) return
-        updateValue((current) => (current.length === 0 ? payload : current))
-        setErrorMessage(formatInlineReplyError(error))
+        restoreOnFailure(payload, submitEpoch)
+        if (isMounted()) {
+          setErrorMessage(formatInlineReplyError(error))
+        }
       }
     })
   }

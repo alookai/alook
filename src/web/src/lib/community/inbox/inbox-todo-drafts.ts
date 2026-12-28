@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect, useRef, useState } from "react"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 
 export type DecisionCardQuestionDraft = {
@@ -16,6 +17,11 @@ export type DecisionCardDraftSnapshot = {
 const MAX_DRAFT_ENTRIES = 64
 const inlineReplyDrafts = new Map<string, string>()
 const decisionCardDrafts = new Map<string, DecisionCardDraftSnapshot>()
+let resetEpoch = 0
+
+function getInboxTodoDraftResetEpoch(): number {
+  return resetEpoch
+}
 
 function setBounded<T>(map: Map<string, T>, key: string, value: T): void {
   if (map.has(key)) map.delete(key)
@@ -39,7 +45,7 @@ export function writeInboxInlineReplyDraft(key: string, value: string): void {
   setBounded(inlineReplyDrafts, key, value)
 }
 
-export function clearInboxInlineReplyDraft(key: string): void {
+function clearInboxInlineReplyDraft(key: string): void {
   inlineReplyDrafts.delete(key)
 }
 
@@ -63,8 +69,106 @@ export function clearDecisionCardDraft(key: string): void {
 }
 
 export function clearAllInboxTodoDrafts(): void {
+  resetEpoch += 1
   inlineReplyDrafts.clear()
   decisionCardDrafts.clear()
 }
 
 registerAccountStorageResetListener(clearAllInboxTodoDrafts)
+
+export function useDecisionCardDraftState(
+  draftKey: string | undefined,
+  createInitial: () => DecisionCardDraftSnapshot,
+) {
+  const [trackedKey, setTrackedKey] = useState(draftKey)
+  const [snapshot, setSnapshotState] = useState<DecisionCardDraftSnapshot>(createInitial)
+  if (trackedKey !== draftKey) {
+    setTrackedKey(draftKey)
+    setSnapshotState(createInitial())
+  }
+  const snapshotRef = useRef(snapshot)
+  useEffect(() => {
+    snapshotRef.current = snapshot
+  }, [snapshot])
+
+  const setAnswers = (
+    next:
+      | Record<string, DecisionCardQuestionDraft>
+      | ((prev: Record<string, DecisionCardQuestionDraft>) => Record<string, DecisionCardQuestionDraft>),
+  ) => {
+    const prev = snapshotRef.current
+    const answers = typeof next === "function" ? next(prev.answers) : next
+    const updated: DecisionCardDraftSnapshot = { answers, activeQuestionId: prev.activeQuestionId }
+    snapshotRef.current = updated
+    setSnapshotState(updated)
+    if (draftKey) writeDecisionCardDraft(draftKey, updated)
+  }
+
+  const setActiveQuestionId = (activeQuestionId: string) => {
+    const updated: DecisionCardDraftSnapshot = {
+      answers: snapshotRef.current.answers,
+      activeQuestionId,
+    }
+    snapshotRef.current = updated
+    setSnapshotState(updated)
+    if (draftKey) writeDecisionCardDraft(draftKey, updated)
+  }
+
+  return {
+    draft: snapshot.answers,
+    activeQuestionId: snapshot.activeQuestionId,
+    setDraft: setAnswers,
+    setActiveQuestionId,
+  }
+}
+
+export function useInboxInlineReplyDraftState(draftKey: string | undefined) {
+  const [trackedKey, setTrackedKey] = useState(draftKey)
+  const [value, setValueState] = useState(() => (draftKey ? readInboxInlineReplyDraft(draftKey) : ""))
+  if (trackedKey !== draftKey) {
+    setTrackedKey(draftKey)
+    setValueState(draftKey ? readInboxInlineReplyDraft(draftKey) : "")
+  }
+  const valueRef = useRef(value)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    valueRef.current = value
+  }, [value])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const updateValue = (next: string) => {
+    valueRef.current = next
+    setValueState(next)
+    if (draftKey) writeInboxInlineReplyDraft(draftKey, next)
+  }
+
+  const clearForSubmit = () => {
+    const submitEpoch = getInboxTodoDraftResetEpoch()
+    valueRef.current = ""
+    setValueState("")
+    if (draftKey) clearInboxInlineReplyDraft(draftKey)
+    return submitEpoch
+  }
+
+  const restoreOnFailure = (payload: string, submitEpoch: number) => {
+    if (getInboxTodoDraftResetEpoch() !== submitEpoch) return
+    if (mountedRef.current) {
+      if (valueRef.current.length === 0) updateValue(payload)
+      return
+    }
+    if (draftKey && readInboxInlineReplyDraft(draftKey).length === 0) {
+      writeInboxInlineReplyDraft(draftKey, payload)
+    }
+  }
+
+  const isMounted = () => mountedRef.current
+
+  return { value, updateValue, clearForSubmit, restoreOnFailure, isMounted }
+}

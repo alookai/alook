@@ -13,13 +13,21 @@ import {
   cancelInboxOpenTelemetry,
   isInboxOpenTelemetryPending,
 } from "@/lib/community/inbox/inbox-open-telemetry-state"
-import { clearAllInboxTodoDrafts } from "@/lib/community/inbox/inbox-todo-drafts"
+import {
+  clearAllInboxTodoDrafts,
+  readDecisionCardDraft,
+  readInboxInlineReplyDraft,
+  useDecisionCardDraftState,
+  writeDecisionCardDraft,
+  writeInboxInlineReplyDraft,
+} from "@/lib/community/inbox/inbox-todo-drafts"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import { useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
 import type { InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { InboxPopover } from "./community-inbox-popover"
+import { InboxInlineReply } from "./inbox-inline-reply"
 import { collectInboxTabChannelIds, collectInboxTabProfileIds } from "./inbox-unread-deck-entries"
 
 const apiFetchMock = vi.fn()
@@ -238,6 +246,216 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     fireEvent.click(view.getByTestId(tid.inboxDeckPrev))
     expect(view.getByTestId(tid.inboxTodoReplyInput(todo.messageId))).toHaveValue("")
     view.unmount()
+  })
+
+  it("preserves both Q1 answer and auto-advanced Q2 tab in multi-question Todo cards across deck peeks", () => {
+    const baseTodo = makeTodo("todo-multi")
+    const multiTodo: InboxTodo = {
+      ...baseTodo,
+      m: {
+        ...baseTodo.m,
+        decisionCard: {
+          kind: "decision_card",
+          version: 1,
+          summary: "Release checklist",
+          assignees: [{ userId: "u_me", handle: "@Gus#1813" }],
+          respondedUserIds: [],
+          questions: [
+            {
+              id: "q1",
+              header: "Stage",
+              question: "Which stage?",
+              multiSelect: false,
+              allowOther: false,
+              options: [
+                { id: "opt-a", label: "Canary" },
+                { id: "opt-b", label: "Full" },
+              ],
+            },
+            {
+              id: "q2",
+              header: "Window",
+              question: "Which window?",
+              multiSelect: false,
+              allowOther: false,
+              options: [
+                { id: "opt-c", label: "Tonight" },
+                { id: "opt-d", label: "Tomorrow" },
+              ],
+            },
+          ],
+        },
+      },
+    }
+
+    const view = render(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={[makeUnreadDm(1)]}
+        todos={[multiTodo]}
+        mentions={[]}
+        marked={[]}
+        viewerUserId="u_me"
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        onSubmitTodo={vi.fn(async () => ({ replyToId: multiTodo.messageId }))}
+      />,
+    )
+
+    // Clicking Q1 single-select option persists Q1 AND auto-advances to Q2 in the same tick
+    fireEvent.click(view.getByTestId(tid.decisionCardOption("q1", "opt-a")))
+    expect(view.getByTestId(tid.decisionCardOption("q2", "opt-c"))).toBeInTheDocument()
+
+    // Peek next card (slot 0 -> -1 unmounts Todo card) then return (slot -1 -> 0)
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.queryByTestId(tid.decisionCardOption("q2", "opt-c"))).toBeNull()
+    fireEvent.click(view.getByTestId(tid.inboxDeckPrev))
+
+    // Both Q2 active tab and Q1 selected option are preserved atomically
+    expect(view.getByTestId(tid.decisionCardOption("q2", "opt-c"))).toBeInTheDocument()
+    expect(readDecisionCardDraft(`todo:${multiTodo.messageId}`)).toEqual({
+      answers: {
+        q1: { selectedOptionIds: ["opt-a"], otherSelected: false, otherText: "" },
+        q2: { selectedOptionIds: [], otherSelected: false, otherText: "" },
+      },
+      activeQuestionId: "q2",
+    })
+
+    // Selecting Q2 completes all answers (proving Q1 remained selected in component state too)
+    fireEvent.click(view.getByTestId(tid.decisionCardOption("q2", "opt-c")))
+    expect(view.getByTestId(tid.decisionCardSubmit)).not.toBeDisabled()
+    view.unmount()
+  })
+
+  it("restores InboxInlineReply draft on failed send after unmount unless account reset occurred", async () => {
+    let rejectFirst!: (error: Error) => void
+    const firstSend = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectFirst = reject
+        }),
+    )
+
+    const viewA = render(
+      createElement(InboxInlineReply, {
+        draftKey: "todo:m-fail",
+        placeholder: "Reply",
+        inputLabel: "Reply",
+        inputTestId: "reply-input",
+        sendTestId: "reply-send",
+        onSend: firstSend,
+      }),
+    )
+    fireEvent.change(viewA.getByTestId("reply-input"), { target: { value: "retry me" } })
+    fireEvent.click(viewA.getByTestId("reply-send"))
+    expect(readInboxInlineReplyDraft("todo:m-fail")).toBe("")
+
+    // Card unmounts (e.g., user peeked away) before onSend rejects -> draft is restored to store
+    viewA.unmount()
+    await act(async () => {
+      rejectFirst(new Error("network down"))
+      await Promise.resolve()
+    })
+    expect(readInboxInlineReplyDraft("todo:m-fail")).toBe("retry me")
+
+    // Account reset while send is in-flight prevents resurrecting stale account's draft
+    let rejectSecond!: (error: Error) => void
+    const secondSend = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectSecond = reject
+        }),
+    )
+    const viewB = render(
+      createElement(InboxInlineReply, {
+        draftKey: "todo:m-logout",
+        placeholder: "Reply",
+        inputLabel: "Reply",
+        inputTestId: "reply-input",
+        sendTestId: "reply-send",
+        onSend: secondSend,
+      }),
+    )
+    fireEvent.change(viewB.getByTestId("reply-input"), { target: { value: "secret draft" } })
+    fireEvent.click(viewB.getByTestId("reply-send"))
+    viewB.unmount()
+    notifyAccountStorageReset()
+    await act(async () => {
+      rejectSecond(new Error("network down"))
+      await Promise.resolve()
+    })
+    expect(readInboxInlineReplyDraft("todo:m-logout")).toBe("")
+
+    // Changing draftKey on a mounted InboxInlineReply swaps drafts cleanly
+    writeInboxInlineReplyDraft("todo:k-2", "second key draft")
+    const viewC = render(
+      createElement(InboxInlineReply, {
+        draftKey: "todo:k-1",
+        placeholder: "Reply",
+        inputLabel: "Reply",
+        inputTestId: "reply-input",
+        sendTestId: "reply-send",
+        onSend: vi.fn(async () => {}),
+      }),
+    )
+    viewC.rerender(
+      createElement(InboxInlineReply, {
+        draftKey: "todo:k-2",
+        placeholder: "Reply",
+        inputLabel: "Reply",
+        inputTestId: "reply-input",
+        sendTestId: "reply-send",
+        onSend: vi.fn(async () => {}),
+      }),
+    )
+    expect(viewC.getByTestId("reply-input")).toHaveValue("second key draft")
+    viewC.unmount()
+  })
+
+  it("evicts oldest Inbox todo drafts past MAX_DRAFT_ENTRIES=64 while refreshing rewritten keys", () => {
+    for (let i = 0; i < 64; i += 1) {
+      writeInboxInlineReplyDraft(`reply:${i}`, `draft-${i}`)
+      writeDecisionCardDraft(`card:${i}`, {
+        answers: { q1: { selectedOptionIds: [`opt-${i}`], otherSelected: false, otherText: "" } },
+        activeQuestionId: "q1",
+      })
+    }
+
+    // Re-writing key 0 refreshes its LRU recency, so key 1 becomes the oldest entry
+    writeInboxInlineReplyDraft("reply:0", "draft-0-refreshed")
+    writeDecisionCardDraft("card:0", {
+      answers: { q1: { selectedOptionIds: ["opt-0-refreshed"], otherSelected: false, otherText: "" } },
+      activeQuestionId: "q1",
+    })
+
+    // Inserting the 65th entry evicts key 1 while retaining refreshed key 0 and new key 64
+    writeInboxInlineReplyDraft("reply:64", "draft-64")
+    writeDecisionCardDraft("card:64", {
+      answers: { q1: { selectedOptionIds: ["opt-64"], otherSelected: false, otherText: "" } },
+      activeQuestionId: "q1",
+    })
+
+    expect(readInboxInlineReplyDraft("reply:1")).toBe("")
+    expect(readInboxInlineReplyDraft("reply:0")).toBe("draft-0-refreshed")
+    expect(readInboxInlineReplyDraft("reply:64")).toBe("draft-64")
+
+    expect(readDecisionCardDraft("card:1")).toBeUndefined()
+    expect(readDecisionCardDraft("card:0")?.answers.q1?.selectedOptionIds).toEqual(["opt-0-refreshed"])
+    expect(readDecisionCardDraft("card:64")?.answers.q1?.selectedOptionIds).toEqual(["opt-64"])
+
+    // Switching draftKey on useDecisionCardDraftState swaps to the new key's persisted draft
+    const hook = renderHook(
+      ({ keyName }: { keyName: string }) =>
+        useDecisionCardDraftState(keyName, () => ({
+          answers: readDecisionCardDraft(keyName)?.answers ?? {},
+          activeQuestionId: readDecisionCardDraft(keyName)?.activeQuestionId ?? "q1",
+        })),
+      { initialProps: { keyName: "card:0" } },
+    )
+    expect(hook.result.current.draft.q1?.selectedOptionIds).toEqual(["opt-0-refreshed"])
+    hook.rerender({ keyName: "card:64" })
+    expect(hook.result.current.draft.q1?.selectedOptionIds).toEqual(["opt-64"])
+    hook.unmount()
   })
 
   it("scopes Inbox directory channel and profile IDs strictly to the active tab", () => {

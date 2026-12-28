@@ -23,7 +23,7 @@ import { analyticsNowMs, classifyOperationError, trackAnalyticsEvent } from "@/l
 import {
   clearDecisionCardDraft,
   readDecisionCardDraft,
-  writeDecisionCardDraft,
+  useDecisionCardDraftState,
   type DecisionCardQuestionDraft,
 } from "@/lib/community/inbox/inbox-todo-drafts"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
@@ -160,27 +160,19 @@ export function DecisionCard({
   footer?: ReactNode
   className?: string
 }) {
-  const [draft, setDraftState] = useState<DraftMap>(() => createInitialDraft(card, draftKey))
-  const [activeQuestionId, setActiveQuestionIdState] = useState<string>(() => {
-    const savedActive = draftKey ? readDecisionCardDraft(draftKey)?.activeQuestionId : undefined
-    if (savedActive && card.questions.some((q) => q.id === savedActive)) return savedActive
-    return card.questions[0]?.id ?? ""
-  })
-  const setDraft = (next: DraftMap | ((prev: DraftMap) => DraftMap)) => {
-    setDraftState((prev) => {
-      const resolved = typeof next === "function" ? next(prev) : next
-      if (draftKey) {
-        writeDecisionCardDraft(draftKey, { answers: resolved, activeQuestionId })
+  const { draft, activeQuestionId, setDraft, setActiveQuestionId } = useDecisionCardDraftState(
+    draftKey,
+    () => {
+      const savedActive = draftKey ? readDecisionCardDraft(draftKey)?.activeQuestionId : undefined
+      return {
+        answers: createInitialDraft(card, draftKey),
+        activeQuestionId:
+          savedActive && card.questions.some((q) => q.id === savedActive)
+            ? savedActive
+            : (card.questions[0]?.id ?? ""),
       }
-      return resolved
-    })
-  }
-  const setActiveQuestionId = (nextId: string) => {
-    setActiveQuestionIdState(nextId)
-    if (draftKey) {
-      writeDecisionCardDraft(draftKey, { answers: draft, activeQuestionId: nextId })
-    }
-  }
+    },
+  )
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [submittedNotice, setSubmittedNotice] = useState(false)
