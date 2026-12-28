@@ -460,17 +460,15 @@ export type SendResponse =
       message: Message;
       pii?: { triggeredFilters: { id: string; name: string }[] };
       /**
-       * True when this send matched an existing (author, nonce) message — i.e.
-       * a retry of an already-committed send. `message` is the ORIGINAL (its
-       * canonical seq/id), nothing new was inserted and no fan-out re-fired.
-       * The caller treats this as success (not a failure to re-send). Absent /
-       * false = a fresh insert. Only ever true when the request carried a
-       * `nonce`.
+       * True on an idempotent `(author, nonce)` replay: `message` is the original
+       * canonical row and no new insert or fan-out occurred. Absent / false = fresh
+       * insert. Only ever true when the request carried a `nonce`.
        */
       deduped?: boolean;
       localWakes?: AgentWakeCommand[];
       ackApplied?: Cursor[];
       ackFailed?: AckFailure[];
+      hint?: string;
     }
   | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq };
 

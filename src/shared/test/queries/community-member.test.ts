@@ -68,6 +68,88 @@ it("keeps membership projections and role changes within their server scope", as
   }
 });
 
+it("findActorKnownUsersByHandles returns household, co-server, co-channel, and accepted-friend peers", async () => {
+  const { db, sqlite } = createMigratedDb();
+  try {
+    await db.insert(user).values([
+      { id: "bot", name: "Bot", email: "bot@known.test", discriminator: "1000", isBot: true, ownerUserId: "owner-u" },
+      { id: "owner-u", name: "OwnerU", email: "owner@known.test", discriminator: "1111" },
+      {
+        id: "sib-bot",
+        name: "SibBot",
+        email: "sib@known.test",
+        discriminator: "2222",
+        isBot: true,
+        ownerUserId: "owner-u",
+      },
+      { id: "srv-peer", name: "SrvPeer", email: "srv@known.test", discriminator: "0001" },
+      { id: "dm-peer", name: "DmPeer", email: "dm@known.test", discriminator: "0002" },
+      { id: "friend-out", name: "FriendOut", email: "fout@known.test", discriminator: "0003" },
+      { id: "friend-in", name: "FriendIn", email: "fin@known.test", discriminator: "0004" },
+      { id: "pending-u", name: "PendingU", email: "pend@known.test", discriminator: "0005" },
+      { id: "blocked-u", name: "BlockedU", email: "blk@known.test", discriminator: "0006" },
+      { id: "stranger", name: "Stranger", email: "str@known.test", discriminator: "0007" },
+    ]).run();
+    await db.insert(communityServer).values([
+      { id: "srv-shared", name: "Shared", ownerId: "srv-peer" },
+      { id: "srv-other", name: "Other", ownerId: "stranger" },
+    ]).run();
+    await db.insert(communityServerMember).values([
+      { id: "sm-bot", serverId: "srv-shared", userId: "bot" },
+      { id: "sm-peer", serverId: "srv-shared", userId: "srv-peer" },
+      { id: "sm-str", serverId: "srv-other", userId: "stranger" },
+    ]).run();
+    await db.insert(communityChannel).values([
+      { id: "ch-gdm", serverId: null, name: "Group", type: "group_dm", creatorId: "dm-peer" },
+      { id: "ch-other", serverId: null, name: "OtherGroup", type: "group_dm", creatorId: "stranger" },
+    ]).run();
+    await db.insert(communityChannelMember).values([
+      { id: "cm-bot", channelId: "ch-gdm", userId: "bot", relation: "access" },
+      { id: "cm-dm", channelId: "ch-gdm", userId: "dm-peer", relation: "access" },
+      { id: "cm-str", channelId: "ch-other", userId: "stranger", relation: "access" },
+    ]).run();
+    await db.insert(communityFriendship).values([
+      { id: "fr-out", requesterId: "bot", addresseeId: "friend-out", status: "accepted" },
+      { id: "fr-in", requesterId: "friend-in", addresseeId: "bot", status: "accepted" },
+      { id: "fr-pend", requesterId: "bot", addresseeId: "pending-u", status: "pending" },
+      { id: "fr-blk", requesterId: "bot", addresseeId: "blocked-u", status: "blocked" },
+    ]).run();
+
+    await expect(
+      memberQueries.findActorKnownUsersByHandles(db, { actorId: "bot", handles: [] }),
+    ).resolves.toEqual([]);
+
+    const resolved = await memberQueries.findActorKnownUsersByHandles(db, {
+      actorId: "bot",
+      ownerUserId: "owner-u",
+      handles: [
+        { name: "bot", discriminator: "1000" },
+        { name: "owneru", discriminator: "1111" },
+        { name: "SibBot", discriminator: "2222" },
+        { name: "sibbot", discriminator: "2222" },
+        { name: "SrvPeer", discriminator: "0001" },
+        { name: "DmPeer", discriminator: "0002" },
+        { name: "FriendOut", discriminator: "0003" },
+        { name: "FriendIn", discriminator: "0004" },
+        { name: "PendingU", discriminator: "0005" },
+        { name: "BlockedU", discriminator: "0006" },
+        { name: "Stranger", discriminator: "0007" },
+        { name: "Ghost", discriminator: "9999" },
+      ],
+      excludeUserIds: new Set(["owner-u"]),
+    });
+    expect(resolved.map((r) => r.userId).sort()).toEqual([
+      "dm-peer",
+      "friend-in",
+      "friend-out",
+      "sib-bot",
+      "srv-peer",
+    ]);
+  } finally {
+    sqlite.close();
+  }
+});
+
 const createTerminalWhereMock = (rows: any[]) => createSelectMock(rows, { terminalWhere: true });
 
 

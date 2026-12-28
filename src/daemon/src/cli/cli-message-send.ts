@@ -97,7 +97,7 @@ export async function dispatchCommunitySend(
     ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
     ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}),
   };
-  return { sent, ...pii };
+  return { sent, ...(res.hint ? { hint: res.hint } : {}), ...pii };
 }
 
 function dispatchSend(

@@ -5,6 +5,7 @@ import {
   communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMessageMark,
   communityServerFolder,
   communityServerFolderItem,
@@ -26,7 +27,8 @@ import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin"
 import { buildPruneServerRailStatement } from "./server-rail";
 import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { chunk, maxInParams } from "../chunk";
-import { runChunkedBatchDynamic } from "../../batch";
+import { getUsersByHandlesInternal } from "../user";
+import { runBatch, runChunkedBatchDynamic } from "../../batch";
 import { effectiveBotFlagSql } from "./channel-readable-sql";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 
@@ -794,6 +796,101 @@ export async function listServerPreferencesForUser(
       botPreferences,
     };
   });
+}
+
+/**
+ * Resolve `@name#discriminator` handles strictly within an actor's authorized visibility
+ * scope (same household, shared server, shared channel/DM/group access, or accepted friend).
+ * Out-of-scope strangers and missing accounts collapse identically to omission (zero oracle).
+ */
+export async function findActorKnownUsersByHandles(
+  db: Database,
+  params: {
+    actorId: string;
+    ownerUserId?: string;
+    handles: ReadonlyArray<{ name: string; discriminator: string }>;
+    excludeUserIds?: ReadonlySet<string>;
+  },
+): Promise<Array<{ userId: string; userName: string; discriminator: string }>> {
+  const { actorId, ownerUserId, handles, excludeUserIds } = params;
+  const uniqueHandles: Array<{ name: string; discriminator: string }> = [];
+  const seenHandles = new Set<string>();
+  for (const h of handles) {
+    const key = `${h.name.toLowerCase()}\0${h.discriminator}`;
+    if (seenHandles.has(key)) continue;
+    seenHandles.add(key);
+    uniqueHandles.push(h);
+  }
+  if (uniqueHandles.length === 0) return [];
+  const resolved = await getUsersByHandlesInternal(db, uniqueHandles);
+  const candidates: Array<{ id: string; name: string; discriminator: string; household: boolean }> = [];
+  const needScopeCheckIds: string[] = [];
+  const seenIds = new Set<string>();
+  for (const row of resolved) {
+    if (!row || row.id === actorId || excludeUserIds?.has(row.id) || seenIds.has(row.id)) continue;
+    seenIds.add(row.id);
+    const household = Boolean(
+      ownerUserId && (row.id === ownerUserId || row.ownerUserId === ownerUserId),
+    );
+    candidates.push({ id: row.id, name: row.name, discriminator: row.discriminator, household });
+    if (!household) needScopeCheckIds.push(row.id);
+  }
+  const knownIds = new Set<string>();
+  if (needScopeCheckIds.length > 0) {
+    const idsJson = JSON.stringify(needScopeCheckIds);
+    const peerSm = alias(communityServerMember, "known_peer_sm");
+    const peerCm = alias(communityChannelMember, "known_peer_cm");
+    const [serverPeers, channelPeers, friendPeers] = await runBatch(db, [
+      db
+        .selectDistinct({ userId: peerSm.userId })
+        .from(communityServerMember)
+        .innerJoin(
+          peerSm,
+          and(
+            eq(peerSm.serverId, communityServerMember.serverId),
+            sql`${peerSm.userId} IN (SELECT CAST(value AS TEXT) FROM json_each(${idsJson}))`,
+          ),
+        )
+        .where(eq(communityServerMember.userId, actorId)),
+      db
+        .selectDistinct({ userId: peerCm.userId })
+        .from(communityChannelMember)
+        .innerJoin(
+          peerCm,
+          and(
+            eq(peerCm.channelId, communityChannelMember.channelId),
+            eq(peerCm.relation, "access"),
+            sql`${peerCm.userId} IN (SELECT CAST(value AS TEXT) FROM json_each(${idsJson}))`,
+          ),
+        )
+        .where(
+          and(
+            eq(communityChannelMember.userId, actorId),
+            eq(communityChannelMember.relation, "access"),
+          ),
+        ),
+      db
+        .select({ userId: sql<string>`CAST(candidate.value AS TEXT)`.as("user_id") })
+        .from(sql`json_each(${idsJson}) AS candidate`)
+        .innerJoin(
+          communityFriendship,
+          and(
+            sql`MIN(${communityFriendship.requesterId}, ${communityFriendship.addresseeId})
+              = MIN(${actorId}, CAST(candidate.value AS TEXT))`,
+            sql`MAX(${communityFriendship.requesterId}, ${communityFriendship.addresseeId})
+              = MAX(${actorId}, CAST(candidate.value AS TEXT))`,
+            sql`${communityFriendship.status} IN ('pending', 'accepted')`,
+            sql`+${communityFriendship.status} = 'accepted'`,
+          ),
+        ),
+    ]);
+    for (const row of [...serverPeers, ...channelPeers, ...friendPeers]) {
+      knownIds.add(row.userId);
+    }
+  }
+  return candidates
+    .filter((c) => c.household || knownIds.has(c.id))
+    .map((c) => ({ userId: c.id, userName: c.name, discriminator: c.discriminator }));
 }
 
 export {

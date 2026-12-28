@@ -60,6 +60,13 @@ type FullMessageRow = NonNullable<
 >
 type CreatedThreadRow = NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
 
+export interface ApiMentionResolution {
+  mentionedHandles: Array<{ name: string; discriminator: string }>
+  matchedMembers: Array<{ userId: string; userName: string; discriminator: string }>
+  audienceIds: ReadonlySet<string> | null
+  mentionTargets: ReadonlySet<string>
+}
+
 export type ApiCreateMessageResult =
   | {
       ok: true
@@ -67,6 +74,7 @@ export type ApiCreateMessageResult =
       attachments: ApiCreatedAttachment[]
       authorResourceProfile?: CommunityResourceProfile
       attentionIds?: string[]
+      mentionResolution?: ApiMentionResolution
       createdThread?: CreatedThreadRow
       broadcast?: () => Promise<void>
       deduped?: boolean
@@ -317,6 +325,7 @@ export async function createCommunityMessage(
   const replyTargets = new Set<string>()
   const mentionTargets = new Set<string>()
   const explicitMentionTargets = new Set<string>()
+  let mentionResolution: ApiMentionResolution | undefined
 
   const preReadBlocked = beforeHeavyReads?.()
   if (preReadBlocked) return preReadBlocked
@@ -468,6 +477,9 @@ export async function createCommunityMessage(
       if (!readableUserIds.has(uid)) continue
       mentionTargets.add(uid)
       explicitMentionTargets.add(uid)
+    }
+    if (authorKind === "bot" && mentionedHandles.length > 0) {
+      mentionResolution = { mentionedHandles, matchedMembers, audienceIds, mentionTargets }
     }
     if (mentionType === "everyone") {
       for (const uid of rawEveryoneIds) {
@@ -908,6 +920,7 @@ export async function createCommunityMessage(
     row: postedRow,
     attachments,
     attentionIds: committedAttentionIds,
+    ...(mentionResolution ? { mentionResolution } : {}),
     ...(authorResourceProfile ? { authorResourceProfile } : {}),
     ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
     ...(deferBroadcast ? { broadcast: runBroadcastAndSideEffects } : {}),
