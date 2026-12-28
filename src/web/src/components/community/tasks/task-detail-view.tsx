@@ -12,8 +12,10 @@ import {
 import type { MentionCandidateSource } from "@/components/community/messages/composer/composer-types"
 import type { ReplyTarget } from "@/components/community/messages/list/message-channel-controller-types"
 import { ChannelPill, InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
+import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { Message } from "@/components/community/messages/message"
 import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
+import type { OpenProfile } from "@/components/community/social/profile-types"
 import { Button } from "@/components/ui/button"
 import {
   ScrollAreaContent,
@@ -32,7 +34,6 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import {
   buildTaskDetailTimeline,
-  formatTaskPreviewText,
   formatTaskTitle,
   taskChannelPillMeta,
   type BotTask,
@@ -105,6 +106,7 @@ type TaskDetailMessageItemProps = {
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
+  onOpenProfile?: OpenProfile
   onImageLoad: () => void
 }
 
@@ -121,6 +123,7 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
+  onOpenProfile,
   onImageLoad,
 }: TaskDetailMessageItemProps) {
   const renderMsg = useMemo(() => ({ ...message, grouped: false as const }), [message])
@@ -154,6 +157,7 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
         onPreviewImage={onPreviewImage}
         onPreviewAttachment={onPreviewAttachment}
         onOpenPage={onOpenPage}
+        onOpenProfile={onOpenProfile}
         onImageLoad={onImageLoad}
         onJumpReply={replyToId ? handleJump : undefined}
       />
@@ -184,6 +188,7 @@ type TaskDetailViewProps = {
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
+  onOpenProfile?: OpenProfile
   className?: string
 }
 
@@ -210,6 +215,7 @@ export function TaskDetailView({
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
+  onOpenProfile,
   className,
 }: TaskDetailViewProps) {
   const serversById = useCanonicalServersById()
@@ -309,6 +315,14 @@ export function TaskDetailView({
     () => setReplyState({ taskId: task.messageId, target: null }),
     [task.messageId],
   )
+
+  const handleOpenProfile = useMemo<OpenProfile | undefined>(() => {
+    if (onOpenProfile) return onOpenProfile
+    if (!registry) return undefined
+    return (name, event, discriminator, userId) => {
+      registry.runtime.ui.get().uiHandlers.openProfile?.(name, event, discriminator, userId)
+    }
+  }, [onOpenProfile, registry])
 
   const handleJumpReply = useCallback(
     (replyToId: string) => {
@@ -517,6 +531,7 @@ export function TaskDetailView({
                       onPreviewImage={onPreviewImage}
                       onPreviewAttachment={onPreviewAttachment}
                       onOpenPage={onOpenPage}
+                      onOpenProfile={handleOpenProfile}
                       onImageLoad={handleImageLoad}
                     />
                   )
@@ -527,9 +542,7 @@ export function TaskDetailView({
                 const suppressStaleRunning = rawGlyph === "running"
                   && (currentBotStatus ? currentBotStatus !== "running" : task.status !== "running")
                 const glyph = isLatestForBot && rawGlyph && !suppressStaleRunning ? rawGlyph : undefined
-                const cleanEventNote = item.event.note?.trim()
-                  ? formatTaskPreviewText(item.event.note)
-                  : null
+                const rawEventNote = item.event.note?.trim() || null
                 const hasEventBlockers =
                   item.event.kind === "blocked" && Boolean(item.event.blockedBy?.length)
                 const hasEventHolders =
@@ -592,9 +605,18 @@ export function TaskDetailView({
                         </time>
                       </div>
                     </div>
-                    {cleanEventNote && (
-                      <div className="ml-10 mt-1 wrap-anywhere rounded-lg bg-muted/45 px-3 py-2 text-xs leading-relaxed text-foreground/85">
-                        <InlineMarkdown text={cleanEventNote} />
+                    {rawEventNote && (
+                      <div
+                        data-slot="task-event-note"
+                        className="ml-10 mt-1 rounded-lg bg-muted/45 px-3 py-2"
+                      >
+                        <MessageBody
+                          text={rawEventNote}
+                          authorId={item.event.botId}
+                          viewerUserId={viewerUserId ?? undefined}
+                          onOpenProfile={handleOpenProfile}
+                          className="text-xs leading-relaxed text-foreground/85"
+                        />
                       </div>
                     )}
                   </div>

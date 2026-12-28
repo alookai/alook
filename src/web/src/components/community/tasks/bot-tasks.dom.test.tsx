@@ -2324,4 +2324,135 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(holdAvatarSlot.querySelector("svg")).not.toBeNull()
     view.unmount()
   })
+
+  it(
+    "renders @handle#NNNN and channel refs via MessageBody in TaskDetailView mark notes safely",
+    () => {
+      const onOpenProfile = vi.fn()
+      const noteWithHandleAndRef =
+        "Waiting on @Maya#1001 to review /Studio#1001/design-review#41 before merge"
+      const task = makeTask({
+        id: "detail_ref_task",
+        title: "Fix mark note rich rendering",
+        status: "blocked",
+        latestNote: noteWithHandleAndRef,
+        blockedBy: [{ id: "u_maya", name: "Maya" }],
+      })
+      const events: BotTaskEvent[] = [
+        {
+          id: "ev_rich_1",
+          botId: "b1",
+          botName: "Mira",
+          botAvatar: "avatar:beam:Mira",
+          kind: "blocked",
+          note: noteWithHandleAndRef,
+          blockedBy: [{ id: "u_maya", name: "Maya" }],
+          createdAt: "2026-12-24T10:05:00.000Z",
+        },
+        {
+          id: "ev_plain_1",
+          botId: "b1",
+          botName: "Mira",
+          botAvatar: "avatar:beam:Mira",
+          kind: "progress",
+          note: "Simple plain progress update",
+          createdAt: "2026-12-24T10:02:00.000Z",
+        },
+      ]
+
+      const { registry, wrapper } = createTaskEnv()
+      registry.collections.servers.utils.writeInsert({
+        id: "srv_studio",
+        name: "Studio",
+        icon: null,
+        description: "",
+        ownerId: "owner_1",
+        discriminator: "1001",
+        official: false,
+        isOwner: true,
+        position: 0,
+      } as never)
+      registry.collections.channels.utils.writeInsert({
+        id: "ch_design",
+        serverId: "srv_studio",
+        name: "design-review",
+        type: "text",
+        topic: "",
+        position: 0,
+        parentChannelId: null,
+        parentMessageId: null,
+        categoryId: null,
+        creatorId: "owner_1",
+        createdAt: "2026-12-24T09:00:00.000Z",
+        lastMessageAt: "2026-12-24T10:00:00.000Z",
+        messageCount: 41,
+        archived: false,
+        muted: false,
+        tags: [],
+        pending: false,
+      } as never)
+
+      const detail = render(
+        <TaskDetailView
+          task={task}
+          events={events}
+          canReply={false}
+          onOpenProfile={onOpenProfile}
+        />,
+        { wrapper },
+      )
+
+      const richEvent = detail.getByTestId("task-event-ev_rich_1")
+      const noteBox = richEvent.querySelector('[data-slot="task-event-note"]')!
+      expect(noteBox).not.toBeNull()
+
+      const mentionPill = noteBox.querySelector<HTMLElement>('[data-slot="mention-pill"]')!
+      expect(mentionPill).not.toBeNull()
+      expect(mentionPill.textContent).toBe("@Maya")
+      expect(mentionPill.getAttribute("data-canonical-text")).toBe("@Maya#1001")
+      fireEvent.click(mentionPill)
+      expect(onOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001")
+
+      const refPill = noteBox.querySelector<HTMLElement>(
+        '[data-canonical-text="/Studio#1001/design-review#41"]',
+      )!
+      expect(refPill).not.toBeNull()
+      expect(refPill.textContent).toContain("design-review")
+      expect(refPill.textContent).toContain("#41")
+
+      // Plain-text mark notes use MessageBody plain mode with compact text-xs styling
+      const plainNoteBody = detail
+        .getByTestId("task-event-ev_plain_1")
+        .querySelector("[data-community-message-body]")!
+      expect(plainNoteBody.getAttribute("data-message-body-mode")).toBe("plain")
+      expect(plainNoteBody.className).toContain("text-xs")
+      detail.unmount()
+
+      // Registry uiHandlers.openProfile fallback works when onOpenProfile prop is omitted
+      const registryOpenProfile = vi.fn()
+      registry.runtime.ui.setState((prev) => ({
+        ...prev,
+        uiHandlers: { ...prev.uiHandlers, openProfile: registryOpenProfile },
+      }))
+      const detailViaRegistry = render(
+        <TaskDetailView task={task} events={events} canReply={false} />,
+        { wrapper },
+      )
+      const regMention = detailViaRegistry
+        .getByTestId("task-event-ev_rich_1")
+        .querySelector<HTMLElement>('[data-slot="mention-pill"]')!
+      fireEvent.click(regMention)
+      expect(registryOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001", undefined)
+      detailViaRegistry.unmount()
+
+      // Overview row keeps non-interactive inline preview (never nests <button>/<a> inside row button)
+      const overview = render(
+        <BotTasksOverview tasks={[task]} onSelectTask={vi.fn()} />,
+      )
+      const row = overview.getByTestId("overview-task-row-detail_ref_task")
+      expect(row.querySelectorAll("button, a")).toHaveLength(0)
+      expect(row.querySelector('[data-slot="overview-task-progress"]')?.textContent).toContain("@Maya")
+      overview.unmount()
+    },
+  )
 })

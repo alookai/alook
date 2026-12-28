@@ -257,7 +257,16 @@ const TASK_EVENTS: Record<string, BotTaskEvent[]> = {
     { id: "e-sam-1", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "marked", note: "Auditing `390px` horizontal overflow and touch-gesture clipping across mobile drawers.", createdAt: ago(22) },
     { id: "e-alli-2", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "progress", note: "Removed `By Bot` tab and grouped open tasks into `Blocked by you`, `Blocked`, and `Running` tiers.", createdAt: ago(15) },
     { id: "e-sam-2", botId: "tb-sam", botName: "Sam", botAvatar: "avatar:beam:Sam", kind: "done", note: "Verified 390px `scrollWidth === 390` and `0px` horizontal clipping during mid-swipe.", createdAt: ago(9) },
-    { id: "e-alli-3", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "blocked", note: "Need visual sign-off on `Blocked by you` section", blockedBy: [BLOCKER_VIEWER], createdAt: ago(3) },
+    {
+      id: "e-alli-3",
+      botId: "tb-alli",
+      botName: "Mira",
+      botAvatar: "avatar:beam:Mira",
+      kind: "blocked",
+      note: "Waiting on @Maya#1001 sign-off for /Studio#1001/design-review#41",
+      blockedBy: [BLOCKER_VIEWER],
+      createdAt: ago(3),
+    },
   ],
   "msg-hold-billing": [
     { id: "e-hold-1", botId: "tb-alli", botName: "Mira", botAvatar: "avatar:beam:Mira", kind: "marked", note: "Drafted invoice PDF layout spec and table pagination rules.", createdAt: ago(235) },

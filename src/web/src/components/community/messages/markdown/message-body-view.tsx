@@ -32,6 +32,7 @@ import { CachedStaticMarkdownBlock } from "./static-markdown-cache"
 import { CommunityInviteCard } from "../../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
+import { cn } from "@/lib/utils"
 
 type GenUiPreviewContextValue = {
   attachments: ReadonlyMap<string, FileAttachment>
@@ -181,6 +182,7 @@ export function MessageBodyView({
   onOpenProfile,
   onSubmitReply,
   perspective = "neutral",
+  className,
 }: {
   messageId?: string
   authorId?: string
@@ -193,6 +195,7 @@ export function MessageBodyView({
   onOpenProfile?: OpenProfile
   onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective
+  className?: string
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const disabledScrollFadeRef = useRef<HTMLDivElement>(null)
@@ -239,7 +242,10 @@ export function MessageBodyView({
       data-community-message-body
       data-message-body-streaming={streaming ? "true" : undefined}
       data-share-pending={pendingPlugins ? "true" : undefined}
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-base text-foreground"
+      className={cn(
+        "markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-base text-foreground",
+        className,
+      )}
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId} streaming={streaming}>
         <HtmlPreviewAttachments.Provider value={selected}>
