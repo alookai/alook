@@ -87,18 +87,24 @@ const ATT_C2_S2 = storyMsg(
 )
 const ATT_C2_END = storyMsg("att-c2-end", 8, "demo-tracy", 120, "All 4 captures pass with 0px overflow.", ATT_C2_S2)
 
-const ATT_C3_ROOT = storyMsg("att-c3-root", 9, VIEWER_ID, 148, "Drop the checklist and Q4 spec PDF.")
+const ATT_C3_ROOT = storyMsg("att-c3-root", 9, VIEWER_ID, 148, "Drop the checklist and Q4 spec files.")
 const ATT_C3_S1 = storyMsg(
   "att-c3-s1", 10, "demo-claudette", 164,
-  "Attached the updated Markdown checklist.", ATT_C3_ROOT,
-  [fileAttachment("att-file-1", "release-checklist.md", "18 KB", "text/markdown")],
+  "Attached the updated Markdown checklist and migration notes.", ATT_C3_ROOT,
+  [
+    fileAttachment("att-file-1", "release-checklist.md", "18 KB", "text/markdown"),
+    fileAttachment("att-file-2", "api-migration-notes.md", "12 KB", "text/markdown"),
+  ],
 )
 const ATT_C3_S2 = storyMsg(
   "att-c3-s2", 11, "demo-maya", 180,
-  "Uploaded the exported Q4 design spec PDF.", ATT_C3_S1,
-  [fileAttachment("att-file-2", "q4-design-spec.pdf", "2.4 MB", "application/pdf")],
+  "Uploaded the exported Q4 design spec PDF and perf baseline.", ATT_C3_S1,
+  [
+    fileAttachment("att-file-3", "q4-design-spec.pdf", "2.4 MB", "application/pdf"),
+    fileAttachment("att-file-4", "perf-baseline.csv", "64 KB", "text/csv"),
+  ],
 )
-const ATT_C3_END = storyMsg("att-c3-end", 12, "demo-claudette", 196, "Both docs ready for review above.", ATT_C3_S2)
+const ATT_C3_END = storyMsg("att-c3-end", 12, "demo-claudette", 196, "All 4 docs ready for review above.", ATT_C3_S2)
 
 const ATT_C4_ROOT = storyMsg("att-c4-root", 13, "demo-tracy", 224, "Bundle the QA captures and audit report.")
 const ATT_C4_S1 = storyMsg(

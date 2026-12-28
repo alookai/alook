@@ -550,10 +550,15 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     expect(onPreviewAttachment).toHaveBeenCalledWith(fourFiles[0]!.attachment)
     expect(onToggleGroup).not.toHaveBeenCalled()
 
-    // Clicking "+1 more file" expands the fold and keeps its focus ring inset against scroll clips.
+    // Clicking "+1 more file" expands the fold and keeps its focus ring inset + 44px mobile hit target.
     const moreBtn = view.container.querySelector<HTMLButtonElement>('[data-slot="message-chain-fold-more-files"]')!
     expect(moreBtn.textContent).toBe("+1 more file")
     expect(moreBtn.className).toContain("focus-visible:ring-inset")
+    expect(moreBtn.className).toContain("before:-top-1")
+    expect(moreBtn.className).toContain("before:-bottom-3")
+    const foldToggle = screen.getByTestId(tid.messageChainFold)
+    expect(foldToggle.className).toContain("before:-top-2.5")
+    expect(foldToggle.className).toContain("before:-bottom-1.5")
     fireEvent.click(moreBtn)
     expect(onToggleGroup).toHaveBeenCalledWith("m1", ["m1", "m2", "m3", "m4"])
 
@@ -574,8 +579,22 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     expect(view.container.querySelector('[data-slot="message-chain-fold-more-files"]')?.textContent)
       .toBe("+2 more files")
 
-    // Fresh identical foldedAttachments array bails out via memo; mutated name forces rerender.
+    // Fresh identical foldedAttachments array bails out via memo (both same-ref and equal-value).
     const firstCardBefore = screen.getByTestId(tid.attachmentCard("report-1.md"))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={fiveFiles.map((e) => ({ ...e }))}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
+
     view.rerender(
       <MessageChainFoldRow
         count={5}
@@ -590,7 +609,44 @@ describe("useMessageListController viewer-centric message-chain integration", ()
     )
     expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).toBe(firstCardBefore)
 
-    const renamed = fiveFiles.map((e, i) => (
+    // Hydrating metadata (size, id, contentType, sizeBytes) with identical url/name must rerender.
+    const hydratedSize = fiveFiles.map((e, i) => (
+      i === 0 ? { ...e, attachment: { ...e.attachment, size: "99 KB" } } : e
+    ))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={hydratedSize}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md")).textContent).toContain("99 KB")
+
+    const hydratedMeta = hydratedSize.map((e, i) => (
+      i === 0
+        ? { ...e, attachment: { ...e.attachment, id: "f-1-hydrated", contentType: "text/plain", sizeBytes: 1024 } }
+        : e
+    ))
+    view.rerender(
+      <MessageChainFoldRow
+        count={5}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={hydratedMeta}
+        groupId="m1"
+        memberIds={["m1", "m2", "m3", "m4", "m5"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewAttachment={onPreviewAttachment}
+      />,
+    )
+    expect(screen.getByTestId(tid.attachmentCard("report-1.md"))).not.toBe(firstCardBefore)
+
+    const renamed = hydratedMeta.map((e, i) => (
       i === 0 ? { ...e, attachment: { ...e.attachment, name: "renamed.md" } } : e
     ))
     view.rerender(
@@ -606,6 +662,87 @@ describe("useMessageListController viewer-centric message-chain integration", ()
       />,
     )
     expect(screen.getByTestId(tid.attachmentCard("renamed.md"))).toBeTruthy()
+    view.unmount()
+  })
+
+  it("re-renders solo image on width/height hydration, respects selectMode, and works without onPreviewImage", () => {
+    const onToggleGroup = vi.fn()
+    const baseImg: MessageChainFoldAttachment = {
+      messageId: "m1",
+      index: 0,
+      attachment: { kind: "image", id: "i-1", name: "shot.webp", url: "/shot.webp" },
+    }
+    const view = renderCommunity(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[baseImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    // Without onPreviewImage, no interactive open button is attached.
+    expect(view.container.querySelector('button[aria-label="Open shot.webp"]')).toBeNull()
+    const imgEl = view.container.querySelector<HTMLImageElement>('img[alt="shot.webp"]')!
+    expect(imgEl.getAttribute("width")).toBeNull()
+
+    // Hydrating width & height forces memo rerender with updated dimensions.
+    const hydratedImg: MessageChainFoldAttachment = {
+      ...baseImg,
+      attachment: { ...baseImg.attachment, width: 1200, height: 675 },
+    }
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+      />,
+    )
+    expect(view.container.querySelector<HTMLImageElement>('img[alt="shot.webp"]')?.getAttribute("width")).toBe("1200")
+
+    // Enabling selectMode suppresses solo image preview trigger and disables swipe-ignore on stacks.
+    const onPreviewImage = vi.fn()
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        selectMode={true}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    expect(view.container.querySelector('button[aria-label="Open shot.webp"]')).toBeNull()
+
+    const secondImg: MessageChainFoldAttachment = {
+      messageId: "m2",
+      index: 0,
+      attachment: { kind: "image", id: "i-2", name: "shot-2.webp", url: "/shot-2.webp", width: 800, height: 600 },
+    }
+    view.rerender(
+      <MessageChainFoldRow
+        count={2}
+        expanded={false}
+        selectMode={true}
+        participants={[{ id: "u-a", name: "Alex" }]}
+        foldedAttachments={[hydratedImg, secondImg]}
+        groupId="m1"
+        memberIds={["m1", "m2"]}
+        onToggleGroup={onToggleGroup}
+        onPreviewImage={onPreviewImage}
+      />,
+    )
+    const stack = view.container.querySelector('[data-stack-state]')!
+    expect(stack.hasAttribute("data-base-ui-swipe-ignore")).toBe(false)
     view.unmount()
   })
 

@@ -103,6 +103,7 @@ export function renderMessageListRow(
           expanded={item.expanded}
           participants={item.participants}
           foldedAttachments={item.foldedAttachments}
+          selectMode={controller.selectMode}
           replyTo={item.replyTo}
           groupId={item.groupId}
           memberIds={item.memberIds}

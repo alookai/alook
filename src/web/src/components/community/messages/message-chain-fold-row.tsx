@@ -113,6 +113,7 @@ function FoldedAttachmentsShelf({
   groupId,
   foldedAttachments,
   gutterWidth,
+  selectMode,
   onExpandFold,
   onPreviewImage,
   onPreviewAttachment,
@@ -120,6 +121,7 @@ function FoldedAttachmentsShelf({
   groupId: string
   foldedAttachments: readonly MessageChainFoldAttachment[]
   gutterWidth: number
+  selectMode?: boolean
   onExpandFold: () => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
@@ -162,8 +164,10 @@ function FoldedAttachmentsShelf({
       <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
         {stackSyntheticMessage ? (
           <MessageImageStack
+            key={groupId}
             message={stackSyntheticMessage}
             items={stackItems}
+            selectMode={selectMode}
             className="pt-0.5 [--image-stack-height:112px] sm:[--image-stack-height:128px]"
             onPreviewImage={onPreviewImage}
           />
@@ -173,7 +177,8 @@ function FoldedAttachmentsShelf({
             sourceKey={`${soloImage.messageId}:${soloImage.index}`}
             testId={tid.messageImage(soloImage.messageId, soloImage.index)}
             attachment={soloImage.attachment}
-            onOpen={onPreviewImage ? ((originRect) => onPreviewImage({
+            contextMenuDisabled={selectMode}
+            onOpen={!selectMode && onPreviewImage ? ((originRect) => onPreviewImage({
               ...withImageGallery({
                 key: `${soloImage.messageId}:${soloImage.index}`,
                 ...(soloImage.attachment.id ? { attachmentId: soloImage.attachment.id } : {}),
@@ -195,6 +200,7 @@ function FoldedAttachmentsShelf({
                 key={`${entry.messageId}:${entry.index}:${entry.attachment.id ?? entry.attachment.url}`}
                 attachment={entry.attachment}
                 onPreview={onPreviewAttachment}
+                contextMenuDisabled={selectMode}
               />
             ))}
             {hiddenFileCount > 0 ? (
@@ -203,10 +209,12 @@ function FoldedAttachmentsShelf({
                 data-slot="message-chain-fold-more-files"
                 onClick={onExpandFold}
                 className={cn(
-                  "inline-flex h-7 cursor-pointer items-center rounded-md px-1.5 text-xs font-medium",
-                  "text-muted-foreground tabular-nums transition-colors hover:bg-muted hover:text-foreground",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset",
-                  "focus-visible:ring-ring",
+                  "relative inline-flex h-7 min-w-11 cursor-pointer items-center rounded-md px-1.5 text-xs",
+                  "font-medium text-muted-foreground tabular-nums transition-colors hover:bg-muted",
+                  "hover:text-foreground focus-visible:outline-none focus-visible:ring-2",
+                  "focus-visible:ring-inset focus-visible:ring-ring",
+                  "before:absolute before:inset-x-0 before:-top-1 before:-bottom-3 before:content-['']",
+                  "sm:before:hidden",
                 )}
               >
                 +{hiddenFileCount} more {hiddenFileCount === 1 ? "file" : "files"}
@@ -224,6 +232,7 @@ type MessageChainFoldRowProps = {
   expanded: boolean
   participants: readonly MessageChainParticipant[]
   foldedAttachments?: readonly MessageChainFoldAttachment[]
+  selectMode?: boolean
   replyTo?: MessageChainReplyTarget
   avatarSize?: number
   groupId: string
@@ -257,13 +266,21 @@ function areFoldedAttachmentsEqual(
   for (let i = 0; i < prev.length; i += 1) {
     const a = prev[i]!
     const b = next[i]!
+    if (a.messageId !== b.messageId || a.index !== b.index) return false
+    if (a.attachment === b.attachment) continue
+    const left = a.attachment
+    const right = b.attachment
     if (
-      a.messageId !== b.messageId
-      || a.index !== b.index
-      || a.attachment.kind !== b.attachment.kind
-      || a.attachment.url !== b.attachment.url
-      || a.attachment.name !== b.attachment.name
-      || a.attachment.thumbnailUrl !== b.attachment.thumbnailUrl
+      left.kind !== right.kind
+      || left.id !== right.id
+      || left.url !== right.url
+      || left.name !== right.name
+      || left.thumbnailUrl !== right.thumbnailUrl
+      || left.contentType !== right.contentType
+      || left.sizeBytes !== right.sizeBytes
+      || left.width !== right.width
+      || left.height !== right.height
+      || (left.kind === "file" && right.kind === "file" && left.size !== right.size)
     ) {
       return false
     }
@@ -303,6 +320,7 @@ function areMessageChainFoldRowPropsEqual(
 ): boolean {
   return prev.count === next.count
     && prev.expanded === next.expanded
+    && prev.selectMode === next.selectMode
     && prev.avatarSize === next.avatarSize
     && prev.groupId === next.groupId
     && prev.onToggleGroup === next.onToggleGroup
@@ -320,6 +338,7 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
   expanded,
   participants,
   foldedAttachments,
+  selectMode,
   replyTo,
   avatarSize = 40,
   groupId,
@@ -363,7 +382,12 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
 
       {replyTo ? <ChainRootReplyHeader replyTo={replyTo} gutterWidth={gutterWidth} onJumpTo={onJumpTo} /> : null}
 
-      <div className={cn("relative flex min-w-0 items-center", hasReplyHeader && "mt-2 sm:mt-1.5")}>
+      <div
+        className={cn(
+          "relative flex min-w-0 items-center",
+          hasReplyHeader && (showAttachments ? "mt-2.5 sm:mt-1.5" : "mt-2 sm:mt-1.5"),
+        )}
+      >
         {avatarSize > 0 ? (
           <span aria-hidden="true" data-slot="message-chain-fold-gutter" className="h-7 shrink-0" style={{ width: gutterWidth }} />
         ) : null}
@@ -378,9 +402,9 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
               styles.trigger,
               // Preserve 44px mobile touch target without overlapping reply header or attachments.
               "relative flex h-7 min-w-0 max-w-full cursor-pointer items-center text-left",
-              "focus-visible:outline-none before:absolute before:-top-1.5 before:inset-x-0",
+              "focus-visible:outline-none before:absolute before:inset-x-0",
               "before:content-[''] sm:before:hidden",
-              showAttachments ? "before:-bottom-1" : "before:-bottom-2.5",
+              showAttachments ? "before:-top-2.5 before:-bottom-1.5" : "before:-top-1.5 before:-bottom-2.5",
             )}
           >
             <span
@@ -418,6 +442,7 @@ export const MessageChainFoldRow = memo(function MessageChainFoldRow({
           groupId={groupId}
           foldedAttachments={foldedAttachments}
           gutterWidth={gutterWidth}
+          selectMode={selectMode}
           onExpandFold={() => onToggleGroup(groupId, memberIds)}
           onPreviewImage={onPreviewImage}
           onPreviewAttachment={onPreviewAttachment}

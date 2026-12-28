@@ -833,15 +833,24 @@ describe("message-list-height-cache", () => {
     expect(resolveItemHeightFingerprint(foldMixed)).toBe("mcf:0:2:1:1:a=2:1")
     expect(resolveItemHeightFingerprint(foldExpanded)).toBe("mcf:1:2:1:1")
 
+    const foldOneFile = { ...baseFold, foldedAttachments: [makeFile(1)] }
+    const foldImgAndFile = { ...baseFold, foldedAttachments: [soloImg, makeFile(1)] }
+
     expect(isFlatItemLayoutEquivalent(foldSolo, { ...foldSolo })).toBe(true)
     expect(isFlatItemLayoutEquivalent(foldSolo, foldStack)).toBe(false)
+    // Same-length shape transitions must invalidate layout equivalence.
+    expect(isFlatItemLayoutEquivalent(foldOneFile, foldSolo)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldUnknownSolo, foldSolo)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldImgAndFile, foldStack)).toBe(false)
+    expect(isFlatItemLayoutEquivalent(foldImgAndFile, foldTwoFiles)).toBe(false)
 
     // Desktop (640px) vs mobile (390px) deterministic heights.
     expect(estimateFlatItemSize(foldSolo, 640, 1)).toBe(54 + 6 + 140 + 16)
-    expect(estimateFlatItemSize(foldSolo, 390, 1)).toBe(56 + 6 + 120 + 16)
+    expect(estimateFlatItemSize(foldSolo, 390, 1)).toBe(56 + 8 + 120 + 16)
+    expect(estimateFlatItemSize({ ...foldSolo, replyTo: undefined }, 390, 1)).toBe(28 + 6 + 120 + 16)
     expect(estimateFlatItemSize(foldUnknownSolo, 640, 1)).toBe(54 + 6 + 140 + 16)
     expect(estimateFlatItemSize(foldStack, 640, 1)).toBe(54 + 6 + 162 + 16)
-    expect(estimateFlatItemSize(foldStack, 390, 1)).toBe(56 + 6 + 144 + 16)
+    expect(estimateFlatItemSize(foldStack, 390, 1)).toBe(56 + 8 + 144 + 16)
     expect(estimateFlatItemSize(foldTwoFiles, 640, 1)).toBe(54 + 6 + 56 * 2 + 6 + 16)
     expect(estimateFlatItemSize(foldFourFiles, 640, 1)).toBe(54 + 6 + 56 * 3 + 12 + 28 + 16)
     expect(estimateFlatItemSize(foldMixed, 640, 1)).toBe(54 + 6 + 162 + 6 + 56 + 16)

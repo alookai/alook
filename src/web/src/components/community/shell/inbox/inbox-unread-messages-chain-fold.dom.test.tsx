@@ -2,6 +2,7 @@ import React from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
@@ -214,5 +215,73 @@ describe("InboxUnreadMessages viewer-centric reply-chain folding", () => {
       </QueryClientProvider>,
     )
     expect(screen.queryAllByTestId(tid.messageChainFold)).toHaveLength(0)
+  })
+
+  it("surfaces folded image and file attachments in Inbox unread cards and forwards preview callbacks", () => {
+    const qc = new QueryClient()
+    const onPreviewImage = vi.fn()
+    const onPreviewAttachment = vi.fn()
+    const fileAtt = {
+      kind: "file" as const,
+      id: "inbox-f-1",
+      name: "inbox-notes.md",
+      url: "/files/inbox-notes.md",
+      size: "8 KB",
+      contentType: "text/markdown",
+    }
+    mocks.messages = [
+      {
+        id: "if-0", type: "chat", seq: 1, authorId: VIEWER_ID, authorName: "Viewer",
+        content: "Share inbox QA artifacts", createdAt: atSec(0),
+      },
+      {
+        id: "if-1", type: "chat", seq: 2, authorId: "member-a", authorName: "Alex",
+        replyTo: { id: "if-0", authorId: VIEWER_ID, authorName: "Viewer", text: "Share inbox QA artifacts" },
+        content: "Uploaded capture",
+        attachments: [{ kind: "image", id: "inbox-i-1", name: "cap.webp", url: "/cap.webp", width: 800, height: 600 }],
+        createdAt: atSec(10),
+      },
+      {
+        id: "if-2", type: "chat", seq: 3, authorId: "member-b", authorName: "Sam",
+        replyTo: { id: "if-1", authorId: "member-a", authorName: "Alex", text: "Uploaded capture" },
+        content: "Uploaded notes",
+        attachments: [fileAtt],
+        createdAt: atSec(20),
+      },
+      {
+        id: "if-3", type: "chat", seq: 4, authorId: "member-a", authorName: "Alex",
+        replyTo: { id: "if-2", authorId: "member-b", authorName: "Sam", text: "Uploaded notes" },
+        content: "Ready for review", createdAt: atSec(30),
+      },
+    ]
+
+    const view = renderCommunity(
+      <QueryClientProvider client={qc}>
+        <InboxUnreadMessages
+          channelId="ch-inbox-folded-attachments"
+          channelType="text"
+          throughSeq={4}
+          mentions={[]}
+          viewerUserId={VIEWER_ID}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).not.toBeNull()
+    fireEvent.click(view.container.querySelector<HTMLButtonElement>('button[aria-label="Open cap.webp"]')!)
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({
+      key: "if-1:0",
+      originalUrl: "/cap.webp",
+      name: "cap.webp",
+    }))
+    fireEvent.click(screen.getByTestId(tid.attachmentCard("inbox-notes.md")))
+    expect(onPreviewAttachment).toHaveBeenCalledWith(fileAtt)
+    expect(screen.getByTestId(tid.messageChainFold)).toHaveAttribute("aria-expanded", "false")
+
+    fireEvent.click(screen.getByTestId(tid.messageChainFold))
+    expect(view.container.querySelector('[data-slot="message-chain-fold-attachments"]')).toBeNull()
+    view.unmount()
   })
 })

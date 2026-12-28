@@ -235,7 +235,9 @@ export function InboxUnreadMessages({
                     data-message-controls=""
                     className="flow-root min-w-0"
                     style={{
-                      paddingBlock: `${index === 0 ? 8 : (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX)}px 0px`,
+                      paddingBlock: `${
+                        index === 0 ? 8 : (item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX)
+                      }px ${!item.expanded && item.foldedAttachments?.length ? 4 : 0}px`,
                     }}
                     onClick={(event) => event.stopPropagation()}
                   >
@@ -243,12 +245,15 @@ export function InboxUnreadMessages({
                       count={item.count}
                       expanded={item.expanded}
                       participants={item.participants}
+                      foldedAttachments={item.foldedAttachments}
                       replyTo={item.replyTo}
                       avatarSize={effectiveAvatarSize}
                       groupId={item.groupId}
                       memberIds={item.memberIds}
                       onToggleGroup={toggleMessageChainGroup}
                       onJumpTo={onOpenReplyTarget}
+                      onPreviewImage={onPreviewImage}
+                      onPreviewAttachment={onPreviewAttachment}
                     />
                   </div>
                 )

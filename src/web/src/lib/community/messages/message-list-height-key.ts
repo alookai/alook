@@ -403,7 +403,7 @@ export function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): bool
     case "message_chain_fold":
       return next.kind === "message_chain_fold" && prev.count === next.count && prev.expanded === next.expanded
         && prev.participants.length === next.participants.length
-        && (prev.foldedAttachments?.length ?? 0) === (next.foldedAttachments?.length ?? 0)
+        && resolveItemHeightFingerprint(prev) === resolveItemHeightFingerprint(next)
         && prev.replyTo?.id === next.replyTo?.id && prev.replyTo?.text === next.replyTo?.text
         && prev.paddingTop === next.paddingTop && prev.paddingBottom === next.paddingBottom
   }

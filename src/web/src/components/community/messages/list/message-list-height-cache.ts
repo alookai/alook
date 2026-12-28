@@ -303,7 +303,7 @@ export function estimateFlatItemSize(
     let attachmentsHeight = 0
     if (!item.expanded && item.foldedAttachments?.length) {
       const summary = summarizeFoldedAttachments(item.foldedAttachments)
-      attachmentsHeight += 6
+      attachmentsHeight += isMobile && item.replyTo ? 8 : 6
       if (summary.imageCount >= 2) {
         attachmentsHeight += isMobile ? 144 : 162
       } else if (summary.imageCount === 1) {
