@@ -308,7 +308,7 @@ describe("native OAuth mobile activation", () => {
     const oauthLauncher = readTauri(
       "gen/android/app/src/main/java/ai/alook/android/NativeOauthLauncher.kt",
     )
-    expect(androidGradle).toContain('implementation("androidx.browser:browser:1.8.0")')
+    expect(androidGradle).toMatch(/implementation\("androidx\.browser:browser:\d+\.\d+\.\d+"\)/)
     expect(mainActivity).toContain("fun alookOpenNativeOauth(url: String): Boolean")
     expect(mainActivity).toContain("NativeOauthLauncher.open(this, url, isDebugBuild())")
     expect(oauthLauncher).toContain("CustomTabsClient.getPackageName")

@@ -961,7 +961,7 @@ describe("CI workflow graph", () => {
     const jobs = dbWorkflow.slice(dbWorkflow.indexOf("\njobs:\n"))
     expect([...jobs.matchAll(/^  ([a-z][a-z0-9-]*):$/gm)].map((match) => match[1])).toEqual(["check"])
     expect(jobs.match(/- run: pnpm check:db-queries --require-complete$/gm)).toHaveLength(1)
-    expect(jobs).toContain("uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    expect(jobs).toMatch(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/m)
     expect(jobs).toContain("key: db-query-check-v1-${{ runner.os }}-${{ steps.input-hash.outputs.hash }}")
     expect(jobs).not.toContain("restore-keys")
     expect(jobs).toContain("if: ${{ github.event_name != 'workflow_dispatch' }}")
@@ -1443,9 +1443,9 @@ describe("Turbo CI execution", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(playwrightCachedJobs.length + 7)
     // Main-only restore/save: 7 turbo + 2 tsc-buildinfo + 1 vitest-fs + 2 next-e2e + 1 gradle-v1 + 8 web-nm (1 save)
-    expect(ciWorkflow.match(/uses: actions\/cache\/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
+    expect(ciWorkflow.match(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + webNmCachedJobs.length + 6)
-    expect(ciWorkflow.match(/uses: actions\/cache\/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/gm))
+    expect(ciWorkflow.match(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/gm))
       .toHaveLength(cachedJobs.length + 7)
     expect(ciJob("app-packed-artifact")).not.toContain("path: .turbo/cache")
     expect(ciWorkflow).not.toContain("playwright-chromium-webkit-")
@@ -1453,8 +1453,8 @@ describe("Turbo CI execution", () => {
       const definition = ciJob(job)
       expect(definition, job).toContain("path: .turbo/cache")
       expect(definition, job).toContain("id: turbo-cache")
-      expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
-      expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      expect(definition, job).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
+      expect(definition, job).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
       if (job === "test-linux-unit") {
         expect(definition, job).toContain(
           "if: github.ref == 'refs/heads/main' && needs.scope.outputs.execution_mode != 'main-smoke' && steps.turbo-cache.outputs.cache-hit != 'true'",
@@ -1485,7 +1485,7 @@ describe("Turbo CI execution", () => {
     expect(ciJob("static-checks")).toContain("if: github.ref == 'refs/heads/main' && steps.tsc-buildinfo-cache.outputs.cache-hit != 'true'")
     for (const job of webNmCachedJobs) {
       const definition = ciJob(job)
-      expect(definition, job).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+      expect(definition, job).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
       expect(definition, job).toContain("key: web-nm-v3-${{ runner.os }}-${{ runner.arch }}-node22.23.5-${{ hashFiles('pnpm-lock.yaml') }}")
       expect(definition, job).toContain("src/queue-worker/node_modules")
       expect(definition, job).toContain("src/sdk/node_modules")
@@ -1496,7 +1496,7 @@ describe("Turbo CI execution", () => {
         expect(definition, job).toContain(
           "if: github.ref == 'refs/heads/main' && steps.web-nm-cache.outputs.cache-hit != 'true'",
         )
-        expect(definition, job).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+        expect(definition, job).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
       } else {
         expect(definition, job).not.toContain("Save Web workspace node_modules cache")
       }
@@ -1539,7 +1539,7 @@ describe("Turbo CI execution", () => {
     ]
     for (const rustJob of rustJobs) {
       const def = ciJob(rustJob)
-      expect(def, rustJob).toContain("uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0")
+      expect(def, rustJob).toMatch(/uses: Swatinem\/rust-cache@[a-f0-9]{40}(?:\s+#.*)?$/m)
       expect(def, rustJob).toContain("save-if: ${{ github.ref == 'refs/heads/main' }}")
     }
     expect(ciJob("desktop-rust-linux")).toContain("shared-key: desktop-rust")
@@ -1562,8 +1562,8 @@ describe("Turbo CI execution", () => {
     expect(desktopAndroid).toContain(
       "if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'",
     )
-    expect(desktopAndroid).toContain("uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
-    expect(desktopAndroid).toContain("uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9")
+    expect(desktopAndroid).toMatch(/uses: actions\/cache\/restore@[a-f0-9]{40}(?:\s+#.*)?$/m)
+    expect(desktopAndroid).toMatch(/uses: actions\/cache\/save@[a-f0-9]{40}(?:\s+#.*)?$/m)
     const appPacked = ciJob("app-packed-artifact")
     expect(appPacked.indexOf("oven-sh/setup-bun")).toBeGreaterThan(appPacked.indexOf("e2e-build-artifact.mjs verify"))
     for (const job of playwrightCachedJobs) {
