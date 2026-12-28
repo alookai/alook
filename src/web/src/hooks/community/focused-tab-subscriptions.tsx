@@ -7,9 +7,9 @@ import { toast } from "sonner"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useBotTasks } from "@/hooks/community/use-bot-tasks"
-import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDmFollowingBots, useServerFollowingBots } from "@/hooks/community/use-channel-following-bots"
+import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriendsPresence } from "@/hooks/community/use-friends"
 import { usePresence } from "@/hooks/community/use-server-panels"
@@ -112,11 +112,11 @@ function BotTasksShellSubscriptionInner() {
 }
 
 export function BotTasksShellSubscription() {
-  const isPreview = useCommunityPreviewNavigation()
+  const previewProfiles = useCommunityPreviewProfiles()
   const hydratedClient = useHydratedClient()
   const queryClient = useContext(QueryClientContext)
   const communityDb = useOptionalCommunityDbRegistry()
-  if (isPreview || !hydratedClient || !queryClient || !communityDb) return null
+  if (previewProfiles || !hydratedClient || !queryClient || !communityDb) return null
   return <BotTasksShellSubscriptionInner />
 }
 
