@@ -9,12 +9,19 @@
 }
 
 :global(.dark) .reference,
-:global([data-color-mode="dark"]) .reference {
+:global([data-theme-mode="dark"]) .reference {
   background-color: color-mix(in srgb, var(--primary) 25%, var(--muted));
 }
 
 .reference:is(button):hover {
   background-color: color-mix(in srgb, var(--primary) 18%, var(--muted));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(.dark) .reference:is(button):hover,
+  :global([data-theme-mode="dark"]) .reference:is(button):hover {
+    background-color: color-mix(in srgb, var(--primary) 34%, var(--muted));
+  }
 }
 
 
@@ -47,6 +54,6 @@ code.inlineCode[data-slot="inline-markdown-code"] {
 }
 
 :global(.dark) code.inlineCode[data-slot="inline-markdown-code"],
-:global([data-color-mode="dark"]) code.inlineCode[data-slot="inline-markdown-code"] {
+:global([data-theme-mode="dark"]) code.inlineCode[data-slot="inline-markdown-code"] {
   background-color: color-mix(in oklab, currentColor 14%, transparent);
 }

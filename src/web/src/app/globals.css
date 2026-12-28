@@ -169,7 +169,7 @@
   --foreground: oklch(0.93 0.006 80);
   --card: oklch(0.21 0.008 60);
   --card-foreground: oklch(0.93 0.006 80);
-  --popover: oklch(0.21 0.008 60);
+  --popover: oklch(0.245 0.008 60);
   --popover-foreground: oklch(0.93 0.006 80);
   --primary: oklch(0.9 0.008 80);
   --primary-foreground: oklch(0.21 0.008 60);

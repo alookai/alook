@@ -104,12 +104,12 @@
   box-shadow: var(
     --tn-recessed-shadow,
     inset 0 4px 6px -2px #000,
-    inset 0 -1px 0 rgb(210 220 240 / 26%)
+    inset 0 -1px 0 rgb(255 255 255 / 22%)
   );
 }
 
 :global(.dark) .searchWell[data-focused="true"] {
-  border-color: rgb(120 150 255 / 0.6);
+  border-color: var(--ring);
 }
 
 /* Subtle leading emblem well for non-avatar entity icons */
@@ -159,12 +159,12 @@
 
 :global(.dark) .activeIndicator {
   background:
-    radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon, 91 124 255) / 34%), transparent 65%),
-    var(--tn-plastic, #14161c);
+    radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon, 212 212 212) / 30%), transparent 65%),
+    var(--tn-plastic, var(--card));
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 16%),
-    0 2px 0 rgb(var(--tn-neon, 91 124 255) / 42%),
-    0 0 16px rgb(var(--tn-neon, 91 124 255) / 26%);
+    0 2px 0 rgb(var(--tn-neon, 212 212 212) / 40%),
+    0 0 16px rgb(var(--tn-neon, 212 212 212) / 24%);
 }
 
 .activeIndicator[data-visible="true"] {
@@ -210,14 +210,14 @@
 }
 
 :global(.dark) .keycap {
-  border-color: rgb(135 160 255 / 36%);
+  border-color: rgb(var(--tn-neon, 212 212 212) / 34%);
   background:
-    radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 24%), transparent 65%),
-    linear-gradient(#20232c, #14161c);
+    radial-gradient(120% 140% at 50% 120%, rgb(var(--tn-neon, 212 212 212) / 22%), transparent 65%),
+    linear-gradient(var(--tn-plastic-top, var(--secondary)), var(--tn-plastic, var(--card)));
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 14%),
-    0 2px 0 rgb(78 106 210 / 48%);
-  color: #dfe6ff;
+    0 2px 0 rgb(var(--tn-neon, 212 212 212) / 42%);
+  color: var(--foreground);
 }
 
 .keycapButton {
@@ -260,11 +260,11 @@
 }
 
 :global(.dark) .matchHit {
-  color: #8eb0ff;
+  color: var(--link);
 }
 
 :global(.dark) .keycap:active {
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 0 rgb(78 106 210 / 48%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 0 0 rgb(var(--tn-neon, 212 212 212) / 42%);
 }
 
 .keycap:focus-visible,

@@ -1541,4 +1541,32 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     })
     view.unmount()
   })
+
+  it("uses theme-aware code-block border and hover tokens instead of hardcoded white alpha utilities", () => {
+    const view = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBlockActionBar placement="header" tone="code" ariaLabel="Code actions" leading="ts">
+          <MessageBlockActionButton label="Copy" onClick={() => {}}>
+            Copy
+          </MessageBlockActionButton>
+        </MessageBlockActionBar>
+      </MessageBlockActionsContext>,
+    )
+    const header = view.container.querySelector<HTMLElement>(
+      '[data-slot="message-block-action-bar-header"][data-tone="code"]',
+    )
+    expect(header).not.toBeNull()
+    expect(header!.className).toContain("border-(--code-block-border,oklch(1_0_0/8%))")
+    expect(header!.className).not.toContain("border-white/10")
+
+    const buttons = Array.from(
+      header!.querySelectorAll<HTMLButtonElement>('[data-slot="message-block-action-button"]'),
+    )
+    expect(buttons.length).toBeGreaterThan(0)
+    for (const btn of buttons) {
+      expect(btn.className).not.toContain("hover:bg-white/10")
+      expect(btn.className).not.toContain("focus-visible:bg-white/10")
+    }
+    view.unmount()
+  })
 })

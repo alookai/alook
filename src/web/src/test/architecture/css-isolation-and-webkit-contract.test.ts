@@ -26,7 +26,7 @@ const UNLAYERED_IMPORTANT_RATCHET: Readonly<Record<string, number>> = {
   "app/pricing/pricing.module.css": 3,
   "components/brand/blog-reading.css": 4,
   "components/brand/shipmas.module.css": 57,
-  "components/brand/technostalgia-community.css": 387,
+  "components/brand/technostalgia-community.css": 386,
   "components/brand/technostalgia.css": 106,
   "components/community/messages/markdown/streamdown-message.css": 169,
   "components/community/onboarding-tiles/onboarding-tiles.module.css": 1,
@@ -44,7 +44,7 @@ const UNLAYERED_IMPORTANT_RATCHET: Readonly<Record<string, number>> = {
 
 const CLASS_TILDE_SELECTOR_RATCHET: Readonly<Record<string, number>> = {
   "components/brand/shipmas.module.css": 7,
-  "components/brand/technostalgia-community.css": 217,
+  "components/brand/technostalgia-community.css": 211,
   "components/brand/technostalgia.css": 22,
   "components/community/messages/markdown/inline-marks.module.css": 1,
 }
