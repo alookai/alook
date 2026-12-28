@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import { ExternalLink, RefreshCw, RotateCcw } from "@/components/icons/lucide"
+import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -172,17 +173,11 @@ export function ComputerUsePermissions({
                 </>
               )}
               hint={showAxResetHint && !axGranted ? (
-                <p
-                  role="status"
-                  className={
-                    "mt-1.5 rounded-md border border-warning/35 bg-warning/10 px-2.5 py-1.5 "
-                    + "text-xs leading-5 text-foreground/90"
-                  }
-                >
+                <Alert variant="warning" compact className="mt-1.5">
                   Already turned on in System Settings? Click{" "}
                   <span className="font-medium text-foreground">Reset permissions</span> below to clear
                   an old macOS entry, then turn it on again.
-                </p>
+                </Alert>
               ) : null}
               granted={axGranted}
               opening={openingKey === "accessibility"}
@@ -224,11 +219,7 @@ export function ComputerUsePermissions({
           </p>
         ) : null}
 
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
+        {error ? <Alert variant="error" compact>{error}</Alert> : null}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <Button

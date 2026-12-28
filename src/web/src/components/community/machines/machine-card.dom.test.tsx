@@ -242,4 +242,50 @@ describe("restored machine observations", () => {
     fireEvent.click(btn)
     expect(onReconnect).not.toHaveBeenCalled()
   })
+
+  it("renders a calm Alert for lastRuntimeError and copies fix prompt inline", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    const view = render(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          lastRuntimeError: {
+            requested: "claude",
+            available: [],
+            at: "2026-12-28T00:00:00.000Z",
+          },
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+
+    const alert = view.getByRole("alert")
+    expect(alert).toHaveAttribute("data-slot", "alert")
+    expect(alert).toHaveClass("bg-muted/30")
+    expect(alert).toHaveTextContent("AI agent not ready")
+
+    fireEvent.click(view.getByRole("button", { name: "Copy fix prompt" }))
+    expect(await view.findByRole("button", { name: "Copied" })).toBeInTheDocument()
+    expect(writeText).toHaveBeenCalledOnce()
+
+    view.rerender(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          lastRuntimeError: {
+            requested: "",
+            available: ["codex"],
+            at: "2026-12-28T00:00:00.000Z",
+          },
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Needed an AI agent, found: Codex")
+  })
 })

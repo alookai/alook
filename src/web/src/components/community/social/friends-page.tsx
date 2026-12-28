@@ -770,7 +770,10 @@ export function FriendsPage({
                               </div>
                             </div>
                             {item.error && (
-                              <div role="status" aria-live="polite" className="mt-1 flex items-center justify-end gap-2 text-xs text-destructive">
+                              <div
+                                role="alert"
+                                className="mt-1 flex items-center justify-end gap-2 text-xs text-destructive"
+                              >
                                 <span>{item.error}</span>
                                 <Button variant="ghost" size="sm" className="min-h-11 min-w-11 font-medium underline sm:min-h-0 sm:min-w-0" onClick={() => { void incomingActions.retry(item) }}>Retry</Button>
                               </div>

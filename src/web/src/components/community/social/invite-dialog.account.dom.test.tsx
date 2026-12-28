@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   acceptDm: vi.fn(),
   addOwnedBot: vi.fn(),
   toast: vi.fn(),
+  toastSuccess: vi.fn(),
   toastError: vi.fn(),
   friends: [] as Friend[],
   friendsObserved: true,
@@ -28,7 +29,9 @@ const mocks = vi.hoisted(() => ({
   invitesError: null as unknown,
   invitesRefetch: vi.fn(),
 }))
-vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { error: mocks.toastError }) }))
+vi.mock("sonner", () => ({
+  toast: Object.assign(mocks.toast, { success: mocks.toastSuccess, error: mocks.toastError }),
+}))
 vi.mock("@/hooks/community/use-invitable-friends", () => ({
   useInvitableFriends: () => ({
     friends: mocks.friends,
@@ -186,7 +189,7 @@ it("adds an owned bot directly without waiting for an invite token or sending a 
   await waitFor(() => expect(screen.getByRole("button", { name: "Added" })).toBeDisabled())
   expect(mocks.createDm).not.toHaveBeenCalled()
   expect(mocks.acceptDm).not.toHaveBeenCalled()
-  expect(mocks.toast).toHaveBeenCalledWith("Maia joined Alook")
+  expect(mocks.toast).not.toHaveBeenCalled()
 })
 
 it("shows classified error + Try again without Ref on initial invite error and recovers on retry", async () => {
@@ -320,4 +323,36 @@ it("uses toastApiError on send/add failures and shows classified error on custom
     expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission."),
   )
   expect(screen.queryByText(/Ref:/)).toBeNull()
+})
+
+it("shows inline Copied on Copy without toast and uses toast.error / toast.success", async () => {
+  const owner = await createCommunityQueryOwner()
+  mocks.toast.mockClear()
+  mocks.toastSuccess.mockClear()
+  mocks.toastError.mockClear()
+  mocks.invites = [{ code: "inv-copy-1" }]
+  mocks.resolveInvite
+    .mockResolvedValueOnce({ token: "inv-copy-1" })
+    .mockResolvedValueOnce({ token: "inv-copy-2" })
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+  render(<CommunityTestProvider client={owner.client} registry={owner.registry}>
+    <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+      <InviteDialog open onOpenChange={() => {}} serverId="s1" serverName="Alook" />
+    </CurrentUserProvider>
+  </CommunityTestProvider>)
+
+  const copyBtn = await screen.findByRole("button", { name: "Copy" })
+  fireEvent.click(copyBtn)
+  await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument())
+  expect(mocks.toast).not.toHaveBeenCalled()
+  expect(mocks.toastSuccess).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole("button", { name: "Copied" }))
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't copy — copy manually"))
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit link" }))
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("New invite link created"))
 })

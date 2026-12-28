@@ -45,7 +45,7 @@ describe("ToasterProvider", () => {
     expect(Object.keys(icons).sort()).toEqual(["close", "error", "info", "loading", "success", "warning"])
   })
 
-  it("switches to top-center on mobile and falls back to system theme", () => {
+  it("switches to bottom-center with bottom chrome clearance on mobile and falls back to system theme", () => {
     mocks.resolvedTheme = undefined
     mocks.isMobile = true
 
@@ -53,6 +53,9 @@ describe("ToasterProvider", () => {
 
     const props = mocks.toasterProps.mock.calls[0]![0] as Record<string, unknown>
     expect(props.theme).toBe("system")
-    expect(props.position).toBe("top-center")
+    expect(props.position).toBe("bottom-center")
+    expect(props.mobileOffset).toEqual(
+      expect.objectContaining({ bottom: "calc(var(--app-safe-area-bottom) + 72px)" }),
+    )
   })
 })

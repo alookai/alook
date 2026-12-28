@@ -2,6 +2,8 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
+import { Check } from "@/components/icons/lucide"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   AlertDialog,
@@ -70,9 +72,9 @@ function ReportIdCopy({ reportId }: { reportId: string }) {
         aria-label="Copy report ID"
         onClick={() => void copy()}
       >
-        Copy
+        {copyStatus === "copied" ? <Check className="size-3" aria-hidden="true" /> : null}
+        <span>{copyStatus === "copied" ? "Copied" : "Copy"}</span>
       </Button>
-      {copyStatus === "copied" && <span className="text-xs text-muted-foreground">Copied</span>}
       {copyStatus === "failed" && (
         <span className="text-xs text-muted-foreground">Couldn’t copy. Select the ID instead.</span>
       )}
@@ -108,20 +110,20 @@ function BugReportDialogView(props: DialogViewProps) {
         </AlertDialogHeader>
 
         {status && (
-          <div
+          <Alert
+            variant={props.phase === "failed" || props.phase === "timeout" ? "error" : "default"}
             data-testid={tid.botReportProblemStatus}
-            className="rounded-md bg-muted/60 px-3 py-2 text-sm"
+            title={statusTitle(props.phase, props.errorCode)}
           >
-            <p className="font-medium text-foreground">{statusTitle(props.phase, props.errorCode)}</p>
             {props.phase === "failed" && (
-              <p className="mt-1 text-muted-foreground">
+              <span className="block text-muted-foreground">
                 {bugReportErrorMessage(props.errorCode)}
-              </p>
+              </span>
             )}
             {props.reportId && (
               <ReportIdCopy key={props.reportId} reportId={props.reportId} />
             )}
-          </div>
+          </Alert>
         )}
 
         <AlertDialogFooter>

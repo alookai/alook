@@ -225,4 +225,15 @@ describe("profile draft acceptance", () => {
     expect(selfHostedView.queryByRole("tab", { name: "Subscription & billing" })).not.toBeInTheDocument()
     expect(selfHostedView.getByRole("textbox", { name: "Display name" })).toBeInTheDocument()
   })
+
+  it("shows brief inline Saved feedback on the Save button without firing a success toast", async () => {
+    const f = await fixture(), view = render(f.node())
+    mocks.toast.mockClear()
+    fireEvent.change(view.getByRole("textbox", { name: "Display name" }), { target: { value: "Updated" } })
+    fireEvent.click(view.getByRole("button", { name: "Save changes" }))
+    await waitFor(() => expect(f.onSave).toHaveBeenCalledOnce())
+    await act(async () => f.pending.resolve())
+    await waitFor(() => expect(view.getByRole("button", { name: "Saved" })).toBeDisabled())
+    expect(mocks.toast).not.toHaveBeenCalled()
+  })
 })

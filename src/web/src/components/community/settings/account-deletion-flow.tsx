@@ -2,7 +2,8 @@
 
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useEffect, useLayoutEffect, useRef } from "react"
-import { CircleAlert, MailWarning, Trash2 } from "@/components/icons/lucide"
+import { MailWarning, Trash2 } from "@/components/icons/lucide"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import {
@@ -43,8 +44,6 @@ type Props = {
 
 const ACCOUNT_DELETION_CODE_PATH = "/api/community/users/me/account-deletion/code"
 const ACCOUNT_DELETION_SUBMIT_PATH = "/api/community/users/me/account-deletion"
-const DELETION_ALERT_CLASS =
-  "flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground outline-none"
 
 const DELETION_ERROR_COPY: Record<string, string> = {
   INVALID_OTP: "That code is incorrect. Try again.",
@@ -312,15 +311,9 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             <div className="mt-1 break-all text-sm font-medium">{email}</div>
           </div>
           {error ? (
-            <div
-              ref={errorRef}
-              tabIndex={-1}
-              role="alert"
-              className={DELETION_ALERT_CLASS}
-            >
-              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
+            <Alert ref={errorRef} tabIndex={-1} variant="error" className="outline-none">
+              {error}
+            </Alert>
           ) : null}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="ghost" size="lg" onClick={onCancel} disabled={sending}>
@@ -372,15 +365,9 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             </InputOTPGroup>
           </InputOTP>
           {error ? (
-            <div
-              ref={errorRef}
-              tabIndex={-1}
-              role="alert"
-              className={DELETION_ALERT_CLASS}
-            >
-              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
-            </div>
+            <Alert ref={errorRef} tabIndex={-1} variant="error" className="outline-none">
+              {error}
+            </Alert>
           ) : null}
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-1 sm:flex-row">

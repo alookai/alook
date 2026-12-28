@@ -11,7 +11,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   CircleHelp,
   Copy,
   RefreshCw,
@@ -37,6 +36,7 @@ import {
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
@@ -535,12 +535,9 @@ function GenerationErrorBanner({
   onRetry?: () => void
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
-      <p role="alert" className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground">
-        <CircleAlert aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <span>{message}</span>
-      </p>
-      {onRetry ? (
+    <Alert
+      variant="error"
+      action={onRetry ? (
         <Button
           type="button"
           variant="outline"
@@ -552,8 +549,10 @@ function GenerationErrorBanner({
           <RefreshCw aria-hidden className="size-3.5" />
           <span>Try again</span>
         </Button>
-      ) : null}
-    </div>
+      ) : undefined}
+    >
+      {message}
+    </Alert>
   )
 }
 
@@ -710,7 +709,7 @@ function Step1({
               {(checkingRuntime || !runtimeCapability?.available || launchError || connectTimedOut) && (
                 <p
                   data-testid={tid.machinePairRuntimeHint}
-                  role={launchError || connectTimedOut || runtimeCapability?.reason ? "status" : undefined}
+                  role={launchError ? "alert" : connectTimedOut || runtimeCapability?.reason ? "status" : undefined}
                   className="wrap-break-word text-sm text-muted-foreground"
                 >
                   {launchError

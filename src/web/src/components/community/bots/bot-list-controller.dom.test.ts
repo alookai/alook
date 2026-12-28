@@ -49,7 +49,14 @@ const mocks = vi.hoisted(() => ({
     limit: 3,
     ownedCount: 1,
     activeCount: 1,
-  },
+  } as
+    | {
+        plan?: { id: string; displayName: string }
+        limit: number
+        ownedCount: number
+        activeCount?: number
+      }
+    | undefined,
   machines: [] as Array<Record<string, unknown>>,
   botsLoading: false,
   machinesLoading: false,
@@ -536,7 +543,7 @@ describe("useBotListController", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith("b1 is now Inactive")
   })
 
-  it("keeps the prior state and gives an actionable Upgrade plan toast on Free/Studio activation limit, suppressed on House/Founder", async () => {
+  it("opens BillingSheet directly on BOT_ACTIVE_LIMIT_REACHED with toast fallback", async () => {
     mocks.target = null
     mocks.isFounder = false
     mocks.planSummary = { plan: { id: "free", displayName: "Free" }, limit: 3, ownedCount: 3, activeCount: 3 }
@@ -545,25 +552,16 @@ describe("useBotListController", () => {
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
     expect(latest.bots[0]?.isActive).toBe(true)
     expect(latest.pendingActiveBotIds).toEqual(new Set())
-    expect(mocks.toastError).toHaveBeenCalledWith(
-      "Active bot limit reached — pause another bot or upgrade your plan.",
-      expect.objectContaining({
-        action: expect.objectContaining({ label: "Upgrade plan", onClick: expect.any(Function) }),
-      }),
-    )
-    const toastOptions = mocks.toastError.mock.calls[0]?.[1] as { action: { onClick: () => void } }
-    act(() => { toastOptions.action.onClick() })
     expect(latest.billingOpen).toBe(true)
+    expect(mocks.toastError).not.toHaveBeenCalled()
     expect(mocks.toastApiError).not.toHaveBeenCalled()
 
     mocks.toastError.mockReset()
-    mocks.isFounder = true
-    mocks.planSummary = { plan: { id: "house", displayName: "House" }, limit: 40, ownedCount: 40, activeCount: 40 }
+    mocks.planSummary = undefined
     render()
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
     expect(mocks.toastError).toHaveBeenCalledWith(
       "Active bot limit reached — pause another bot to activate this one.",
-      undefined,
     )
   })
 

@@ -129,7 +129,8 @@ export function ThemePackProvider({
   const loadedActiveBundle = useEnsureThemePack(activePackId)
   const activePackBodyClass = loadedActiveBundle?.bodyClass ?? getLoadedThemePackBodyClass(activePackId)
   const bodyClass = isAppRoute && rootStyle === "clean-warm" ? "" : activePackBodyClass
-  const systemMode: ThemeMode = systemTheme === "dark" || resolvedTheme === "dark" ? "dark" : "light"
+  const systemMode: ThemeMode =
+    hydrated && (systemTheme === "dark" || resolvedTheme === "dark") ? "dark" : "light"
   const effectiveMode = resolveEffectiveMode(activePack, hydrated ? theme : undefined, systemMode)
 
   useLayoutEffect(() => {

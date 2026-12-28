@@ -31,7 +31,7 @@ export function ToasterProvider() {
       <Toaster
         theme={(resolvedTheme as "light" | "dark") ?? "system"}
         closeButton
-        position={isMobile ? "top-center" : "bottom-right"}
+        position={isMobile ? "bottom-center" : "bottom-right"}
         icons={{
           success: <CircleCheckIcon className="size-4" />,
           info: <InfoIcon className="size-4" />,
@@ -40,8 +40,18 @@ export function ToasterProvider() {
           loading: <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />,
           close: <XIcon className="size-3.5" />,
         }}
-        offset={{ top: "calc(var(--app-shell-top) + 32px)", right: "calc(var(--app-safe-area-right) + 32px)", bottom: "calc(var(--app-safe-area-bottom) + 32px)", left: "calc(var(--app-safe-area-left) + 32px)" }}
-        mobileOffset={{ top: "calc(var(--app-shell-top) + 16px)", right: "calc(var(--app-safe-area-right) + 16px)", bottom: "calc(var(--app-safe-area-bottom) + 16px)", left: "calc(var(--app-safe-area-left) + 16px)" }}
+        offset={{
+          top: "calc(var(--app-shell-top) + 32px)",
+          right: "calc(var(--app-safe-area-right) + 32px)",
+          bottom: "calc(var(--app-safe-area-bottom) + 32px)",
+          left: "calc(var(--app-safe-area-left) + 32px)",
+        }}
+        mobileOffset={{
+          top: "calc(var(--app-shell-top) + 16px)",
+          right: "calc(var(--app-safe-area-right) + 16px)",
+          bottom: "calc(var(--app-safe-area-bottom) + 72px)",
+          left: "calc(var(--app-safe-area-left) + 16px)",
+        }}
       />
     </div>
   );
