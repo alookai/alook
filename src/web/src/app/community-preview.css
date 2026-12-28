@@ -82,6 +82,23 @@
   line-height: 1.5rem;
 }
 
+/* Community chat markdown spans the full row width while Docs/blog/legal keep 65ch. */
+.markdown.markdown-chat :is(
+  p,
+  [data-md-p],
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  ul,
+  ol,
+  blockquote
+) {
+  max-width: none;
+}
+
 .markdown-chat blockquote {
   margin: 0 0 0.5rem;
   padding: 0.5rem 0.75rem;

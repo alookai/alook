@@ -8,6 +8,7 @@ import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import fullMessagePlugins from "./message-body-full"
 import { MessageBlockActionsContext } from "./message-block-action-bar"
+import { MessageBody } from "./message-body"
 import { MessageBodyView } from "./message-body-view"
 import { MessagePaneNavigationProvider } from "../message-pane-navigation"
 import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
@@ -539,5 +540,107 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     )
     expect(codeBlocks).toHaveLength(2)
     expect(codeBlocks.every((block) => block.matches('[data-streamdown="code-block"]'))).toBe(true)
+  })
+
+  it("restores full-width prose on .markdown-chat while preserving 65ch cap on non-chat .markdown", () => {
+    const chatOverrideMatch = compiledCss.match(
+      /\.markdown\.markdown-chat\s+:is\(([^)]+)\)\s*\{([^}]*)\}/s,
+    )
+    expect(chatOverrideMatch).not.toBeNull()
+    const chatTargets = (chatOverrideMatch?.[1] ?? "")
+      .split(",")
+      .map((token) => token.trim())
+    expect(chatTargets).toEqual(
+      expect.arrayContaining([
+        "p",
+        "[data-md-p]",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "ul",
+        "ol",
+        "blockquote",
+      ]),
+    )
+    expect(chatOverrideMatch?.[2]).toMatch(/max-width:\s*none/)
+
+    // Non-chat .markdown surfaces (Docs, blog, legal, marketing) keep their 65ch cap.
+    expect(compiledCss).toMatch(/\.markdown\s+h1[^{]*\{[^}]*max-width:\s*65ch/s)
+    expect(compiledCss).toMatch(/\.markdown\s+p[^{]*\{[^}]*max-width:\s*65ch/s)
+    expect(compiledCss).toMatch(/\.markdown\s+ul[^{]*\{[^}]*max-width:\s*65ch/s)
+    expect(compiledCss).toMatch(/\.markdown\s+blockquote\s*\{[^}]*max-width:\s*65ch/s)
+
+    const chatSelector =
+      ".markdown.markdown-chat :is(p, [data-md-p], h1, h2, h3, h4, h5, h6, ul, ol, blockquote)"
+    const richMarkdown = [
+      "# Heading One",
+      "## Heading Two",
+      "### Heading Three",
+      "#### Heading Four",
+      "##### Heading Five",
+      "###### Heading Six",
+      "",
+      "A long community chat paragraph that should flow across the full message column width.",
+      "",
+      "- Bullet item one",
+      "- Bullet item two",
+      "",
+      "1. Ordered item one",
+      "2. Ordered item two",
+      "",
+      "> Quoted chat message spanning the full column.",
+    ].join("\n")
+
+    let view: ReturnType<typeof render>
+    act(() => {
+      view = render(
+        React.createElement(
+          React.Fragment,
+          null,
+          React.createElement(MessageBody, {
+            text: "Plain text community message spanning full width without a 65ch cap.",
+          }),
+          React.createElement(MessageBodyView, {
+            messageId: "msg-chat-full-width-1",
+            text: richMarkdown,
+            plugins: fullMessagePlugins,
+          }),
+          React.createElement(
+            "article",
+            { className: "markdown", "data-testid": "non-chat-markdown" },
+            React.createElement("h2", null, "Doc heading"),
+            React.createElement("p", null, "Doc paragraph"),
+            React.createElement("div", { "data-md-p": "" }, "Doc data-md-p"),
+            React.createElement("ul", null, React.createElement("li", null, "Doc bullet")),
+            React.createElement("ol", null, React.createElement("li", null, "Doc ordered")),
+            React.createElement("blockquote", null, "Doc quote"),
+          ),
+        ),
+      )
+    })
+
+    const plainBody = view!.container.querySelector<HTMLElement>('[data-message-body-mode="plain"]')!
+    expect(plainBody).not.toBeNull()
+    expect(plainBody.querySelector("p")?.matches(chatSelector)).toBe(true)
+
+    const richBody = view!.container.querySelector<HTMLElement>(
+      '[data-community-message-body]:not([data-message-body-mode="plain"])',
+    )!
+    expect(richBody).not.toBeNull()
+    for (const tag of ["h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "blockquote"]) {
+      const el = richBody.querySelector(tag)
+      expect(el, `rich chat ${tag}`).not.toBeNull()
+      expect(el!.matches(chatSelector), `rich chat ${tag} matches full-width override`).toBe(true)
+    }
+
+    const nonChat = view!.getByTestId("non-chat-markdown")
+    for (const selector of ["h2", "p", "[data-md-p]", "ul", "ol", "blockquote"]) {
+      const el = nonChat.querySelector(selector)
+      expect(el, `non-chat ${selector}`).not.toBeNull()
+      expect(el!.matches(chatSelector), `non-chat ${selector} must not match chat override`).toBe(false)
+    }
   })
 })
