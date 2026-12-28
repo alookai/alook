@@ -176,21 +176,49 @@ describe("usePins", () => {
     try {
       expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
       let pending!: Promise<unknown>
-      act(() => { pending = rendered.result.current.pin.mutateAsync({ channelId: "c_order", messageId: "newer_pin" }) })
-      await waitFor(() => expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["newer_pin", "older_pin"]))
-      await act(async () => { resolvePin(); await pending })
-      expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["newer_pin", "older_pin"])
+      act(() => {
+        pending = rendered.result.current.pin.mutateAsync({
+          channelId: "c_order",
+          messageId: "newer_pin",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual([
+          "newer_pin",
+          "older_pin",
+        ])
+      })
+      await act(async () => {
+        resolvePin()
+        await pending
+      })
+      expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual([
+        "newer_pin",
+        "older_pin",
+      ])
 
       let resolveUnpin!: () => void
       api.mockReset().mockImplementation((_path: string, options: { method?: string }) => (
         options.method === "DELETE"
-          ? new Promise<void>((resolve) => { resolveUnpin = resolve })
+          ? new Promise<void>((resolve) => {
+              resolveUnpin = resolve
+            })
           : Promise.resolve({ pins: [{ id: "older_pin" }], resources: resourceBundleFixture() })
       ))
       let pendingUnpin!: Promise<unknown>
-      act(() => { pendingUnpin = rendered.result.current.unpin.mutateAsync({ channelId: "c_order", messageId: "newer_pin" }) })
-      await waitFor(() => expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"]))
-      await act(async () => { resolveUnpin(); await pendingUnpin })
+      act(() => {
+        pendingUnpin = rendered.result.current.unpin.mutateAsync({
+          channelId: "c_order",
+          messageId: "newer_pin",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
+      })
+      await act(async () => {
+        resolveUnpin()
+        await pendingUnpin
+      })
       expect(rendered.result.current.pins.pins.map((row) => row.id)).toEqual(["older_pin"])
     } finally {
       rendered.unmount()
@@ -203,8 +231,16 @@ describe("usePins", () => {
     let resolvePin!: () => void
     let resolveUnpin!: () => void
     api.mockReset().mockImplementation((_path: string, options: { method?: string }) => {
-      if (options.method === "POST") return new Promise<void>((resolve) => { resolvePin = resolve })
-      if (options.method === "DELETE") return new Promise<void>((resolve) => { resolveUnpin = resolve })
+      if (options.method === "POST") {
+        return new Promise<void>((resolve) => {
+          resolvePin = resolve
+        })
+      }
+      if (options.method === "DELETE") {
+        return new Promise<void>((resolve) => {
+          resolveUnpin = resolve
+        })
+      }
       return new Promise(() => {})
     })
     const wrapper = ({ children }: PropsWithChildren) => createElement(
@@ -220,14 +256,34 @@ describe("usePins", () => {
     try {
       expect(rendered.result.current.pins.pinnedIds).toEqual(["m1", "m2"])
       let pendingPin!: Promise<unknown>
-      act(() => { pendingPin = rendered.result.current.pin.mutateAsync({ channelId: "c_seed_mut", messageId: "m3" }) })
-      await waitFor(() => expect(rendered.result.current.pins.pinnedIds).toEqual(["m3", "m1", "m2"]))
-      await act(async () => { resolvePin(); await pendingPin })
+      act(() => {
+        pendingPin = rendered.result.current.pin.mutateAsync({
+          channelId: "c_seed_mut",
+          messageId: "m3",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pinnedIds).toEqual(["m3", "m1", "m2"])
+      })
+      await act(async () => {
+        resolvePin()
+        await pendingPin
+      })
 
       let pendingUnpin!: Promise<unknown>
-      act(() => { pendingUnpin = rendered.result.current.unpin.mutateAsync({ channelId: "c_seed_mut", messageId: "m1" }) })
-      await waitFor(() => expect(rendered.result.current.pins.pinnedIds).toEqual(["m2"]))
-      await act(async () => { resolveUnpin(); await pendingUnpin })
+      act(() => {
+        pendingUnpin = rendered.result.current.unpin.mutateAsync({
+          channelId: "c_seed_mut",
+          messageId: "m1",
+        })
+      })
+      await waitFor(() => {
+        expect(rendered.result.current.pins.pinnedIds).toEqual(["m2"])
+      })
+      await act(async () => {
+        resolveUnpin()
+        await pendingUnpin
+      })
     } finally {
       rendered.unmount()
     }

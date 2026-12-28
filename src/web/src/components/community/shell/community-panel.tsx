@@ -197,7 +197,18 @@ function renderCommunityPanelBody({
   const failure = failed ? (
     <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
       <span>Could not {known ? "refresh" : "load"} threads.</span>
-      <Button type="button" variant="ghost" size="sm" aria-label="Retry threads" disabled={!retry} onClick={() => { void retry?.() }}>Retry</Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label="Retry threads"
+        disabled={!retry}
+        onClick={() => {
+          void retry?.()
+        }}
+      >
+        Retry
+      </Button>
     </div>
   ) : null
 

@@ -11,7 +11,7 @@ import { MessagePaneNavigationProvider } from "@/components/community/messages/m
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import { MessageChannelController } from "@/components/community/messages/list/message-channel-controller"
 import type { ComposerQuoteInput } from "@/lib/community/messages/message-selection-quote"
-import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { tid } from "@/lib/community/testids"
@@ -24,6 +24,8 @@ import { ConversationSurface } from "./conversation-surface"
 import { ChannelPinnedBar } from "./channel-pinned-bar"
 import { buildMessageListProps } from "./build-message-list-props"
 import { ChannelReadOnlyBanner, ChannelReadOnlyWriterNotice } from "./channel-read-only"
+
+const EMPTY_PINNED: Msg[] = []
 
 export type SharedChannelSurfaceProps = {
   channelId: string
@@ -220,6 +222,7 @@ export function ChannelMessageSurfaceShell({
       {(controller) => {
         const actions = isThread ? controller.threadActions : controller.messageActions
         const activeFeed = isThread ? controller.feed : feed
+        const pinned = activeFeed.pinned ?? EMPTY_PINNED
         const contextServerId = controller.contextTarget?.serverId ?? serverId
 
         return (
@@ -235,7 +238,7 @@ export function ChannelMessageSurfaceShell({
               header={header}
               topOverlay={serverId !== null ? (
                 <ChannelPinnedBar
-                  pinned={activeFeed.pinned}
+                  pinned={pinned}
                   pinnedLoading={activeFeed.pinnedLoading}
                   pinnedKnown={activeFeed.pinnedKnown}
                   pinnedError={activeFeed.pinnedError}
@@ -257,7 +260,7 @@ export function ChannelMessageSurfaceShell({
               messageListProps={{
                 ...buildMessageListProps(activeFeed),
                 hero,
-                hasFloatingTopBar: serverId !== null && activeFeed.pinned.length > 0,
+                hasFloatingTopBar: serverId !== null && pinned.length > 0,
                 onOpenContextId: controller.openContextId,
                 onOpenContextSeq: controller.openContextSeq,
                 channel: channelName,
@@ -333,7 +336,7 @@ export function ChannelMessageSurfaceShell({
                   onOpenChange={(open) => { if (!open) setRightPanel(null) }}
                   kind={rightPanel === "pinned" ? null : rightPanel}
                   {...memberPanelProps}
-                  pinned={activeFeed.pinned}
+                  pinned={pinned}
                   pinnedLoading={activeFeed.pinnedLoading}
                   pinnedKnown={activeFeed.pinnedKnown}
                   pinnedError={activeFeed.pinnedError}

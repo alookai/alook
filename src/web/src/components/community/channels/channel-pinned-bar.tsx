@@ -313,9 +313,9 @@ function PinnedMessageCard({
   )
 }
 
-export function PinnedMessagesSkeleton() {
+function PinnedMessagesSkeleton() {
   return (
-    <div className="flex flex-col gap-4.5">
+    <div className="flex flex-col gap-5">
       {Array.from({ length: 2 }).map((_, index) => (
         <div
           key={index}
@@ -378,7 +378,7 @@ export function PinnedMessagesBody({
       ) : null}
 
       {pinned.length > 0 ? (
-        <div className="flex flex-col gap-4.5">
+        <div className="flex flex-col gap-5">
           {pinned.map((message) => {
             const author = readCommunityProfile(
               message.authorId ? profilesByUserId.get(message.authorId) : undefined,
@@ -517,7 +517,7 @@ export function ChannelPinnedBar({
 
   const body = (
     <ScrollArea className="min-h-0 flex-1">
-      <div className="p-3.5 pb-5 sm:pb-3.5">
+      <div className="p-3.5">
         <PinnedMessagesBody
           pinned={pinned}
           pinnedLoading={pinnedLoading}
@@ -548,9 +548,9 @@ export function ChannelPinnedBar({
           aria-haspopup="dialog"
           onClick={handleToggle}
           className={cn(
-            "absolute inset-x-3 top-2.5 z-20 flex min-h-11 items-center gap-2 rounded-xl",
+            "absolute left-3 right-3 top-2.5 z-20 flex min-h-11 items-center gap-2 rounded-xl",
             "border border-border/80 bg-card px-3 py-2 text-left text-card-foreground",
-            "shadow-(--e1) transition-colors hover:bg-sidebar dark:hover:bg-muted",
+            "shadow-(--e1) transition-colors hover:bg-accent/50",
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             "sm:min-h-10 sm:py-1.5",
           )}
@@ -566,8 +566,8 @@ export function ChannelPinnedBar({
           <span
             className={cn(
               "inline-flex shrink-0 items-center gap-1 rounded-full bg-sidebar px-2 py-0.5",
-              "font-sans text-xs font-medium tabular-nums text-muted-foreground ring-1 ring-border/60",
-              "dark:bg-muted dark:text-foreground/80",
+              "font-sans text-xs font-medium tabular-nums text-foreground/80 ring-1 ring-border/60",
+              "dark:bg-muted",
             )}
           >
             <span>{pinned.length} pinned</span>
@@ -586,7 +586,7 @@ export function ChannelPinnedBar({
         isMobile ? (
           <div
             data-slot="channel-pinned-sheet-backdrop"
-            className="absolute inset-0 z-30 flex flex-col justify-end bg-black/35 dark:bg-black/60"
+            className="absolute inset-0 z-30 flex flex-col justify-end bg-black/55"
           >
             <div
               ref={dialogRef}
@@ -595,7 +595,7 @@ export function ChannelPinnedBar({
               data-slot="channel-pinned-dialog"
               style={MOBILE_SHEET_STYLE}
               className={cn(
-                "flex w-full min-w-0 flex-col overflow-hidden rounded-t-2xl border-t border-border",
+                "flex w-full min-w-0 flex-col overflow-hidden rounded-t-xl border-t border-border",
                 "bg-card text-card-foreground shadow-(--e2)",
               )}
             >
@@ -614,7 +614,7 @@ export function ChannelPinnedBar({
             data-slot="channel-pinned-dialog"
             style={DESKTOP_POPOVER_STYLE}
             className={cn(
-              "absolute inset-x-3 z-30 flex flex-col overflow-hidden rounded-xl",
+              "absolute left-3 right-3 z-30 flex flex-col overflow-hidden rounded-xl",
               "border border-border bg-card text-card-foreground shadow-(--e2)",
               hasPins ? "top-14" : "top-2.5",
             )}
