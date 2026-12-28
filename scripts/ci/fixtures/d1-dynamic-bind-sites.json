@@ -183,6 +183,9 @@
     "key": "src/shared/src/db/queries/community/agent-notice-ref.ts:queryJoinedNoticeChannels:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/attachment.ts:listBotAttachableAttachmentsByIds:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/attachment.ts:messageAttachments:inArray:1"
   },
   {
@@ -816,6 +819,9 @@
     "key": "src/shared/src/db/queries/community/message.ts:getMessagesByIdsInChannels:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/message.ts:getMessagesBySeqsInScope:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message.ts:getWakeMessageScopesByIds:inArray:1"
   },
   {
@@ -829,6 +835,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:matchUser:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/page.ts:listBotPublishableHouseholdResources:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/page.ts:listOwnedPages:inArray:1"

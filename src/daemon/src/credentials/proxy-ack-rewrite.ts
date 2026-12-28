@@ -3,6 +3,7 @@ import { filterPiiAttachmentUploadRequest } from "../pii/attachment-filter.js";
 import {
   filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
+  filterPiiForwardRequest,
   filterPiiJsonStringsRequest,
   filterPiiRequest,
   logPiiFailure,
@@ -41,6 +42,7 @@ export type PreparedRequestBodyResult =
     filteredBody: Buffer | undefined;
     filteredContentType: string | undefined;
     filteredSendChannel: string | undefined;
+    forwardMessageRefs: string[];
     sentAttachmentIds: string[];
     sentPageId: string | undefined;
     extFiltered: ExternalSendFilterResult | undefined;
@@ -74,11 +76,13 @@ export async function prepareRequestBodyAndAckState(params: {
   let filteredBody: Buffer | undefined;
   let filteredContentType: string | undefined;
   let filteredSendChannel: string | undefined;
+  let forwardMessageRefs: string[] = [];
   let sentAttachmentIds: string[] = [];
   let sentPageId: string | undefined;
   let extFiltered: ExternalSendFilterResult | undefined;
 
   const isCommunitySend = matched?.spec.id === "channels.messages.send";
+  const isMessageForward = matched?.spec.id === "messages.forward";
   const isCommunityInboxPull = matched?.spec.id === "users.inbox.pull";
   const isCloneApprovalCard = Boolean(reg.clone?.ownerDmChannelId && matched && isCloneApprovalCardRoute(matched.spec.id));
   const isPageArchiveWrite =
@@ -122,7 +126,10 @@ export async function prepareRequestBodyAndAckState(params: {
           return ref !== null && cursorRef !== null && cursorRef === ref;
         })
       : resolved.cursors;
-    const cappedCursors = capUpstreamAckCursors(cursors, isCommunitySend ? filteredSendChannel : undefined);
+    const cappedCursors = capUpstreamAckCursors(
+      cursors,
+      (isCommunitySend || isMessageForward) ? filteredSendChannel : undefined,
+    );
     if (cappedCursors.length > 0) {
       for (const cursor of cappedCursors) {
         if (!cursor.channelId) continue;
@@ -151,6 +158,17 @@ export async function prepareRequestBodyAndAckState(params: {
       sentAttachmentIds = extractAttachmentIds(filtered.bodyObj.attachments);
       sentPageId = extractPageId(filtered.bodyObj.page);
       if (isCommunitySend) expandBeaconAck(filtered.bodyObj, filtered.rawAck);
+      filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
+    } catch (error) {
+      return failPii(error);
+    }
+    if (res.destroyed) return { handled: true };
+  } else if (piiProxy && matched?.requestTransform === "piiForward") {
+    try {
+      const filtered = await filterPiiForwardRequest(req, piiSubjectId, piiProxy);
+      filteredSendChannel = filtered.target;
+      forwardMessageRefs = filtered.messageRefs;
+      expandBeaconAck(filtered.bodyObj, filtered.rawAck);
       filteredBody = Buffer.from(JSON.stringify(filtered.bodyObj), "utf8");
     } catch (error) {
       return failPii(error);
@@ -202,7 +220,7 @@ export async function prepareRequestBodyAndAckState(params: {
       return failPii(error);
     }
     if (res.destroyed) return { handled: true };
-  } else if (isCommunitySend || isCommunityInboxPull || isCloneApprovalCard) {
+  } else if (isCommunitySend || isMessageForward || isCommunityInboxPull || isCloneApprovalCard) {
     if (normalizeContentEncoding(req.headers["content-encoding"]) !== "identity") {
       req.resume();
       writeJson(res, 415, { error: "unsupported content-encoding", code: "unsupported_media_type" });
@@ -258,10 +276,18 @@ export async function prepareRequestBodyAndAckState(params: {
           sentAttachmentIds = extractAttachmentIds(bodyObj.attachments);
           sentPageId = extractPageId(bodyObj.page);
         }
+        if (isMessageForward) {
+          if (!filteredSendChannel && typeof bodyObj.target === "string" && bodyObj.target.trim()) {
+            filteredSendChannel = bodyObj.target;
+          }
+          if (Array.isArray(bodyObj.messageRefs)) {
+            forwardMessageRefs = bodyObj.messageRefs.filter((v): v is string => typeof v === "string");
+          }
+        }
         const needPullScope = isCommunityInboxPull && (Boolean(reg.clone?.ownerDmChannelId) || !reg.clone);
         if (
           "ack" in bodyObj || "ackCursors" in bodyObj
-          || (isCommunitySend && ("piiSpans" in bodyObj || "skipAlignment" in bodyObj))
+          || ((isCommunitySend || isMessageForward) && ("piiSpans" in bodyObj || "skipAlignment" in bodyObj))
           || hasUtf8Bom || needPullScope || isCloneApprovalCard
         ) {
           const rawAck = bodyObj.ack;
@@ -270,7 +296,7 @@ export async function prepareRequestBodyAndAckState(params: {
           // only daemon-managed beacons/PII filtering/alerts may populate them.
           delete rewritten.ack;
           delete rewritten.ackCursors;
-          if (isCommunitySend) {
+          if (isCommunitySend || isMessageForward) {
             delete rewritten.piiSpans;
             delete rewritten.skipAlignment;
           }
@@ -305,6 +331,7 @@ export async function prepareRequestBodyAndAckState(params: {
     filteredBody,
     filteredContentType,
     filteredSendChannel,
+    forwardMessageRefs,
     sentAttachmentIds,
     sentPageId,
     extFiltered,

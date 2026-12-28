@@ -1,4 +1,8 @@
-import { ALOOK_DOC_MAX_BYTES, ALOOK_PAGE_STATE_MAX_BYTES } from "@alook/shared";
+import {
+  ALOOK_DOC_MAX_BYTES,
+  ALOOK_PAGE_STATE_MAX_BYTES,
+  parseForwardMessageRefs,
+} from "@alook/shared";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
@@ -25,6 +29,7 @@ const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
 const STATE_SCAN_MAX_BYTES = 2 * ALOOK_PAGE_STATE_MAX_BYTES + 16 * 1024;
+const FORWARD_MESSAGE_SCAN_MAX_BYTES = 256 * 1024;
 const PAGE_PASS_STATUSES = new Set([400, 403, 404, 429, 503, 504]);
 
 function mapAttachmentErrorStatus(status: number): number {
@@ -427,6 +432,122 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
   }
   const attCheck = await resolveAndScanReferencedAttachments({ ...p, attachmentIds: [archiveId], needBytes: false });
   return attCheck.ok ? { ok: true } : attCheck;
+}
+
+type ForwardScanParams = Omit<PageGateParams, "pageId"> & {
+  messageRefs: readonly string[];
+};
+
+export async function resolveAndScanForwardedMessages(
+  p: ForwardScanParams,
+): Promise<ReferencedPageGateResult> {
+  const { messageRefs, reg, piiProxy } = p;
+  if (!piiProxy || messageRefs.length === 0) return { ok: true };
+  try {
+    if (piiProxy.hasEnabledFilters && !piiProxy.hasEnabledFilters(reg.agentId)) return { ok: true };
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+  const parsed = parseForwardMessageRefs(messageRefs);
+  if (!parsed.ok) {
+    return failFetch(400, parsed.error, parsed.code);
+  }
+
+  const fetched = await Promise.all(
+    parsed.seqs.map((seq) => {
+      const qs = new URLSearchParams({ ref: parsed.sourceChannelRef, seq: String(seq) }).toString();
+      return fetchPageJson(
+        { ...p, pageId: "" },
+        `/api/community/messages/resolve?${qs}`,
+        FORWARD_MESSAGE_SCAN_MAX_BYTES,
+        `Forwarded message (${parsed.sourceChannelRef}#${seq})`,
+      );
+    }),
+  );
+
+  const texts: string[] = [];
+  const structuredValues: unknown[] = [];
+  const attachmentIds: string[] = [];
+  const seenAttachmentIds = new Set<string>();
+  const pageIds: string[] = [];
+  const seenPageIds = new Set<string>();
+
+  for (let i = 0; i < fetched.length; i++) {
+    const res = fetched[i]!;
+    if (!res.ok) return res;
+    const msg = res.data.message;
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+      return failFetch(502, "Forwarded message lookup returned invalid payload");
+    }
+    const expectedSeq = `#${parsed.seqs[i]}`;
+    if ((msg as { seq?: unknown }).seq !== expectedSeq) {
+      return failFetch(502, "Forwarded message lookup returned mismatched seq");
+    }
+    const sender = (msg as { sender?: unknown }).sender;
+    if (typeof sender === "string" && sender.length > 0) texts.push(sender);
+    const content = (msg as { content?: unknown }).content;
+    if (!content || typeof content !== "object" || Array.isArray(content)) {
+      return failFetch(502, "Forwarded message lookup missing content");
+    }
+    const c = content as Record<string, unknown>;
+    if (typeof c.text === "string" && c.text.length > 0) texts.push(c.text);
+    if (c.question !== undefined) structuredValues.push(c.question);
+    if (c.memoryUpdate !== undefined) structuredValues.push(c.memoryUpdate);
+    if (Array.isArray(c.attachments)) {
+      for (const att of c.attachments) {
+        if (!att || typeof att !== "object" || Array.isArray(att)) continue;
+        const a = att as { id?: unknown; filename?: unknown };
+        if (typeof a.filename === "string" && a.filename.length > 0) texts.push(a.filename);
+        if (typeof a.id === "string" && a.id.trim().length > 0) {
+          const id = a.id.trim();
+          if (!seenAttachmentIds.has(id)) {
+            seenAttachmentIds.add(id);
+            attachmentIds.push(id);
+          }
+        }
+      }
+    }
+    if (Array.isArray(c.pages)) {
+      for (const page of c.pages) {
+        if (!page || typeof page !== "object" || Array.isArray(page)) continue;
+        const pg = page as { id?: unknown; title?: unknown; excerpt?: unknown };
+        if (typeof pg.title === "string" && pg.title.length > 0) texts.push(pg.title);
+        if (typeof pg.excerpt === "string" && pg.excerpt.length > 0) texts.push(pg.excerpt);
+        if (typeof pg.id === "string" && pg.id.trim().length > 0) {
+          const id = pg.id.trim();
+          if (!seenPageIds.has(id)) {
+            seenPageIds.add(id);
+            pageIds.push(id);
+          }
+        }
+      }
+    }
+  }
+
+  try {
+    if (texts.length > 0) await checkTextsForPii(piiProxy, reg.agentId, texts);
+    for (const value of structuredValues) {
+      await checkJsonValueForPii(piiProxy, reg.agentId, value);
+    }
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+
+  if (attachmentIds.length > 0) {
+    const attCheck = await resolveAndScanReferencedAttachments({
+      ...p,
+      attachmentIds,
+      needBytes: false,
+    });
+    if (!attCheck.ok) return attCheck;
+  }
+
+  for (const pageId of pageIds) {
+    const pageCheck = await resolveAndScanReferencedPage({ ...p, pageId });
+    if (!pageCheck.ok) return pageCheck;
+  }
+
+  return { ok: true };
 }
 
 export function createSelfUploadCapture(

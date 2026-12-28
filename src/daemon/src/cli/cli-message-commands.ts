@@ -16,6 +16,7 @@ import {
   createJsonAction,
   getApi,
 } from "./cli-runtime.js";
+import { registerMessageForwardCommand } from "./cli-message-forward.js";
 import { registerMessageSendCommand } from "./cli-message-send.js";
 import { ensurePrivateDir } from "./private-json-file.js";
 
@@ -290,10 +291,12 @@ export function registerMessageCommands(program: Command, stdin: CliInputStream)
   const message = silentCommand(
     program,
     "message",
-    "send messages/cards/pages/IM & email replies (send), manage reactions/tags/marks (property, mark), and upload/download attachments (attachment)",
+    "send or forward messages/cards/pages/IM & email replies (send, forward), "
+      + "manage reactions/tags/marks (property, mark), and upload/download attachments (attachment)",
   );
 
   registerMessageSendCommand(message, program, stdin);
+  registerMessageForwardCommand(message, program, stdin);
 
   const property = silentCommand(
     message,

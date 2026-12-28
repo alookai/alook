@@ -1,4 +1,9 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, requestedCommunityContract, requestsCommunityContract } from "@alook/shared"
+import {
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  MAX_FORUM_TAG_LENGTH,
+  requestedCommunityContract,
+  requestsCommunityContract,
+} from "@alook/shared"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { isAgentActor, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -16,18 +21,12 @@ import type { AppEnv } from "../../types"
 import {
   makeMessageSendDeps,
   parseJsonBody,
+  parseLocalMachineIdHeader,
   resolveChannelAccessRead,
   writeCommunityContractJson,
 } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
-const LOCAL_MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
-
-function parseLocalMachineIdHeader(headers: Headers): string | undefined {
-  const raw = headers.get(LOCAL_MACHINE_ID_HEADER)?.trim()
-  if (!raw || !LOCAL_MACHINE_ID_PATTERN.test(raw)) return undefined
-  return raw
-}
 
 function parseStrictIntParam(
   raw: string | null,

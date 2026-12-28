@@ -320,4 +320,23 @@ describe("cli message send --ui", () => {
     expect(uploadSpy).not.toHaveBeenCalled();
     expect(sendSpy).not.toHaveBeenCalled();
   });
+
+  it("retries transient message send transport errors at most 4 times (no nested retry)", async () => {
+    vi.useFakeTimers();
+    try {
+      const sendSpy = vi.fn().mockRejectedValue(new Error("fetch failed"));
+      const pending = runSend(
+        ["--target", "/team#0001/general"],
+        "Hello retry",
+        { send: sendSpy },
+      );
+      await vi.runAllTimersAsync();
+      const { env } = await pending;
+      expect(env.success).toBeUndefined();
+      expect(env.error).toContain("fetch failed");
+      expect(sendSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

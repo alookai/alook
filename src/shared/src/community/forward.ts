@@ -1,11 +1,133 @@
 import { z } from "zod";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_CONTENT_LENGTH } from "../constants/community";
 import { replaceInlineQuotesForPreview } from "../lib/chat-markdown-scan";
+import { formatRef, parseFullMessageRef, parseRef } from "./cli-contract";
+import { isLocalRef } from "./local-clones-ref";
 import { AlookPageEmbedSchema, type AlookPageEmbed } from "./page";
 
 export const ALOOK_FORWARD_EMBED_KIND = "forwarded_message" as const;
 export const MAX_FORWARDED_MESSAGES = 10;
 export const MAX_FORWARDED_ITEM_CONTENT_LENGTH = 4000;
+export const BOT_FORWARD_COMMENT_MAX_BYTES = 1024;
+export const DM_FORWARD_FORBIDDEN_HINT =
+  "1:1 DM messages cannot be forwarded outward by a bot; keep DM content inside the 1:1 DM "
+  + "or summarize explicitly only if your owner authorized sharing.";
+
+export interface ForwardRequest {
+  agentId: string;
+  target: string;
+  messageRefs: string[];
+  comment?: string;
+  seenUpToSeq?: number;
+  ack?: string;
+  ackCursors?: Array<{ channel: string; channelId?: string; seq: number }>;
+  nonce?: string;
+}
+
+export type ParsedForwardMessageRefsResult =
+  | { ok: true; sourceChannelRef: string; seqs: number[] }
+  | { ok: false; code: "invalid_refs" | "local_ref_forbidden" | "mixed_channels"; error: string };
+
+export function parseForwardMessageRefs(
+  messageRefs: readonly string[],
+): ParsedForwardMessageRefsResult {
+  if (messageRefs.length === 0) {
+    return { ok: false, code: "invalid_refs", error: "at least one message ref is required" };
+  }
+  if (messageRefs.length > MAX_FORWARDED_MESSAGES) {
+    return {
+      ok: false,
+      code: "invalid_refs",
+      error: `at most ${MAX_FORWARDED_MESSAGES} messages can be forwarded at once`,
+    };
+  }
+  let sourceChannelRef: string | null = null;
+  let sourceChannelKey: string | null = null;
+  const uniqueSeqs = new Set<number>();
+  for (const rawRef of messageRefs) {
+    const trimmed = rawRef.trim();
+    if (!trimmed) {
+      return { ok: false, code: "invalid_refs", error: "message ref must not be empty" };
+    }
+    if (isLocalRef(trimmed)) {
+      return {
+        ok: false,
+        code: "local_ref_forbidden",
+        error: "local refs (/.local/*) cannot be forwarded",
+      };
+    }
+    const full = parseFullMessageRef(trimmed);
+    if (!full) {
+      return {
+        ok: false,
+        code: "invalid_refs",
+        error: `invalid message ref "${trimmed}": expected a full msg_ref with #seq (e.g. /server#1234/general#42)`,
+      };
+    }
+    const key = full.channelRef.toLowerCase();
+    if (sourceChannelKey === null) {
+      sourceChannelKey = key;
+      sourceChannelRef = full.channelRef;
+    } else if (key !== sourceChannelKey) {
+      return {
+        ok: false,
+        code: "mixed_channels",
+        error:
+          "all forwarded messages must belong to the same source channel "
+          + `(got ${sourceChannelRef} and ${full.channelRef})`,
+      };
+    }
+    uniqueSeqs.add(full.seq);
+  }
+  return {
+    ok: true,
+    sourceChannelRef: sourceChannelRef!,
+    seqs: [...uniqueSeqs].sort((a, b) => a - b),
+  };
+}
+
+export type ParsedForwardTargetRefResult =
+  | { ok: true; targetRef: string }
+  | {
+      ok: false;
+      code: "invalid_target" | "local_ref_forbidden" | "target_has_seq";
+      error: string;
+      hint?: string;
+    };
+
+export function parseForwardTargetRef(rawTarget: string): ParsedForwardTargetRefResult {
+  const trimmed = rawTarget.trim();
+  if (!trimmed) {
+    return { ok: false, code: "invalid_target", error: "target ref is required" };
+  }
+  if (isLocalRef(trimmed)) {
+    return {
+      ok: false,
+      code: "local_ref_forbidden",
+      error: "local refs (/.local/*) cannot be used as forward target",
+    };
+  }
+  let parsed: ReturnType<typeof parseRef>;
+  try {
+    parsed = parseRef(trimmed);
+  } catch {
+    return { ok: false, code: "invalid_target", error: `invalid target ref "${trimmed}"` };
+  }
+  if (parsed.seq !== undefined) {
+    const targetChannel = formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
+    });
+    return {
+      ok: false,
+      code: "target_has_seq",
+      error: `target must be a channel, thread, or DM ref without trailing #${parsed.seq}`,
+      hint: `strip the trailing #${parsed.seq} from msg_ref: use --target "${targetChannel}"`,
+    };
+  }
+  return { ok: true, targetRef: trimmed };
+}
 
 export const ForwardedMessageAttachmentSummarySchema = z.strictObject({
   id: z.string().min(1).max(128),

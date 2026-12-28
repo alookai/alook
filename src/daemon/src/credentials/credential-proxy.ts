@@ -2,6 +2,12 @@ import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
 import {
+  DM_FORWARD_FORBIDDEN_HINT,
+  isDmRef,
+  parseForwardMessageRefs,
+  parseForwardTargetRef,
+} from "@alook/shared";
+import {
   CredentialBroker,
   type Capability,
   type CloneVoucherIdentity,
@@ -25,6 +31,7 @@ import {
 import { createRemoteTunnelClient } from "./proxy-remote-tunnel.js";
 import {
   createUpstreamFetch,
+  resolveAndScanForwardedMessages,
   resolveAndScanReferencedAttachments,
   resolveAndScanReferencedPage,
   type LocalExternalSendAttachment,
@@ -81,6 +88,7 @@ const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
 const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 const OUTBOUND_SYNC_ROUTE_IDS = new Set([
   "channels.messages.send",
+  "messages.forward",
   "messages.externalSend",
   "local.mail.send",
 ]);
@@ -319,6 +327,7 @@ export async function startCredentialProxy(
       const {
         filteredContentType,
         filteredSendChannel,
+        forwardMessageRefs,
         sentAttachmentIds,
         sentPageId,
         extFiltered,
@@ -330,9 +339,14 @@ export async function startCredentialProxy(
         sentAckChannelIdByRef,
       } = prepared;
       const isCommunitySend = matched.spec.id === "channels.messages.send";
+      const isMessageForward = matched.spec.id === "messages.forward";
+      const isOutboundCommunitySend = isCommunitySend || isMessageForward;
 
       // Fail-closed `/.local/*` body target barrier (never forward to cloud).
-      if (filteredSendChannel && isLocalRef(filteredSendChannel)) {
+      if (
+        (filteredSendChannel && isLocalRef(filteredSendChannel))
+        || (isMessageForward && forwardMessageRefs.some(isLocalRef))
+      ) {
         writeJson(res, 404, { error: "local refs cannot be forwarded to Alook cloud", code: "not_found" });
         return;
       }
@@ -350,6 +364,24 @@ export async function startCredentialProxy(
       if (reg.clone && enforceCloneChannelScope(res, matched, reg, scoped)) {
         if (!filteredBody) req.resume();
         return;
+      }
+
+      if (isMessageForward && forwardMessageRefs.length > 0 && filteredSendChannel) {
+        const parsedRefs = parseForwardMessageRefs(forwardMessageRefs);
+        const parsedTarget = parseForwardTargetRef(filteredSendChannel);
+        if (
+          parsedRefs.ok
+          && parsedTarget.ok
+          && isDmRef(parsedRefs.sourceChannelRef)
+          && parsedRefs.sourceChannelRef.toLowerCase() !== parsedTarget.targetRef.toLowerCase()
+        ) {
+          writeJson(res, 403, {
+            error: "1:1 DM messages cannot be forwarded outward to another conversation",
+            code: "DM_FORWARD_FORBIDDEN",
+            hint: DM_FORWARD_FORBIDDEN_HINT,
+          });
+          return;
+        }
       }
 
       // Main-bot or bound-clone `inbox pull --ack <localBeacon>` is resolved locally.
@@ -408,7 +440,7 @@ export async function startCredentialProxy(
         result:
           | { kind: "pii"; error: unknown }
           | { kind: "fetch"; status: number; error: string; code?: string; hint?: string },
-        suffix: "attachments" | "page",
+        suffix: "attachments" | "page" | "forward",
       ): void => {
         const route = `${matched.spec.id}.${suffix}`;
         if (result.kind === "pii") {
@@ -418,19 +450,39 @@ export async function startCredentialProxy(
           return;
         }
         const isPage = suffix === "page";
-        const logEvent = isPage ? "pii_referenced_page_fetch_failed" : "pii_referenced_attachment_fetch_failed";
+        const isForward = suffix === "forward";
+        const logEvent = isPage
+          ? "pii_referenced_page_fetch_failed"
+          : isForward
+            ? "pii_forwarded_source_fetch_failed"
+            : "pii_referenced_attachment_fetch_failed";
         options.log?.warn(logEvent, {
           botId: reg.agentId, route, status: result.status, ...(result.code ? { code: result.code } : {}),
         });
-        if (isPage && (result.status === 404 || result.status === 429)) {
-          writeJson(res, result.status, { error: result.error, ...(result.code ? { code: result.code } : {}) });
+        const isForwardPassthrough =
+          isForward
+          && (result.status === 400
+            || result.status === 403
+            || result.status === 404
+            || result.status === 429);
+        if ((isPage && (result.status === 404 || result.status === 429)) || isForwardPassthrough) {
+          writeJson(res, result.status, {
+            error: result.error,
+            ...(result.code ? { code: result.code } : {}),
+            ...(result.hint ? { hint: result.hint } : {}),
+          });
         } else if (result.status >= 500) {
-          const fallbackCode = isPage ? "page_fetch_failed" : "attachment_fetch_failed";
+          const fallbackCode = isPage
+            ? "page_fetch_failed"
+            : isForward
+              ? "forward_source_fetch_failed"
+              : "attachment_fetch_failed";
           writeJson(res, result.status, {
             error: result.error, code: result.code ?? fallbackCode, ...(result.hint ? { hint: result.hint } : {}),
           });
         } else {
-          const fallbackHint = `Unable to fetch referenced ${isPage ? "Page" : "attachment"} `
+          const label = isPage ? "Page" : isForward ? "forwarded message" : "attachment";
+          const fallbackHint = `Unable to fetch referenced ${label} `
             + "for local PII verification; message was NOT sent.";
           writePiiError(res, new PiiError("PII_UNAVAILABLE", undefined, {
             message: result.error, hint: result.hint ?? fallbackHint,
@@ -471,9 +523,23 @@ export async function startCredentialProxy(
         if (res.destroyed) return;
       }
 
+      if (piiProxy && isMessageForward && forwardMessageRefs.length > 0) {
+        const fwdAbort = new AbortController();
+        const onClose = () => fwdAbort.abort();
+        res.once("close", onClose);
+        const fwdCheck = await resolveAndScanForwardedMessages({
+          ...refGateBase, messageRefs: forwardMessageRefs, fetchUpstream, signal: fwdAbort.signal,
+        }).finally(() => res.removeListener("close", onClose));
+        if (!fwdCheck.ok) {
+          writeRefGateFailure(fwdCheck, "forward");
+          return;
+        }
+        if (res.destroyed) return;
+      }
+
       // ── 6. Cloud forwarding setup (send target, observers, pre-forward) ──
       let sendTarget: { channel?: string; channelId?: string } | undefined;
-      if (matched.requestTransform === "piiSend") {
+      if (matched.requestTransform === "piiSend" || matched.requestTransform === "piiForward") {
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
           : undefined;
@@ -504,7 +570,7 @@ export async function startCredentialProxy(
       }
       if (!reg.clone) emitProxyRequestObservation(reg.agentId, method, pathname, matched);
 
-      if (matched.spec.id === "channels.messages.send") {
+      if (isOutboundCommunitySend) {
         const actorKey = localAlignmentActorKey(reg);
         await pullSendAlignmentGuard.waitForInFlightPulls(actorKey);
         if (res.destroyed) return;
@@ -547,7 +613,7 @@ export async function startCredentialProxy(
         upstreamClient,
         upstreamAgent,
         explicitTimeoutMs: options.upstreamTimeoutMs,
-        isCommunitySend,
+        isCommunitySend: isOutboundCommunitySend,
         isInboxPull,
         isInboxAck,
         shouldObserveInboxPull,

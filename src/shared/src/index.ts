@@ -211,6 +211,8 @@ export {
   CommunityBotPatchRequestSchema,
   CommunityServerOnboardRequestSchema,
   CommunityAgentSendRequestSchema,
+  BotForwardMessagesRequestSchema,
+  type BotForwardMessagesRequest,
   CommunityAgentInboxPullRequestSchema,
   CommunityAgentAckRequestSchema,
   type CommunityAgentCursor,

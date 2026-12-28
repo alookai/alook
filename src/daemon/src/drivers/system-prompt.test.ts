@@ -104,6 +104,8 @@ describe("buildCliSystemPrompt", () => {
     expect(bound).toContain("schedule list|create");
     expect(bound).not.toContain("clone_read_only");
     expect(bound).not.toContain("friend list");
+    expect(bound).not.toContain("message send|forward");
+    expect(bound).not.toMatch(/\bforward\b/i);
     expect(bound).not.toContain("/work");
     expect(minimal).not.toContain("platform machine|bot|server");
     expect(minimal).not.toContain("clone_read_only");
@@ -127,6 +129,7 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("`hold` when deferred [reminders paused]");
     expect(mainRendered).toContain("message property -h");
     expect(mainRendered).toContain("reminders on");
+    expect(mainRendered).toContain("message send|forward");
     expect(mainRendered).toContain("--machine <cm_id>");
     expect(mainRendered).not.toContain("clone --machine");
 
@@ -139,6 +142,8 @@ describe("buildCliSystemPrompt", () => {
     });
     expect(cloneRendered).toContain("computer schema|run");
     expect(cloneRendered).toContain("--machine <cm_id>");
+    expect(cloneRendered).not.toContain("message send|forward");
+    expect(cloneRendered).not.toMatch(/\bforward\b/i);
     const cloneBytes = Buffer.byteLength(cloneRendered, "utf8");
     expect(cloneBytes).toBeGreaterThan(0);
     expect(cloneBytes).toBeLessThan(8 * 1024);
@@ -360,7 +365,7 @@ describe("buildCliSystemPrompt", () => {
       "local.memoryCommit:POST", "local.pii:GET", "local.pii:POST",
       "local.clones.create:POST", "local.clones.deleted:GET", "local.clones.recover:POST", "local.clones.delete:DELETE",
       "local.mail.accounts:GET", "local.mail.messages:GET", "local.mail.message:GET", "local.mail.drafts:POST", "local.mail.send:POST",
-      "machines.discoverModels:POST", "messages.externalSend:POST",
+      "machines.discoverModels:POST", "messages.externalSend:POST", "messages.forward:POST",
       "channels.attachments.download:POST", "channels.members:DELETE", "channels.participants.self:DELETE",
       "users.inbox.snapshot:GET", "users.inbox.snapshot:POST", "users.profile:GET", "users.profile:PATCH", "users.avatar:POST",
       "users.notifications.list:GET", "users.notifications.channel:PUT", "users.notifications.channel:DELETE",

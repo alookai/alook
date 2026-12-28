@@ -10,6 +10,7 @@ import {
 export const communityProxyRoutes = {
   channelMessages: (channelId: string) => `/api/community/channels/${channelId}/messages`,
   externalSend: "/api/community/messages/external-send",
+  messageForward: "/api/community/messages/forward",
   messageProperties: (messageId: string) => `/api/community/messages/${messageId}/properties`,
   inboxPull: "/api/community/users/me/inbox/pull",
   inboxAck: "/api/community/users/me/inbox/ack",
@@ -39,6 +40,7 @@ type LocalHandlerId =
 
 type RequestTransform =
   | "piiSend"
+  | "piiForward"
   | "piiExternalSend"
   | "piiDocWrite"
   | "piiAttachmentUpload"
@@ -337,6 +339,11 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
       handler: "localExternalSend",
     },
   },
+  cloudRoute("messages.forward", ["POST"], /^\/api\/community\/messages\/forward$/, "send", {
+    auditOperation: "send",
+    requestTransform: "piiForward",
+    responseTransform: ["ingestLocalWakes"],
+  }),
 
   // ── Channel messages & attachments (strictly `cloud_only`) ─────────────
   cloudRoute("channels.messages.seq", ["GET"], /^\/api\/community\/channels\/([^/]+)\/messages\/seq\/[^/]+$/, "read", {
@@ -589,9 +596,10 @@ function extractPropertyMetadata(
 
 const MAIN_ONLY_ROUTE_IDS = new Set([
   "local.memoryCommit", "local.pii", "local.clones.create", "local.clones.deleted",
-  "local.clones.recover", "local.clones.delete", "messages.externalSend", "channels.participants.self",
-  "users.inbox.snapshot", "users.profile", "users.avatar", "servers.leave", "invites.join",
-  "bots.triggerRequests", "platform.feedback", "pages.delete", "machines.discoverModels",
+  "local.clones.recover", "local.clones.delete", "messages.externalSend", "messages.forward",
+  "channels.participants.self", "users.inbox.snapshot", "users.profile", "users.avatar",
+  "servers.leave", "invites.join", "bots.triggerRequests", "platform.feedback",
+  "pages.delete", "machines.discoverModels",
 ]);
 
 export function isMainOnlyRoute(spec: ProxyRouteSpec, method: string): boolean {

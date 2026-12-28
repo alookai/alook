@@ -188,6 +188,15 @@ function samplePayloadForTransform(transform: RequestTransform): { contentType: 
         contentType: "application/json",
         body: JSON.stringify({ channel: "/test#1234/general", content: { text: "contact alice@example.com" } }),
       }
+    case "piiForward":
+      return {
+        contentType: "application/json",
+        body: JSON.stringify({
+          target: "/test#1234/digest",
+          messageRefs: ["/test#1234/general#1"],
+          comment: "contact alice@example.com",
+        }),
+      }
     case "piiExternalSend":
       return {
         contentType: "application/json",
