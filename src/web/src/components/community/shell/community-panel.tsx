@@ -5,6 +5,7 @@ import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
 import { MemberList } from "@/components/community/members/member-list"
+import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -50,6 +51,7 @@ export type CommunityPanelProps = {
   myRole?: Role
   currentUserId?: string
   hiddenBotIds?: ReadonlySet<string>
+  hiddenBotScope?: HiddenBotScope
 }
 
 const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
@@ -133,6 +135,7 @@ function renderCommunityPanelBody({
   myRole,
   currentUserId,
   hiddenBotIds,
+  hiddenBotScope,
 }: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
   if (kind === "members") {
     return (
@@ -155,6 +158,7 @@ function renderCommunityPanelBody({
         myRole={myRole}
         currentUserId={currentUserId}
         hiddenBotIds={hiddenBotIds}
+        hiddenBotScope={hiddenBotScope}
         onOpenProfile={onOpenProfile}
         onSetRole={onSetRole}
         onKick={onKickMember}

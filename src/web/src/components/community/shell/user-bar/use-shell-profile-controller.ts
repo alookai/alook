@@ -10,7 +10,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } fr
 import { useQuery } from "@tanstack/react-query"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
-import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
+import {
+  useCanonicalCommunityProfile,
+  useChannelRosterRows,
+  useRouteChannelProjection,
+} from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCommunityApplicationSelector } from "@/hooks/community/use-community-application-location"
 import {
@@ -59,6 +63,7 @@ import {
   useUploadUserAvatar,
   } from "@/hooks/community/mutations"
 import type { ProfileFriendAction } from "@/components/community/social/profile-card"
+import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { UserSettings, UserSettingsInitialTab } from "@/components/community/settings/user-settings"
 import type { ImageCropDialog } from "@/components/community/image-crop-dialog"
@@ -191,6 +196,21 @@ export function useShellProfileController({
     queryFn: ({ signal, client }) => searchCommunityUsers(lookupHandle, client, { signal }),
   })
   const activeDmAccess = useChannelRosterRows(activeDmId, "access")
+  const activeDmChannel = useRouteChannelProjection(activeDmId || null)
+  const activeDmParentId =
+    activeDmChannel?.type === "thread" && activeDmChannel.serverId === null
+      ? activeDmChannel.parentChannelId
+      : null
+  const activeDmParentChannel = useRouteChannelProjection(activeDmParentId)
+  const isGroupDmContext = Boolean(
+    !profileServerId
+    && activeDmId
+    && activeDmChannel?.serverId === null
+    && (
+      activeDmChannel.type === "group_dm"
+      || (activeDmChannel.type === "thread" && activeDmParentChannel?.type === "group_dm")
+    ),
+  )
   const activeDmPeerUserId = useMemo(() => {
     if (!activeDmId) return null
     const peers = [...new Set(activeDmAccess.filter((row) => row.userId !== currentUser.id).map((row) => row.userId))]
@@ -276,13 +296,13 @@ export function useShellProfileController({
       },
     }
   }, [profileTarget, profileServerId, members, profileUserId, profileQuery.data, canonicalProfile, currentUser.id])
-  const isOwnedBotInServer = Boolean(
-    profileServerId
-    && profileUserId
+  const isOwnedBotProfile = Boolean(
+    profileUserId
     && profileUserId !== currentUser.id
     && profile?.data.identity?.kind === "bot"
     && profile.data.identity.ownedByViewer,
   )
+  const isOwnedBotInServer = Boolean(profileServerId && isOwnedBotProfile)
   const ownedProfileBotIds = useMemo(
     () => (isOwnedBotInServer && profileUserId ? [profileUserId] : undefined),
     [isOwnedBotInServer, profileUserId],
@@ -292,16 +312,23 @@ export function useShellProfileController({
     isOwnedBotInServer,
     ownedProfileBotIds,
   )
-  const profileHiddenInServer = Boolean(isOwnedBotInServer && profileUserId && hiddenOwnBotIds.has(profileUserId))
+  const profileHiddenScope: HiddenBotScope | null =
+    isOwnedBotInServer && profileUserId && hiddenOwnBotIds.has(profileUserId)
+      ? "server"
+      : isGroupDmContext && isOwnedBotProfile
+        ? "group"
+        : null
   const profileMaskedStatus = useMemo(() => {
-    if (!profileHiddenInServer || !profileUserId) return null
-    const member = members.find((candidate) => candidate.userId === profileUserId)
-    if (member && (member.statusEmoji || member.statusText)) {
-      return { emoji: member.statusEmoji ?? null, text: member.statusText ?? null }
+    if (!profileHiddenScope || !profileUserId) return null
+    if (profileHiddenScope === "server") {
+      const member = members.find((candidate) => candidate.userId === profileUserId)
+      if (member && (member.statusEmoji || member.statusText)) {
+        return { emoji: member.statusEmoji ?? null, text: member.statusText ?? null }
+      }
     }
     const preset = pickMaskedBotStatus(profileUserId)
     return { emoji: preset.statusEmoji, text: preset.statusText }
-  }, [members, profileHiddenInServer, profileUserId])
+  }, [members, profileHiddenScope, profileUserId])
 
   const openProfileAt = useCallback((
     name: string,
@@ -595,7 +622,7 @@ export function useShellProfileController({
     previewForwardedMessages,
     openPage,
     profile,
-    profileHiddenInServer,
+    profileHiddenScope,
     profileMaskedStatus,
     canMessage,
     friendAction,

@@ -15,6 +15,7 @@ import {
 } from "@/hooks/community/use-group-dm-mutations"
 import { toastApiError } from "@/lib/api/client"
 import { ME_ROOT } from "@/lib/community/navigation/last-me-location"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { formatGroupDmDisplayName, type DM, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
 
 export interface GroupDmViewController {
@@ -30,6 +31,7 @@ export interface GroupDmViewController {
   existingMemberIds: Set<string>
   composerMembers: Member[]
   panelMembers: Member[]
+  hiddenBotIds?: ReadonlySet<string>
   setMemberSearchQuery: (query: string) => void
   membersLoading: boolean
   membersKnown: boolean
@@ -154,6 +156,17 @@ export function useGroupDmView({
     )
   }, [allMembers, memberSearchQuery])
 
+  const hiddenBotIds = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (!isGroupDm) return undefined
+    const ids = new Set<string>()
+    for (const member of members) {
+      if (isViewerOwnedBotProfile(membersQuery.profiles.get(member.userId), currentUserId)) {
+        ids.add(member.userId)
+      }
+    }
+    return ids.size > 0 ? ids : undefined
+  }, [currentUserId, isGroupDm, members, membersQuery.profiles])
+
   const isLastHumanCreator = isCreator
     && !membersQuery.loading
     && members.length > 0
@@ -236,6 +249,7 @@ export function useGroupDmView({
     existingMemberIds,
     composerMembers,
     panelMembers,
+    ...(hiddenBotIds ? { hiddenBotIds } : {}),
     setMemberSearchQuery,
     membersLoading: membersQuery.loading,
     membersKnown: members.length > 0,

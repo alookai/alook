@@ -17,6 +17,7 @@ import {
 } from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
+import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { Member } from "@/lib/community/models/people"
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
@@ -25,6 +26,7 @@ import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { ServerMemberContext, useMemoizedMemberNameResolver } from "@/hooks/community/server-member-context"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import {
   useAddableMembers,
   useAddChannelMember,
@@ -69,6 +71,7 @@ export type ChannelMemberPanelProps = Pick<
   | "myRole"
   | "currentUserId"
   | "hiddenBotIds"
+  | "hiddenBotScope"
 >
 
 const inviteDialogLazy = createPreloadableLazy(
@@ -88,6 +91,7 @@ type ChannelMeta = Pick<CommunityChannelIdentity, "parentChannelId"> & Partial<P
 
 export function useChannelMemberViewModel({
   serverId,
+  isGroupDm = false,
   channelId,
   channelName,
   currentServer,
@@ -105,6 +109,7 @@ export function useChannelMemberViewModel({
   roleDisplayAllowed = accessAllowed,
 }: {
   serverId: string | null
+  isGroupDm?: boolean
   channelId: string
   channelName: string
   currentServer: ServerModel
@@ -146,7 +151,6 @@ export function useChannelMemberViewModel({
   const baseMembersHook = useSharedMembers ? sharedServer!.membersHook : localBaseMembersHook
   const searchServerId = accessAllowed && serverRosterReady && serverId ? serverId : null
   const hiddenOwnBotIds = useHiddenOwnBotIds(searchServerId)
-  const hiddenBotIds = hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined
   const panelMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const composerMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const source = useCommunityViewSource(`channel-members:${serverId ?? "dm"}:${channelId}`, accessAllowed)
@@ -295,6 +299,20 @@ export function useChannelMemberViewModel({
       : []
   ), [scopedDrawer, panelServerMembers, composerServerMembers, channelMembersHook.members, privateComposerChannelMembersHook.members, parentChannelMembersHook.members, addableMembers])
   const profilesByUserId = useCanonicalProfilesByUserId(profileIds, scopedDrawer)
+  const groupHiddenOwnBotIds = useMemo(() => {
+    if (serverId !== null || !isGroupDm) return undefined
+    const ids = new Set<string>()
+    for (const userId of profileIds) {
+      if (isViewerOwnedBotProfile(profilesByUserId.get(userId), currentUser.id)) ids.add(userId)
+    }
+    return ids.size > 0 ? ids : undefined
+  }, [currentUser.id, isGroupDm, profileIds, profilesByUserId, serverId])
+  const hiddenBotIds = serverId !== null
+    ? (hiddenOwnBotIds.size > 0 ? hiddenOwnBotIds : undefined)
+    : groupHiddenOwnBotIds
+  const hiddenBotScope: HiddenBotScope | undefined = hiddenBotIds
+    ? (serverId !== null ? "server" : "group")
+    : undefined
 
   const panelMembers = useMemo(() => {
     const query = memberQuery.trim().toLowerCase()
@@ -535,6 +553,7 @@ export function useChannelMemberViewModel({
     myRole,
     currentUserId: currentUser.id,
     ...(hiddenBotIds ? { hiddenBotIds } : {}),
+    ...(hiddenBotScope ? { hiddenBotScope } : {}),
     onSetRole: serverId ? onSetRole : undefined,
     onKickMember: serverId ? onKickMember : undefined,
   }), [
@@ -563,6 +582,7 @@ export function useChannelMemberViewModel({
     myRole,
     currentUser.id,
     hiddenBotIds,
+    hiddenBotScope,
     onKickMember,
     onRetryServer,
     onSetRole,
@@ -602,6 +622,7 @@ export function useChannelMemberViewModel({
           subtitle="Added people are notified of new replies. Anyone with access can already read it."
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
+          hiddenBotScope={hiddenBotScope}
           hasMore={Boolean(parentChannelMembersHook.hasMore)}
           loadingMore={Boolean(parentChannelMembersHook.loadingMore)}
           onLoadMore={parentChannelMembersHook.loadMore}
@@ -639,6 +660,7 @@ export function useChannelMemberViewModel({
           subtitle="Added members can see and post here."
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
+          hiddenBotScope={hiddenBotScope}
           emptyDescription={
             canInviteToServer
               ? "Invite teammates or add a bot to this server first, then bring them into this channel."
@@ -682,7 +704,43 @@ export function useChannelMemberViewModel({
         {inviteDialogNode}
       </>
     )
-  }, [manageMembersOpen, inviteDialogOpen, closeInviteDialog, currentServer?.name, canInviteToServer, setInviteDialogChannelId, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers, hiddenBotIds])
+  }, [
+    manageMembersOpen,
+    inviteDialogOpen,
+    closeInviteDialog,
+    currentServer?.name,
+    canInviteToServer,
+    setInviteDialogChannelId,
+    isNotifyUnit,
+    addableMembers,
+    serverId,
+    channelId,
+    channelName,
+    addableMembersData,
+    addableMembersLoading,
+    addableMembersError,
+    addableMembersFetching,
+    participantMembersData,
+    parentMembersData,
+    currentChannelMeta?.name,
+    participantCandidatesResolved,
+    participantCandidatesLoading,
+    participantCandidatesError,
+    participantCandidatesRetrying,
+    retryParticipantCandidates,
+    currentUser.id,
+    addThreadParticipantMut,
+    originalView,
+    setMemberUi,
+    memberQuery,
+    refetchAddableMembers,
+    addChannelMemberMut,
+    channelMembersHook,
+    parentChannelMembersHook,
+    addableChannelMembers,
+    hiddenBotIds,
+    hiddenBotScope,
+  ])
 
   const localResolveUserName = useMemoizedMemberNameResolver(
     useSharedMembers

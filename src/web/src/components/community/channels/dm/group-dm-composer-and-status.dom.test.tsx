@@ -7,8 +7,10 @@ import { communityKeys } from "@/lib/query-keys"
 import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { useGroupDmView } from "./use-group-dm-view"
+import { GroupDmSidePanel } from "./group-dm-chrome"
 import { MemberList } from "../../members/member-list"
 import { DmView } from "./dm-view"
+import { tid } from "@/lib/community/testids"
 import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import type { MentionType } from "@alook/shared"
 
@@ -428,5 +430,143 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
     })
     expect(mocks.toastApiError).toHaveBeenCalledWith(err, "Couldn't delete group")
     hook.unmount()
+  })
+
+  it("shows owner-only Group DM HiddenBotBadge without /my-preferences calls and excludes 1:1 DM", async () => {
+    const owner = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    await writeCommunityCollectionRows(owner.registry, "channels", [
+      canonicalChannelRow({
+        id: "grp_1",
+        serverId: null,
+        name: "Squad",
+        type: "group_dm",
+        topic: "",
+        position: 0,
+        creatorId: "u_me",
+        parentChannelId: null,
+        parentMessageId: null,
+        categoryId: null,
+        archived: false,
+        messageCount: 0,
+        createdAt: "2026-12-07T00:00:00.000Z",
+        lastMessageAt: null,
+      }),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(owner.registry, "profiles", [
+      profileSchema.parse({
+        id: "u_me",
+        name: "Me",
+        discriminator: "0001",
+        avatar: "M",
+        avatarVersion: 1,
+        kind: "human",
+      }),
+      profileSchema.parse({
+        id: "u_alice",
+        name: "Alice",
+        discriminator: "0002",
+        avatar: "A",
+        avatarVersion: 1,
+        kind: "human",
+      }),
+      profileSchema.parse({
+        id: "u_own_bot",
+        name: "Helper",
+        discriminator: "0003",
+        avatar: "H",
+        avatarVersion: 1,
+        kind: "bot",
+        ownerUserId: "u_me",
+        ownedByViewer: true,
+      }),
+      profileSchema.parse({
+        id: "u_friend_bot",
+        name: "Buddy",
+        discriminator: "0004",
+        avatar: "B",
+        avatarVersion: 1,
+        kind: "bot",
+        ownerUserId: "u_alice",
+        ownedByViewer: false,
+      }),
+    ], (row) => row.id)
+    await writeCommunityCollectionRows(owner.registry, "channelMemberships", [
+      canonicalChannelMembershipRow("grp_1", "u_me", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("grp_1", "u_alice", "access", { source: "explicit", addedBy: "u_me" }),
+      canonicalChannelMembershipRow("grp_1", "u_own_bot", "access", { source: "explicit", addedBy: "u_me" }),
+      canonicalChannelMembershipRow("grp_1", "u_friend_bot", "access", { source: "explicit", addedBy: "u_alice" }),
+    ], (row) => row.id)
+    owner.client.setQueryData(communityKeys.channelMembers("grp_1", "access"), {
+      serverId: null,
+      relation: "access",
+      creatorIds: ["u_me"],
+      members: [
+        { id: "u_me", userId: "u_me" },
+        { id: "u_alice", userId: "u_alice" },
+        { id: "u_own_bot", userId: "u_own_bot", isBot: true },
+        { id: "u_friend_bot", userId: "u_friend_bot", isBot: true },
+      ],
+      observed: true,
+    })
+
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        CommunityTestProvider,
+        { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true },
+        children,
+      )
+
+    const hook = renderHook(() => useGroupDmView({
+      dmId: "grp_1",
+      isGroupDm: true,
+      readDenied: false,
+      currentUserId: "u_me",
+    }), { wrapper })
+
+    await waitFor(() => expect(hook.result.current.panelMembers).toHaveLength(4))
+    expect(hook.result.current.hiddenBotIds).toEqual(new Set(["u_own_bot"]))
+    expect(mocks.api.mock.calls.some(([path]) => String(path).includes("/my-preferences"))).toBe(false)
+
+    const onOpenProfile = vi.fn()
+    const panelView = render(
+      <GroupDmSidePanel
+        dmId="grp_1"
+        viewerUserId="u_me"
+        historyAllowed
+        group={{ ...hook.result.current, rightPanel: "members" }}
+        onOpenThread={vi.fn()}
+        onOpenProfile={onOpenProfile}
+      />,
+      { wrapper },
+    )
+
+    const ownBadge = document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_own_bot")}"]`)
+    expect(ownBadge).not.toBeNull()
+    expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_friend_bot")}"]`)).toBeNull()
+    expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_alice")}"]`)).toBeNull()
+    expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_me")}"]`)).toBeNull()
+
+    fireEvent.click(ownBadge!)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden from non-friends in this group. Only you see this.")
+      expect(tooltip?.getAttribute("data-touch-allowed")).toBe("true")
+    })
+    expect(onOpenProfile).not.toHaveBeenCalled()
+    panelView.unmount()
+    hook.unmount()
+
+    // 1:1 DM (isGroupDm: false) never sets hiddenBotIds and makes zero preference requests
+    const dmHook = renderHook(() => useGroupDmView({
+      dmId: "dm_1",
+      isGroupDm: false,
+      readDenied: false,
+      currentUserId: "u_me",
+    }), { wrapper })
+    expect(dmHook.result.current.hiddenBotIds).toBeUndefined()
+    expect(mocks.api.mock.calls.some(([path]) => String(path).includes("/my-preferences"))).toBe(false)
+    dmHook.unmount()
   })
 })

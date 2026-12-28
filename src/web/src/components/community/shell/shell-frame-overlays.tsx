@@ -101,7 +101,7 @@ export function ShellFrameOverlays({
               isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
               onUpdateStatus={controller.updateOwnStatus}
               onOpenOwnerProfile={controller.openOwnerProfile}
-              hiddenInServer={controller.profileHiddenInServer}
+              hiddenScope={controller.profileHiddenScope}
               maskedStatus={controller.profileMaskedStatus}
             />
           )}

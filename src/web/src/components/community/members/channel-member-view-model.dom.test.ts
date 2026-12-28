@@ -5,6 +5,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { canonicalChannelMembershipRow, channelMembershipKey } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { communityKeys } from "@/lib/query-keys"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AddMembersDialog } from "./add-members-dialog"
 import { useChannelMemberViewModel } from "./channel-member-view-model"
@@ -184,6 +185,9 @@ function profileRows(rows: Array<Record<string, unknown>>) {
       presence: mocks.onlineUserIds.has(userId) ? "online" : "offline",
       statusEmoji: status?.emoji,
       statusText: status?.text,
+      ...(row.kind !== undefined ? { kind: row.kind } : {}),
+      ...(row.ownerUserId !== undefined ? { ownerUserId: row.ownerUserId } : {}),
+      ...(row.ownedByViewer !== undefined ? { ownedByViewer: row.ownedByViewer } : {}),
     }]]
   }))
 }
@@ -206,17 +210,20 @@ function member(userId: string, name: string, overrides: Record<string, unknown>
   }
 }
 
+type ViewModelProps = Parameters<typeof useChannelMemberViewModel>[0]
+
 function props(overrides: Record<string, unknown> = {}) {
   return {
     accessAllowed: true,
-    serverId: "server_1",
+    serverId: "server_1" as string | null,
+    isGroupDm: false as boolean | undefined,
     channelId: "channel_1",
     channelName: "general",
     currentServer: {
       categories: [{ private: false, channels: [{ id: "channel_1" }, { id: "channel_2" }] }],
-    },
-    channelInServer: { creatorId: "viewer_1" },
-    currentChannelMeta: null,
+    } as ViewModelProps["currentServer"],
+    channelInServer: { creatorId: "viewer_1" } as ViewModelProps["channelInServer"],
+    currentChannelMeta: null as ViewModelProps["currentChannelMeta"],
     isChildChannel: false,
     isNotifyUnit: false,
     currentUser: { id: "viewer_1" },
@@ -942,5 +949,114 @@ describe("useChannelMemberViewModel", () => {
     expect(latestModel().composerMembers.map((m) => m.userId)).toEqual(["alice_1"])
     expect(latestModel().composerMentionCandidates).toEqual({ loading: false, failed: false })
     expect(latestModel().memberPanelProps.members.map((m) => m.userId)).toEqual(["viewer_1", "alice_1"])
+  })
+
+  it("computes owner-only Group DM hiddenBotIds and scope for side-threads while excluding 1:1 sidechats", () => {
+    mocks.channelMembers.set("grp_thread_1", [
+      member("viewer_1", "Viewer", { kind: "human" }),
+      member("bot_own", "Helper", { kind: "bot", ownerUserId: "viewer_1", ownedByViewer: true }),
+      member("bot_friend", "Buddy", { kind: "bot", ownerUserId: "alice_1", ownedByViewer: false }),
+    ])
+    mocks.channelMembers.set("grp_parent_1", [
+      member("viewer_1", "Viewer", { kind: "human" }),
+      member("bot_own", "Helper", { kind: "bot", ownerUserId: "viewer_1", ownedByViewer: true }),
+      member("bot_parent_own", "Worker", { kind: "bot", ownerUserId: "viewer_1", ownedByViewer: true }),
+      member("alice_1", "Alice", { kind: "human" }),
+    ])
+
+    let renderer!: ReturnType<typeof rtlRender>
+    const groupThreadProps = props({
+      serverId: null,
+      isGroupDm: true,
+      channelId: "grp_thread_1",
+      channelName: "Topic",
+      currentServer: null,
+      channelInServer: null,
+      currentChannelMeta: { name: "Topic", parentChannelId: "grp_parent_1" },
+      isChildChannel: true,
+      isNotifyUnit: true,
+    })
+
+    act(() => {
+      renderer = rtlRender(renderHarness(groupThreadProps))
+    })
+
+    expect(latestModel().memberPanelProps.hiddenBotIds).toEqual(new Set(["bot_own", "bot_parent_own"]))
+    expect(latestModel().memberPanelProps.hiddenBotScope).toBe("group")
+
+    // Opening AddMembersDialog forwards hiddenBotIds and hiddenBotScope="group"
+    act(() => {
+      latestModel().memberPanelProps.onAddMember?.()
+    })
+    const addDialogCall = mockedAddMembersDialog.mock.calls.at(-1)?.[0] as Record<string, unknown>
+    expect(addDialogCall.hiddenBotIds).toEqual(new Set(["bot_own", "bot_parent_own"]))
+    expect(addDialogCall.hiddenBotScope).toBe("group")
+
+    // 1:1 DM sidechat (isGroupDm: false) strictly excludes hiddenBotIds & hiddenBotScope
+    act(() => {
+      renderer.rerender(renderHarness({ ...groupThreadProps, isGroupDm: false }))
+    })
+    expect(latestModel().memberPanelProps.hiddenBotIds).toBeUndefined()
+    expect(latestModel().memberPanelProps.hiddenBotScope).toBeUndefined()
+
+    // Group DM side-thread with zero owned bots omits hiddenBotIds & hiddenBotScope
+    mocks.channelMembers.set("grp_thread_empty", [
+      member("viewer_1", "Viewer", { kind: "human" }),
+      member("alice_1", "Alice", { kind: "human" }),
+    ])
+    mocks.channelMembers.set("grp_parent_empty", [
+      member("viewer_1", "Viewer", { kind: "human" }),
+      member("alice_1", "Alice", { kind: "human" }),
+    ])
+    act(() => {
+      renderer.rerender(renderHarness({
+        ...groupThreadProps,
+        channelId: "grp_thread_empty",
+        currentChannelMeta: { name: "Empty", parentChannelId: "grp_parent_empty" },
+      }))
+    })
+    expect(latestModel().memberPanelProps.hiddenBotIds).toBeUndefined()
+    expect(latestModel().memberPanelProps.hiddenBotScope).toBeUndefined()
+  })
+
+  it("sets hiddenBotScope='server' for hidden owned bots in a server channel", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer_1", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    client.setQueryData(communityKeys.bots(), {
+      bots: [{
+        id: "bot_srv_own",
+        machineId: "m_1",
+        runtime: "claude",
+        modelName: "m",
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      }],
+      observed: true,
+      source: "network",
+    })
+    client.setQueryData(communityKeys.serverMyPreferences("server_1"), {
+      serverId: "server_1",
+      allowBotInPrivateWithoutOwner: false,
+      hideMyBots: true,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_srv_own"],
+    })
+    mocks.serverMembers = [
+      member("viewer_1", "Viewer", { kind: "human" }),
+      member("bot_srv_own", "Helper", { kind: "human" }),
+    ]
+
+    const view = render(
+      React.createElement(
+        CommunityTestProvider,
+        { client, registry, userId: "viewer_1", retainOwner: true },
+        renderHarness(props({ serverId: "server_1", channelId: "channel_1" })),
+      ),
+    )
+
+    await waitFor(() => expect(latestModel().memberPanelProps.hiddenBotIds).toEqual(new Set(["bot_srv_own"])))
+    expect(latestModel().memberPanelProps.hiddenBotScope).toBe("server")
+    view.unmount()
   })
 })
