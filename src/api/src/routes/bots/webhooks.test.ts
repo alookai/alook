@@ -1292,5 +1292,23 @@ describe("community bots webhook and IM trigger routes", () => {
         emailSendApproval: expiredEmbed,
       }),
     )
+
+    // Transient D1 error while persisting DM card status does not fail HTTP 200 or emit MESSAGE_UPDATED
+    wsPayloads.length = 0
+    q.communityBotWebhook.updateEmailSendApprovalDmCardStatus.mockRejectedValueOnce(
+      new Error("d1 transient"),
+    )
+    const resilientRes = await req.human(
+      "POST",
+      "/api/community/bots/bot-1/email-approvals/emap_1/decide",
+      {
+        body: { decision: "approve", digest: "a".repeat(64), messageId: "msg_card_1" },
+        env: envApproved,
+      },
+    )
+    expect(resilientRes.status).toBe(200)
+    expect(
+      wsPayloads.filter((p) => (p.body as { type?: string } | null)?.type === WS_EVENTS.MESSAGE_UPDATED),
+    ).toEqual([])
   })
 })

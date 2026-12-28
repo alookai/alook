@@ -1118,6 +1118,18 @@ describe("community bots core routes", () => {
         }),
       },
     ])
+
+    // Post-commit D1 read error in follow fan-out never fails PATCH /bots/:id/active with HTTP 500
+    q.communityBot.setBotActive.mockResolvedValueOnce({
+      state: "updated",
+      bot: { ...botRow, isActive: false },
+    })
+    q.communityBot.listBotChannelFollowTargets.mockRejectedValueOnce(new Error("d1 transient"))
+    const resilientOff = await req.human("PATCH", "/api/community/bots/bot-1/active", {
+      body: { active: false },
+      env: makeEnv(wsFetch),
+    })
+    expect(resilientOff.status).toBe(200)
   })
 
   it(

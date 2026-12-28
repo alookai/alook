@@ -90,16 +90,39 @@ export async function resolveHiddenBotIdsInServer(
   const botIds = [...new Set(candidates.filter((c) => c.isBot === true).map((c) => c.id))];
   if (botIds.length === 0) return hidden;
 
+  const botUser = alias(user, "hmb_srv_bot_user");
+  const ownerUser = alias(user, "hmb_srv_owner_user");
+  const ownerMember = alias(communityServerMember, "hmb_srv_owner_member");
   const memberRows = await db
-    .select({ userId: communityServerMember.userId, hideMyBots: communityServerMember.hideMyBots })
+    .select({
+      userId: communityServerMember.userId,
+      ownerUserId: botUser.ownerUserId,
+    })
     .from(communityServerMember)
+    .innerJoin(botUser, eq(botUser.id, communityServerMember.userId))
+    .innerJoin(
+      ownerUser,
+      and(eq(ownerUser.id, botUser.ownerUserId), isNull(ownerUser.deletedAt)),
+    )
+    .innerJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, botUser.ownerUserId),
+      ),
+    )
     .where(
       and(
         eq(communityServerMember.serverId, serverId),
         inArray(communityServerMember.userId, jsonTextSet(db, botIds)),
+        eq(communityServerMember.hideMyBots, false),
       ),
     );
-  const visibleBotIds = new Set(memberRows.filter((row) => row.hideMyBots === false).map((row) => row.userId));
+  const visibleBotIds = new Set(
+    memberRows
+      .filter((row) => Boolean(row.ownerUserId) && row.ownerUserId !== row.userId)
+      .map((row) => row.userId),
+  );
   for (const botId of botIds) {
     if (!visibleBotIds.has(botId)) hidden.add(botId);
   }
@@ -108,7 +131,7 @@ export async function resolveHiddenBotIdsInServer(
 
 /**
  * Multi-server visibility lookup for a single bot: returns the subset of
- * `serverIds` where `bot` is hidden (`bot_member.hide_my_bots !== 0` or absent).
+ * `serverIds` where `bot` is hidden (`bot_member.hide_my_bots !== 0` or owner absent).
  */
 export async function resolveHiddenBotServerIds(
   db: Database,
@@ -118,21 +141,41 @@ export async function resolveHiddenBotServerIds(
   const uniqueServerIds = [...new Set(serverIds.filter((id) => id.length > 0))];
   const hidden = new Set<string>();
   if (uniqueServerIds.length === 0 || bot.isBot !== true) return hidden;
+  const botUser = alias(user, "hmb_multi_bot_user");
+  const ownerUser = alias(user, "hmb_multi_owner_user");
+  const ownerMember = alias(communityServerMember, "hmb_multi_owner_member");
   const rows = await db
     .select({
       serverId: communityServerMember.serverId,
-      hideMyBots: communityServerMember.hideMyBots,
+      ownerUserId: botUser.ownerUserId,
     })
     .from(communityServerMember)
+    .innerJoin(botUser, eq(botUser.id, communityServerMember.userId))
+    .innerJoin(
+      ownerUser,
+      and(eq(ownerUser.id, botUser.ownerUserId), isNull(ownerUser.deletedAt)),
+    )
+    .innerJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, botUser.ownerUserId),
+      ),
+    )
     .where(
       and(
         uniqueServerIds.length === 1
           ? eq(communityServerMember.serverId, uniqueServerIds[0]!)
           : inArray(communityServerMember.serverId, jsonTextSet(db, uniqueServerIds)),
         eq(communityServerMember.userId, bot.id),
+        eq(communityServerMember.hideMyBots, false),
       ),
     );
-  const visibleServerIds = new Set(rows.filter((row) => !row.hideMyBots).map((row) => row.serverId));
+  const visibleServerIds = new Set(
+    rows
+      .filter((row) => Boolean(row.ownerUserId) && row.ownerUserId !== bot.id)
+      .map((row) => row.serverId),
+  );
   for (const sid of uniqueServerIds) {
     if (!visibleServerIds.has(sid)) hidden.add(sid);
   }
@@ -187,16 +230,37 @@ export async function resolveHiddenBotIdsForViewer(
   let viewerServerIds = preloadedServerIds;
   let lookupUserIds = canSingleBatch ? otherBotIds : [];
 
+  const viewerBotUser = alias(user, "hmb_viewer_bot_user");
+  const viewerOwnerUser = alias(user, "hmb_viewer_owner_user");
+  const viewerOwnerMember = alias(communityServerMember, "hmb_viewer_owner_member");
   let reqRows: Array<{ peerId: string }> = [];
   let addrRows: Array<{ peerId: string }> = [];
-  let sharedRows: Array<{ userId: string }> = [];
+  let sharedRows: Array<{ userId: string; ownerUserId: string | null }> = [];
   let nonFriendBotIds: string[] = [];
 
   for (let pass = 0; pass < 2; pass += 1) {
     const sharedQuery = viewerServerIds && viewerServerIds.length > 0 && lookupUserIds.length > 0
       ? db
-          .select({ userId: communityServerMember.userId })
+          .select({
+            userId: communityServerMember.userId,
+            ownerUserId: viewerBotUser.ownerUserId,
+          })
           .from(communityServerMember)
+          .innerJoin(viewerBotUser, eq(viewerBotUser.id, communityServerMember.userId))
+          .innerJoin(
+            viewerOwnerUser,
+            and(
+              eq(viewerOwnerUser.id, viewerBotUser.ownerUserId),
+              isNull(viewerOwnerUser.deletedAt),
+            ),
+          )
+          .innerJoin(
+            viewerOwnerMember,
+            and(
+              eq(viewerOwnerMember.serverId, communityServerMember.serverId),
+              eq(viewerOwnerMember.userId, viewerBotUser.ownerUserId),
+            ),
+          )
           .where(and(
             inArray(communityServerMember.serverId, jsonTextSet(db, viewerServerIds)),
             inArray(communityServerMember.userId, jsonTextSet(db, lookupUserIds)),
@@ -234,7 +298,11 @@ export async function resolveHiddenBotIdsForViewer(
     }
   }
 
-  const visibleBotIds = new Set(sharedRows.map((row) => row.userId));
+  const visibleBotIds = new Set(
+    sharedRows
+      .filter((row) => Boolean(row.ownerUserId) && row.ownerUserId !== row.userId)
+      .map((row) => row.userId),
+  );
   for (const id of nonFriendBotIds) {
     if (!visibleBotIds.has(id)) hidden.add(id);
   }

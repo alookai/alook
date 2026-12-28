@@ -204,6 +204,17 @@ export function projectCommunityWsEventToDb(
       removeSettledCommunityFriendCommands(queryClient, retired)
       return
     }
+    case "community:friend.unblock": {
+      recordEventWrites(registry, "friendships", [`user:${event.userId}`])
+      if (event.unblockedByViewer === true) {
+        deleteRows(
+          registry,
+          "friendships",
+          (row) => row.userId === event.userId && row.kind === "blocked",
+        )
+      }
+      return
+    }
     case "community:message.create": {
       const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
       const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
@@ -243,8 +254,12 @@ export function projectCommunityWsEventToDb(
           if (nextEmailApproval === undefined) return { ...row, ...changes }
           const existing = Array.isArray(row.embeds) ? row.embeds : []
           const isApproval = (item: unknown) =>
-            Boolean(item && typeof item === "object"
-              && (item as { kind?: unknown }).kind === "email_send_approval")
+            Boolean(
+              item
+              && typeof item === "object"
+              && (item as { kind?: unknown }).kind === "email_send_approval"
+              && (item as { approvalId?: unknown }).approvalId === nextEmailApproval.approvalId,
+            )
           const embeds = existing.some(isApproval)
             ? existing.map((item) => (isApproval(item) ? nextEmailApproval : item))
             : [...existing, nextEmailApproval]

@@ -811,14 +811,40 @@ describe("applyStreamEvent reducer", () => {
   it("reduces server, member, message.updated, machine, bot, and reaction-removal edge cases", () => {
     const fx = makeFixtures()
     let s = baseState()
+    const emailApprovalBase = {
+      kind: "email_send_approval",
+      approvalId: "ap_1",
+      botId: "b1",
+      status: "pending",
+    }
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      approval: { status: "approved" },
+      emailSendApproval: emailApprovalBase,
+    }).state
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      emailSendApproval: { ...emailApprovalBase, approvalId: "ap_2" },
+    }).state
+    s = apply(s, {
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      emailSendApproval: { ...emailApprovalBase, status: "approved" },
+    }).state
+    const updatedM1 = s.messagesByChannel.c1?.messages[0] as Record<string, unknown> | undefined
+    expect(updatedM1?.embeds).toEqual([
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_1", status: "approved" }),
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_2", status: "pending" }),
+    ])
+    expect(updatedM1?.emailSendApproval).toBeUndefined()
+
     const steps: Record<string, unknown>[] = [
-      {
-        type: "community:message.updated",
-        channelId: "c1",
-        messageId: "m1",
-        approval: { status: "approved" },
-        emailSendApproval: { approvalId: "ap_1", status: "approved" },
-      },
+      { type: "community:message.updated", channelId: "c1", messageId: "m1", approval: { status: "approved" } },
       { type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
       { type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
       { type: "community:server.update", serverId: "s1", changes: { name: "HQ2" } },

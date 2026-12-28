@@ -206,6 +206,15 @@ export function handleFriendEvent(
     const registry = getCommunityDbRegistry(queryClient)
     if (registry) applyCommunityDmBlockAccess(registry, event.userId, true)
     removeDmReactionDetails(queryClient)
+  } else if (event.type === "community:friend.unblock") {
+    const registry = getCommunityDbRegistry(queryClient)
+    if (
+      registry
+      && (event.unblockedByViewer === true
+        || !registry.collections.friendships.has(`blocked:${event.userId}`))
+    ) {
+      applyCommunityDmBlockAccess(registry, event.userId, false)
+    }
   }
 }
 

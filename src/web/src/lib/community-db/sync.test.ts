@@ -2526,6 +2526,12 @@ describe("community DB sync", () => {
       type: "community:message.updated",
       channelId: "c1",
       messageId: "m1",
+      emailSendApproval: { ...emailApprovalBase, approvalId: "ap_2", status: "pending" },
+    })
+    event({
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
       emailSendApproval: {
         ...emailApprovalBase,
         status: "approved",
@@ -2533,8 +2539,15 @@ describe("community DB sync", () => {
       },
     })
     expect(db.collections.messages.get("m1")?.embeds).toEqual([
-      expect.objectContaining({ kind: "email_send_approval", status: "approved" }),
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_1", status: "approved" }),
+      expect.objectContaining({ kind: "email_send_approval", approvalId: "ap_2", status: "pending" }),
     ])
+    event({ type: "community:friend.block", userId: "peer", blockedByViewer: true })
+    expect(db.collections.friendships.has("blocked:peer")).toBe(true)
+    event({ type: "community:friend.unblock", userId: "peer" })
+    expect(db.collections.friendships.has("blocked:peer")).toBe(true)
+    event({ type: "community:friend.unblock", userId: "peer", unblockedByViewer: true })
+    expect(db.collections.friendships.has("blocked:peer")).toBe(false)
     event({ type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "viewer", emoji: "👍" })
     event({ type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "peer", emoji: "👍" })
     event({ type: "community:server.update", serverId: "s1", changes: { name: "Renamed" } })

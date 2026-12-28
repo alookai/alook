@@ -198,13 +198,7 @@ const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>>
   "community:friend.block": "friends",
   "community:friend.unblock": "friends",
 }
-const MSG_UPDATE_KEYS = [
-  "approval",
-  "botCreation",
-  "serverSetup",
-  "botTrigger",
-  "emailSendApproval",
-] as const
+const MSG_UPDATE_KEYS = ["approval", "botCreation", "serverSetup", "botTrigger"] as const
 type HandlerResult = AlookStateSnapshot | { state: AlookStateSnapshot; refresh?: StateRefreshHint }
 type Handlers = {
   [K in CommunityWsEvent["type"]]?: (s: AlookStateSnapshot, ev: Ev<K>, seen: Set<string>) => HandlerResult
@@ -236,9 +230,25 @@ const HANDLERS: Handlers = {
     }) : s.messagesByChannel
     return { ...s, channels, dms, messagesByChannel }
   },
-  "community:message.updated": (s, ev) => patchMsg(s, ev.channelId, ev.messageId, (m) => ({
-    ...m, ...Object.fromEntries(MSG_UPDATE_KEYS.filter((k) => ev[k] !== undefined).map((k) => [k, ev[k]])),
-  })),
+  "community:message.updated": (s, ev) => patchMsg(s, ev.channelId, ev.messageId, (m) => {
+    const updates = Object.fromEntries(
+      MSG_UPDATE_KEYS.filter((k) => ev[k] !== undefined).map((k) => [k, ev[k]]),
+    )
+    const nextApproval = ev.emailSendApproval
+    if (nextApproval === undefined) return { ...m, ...updates }
+    const existing = Array.isArray(m.embeds) ? m.embeds : []
+    const matches = (item: unknown) =>
+      Boolean(
+        item
+        && typeof item === "object"
+        && (item as { kind?: unknown }).kind === "email_send_approval"
+        && (item as { approvalId?: unknown }).approvalId === nextApproval.approvalId,
+      )
+    const embeds = existing.some(matches)
+      ? existing.map((item) => (matches(item) ? nextApproval : item))
+      : [...existing, nextApproval]
+    return { ...m, ...updates, embeds }
+  }),
   "community:message.delete": (s, ev) => {
     const prevCh = s.channels[ev.channelId]
     const loaded = s.messagesByChannel[ev.channelId]

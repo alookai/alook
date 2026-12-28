@@ -468,43 +468,23 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
       const status = result.code === "timeout" ? 504 : result.code === "unavailable" ? 503 : 409
       return c.json({ ok: false, code: result.code, error: "Could not complete email approval on this computer." }, status)
     }
-    if (!result.frame.ok) {
-      if (body.messageId && result.frame.code === "expired") {
-        const updatedCard = await queries.communityBotWebhook
-          .updateEmailSendApprovalDmCardStatus(
-            db,
-            actor.userId,
-            botId,
-            body.messageId,
-            approvalId,
-            body.digest,
-            "expired",
-          )
-          .catch(() => null)
-        if (updatedCard) {
-          void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
-            type: WS_EVENTS.MESSAGE_UPDATED,
-            channelId: updatedCard.channelId,
-            messageId: body.messageId,
-            emailSendApproval: updatedCard.embed,
-          })
-        }
-      }
-      const statusMap: Record<string, 400 | 404 | 409 | 410 | 422> = { not_found: 404, expired: 410, already_consumed: 409, digest_mismatch: 409, trigger_paused: 409, pii_blocked: 422, invalid_request: 400 }
-      return c.json({ ok: false, code: result.frame.code, error: result.frame.error }, statusMap[result.frame.code] ?? 502)
-    }
-    if (body.messageId) {
+    const syncEmailSendApprovalCardAndBroadcast = async (
+      status: "approved" | "rejected" | "expired",
+      sentMessageId?: string | null,
+    ) => {
+      if (!body.messageId) return
+      const args = [
+        db,
+        actor.userId,
+        botId,
+        body.messageId,
+        approvalId,
+        body.digest,
+        status,
+        ...(sentMessageId !== undefined ? [sentMessageId] : []),
+      ] as const
       const updatedCard = await queries.communityBotWebhook
-        .updateEmailSendApprovalDmCardStatus(
-          db,
-          actor.userId,
-          botId,
-          body.messageId,
-          approvalId,
-          body.digest,
-          result.frame.status,
-          result.frame.messageId ?? null,
-        )
+        .updateEmailSendApprovalDmCardStatus(...args)
         .catch(() => null)
       if (updatedCard) {
         void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
@@ -515,6 +495,14 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
         })
       }
     }
+    if (!result.frame.ok) {
+      if (result.frame.code === "expired") {
+        await syncEmailSendApprovalCardAndBroadcast("expired")
+      }
+      const statusMap: Record<string, 400 | 404 | 409 | 410 | 422> = { not_found: 404, expired: 410, already_consumed: 409, digest_mismatch: 409, trigger_paused: 409, pii_blocked: 422, invalid_request: 400 }
+      return c.json({ ok: false, code: result.frame.code, error: result.frame.error }, statusMap[result.frame.code] ?? 502)
+    }
+    await syncEmailSendApprovalCardAndBroadcast(result.frame.status, result.frame.messageId ?? null)
     return c.json(
       {
         ok: true,

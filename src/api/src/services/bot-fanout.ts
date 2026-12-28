@@ -279,18 +279,16 @@ export function buildBotSoftDeleteFanoutTasks(
   ]
   const tasks: Array<() => Promise<unknown>> = [
     () => broadcastDeliveriesSafe(deps, ownerDeliveries),
-    () =>
-      syncOwnerScheduleAlarm(
-        deps.env,
-        ownerId,
-        snapshot.priorScheduleEventIds.length > 0
-          ? {
+    ...(snapshot.priorScheduleEventIds.length > 0
+      ? [
+          () =>
+            syncOwnerScheduleAlarm(deps.env, ownerId, {
               eventId: snapshot.priorScheduleEventIds[0]!,
               eventIds: snapshot.priorScheduleEventIds,
               reason: "deleted",
-            }
-          : undefined,
-      ),
+            }),
+        ]
+      : []),
     ...snapshot.priorMemberships.map(
       (serverId) => () =>
         fanOutToServerMembers(deps, serverId, {
@@ -338,25 +336,34 @@ export async function fanOutBotActivationFollowUpdates(
   },
 ): Promise<void> {
   const { bot, active } = input
-  const followTargets = await queries.communityBot.listBotChannelFollowTargets(
-    deps.db,
-    bot.id,
-    bot.ownerUserId,
-  )
-  if (followTargets.length === 0) return
-  const updatedAt = new Date().toISOString()
-  await broadcastDeliveriesSafe(
-    deps,
-    followTargets.map((target) => ({
-      userId: bot.ownerUserId,
-      event: buildBotFollowUpdateEvent({
-        channelId: target.channelId,
-        serverId: target.serverId,
-        botId: bot.id,
-        state: active ? "following" : "unfollowed",
-        updatedAt,
-        bot: active ? bot : undefined,
-      }),
-    })),
-  )
+  try {
+    const followTargets = await queries.communityBot.listBotChannelFollowTargets(
+      deps.db,
+      bot.id,
+      bot.ownerUserId,
+    )
+    if (followTargets.length === 0) return
+    const updatedAt = new Date().toISOString()
+    await broadcastDeliveriesSafe(
+      deps,
+      followTargets.map((target) => ({
+        userId: bot.ownerUserId,
+        event: buildBotFollowUpdateEvent({
+          channelId: target.channelId,
+          serverId: target.serverId,
+          botId: bot.id,
+          state: active ? "following" : "unfollowed",
+          updatedAt,
+          bot: active ? bot : undefined,
+        }),
+      })),
+    )
+  } catch (error) {
+    log.warn("fanout_bot_activation_follow_failed", {
+      botId: bot.id,
+      ownerId: bot.ownerUserId,
+      active,
+      errorCategory: error instanceof Error ? error.name : "NonError",
+    })
+  }
 }
