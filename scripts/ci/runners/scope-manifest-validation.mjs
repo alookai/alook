@@ -142,12 +142,25 @@ const ALLOWED_KNIP_FLAGS = new Set([
   "--treat-config-hints-as-errors",
 ])
 
+const LOCAL_GUARD_SCRIPT_RE = /^(?:\.\.\/)*scripts\/ci\/runners\/local-resource-guard\.mjs$/
+const SAFE_GUARD_LABEL_RE = /^[A-Za-z0-9:._-]+$/
+
 export function isValidKnipScript(scriptBody) {
   if (typeof scriptBody !== "string") return false
   const trimmed = scriptBody.replace(/^[ \t]+|[ \t]+$/g, "")
   if (!trimmed) return false
   const tokens = trimmed.split(/[ \t]+/)
-  const cmdIndex = tokens[0] === "pnpm" && tokens[1] === "exec" ? 2 : 0
+  let offset = 0
+  if (
+    tokens[0] === "node"
+    && LOCAL_GUARD_SCRIPT_RE.test(tokens[1] ?? "")
+    && tokens[2] === "--run"
+    && SAFE_GUARD_LABEL_RE.test(tokens[3] ?? "")
+    && tokens[4] === "--"
+  ) {
+    offset = 5
+  }
+  const cmdIndex = tokens[offset] === "pnpm" && tokens[offset + 1] === "exec" ? offset + 2 : offset
   if (tokens[cmdIndex] !== "knip") return false
   return tokens.slice(cmdIndex + 1).every((flag) => ALLOWED_KNIP_FLAGS.has(flag))
 }

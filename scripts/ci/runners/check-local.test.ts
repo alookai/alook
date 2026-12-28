@@ -261,13 +261,18 @@ describe("local canonical checks", () => {
         ["pnpm", "--dir", "src/daemon", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts"],
       ])
       const executedFast: string[][] = []
-      await runCli(["--fast"], {
-        root: fixture.root,
-        executeAsync: async (command: string, args: string[]) => {
-          executedFast.push([command, ...args])
-          return { status: 0 }
-        },
-      })
+      vi.stubEnv("ALOOK_LOCAL_GUARD_MEMORY", "0")
+      try {
+        await runCli(["--fast"], {
+          root: fixture.root,
+          executeAsync: async (command: string, args: string[]) => {
+            executedFast.push([command, ...args])
+            return { status: 0 }
+          },
+        })
+      } finally {
+        vi.unstubAllEnvs()
+      }
       expect(executedFast).toEqual([[
         "pnpm", "--dir", "src/daemon", "exec", "eslint",
         "--max-warnings=0", "--no-warn-ignored", "src/drivers/system-prompt.ts",
@@ -302,6 +307,7 @@ describe("local canonical checks", () => {
     try {
       await runLocalChecks(plan, {
         root,
+        serialWaves: false,
         executeAsync: async () => {
           active += 1
           peak = Math.max(peak, active)
@@ -311,6 +317,29 @@ describe("local canonical checks", () => {
         },
       })
       expect(peak).toBe(3)
+
+      let serialActive = 0
+      let serialPeak = 0
+      const serialOrder: string[] = []
+      await runLocalChecks(plan, {
+        root,
+        serialWaves: true,
+        executeAsync: async (command, args) => {
+          serialActive += 1
+          serialPeak = Math.max(serialPeak, serialActive)
+          serialOrder.push(command === "pnpm" ? args.join(" ") : args[0] ?? command)
+          await new Promise((r) => setTimeout(r, 10))
+          serialActive -= 1
+          return { status: 0 }
+        },
+      })
+      expect(serialPeak).toBe(1)
+      expect(serialOrder).toEqual([
+        "scripts/ci/runners/run-turbo.mjs",
+        "scripts/ci/runners/run-unit-tests.mjs",
+        "typegrep:ws",
+      ])
+      await runLocalChecks(buildExecutionPlan([{ status: "M", path: "README.md" }]))
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -391,13 +420,19 @@ describe("local canonical checks", () => {
       expect(fastOnlyCmds.some((cmd) => cmd.some((arg) => arg.includes("knip")))).toBe(false)
 
       const executed: string[][] = []
-      const cliPlan = await runCli(["--fast", "--", "--knip"], {
-        root: fixture.root,
-        executeAsync: async (command: string, args: string[]) => {
-          executed.push([command, ...args])
-          return { status: 0 }
-        },
-      })
+      vi.stubEnv("ALOOK_LOCAL_GUARD_MEMORY", "0")
+      let cliPlan
+      try {
+        cliPlan = await runCli(["--fast", "--", "--knip"], {
+          root: fixture.root,
+          executeAsync: async (command: string, args: string[]) => {
+            executed.push([command, ...args])
+            return { status: 0 }
+          },
+        })
+      } finally {
+        vi.unstubAllEnvs()
+      }
       expect(cliPlan?.suites.knip_tasks).toEqual(plan.suites.knip_tasks)
       expect(executed).toEqual(fastKnipWaves.flat())
 
