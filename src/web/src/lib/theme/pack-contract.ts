@@ -32,6 +32,8 @@ const SURFACE_ONLY_PALETTE_TOKENS: ReadonlySet<string> = new Set([
   "--background",
   "--sidebar",
   "--card",
+  "--popover",
+  "--secondary",
   "--muted",
   "--border",
   "--input",

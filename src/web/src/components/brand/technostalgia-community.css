@@ -40,8 +40,8 @@ body[data-tn-page-mode="dark"] {
 /* Community tokens: die-cut sticker shells, forum tags, machine shell, composer send */
 .alook-tn {
   --tn-halftone: radial-gradient(circle, rgb(31 26 21 / 22%) 1.1px, transparent 1.4px);
-  --tn-sticker-rim: #fffdf8;
-  --tn-sticker-face: #f6efe2;
+  --tn-sticker-rim: var(--tn-paper-raised);
+  --tn-sticker-face: var(--tn-paper);
   --tn-sticker-probe-bg: rgb(246 239 226 / 0.4%);
   --tn-sticker-shadow:
     drop-shadow(0 1px 0.75px rgb(40 30 15 / 24%))
@@ -54,8 +54,8 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-bg-c: 0.035;
   --tn-led-ok: #6f9a72;
   --tn-tape: color-mix(in oklab, var(--tn-blue-side) 88%, #000);
-  --tn-tape-muted: #d6c9b0;
-  --tn-tape-muted-ink: #4a4033;
+  --tn-tape-muted: var(--tn-plastic);
+  --tn-tape-muted-ink: var(--tn-muted);
   --tn-cut: 10px 14px 11px 13px / 12px 10px 13px 11px;
   --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 60%), 0 1px 0 rgb(60 45 20 / 8%), 0 3px 6px -3px rgb(60 45 20 / 30%);
   --composer-send-active: var(--tn-blue);
@@ -65,8 +65,8 @@ body[data-tn-page-mode="dark"] {
 .alook-tn[data-tn-mode="dark"],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]),
 .dark .alook-tn:not([data-tn-mode="light"]) {
-  --tn-sticker-rim: #2a2e38;
-  --tn-sticker-face: #101114;
+  --tn-sticker-rim: var(--tn-plastic-top);
+  --tn-sticker-face: var(--tn-paper-raised);
   --tn-sticker-probe-bg: rgb(16 17 20 / 0.4%);
   --tn-sticker-shadow:
     drop-shadow(0 1px 0.5px rgb(255 255 255 / 10%))
@@ -81,8 +81,8 @@ body[data-tn-page-mode="dark"] {
   --forum-tag-text-c: 0.11;
   --tn-led-ok: #5fe0a0;
   --tn-tape: color-mix(in oklab, var(--tn-blue-side) 55%, #000);
-  --tn-tape-muted: #18181b;
-  --tn-tape-muted-ink: #a9adb8;
+  --tn-tape-muted: var(--tn-plastic);
+  --tn-tape-muted-ink: var(--tn-muted);
   --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 9%), 0 0 0 1px rgb(255 255 255 / 6%), 0 4px 10px -4px rgb(var(--tn-neon) / 35%);
 }
 
@@ -1480,6 +1480,7 @@ body[data-tn-page-mode="dark"] {
 
 .alook-tn[data-tn-mode="dark"] [data-new-divider] > span,
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-new-divider] > span {
+  --destructive-foreground: #ffffff;
   background: #be3d2f !important;
 }
 
@@ -2371,7 +2372,8 @@ html[data-community-shell-active] .alook-tn :is([data-channel-tree-row], [data-s
   opacity: 0.85;
 }
 
-html[data-community-shell-active] .alook-tn :is(button, a):is([class~="text-destructive"], [data-variant="destructive"]) {
+html[data-community-shell-active] .alook-tn
+  :is(button, a)[class~="text-destructive"]:not([data-variant="destructive"]) {
   color: var(--destructive) !important;
 }
 

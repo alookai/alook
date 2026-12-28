@@ -355,6 +355,12 @@ describe("derivePaletteTokens OKLCH compiler", () => {
         // Technostalgia surface/frame/plastic & hardware keycap tokens + valid R G B neon triplet
         expect(tokens["--tn-paper"]).toMatch(/^#[0-9a-f]{6}$/)
         expect(tokens["--tn-paper-raised"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--popover"]).toMatch(/^#[0-9a-f]{6}$/)
+        expect(tokens["--secondary"]).toBe(tokens["--tn-plastic"])
+        expect(
+          contrastRatioHex(fg, tokens["--popover"]!),
+          `${testCase.label} ${mode} fg vs popover CR`,
+        ).toBeGreaterThanOrEqual(4.5)
         expect(tokens["--tn-body"]).toMatch(/^#[0-9a-f]{6}$/)
         expect(tokens["--tn-plastic"]).toMatch(/^#[0-9a-f]{6}$/)
         expect(tokens["--app-frame"]).toBe(tokens["--tn-body"])

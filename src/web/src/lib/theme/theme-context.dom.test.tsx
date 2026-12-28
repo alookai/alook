@@ -1,3 +1,4 @@
+import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen } from "@/test/react-dom-harness"
 import {
@@ -28,13 +29,17 @@ vi.mock("next-themes", () => ({
 }))
 
 import { ThemePackProvider, useThemePack } from "./theme-context"
+import { MessageNotificationToaster } from "@/components/ui/toast"
+import { NewDivider } from "@/components/community/dividers"
+import { Textarea } from "@/components/ui/textarea"
 
 function Probe() {
-  const { packId, activePackId, isAppRoute, effectiveMode } = useThemePack()
+  const { packId, activePackId, bodyClass, isAppRoute, effectiveMode } = useThemePack()
   return (
     <div>
       <span data-testid="pack-id">{packId}</span>
       <span data-testid="active-pack-id">{activePackId}</span>
+      <span data-testid="body-class">{bodyClass}</span>
       <span data-testid="is-app-route">{String(isAppRoute)}</span>
       <span data-testid="effective-mode">{effectiveMode}</span>
     </div>
@@ -83,14 +88,23 @@ describe("ThemePackProvider", () => {
 
   it("keeps external marketing routes scoped to technostalgia", () => {
     mocks.pathname = "/pricing"
-    render(
+    document.documentElement.setAttribute("data-alook-style", "clean-warm")
+    const ssrMarkup = renderToStaticMarkup(
+      <ThemePackProvider>
+        <Probe />
+      </ThemePackProvider>,
+    )
+    expect(ssrMarkup).toContain(DEFAULT_THEME_PACK_BODY_CLASS)
+    const view = render(
       <ThemePackProvider>
         <Probe />
       </ThemePackProvider>,
     )
     expect(screen.getByTestId("is-app-route")).toHaveTextContent("false")
     expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
+    expect(document.documentElement.hasAttribute("data-alook-style")).toBe(false)
     expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+    view.unmount()
   })
 
   it("updates startup background and notifies listeners when resolved mode switches to dark", () => {
@@ -143,7 +157,41 @@ describe("ThemePackProvider", () => {
           </ThemePackProvider>,
         )
       })
-      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#0d0f12")
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#100c0a")
+      view.unmount()
+    } finally {
+      document.documentElement.removeAttribute("data-alook-style")
+    }
+  })
+
+  it("omits alook-tn on ToastViewport in clean-warm mode and updates live when style toggles", () => {
+    document.documentElement.setAttribute("data-alook-style", "clean-warm")
+    try {
+      const view = render(
+        <ThemePackProvider>
+          <Probe />
+          <MessageNotificationToaster />
+          <NewDivider dateLabel="Today" />
+          <Textarea aria-label="Notes" disabled />
+        </ThemePackProvider>,
+      )
+      const viewport = document.querySelector('[data-slot="message-notification-viewport"]')!
+      expect(screen.getByTestId("body-class")).toHaveTextContent("")
+      expect(viewport.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
+
+      const newPill = screen.getByText("New")
+      expect(newPill.style.color).toBe("var(--destructive-foreground)")
+      const textarea = screen.getByLabelText("Notes")
+      expect(textarea.className).toContain("bg-control-field")
+      expect(textarea.className).toContain("disabled:bg-control-field-disabled")
+
+      act(() => {
+        document.documentElement.setAttribute("data-alook-style", "technostalgia")
+        window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT))
+      })
+      expect(screen.getByTestId("body-class")).toHaveTextContent(DEFAULT_THEME_PACK_BODY_CLASS)
+      expect(viewport.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+      view.unmount()
     } finally {
       document.documentElement.removeAttribute("data-alook-style")
     }

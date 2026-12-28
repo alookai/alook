@@ -13,6 +13,7 @@ import {
   type ThemePackDefinition,
 } from "./registry"
 import {
+  CLEAN_WARM_STARTUP_BACKGROUND,
   buildCleanWarmBodyClassBootstrapScript,
   buildThemePackBootstrapScript,
   serializeInlineScriptValue,
@@ -143,6 +144,8 @@ describe("theme registry", () => {
     expect(runQuery("/brand-visual", "?theme=toString")).toBe("technostalgia")
     expect(runQuery("/demo", "?theme=shipmas")).toBe("shipmas")
     expect(runQuery("/c/me", "?theme=shipmas")).toBe("technostalgia")
+    expect(CLEAN_WARM_STARTUP_BACKGROUND.dark).toBe("#100c0a")
+    expect(themePackBootstrapScript).toContain("popover|secondary")
     expect(Buffer.byteLength(themePackBootstrapScript, "utf8")).toBeLessThanOrEqual(2560)
     expect(Buffer.byteLength(cleanWarmBodyClassBootstrapScript, "utf8")).toBeLessThanOrEqual(200)
     expect(themePackBootstrapScript).not.toMatch(/\b(?:const|let)\b|=>|`/)
