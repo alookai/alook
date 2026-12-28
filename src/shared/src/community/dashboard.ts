@@ -95,13 +95,43 @@ export const isNumericDashboardColumn = (type?: string) => type === "number" || 
 export const defaultDashboardWidgetSpan = (w: DashboardWidget): DashboardSpan =>
   w.span ?? (w.type === "metric" ? 3 : w.type === "table" || w.type === "text" ? 12 : 6);
 
+const DASHBOARD_UPDATED_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
+});
+const MAX_DASHBOARD_NUMBER_FORMATTERS = 64;
+const dashboardNumberFormatters = new Map<string, Intl.NumberFormat>();
+
+function getDashboardNumberFormatter(
+  currency: string | undefined,
+  useCompact: boolean,
+  maxFrac: number,
+): Intl.NumberFormat {
+  const key = `${currency === undefined ? "-" : `c:${currency}`}|${useCompact ? 1 : 0}|${maxFrac}`;
+  const cached = dashboardNumberFormatters.get(key);
+  if (cached) {
+    dashboardNumberFormatters.delete(key);
+    dashboardNumberFormatters.set(key, cached);
+    return cached;
+  }
+  const formatter = new Intl.NumberFormat("en-US", {
+    ...(currency !== undefined ? { style: "currency" as const, currency } : {}),
+    notation: useCompact ? "compact" : "standard",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxFrac,
+  });
+  if (dashboardNumberFormatters.size >= MAX_DASHBOARD_NUMBER_FORMATTERS) {
+    const oldest = dashboardNumberFormatters.keys().next().value;
+    if (oldest !== undefined) dashboardNumberFormatters.delete(oldest);
+  }
+  dashboardNumberFormatters.set(key, formatter);
+  return formatter;
+}
+
 export function formatDashboardUpdated(updatedAt?: string | null): string | undefined {
   if (!updatedAt) return undefined;
   const ms = Date.parse(updatedAt);
   if (!Number.isFinite(ms)) return updatedAt;
-  return `${new Intl.DateTimeFormat("en-US", {
-    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC",
-  }).format(new Date(ms))} UTC`;
+  return `${DASHBOARD_UPDATED_FMT.format(new Date(ms))} UTC`;
 }
 
 export function parseDashboardContent(raw: string): { ok: true; data: DashboardContent } | { ok: false; error: string } {
@@ -155,14 +185,10 @@ export function formatDashboardValue(value: CellValue | undefined, col?: Partial
   if (col?.type === "percent") return `${n.toFixed(1)}%`;
   const useCompact = Boolean(compact && Math.abs(n) >= 10_000);
   const maxFrac = useCompact ? 1 : (n === 0 || Number.isInteger(n) || Math.abs(n) >= 100 ? 0 : 1);
+  const currency = col?.type === "currency" ? (col.currency ?? "USD") : undefined;
   let out: string;
   try {
-    out = new Intl.NumberFormat("en-US", {
-      ...(col?.type === "currency" ? { style: "currency" as const, currency: col.currency ?? "USD" } : {}),
-      notation: useCompact ? "compact" : "standard",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: maxFrac,
-    }).format(n);
+    out = getDashboardNumberFormatter(currency, useCompact, maxFrac).format(n);
   } catch {
     out = n.toFixed(maxFrac);
   }

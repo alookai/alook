@@ -47,11 +47,20 @@ const { parentPort, workerData } = require("node:worker_threads");
 const { newQuickJSWASMModuleFromVariant } = require(workerData.corePath);
 const releaseSyncVariant = require(workerData.variantPath);
 
-newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant).then((QuickJS) => {
+const enginePromise = newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant);
+let activeRun = null;
+
+function capStr(val, maxChars) {
+  const str = String(val);
+  return str.length > maxChars ? str.slice(0, maxChars) + "...(truncated)" : str;
+}
+
+function createRun(QuickJS, msg) {
+  const runId = msg.runId;
   const rt = QuickJS.newRuntime();
   rt.setMemoryLimit(workerData.memoryLimit);
   rt.setMaxStackSize(workerData.maxStackBytes);
-  let deadline = Date.now() + workerData.timeoutMs;
+  let deadline = Date.now() + msg.timeoutMs;
   let interrupted = false;
   rt.setInterruptHandler(() => {
     if (Date.now() > deadline) {
@@ -72,30 +81,57 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
   promiseCtor.dispose();
 
   const pending = new Map();
+  const ephemeralHandles = [];
   const outboundQueue = [];
-  let donePosted = false;
+  let donePayload = null;
+  let disposed = false;
   let nextCallId = 1;
   let opCount = 0;
   let sleepCount = 0;
   let logCount = 0;
   let logBytes = 0;
 
-  function capStr(val, maxChars) {
-    const str = String(val);
-    return str.length > maxChars ? str.slice(0, maxChars) + "...(truncated)" : str;
+  function recordDone(payload) {
+    if (donePayload) return;
+    donePayload = payload;
+    outboundQueue.length = 0;
   }
 
-  function postFail(error) {
-    if (donePosted) return;
-    donePosted = true;
-    outboundQueue.length = 0;
-    parentPort.postMessage({ kind: "done", ok: false, interrupted, error });
+  function recordFail(error) {
+    recordDone({ kind: "done", runId, ok: false, interrupted, error });
   }
 
   function flushOutbound() {
-    if (donePosted || outboundQueue.length === 0) return;
+    if (donePayload || outboundQueue.length === 0) return;
     const batch = outboundQueue.splice(0, outboundQueue.length);
     for (const item of batch) parentPort.postMessage(item);
+  }
+
+  function cleanupAndEmitIfDone() {
+    if (!donePayload || disposed) return;
+    disposed = true;
+    if (activeRun && activeRun.runId === runId) activeRun = null;
+    if (!donePayload.ok || donePayload.interrupted) {
+      parentPort.postMessage({ ...donePayload, fatal: true });
+      return;
+    }
+    interrupted = false;
+    deadline = Infinity;
+    for (const entry of pending.values()) {
+      try { entry.dispose(); } catch {}
+    }
+    pending.clear();
+    for (const h of ephemeralHandles) {
+      try { h.dispose(); } catch {}
+    }
+    ephemeralHandles.length = 0;
+    let disposeFailed = false;
+    for (const h of [nativePromiseThen, jsonStringify, jsonParse, jsonGlobal]) {
+      try { h.dispose(); } catch { disposeFailed = true; }
+    }
+    try { vm.dispose(); } catch { disposeFailed = true; }
+    try { rt.dispose(); } catch { disposeFailed = true; }
+    parentPort.postMessage(disposeFailed ? { ...donePayload, fatal: true } : donePayload);
   }
 
   function toGuest(val) {
@@ -190,6 +226,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
 
   function rejectWithCode(deferred, code, message) {
     const outHandle = deferred.handle.dup();
+    ephemeralHandles.push(outHandle);
     const errObj = vm.newError(message);
     const codeHandle = vm.newString(code);
     vm.setProp(errObj, "code", codeHandle);
@@ -201,40 +238,41 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
   }
 
   function drainJobs() {
-    while (!donePosted) {
+    while (!donePayload) {
       const res = vm.runtime.executePendingJobs();
       if (res.error) {
         const dumped = safeDumpError(res.error);
         res.error.dispose();
-        postFail(dumped);
-        return;
+        recordFail(dumped);
+        break;
       }
       if (res.value === 0) break;
     }
-    flushOutbound();
+    if (donePayload) cleanupAndEmitIfDone();
+    else flushOutbound();
   }
 
-  parentPort.on("message", (msg) => {
+  function onRes(resMsg) {
     try {
-      if (donePosted || !msg || msg.kind !== "res") return;
-      const entry = pending.get(msg.callId);
+      if (donePayload || disposed) return;
+      const entry = pending.get(resMsg.callId);
       if (!entry) return;
-      pending.delete(msg.callId);
-      if (msg.ok) {
-        const valHandle = toGuest(msg.value);
+      pending.delete(resMsg.callId);
+      if (resMsg.ok) {
+        const valHandle = toGuest(resMsg.value);
         entry.resolve(valHandle);
         valHandle.dispose();
       } else {
-        const errObj = vm.newError(String(msg.error?.message || "Computer operation failed"));
+        const errObj = vm.newError(String(resMsg.error?.message || "Computer operation failed"));
         for (const key of ["code", "hint"]) {
-          if (msg.error?.[key]) {
-            const strHandle = vm.newString(String(msg.error[key]));
+          if (resMsg.error?.[key]) {
+            const strHandle = vm.newString(String(resMsg.error[key]));
             vm.setProp(errObj, key, strHandle);
             strHandle.dispose();
           }
         }
-        if (msg.error?.details) {
-          const detailsHandle = toGuest(msg.error.details);
+        if (resMsg.error?.details) {
+          const detailsHandle = toGuest(resMsg.error.details);
           vm.setProp(errObj, "details", detailsHandle);
           detailsHandle.dispose();
         }
@@ -244,9 +282,10 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       entry.dispose();
       drainJobs();
     } catch (err) {
-      postFail({ message: capStr(err?.message || String(err), workerData.maxErrorMessageChars) });
+      recordFail({ message: capStr(err?.message || String(err), workerData.maxErrorMessageChars) });
+      cleanupAndEmitIfDone();
     }
-  });
+  }
 
   const cObj = vm.newObject();
   const bindHost = (name, kind) => {
@@ -266,7 +305,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
         sleepCount += 1;
         const callId = nextCallId++;
         pending.set(callId, deferred);
-        outboundQueue.push({ kind, callId, ms: vm.getNumber(argHandle) });
+        outboundQueue.push({ kind, runId, callId, ms: vm.getNumber(argHandle) });
         return deferred.handle;
       }
       if (opCount >= workerData.maxOps) {
@@ -295,7 +334,7 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
       }
       const callId = nextCallId++;
       pending.set(callId, deferred);
-      outboundQueue.push({ kind, callId, method: name, arg });
+      outboundQueue.push({ kind, runId, callId, method: name, arg });
       return deferred.handle;
     });
     vm.setProp(cObj, name, fn);
@@ -324,83 +363,109 @@ newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant
     if (logBytes + byteLen > workerData.maxLogBytes) return;
     logCount += 1;
     logBytes += byteLen;
-    parentPort.postMessage({ kind: "log", line });
+    parentPort.postMessage({ kind: "log", runId, line });
   });
   for (const lvl of ["log", "info", "warn", "error"]) vm.setProp(consoleObj, lvl, logFn);
   vm.setProp(vm.global, "console", consoleObj);
   logFn.dispose();
   consoleObj.dispose();
 
-  vm.unwrapResult(vm.evalCode(workerData.guestHelpers, "helpers.js")).dispose();
+  activeRun = { runId, onRes };
+  try {
+    vm.unwrapResult(vm.evalCode(workerData.guestHelpers, "helpers.js")).dispose();
 
-  const evalRes = vm.evalCode("(async () => {\\n" + workerData.code + "\\n})()", "script.js");
-  if (evalRes.error) {
-    const dumped = safeDumpError(evalRes.error);
-    evalRes.error.dispose();
-    postFail(dumped);
-    return;
-  }
-  const promiseHandle = evalRes.value;
-  const onOk = vm.newFunction("onOk", (resultHandle) => {
-    if (donePosted) return;
-    if (interrupted) {
-      postFail({ code: "action_timeout", message: "Computer script interrupted." });
+    const evalRes = vm.evalCode("(async () => {\\n" + msg.code + "\\n})()", "script.js");
+    if (evalRes.error) {
+      const dumped = safeDumpError(evalRes.error);
+      evalRes.error.dispose();
+      recordFail(dumped);
+      cleanupAndEmitIfDone();
       return;
     }
-    if (pending.size > 0) {
-      postFail({
-        code: "invalid_argument",
-        message:
-          "Computer script returned with " + pending.size
-          + " in-flight c.* call(s); await every c.* call before returning.",
-      });
-      return;
-    }
-    const ser = stringifyGuest(resultHandle, workerData.maxResultBytes);
-    if (!ser.ok) {
-      if (ser.interrupted) {
-        postFail({ code: "action_timeout", message: "Computer script timed out while serializing return value." });
+    const promiseHandle = evalRes.value;
+    const onOk = vm.newFunction("onOk", (resultHandle) => {
+      if (donePayload) return;
+      if (interrupted) {
+        recordFail({ code: "action_timeout", message: "Computer script interrupted." });
         return;
       }
-      if (ser.tooLarge) {
-        postFail({
+      if (pending.size > 0) {
+        recordFail({
           code: "invalid_argument",
           message:
-            "Computer script return value (" + ser.tooLarge + " bytes) exceeds "
-            + workerData.maxResultBytes + " byte limit.",
-          hint: "Return only the concise fields/tokens you need instead of full raw trees or large buffers.",
+            "Computer script returned with " + pending.size
+            + " in-flight c.* call(s); await every c.* call before returning.",
         });
         return;
       }
-      postFail({
-        code: "invalid_argument",
-        message: "Script return value must be JSON-serializable within sandbox memory limits.",
-      });
+      const ser = stringifyGuest(resultHandle, workerData.maxResultBytes);
+      if (!ser.ok) {
+        if (ser.interrupted) {
+          recordFail({
+            code: "action_timeout",
+            message: "Computer script timed out while serializing return value.",
+          });
+          return;
+        }
+        if (ser.tooLarge) {
+          recordFail({
+            code: "invalid_argument",
+            message:
+              "Computer script return value (" + ser.tooLarge + " bytes) exceeds "
+              + workerData.maxResultBytes + " byte limit.",
+            hint: "Return only the concise fields/tokens you need instead of full raw trees or large buffers.",
+          });
+          return;
+        }
+        recordFail({
+          code: "invalid_argument",
+          message: "Script return value must be JSON-serializable within sandbox memory limits.",
+        });
+        return;
+      }
+      recordDone({ kind: "done", runId, ok: true, value: JSON.parse(ser.json) });
+    });
+    const onErr = vm.newFunction("onErr", (errHandle) => {
+      recordFail(safeDumpError(errHandle));
+    });
+    const thenRes = vm.callFunction(nativePromiseThen, promiseHandle, onOk, onErr);
+    onOk.dispose();
+    onErr.dispose();
+    promiseHandle.dispose();
+    if (thenRes.error) {
+      const dumped = safeDumpError(thenRes.error);
+      thenRes.error.dispose();
+      recordFail(dumped);
+      cleanupAndEmitIfDone();
       return;
     }
-    donePosted = true;
-    outboundQueue.length = 0;
-    parentPort.postMessage({ kind: "done", ok: true, value: JSON.parse(ser.json) });
-  });
-  const onErr = vm.newFunction("onErr", (errHandle) => {
-    postFail(safeDumpError(errHandle));
-  });
-  const thenRes = vm.callFunction(nativePromiseThen, promiseHandle, onOk, onErr);
-  onOk.dispose();
-  onErr.dispose();
-  promiseHandle.dispose();
-  if (thenRes.error) {
-    const dumped = safeDumpError(thenRes.error);
-    thenRes.error.dispose();
-    postFail(dumped);
+    thenRes.value.dispose();
+    drainJobs();
+  } catch (err) {
+    recordFail({ message: capStr(err?.message || String(err), workerData.maxErrorMessageChars) });
+    cleanupAndEmitIfDone();
+  }
+}
+
+parentPort.on("message", (msg) => {
+  if (!msg) return;
+  if (msg.kind === "res") {
+    if (activeRun && msg.runId === activeRun.runId) activeRun.onRes(msg);
     return;
   }
-  thenRes.value.dispose();
-  drainJobs();
-}).catch((err) => {
-  const rawMsg = String(err?.message || err);
-  const maxChars = workerData.maxErrorMessageChars || 4096;
-  const msg = rawMsg.length > maxChars ? rawMsg.slice(0, maxChars) + "...(truncated)" : rawMsg;
-  parentPort.postMessage({ kind: "done", ok: false, error: { message: msg } });
+  if (msg.kind === "run") {
+    enginePromise.then((QuickJS) => {
+      createRun(QuickJS, msg);
+    }).catch((err) => {
+      const maxChars = workerData.maxErrorMessageChars || 4096;
+      parentPort.postMessage({
+        kind: "done",
+        runId: msg.runId,
+        ok: false,
+        fatal: true,
+        error: { message: capStr(err?.message || String(err), maxChars) },
+      });
+    });
+  }
 });
 `;
