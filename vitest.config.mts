@@ -62,6 +62,8 @@ export default defineConfig({
         "**/bundled/**",
         "**/__mocks__/**",
         "src/web/src/test/fixtures/**",
+        "src/web/src/test/e2e-ui/**/*.journey.ts",
+        "src/web/src/test/e2e-ui/_fixtures/**",
         "**/test-harness.ts",
         "**/react-dom-harness.ts",
         "**/react-dom-setup.ts",
