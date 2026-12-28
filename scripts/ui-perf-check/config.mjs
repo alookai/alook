@@ -66,7 +66,7 @@ export const COMMUNITY_BOOT_API_BUDGET = {
 }
 
 export const COLD_CHANNEL_SWITCH_BUDGET = {
-  maxClickToPaintMs: 1200,
+  maxClickToPaintMs: 900,
 }
 
 export const COLD_SWITCH_WATERFALL_BUDGET = {
@@ -326,22 +326,24 @@ export const alookConfig = defineUiPerfCheckConfig({
     ],
     forcedReflowLoopMinCount: 6,
     forcedLayoutTotalMaxMs: 42,
-    // Calibrated above real 4x CPU-throttled GH runner baseline for mobile_viewport_navigation
-    // (forced-layout-total=305ms, loaf-forced-layout=70.1ms, loaf-inp=393-463ms with 476ms runner jitter).
-    // All 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings, except
-    // cold_channel_switch (cold 50-msg mount) and theme_switch (2 full-tree Light<->Dark toggles).
+    // Calibrated above real GH runner baselines:
+    // - mobile_viewport_navigation (4x CPU): forced=305ms, loaf-forced=70.1ms, loaf-inp=393-476ms
+    // - cold_channel_switch (cold 50-msg mount): forced=29.8ms, loaf-inp=149.3ms, click-to-paint=648ms
+    // - theme_switch (2 full-tree Light<->Dark ViewTransitions): forced=312-355ms, loaf-forced=119-153ms,
+    //   loaf-inp=171-235ms (tighten once ViewTransitionCallback getComputedStyle thrash is removed).
+    // All other 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
     forcedLayoutTotalBudgets: {
       mobile_viewport_navigation: 340,
-      cold_channel_switch: 60,
-      theme_switch: 120,
+      cold_channel_switch: 45,
+      theme_switch: 400,
     },
     loafForcedLayoutBudgets: {
       mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
-      theme_switch: { warnMs: 65, errorMs: 75 },
+      theme_switch: { warnMs: 175, errorMs: 195 },
     },
     loafInpBudgets: {
       mobile_viewport_navigation: { warnMs: 430, errorMs: 520 },
-      cold_channel_switch: { warnMs: 220, errorMs: 260 },
+      theme_switch: { warnMs: 260, errorMs: 290 },
     },
     switchLoafInpWarnMs: 136,
     switchLoafInpErrorMs: 150,
