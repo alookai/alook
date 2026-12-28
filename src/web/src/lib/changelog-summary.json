@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2801",
+    "date": "2026-12-28",
+    "summary": "Mobile Share In, seamless theme switching, and community polish",
+    "highlightCount": 5
+  },
+  {
     "version": "v0.1.127",
     "date": "2026-12-27",
     "summary": "Reliable mobile sign-in, instant network-switch recovery, and smoother Schedule UX",
@@ -298,17 +304,5 @@
     "date": "2026-11-29",
     "summary": "Bidirectional IM bridges with media attachments and faster scroll caching",
     "highlightCount": 3
-  },
-  {
-    "version": "v0.1.75",
-    "date": "2026-11-28",
-    "summary": "Interactive HTML artifact previews, trigger activity logs, and coalesced agent inputs",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.74",
-    "date": "2026-11-28",
-    "summary": "Per-bot direct webhook Triggers and unified private inbox",
-    "highlightCount": 2
   }
 ]

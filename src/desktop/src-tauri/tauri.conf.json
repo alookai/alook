@@ -1,6 +1,6 @@
 {
   "productName": "Alook",
-  "version": "0.1.127",
+  "version": "26.12.2801",
   "identifier": "ai.alook.desktop",
   "build": {
     "devUrl": "http://localhost:3000",

@@ -1,5 +1,18 @@
 [
   {
+    "version": "v26.12.2801",
+    "date": "2026-12-28",
+    "summary": "Mobile Share In, seamless theme switching, and community polish",
+    "highlights": [
+      "Added unified Mobile Share In across iOS (Share Extension with App Group intake), Android (`ACTION_SEND` / `SEND_MULTIPLE`), and a multi-select Share-to picker on Web",
+      "Eliminated Light/Dark theme-switch edge-fade and blur-mask jumps, fixed desktop `System` theme unlocking on macOS, resolved WebKit Settings spacing shifts, and fixed Dark Mode vertical tab styling",
+      "Restored full-width `.markdown-chat` prose, formatted inline quotes cleanly in Task and Forward previews, fixed expanded server-folder bottom bevel clipping, and refined the macOS app icon",
+      "Upgraded channel pinned messages with a floating bar, added timeline hover reply previews, collapsible GenUI cards, Markdown Dashboard widgets, browser Web notifications, and `/badge` SVG endpoints",
+      "Hardened bot runtime status sync, `Hide My Bots` isolation, local/server bot Page DLP egress checks, D1 inbox/task query performance, and Claude Code `--effort` / live session context tracking"
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2801"
+  },
+  {
     "version": "v0.1.127",
     "date": "2026-12-27",
     "summary": "Reliable mobile sign-in, instant network-switch recovery, and smoother Schedule UX",
