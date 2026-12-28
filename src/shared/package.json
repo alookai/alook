@@ -45,6 +45,7 @@
     "./html-preview-rules": "./src/lib/html-preview-rules.ts",
     "./genui-preview": "./src/lib/genui-preview.ts",
     "./genui-parser": "./src/lib/genui-parser.ts",
+    "./genui-evaluator": "./src/lib/genui-evaluator.ts",
     "./redaction": "./src/lib/redaction.ts",
     "./billing": "./src/billing/billing.ts",
     "./native-oauth": "./src/lib/native-oauth-contract.ts",

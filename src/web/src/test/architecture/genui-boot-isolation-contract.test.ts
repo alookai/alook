@@ -9,12 +9,12 @@ const ENTRY_FILES = [
 
 const FORBIDDEN_STATIC_SPECIFIERS = [
   "@alook/shared/genui-parser",
+  "@alook/shared/genui-evaluator",
   "acorn",
   "acorn-jsx",
 ]
 
 const FORBIDDEN_STATIC_LOCAL_FILES = new Set([
-  "lib/community/genui/evaluator.ts",
   "components/community/messages/genui/genui-surface-renderer.tsx",
 ])
 
@@ -80,14 +80,14 @@ describe("GenUI cold-boot / collapsed-reload isolation contract", () => {
       file: "virtual/bad-entry.tsx",
       source: [
         'import { validateGenUiSource } from "@alook/shared/genui-parser"',
-        'import { evaluateGenUiProgram } from "@/lib/community/genui/evaluator"',
-        'import type { GenUiElementNode } from "@/lib/community/genui/evaluator"',
+        'import { evaluateGenUiProgram } from "@alook/shared/genui-evaluator"',
+        'import type { GenUiElementNode } from "@alook/shared/genui-evaluator"',
         "export const x = [validateGenUiSource, evaluateGenUiProgram]",
       ].join("\n"),
     })
     expect(violations).toEqual([
       'virtual/bad-entry.tsx statically imports "@alook/shared/genui-parser"',
-      'virtual/bad-entry.tsx statically imports "lib/community/genui/evaluator.ts"',
+      'virtual/bad-entry.tsx statically imports "@alook/shared/genui-evaluator"',
     ])
   })
 })

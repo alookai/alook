@@ -13,7 +13,11 @@ import { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "@/
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
-import { isGenUiElement, MAX_RENDER_NODES, type GenUiElementNode } from "@/lib/community/genui/evaluator"
+import {
+  isGenUiElement,
+  MAX_RENDER_NODES,
+  type GenUiElementNode,
+} from "@alook/shared/genui-evaluator"
 
 const GAP_CLS: Record<string, string> = { xs: "gap-1.5", sm: "gap-2", md: "gap-3", lg: "gap-4" }
 const ALIGN_CLS: Record<string, string> = { start: "items-start", center: "items-center", end: "items-end" }

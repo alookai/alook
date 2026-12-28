@@ -13,7 +13,7 @@ import {
   isGenUiElement,
   type GenUiElementNode,
   type GenUiHostCapabilities,
-} from "@/lib/community/genui/evaluator"
+} from "@alook/shared/genui-evaluator"
 import { useGenUiSurfaceState } from "@/lib/community/genui/state"
 import type { DecisionCardSubmitHandler } from "../decision-card"
 import { renderGenUiNode } from "./genui-catalog"

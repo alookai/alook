@@ -1,38 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+import { GenUiSurfaceState } from "@alook/shared/genui-evaluator"
 
 const MAX_SURFACE_STATES = 128
 
-export class SurfaceState {
-  readonly values = new Map<string, unknown>()
-  private readonly listeners = new Set<() => void>()
-  mountCount = 0
-
-  init(key: string, initialValue: unknown): unknown {
-    if (!this.values.has(key)) this.values.set(key, initialValue)
-    return this.values.get(key)
-  }
-
-  get(key: string): unknown {
-    return this.values.get(key)
-  }
-
-  set(key: string, next: unknown): void {
-    const prev = this.values.get(key)
-    const resolved = typeof next === "function" ? (next as (current: unknown) => unknown)(prev) : next
-    if (Object.is(prev, resolved) && this.values.has(key)) return
-    this.values.set(key, resolved)
-    for (const listener of this.listeners) listener()
-  }
-
-  subscribe(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => { this.listeners.delete(listener) }
-  }
-}
-
-const surfaceStore = new Map<string, SurfaceState>()
+const surfaceStore = new Map<string, GenUiSurfaceState>()
 
 function evictUnmountedLru(): void {
   if (surfaceStore.size <= MAX_SURFACE_STATES) return
@@ -42,20 +15,20 @@ function evictUnmountedLru(): void {
   }
 }
 
-export function peekOrCreateSurfaceState(surfaceKey: string): SurfaceState {
+export function peekOrCreateSurfaceState(surfaceKey: string): GenUiSurfaceState {
   let state = surfaceStore.get(surfaceKey)
   if (state) {
     surfaceStore.delete(surfaceKey)
     surfaceStore.set(surfaceKey, state)
   } else {
-    state = new SurfaceState()
+    state = new GenUiSurfaceState()
     surfaceStore.set(surfaceKey, state)
     evictUnmountedLru()
   }
   return state
 }
 
-export function acquireSurfaceState(surfaceKey: string): SurfaceState {
+export function acquireSurfaceState(surfaceKey: string): GenUiSurfaceState {
   const state = peekOrCreateSurfaceState(surfaceKey)
   state.mountCount += 1
   evictUnmountedLru()
@@ -69,7 +42,9 @@ export function releaseSurfaceState(surfaceKey: string): void {
   evictUnmountedLru()
 }
 
-export function useGenUiSurfaceState(surfaceKey: string): { surfaceState: SurfaceState; revision: number } {
+export function useGenUiSurfaceState(
+  surfaceKey: string,
+): { surfaceState: GenUiSurfaceState; revision: number } {
   const surfaceState = useMemo(() => peekOrCreateSurfaceState(surfaceKey), [surfaceKey])
   const revisionRef = useRef(0)
 

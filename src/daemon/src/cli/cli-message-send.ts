@@ -314,7 +314,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       throw new CliError("message send --ui: interactive UI cards are not supported in local clone chat");
     }
     const { MAX_GENUI_BYTES, isGenUiFile } = await import("@alook/shared/genui-preview");
-    const { validateGenUiSource } = await import("@alook/shared/genui-parser");
+    const { preflightGenUiSource } = await import("@alook/shared/genui-evaluator");
     const pathMod = await import("node:path");
     const filename = pathMod.basename(uiFile);
     const contentType = contentTypeFromFilename(filename);
@@ -330,7 +330,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
         `message send --ui: cannot read "${uiFile}" (missing, symlink/non-regular file, or exceeds ${MAX_GENUI_BYTES} bytes)`,
       );
     }
-    const check = validateGenUiSource(source);
+    const check = preflightGenUiSource(source);
     if (!check.ok) {
       throw new CliError(`message send --ui: ${check.error}`, check.hint);
     }

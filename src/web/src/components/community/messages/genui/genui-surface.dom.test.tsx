@@ -15,7 +15,7 @@ import {
 } from "@/lib/community/media/genui-source-cache"
 import * as storage from "@/lib/query-cache-store"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
-import * as evaluatorMod from "@/lib/community/genui/evaluator"
+import * as evaluatorMod from "@alook/shared/genui-evaluator"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { BotApprovalCard } from "../../social/bot-approval-card"
 import { Message } from "../message"
