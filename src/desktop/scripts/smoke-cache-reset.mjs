@@ -303,8 +303,47 @@ async function probeOnce(smokeDir, bus, proc, timeoutMs = 4_000) {
   return outcome.report;
 }
 
-function hasHeadBuild(probe, expectedBuildId) {
-  return probe.buildId === expectedBuildId && probe.buildIdSource === "meta";
+export function hasHeadBuild(probe, expectedBuildId) {
+  return probe.buildId === expectedBuildId;
+}
+
+export function isPrevReleaseControlled(probe, expectedBuildId) {
+  return (
+    probe.buildId === expectedBuildId &&
+    probe.hasController &&
+    probe.controllerVersion?.buildId === expectedBuildId &&
+    probe.ls === LS_VALUE
+  );
+}
+
+export async function ensurePrevReleaseControlled(
+  smokeDir,
+  bus,
+  proc,
+  controller,
+  label,
+  expectedBuildId,
+  options = {},
+) {
+  const waitFn = options.waitForCondition ?? waitForCondition;
+  const actionFn = options.sendAction ?? sendAction;
+  const logger = options.log ?? log;
+  const claimTimeoutMs = options.claimTimeoutMs ?? 3_000;
+  const reloadTimeoutMs = options.reloadTimeoutMs ?? ACTION_TIMEOUT_MS;
+  const predicate = (probe) => isPrevReleaseControlled(probe, expectedBuildId);
+  const stepLabel = `${label} PrevRelease SW controlling /c`;
+  try {
+    return await waitFn(smokeDir, bus, proc, controller, stepLabel, predicate, claimTimeoutMs);
+  } catch (error) {
+    const message = String(error?.message ?? error);
+    if (!message.startsWith("Timed out after ")) {
+      throw error;
+    }
+    const summary = message.split("\n")[0];
+    logger(`${label}: SW not claimed within ${claimTimeoutMs}ms; falling back to reload-c (${summary})`);
+  }
+  await actionFn(smokeDir, "reload-c");
+  return await waitFn(smokeDir, bus, proc, controller, stepLabel, predicate, reloadTimeoutMs);
 }
 
 async function waitForCondition(smokeDir, bus, proc, controller, label, predicate, timeoutMs) {
@@ -315,9 +354,6 @@ async function waitForCondition(smokeDir, bus, proc, controller, label, predicat
       const probe = await probeOnce(smokeDir, bus, proc, Math.min(3_000, Math.max(500, deadline - Date.now())));
       lastProbe = probe;
       if (probe.event === "probe" && predicate(probe)) {
-        if (probe.buildIdSource === "boot-script") {
-          log(`${label}: resolved buildId=${probe.buildId} via boot-script fallback (meta detached)`);
-        }
         return probe;
       }
     } catch (error) {
@@ -334,12 +370,27 @@ async function waitForCondition(smokeDir, bus, proc, controller, label, predicat
   );
 }
 
-async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus, controller, label) {
+export async function seedPrevRelease(
+  binaryPath,
+  smokeDir,
+  runId,
+  port,
+  releases,
+  bus,
+  controller,
+  label,
+  options = {},
+) {
+  const launch = options.launchDesktop ?? launchDesktop;
+  const wait = options.waitForCondition ?? waitForCondition;
+  const evalScript = options.sendEval ?? sendEval;
+  const action = options.sendAction ?? sendAction;
+  const settleMs = options.settleMs ?? 600;
   controller.setRelease("PrevRelease", { seedCookies: true });
   controller.resetCounters();
-  const proc = launchDesktop(binaryPath, smokeDir, runId, port, label);
+  const proc = launch(binaryPath, smokeDir, runId, port, label);
   try {
-    const seeded = await waitForCondition(
+    const seeded = await wait(
       smokeDir,
       bus,
       proc,
@@ -353,34 +404,29 @@ async function seedPrevRelease(binaryPath, smokeDir, runId, port, releases, bus,
       LAUNCH_TIMEOUT_MS,
     );
     const lsWait = bus.waitReport("action:seed-ls", 10_000);
-    await sendEval(smokeDir, buildSeedLsScript());
+    await evalScript(smokeDir, buildSeedLsScript());
     const lsOutcome = await Promise.race([
       lsWait.then((report) => ({ kind: "report", report })),
       proc.exitPromise.then((exit) => ({ kind: "exit", exit })),
     ]);
     assert.equal(lsOutcome.kind, "report", `${label}: process exited while seeding localStorage`);
 
-    // Reload /c once so PrevRelease SW actively controls the document before exit.
-    await sendAction(smokeDir, "reload-c");
-    const controlled = await waitForCondition(
+    // Wait briefly for clients.claim(); only reload /c if the SW has not claimed this window.
+    const controlled = await ensurePrevReleaseControlled(
       smokeDir,
       bus,
       proc,
       controller,
-      `${label} PrevRelease SW controlling /c`,
-      (probe) =>
-        probe.buildId === releases.PrevRelease.mainBuildId &&
-        probe.hasController &&
-        probe.controllerVersion?.buildId === releases.PrevRelease.mainBuildId &&
-        probe.ls === LS_VALUE,
-      ACTION_TIMEOUT_MS,
+      label,
+      releases.PrevRelease.mainBuildId,
+      { waitForCondition: wait, sendAction: action, claimTimeoutMs: options.claimTimeoutMs },
     );
     assertNoUpdateFailure(label, controlled);
     log(
       `${label}: PrevRelease (${releases.PrevRelease.tag ?? "prev"} / ${seeded.buildId.slice(0, 8)}) seeded with active SW controller + HttpOnly & JS cookies + localStorage`,
     );
 
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
     const exit = await proc.stopGracefully();
     assert.equal(exit.code, 0, `${label} exited with ${JSON.stringify(exit)}`);
   } catch (error) {
@@ -812,11 +858,6 @@ async function main() {
       releases.Nplus1.mainBuildId,
       `Case 1a (Desktop upgrade auto-clear): expected immediate HEAD Nplus1 (${releases.Nplus1.mainBuildId}), got ${case1a.buildId} (probe=${JSON.stringify(case1a)})`,
     );
-    assert.equal(
-      case1a.buildIdSource,
-      "meta",
-      `Case 1a (Desktop upgrade auto-clear): expected HEAD meta[name=alook-web-build], got ${JSON.stringify(case1a)}`,
-    );
     assert.notEqual(
       case1a.controllerVersion?.buildId,
       releases.PrevRelease.mainBuildId,
@@ -854,7 +895,40 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`[desktop-webview-smoke] FAILED: ${error.stack || error}`);
-  process.exit(1);
-});
+export function normalizeEntryPath(
+  filePath,
+  platform = process.platform,
+  realpathFn = fs.realpathSync.native,
+) {
+  const resolved = path.resolve(filePath);
+  let canonical = resolved;
+  try {
+    canonical = realpathFn(resolved);
+  } catch {
+    // Keep path.resolve() when target path does not exist on disk.
+  }
+  return platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+export function handleMainFailure(error, exit = process.exit) {
+  console.error(`[desktop-webview-smoke] FAILED: ${error?.stack || error}`);
+  exit(1);
+}
+
+export function runIfMain(
+  metaUrl = import.meta.url,
+  argv1 = process.argv[1],
+  run = main,
+  onError = handleMainFailure,
+  options = {},
+) {
+  if (!argv1) return null;
+  const platform = options.platform ?? process.platform;
+  const realpathFn = options.realpathSync ?? fs.realpathSync.native;
+  const entryPath = normalizeEntryPath(argv1, platform, realpathFn);
+  const modulePath = normalizeEntryPath(fileURLToPath(metaUrl), platform, realpathFn);
+  if (entryPath !== modulePath) return null;
+  return run().catch(onError);
+}
+
+void runIfMain();

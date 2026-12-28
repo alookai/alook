@@ -83,26 +83,20 @@ export function buildProbeScript(probeId) {
     cacheKeys = [];
   }
   const meta = document.querySelector('meta[name="alook-web-build"]');
-  let buildId = meta ? meta.getAttribute("content") : null;
-  let buildIdSource = buildId ? "meta" : null;
+  const buildId = meta ? meta.getAttribute("content") : null;
+  let headDebug;
   if (!buildId) {
-    const scriptRoot = document.head && typeof document.head.querySelectorAll === "function"
-      ? document.head
-      : typeof document.querySelectorAll === "function"
-        ? document
-        : null;
-    if (scriptRoot) {
-      for (const script of Array.from(scriptRoot.querySelectorAll("script"))) {
-        const text = script && typeof script.textContent === "string" ? script.textContent : "";
-        if (!text.includes("alook:business-schema-update-attempt")) continue;
-        const match = /\\blet\\s+B="([a-zA-Z0-9_-]{1,128})"/.exec(text);
-        if (match) {
-          buildId = match[1];
-          buildIdSource = "boot-script";
-          break;
-        }
-      }
-    }
+    const allScripts = Array.from(document.querySelectorAll("script"));
+    headDebug = {
+      hasHead: Boolean(document.head),
+      headChildren: document.head?.children?.length ?? 0,
+      metaCount: document.querySelectorAll("meta").length,
+      headScripts: document.head ? document.head.querySelectorAll("script").length : 0,
+      docBuildScripts: allScripts.filter((s) => {
+        const t = s?.textContent ?? "";
+        return t.includes("alook:business-schema-update-attempt") || t.includes("alook-web-build");
+      }).length,
+    };
   }
   const bodyText = (document.body && document.body.innerText) || "";
   const overlayEl = document.querySelector('[data-testid="business-schema-update"]');
@@ -122,9 +116,9 @@ export function buildProbeScript(probeId) {
       event: "probe",
       probeId,
       buildId,
-      buildIdSource,
       readyState: typeof document.readyState === "string" ? document.readyState : null,
       hydrated: Boolean(window.__ALOOK_HYDRATED__),
+      ...(headDebug ? { headDebug } : {}),
       controllerVersion,
       controllerScriptURL,
       activeWorkerVersion,

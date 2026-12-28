@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { matchesGlob, resolve } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { resolvePlaywrightVersion } from "../runners/e2e-shards.mjs"
 import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
 import { WEB_TYPECHECK_SHARDS } from "../runners/run-web-typecheck.mjs"
@@ -3609,12 +3609,14 @@ describe("Release upgrade gate contract", () => {
       swReject?: boolean
       cachesReject?: boolean
       metaContent?: string | null
+      metaCount?: number
       headScripts?: string[]
       bodyScripts?: string[]
       hydrated?: boolean
     } = {}) => {
       const reports: Array<Record<string, unknown>> = []
       const toScriptNodes = (scripts?: string[]) => (scripts ?? []).map((textContent) => ({ textContent }))
+      const metaNodes = Array.from({ length: overrides.metaCount ?? (overrides.metaContent ? 1 : 0) })
       const ctx = {
         setTimeout,
         clearTimeout,
@@ -3648,15 +3650,23 @@ describe("Release upgrade gate contract", () => {
         document: {
           readyState: "complete",
           head: overrides.headScripts !== undefined
-            ? { querySelectorAll: (s: string) => (s === "script" ? toScriptNodes(overrides.headScripts) : []) }
+            ? {
+                children: [...metaNodes, ...toScriptNodes(overrides.headScripts)],
+                querySelectorAll: (s: string) => (s === "script" ? toScriptNodes(overrides.headScripts) : []),
+              }
             : undefined,
           body: { innerText: "" },
           querySelector: (s: string) =>
             s === 'meta[name="alook-web-build"]' && overrides.metaContent
               ? { getAttribute: () => overrides.metaContent }
               : null,
-          querySelectorAll: (s: string) =>
-            s === "script" ? toScriptNodes([...(overrides.headScripts ?? []), ...(overrides.bodyScripts ?? [])]) : [],
+          querySelectorAll: (s: string) => {
+            if (s === "script") {
+              return toScriptNodes([...(overrides.headScripts ?? []), ...(overrides.bodyScripts ?? [])])
+            }
+            if (s === "meta") return metaNodes
+            return []
+          },
         },
         localStorage: { getItem: () => null },
         location: { href: "http://127.0.0.1/c" },
@@ -3690,8 +3700,8 @@ describe("Release upgrade gate contract", () => {
       cacheKeys: null,
     })
 
-    // Pin boot-script fallback against real buildPreHydrationBootGuardScript()
-    // (React 19 clearContainer detaches <meta> while keeping <script>).
+    // Build identity comes strictly from meta[name="alook-web-build"] (never boot-script fallback);
+    // when missing, stay fail-closed (buildId: null) and attach compact headDebug diagnostics.
     const { buildPreHydrationBootGuardScript } = await import("../../../src/web/src/lib/web-build")
     const realBootScript = buildPreHydrationBootGuardScript("0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2", 26)
     const metaProbe = (await runProbe({
@@ -3701,32 +3711,237 @@ describe("Release upgrade gate contract", () => {
     }))[0]
     expect(metaProbe).toMatchObject({
       buildId: "head-build-1",
-      buildIdSource: "meta",
       readyState: "complete",
       hydrated: true,
     })
-    expect((await runProbe({
+    expect(metaProbe).not.toHaveProperty("headDebug")
+    const missingMetaWithHead = (await runProbe({
       metaContent: null,
+      metaCount: 2,
       headScripts: ['let B="unrelated"', realBootScript],
-      bodyScripts: ['let B="body-noise"'],
+      bodyScripts: ['self.__next_f.push([1,"alook-web-build"])'],
       hydrated: true,
-    }))[0]).toMatchObject({
-      buildId: "0488b0a9-9c0b-421a-8afd-47a6f1ed2ea2",
-      buildIdSource: "boot-script",
-      hydrated: true,
-    })
-    // Head-first scan ignores body-only flight scripts when head exists;
-    // trapped meta wins; missing sentinel stays fail-closed.
-    expect((await runProbe({ metaContent: null, headScripts: [], bodyScripts: [realBootScript] }))[0]).toMatchObject({
+    }))[0]
+    expect(missingMetaWithHead).toMatchObject({
       buildId: null,
-      buildIdSource: null,
+      hydrated: true,
+      headDebug: {
+        hasHead: true,
+        headChildren: 4,
+        metaCount: 2,
+        headScripts: 2,
+        docBuildScripts: 2,
+      },
+    })
+    const missingMetaNoHead = (await runProbe({
+      metaContent: null,
+      bodyScripts: [realBootScript],
+    }))[0]
+    expect(missingMetaNoHead).toMatchObject({
+      buildId: null,
+      headDebug: {
+        hasHead: false,
+        headChildren: 0,
+        metaCount: 0,
+        headScripts: 0,
+        docBuildScripts: 1,
+      },
     })
     expect((await runProbe({ metaContent: "TRAPPED_STALE_SHELL", headScripts: [realBootScript] }))[0]).toMatchObject({
       buildId: "TRAPPED_STALE_SHELL",
-      buildIdSource: "meta",
     })
 
+    const smokeCli = await import("../../../src/desktop/scripts/smoke-cache-reset.mjs")
     const serverMod = await import("../../../src/desktop/scripts/smoke-cache-reset-server.mjs")
+    expect(smokeCli.hasHeadBuild({ buildId: "b-1" }, "b-1")).toBe(true)
+    expect(smokeCli.hasHeadBuild({ buildId: "b-2" }, "b-1")).toBe(false)
+    const validCtrl = {
+      buildId: "prev-1",
+      hasController: true,
+      controllerVersion: { buildId: "prev-1" },
+      ls: serverMod.LS_VALUE,
+    }
+    expect(smokeCli.isPrevReleaseControlled(validCtrl, "prev-1")).toBe(true)
+    expect(smokeCli.isPrevReleaseControlled({ ...validCtrl, hasController: false }, "prev-1")).toBe(false)
+    expect(smokeCli.isPrevReleaseControlled({ ...validCtrl, buildId: null }, "prev-1")).toBe(false)
+    expect(smokeCli.isPrevReleaseControlled({ ...validCtrl, ls: "wrong" }, "prev-1")).toBe(false)
+
+    // Already claimed via clients.claim() skips redundant reload-c.
+    const actionsClaimed: string[] = []
+    const claimedResult = await smokeCli.ensurePrevReleaseControlled(
+      "/tmp/smoke", {}, {}, {}, "suite1-seed-prev", "prev-1",
+      {
+        waitForCondition: async (
+          _d: string, _b: unknown, _p: unknown, _c: unknown, _l: string,
+          pred: (p: unknown) => boolean, ms: number,
+        ) => {
+          expect(ms).toBe(3_000)
+          expect(pred(validCtrl)).toBe(true)
+          return validCtrl
+        },
+        sendAction: async (_d: string, action: string) => { actionsClaimed.push(action) },
+      },
+    )
+    expect(claimedResult).toEqual(validCtrl)
+    expect(actionsClaimed).toEqual([])
+
+    // Unclaimed document times out initial claim wait, logs diagnostic summary, and falls back to reload-c once.
+    const actionsFallback: string[] = []
+    const fallbackLogs: string[] = []
+    const timeouts: number[] = []
+    let waitCalls = 0
+    const fallbackResult = await smokeCli.ensurePrevReleaseControlled(
+      "/tmp/smoke", {}, {}, {}, "suite1-seed-prev", "prev-1",
+      {
+        claimTimeoutMs: 120,
+        reloadTimeoutMs: 900,
+        log: (msg: string) => { fallbackLogs.push(msg) },
+        waitForCondition: async (
+          _d: string, _b: unknown, _p: unknown, _c: unknown, _l: string, _pred: unknown, ms: number,
+        ) => {
+          waitCalls += 1
+          timeouts.push(ms)
+          if (waitCalls === 1) {
+            throw new Error("Timed out after 120ms waiting for suite1. Last probe={\"hasController\":false}\nextra")
+          }
+          return validCtrl
+        },
+        sendAction: async (_d: string, action: string) => { actionsFallback.push(action) },
+      },
+    )
+    expect(fallbackResult).toEqual(validCtrl)
+    expect(actionsFallback).toEqual(["reload-c"])
+    expect(timeouts).toEqual([120, 900])
+    expect(fallbackLogs).toHaveLength(1)
+    expect(fallbackLogs[0]).toContain("falling back to reload-c")
+    expect(fallbackLogs[0]).toContain("Last probe={\"hasController\":false}")
+    expect(fallbackLogs[0]).not.toContain("extra")
+
+    // Non-timeout errors (process exit or filesystem EACCES) propagate immediately without calling reload-c.
+    for (const errMsg of [
+      "Desktop process exited unexpectedly during probe p-3",
+      "EACCES: permission denied, open '/tmp/smoke/trigger-eval'",
+    ]) {
+      const actionsErr: string[] = []
+      const logsErr: string[] = []
+      await expect(smokeCli.ensurePrevReleaseControlled(
+        "/tmp/smoke", {}, {}, {}, "suite1-seed-prev", "prev-1",
+        {
+          log: (msg: string) => { logsErr.push(msg) },
+          waitForCondition: async () => { throw new Error(errMsg) },
+          sendAction: async (_d: string, action: string) => { actionsErr.push(action) },
+        },
+      )).rejects.toThrow(errMsg)
+      expect(actionsErr).toEqual([])
+      expect(logsErr).toEqual([])
+    }
+
+    // End-to-end seedPrevRelease seeds localStorage and exits cleanly without reload-c when claimed.
+    const seedActions: string[] = []
+    const seedProbe = {
+      ...validCtrl,
+      activeWorkerVersion: { buildId: "prev-1" },
+      cacheKeys: ["alook-public-precache-v1"],
+      failedTextVisible: false,
+      tryAgainVisible: false,
+      overlayVisible: false,
+    }
+    let stoppedCount = 0
+    await smokeCli.seedPrevRelease(
+      "/bin/alook-desktop",
+      "/tmp/smoke",
+      "run1",
+      49242,
+      { PrevRelease: { tag: "v26.12.2802", mainBuildId: "prev-1" } },
+      { waitReport: async () => ({ event: "probe", probeId: "action:seed-ls", ls: serverMod.LS_VALUE }) },
+      { setRelease: () => {}, resetCounters: () => {} },
+      "suite1-seed-prev",
+      {
+        settleMs: 0,
+        launchDesktop: () => ({
+          exitPromise: new Promise(() => {}),
+          stopGracefully: async () => {
+            stoppedCount += 1
+            return { code: 0, signal: null }
+          },
+          forceStop: async () => {},
+        }),
+        waitForCondition: async (
+          _d: string, _b: unknown, _p: unknown, _c: unknown, _l: string, pred: (p: unknown) => boolean,
+        ) => {
+          expect(pred(seedProbe)).toBe(true)
+          return seedProbe
+        },
+        sendEval: async () => {},
+        sendAction: async (_d: string, action: string) => { seedActions.push(action) },
+      },
+    )
+    expect(seedActions).toEqual([])
+    expect(stoppedCount).toBe(1)
+
+    // Entrypoint guard handles real symlinks, Windows case differences, missing argv1, and non-matching paths.
+    const { symlinkSync } = await import("node:fs")
+    const { pathToFileURL } = await import("node:url")
+    const fakePath = resolve(import.meta.dirname, "fake-smoke-entry.mjs")
+    const fakeUrl = pathToFileURL(fakePath).href
+    let ran = 0
+    expect(smokeCli.runIfMain(fakeUrl, "", async () => { ran += 1 })).toBeNull()
+    expect(smokeCli.runIfMain(fakeUrl, "/tmp/other.mjs", async () => { ran += 1 })).toBeNull()
+    expect(ran).toBe(0)
+    const caught: unknown[] = []
+    await smokeCli.runIfMain(
+      fakeUrl,
+      fakePath,
+      async () => {
+        ran += 1
+        throw new Error("cli-boom")
+      },
+      (e: unknown) => {
+        caught.push(e)
+      },
+    )
+    expect(ran).toBe(1)
+    expect(String(caught[0])).toContain("cli-boom")
+
+    // Real filesystem symlink (analogous to macOS /var -> /private/var) still invokes run().
+    const symDir = mkdtempSync(resolve(tmpdir(), "smoke-entry-sym-"))
+    try {
+      const targetFile = resolve(symDir, "real-smoke.mjs")
+      const linkFile = resolve(symDir, "linked-smoke.mjs")
+      writeFileSync(targetFile, "")
+      symlinkSync(targetFile, linkFile)
+      let symRan = 0
+      await smokeCli.runIfMain(pathToFileURL(targetFile).href, linkFile, async () => { symRan += 1 })
+      expect(symRan).toBe(1)
+    } finally {
+      rmSync(symDir, { recursive: true, force: true })
+    }
+
+    // Windows drive/directory case mismatch still invokes run() under win32 normalization.
+    let winRan = 0
+    await smokeCli.runIfMain(
+      pathToFileURL("/work/Smoke-Cache-Reset.mjs").href,
+      "/WORK/smoke-cache-reset.mjs",
+      async () => { winRan += 1 },
+      () => {},
+      { platform: "win32", realpathSync: (p: string) => p },
+    )
+    expect(winRan).toBe(1)
+    expect(
+      smokeCli.normalizeEntryPath("/WORK/Smoke.mjs", "win32", (p: string) => p),
+    ).toBe(
+      smokeCli.normalizeEntryPath("/work/smoke.mjs", "win32", (p: string) => p),
+    )
+
+    const exitCodes: number[] = []
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      smokeCli.handleMainFailure(new Error("fatal-smoke"), (code: number) => { exitCodes.push(code) })
+    } finally {
+      errSpy.mockRestore()
+    }
+    expect(exitCodes).toEqual([1])
+
     const seedReports: Array<Record<string, unknown>> = []
     const lsStore = new Map<string, string>()
     vm.runInNewContext(probes.buildSeedLsScript(), {
