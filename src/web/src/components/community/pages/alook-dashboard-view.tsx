@@ -64,6 +64,7 @@ const tipRow = (label: string, formatted: string) => (
   </div>
 )
 
+const SAFE_HTTP_SCHEME_RE = /^https?:\/\//i
 const SAFE_EXTERNAL_SCHEME_RE = /^(https?:\/\/|mailto:)/i
 const DASHBOARD_MD_REMARK_PLUGINS: PluggableList = [
   ...cjk.remarkPluginsBefore,
@@ -90,16 +91,31 @@ const DASHBOARD_MD_COMPONENTS: StreamdownComponents = {
       return <>{children}</>
     }
     const normalized = trimmed.replace(SAFE_EXTERNAL_SCHEME_RE, (scheme) => scheme.toLowerCase())
-    return (
-      <MessageExternalLink href={normalized} target="_blank" rel="noopener noreferrer">
-        {children}
-      </MessageExternalLink>
-    )
+    if (SAFE_HTTP_SCHEME_RE.test(normalized)) {
+      return (
+        <MessageExternalLink href={normalized} target="_blank" rel="noopener noreferrer">
+          {children}
+        </MessageExternalLink>
+      )
+    }
+    return <MessageExternalLink href={normalized}>{children}</MessageExternalLink>
   },
   img: ({ src, alt }) => {
     const trimmed = typeof src === "string" ? src.trim() : ""
-    if (!isSafeDocUrl(trimmed, false)) return null
-    return <img src={trimmed} alt={typeof alt === "string" ? alt : ""} loading="lazy" decoding="async" />
+    const altText = typeof alt === "string" ? alt : ""
+    if (!SAFE_HTTP_SCHEME_RE.test(trimmed) || !isSafeDocUrl(trimmed, false)) {
+      return altText ? <>{altText}</> : null
+    }
+    const normalized = trimmed.replace(SAFE_HTTP_SCHEME_RE, (scheme) => scheme.toLowerCase())
+    return (
+      <img
+        src={normalized}
+        alt={altText}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+      />
+    )
   },
   hr: () => <Separator className="my-3.5" />,
   pre: ({ node, children }) => {

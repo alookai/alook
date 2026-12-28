@@ -149,8 +149,8 @@ describe("AlookDashboardView", () => {
       "",
       "**North America** beat target with *steady* ~~legacy~~ `1.7%` churn.",
       "",
-      // cjk-fixture
-      "中文**加粗！**与~~删除！~~混排，参见 [Playbook](https://alook.ai/blog) 和 [Ops](mailto:ops@alook.ai)。",
+      "中文**加粗！**与~~删除！~~混排，" // cjk-fixture
+        + "参见 [Playbook](https://alook.ai/blog) 和 [Ops](mailto:ops@alook.ai)。", // cjk-fixture
       "",
       "- **NA**: cleared target",
       "- **EU**: closing gap",
@@ -210,6 +210,9 @@ describe("AlookDashboardView", () => {
     const safeImg = root.querySelector("img")
     expect(safeImg?.getAttribute("src")).toBe("https://alook.ai/diagram.png")
     expect(safeImg?.getAttribute("alt")).toBe("Chart")
+    expect(safeImg?.getAttribute("referrerpolicy")).toBe("no-referrer")
+    expect(safeImg?.getAttribute("loading")).toBe("lazy")
+    expect(safeImg?.getAttribute("decoding")).toBe("async")
 
     const tableScroll = root.querySelector("table")?.closest('[data-slot="scroll-area-viewport"]')
     expect(tableScroll?.className).toContain("scroll-fade-x")
@@ -228,8 +231,8 @@ describe("AlookDashboardView", () => {
     expect(links[0]?.getAttribute("target")).toBe("_blank")
     expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer")
     expect(links[1]?.getAttribute("href")).toBe("mailto:ops@alook.ai")
-    expect(links[1]?.getAttribute("target")).toBe("_blank")
-    expect(links[1]?.getAttribute("rel")).toBe("noopener noreferrer")
+    expect(links[1]?.getAttribute("target")).toBeNull()
+    expect(links[1]?.getAttribute("rel")).toBeNull()
   })
 
   it("blocks XSS HTML injection and unsafe or non-external links while keeping plain text intact", () => {
@@ -238,7 +241,10 @@ describe("AlookDashboardView", () => {
       "",
       'Inline <img src="x" onerror="window.__xss=2"> raw tag.',
       "",
-      "[js](javascript:alert(1)) [data](data:text/html,boom) [rel](/c/channels) [hash](#top) ![bad](javascript:alert(1))",
+      "[js](javascript:alert(1)) [data](data:text/html,boom) [rel](/c/channels) [hash](#top)",
+      "",
+      "![me](/api/community/me) ![proto](//evil.example/x.png) ![dataimg](data:image/png;base64,AA==)",
+      "![bad](javascript:alert(1)) ![](https://alook.ai/c/preview)",
     ].join("\n")
 
     const content: DashboardContent = {
@@ -261,6 +267,10 @@ describe("AlookDashboardView", () => {
     expect(hostileRoot.textContent).toContain("data")
     expect(hostileRoot.textContent).toContain("rel")
     expect(hostileRoot.textContent).toContain("hash")
+    expect(hostileRoot.textContent).toContain("me")
+    expect(hostileRoot.textContent).toContain("proto")
+    expect(hostileRoot.textContent).toContain("dataimg")
+    expect(hostileRoot.textContent).toContain("bad")
 
     const plainRoot = roots[1]!
     const paragraphs = Array.from(plainRoot.querySelectorAll("p")).map((p) => p.textContent)
