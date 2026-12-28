@@ -11,13 +11,16 @@ import {
 import { queries, withD1Retry } from "@alook/shared/db"
 import { preparePagePublication } from "@alook/shared/page-publish"
 import { flattenError } from "zod"
+import { recordAnalyticsEvent } from "./analytics"
 import { applyBotAckCursors, mergeAckCursorResults } from "./bot-inbox-ack"
+import { resolveBotSendMentionHint } from "./bot-mention-hint"
 import { createMessageWithThread } from "./create-channels"
 import { fanOutToUsers } from "./fanout"
 import {
   CLIENT_NONCE_CONFLICT_ERROR,
   createCommunityMessage,
   getCommunityMessageReplay,
+  type ApiMentionResolution,
 } from "./message-create"
 import {
   buildLocalWakePrefetch,
@@ -247,6 +250,46 @@ async function executeBotMessageDelivery(
     }
   }
 
+  const resolveMentionHint = async (args: {
+    messageId: string
+    content: string
+    deduped?: boolean
+    skip?: boolean
+    authorProfile?: { name: string; discriminator: string }
+    mentionResolution?: ApiMentionResolution
+  }): Promise<string | undefined> => {
+    if (args.deduped || args.skip || authorKind !== "bot") return undefined
+    try {
+      const outcome = await resolveBotSendMentionHint(db, {
+        authorId: botUserId,
+        authorOwnerUserId: options.ownerUserId,
+        authorHandle: args.authorProfile,
+        target,
+        canonicalRef: resolved.canonicalRef,
+        content: args.content,
+        mentionResolution: args.mentionResolution,
+      })
+      if (!outcome) return undefined
+      recordAnalyticsEvent(env, {
+        kind: "feature",
+        name: "message.mention_hint",
+        ...(options.ownerUserId ? { actorId: options.ownerUserId } : {}),
+        surface: "bot_send",
+        target: target.kind,
+        outcome: "ok",
+        value: outcome.count,
+      })
+      return outcome.hint
+    } catch (error) {
+      log.warn("bot_mention_hint_resolution_failed", {
+        messageId: args.messageId,
+        channelId: target.channelId,
+        error: String(error),
+      })
+      return undefined
+    }
+  }
+
   const botSentResponse = (
     message: unknown,
     extra: {
@@ -254,6 +297,7 @@ async function executeBotMessageDelivery(
       threadId?: string
       localWakes?: unknown
       piggybackAck?: CommunityCliAckResponse
+      hint?: string
     },
   ) =>
     Response.json({
@@ -262,6 +306,7 @@ async function executeBotMessageDelivery(
       ...(extra.threadId !== undefined ? { threadId: extra.threadId } : {}),
       deduped: extra.deduped,
       ...(extra.localWakes ? { localWakes: extra.localWakes } : {}),
+      ...(extra.hint ? { hint: extra.hint } : {}),
       ...(extra.piggybackAck
         ? {
             ackApplied: extra.piggybackAck.applied,
@@ -285,6 +330,9 @@ async function executeBotMessageDelivery(
       clientNonce: body.nonce,
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
+      ...(resolvedChannelAccess?.isPrivate !== undefined
+        ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
+        : {}),
       source: "cli",
       ...(skipOwnerDmAlignment ? { skipAuthorWatermark: true } : {}),
       ...(pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
@@ -645,7 +693,7 @@ async function executeBotMessageDelivery(
     const forumAgentMsgOpts = buildAgentMessageOpts(
       created.deduped ? undefined : created.authorResourceProfile,
     )
-    const [message, localWakes, piggybackAck] = await Promise.all([
+    const [message, localWakes, piggybackAck, hint] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
         db,
         created.message,
@@ -665,12 +713,20 @@ async function executeBotMessageDelivery(
             authorKind,
           ),
       applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
+      resolveMentionHint({
+        messageId: created.message.id,
+        content: body.text,
+        deduped: created.deduped,
+        authorProfile: created.authorResourceProfile,
+        mentionResolution: created.mentionResolution,
+      }),
     ])
     return botSentResponse(message, {
       threadId: created.thread.id,
       deduped: created.deduped,
       localWakes,
       piggybackAck,
+      hint,
     })
   }
 
@@ -797,7 +853,7 @@ async function executeBotMessageDelivery(
     channelRef: target.kind !== "dm" ? resolved.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
-  const [message, localWakes, piggybackAck] = await Promise.all([
+  const [message, localWakes, piggybackAck, hint] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(
       db,
       result.row,
@@ -818,8 +874,21 @@ async function executeBotMessageDelivery(
           localWakePrefetch,
         ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
+    resolveMentionHint({
+      messageId: result.row.id,
+      content: effectiveContent,
+      deduped: result.deduped,
+      skip: Boolean(preparedQuestion),
+      authorProfile: result.authorResourceProfile,
+      mentionResolution: result.mentionResolution,
+    }),
   ])
-  const response = botSentResponse(message, { deduped: result.deduped, localWakes, piggybackAck })
+  const response = botSentResponse(message, {
+    deduped: result.deduped,
+    localWakes,
+    piggybackAck,
+    hint,
+  })
   await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
   return response
 }

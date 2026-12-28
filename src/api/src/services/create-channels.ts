@@ -480,6 +480,7 @@ export type ApiCreateMessageWithThreadResult =
       attachments: CreateMessageSuccess["attachments"]
       authorResourceProfile?: CreateMessageSuccess["authorResourceProfile"]
       attentionIds?: CreateMessageSuccess["attentionIds"]
+      mentionResolution?: CreateMessageSuccess["mentionResolution"]
       broadcast?: CreateMessageSuccess["broadcast"]
       thread: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
       deduped?: boolean
@@ -588,6 +589,7 @@ export async function createMessageWithThread(
       ? { authorResourceProfile: created.authorResourceProfile }
       : {}),
     ...(created.attentionIds ? { attentionIds: created.attentionIds } : {}),
+    ...(created.mentionResolution ? { mentionResolution: created.mentionResolution } : {}),
     ...(created.broadcast ? { broadcast: created.broadcast } : {}),
     thread: childChannel,
     ...(created.deduped ? { deduped: true } : {}),

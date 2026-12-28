@@ -993,6 +993,27 @@ describe("message send PII receipt", () => {
     expect(result).not.toHaveProperty("pii");
     expect(result.error).toContain("channel not aligned");
   });
+
+  it("prints success.hint when API returns an unreachable-mention hint and omits it when absent", async () => {
+    const hint = "@Evan You#6524 is not in this channel and cannot see your message.";
+    const withHint = await runStdin(args, "hi @Evan You#6524", {
+      send: async () => ({ state: "sent", message, hint }),
+    });
+    expect(withHint.success).toEqual({ sent: "/s#0042/general#8", hint });
+
+    const withoutHint = await runStdin(args, "hi", {
+      send: async () => ({ state: "sent", message }),
+    });
+    expect(withoutHint.success).toEqual({ sent: "/s#0042/general#8" });
+    expect(withoutHint.success).not.toHaveProperty("hint");
+
+    const forwardWithHint = await runStdin(
+      ["message", "forward", "--target", "/s#0042/general", "-m", "/s#0042/other#2", "--stdin"],
+      "cc @Evan You#6524",
+      { forward: async () => ({ state: "sent", message, hint }) },
+    );
+    expect(forwardWithHint.success).toEqual({ sent: "/s#0042/general#8", hint });
+  });
 });
 
 describe("message send --force", () => {

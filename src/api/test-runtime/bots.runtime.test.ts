@@ -373,4 +373,143 @@ describe("alook-api bots workerd runtime", () => {
     )
     expect(approveOrphanSs.status).toBe(404)
   })
+
+  it("returns unreachable-mention hint for bot sends in private channel and side thread in workerd", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const ownerSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "HintOwner",
+      tokenPrefix: "rt_hint_owner",
+    })
+    const headers = ownerSession.headers()
+    const machineId = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: ownerSession.user.id,
+      displayName: "Hint Host",
+      hostname: "hint.local",
+      availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+    })
+
+    const createBot = async (name: string) => {
+      const res = await worker.fetch(
+        new Request("https://alook.ai/api/community/bots", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            description: "Mention hint test bot",
+            machineId,
+            runtime: "claude",
+            model: "claude-sonnet-4-6",
+            greet: false,
+          }),
+        }),
+      )
+      expect(res.status).toBe(201)
+      return ((await res.json()) as { bot: { id: string; name: string; discriminator: string } }).bot
+    }
+
+    const senderBot = await createBot("SenderBot")
+    const outsideBot = await createBot("OutsideBot")
+    const senderKey = await queries.communityMachine.mintAgentRunnerKey(primaryDb, {
+      userId: ownerSession.user.id,
+      machineId,
+      agentId: senderBot.id,
+    })
+
+    // Create server + add both bots, create private category + private channel with only owner & senderBot.
+    const srvRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "HintSpace" }),
+      }),
+    )
+    expect(srvRes.status).toBe(201)
+    const server = ((await srvRes.json()) as { server: { id: string; name: string; discriminator: string } }).server
+    for (const botId of [senderBot.id, outsideBot.id]) {
+      await queries.communityMember.addMember(primaryDb, { serverId: server.id, userId: botId, role: "member" })
+    }
+
+    const catRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/servers/${server.id}/categories`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "PrivateVault", private: true }),
+      }),
+    )
+    expect(catRes.status).toBe(201)
+    const catJson = (await catRes.json()) as { id?: string; category?: { id: string } }
+    const category = catJson.category?.id ?? catJson.id!
+
+    const chRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId: server.id, name: "vault", type: "text", categoryId: category }),
+      }),
+    )
+    expect(chRes.status).toBe(201)
+    const chJson = (await chRes.json()) as { id?: string; channel?: { id: string } }
+    const channel = chJson.channel?.id ?? chJson.id!
+    await queries.communityChannel.createChannelMember(primaryDb, {
+      channelId: channel,
+      userId: senderBot.id,
+      addedBy: ownerSession.user.id,
+    })
+
+    const channelRef = `/${server.name}#${server.discriminator}/vault`
+    const botHeaders = {
+      Authorization: `Bearer ${senderKey.runnerKey}`,
+      "Content-Type": "application/json",
+    }
+
+    // 1. Private channel send mentioning outsideBot -> sent + hint naming outsideBot.
+    const sendMissing = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: botHeaders,
+        body: JSON.stringify({
+          channel: channelRef,
+          content: { text: `Paging @${outsideBot.name}#${outsideBot.discriminator} here` },
+        }),
+      }),
+    )
+    expect(sendMissing.status).toBe(200)
+    const sendMissingJson = (await sendMissing.json()) as { state: string; message: { seq: string }; hint?: string }
+    expect(sendMissingJson.state).toBe("sent")
+    expect(sendMissingJson.hint).toBe(
+      `@${outsideBot.name}#${outsideBot.discriminator} is not in this channel and cannot see your message.`,
+    )
+
+    // 2. Private channel send mentioning owner (member) -> sent, NO hint.
+    const sendMember = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: botHeaders,
+        body: JSON.stringify({
+          channel: channelRef,
+          content: { text: `Ping @${ownerSession.user.name}#${ownerSession.user.discriminator}` },
+        }),
+      }),
+    )
+    expect(sendMember.status).toBe(200)
+    expect(((await sendMember.json()) as { hint?: string }).hint).toBeUndefined()
+
+    // 3. Side thread under private channel -> checks parent channel -> hint naming outsideBot.
+    const sendThread = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels/resolve/messages", {
+        method: "POST",
+        headers: botHeaders,
+        body: JSON.stringify({
+          channel: `${channelRef}/#1`,
+          content: { text: `Thread ping @${outsideBot.name}#${outsideBot.discriminator}` },
+        }),
+      }),
+    )
+    expect(sendThread.status).toBe(200)
+    const sendThreadJson = (await sendThread.json()) as { state: string; hint?: string }
+    expect(sendThreadJson.state).toBe("sent")
+    expect(sendThreadJson.hint).toBe(
+      `@${outsideBot.name}#${outsideBot.discriminator} is not in the parent channel and cannot see your message.`,
+    )
+  })
 })

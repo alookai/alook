@@ -1,5 +1,6 @@
 import { buildDecisionCardEmbed, DECISION_CARD_MESSAGE_TYPE, formatDecisionCardSummary, formatHandle, parseNameAndTag, toDecisionCardAgentPayload, type AgentWakeCommand, type DecisionCardAgentPayload, type DecisionCardAssignee, type DecisionCardInput } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import type { ApiEnv } from "../types"
 import type { ApiMessageTarget } from "./message-create"
 import {
   resolvePrefetchedLocalWakes,
@@ -11,6 +12,7 @@ import type { ApiRateLimitEnv } from "./rate-limit"
 
 interface ApiMessageSendEnv extends ApiRateLimitEnv {
   COMMUNITY_MEDIA?: R2Bucket
+  ANALYTICS?: ApiEnv["ANALYTICS"]
 }
 
 export interface ApiMessageSendDeps extends ApiDispatchDeps {
