@@ -573,7 +573,10 @@ function forwardToCommunityMachine(
     })
   }
   for (const { ws, state } of candidates) {
-    if (capability && !state[capability]) { unsupported++; continue }
+    if (capability && !state[capability]) {
+      unsupported++
+      continue
+    }
     try {
       ws.send(message)
       sent++
