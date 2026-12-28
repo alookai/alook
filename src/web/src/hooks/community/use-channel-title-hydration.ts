@@ -8,8 +8,8 @@ import { useChannelsByIds, useOptionalCommunityDbRegistry } from "@/lib/communit
 import { normalizeSidechatTopic } from "@/lib/community/channels/dm-cache"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
-export const MAX_CHANNEL_TITLE_HYDRATE_BATCH = 8
-export const MAX_CHANNEL_TITLE_SETTLED = 500
+const MAX_CHANNEL_TITLE_HYDRATE_BATCH = 8
+const MAX_CHANNEL_TITLE_SETTLED = 500
 
 type TitleHydrationTracker = { epoch: number; inFlight: Set<string>; settled: Set<string> }
 type SelectedChannelTitles = ReadonlyArray<readonly [string, string | undefined, boolean]>
