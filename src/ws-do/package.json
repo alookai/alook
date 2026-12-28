@@ -1,6 +1,6 @@
 {
   "name": "@alook/ws-do",
-  "version": "26.12.2803",
+  "version": "26.12.2804",
   "private": true,
   "scripts": {
     "dev": "node ../../scripts/dev-with-wrangler-registry.mjs ../../.wrangler/registry wrangler dev --persist-to ../web/.wrangler/state",

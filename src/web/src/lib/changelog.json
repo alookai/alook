@@ -1,5 +1,16 @@
 [
   {
+    "version": "v26.12.2804",
+    "date": "2026-12-28",
+    "summary": "Lighter public pages, tighter bot sync, and desktop runtime fixes",
+    "highlights": [
+      "Reclaimed over 54 KiB of initial landing page JavaScript and 35 KiB on sign-in by lazy-loading full release history, splitting public test IDs, and isolating landing-page avatars.",
+      "Closed bot status sync, Hide My Bots visibility, realtime handoff, and soft-delete edge cases across web, SDK, API, and daemon.",
+      "Eliminated a desktop managed-runtime idle-timeout race and previous-release reload flake."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2804"
+  },
+  {
     "version": "v26.12.2803",
     "date": "2026-12-28",
     "summary": "Persistent image caching, faster mobile sharing, and unified feedback UX",

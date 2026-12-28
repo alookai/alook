@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2804",
+    "date": "2026-12-28",
+    "summary": "Lighter public pages, tighter bot sync, and desktop runtime fixes",
+    "highlightCount": 3
+  },
+  {
     "version": "v26.12.2803",
     "date": "2026-12-28",
     "summary": "Persistent image caching, faster mobile sharing, and unified feedback UX",
