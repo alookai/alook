@@ -5989,8 +5989,7 @@
       "application": "Web",
       "candidates": [
         "AlookDocReader",
-        "CodeBlockView",
-        "CompactDocBlocksView"
+        "CodeBlockView"
       ],
       "kind": "direct",
       "examples": [

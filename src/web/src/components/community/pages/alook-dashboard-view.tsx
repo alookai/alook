@@ -1,10 +1,16 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import type { Element as HastElement } from "hast"
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize"
+import remarkGfm from "remark-gfm"
+import type { Components as StreamdownComponents } from "streamdown/core"
+import type { PluggableList } from "unified"
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Label, Line, LineChart, Pie, PieChart, XAxis, YAxis } from "recharts"
 import { ChevronDown, ChevronUpIcon, ListChevronsUpDown, MinusIcon, Search, TrendingDown, TrendingUp } from "@/components/icons/lucide"
 import tn from "@/components/brand/technostalgia-community"
-import { CompactDocBlocksView } from "@/components/community/pages/alook-doc-reader"
+import { MessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
+import { CachedStaticMarkdownBlock } from "@/components/community/messages/markdown/static-markdown-cache"
 import { ArtifactErrorState, PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -12,7 +18,9 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Input } from "@/components/ui/input"
 import { Progress, ProgressLabel } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
@@ -22,8 +30,10 @@ import {
   type CellValue, type ComputedChartData, type DashboardChartWidget, type DashboardContent,
   type DashboardDataset, type DashboardMetricWidget, type DashboardSpan, type DashboardTableWidget,
 } from "@alook/shared/dashboard"
-import { markdownToDocJson } from "@alook/shared/doc-markdown"
+import { isSafeDocUrl } from "@alook/shared/doc-markdown-ast"
+import { cjk } from "@/lib/streamdown-cjk"
 import { cn } from "@/lib/utils"
+import docStyles from "./alook-doc-editorial.module.css"
 
 const SPAN_CLASS: Record<DashboardSpan, string> = {
   3: "@3xl:col-span-3", 4: "@3xl:col-span-4", 6: "@3xl:col-span-6", 12: "@3xl:col-span-12",
@@ -54,9 +64,79 @@ const tipRow = (label: string, formatted: string) => (
   </div>
 )
 
+const SAFE_EXTERNAL_SCHEME_RE = /^(https?:\/\/|mailto:)/i
+const DASHBOARD_MD_REMARK_PLUGINS: PluggableList = [
+  ...cjk.remarkPluginsBefore,
+  [remarkGfm, { singleTilde: false }],
+  ...cjk.remarkPluginsAfter,
+]
+const DASHBOARD_MD_REHYPE_PLUGINS: PluggableList = [[rehypeSanitize, defaultSchema]]
+const SCROLL_FADE_VIEWPORT = "overscroll-x-contain scroll-fade-x scroll-fade-4"
+
+function extractCodeLanguage(node?: HastElement): string {
+  const codeChild = node?.children?.find(
+    (child): child is HastElement => child.type === "element" && child.tagName === "code",
+  )
+  const rawClasses = codeChild?.properties?.className
+  const classes = Array.isArray(rawClasses) ? rawClasses : []
+  const langClass = classes.find((cls): cls is string => typeof cls === "string" && cls.startsWith("language-"))
+  return langClass ? langClass.slice("language-".length).trim() : ""
+}
+
+const DASHBOARD_MD_COMPONENTS: StreamdownComponents = {
+  a: ({ href, children }) => {
+    const trimmed = typeof href === "string" ? href.trim() : ""
+    if (!trimmed || !SAFE_EXTERNAL_SCHEME_RE.test(trimmed) || !isSafeDocUrl(trimmed, true)) {
+      return <>{children}</>
+    }
+    const normalized = trimmed.replace(SAFE_EXTERNAL_SCHEME_RE, (scheme) => scheme.toLowerCase())
+    return (
+      <MessageExternalLink href={normalized} target="_blank" rel="noopener noreferrer">
+        {children}
+      </MessageExternalLink>
+    )
+  },
+  img: ({ src, alt }) => {
+    const trimmed = typeof src === "string" ? src.trim() : ""
+    if (!isSafeDocUrl(trimmed, false)) return null
+    return <img src={trimmed} alt={typeof alt === "string" ? alt : ""} loading="lazy" decoding="async" />
+  },
+  hr: () => <Separator className="my-3.5" />,
+  pre: ({ node, children }) => {
+    const language = extractCodeLanguage(node)
+    return (
+      <div className={docStyles.codeBlock}>
+        {language ? <div className={docStyles.compactCodeLang}>{language}</div> : null}
+        <ScrollArea orientation="horizontal" viewportClassName={SCROLL_FADE_VIEWPORT}>
+          <pre>{children}</pre>
+        </ScrollArea>
+      </div>
+    )
+  },
+  table: ({ children }) => (
+    <div className={docStyles.tableScroll}>
+      <ScrollArea orientation="horizontal" viewportClassName={SCROLL_FADE_VIEWPORT}>
+        <table>{children}</table>
+      </ScrollArea>
+    </div>
+  ),
+}
+
 function DashboardTextBody({ text }: { text: string }) {
-  const doc = useMemo(() => markdownToDocJson(text), [text])
-  return <CompactDocBlocksView doc={doc} />
+  return (
+    <div className={`${docStyles.prose} ${docStyles.compactProse}`} data-dashboard-markdown="true">
+      <CachedStaticMarkdownBlock
+        content={text}
+        shouldParseIncompleteMarkdown={false}
+        shouldNormalizeHtmlIndentation={false}
+        index={0}
+        isIncomplete={false}
+        remarkPlugins={DASHBOARD_MD_REMARK_PLUGINS}
+        rehypePlugins={DASHBOARD_MD_REHYPE_PLUGINS}
+        components={DASHBOARD_MD_COMPONENTS}
+      />
+    </div>
+  )
 }
 
 function PieDonutChart({ data }: { data: ComputedChartData }) {

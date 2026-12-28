@@ -150,7 +150,7 @@ describe("AlookDashboardView", () => {
       "**North America** beat target with *steady* ~~legacy~~ `1.7%` churn.",
       "",
       // cjk-fixture
-      "中文**加粗！**与~~删除！~~混排，参见 [Playbook](HTTPS://alook.ai/blog) 和 [Ops](MAILTO:ops@alook.ai)。",
+      "中文**加粗！**与~~删除！~~混排，参见 [Playbook](https://alook.ai/blog) 和 [Ops](mailto:ops@alook.ai)。",
       "",
       "- **NA**: cleared target",
       "- **EU**: closing gap",
@@ -163,14 +163,13 @@ describe("AlookDashboardView", () => {
       "",
       "> Focus shifts to Europe.",
       "",
-      "> [!TIP]",
-      "> Reallocate outbound coverage.",
-      "",
       "| Region | MRR |",
       "| --- | --- |",
       "| NA | $124K |",
       "",
       "---",
+      "",
+      "![Chart](https://alook.ai/diagram.png)",
       "",
       "```bash",
       "alook page write --id pg_1",
@@ -201,14 +200,16 @@ describe("AlookDashboardView", () => {
       expect.arrayContaining(["legacy", "删除！"]), // cjk-fixture
     )
     expect(root.querySelector(":not(pre) > code")?.textContent).toBe("1.7%")
-    expect(root.querySelectorAll("ul:not([class*='taskList']) > li")).toHaveLength(2)
+    expect(root.querySelectorAll("ul:not(.contains-task-list) > li")).toHaveLength(2)
     expect(root.querySelector("ol")?.getAttribute("start")).toBe("2")
     expect(root.querySelectorAll("ol > li")).toHaveLength(2)
-    expect(root.querySelectorAll("li[data-checked='true']")).toHaveLength(1)
-    expect(root.querySelectorAll("li[data-checked='false']")).toHaveLength(1)
+    const checkboxes = Array.from(root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+    expect(checkboxes.map((box) => box.checked)).toEqual([true, false])
     expect(root.querySelector("blockquote")?.textContent).toContain("Focus shifts to Europe.")
-    expect(root.querySelector("aside[data-variant='tip']")?.textContent).toContain("Reallocate outbound coverage.")
     expect(root.querySelector('[data-slot="separator"]')).toBeTruthy()
+    const safeImg = root.querySelector("img")
+    expect(safeImg?.getAttribute("src")).toBe("https://alook.ai/diagram.png")
+    expect(safeImg?.getAttribute("alt")).toBe("Chart")
 
     const tableScroll = root.querySelector("table")?.closest('[data-slot="scroll-area-viewport"]')
     expect(tableScroll?.className).toContain("scroll-fade-x")
@@ -217,9 +218,9 @@ describe("AlookDashboardView", () => {
 
     const pres = root.querySelectorAll("pre")
     expect(pres).toHaveLength(2)
-    expect(pres[0]?.textContent).toBe("alook page write --id pg_1")
+    expect(pres[0]?.textContent?.trim()).toBe("alook page write --id pg_1")
     expect(pres[0]?.closest('[data-slot="scroll-area-viewport"]')?.className).toContain("scroll-fade-x")
-    expect(pres[1]?.textContent).toBe("plain fenced block")
+    expect(pres[1]?.textContent?.trim()).toBe("plain fenced block")
 
     const links = Array.from(root.querySelectorAll("a"))
     expect(links).toHaveLength(2)
@@ -237,7 +238,7 @@ describe("AlookDashboardView", () => {
       "",
       'Inline <img src="x" onerror="window.__xss=2"> raw tag.',
       "",
-      "[js](javascript:alert(1)) [data](data:text/html,boom) [rel](/c/channels) [hash](#top)",
+      "[js](javascript:alert(1)) [data](data:text/html,boom) [rel](/c/channels) [hash](#top) ![bad](javascript:alert(1))",
     ].join("\n")
 
     const content: DashboardContent = {

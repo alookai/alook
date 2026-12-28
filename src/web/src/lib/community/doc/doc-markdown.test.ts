@@ -288,15 +288,4 @@ describe("Alook Docs Markdown engine", () => {
     const reparsed = markdownToDocJson(md1)
     expect(docJsonToMarkdown(reparsed)).toBe(md1)
   })
-
-  it("parses CJK-friendly bold and strikethrough adjacent to full-width punctuation", () => {
-    // cjk-fixture
-    const doc = markdownToDocJson("前置**重要！**后续与~~旧版！~~新版")
-    const paragraph = doc.content?.[0]
-    expect(paragraph?.type).toBe("paragraph")
-    const boldNode = paragraph?.content?.find((n) => n.marks?.some((m) => m.type === "bold"))
-    const strikeNode = paragraph?.content?.find((n) => n.marks?.some((m) => m.type === "strike"))
-    expect(boldNode?.text).toBe("重要！") // cjk-fixture
-    expect(strikeNode?.text).toBe("旧版！") // cjk-fixture
-  })
 })

@@ -20,16 +20,6 @@ import { tid } from "@/lib/community/testids"
 import styles from "./alook-doc-editorial.module.css"
 
 const INITIAL_DOC_BLOCK_BATCH = 28
-const SAFE_EXTERNAL_SCHEME_RE = /^(https?:\/\/|mailto:)/i
-
-function renderTableCell(cell: DocNode, keyPrefix: string, externalLinksOnly: boolean): React.ReactNode {
-  return (cell.content ?? []).map((p, pIdx) => (
-    <Fragment key={`${keyPrefix}-${pIdx}`}>
-      {pIdx > 0 && <br />}
-      {renderInlineNodes(p.content, `${keyPrefix}-${pIdx}`, externalLinksOnly)}
-    </Fragment>
-  ))
-}
 
 function CodeBlockView({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false)
@@ -64,11 +54,7 @@ function CodeBlockView({ language, code }: { language: string; code: string }) {
   )
 }
 
-function renderInlineNodes(
-  nodes: readonly DocNode[] | undefined,
-  keyPrefix: string,
-  externalLinksOnly = false,
-): React.ReactNode {
+function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: string): React.ReactNode {
   if (!nodes || nodes.length === 0) return null
   return nodes.map((node, index) => {
     const key = `${keyPrefix}-${index}`
@@ -91,16 +77,7 @@ function renderInlineNodes(
     const linkMark = marks.find((m) => m.type === "link")
     const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href.trim() : ""
     if (href && isSafeDocUrl(href, true)) {
-      if (externalLinksOnly) {
-        if (SAFE_EXTERNAL_SCHEME_RE.test(href)) {
-          const normalized = href.replace(SAFE_EXTERNAL_SCHEME_RE, (scheme) => scheme.toLowerCase())
-          element = (
-            <MessageExternalLink href={normalized} target="_blank" rel="noopener noreferrer">
-              {element}
-            </MessageExternalLink>
-          )
-        }
-      } else if (/^https?:\/\//i.test(href)) {
+      if (/^https?:\/\//i.test(href)) {
         element = (
           <MessageExternalLink
             href={href.replace(/^https?:\/\//i, (scheme) => scheme.toLowerCase())}
@@ -128,7 +105,6 @@ function renderDocBlocks(
   nodes: readonly DocNode[] | undefined,
   seenHeadings: Map<string, number>,
   keyPrefix: string,
-  compact = false,
 ): React.ReactNode {
   if (!nodes || nodes.length === 0) return null
   return nodes.map((node, index) => {
@@ -138,13 +114,13 @@ function renderDocBlocks(
         const level = Math.max(1, Math.min(Number(node.attrs?.level ?? 2), 6))
         const text = extractPlainText(node).trim()
         let id: string | undefined
-        if (!compact && level >= 2 && level <= 3 && text) {
+        if (level >= 2 && level <= 3 && text) {
           const base = slugifyDocHeading(text)
           const count = seenHeadings.get(base) ?? 0
           seenHeadings.set(base, count + 1)
           id = count === 0 ? base : `${base}-${count + 1}`
         }
-        const children = renderInlineNodes(node.content, key, compact)
+        const children = renderInlineNodes(node.content, key)
         if (level === 1) return <h1 key={key} id={id}>{children}</h1>
         if (level === 2) return <h2 key={key} id={id}>{children}</h2>
         if (level === 3) return <h3 key={key} id={id}>{children}</h3>
@@ -153,7 +129,7 @@ function renderDocBlocks(
         return <h6 key={key} id={id}>{children}</h6>
       }
       case "paragraph":
-        return <p key={key}>{renderInlineNodes(node.content, key, compact)}</p>
+        return <p key={key}>{renderInlineNodes(node.content, key)}</p>
       case "image": {
         const src = typeof node.attrs?.src === "string" ? node.attrs.src : ""
         if (!isSafeDocUrl(src, false)) return null
@@ -165,46 +141,29 @@ function renderDocBlocks(
         )
       }
       case "blockquote":
-        return <blockquote key={key}>{renderDocBlocks(node.content, seenHeadings, key, compact)}</blockquote>
+        return <blockquote key={key}>{renderDocBlocks(node.content, seenHeadings, key)}</blockquote>
       case "callout": {
         const variant = node.attrs?.variant === "tip" || node.attrs?.variant === "warning" ? node.attrs.variant : "note"
         const label = variant === "tip" ? "Tip" : variant === "warning" ? "Warning" : "Note"
         return (
           <aside key={key} className={styles.callout} data-variant={variant}>
             <div className={styles.calloutLabel}>{label}</div>
-            <div className={styles.calloutBody}>{renderDocBlocks(node.content, seenHeadings, key, compact)}</div>
+            <div className={styles.calloutBody}>{renderDocBlocks(node.content, seenHeadings, key)}</div>
           </aside>
         )
       }
       case "codeBlock": {
         const language = typeof node.attrs?.language === "string" ? node.attrs.language.trim() : ""
         const code = extractPlainText(node)
-        if (compact) {
-          return (
-            <div key={key} className={styles.codeBlock}>
-              {language ? <div className={styles.compactCodeLang}>{language}</div> : null}
-              <ScrollArea
-                orientation="horizontal"
-                viewportClassName="overscroll-x-contain scroll-fade-x scroll-fade-4"
-              >
-                <pre>
-                  <code>{code}</code>
-                </pre>
-              </ScrollArea>
-            </div>
-          )
-        }
         return <CodeBlockView key={key} language={language} code={code} />
       }
       case "horizontalRule":
-        return <Separator key={key} className={compact ? "my-3.5" : "my-7"} />
+        return <Separator key={key} className="my-7" />
       case "bulletList":
         return (
           <ul key={key}>
             {(node.content ?? []).map((item, itemIdx) => (
-              <li key={`${key}-li-${itemIdx}`}>
-                {renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`, compact)}
-              </li>
+              <li key={`${key}-li-${itemIdx}`}>{renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`)}</li>
             ))}
           </ul>
         )
@@ -213,9 +172,7 @@ function renderDocBlocks(
         return (
           <ol key={key} start={start > 1 ? start : undefined}>
             {(node.content ?? []).map((item, itemIdx) => (
-              <li key={`${key}-li-${itemIdx}`}>
-                {renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`, compact)}
-              </li>
+              <li key={`${key}-li-${itemIdx}`}>{renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`)}</li>
             ))}
           </ol>
         )
@@ -229,7 +186,7 @@ function renderDocBlocks(
                 <li key={`${key}-ti-${itemIdx}`} data-checked={checked ? "true" : "false"}>
                   <span className={styles.taskCheckbox} aria-hidden="true">{checked ? "✓" : ""}</span>
                   <div className={styles.taskItemBody}>
-                    {renderDocBlocks(item.content, seenHeadings, `${key}-ti-${itemIdx}`, compact)}
+                    {renderDocBlocks(item.content, seenHeadings, `${key}-ti-${itemIdx}`)}
                   </div>
                 </li>
               )
@@ -241,42 +198,42 @@ function renderDocBlocks(
         if (rows.length === 0) return null
         const headRow = rows[0]
         const bodyRows = rows.slice(1)
-        const tableEl = (
-          <table>
-            <thead>
-              <tr>
-                {(headRow?.content ?? []).map((cell, cellIdx) => (
-                  <th key={`${key}-th-${cellIdx}`}>
-                    {renderTableCell(cell, `${key}-th-${cellIdx}`, compact)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            {bodyRows.length > 0 && (
-              <tbody>
-                {bodyRows.map((row, rowIdx) => (
-                  <tr key={`${key}-tr-${rowIdx}`}>
-                    {(row.content ?? []).map((cell, cellIdx) => (
-                      <td key={`${key}-td-${rowIdx}-${cellIdx}`}>
-                        {renderTableCell(cell, `${key}-td-${rowIdx}-${cellIdx}`, compact)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </table>
-        )
         return (
           <div key={key} className={styles.tableScroll}>
-            {compact ? (
-              <ScrollArea
-                orientation="horizontal"
-                viewportClassName="overscroll-x-contain scroll-fade-x scroll-fade-4"
-              >
-                {tableEl}
-              </ScrollArea>
-            ) : tableEl}
+            <table>
+              <thead>
+                <tr>
+                  {(headRow?.content ?? []).map((cell, cellIdx) => (
+                    <th key={`${key}-th-${cellIdx}`}>
+                      {(cell.content ?? []).map((p, pIdx) => (
+                        <Fragment key={`${key}-th-${cellIdx}-${pIdx}`}>
+                          {pIdx > 0 && <br />}
+                          {renderInlineNodes(p.content, `${key}-th-${cellIdx}-${pIdx}`)}
+                        </Fragment>
+                      ))}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {bodyRows.length > 0 && (
+                <tbody>
+                  {bodyRows.map((row, rowIdx) => (
+                    <tr key={`${key}-tr-${rowIdx}`}>
+                      {(row.content ?? []).map((cell, cellIdx) => (
+                        <td key={`${key}-td-${rowIdx}-${cellIdx}`}>
+                          {(cell.content ?? []).map((p, pIdx) => (
+                            <Fragment key={`${key}-td-${rowIdx}-${cellIdx}-${pIdx}`}>
+                              {pIdx > 0 && <br />}
+                              {renderInlineNodes(p.content, `${key}-td-${rowIdx}-${cellIdx}-${pIdx}`)}
+                            </Fragment>
+                          ))}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              )}
+            </table>
           </div>
         )
       }
@@ -284,15 +241,6 @@ function renderDocBlocks(
         return null
     }
   })
-}
-
-export function CompactDocBlocksView({ doc }: { doc: DocNode }) {
-  const blocks = useMemo(() => renderDocBlocks(doc.content, new Map(), "compact", true), [doc])
-  return (
-    <div className={`${styles.prose} ${styles.compactProse}`} data-dashboard-markdown="true">
-      {blocks}
-    </div>
-  )
 }
 
 function formatDocUpdatedMeta(updatedAt?: string): string {

@@ -797,6 +797,20 @@
   padding-left: 1.25rem;
 }
 
+.prose.compactProse ul:global(.contains-task-list) {
+  padding-left: 0;
+}
+
+.prose.compactProse ul:global(.contains-task-list) > li::before {
+  display: none;
+}
+
+.prose.compactProse ul:global(.contains-task-list) input[type="checkbox"] {
+  accent-color: var(--primary);
+  margin-right: 0.45rem;
+  vertical-align: -0.1em;
+}
+
 .prose.compactProse ol {
   padding-left: 1.4rem;
 }

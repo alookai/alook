@@ -1,8 +1,6 @@
 import { unified } from "unified"
 import remarkParse from "remark-parse"
-import remarkCjkFriendly from "remark-cjk-friendly"
 import remarkGfm from "remark-gfm"
-import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough"
 import type {
   Blockquote,
   Code,
@@ -40,11 +38,7 @@ export {
 
 const CALLOUT_HEADER_RE = /^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\](?:\r?\n|$)/i
 
-const markdownParser = unified()
-  .use(remarkParse)
-  .use(remarkCjkFriendly)
-  .use(remarkGfm)
-  .use(remarkCjkFriendlyGfmStrikethrough)
+const markdownParser = unified().use(remarkParse).use(remarkGfm)
 
 function normalizeCalloutVariant(tag: string): DocCalloutVariant {
   const upper = tag.toUpperCase()
