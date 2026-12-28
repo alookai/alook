@@ -39,6 +39,7 @@ import {
   purgePublicDocEdgeCache,
   readDocFromR2,
   readPageAssetFromR2,
+  readPageCoverFromR2,
   readPageThemeCssFromR2,
   resolveDocAccess,
   SLIDES_MAX_ASSETS,
@@ -171,7 +172,8 @@ export async function servePageAssetResponse(
   cacheControl: string,
   notFoundResponse: () => Response,
 ): Promise<Response> {
-  const asset = await readPageAssetFromR2(env, pageId, name)
+  const ifNoneMatch = req.headers.get("if-none-match")
+  const asset = await readPageAssetFromR2(env, pageId, name, ifNoneMatch)
   if (!asset) return notFoundResponse()
   const headers: Record<string, string> = {
     "Content-Type": asset.contentType,
@@ -179,7 +181,7 @@ export async function servePageAssetResponse(
     "X-Content-Type-Options": "nosniff",
     ...(asset.etag ? { ETag: `"${asset.etag}"` } : {}),
   }
-  if (matchesIfNoneMatch(req.headers.get("if-none-match"), asset.etag)) {
+  if (asset.notModified || matchesIfNoneMatch(ifNoneMatch, asset.etag)) {
     await asset.body?.cancel().catch(() => {})
     return new Response(null, { status: 304, headers })
   }
@@ -795,20 +797,19 @@ export const pagesRoutes = new Hono<AppEnv>()
       return failure(404, "Page cover not found")
     }
     if (!c.env.COMMUNITY_MEDIA) return failure(503, "Page cover storage unavailable")
-    const image = await c.env.COMMUNITY_MEDIA.get(pageCoverKey(page.id))
+    const ifNoneMatch = c.req.header("if-none-match")
+    const image = await readPageCoverFromR2(c.env, pageCoverKey(page.id), ifNoneMatch)
     if (!image) return failure(404, "Page cover not found")
-    const etag = image.customMetadata?.sha256 ? `"${image.customMetadata.sha256}"` : image.httpEtag
-    const headers = {
+    const headers: Record<string, string> = {
       ...DOC_NO_CACHE_HEADERS,
-      "Content-Type": image.httpMetadata?.contentType ?? "application/octet-stream",
-      ETag: etag,
+      "Content-Type": image.contentType,
+      ...(image.etag ? { ETag: `"${image.etag}"` } : {}),
     }
-    const matched = matchesIfNoneMatch(c.req.header("if-none-match"), normalizeDocEtag(etag))
-    if (matched) {
-      await image.body.cancel()
+    if (image.notModified || matchesIfNoneMatch(ifNoneMatch, image.etag)) {
+      await image.body?.cancel().catch(() => undefined)
       return new Response(null, { status: 304, headers })
     }
-    return new Response(image.body, { headers })
+    return new Response(image.body ?? (await image.arrayBuffer()), { headers })
   })
   .put("/:id/cover", requireCommunityActor(), async (c) => {
     const gate = requireBotActor(c.get("actor")!)

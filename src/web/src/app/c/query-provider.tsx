@@ -54,6 +54,7 @@ import {
 } from "@/lib/community/media/html-preview-policy"
 import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/community/media/genui-source-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
+import { mediaCache } from "@/lib/media-cache"
 
 registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
@@ -61,6 +62,7 @@ registerAccountCacheResetHook(clearHtmlPreviewSandboxUnavailable)
 registerAccountCacheResetHook(invalidateHtmlPreviewSourceMemoryCache)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
 registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
+registerAccountCacheResetHook(() => mediaCache.evictMemoryUrls())
 
 const COMMUNITY_DEHYDRATE_OPTIONS = {
   shouldDehydrateQuery: shouldDehydrateCommunityQuery,
@@ -264,6 +266,7 @@ function ScopedQueryProvider({
         retireCommunityAccount(communityDb)
         restoreGate.release()
         void communityDb.retireDisk().catch(() => undefined)
+        void mediaCache.clearAccount(communityDb.accountId)
       }
     }
   }, [communityDb, restoreGate])
@@ -276,14 +279,17 @@ function ScopedQueryProvider({
     restoreGate.release()
     retireCommunityAccount(communityDb)
     void communityDb.retireDisk().catch(() => undefined)
+    void mediaCache.clearAccount(communityDb.accountId)
     if (!session.data?.user.id) router.replace("/sign-in")
   }, [communityDb, identityChanged, restoreGate, router, session.data?.user.id, sessionViewer, userId])
   const onRetired = useCallback((reason: "account" | "device" = "device") => {
     if (!communityDb.runtime.lifecycle.get().active) return
     const viewer = sessionViewer()
+    const switchedAccount = viewer !== undefined && viewer !== userId
     retireCommunityAccount(communityDb, {
-      clearLocalStorage: reason === "device" || (viewer !== undefined && viewer !== userId),
+      clearLocalStorage: reason === "device" || switchedAccount,
     })
+    if (switchedAccount) void mediaCache.clearAccount(userId)
     window.location.reload()
   }, [communityDb, sessionViewer, userId])
   const lifecyclePersister = useMemo(() => ({

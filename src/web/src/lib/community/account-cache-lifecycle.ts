@@ -7,6 +7,7 @@ import type { ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { cancelBotTaskDetailRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
+import { mediaCache } from "@/lib/media-cache"
 import type { QueryClient } from "@tanstack/react-query"
 
 const accountCacheResetHooks = new Set<() => void>()
@@ -39,7 +40,10 @@ export function communityRequestOptions(queryClient: QueryClient, token: Communi
     if (!registry || getCommunityDbRegistry(queryClient) !== registry || !registry.authenticationView.get().active) return false
     const generation = registry.authenticationView.get().generation
     retireCommunityAccount(registry)
-    await registry.retireDisk().catch(() => undefined)
+    await Promise.all([
+      registry.retireDisk().catch(() => undefined),
+      mediaCache.clearAccount(registry.accountId),
+    ])
     const viewer = registry.sessionViewer()
     return registry.authenticationView.get().active && registry.authenticationView.get().generation === generation && (viewer === undefined || viewer === null || viewer === registry.accountId)
   } }

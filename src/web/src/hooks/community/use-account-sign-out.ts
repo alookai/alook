@@ -12,6 +12,7 @@ import {
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
 import { discardAllMobileShareIn } from "@/lib/community/share-in/mobile-share-in"
+import { mediaCache } from "@/lib/media-cache"
 import { clearNativeSystemNotificationsForViewer } from "./use-native-system-notifications"
 
 export function useAccountSignOut() {
@@ -46,9 +47,12 @@ export function useAccountSignOut() {
         void discardAllMobileShareIn().catch(() => undefined)
       }
       retireCommunityAccount(registry)
-      await registry.retireDisk().catch((error: unknown) => {
-        console.error("Account disk cache retirement failed", error)
-      })
+      await Promise.all([
+        registry.retireDisk().catch((error: unknown) => {
+          console.error("Account disk cache retirement failed", error)
+        }),
+        mediaCache.clearAll(),
+      ])
       const viewer = registry.sessionViewer()
       return sessionIdentityGeneration() === identityGeneration && registry.authenticationView.get().active && registry.authenticationView.get().generation === generation && (viewer === undefined || viewer === null || viewer === registry.accountId)
     } catch (error) {

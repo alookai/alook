@@ -1,0 +1,392 @@
+import { parseMediaEdgePath } from "@alook/shared/constants/community"
+import { getClientPlatform } from "@alook/shared/mode"
+import { retainBlobUrl, scheduleBlobUrlRevoke } from "@/lib/community/media/blob-url-lease"
+
+const DB_NAME = "alook-media-cache-v1"
+const STORE_NAME = "entries"
+const LAST_ACCESSED_INDEX = "by_lastAccessedAt"
+const ACCOUNT_INDEX = "by_accountId"
+const TOUCH_THROTTLE_MS = 60_000
+const MB = 1024 * 1024
+
+export interface MediaCacheLimits {
+  maxTotalBytes: number
+  maxEntries: number
+  maxEntryBytes: number
+  maxPoolUrls: number
+  maxPoolBytes: number
+}
+
+interface MediaCacheEntry {
+  key: string
+  accountId: string
+  url: string
+  blob: Blob
+  contentType: string
+  size: number
+  lastAccessedAt: number
+}
+
+const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"])
+const ATTACHMENT_PATH_RE = /^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/
+const VERSIONED_MEDIA_PATH_RE =
+  /^\/api\/community\/(?:(?:users|bots)\/[^/]+\/avatar|servers\/[^/]+\/icon|memes\/builtin\/[^/]+)$/
+const PAGE_ASSET_PATH_RE = /^\/api\/community\/pages\/[^/]+\/assets\/[^/]+$/
+const NON_CACHEABLE_DIRECTIVE_RE = /(?:^|,)\s*(?:no-store|no-cache)\b/i
+
+let dbPromise: Promise<IDBDatabase> | null = null
+const pendingTouches = new Set<string>()
+
+function currentOrigin(): string {
+  return typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://alook.ai"
+}
+
+function getLimits(): MediaCacheLimits {
+  return getClientPlatform() === "mobile"
+    ? { maxTotalBytes: 50 * MB, maxEntries: 800, maxEntryBytes: 4 * MB, maxPoolUrls: 80, maxPoolBytes: 12 * MB }
+    : { maxTotalBytes: 150 * MB, maxEntries: 2_000, maxEntryBytes: 8 * MB, maxPoolUrls: 200, maxPoolBytes: 32 * MB }
+}
+
+function canonicalizeUrl(rawUrl: string, origin = currentOrigin()): string | null {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.startsWith("blob:") || trimmed.startsWith("data:")) return null
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed, origin)
+  } catch {
+    return null
+  }
+  if (parsed.origin !== origin) return null
+  const edge = parseMediaEdgePath(parsed.pathname)
+  if (edge) {
+    const base = `/api/community/channels/${edge.channelId}/attachments/${edge.attachmentId}`
+    return edge.kind === "thumb" ? `${base}/thumbnail` : base
+  }
+  if (ATTACHMENT_PATH_RE.test(parsed.pathname)) {
+    const purpose = parsed.searchParams.get("purpose")
+    const preview = parsed.searchParams.get("preview")
+    return purpose === "external_send" || preview === "html" ? null : parsed.pathname
+  }
+  if (VERSIONED_MEDIA_PATH_RE.test(parsed.pathname)) {
+    const version = parsed.searchParams.get("v")?.trim()
+    return version ? `${parsed.pathname}?v=${encodeURIComponent(version)}` : null
+  }
+  return PAGE_ASSET_PATH_RE.test(parsed.pathname) ? parsed.pathname : null
+}
+
+function entryKey(accountId: string, canonicalUrl: string): string {
+  return `${encodeURIComponent(accountId)}:${canonicalUrl}`
+}
+
+function validateImageResponse(response: Response, maxEntryBytes: number): string | null {
+  if (response.status !== 200) return null
+  if (NON_CACHEABLE_DIRECTIVE_RE.test(response.headers.get("Cache-Control") ?? "")) return null
+  const contentType = response.headers.get("Content-Type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  if (!SAFE_IMAGE_MIMES.has(contentType)) return null
+  const rawLength = response.headers.get("Content-Length")
+  if (rawLength !== null) {
+    const parsedLength = Number(rawLength)
+    if (Number.isFinite(parsedLength) && (parsedLength <= 0 || parsedLength > maxEntryBytes)) return null
+  }
+  return contentType
+}
+
+function isQuotaError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "name" in error && error.name === "QuotaExceededError")
+}
+
+function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error ?? new DOMException("IndexedDB error", "UnknownError"))
+  })
+}
+
+function walkCursor<C extends IDBCursor>(request: IDBRequest<C | null>, visit: (cursor: C) => void): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    request.onerror = () => reject(request.error ?? new DOMException("IndexedDB cursor error", "UnknownError"))
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return resolve()
+      try {
+        visit(cursor)
+        cursor.continue()
+      } catch (error) {
+        reject(error)
+      }
+    }
+  })
+}
+
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === "undefined") return Promise.resolve(null)
+  if (dbPromise) return dbPromise
+  let opened: Promise<IDBDatabase>
+  try {
+    const request = indexedDB.open(DB_NAME, 1)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      for (const name of [...db.objectStoreNames]) db.deleteObjectStore(name)
+      const store = db.createObjectStore(STORE_NAME, { keyPath: "key" })
+      store.createIndex(LAST_ACCESSED_INDEX, "lastAccessedAt", { unique: false })
+      store.createIndex(ACCOUNT_INDEX, "accountId", { unique: false })
+    }
+    opened = idbRequest(request)
+  } catch {
+    return Promise.resolve(null)
+  }
+  dbPromise = opened
+  const reset = () => {
+    if (dbPromise === opened) dbPromise = null
+  }
+  void opened.then((db) => {
+    db.onclose = reset
+    db.onversionchange = () => {
+      reset()
+      try { db.close() } catch {}
+    }
+  }, reset)
+  return opened.catch(() => null)
+}
+
+async function runTx<T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => Promise<T>,
+  propagateQuotaError = false,
+): Promise<T | null> {
+  const db = await openDb()
+  if (!db) return null
+  try {
+    const tx = db.transaction(STORE_NAME, mode)
+    const done = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? new DOMException("IndexedDB aborted", "AbortError"))
+      tx.onerror = () => reject(tx.error ?? new DOMException("IndexedDB error", "UnknownError"))
+    })
+    const result = await operation(tx.objectStore(STORE_NAME))
+    await done
+    return result
+  } catch (error) {
+    if (propagateQuotaError && isQuotaError(error)) throw error
+    return null
+  }
+}
+
+async function evictOldest(
+  store: IDBObjectStore,
+  maxTotalBytes: number,
+  maxEntries: number,
+  protectedKeys: ReadonlySet<string>,
+): Promise<void> {
+  const entries: Array<{ key: string; size: number }> = []
+  let totalBytes = 0
+  await walkCursor(store.index(LAST_ACCESSED_INDEX).openCursor(), (cursor) => {
+    const value = cursor.value as MediaCacheEntry
+    const size = typeof value.size === "number" && value.size > 0 ? value.size : 0
+    totalBytes += size
+    entries.push({ key: value.key, size })
+  })
+  if (totalBytes <= maxTotalBytes && entries.length <= maxEntries) return
+  const targetBytes = Math.floor(maxTotalBytes * 0.85)
+  let remaining = entries.length
+  for (const item of entries) {
+    if (totalBytes <= targetBytes && remaining <= maxEntries) break
+    if (protectedKeys.has(item.key)) continue
+    store.delete(item.key)
+    totalBytes = Math.max(0, totalBytes - item.size)
+    remaining -= 1
+  }
+}
+
+async function readEntry(key: string, now: number): Promise<MediaCacheEntry | null> {
+  const entry = await runTx("readonly", async (store) => {
+    const raw = (await idbRequest(store.get(key))) as MediaCacheEntry | undefined
+    return raw && raw.blob instanceof Blob ? raw : null
+  })
+  if (entry && now - entry.lastAccessedAt >= TOUCH_THROTTLE_MS && !pendingTouches.has(key)) {
+    pendingTouches.add(key)
+    void runTx("readwrite", async (store) => {
+      store.put({ ...entry, lastAccessedAt: now })
+    }).finally(() => {
+      pendingTouches.delete(key)
+    })
+  }
+  return entry
+}
+
+async function writeEntry(
+  entry: MediaCacheEntry,
+  limits: MediaCacheLimits,
+  protectedKeys: ReadonlySet<string>,
+): Promise<boolean> {
+  if (entry.size <= 0 || entry.size > limits.maxEntryBytes) return false
+  const keep = new Set(protectedKeys)
+  keep.add(entry.key)
+  const writeWithCap = async (cap: number): Promise<boolean> =>
+    (await runTx("readwrite", async (store) => {
+      store.put(entry)
+      await evictOldest(store, cap, limits.maxEntries, keep)
+      return true
+    }, true)) === true
+  try {
+    return await writeWithCap(limits.maxTotalBytes)
+  } catch {
+    const reduced = Math.max(8 * MB, Math.floor(limits.maxTotalBytes / 2))
+    try {
+      await runTx("readwrite", (store) => evictOldest(store, reduced, limits.maxEntries, keep))
+      return await writeWithCap(reduced)
+    } catch {
+      return false
+    }
+  }
+}
+
+function createMediaCache() {
+  const pool = new Map<string, { blobUrl: string; accountId: string; bytes: number }>()
+  const inFlight = new Map<string, Promise<string | null>>()
+  let poolBytes = 0
+  let generation = 0
+
+  function removePoolEntry(key: string): void {
+    const entry = pool.get(key)
+    if (!entry) return
+    pool.delete(key)
+    poolBytes = Math.max(0, poolBytes - entry.bytes)
+    scheduleBlobUrlRevoke(entry.blobUrl)
+  }
+
+  function cachePoolBlob(key: string, accountId: string, blob: Blob, limits: MediaCacheLimits): string {
+    const blobUrl = URL.createObjectURL(blob)
+    removePoolEntry(key)
+    pool.set(key, { blobUrl, accountId, bytes: blob.size })
+    poolBytes += blob.size
+    for (const candidateKey of pool.keys()) {
+      if (pool.size <= limits.maxPoolUrls && poolBytes <= limits.maxPoolBytes) break
+      if (candidateKey !== key) removePoolEntry(candidateKey)
+    }
+    return blobUrl
+  }
+
+  function evictMemoryUrls(accountId?: string): void {
+    generation += 1
+    const prefix = accountId === undefined ? null : `${encodeURIComponent(accountId)}:`
+    for (const key of [...inFlight.keys()]) {
+      if (prefix === null || key.startsWith(prefix)) inFlight.delete(key)
+    }
+    for (const [key, entry] of [...pool.entries()]) {
+      if (accountId === undefined || entry.accountId === accountId) removePoolEntry(key)
+    }
+  }
+
+  function resolveKey(accountId: string | null | undefined, rawUrl: string, origin: string) {
+    if (!accountId) return null
+    const canonical = canonicalizeUrl(rawUrl, origin)
+    return canonical ? { canonical, key: entryKey(accountId, canonical) } : null
+  }
+
+  function peekObjectUrl(accountId: string | null | undefined, rawUrl: string, origin = currentOrigin()) {
+    const resolved = resolveKey(accountId, rawUrl, origin)
+    if (!resolved) return null
+    const entry = pool.get(resolved.key)
+    if (!entry) return null
+    pool.delete(resolved.key)
+    pool.set(resolved.key, entry)
+    return entry.blobUrl
+  }
+
+  function resolveObjectUrl(
+    accountId: string | null | undefined,
+    rawUrl: string,
+    options?: { origin?: string; now?: () => number; fetcher?: typeof fetch; limits?: MediaCacheLimits },
+  ): Promise<string | null> {
+    const origin = options?.origin ?? currentOrigin()
+    const resolved = resolveKey(accountId, rawUrl, origin)
+    if (!resolved || !accountId) return Promise.resolve(null)
+    const warm = peekObjectUrl(accountId, rawUrl, origin)
+    if (warm) return Promise.resolve(warm)
+    const pending = inFlight.get(resolved.key)
+    if (pending) return pending
+
+    const startGen = generation
+    const limits = options?.limits ?? getLimits()
+    const now = options?.now ?? Date.now
+    const fetcher = options?.fetcher ?? globalThis.fetch
+    const load = async (): Promise<string | null> => {
+      try {
+        const stored = await readEntry(resolved.key, now())
+        if (generation !== startGen) return null
+        if (stored) return cachePoolBlob(resolved.key, accountId, stored.blob, limits)
+        if (typeof fetcher !== "function") return null
+        const response = await fetcher(rawUrl, { credentials: "same-origin" })
+        if (generation !== startGen) return null
+        const contentType = validateImageResponse(response, limits.maxEntryBytes)
+        if (!contentType) return null
+        const rawBlob = await response.blob()
+        if (generation !== startGen || rawBlob.size <= 0 || rawBlob.size > limits.maxEntryBytes) return null
+        const blob = rawBlob.type === contentType ? rawBlob : rawBlob.slice(0, rawBlob.size, contentType)
+        const entry: MediaCacheEntry = {
+          key: resolved.key,
+          accountId,
+          url: resolved.canonical,
+          blob,
+          contentType,
+          size: blob.size,
+          lastAccessedAt: now(),
+        }
+        await writeEntry(entry, limits, new Set(pool.keys()))
+        return generation === startGen ? cachePoolBlob(resolved.key, accountId, blob, limits) : null
+      } catch {
+        return null
+      }
+    }
+    const work = load().finally(() => {
+      if (inFlight.get(resolved.key) === work) inFlight.delete(resolved.key)
+    })
+    inFlight.set(resolved.key, work)
+    return work
+  }
+
+  return {
+    dbName: DB_NAME,
+    storeName: STORE_NAME,
+    touchThrottleMs: TOUCH_THROTTLE_MS,
+    getLimits,
+    canonicalizeUrl,
+    validateImageResponse,
+    peekObjectUrl,
+    resolveObjectUrl,
+    retainUrl: retainBlobUrl,
+    evictMemoryUrls,
+    async getUsageBytes(signal?: AbortSignal): Promise<number> {
+      if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
+      const total = await runTx("readonly", async (store) => {
+        let bytes = 0
+        await walkCursor(store.openCursor(), (cursor) => {
+          if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
+          const row = cursor.value as MediaCacheEntry
+          if (typeof row.size === "number" && row.size > 0) bytes += row.size
+        })
+        return bytes
+      })
+      if (signal?.aborted) throw new DOMException("Cancelled media cache read", "AbortError")
+      return total ?? 0
+    },
+    async clearAccount(accountId: string | null | undefined): Promise<void> {
+      if (!accountId) return
+      evictMemoryUrls(accountId)
+      await runTx("readwrite", (store) =>
+        walkCursor(store.index(ACCOUNT_INDEX).openKeyCursor(IDBKeyRange.only(accountId)), (cursor) => {
+          store.delete(cursor.primaryKey)
+        }),
+      )
+    },
+    async clearAll(): Promise<void> {
+      evictMemoryUrls()
+      await runTx("readwrite", async (store) => {
+        store.clear()
+      })
+    },
+  }
+}
+
+export const mediaCache = createMediaCache()

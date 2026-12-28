@@ -70,9 +70,11 @@ export const attachmentsRoutes = new Hono<AppEnv>()
     if (c.req.query("preview") === "html") {
       return c.json({ error: "attachment not found" }, 404)
     }
+    const isExternalSend = c.req.query("purpose") === "external_send"
+    const cacheControl = isExternalSend ? "private, no-store" : API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
     try {
       let row
-      if (c.req.query("purpose") === "external_send") {
+      if (isExternalSend) {
         if (actor.kind !== "bot") {
           return c.json(
             { error: "forbidden: bot actor required", code: "BOT_ACTOR_REQUIRED" },
@@ -152,10 +154,8 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       }
       if (loaded.kind === "not-modified") {
         const headers: Record<string, string> = {
+          "Cache-Control": cacheControl,
           "X-Content-Type-Options": "nosniff",
-        }
-        if (actor.kind === "human" || row.displayMode === "sticker") {
-          headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
         }
         if (loaded.etag) {
           headers.ETag = loaded.etag
@@ -187,12 +187,10 @@ export const attachmentsRoutes = new Hono<AppEnv>()
       if (actor.kind === "bot") {
         const headers: Record<string, string> = {
           "Content-Type": contentType,
+          "Cache-Control": cacheControl,
           "X-Content-Type-Options": "nosniff",
           "Content-Security-Policy": "sandbox; default-src 'none'",
           "X-Alook-Filename": encodeRfc5987(row.filename),
-        }
-        if (row.displayMode === "sticker") {
-          headers["Cache-Control"] = API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE
         }
         if (typeof totalSize === "number") headers["Content-Length"] = String(totalSize)
         if (etag) headers.ETag = etag

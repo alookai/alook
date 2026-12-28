@@ -370,14 +370,31 @@ describe("pages & public-pages routes", () => {
     )
     expect(wrongContractAsset.status).toBe(400)
 
-    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match (without contract header)
+    // Serve asset with private immutable Cache-Control (B3) + 304 on If-None-Match without downloading R2 body
     const assetEtag = browserReadAsset.headers.get("etag")!
+    const r2GetSpy = vi.spyOn(env.COMMUNITY_MEDIA, "get")
+    r2GetSpy.mockClear()
     const cachedAsset = await app.request(
       `https://alook.ai${assetJson.url}`,
       { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": assetEtag } },
       env,
     )
     expect(cachedAsset.status).toBe(304)
+    expect(cachedAsset.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(r2GetSpy).not.toHaveBeenCalled()
+
+    // Mismatched If-None-Match passes conditional onlyIf header to R2 get and returns 200
+    const mismatchedAsset = await app.request(
+      `https://alook.ai${assetJson.url}`,
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": '"stale-etag"' } },
+      env,
+    )
+    expect(mismatchedAsset.status).toBe(200)
+    expect(r2GetSpy).toHaveBeenCalledWith(
+      `pages/page_slides_1/assets/${assetJson.name}`,
+      expect.objectContaining({ onlyIf: expect.any(Headers) }),
+    )
+    r2GetSpy.mockRestore()
 
     // B4: Oversized UTF-8 themeCss (> 64 KiB bytes, < 64K UTF-16 chars) rejected BEFORE mutating content.md
     const beforeMd = await (await env.COMMUNITY_MEDIA.get("docs/page_slides_1/content.md"))!.text()
@@ -473,7 +490,52 @@ describe("pages & public-pages routes", () => {
     })
     expect(slidesCoverGet.status).toBe(200)
     expect(slidesCoverGet.headers.get("content-type")).toBe("image/png")
+    expect(slidesCoverGet.headers.get("cache-control")).toBe("private, no-cache")
+    expect(slidesCoverGet.headers.get("cache-control")).not.toContain("immutable")
+    const coverEtag = slidesCoverGet.headers.get("etag")!
     expect(new Uint8Array(await slidesCoverGet.arrayBuffer())).toEqual(new Uint8Array(PNG_1X1))
+
+    // Matching If-None-Match on mutable cover returns 304 without downloading R2 body and stays non-immutable
+    const coverGetSpy = vi.spyOn(env.COMMUNITY_MEDIA, "get")
+    coverGetSpy.mockClear()
+    const coverNotMod = await reqPage("/page_slides_1/cover?sourceMessageId=msg_slides_1", {
+      method: "GET",
+      headers: { Cookie: humanCookie(), "If-None-Match": coverEtag },
+    })
+    expect(coverNotMod.status).toBe(304)
+    expect(coverNotMod.headers.get("cache-control")).toBe("private, no-cache")
+    expect(coverNotMod.headers.get("cache-control")).not.toContain("immutable")
+    expect(coverGetSpy).not.toHaveBeenCalled()
+
+    // Mismatched If-None-Match on cover passes conditional onlyIf header to R2 get and returns 200
+    const coverMismatch = await reqPage("/page_slides_1/cover?sourceMessageId=msg_slides_1", {
+      method: "GET",
+      headers: { Cookie: humanCookie(), "If-None-Match": '"stale-cover-etag"' },
+    })
+    expect(coverMismatch.status).toBe(200)
+    expect(coverGetSpy).toHaveBeenCalledWith(
+      "page-covers/page_slides_1",
+      expect.objectContaining({ onlyIf: expect.any(Headers) }),
+    )
+    coverGetSpy.mockRestore()
+
+    // Native R2 conditional onlyIf bodyless response (when head misses or is absent) returns 304 without body download
+    const bodylessEnv = {
+      ...env,
+      COMMUNITY_MEDIA: {
+        get: vi.fn(async () => ({
+          httpEtag: '"r2-native-etag"',
+          httpMetadata: { contentType: "image/png" },
+        })),
+      } as unknown as R2Bucket,
+    }
+    const native304 = await reqPage(
+      "/page_slides_1/cover?sourceMessageId=msg_slides_1",
+      { method: "GET", headers: { Cookie: humanCookie(), "If-None-Match": '"r2-native-etag"' } },
+      bodylessEnv,
+    )
+    expect(native304.status).toBe(304)
+    expect(native304.headers.get("cache-control")).toBe("private, no-cache")
 
     // Non-member cannot read Slides cover (404)
     q.communityPage.getReadablePage.mockResolvedValueOnce(null).mockResolvedValueOnce(null)

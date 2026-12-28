@@ -30,17 +30,29 @@ function internalError(c: Context<AppEnv>, event: string, fields: Record<string,
   return handleRouteInternalError(c, log, event, fields, err)
 }
 
+const BUILTIN_MEME_SHORT_CACHE = "public, max-age=60"
+const BUILTIN_MEME_IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
+
+function builtinMemeVersion(url: string): string | null {
+  return new URL(url, "https://alook.ai").searchParams.get("v")
+}
+
 export const memesRoutes = new Hono<AppEnv>()
   .get("/builtin/:slug", async (c) => {
     const builtin = findBuiltinMemeBySlug(c.req.param("slug"))
     if (!builtin) return c.json({ error: "builtin meme not found" }, 404)
     try {
+      const expectedVersion = builtinMemeVersion(builtin.url)
+      const isCanonicalVersion = expectedVersion !== null && c.req.query("v") === expectedVersion
       let contentType = "image/webp"
       let res = await getConditionalMediaResponse(
         c.env.COMMUNITY_MEDIA,
         builtinMemeR2Key(builtin.slug),
         c.req.raw,
-        { cacheControl: "public, max-age=31536000, immutable", defaultContentType: contentType },
+        {
+          cacheControl: isCanonicalVersion ? BUILTIN_MEME_IMMUTABLE_CACHE : BUILTIN_MEME_SHORT_CACHE,
+          defaultContentType: contentType,
+        },
       )
       if (!res) {
         contentType = "image/gif"
@@ -48,7 +60,7 @@ export const memesRoutes = new Hono<AppEnv>()
           c.env.COMMUNITY_MEDIA,
           builtinMemeLegacyR2Key(builtin.slug),
           c.req.raw,
-          { cacheControl: "public, max-age=60", defaultContentType: contentType },
+          { cacheControl: BUILTIN_MEME_SHORT_CACHE, defaultContentType: contentType },
         )
       }
       if (!res) return c.json({ error: "builtin meme not found" }, 404)
