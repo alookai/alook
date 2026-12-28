@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useId, useMemo, useState } from "react"
+import { useCallback, useId, useMemo, useRef, useState, type Ref } from "react"
 import { LoaderCircle, OctagonAlert } from "lucide-react"
 import { toast } from "sonner"
 import { validateGenUiSource } from "@alook/shared/genui-parser"
@@ -29,6 +29,7 @@ const MAX_REPLY_CHARS = 1_000
 const MAX_PARSED_GENUI_PROGRAMS = 64
 const PRUNABLE_CONTAINERS = new Set(["Row", "Column", "div", "section", "Fragment"])
 const inFlightReplies = new Set<string>()
+const sentReplies = new Set<string>()
 const pendingNonces = new Map<string, { text: string; nonce: string }>()
 const parsedProgramCache = new Map<string, ReturnType<typeof validateGenUiSource>>()
 const parsedProgramEncoder = new TextEncoder()
@@ -67,6 +68,7 @@ function getCachedValidatedGenUiSource(source: string): ReturnType<typeof valida
 
 export function clearParsedGenUiProgramCache(): void {
   parsedProgramCache.clear()
+  sentReplies.clear()
 }
 
 registerAccountCacheResetHook(clearParsedGenUiProgramCache)
@@ -224,6 +226,7 @@ export function GenUiSurfaceRenderer({
   fallbackTitle = "Interactive card",
   expanded,
   onExpandedChange,
+  toggleButtonRef,
 }: {
   surfaceKey: string
   source: string
@@ -232,12 +235,21 @@ export function GenUiSurfaceRenderer({
   onSubmitReply?: DecisionCardSubmitHandler
   fallbackTitle?: string
   expanded?: boolean
-  onExpandedChange?: (expanded: boolean) => void
+  onExpandedChange?: (expanded: boolean, source?: "toggle" | "submit") => void
+  toggleButtonRef?: Ref<HTMLButtonElement>
 }) {
   const replyKey = buildGenUiReplyKey(messageId, surfaceKey, viewerUserId)
   const svgPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const [replyState, setReplyState] = useState<ReplyState>(() => readInitialReplyState(replyKey))
   const [uncontrolledExpandedKey, setUncontrolledExpandedKey] = useState<string | null>(null)
+  const pendingFocusToggleRef = useRef(false)
+  const internalToggleRef = useCallback((el: HTMLButtonElement | null) => {
+    if (el && pendingFocusToggleRef.current) {
+      pendingFocusToggleRef.current = false
+      el.focus()
+    }
+  }, [])
+  const resolvedToggleRef = toggleButtonRef ?? internalToggleRef
   const [eventError, setEventError] = useState<string | null>(null)
   const { surfaceState, revision } = useGenUiSurfaceState(surfaceKey)
   const validated = useMemo(() => getCachedValidatedGenUiSource(source), [source])
@@ -247,11 +259,12 @@ export function GenUiSurfaceRenderer({
     [replyKey, replyState],
   )
 
-  const setExpanded = useCallback((next: boolean) => {
+  const setExpanded = useCallback((next: boolean, sourceKind: "toggle" | "submit") => {
     if (onExpandedChange) {
-      onExpandedChange(next)
+      onExpandedChange(next, sourceKind)
       return
     }
+    if (sourceKind === "toggle") pendingFocusToggleRef.current = true
     setUncontrolledExpandedKey(next && replyKey ? replyKey : null)
   }, [onExpandedChange, replyKey])
 
@@ -270,7 +283,7 @@ export function GenUiSurfaceRenderer({
       return
     }
     if (inFlightReplies.has(replyKey)) return
-    if (readPersistedGenUiReply(replyKey)) {
+    if (sentReplies.has(replyKey) || readPersistedGenUiReply(replyKey)) {
       toast.info("Already replied to this card")
       return
     }
@@ -289,8 +302,9 @@ export function GenUiSurfaceRenderer({
           return
         }
         const savedTitle = extractedTitle ?? fallbackTitle
+        sentReplies.add(replyKey)
         writePersistedGenUiReply(replyKey, sanitized, savedTitle)
-        setExpanded(false)
+        setExpanded(false, "submit")
         setReplyState({ key: replyKey, status: "sent", text: sanitized, title: savedTitle })
         toast.success("Reply sent")
       })
@@ -371,7 +385,8 @@ export function GenUiSurfaceRenderer({
       <GenUiCollapsedCard
         title={cardTitle}
         replyText={effectiveReplyState.text ?? ""}
-        onExpand={() => setExpanded(true)}
+        toggleButtonRef={resolvedToggleRef}
+        onExpand={() => setExpanded(true, "toggle")}
       />
     )
   }
@@ -386,7 +401,8 @@ export function GenUiSurfaceRenderer({
         <GenUiExpandedReviewBar
           title={cardTitle}
           replyText={effectiveReplyState.text ?? ""}
-          onCollapse={() => setExpanded(false)}
+          toggleButtonRef={resolvedToggleRef}
+          onCollapse={() => setExpanded(false, "toggle")}
         />
       )}
       {renderGenUiNode(renderedTree, svgPrefix, undefined, { count: 0 }, {

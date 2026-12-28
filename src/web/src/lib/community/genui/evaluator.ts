@@ -12,7 +12,6 @@ export const MAX_RENDER_NODES = 2_000
 const GENUI_ELEMENT_SYMBOL = Symbol("genui.element")
 const GENUI_SET_SYMBOL = Symbol("genui.set")
 const CHAIN_SHORT_CIRCUIT = Symbol("genui.chain.shortcircuit")
-const alookNamespaces = new WeakSet<object>()
 const sendReplyCallables = new WeakSet<(...args: unknown[]) => unknown>()
 const callableAstMap = new WeakMap<(...args: unknown[]) => unknown, { body: AstNode; env: Env }>()
 const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"])
@@ -377,7 +376,6 @@ function createSafeBuiltins(capabilities: GenUiHostCapabilities, budgetRef: { cu
       capabilities.toast(safeToString(message ?? "", budgetRef.current), normalizedTone)
     }),
   })
-  alookNamespaces.add(alookApi)
 
   const builtins: Record<string, unknown> = {
     undefined,
@@ -492,20 +490,70 @@ function createCallable(fnNode: AstNode, closureEnv: Env, budgetRef: { current: 
   return fn
 }
 
+function staticMemberKey(prop: AstNode | undefined, computed: boolean): string | null {
+  if (!prop) return null
+  if (!computed && prop.type === "Identifier") return String(prop.name)
+  if (computed && prop.type === "Literal" && (typeof prop.value === "string" || typeof prop.value === "number")) {
+    return String(prop.value)
+  }
+  return null
+}
+
+function resolveStaticMemberTarget(node: AstNode | undefined, env: Env): unknown {
+  if (!node) return undefined
+  if (node.type === "Identifier") return envGet(env, String(node.name))
+  if (node.type === "MemberExpression") {
+    const parent = resolveStaticMemberTarget(node.object as AstNode | undefined, env)
+    const key = staticMemberKey(node.property as AstNode | undefined, Boolean(node.computed))
+    if (key && !FORBIDDEN_KEYS.has(key) && parent && typeof parent === "object" && Object.hasOwn(parent, key)) {
+      return (parent as Record<string, unknown>)[key]
+    }
+  }
+  return undefined
+}
+
+function bindStaticPattern(pattern: AstNode | undefined, value: unknown, env: Env): void {
+  if (!pattern || value === undefined) return
+  if (pattern.type === "Identifier") {
+    env.values.set(String(pattern.name), value)
+    return
+  }
+  if (pattern.type === "ObjectPattern" && value && typeof value === "object") {
+    for (const prop of (pattern.properties as AstNode[]) ?? []) {
+      if (prop.type !== "Property") continue
+      const key = staticMemberKey(prop.key as AstNode | undefined, Boolean(prop.computed))
+      if (!key || FORBIDDEN_KEYS.has(key) || !Object.hasOwn(value, key)) continue
+      bindStaticPattern(prop.value as AstNode | undefined, (value as Record<string, unknown>)[key], env)
+    }
+  }
+}
+
 function astUsesSendReply(node: unknown, env: Env, seen: Set<(...args: unknown[]) => unknown>): boolean {
   if (!node || typeof node !== "object") return false
   if (Array.isArray(node)) return node.some((item) => astUsesSendReply(item, env, seen))
   const ast = node as AstNode
+  if (ast.type === "BlockStatement") {
+    const blockEnv = createEnv(env)
+    for (const stmt of (ast.body as AstNode[]) ?? []) {
+      if (stmt.type === "VariableDeclaration") {
+        for (const decl of (stmt.declarations as AstNode[]) ?? []) {
+          const init = decl.init as AstNode | undefined
+          if (astUsesSendReply(init, blockEnv, seen)) return true
+          bindStaticPattern(decl.id as AstNode | undefined, resolveStaticMemberTarget(init, blockEnv), blockEnv)
+        }
+        continue
+      }
+      if (astUsesSendReply(stmt, blockEnv, seen)) return true
+    }
+    return false
+  }
   if (ast.type === "MemberExpression") {
+    const resolved = resolveStaticMemberTarget(ast, env)
+    if (typeof resolved === "function" && callableUsesSendReply(resolved as (...args: unknown[]) => unknown, seen)) {
+      return true
+    }
     const obj = ast.object as AstNode | undefined
     const prop = ast.property as AstNode | undefined
-    const isSendReplyProp = !ast.computed
-      ? prop?.type === "Identifier" && prop.name === "sendReply"
-      : prop?.type === "Literal" && prop.value === "sendReply"
-    if (isSendReplyProp && obj?.type === "Identifier") {
-      const target = envGet(env, String(obj.name))
-      if (target && typeof target === "object" && alookNamespaces.has(target)) return true
-    }
     return astUsesSendReply(obj, env, seen) || (Boolean(ast.computed) && astUsesSendReply(prop, env, seen))
   }
   if (ast.type === "Identifier") {

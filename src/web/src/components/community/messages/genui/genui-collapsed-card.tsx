@@ -1,5 +1,6 @@
 "use client"
 
+import type { Ref } from "react"
 import { Check, ChevronDown } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent } from "@/components/ui/card"
@@ -17,7 +18,8 @@ export function buildGenUiReplyKey(
   surfaceKey?: string,
   viewerUserId?: string,
 ): string {
-  return messageId && surfaceKey ? `${viewerUserId ?? "anon"}:${surfaceKey}` : ""
+  const normalizedViewer = viewerUserId?.trim() || "anon"
+  return messageId && surfaceKey ? `${normalizedViewer}:${surfaceKey}` : ""
 }
 
 export function readPersistedGenUiReply(replyKey: string): PersistedGenUiReply | null {
@@ -97,10 +99,12 @@ export function GenUiCollapsedCard({
   title,
   replyText,
   onExpand,
+  toggleButtonRef,
 }: {
   title: string
   replyText: string
   onExpand: () => void
+  toggleButtonRef?: Ref<HTMLButtonElement>
 }) {
   const summary = formatGenUiReplySummary(replyText)
   return (
@@ -117,6 +121,7 @@ export function GenUiCollapsedCard({
     >
       <CardContent className="flex flex-col gap-1.5">
         <button
+          ref={toggleButtonRef}
           type="button"
           data-genui-toggle=""
           aria-expanded={false}
@@ -157,10 +162,12 @@ export function GenUiExpandedReviewBar({
   title,
   replyText,
   onCollapse,
+  toggleButtonRef,
 }: {
   title: string
   replyText: string
   onCollapse: () => void
+  toggleButtonRef?: Ref<HTMLButtonElement>
 }) {
   const summary = formatGenUiReplySummary(replyText)
   return (
@@ -178,6 +185,7 @@ export function GenUiExpandedReviewBar({
         )}
       </div>
       <button
+        ref={toggleButtonRef}
         type="button"
         data-genui-toggle=""
         aria-expanded={true}

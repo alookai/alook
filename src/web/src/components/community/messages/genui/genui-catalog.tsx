@@ -186,16 +186,32 @@ export function renderGenUiNode(
       const title = asString(props.title), subtitle = asString(props.subtitle)
       if (props.tone === "subtle") {
         return (
-          <div key={key} className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/80 p-4 text-foreground" style={{ background: "var(--surface-recessed)" }}>
-            {(title || subtitle) && <div className="flex min-w-0 flex-col gap-0.5">{title && <div className="text-sm font-semibold tracking-tight text-foreground">{title}</div>}{subtitle && <div className="text-xs text-muted-foreground">{subtitle}</div>}</div>}
-            <div className="flex min-w-0 flex-col gap-3">{renderKids()}</div>
+          <div
+            key={key}
+            className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/80 p-4 text-foreground"
+            style={{ background: "var(--surface-recessed)" }}
+          >
+            {(title || subtitle) && (
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {title && <div className="text-sm font-semibold tracking-tight text-foreground">{title}</div>}
+                {subtitle && <div className="text-xs text-muted-foreground">{subtitle}</div>}
+              </div>
+            )}
+            {children.length > 0 && <div className="flex min-w-0 flex-col gap-3">{renderKids()}</div>}
           </div>
         )
       }
       return (
         <Card key={key} size="sm" className="min-w-0 gap-3 py-4">
-          {(title || subtitle) && <CardHeader className="px-4 pb-0">{title && <CardTitle className="text-base">{title}</CardTitle>}{subtitle && <CardDescription className="text-xs">{subtitle}</CardDescription>}</CardHeader>}
-          <CardContent className="flex min-w-0 flex-col gap-3 px-4">{renderKids()}</CardContent>
+          {(title || subtitle) && (
+            <CardHeader className="px-4 pb-0">
+              {title && <CardTitle className="text-base">{title}</CardTitle>}
+              {subtitle && <CardDescription className="text-xs">{subtitle}</CardDescription>}
+            </CardHeader>
+          )}
+          {children.length > 0 && (
+            <CardContent className="flex min-w-0 flex-col gap-3 px-4">{renderKids()}</CardContent>
+          )}
         </Card>
       )
     }

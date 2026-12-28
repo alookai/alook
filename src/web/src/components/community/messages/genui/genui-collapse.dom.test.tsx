@@ -2,6 +2,7 @@ import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { invalidateGenUiSourceMemoryCache } from "@/lib/community/media/genui-source-cache"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
 import type { FileAttachment } from "@/lib/community/models/message"
@@ -44,7 +45,8 @@ describe("GenUI collapse persistence and visual primitives", () => {
     expect(buildGenUiReplyKey(undefined, "s1", "u1")).toBe("")
     expect(buildGenUiReplyKey("m1", undefined, "u1")).toBe("")
     expect(buildGenUiReplyKey("m1", "s1")).toBe("anon:s1")
-    expect(buildGenUiReplyKey("m1", "s1", "u1")).toBe("u1:s1")
+    expect(buildGenUiReplyKey("m1", "s1", "   ")).toBe("anon:s1")
+    expect(buildGenUiReplyKey("m1", "s1", " u1 ")).toBe("u1:s1")
 
     expect(readPersistedGenUiReply("")).toBeNull()
     expect(readPersistedGenUiReply("missing-key")).toBeNull()
@@ -342,5 +344,202 @@ describe("GenUI auto-collapse lifecycle, reload fast-path, and submit pruning", 
     )
     expect(view.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
     expect(view.getByText("Already done")).toBeInTheDocument()
+  })
+
+  it("blocks duplicate submit via in-memory sentReplies when localStorage throws", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota") })
+    const onSubmitReply = vi.fn(async () => ({ replyToId: "m-quota" }))
+    const source = `<Card title="Quota Guard"><Button onClick={() => alook.sendReply("Once")}>Send</Button></Card>`
+
+    // Mount two concurrent views of the same card (e.g. channel + inbox) while localStorage is unavailable
+    const viewA = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="m-quota:a1"
+        source={source}
+        messageId="m-quota"
+        viewerUserId="u-1"
+        onSubmitReply={onSubmitReply}
+      />,
+    )
+    const viewB = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="m-quota:a1"
+        source={source}
+        messageId="m-quota"
+        viewerUserId="u-1"
+        onSubmitReply={onSubmitReply}
+      />,
+    )
+
+    fireEvent.click(viewA.container.querySelector("button")!)
+    await waitFor(() => {
+      expect(viewA.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
+    })
+    expect(onSubmitReply).toHaveBeenCalledTimes(1)
+
+    // Clicking the second mounted instance is blocked by in-memory sentReplies even with broken storage
+    fireEvent.click(viewB.container.querySelector("button")!)
+    expect(onSubmitReply).toHaveBeenCalledTimes(1)
+    expect(toastMocks.info).toHaveBeenCalledWith("Already replied to this card")
+
+    // Account cache reset clears in-memory sentReplies
+    clearParsedGenUiProgramCache()
+    fireEvent.click(viewB.container.querySelector("button")!)
+    await waitFor(() => expect(onSubmitReply).toHaveBeenCalledTimes(2))
+  })
+
+  it("falls back to owner.userId when viewerUserId is omitted and isolates replies across accounts", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_owner_iso",
+      kind: "file",
+      name: "owner-iso.jsx",
+      url: "/api/community/channels/c1/attachments/att_owner_iso",
+      contentType: "text/jsx",
+      size: "128 B",
+    }
+    const source = `<Card title="Owner Scoped"><Button onClick={() => alook.sendReply("Mine")}>Send</Button></Card>`
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(source, { status: 200 })))
+
+    const ownerA = createApplicationOwner("user-a")
+    const onSubmitA = vi.fn(async () => ({ replyToId: "m-owner" }))
+    const viewA = render(
+      <ApplicationOwnerProvider owner={ownerA}>
+        <GenUiAttachmentPreview
+          attachment={attachment}
+          messageId="m-owner"
+          viewerUserId="   "
+          onSubmitReply={onSubmitA}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(viewA.getByRole("button", { name: "Send" })).toBeInTheDocument())
+    fireEvent.click(viewA.getByRole("button", { name: "Send" }))
+    await waitFor(() => {
+      expect(viewA.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
+    })
+    expect(readPersistedGenUiReply("user-a:m-owner:att_owner_iso")).toEqual({
+      text: "Mine",
+      title: "Owner Scoped",
+    })
+    expect(readPersistedGenUiReply("anon:m-owner:att_owner_iso")).toBeNull()
+    viewA.unmount()
+
+    // Different account user-b does not see user-a's collapsed state
+    const ownerB = createApplicationOwner("user-b")
+    const viewB = render(
+      <ApplicationOwnerProvider owner={ownerB}>
+        <GenUiAttachmentPreview
+          attachment={attachment}
+          messageId="m-owner"
+          onSubmitReply={vi.fn(async () => ({ replyToId: "m-owner" }))}
+        />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(viewB.getByRole("button", { name: "Send" })).toBeInTheDocument())
+    expect(viewB.container.querySelector('[data-collapsed="true"]')).toBeNull()
+    viewB.unmount()
+
+    // Public owner with omitted viewerUserId falls back to anon key
+    const publicOwner = createApplicationOwner("public")
+    writePersistedGenUiReply("anon:m-owner:att_owner_iso", "Anon reply", "Owner Scoped")
+    const publicView = render(
+      <ApplicationOwnerProvider owner={publicOwner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-owner" />
+      </ApplicationOwnerProvider>,
+    )
+    expect(publicView.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
+    expect(publicView.getByText("Anon reply")).toBeInTheDocument()
+  })
+
+  it("restores focus on Show/Hide toggle without stealing focus on mount or auto-collapse", async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_focus",
+      kind: "file",
+      name: "focus.jsx",
+      url: "/api/community/channels/c1/attachments/att_focus",
+      contentType: "text/jsx",
+      size: "120 B",
+    }
+    const source = `
+      function ActionRow(props) {
+        return <Button onClick={() => props.onSubmit()}>SubmitViaProp</Button>;
+      }
+      <Card title="Focus Card">
+        <ActionRow onSubmit={() => { const { sendReply } = alook; sendReply("Done"); }} />
+      </Card>
+    `
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(source, { status: 200 })))
+
+    const onSubmitReply = vi.fn(async () => ({ replyToId: "m-focus" }))
+    const view = render(
+      <div>
+        <button type="button">Outside</button>
+        <GenUiAttachmentPreview
+          attachment={attachment}
+          messageId="m-focus"
+          viewerUserId="u-focus"
+          onSubmitReply={onSubmitReply}
+        />
+      </div>,
+    )
+    const outside = view.getByRole("button", { name: "Outside" })
+    outside.focus()
+
+    const submitBtn = await view.findByRole("button", { name: "SubmitViaProp" })
+    fireEvent.click(submitBtn)
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
+    })
+    const showBtn = view.container.querySelector("[data-genui-toggle]") as HTMLButtonElement
+    // Auto-collapse after submit must NOT steal focus onto Show
+    expect(document.activeElement).not.toBe(showBtn)
+
+    // User-initiated Show moves focus to Hide, and omits empty CardContent + prop-dispatched submit button
+    fireEvent.click(showBtn)
+    const hideBtn = await view.findByRole("button", { name: "Collapse Focus Card" })
+    expect(document.activeElement).toBe(hideBtn)
+    expect(view.queryByRole("button", { name: "SubmitViaProp" })).toBeNull()
+    expect(view.container.querySelector('[data-slot="card-content"]')).toBeNull()
+
+    // User-initiated Hide restores focus back to Show
+    fireEvent.click(hideBtn)
+    const restoredShowBtn = view.container.querySelector("[data-genui-toggle]") as HTMLButtonElement
+    expect(document.activeElement).toBe(restoredShowBtn)
+    view.unmount()
+
+    // Initial mount with persisted reply must NOT steal focus
+    const reloaded = render(
+      <div>
+        <button type="button">Outside2</button>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-focus" viewerUserId="u-focus" />
+      </div>,
+    )
+    const reloadedShow = reloaded.container.querySelector("[data-genui-toggle]") as HTMLButtonElement
+    expect(document.activeElement).not.toBe(reloadedShow)
+
+    // Standalone uncontrolled GenUiSurfaceRenderer also restores focus on Show/Hide and omits subtle body
+    const subtleSrc =
+      '<Card tone="subtle" title="Subtle Submit">'
+      + '<Button onClick={() => alook.sendReply("Yes")}>Go</Button></Card>'
+    const standalone = render(
+      <GenUiSurfaceRenderer
+        surfaceKey="m-subtle:a1"
+        source={subtleSrc}
+        messageId="m-subtle"
+        viewerUserId="u-focus"
+        onSubmitReply={vi.fn(async () => ({ replyToId: "m-subtle" }))}
+      />,
+    )
+    fireEvent.click(standalone.getByRole("button", { name: "Go" }))
+    await waitFor(() => {
+      expect(standalone.container.querySelector('[data-collapsed="true"]')).toBeInTheDocument()
+    })
+    fireEvent.click(standalone.container.querySelector("[data-genui-toggle]")!)
+    const standaloneHide = standalone.getByRole("button", { name: "Collapse Subtle Submit" })
+    expect(document.activeElement).toBe(standaloneHide)
+    expect(standalone.queryByRole("button", { name: "Go" })).toBeNull()
+    fireEvent.click(standaloneHide)
+    expect(document.activeElement).toBe(standalone.container.querySelector("[data-genui-toggle]"))
   })
 })

@@ -337,7 +337,18 @@ describe("genui evaluator & state", () => {
       function innerHelper() { alook.sendReply("from helper"); }
       function cycleA() { return cycleB(); }
       function cycleB() { return cycleA(); }
+      const actions = { submit: () => alook.sendReply("obj method"), copy: () => alook.copy("c") };
+      const ctx = { actions };
       const nonSubmitObj = { sendReply: () => {} };
+      function SubmitChild(props) {
+        return (
+          <Column>
+            <Button onClick={() => props.onSubmit()}>PropMethod</Button>
+            <Button onClick={() => { const { onSubmit } = props; onSubmit(); }}>PropDestructured</Button>
+            <Button onClick={() => props.toString()}>ProtoSafe</Button>
+          </Column>
+        );
+      }
       <Column>
         <Button onClick={() => alook.sendReply("direct")}>Direct</Button>
         <Button onClick={() => alook["sendReply"]("computed")}>Computed</Button>
@@ -345,16 +356,23 @@ describe("genui evaluator & state", () => {
         <Button onClick={() => sendReply("destructured")}>Destructured</Button>
         <Button onClick={directAlias}>DirectRef</Button>
         <Button onClick={() => outerHelper()}>Transitive</Button>
+        <Button onClick={() => actions.submit()}>ObjMethod</Button>
+        <Button onClick={() => ctx.actions.submit()}>NestedObjMethod</Button>
+        <Button onClick={() => { const localApi = alook; localApi.sendReply("local alias"); }}>LocalAlias</Button>
+        <Button onClick={() => { const { sendReply: fire } = alook; fire("local destruct"); }}>LocalDestruct</Button>
+        <Button onClick={() => actions.copy()}>ObjCopy</Button>
         <Button onClick={() => alook.copy("copy")}>Copy</Button>
         <Button onClick={() => setCount(count + 1)}>Increment</Button>
         <Button onClick={() => { const x = { sendReply: 1 }; nonSubmitObj.sendReply(); return x; }}>LocalKey</Button>
         <Button onClick={cycleA}>Cycle</Button>
         <Button>NoHandler</Button>
+        <SubmitChild onSubmit={() => alook.sendReply("prop")} />
       </Column>
     `) as GenUiElementNode
 
-    const buttons = tree.children as GenUiElementNode[]
-    const flags = buttons.map((b) => [String(b.children[0]), Boolean(b.sendReplyButton)])
+    const topButtons = tree.children.slice(0, -1) as GenUiElementNode[]
+    const childButtons = (tree.children[tree.children.length - 1] as GenUiElementNode).children as GenUiElementNode[]
+    const flags = [...topButtons, ...childButtons].map((b) => [String(b.children[0]), Boolean(b.sendReplyButton)])
     expect(flags).toEqual([
       ["Direct", true],
       ["Computed", true],
@@ -362,11 +380,19 @@ describe("genui evaluator & state", () => {
       ["Destructured", true],
       ["DirectRef", true],
       ["Transitive", true],
+      ["ObjMethod", true],
+      ["NestedObjMethod", true],
+      ["LocalAlias", true],
+      ["LocalDestruct", true],
+      ["ObjCopy", false],
       ["Copy", false],
       ["Increment", false],
       ["LocalKey", false],
       ["Cycle", false],
       ["NoHandler", false],
+      ["PropMethod", true],
+      ["PropDestructured", true],
+      ["ProtoSafe", false],
     ])
   })
 })
