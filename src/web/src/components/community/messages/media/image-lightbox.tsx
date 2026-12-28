@@ -344,31 +344,33 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               : transfer.savedToPhotos ? <CircleCheck /> : <ImageDown />}
           </IconButton>
         )}
-        <IconButton
-          variant="ghost"
-          size="icon"
-          className="size-11 sm:size-9"
-          aria-label={downloading ? `Cancel ${image.name}` : `${downloadActionLabel} ${image.name}`}
-          aria-busy={downloading}
-          tooltip={downloading ? "Cancel" : downloadStatus ?? downloadActionLabel}
-          onClick={() => {
-            if (downloading) {
-              download.cancel()
-              return
-            }
-            void download.start((result) => {
-              if (result.status === "error") toast.error(fileDownloadStatusText(result))
-            })
-          }}
-        >
-          {downloading
-            ? <Loader2 className="animate-spin motion-reduce:animate-none" />
-            : (download.state.status === "saved" || download.state.status === "started")
-              ? <CircleCheck />
-              : download.state.status === "error"
-                ? <RefreshCw />
-                : <Download />}
-        </IconButton>
+        {!transfer.canSaveToPhotos && (
+          <IconButton
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-9"
+            aria-label={downloading ? `Cancel ${image.name}` : `${downloadActionLabel} ${image.name}`}
+            aria-busy={downloading}
+            tooltip={downloading ? "Cancel" : downloadStatus ?? downloadActionLabel}
+            onClick={() => {
+              if (downloading) {
+                download.cancel()
+                return
+              }
+              void download.start((result) => {
+                if (result.status === "error") toast.error(fileDownloadStatusText(result))
+              })
+            }}
+          >
+            {downloading
+              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+              : (download.state.status === "saved" || download.state.status === "started")
+                ? <CircleCheck />
+                : download.state.status === "error"
+                  ? <RefreshCw />
+                  : <Download />}
+          </IconButton>
+        )}
         {transfer.canShare && (
           <IconButton
             variant="ghost"

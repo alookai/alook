@@ -3,6 +3,7 @@ import { act, createMatchMediaMock, fireEvent, screen, waitFor } from "@/test/re
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { Attachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import { setTransferCapabilitiesOverrideForTest } from "@/lib/transfer"
 import { MessageEmbedList } from "../message-embed-list"
 import { MessageImageStack } from "./message-image-stack"
 import { computeStackBottomOverhang } from "./message-image-stack-layout"
@@ -556,5 +557,62 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(outer.className).toContain("pt-1.5")
     expect(outer.className).not.toContain("py-1.5")
     expect(outer.style.paddingBottom).toBe(expected.css)
+  })
+
+  it("hides redundant Save file on stacked image context menu when Save photo is available", async () => {
+    const attachments = Array.from({ length: 3 }, (_, i) => makeImage(i))
+    try {
+      setTransferCapabilitiesOverrideForTest({
+        copyText: true,
+        copyImage: true,
+        saveImageToPhotos: true,
+        saveVideoToPhotos: true,
+        saveToFiles: true,
+        shareText: true,
+        shareFile: true,
+        maxFileBytes: 100 * 1024 * 1024,
+        maxCopyImageBytes: 10 * 1024 * 1024,
+        nativeMobileTransfer: true,
+      })
+      const mobileView = renderEmbedList(attachments, { id: "m-photos", onPreviewImage: vi.fn() })
+      const frame = mobileView
+        .getByTestId(tid.messageImage("m-photos", 0))
+        .closest<HTMLElement>("[data-remote-image-frame]")!
+      fireEvent.contextMenu(frame, { button: 2, clientX: 40, clientY: 40 })
+      await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
+      expect(screen.getByRole("menuitem", { name: "Open" })).toBeInTheDocument()
+      expect(screen.getByRole("menuitem", { name: "Copy" })).toBeInTheDocument()
+      expect(screen.getByRole("menuitem", { name: "Save photo" })).toBeInTheDocument()
+      expect(screen.getByRole("menuitem", { name: "Share" })).toBeInTheDocument()
+      expect(screen.queryByRole("menuitem", { name: /^(Save file|Download)$/ })).not.toBeInTheDocument()
+      mobileView.unmount()
+
+      setTransferCapabilitiesOverrideForTest({
+        copyText: true,
+        copyImage: false,
+        saveImageToPhotos: false,
+        saveVideoToPhotos: false,
+        saveToFiles: true,
+        shareText: false,
+        shareFile: false,
+        maxFileBytes: 100 * 1024 * 1024,
+        maxCopyImageBytes: 10 * 1024 * 1024,
+        nativeMobileTransfer: false,
+      })
+      const webView = renderEmbedList(attachments, { id: "m-web", onPreviewImage: vi.fn() })
+      const webFrame = webView
+        .getByTestId(tid.messageImage("m-web", 0))
+        .closest<HTMLElement>("[data-remote-image-frame]")!
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"))
+      fireEvent.contextMenu(webFrame, { button: 2, clientX: 40, clientY: 40 })
+      await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
+      const downloadItem = screen.getByRole("menuitem", { name: "Download" })
+      expect(downloadItem).toBeInTheDocument()
+      expect(screen.queryByRole("menuitem", { name: "Save photo" })).not.toBeInTheDocument()
+      fireEvent.click(downloadItem)
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+    } finally {
+      setTransferCapabilitiesOverrideForTest(null)
+    }
   })
 })
