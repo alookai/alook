@@ -16,7 +16,6 @@ import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   buildForwardChannelGroups,
@@ -92,7 +91,6 @@ export function ConversationPickerBody({
   onActiveScopeChange,
   isSelected,
   onSelect,
-  multiSelect = false,
   disabled = false,
   slotPrefix,
   searchTestId,
@@ -114,7 +112,6 @@ export function ConversationPickerBody({
   onActiveScopeChange: (scope: "dms" | string) => void
   isSelected: (targetId: string) => boolean
   onSelect: (target: ForwardTarget) => void
-  multiSelect?: boolean
   disabled?: boolean
   slotPrefix: "forward" | "share-in"
   searchTestId: string
@@ -168,13 +165,13 @@ export function ConversationPickerBody({
         </div>
 
         {!picker.isSearching && picker.quickPickTargets.length > 0 && (
-          <div data-slot={`${slotPrefix}-quick-pick`} className="flex flex-col gap-1.5">
+          <div data-slot={`${slotPrefix}-quick-pick`} className="flex flex-col gap-1">
             <div className="text-xs font-medium text-muted-foreground">
               Recent
             </div>
             <div
               data-slot={`${slotPrefix}-quick-pick-rail`}
-              className="flex flex-nowrap items-center gap-1.5 overflow-x-auto overscroll-x-contain py-0.5 scrollbar-none"
+              className="-mx-1 flex flex-nowrap items-start gap-1.5 overflow-x-auto overscroll-x-contain px-1 pt-1.5 pb-0.5 scrollbar-none"
             >
               {picker.quickPickTargets.map((target) => (
                 <QuickPickPill
@@ -235,15 +232,11 @@ export function ConversationPickerBody({
               />
               <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
             </Tooltip>
-
-            {picker.servers.length > 0 && (
-              <Separator className="my-1 bg-border/50 data-horizontal:w-6" />
-            )}
           </>
         )}
       >
         {!picker.isSearching && activeScope !== "dms" && (
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/50 px-3">
+          <div className="flex h-10 shrink-0 items-center gap-2 px-3 pt-1">
             {picker.activeServer && (
               <ServerIcon
                 id={picker.activeServer.id}
@@ -276,7 +269,6 @@ export function ConversationPickerBody({
                   key={target.id}
                   target={target}
                   selected={isSelected(target.id)}
-                  multiSelect={multiSelect}
                   disabled={disabled}
                   testId={targetTestId(target.id)}
                   onSelect={onSelect}
@@ -301,7 +293,6 @@ export function ConversationPickerBody({
                     key={target.id}
                     target={target}
                     selected={isSelected(target.id)}
-                    multiSelect={multiSelect}
                     disabled={disabled}
                     testId={targetTestId(target.id)}
                     onSelect={onSelect}
@@ -343,7 +334,6 @@ export function ConversationPickerBody({
                         <ChannelPickerRow
                           target={node.target}
                           selected={isSelected(node.target.id)}
-                          multiSelect={multiSelect}
                           disabled={disabled}
                           testId={targetTestId(node.target.id)}
                           onSelect={onSelect}
@@ -356,7 +346,6 @@ export function ConversationPickerBody({
                               key={thread.id}
                               target={thread}
                               selected={isSelected(thread.id)}
-                              multiSelect={multiSelect}
                               disabled={disabled}
                               testId={targetTestId(thread.id)}
                               onSelect={onSelect}

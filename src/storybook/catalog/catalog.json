@@ -4582,7 +4582,6 @@
         "ChannelPickerRow",
         "DmPickerRow",
         "ForumParentRow",
-        "MultiSelectCheckbox",
         "QuickPickLeading",
         "QuickPickPill",
         "QuickPickRow",
@@ -7770,6 +7769,7 @@
       "candidates": [
         "LiveShareInTargetPickerDialog",
         "PreviewShareInTargetPickerDialog",
+        "ShareInFileGlyph",
         "ShareInPreviewStrip",
         "ShareInTargetPickerDialog",
         "ShareInTargetPickerView"
@@ -14853,6 +14853,12 @@
       "id": "web-business-share-in-target-picker--mobile-multi-photo",
       "title": "Web/Business/Share In Target Picker",
       "name": "Mobile Multi Photo",
+      "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
+    },
+    {
+      "id": "web-business-share-in-target-picker--mobile-mixed-payload",
+      "title": "Web/Business/Share In Target Picker",
+      "name": "Mobile Mixed Payload",
       "source": "src/storybook/stories/business/share-in-target-picker.stories.tsx"
     },
     {

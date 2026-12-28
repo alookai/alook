@@ -454,8 +454,8 @@ describe("useMobileShareInGate", () => {
   })
 })
 
-describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
-  it("loads image/video/file previews, preserves multi-select across DM and server tabs, revokes blob URLs, and acks", async () => {
+describe("ShareInTargetPickerDialog single-select shell & send flow", () => {
+  it("loads image/video/file/link previews, enforces strict single-select across DM/channel/thread tabs, revokes blob URLs, and acks", async () => {
     const batch: ShareInBatch = {
       batchId: BATCH_ID,
       receivedAtMs: 1_766_900_000_000,
@@ -464,6 +464,8 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
         { fileId: "img-1", name: "photo.jpg", mime: "image/jpeg", bytes: 4_096 },
         { fileId: "vid-1", name: "clip.mp4", mime: "video/mp4", bytes: 8_192 },
         { fileId: "doc-1", name: "notes.pdf", mime: "application/pdf", bytes: 2_048 },
+        { fileId: "sheet-1", name: "metrics.csv", mime: "text/csv", bytes: 1_024 },
+        { fileId: "raw-1", name: "README", mime: "application/octet-stream", bytes: 512 },
       ],
     }
     mocks.readFileMock.mockImplementation(async (_batchId: string, meta: { name: string; mime: string }) => (
@@ -483,61 +485,84 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
       />,
     )
 
+    const dialog = screen.getByTestId(tid.shareInDialog)
     expect(screen.getByText("Share to")).toBeTruthy()
+    expect(dialog.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(dialog.querySelector('[data-slot="picker-row-checkbox"]')).toBeNull()
+    expect(screen.getByText("Select a DM or channel")).toBeTruthy()
+
+    // Direct Messages rows stay clean single-line with no noisy 2nd subtitle or member count pill
+    expect(screen.getByTestId(tid.shareInTarget("dm-1")).textContent).toBe("Claire")
+    expect(screen.getByTestId(tid.shareInTarget("grp-1")).textContent).toBe("Launch Crew")
+    expect(screen.queryByText("@claire#1042")).toBeNull()
+    expect(screen.queryByText("3 members")).toBeNull()
+
     await waitFor(() => {
       expect(screen.getByAltText("photo.jpg").getAttribute("src")).toBe("blob:share-in-1")
       expect(screen.getByAltText("clip.mp4").getAttribute("src")).toBe("blob:share-in-2")
     })
     expect(screen.getByText("notes.pdf")).toBeTruthy()
-    expect(screen.getByText("https://alook.ai/changelog")).toBeTruthy()
+    expect(screen.getByText("PDF · 2.0 KB")).toBeTruthy()
+    expect(screen.getByText("metrics.csv")).toBeTruthy()
+    expect(screen.getByText("CSV · 1.0 KB")).toBeTruthy()
+    expect(screen.getByText("README")).toBeTruthy()
+    expect(screen.getByText("512 B")).toBeTruthy()
+    expect(screen.getByText("alook.ai")).toBeTruthy()
+    expect(screen.getByText("/changelog")).toBeTruthy()
 
     const sendBtn = screen.getByTestId(tid.shareInSend) as HTMLButtonElement
     expect(sendBtn.disabled).toBe(true)
 
+    // Strict single-select: picking a 2nd target replaces the 1st; re-clicking deselects
     fireEvent.click(screen.getByTestId(tid.shareInTarget("dm-1")))
+    expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("true")
+    expect(sendBtn.disabled).toBe(false)
+
     fireEvent.click(screen.getByTestId("share-in-rail-server-srv-1"))
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("ch-1")))
-    fireEvent.click(screen.getByTestId(tid.shareInTarget("th-1")))
+    expect(dialog.querySelector(".border-b")).toBeNull()
     expect((screen.getByTestId(tid.shareInTarget("ch-ro")) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText("3 selected")).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId(tid.shareInTarget("ch-1")))
+    expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("false")
+    expect(screen.getByTestId("share-in-quick-pick-ch-1").getAttribute("aria-pressed")).toBe("true")
+    expect(screen.queryByText("2 selected")).toBeNull()
+
+    // Clicking the already-selected channel toggles it off
+    fireEvent.click(screen.getByTestId(tid.shareInTarget("ch-1")))
+    expect(sendBtn.disabled).toBe(true)
+    expect(screen.getByText("Select a DM or channel")).toBeTruthy()
+
+    // Select forum thread and send
+    fireEvent.click(screen.getByTestId(tid.shareInTarget("th-1")))
+    expect(screen.getByText("· Acme HQ · /general", { exact: false })).toBeTruthy()
 
     fireEvent.change(screen.getByTestId(tid.shareInMessageInput), { target: { value: "Check this" } })
     fireEvent.click(sendBtn)
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith(BATCH_ID))
 
-    expect(mocks.uploadMutateAsync).toHaveBeenCalledTimes(9)
-    expect(mocks.sendDmMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dmId: "dm-1",
-        content: "Check this\nhttps://alook.ai/changelog",
-      }),
-    )
+    expect(mocks.uploadMutateAsync).toHaveBeenCalledTimes(5)
     expect(mocks.sendMessageMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         serverId: "srv-1",
-        channelId: "ch-1",
+        channelId: "th-1",
+        forumParentChannelId: "ch-1",
         content: "Check this\nhttps://alook.ai/changelog",
         author: AUTHOR,
       }),
     )
-    expect(mocks.sendMessageMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        channelId: "th-1",
-        forumParentChannelId: "ch-1",
-      }),
-    )
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Sent to 3 chats")
+    expect(mocks.sendDmMutateAsync).not.toHaveBeenCalled()
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Sent")
     expect(revokedObjectUrls).toEqual(createdObjectUrls)
   })
 
-  it("keeps only failed targets selected without acking on partial failure, then succeeds on retry with same nonce", async () => {
+  it("sends cleanly to a DM target and preserves nonce across retry on failure", async () => {
     const batch: ShareInBatch = {
       batchId: BATCH_ID,
       receivedAtMs: 1_766_900_000_000,
       text: "Status update",
       files: [],
     }
-    mocks.sendMessageMutateAsync.mockRejectedValueOnce(new Error("network"))
+    mocks.sendDmMutateAsync.mockRejectedValueOnce(new Error("network"))
     const onComplete = vi.fn().mockResolvedValue(undefined)
     const onDiscard = vi.fn().mockResolvedValue(undefined)
 
@@ -552,24 +577,22 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
     )
 
     fireEvent.click(screen.getByTestId("share-in-quick-pick-dm-1"))
-    fireEvent.click(screen.getByTestId("share-in-quick-pick-ch-1"))
     fireEvent.click(screen.getByTestId(tid.shareInSend))
 
     await waitFor(() => {
-      expect(mocks.toastError).toHaveBeenCalledWith("Sent to 1, failed for 1")
+      expect(mocks.toastError).toHaveBeenCalledWith("Failed to send")
     })
     expect(onComplete).not.toHaveBeenCalled()
-    expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("false")
-    expect(screen.getByTestId("share-in-quick-pick-ch-1").getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("true")
 
-    const failedNonce = mocks.sendMessageMutateAsync.mock.calls[0]?.[0]?.nonce
+    const failedNonce = mocks.sendDmMutateAsync.mock.calls[0]?.[0]?.nonce
     fireEvent.click(screen.getByTestId(tid.shareInSend))
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith(BATCH_ID))
-    expect(mocks.sendMessageMutateAsync.mock.calls[1]?.[0]?.nonce).toBe(failedNonce)
+    expect(mocks.sendDmMutateAsync.mock.calls[1]?.[0]?.nonce).toBe(failedNonce)
     expect(mocks.toastSuccess).toHaveBeenCalledWith("Sent")
   })
 
-  it("disables Send when file preparation fails and discards cleanly on Cancel", async () => {
+  it("renders failed file chip, disables Send when file preparation fails, and discards cleanly on Cancel", async () => {
     const batch: ShareInBatch = {
       batchId: BATCH_ID,
       receivedAtMs: 1_766_900_000_000,
@@ -591,6 +614,8 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Couldn’t prepare shared files")).toBeTruthy())
+    expect(screen.getByText("broken.png")).toBeTruthy()
+    expect(screen.getByText("Couldn’t load")).toBeTruthy()
     fireEvent.click(screen.getByTestId(tid.shareInTarget("dm-1")))
     expect((screen.getByTestId(tid.shareInSend) as HTMLButtonElement).disabled).toBe(true)
     expect(mocks.sendDmMutateAsync).not.toHaveBeenCalled()
@@ -599,7 +624,7 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
     await waitFor(() => expect(onDiscard).toHaveBeenCalledWith(BATCH_ID))
   })
 
-  it("rejects >4,000-char combined messages and supports search + preview mode", async () => {
+  it("rejects >4,000-char combined messages and supports search + single-select preview mode + URL fallback", async () => {
     const batch: ShareInBatch = {
       batchId: BATCH_ID,
       receivedAtMs: 1_766_900_000_000,
@@ -638,10 +663,10 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
     view.unmount()
 
     const previewSend = vi.fn()
-    render(
+    const previewView = render(
       <ShareInTargetPickerDialog
         open
-        batch={{ batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, text: "Preview", files: [] }}
+        batch={{ batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, url: "https://alook.ai/", files: [] }}
         author={AUTHOR}
         onComplete={onComplete}
         onDiscard={onDiscard}
@@ -650,14 +675,20 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
           dmTargets: SAMPLE_DMS,
           servers: SAMPLE_SERVERS,
           channelsByServer: { "srv-1": SAMPLE_CHANNELS },
-          initialSelectedIds: ["dm-1"],
+          initialSelectedId: "dm-1",
           onSend: previewSend,
         }}
       />,
     )
+    expect(screen.getByText("alook.ai")).toBeTruthy()
+    expect(screen.getByText("https://alook.ai/")).toBeTruthy()
+
+    // Clicking ch-1 replaces dm-1 (strict single-select)
     fireEvent.click(screen.getByTestId("share-in-quick-pick-ch-1"))
+    expect(screen.getByTestId("share-in-quick-pick-dm-1").getAttribute("aria-pressed")).toBe("false")
+    expect(screen.getByTestId("share-in-quick-pick-ch-1").getAttribute("aria-pressed")).toBe("true")
     fireEvent.click(screen.getByTestId(tid.shareInSend))
-    expect(previewSend).toHaveBeenCalledWith([SAMPLE_DMS[0], SAMPLE_CHANNELS[0]], "")
+    expect(previewSend).toHaveBeenCalledWith(SAMPLE_CHANNELS[0], "")
 
     // Preview search, server tab switch, and Cancel discard
     fireEvent.change(screen.getByTestId(tid.shareInSearchInput), { target: { value: "acme" } })
@@ -669,6 +700,26 @@ describe("ShareInTargetPickerDialog Option A shell & multi-target send", () => {
     expect(screen.getByTestId(tid.shareInTarget("dm-1"))).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(onDiscard).toHaveBeenCalledWith(BATCH_ID))
+    previewView.unmount()
+
+    // Malformed URL fallback in ShareInPreviewStrip
+    render(
+      <ShareInTargetPickerDialog
+        open
+        batch={{ batchId: BATCH_ID, receivedAtMs: 1_766_900_000_000, url: "not a url", files: [] }}
+        author={AUTHOR}
+        onComplete={onComplete}
+        onDiscard={onDiscard}
+        preview={{
+          quickPickTargets: [SAMPLE_DMS[0]!],
+          dmTargets: SAMPLE_DMS,
+          servers: SAMPLE_SERVERS,
+          channelsByServer: { "srv-1": SAMPLE_CHANNELS },
+        }}
+      />,
+    )
+    expect(screen.getByText("Link")).toBeTruthy()
+    expect(screen.getByText("not a url")).toBeTruthy()
   })
 
   it("renders empty states, loading state, private category/forum nodes, Escape cancel, and total failure toast", async () => {

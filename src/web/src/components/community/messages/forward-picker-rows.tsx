@@ -29,23 +29,6 @@ function forwardRowInteractiveClass(selected: boolean, disabled: boolean): strin
       : "cursor-pointer text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
 }
 
-function MultiSelectCheckbox({ selected }: { selected: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      data-slot="picker-row-checkbox"
-      className={cn(
-        "flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors duration-150",
-        selected
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-input bg-transparent",
-      )}
-    >
-      {selected ? <Check className="size-3" strokeWidth={3} /> : null}
-    </span>
-  )
-}
-
 export function QuickPickPill({
   target,
   selected,
@@ -60,50 +43,82 @@ export function QuickPickPill({
   onSelect: (target: ForwardTarget) => void
 }) {
   const isChannel = target.kind === "channel"
-  const pillLabel = isChannel ? `/${target.label}` : target.label
+  const tileLabel = isChannel ? `/${target.label}` : target.label
+  const isCircularAvatar = target.kind === "dm" || Boolean(target.serverId && target.serverName)
 
   return (
     <button
       type="button"
       disabled={disabled}
       aria-pressed={selected}
+      data-slot="quick-pick-tile"
       data-testid={testId ?? `forward-quick-pick-${target.id}`}
       onClick={() => onSelect(target)}
       className={cn(
-        "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-        selected
-          ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/35"
-          : "border-border/80 bg-card text-foreground hover:border-foreground/25 hover:bg-accent/50",
+        "group/tile flex w-17.5 shrink-0 cursor-pointer flex-col items-center gap-1.5 whitespace-nowrap rounded-xl px-1 py-1 text-center transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+        "hover:bg-accent/45",
       )}
     >
-      {target.kind === "dm" ? (
-        <Avatar
-          label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
-          seed={target.userId ?? target.id}
-          size={18}
-        />
-      ) : target.kind === "group_dm" ? (
-        <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={24} />
-      ) : target.serverId && target.serverName ? (
-        <ServerIcon
-          id={target.serverId}
-          name={target.serverName}
-          initial={target.serverInitial ?? target.serverName.slice(0, 1).toUpperCase()}
-          icon={target.serverIcon}
-          size={16}
-          className="shrink-0 rounded-full"
-        />
-      ) : (
-        <EntityIcon
-          kind={target.kind === "thread" ? "thread" : "text"}
-          className="size-3.5 shrink-0 text-muted-foreground"
-        />
-      )}
-      {target.isPrivate && (
-        <MessageSquareLock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-      )}
-      <span className="max-w-36 truncate">{pillLabel}</span>
-      {selected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+      <span className="relative grid size-10 shrink-0 place-items-center">
+        <span
+          className={cn(
+            "grid size-10 place-items-center overflow-hidden transition-shadow duration-150",
+            isCircularAvatar ? "rounded-full" : "rounded-xl",
+            selected && "ring-2 ring-primary ring-offset-2 ring-offset-popover",
+          )}
+        >
+          {target.kind === "dm" ? (
+            <Avatar
+              label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
+              seed={target.userId ?? target.id}
+              size={40}
+            />
+          ) : target.kind === "group_dm" ? (
+            <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={40} />
+          ) : target.serverId && target.serverName ? (
+            <ServerIcon
+              id={target.serverId}
+              name={target.serverName}
+              initial={target.serverInitial ?? target.serverName.slice(0, 1).toUpperCase()}
+              icon={target.serverIcon}
+              size={40}
+              className="shrink-0 rounded-full"
+            />
+          ) : (
+            <span className="grid size-10 place-items-center rounded-xl bg-muted/70 text-muted-foreground">
+              <EntityIcon
+                kind={target.kind === "thread" ? "thread" : "text"}
+                className="size-4.5"
+              />
+            </span>
+          )}
+        </span>
+        {selected ? (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-popover"
+          >
+            <Check className="size-2.5" strokeWidth={3} />
+          </span>
+        ) : target.isPrivate ? (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -bottom-0.5 grid size-4.5 place-items-center rounded-full bg-popover text-muted-foreground ring-1 ring-border/70"
+          >
+            <MessageSquareLock className="size-2.5" />
+          </span>
+        ) : null}
+      </span>
+      <span
+        className={cn(
+          "w-full truncate text-xs leading-tight transition-colors duration-150",
+          selected
+            ? "font-semibold text-foreground"
+            : "font-medium text-foreground/80 group-hover/tile:text-foreground",
+        )}
+      >
+        {tileLabel}
+      </span>
     </button>
   )
 }
@@ -147,14 +162,12 @@ export function QuickPickRow({
   target,
   selected,
   testId,
-  multiSelect = false,
   disabled: forceDisabled = false,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
   testId: string
-  multiSelect?: boolean
   disabled?: boolean
   onSelect: (target: ForwardTarget) => void
 }) {
@@ -170,8 +183,6 @@ export function QuickPickRow({
   return (
     <button
       type="button"
-      role={multiSelect ? "checkbox" : undefined}
-      aria-checked={multiSelect ? selected : undefined}
       disabled={disabled}
       data-slot="forward-dm-row"
       data-testid={testId}
@@ -214,8 +225,6 @@ export function QuickPickRow({
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
           {target.readOnlyReason ?? "Read-only"}
         </Badge>
-      ) : multiSelect ? (
-        <MultiSelectCheckbox selected={selected} />
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : (
@@ -230,14 +239,12 @@ export function QuickPickRow({
 export function DmPickerRow({
   target,
   selected,
-  multiSelect = false,
   disabled = false,
   testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
-  multiSelect?: boolean
   disabled?: boolean
   testId?: string
   onSelect: (target: ForwardTarget) => void
@@ -248,8 +255,6 @@ export function DmPickerRow({
   return (
     <button
       type="button"
-      role={multiSelect ? "checkbox" : undefined}
-      aria-checked={multiSelect ? selected : undefined}
       disabled={disabled}
       data-slot="forward-dm-row"
       data-testid={testId ?? `forward-target-${target.id}`}
@@ -273,32 +278,16 @@ export function DmPickerRow({
         />
       )}
 
-      <div className="min-w-0 flex-1 text-left">
-        <div className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-snug text-foreground">
-            {target.label}
-          </span>
-          {isGroup && target.memberCount != null && (
-            <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
-              {target.memberCount}
-            </Badge>
-          )}
-          {isPinned && (
-            <Pin className="size-3 shrink-0 text-primary/80" aria-hidden />
-          )}
-        </div>
-        {target.subtitle && (
-          <div className="truncate text-xs leading-snug text-muted-foreground">
-            {target.subtitle}
-          </div>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+        <span className="min-w-0 truncate text-sm leading-snug font-medium text-foreground">
+          {target.label}
+        </span>
+        {isPinned && (
+          <Pin className="size-3 shrink-0 text-primary/80" aria-hidden />
         )}
       </div>
 
-      {multiSelect ? (
-        <MultiSelectCheckbox selected={selected} />
-      ) : selected ? (
-        <Check className="size-4 shrink-0 text-primary" aria-hidden />
-      ) : null}
+      {selected ? <Check className="size-4 shrink-0 text-primary" aria-hidden /> : null}
     </button>
   )
 }
@@ -306,14 +295,12 @@ export function DmPickerRow({
 export function ChannelPickerRow({
   target,
   selected,
-  multiSelect = false,
   disabled: forceDisabled = false,
   testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
-  multiSelect?: boolean
   disabled?: boolean
   testId?: string
   onSelect: (target: ForwardTarget) => void
@@ -324,8 +311,6 @@ export function ChannelPickerRow({
   return (
     <button
       type="button"
-      role={multiSelect ? "checkbox" : undefined}
-      aria-checked={multiSelect ? selected : undefined}
       disabled={disabled}
       data-slot="forward-channel-row"
       data-testid={testId ?? `forward-target-${target.id}`}
@@ -347,8 +332,6 @@ export function ChannelPickerRow({
         <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
           {target.readOnlyReason ?? "Read-only"}
         </Badge>
-      ) : multiSelect ? (
-        <MultiSelectCheckbox selected={selected} />
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : null}
@@ -376,14 +359,12 @@ export function ForumParentRow({ id, label }: { id: string; label: string }) {
 export function ThreadPickerRow({
   target,
   selected,
-  multiSelect = false,
   disabled: forceDisabled = false,
   testId,
   onSelect,
 }: {
   target: ForwardTarget
   selected: boolean
-  multiSelect?: boolean
   disabled?: boolean
   testId?: string
   onSelect: (target: ForwardTarget) => void
@@ -396,8 +377,6 @@ export function ThreadPickerRow({
     <div className="relative" style={{ height: FORUM_SIDEBAR_ROW_HEIGHT }}>
       <button
         type="button"
-        role={multiSelect ? "checkbox" : undefined}
-        aria-checked={multiSelect ? selected : undefined}
         disabled={disabled}
         data-slot="forward-thread-row"
         data-testid={testId ?? `forward-target-${target.id}`}
@@ -424,8 +403,6 @@ export function ThreadPickerRow({
           <Badge variant="secondary" className="h-4.5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
             {target.readOnlyReason ?? "Read-only"}
           </Badge>
-        ) : multiSelect ? (
-          <MultiSelectCheckbox selected={selected} />
         ) : selected ? (
           <Check className="size-3.5 shrink-0 text-primary" aria-hidden />
         ) : null}

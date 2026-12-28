@@ -154,6 +154,7 @@ const SAMPLE_QUICK_PICKS: ForwardTarget[] = [
   SAMPLE_DMS[0]!,
   SAMPLE_CHANNELS_BY_SERVER["srv-acme"]![0]!,
   SAMPLE_DMS[1]!,
+  SAMPLE_CHANNELS_BY_SERVER["srv-acme"]![2]!,
 ]
 
 const PHOTO_BATCH: ShareInBatch = {
@@ -197,6 +198,28 @@ const LINK_AND_FILE_BATCH: ShareInBatch = {
   ],
 }
 
+const MIXED_BATCH: ShareInBatch = {
+  batchId: "123e4567-e89b-42d3-a456-426614174003",
+  receivedAtMs: 1_766_900_000_000,
+  url: "https://alook.ai/changelog/mobile-share-in",
+  files: [
+    PHOTO_BATCH.files[0]!,
+    { fileId: "doc-1", name: "Q4-release-notes.pdf", mime: "application/pdf", bytes: 2_516_582 },
+  ],
+}
+
+const MIXED_ITEMS: PreparedShareInItem[] = [
+  PHOTO_ITEMS[0]!,
+  {
+    meta: MIXED_BATCH.files[1]!,
+    file: null,
+    thumbnailUrl: null,
+    thumbnailBlob: null,
+    preparing: false,
+    failed: false,
+  },
+]
+
 const AUTHOR = { id: "user-viewer", name: "Alex", avatar: "A" }
 
 const meta: Meta<typeof ShareInTargetPickerDialog> = {
@@ -227,7 +250,32 @@ export const MobileMultiPhoto: Story = {
             servers: SAMPLE_SERVERS,
             channelsByServer: SAMPLE_CHANNELS_BY_SERVER,
             items: PHOTO_ITEMS,
-            initialSelectedIds: ["dm-claire", "ch-general"],
+            initialSelectedId: "dm-claire",
+          }}
+        />
+      </div>
+    )
+  },
+}
+
+export const MobileMixedPayload: Story = {
+  render: function RenderMobileMixedPayload() {
+    const [open, setOpen] = useState(true)
+    return (
+      <div className="min-h-dvh bg-background">
+        <ShareInTargetPickerDialog
+          open={open}
+          batch={MIXED_BATCH}
+          author={AUTHOR}
+          onComplete={async () => setOpen(false)}
+          onDiscard={async () => setOpen(false)}
+          preview={{
+            quickPickTargets: SAMPLE_QUICK_PICKS,
+            dmTargets: SAMPLE_DMS,
+            servers: SAMPLE_SERVERS,
+            channelsByServer: SAMPLE_CHANNELS_BY_SERVER,
+            items: MIXED_ITEMS,
+            initialSelectedId: "dm-claire",
           }}
         />
       </div>
@@ -252,7 +300,7 @@ export const DesktopLinkAndFile: Story = {
             servers: SAMPLE_SERVERS,
             channelsByServer: SAMPLE_CHANNELS_BY_SERVER,
             initialScope: "srv-acme",
-            initialSelectedIds: ["ch-general", "dm-claire"],
+            initialSelectedId: "ch-general",
             initialNote: "Sharing the latest build notes",
           }}
         />

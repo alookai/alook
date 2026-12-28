@@ -279,6 +279,88 @@ describe("ForwardMessageDialog", () => {
     expect(view.queryByText("Second selected message", { exact: false })).toBeNull()
   })
 
+  it("renders Recent avatar+name tiles, single-line DM rows without noisy subtitles, and zero divider lines", () => {
+    const groupDm: ForwardTarget = {
+      id: "grp-launch",
+      kind: "group_dm",
+      label: "Launch Crew",
+      subtitle: "4 members",
+      href: "/c/me/grp-launch",
+      pinnedAt: "2026-12-09T10:30:00.000Z",
+      canWrite: true,
+      memberCount: 4,
+      memberPreviews: [
+        { id: "u1", name: "Alice", avatar: "A", avatarVersion: 0 },
+        { id: "u2", name: "Bob", avatar: "B", avatarVersion: 0 },
+      ],
+      activityAt: "2026-12-09T11:50:00.000Z",
+    }
+    const privateChannel: ForwardTarget = {
+      id: "ch-private",
+      kind: "channel",
+      label: "ops",
+      subtitle: "Acme HQ",
+      href: "/c/channels/srv-acme/ch-private",
+      serverId: "srv-acme",
+      serverName: "Acme HQ",
+      serverInitial: "A",
+      isPrivate: true,
+      canWrite: true,
+      activityAt: "2026-12-09T11:10:00.000Z",
+    }
+    const fallbackChannel: ForwardTarget = {
+      id: "ch-no-server",
+      kind: "channel",
+      label: "notes",
+      href: "/c/channels/ch-no-server",
+      canWrite: true,
+      activityAt: "2026-12-09T11:05:00.000Z",
+    }
+
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+        previewData={{
+          quickPickTargets: [DMS[0]!, groupDm, privateChannel, fallbackChannel],
+          dmTargets: [DMS[0]!, groupDm, DMS[1]!],
+          servers: SERVERS,
+          channelsByServer: CHANNELS_BY_SERVER,
+        }}
+      />,
+    )
+
+    const dialog = view.getByTestId(tid.forwardDialog)
+    expect(dialog.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(dialog.querySelector('[data-slot="picker-row-checkbox"]')).toBeNull()
+
+    // Recent strip uses avatar+name tiles, not cramped pills
+    const quickTiles = dialog.querySelectorAll('[data-slot="quick-pick-tile"]')
+    expect(quickTiles).toHaveLength(4)
+    const claireTile = view.getByTestId("forward-quick-pick-dm-claire")
+    expect(claireTile.getAttribute("aria-pressed")).toBe("false")
+    fireEvent.click(claireTile)
+    expect(claireTile.getAttribute("aria-pressed")).toBe("true")
+    fireEvent.click(view.getByTestId("forward-quick-pick-ch-private"))
+    expect(claireTile.getAttribute("aria-pressed")).toBe("false")
+    expect(view.getByTestId("forward-quick-pick-ch-private").getAttribute("aria-pressed")).toBe("true")
+
+    // Direct Messages rows stay clean single-line (no handle/member subtitle or count badge)
+    const claireRow = view.getByTestId("forward-target-dm-claire")
+    const groupRow = view.getByTestId("forward-target-grp-launch")
+    expect(claireRow.textContent).toBe("Claire")
+    expect(groupRow.textContent).toBe("Launch Crew")
+    expect(view.queryByText("@claire#1042")).toBeNull()
+    expect(view.queryByText("@maya#2208")).toBeNull()
+    expect(view.queryByText("4 members")).toBeNull()
+
+    // Server header has zero border-b divider
+    fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
+    expect(dialog.querySelector(".border-b")).toBeNull()
+  })
+
   it("renders nested sidebar threads under text and forum parents, keeps forum parents non-selectable, and omits pinned DM separators", async () => {
     const onForwarded = vi.fn()
     const view = render(

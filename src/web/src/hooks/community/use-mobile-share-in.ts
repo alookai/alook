@@ -214,110 +214,92 @@ export function useMobileShareInSession({
     }
   }, [batch])
 
-  const sendToTargets = useCallback(
-    async (
-      targets: readonly ForwardTarget[],
-      optionalMessage: string,
-    ): Promise<{ readonly failedIds: readonly string[] }> => {
-      if (sendingRef.current || targets.length === 0) {
-        return { failedIds: targets.map((t) => t.id) }
-      }
+  const sendToTarget = useCallback(
+    async (target: ForwardTarget, optionalMessage: string): Promise<boolean> => {
+      if (sendingRef.current) return false
       const preparing = items.some((item) => item.preparing)
       const failedPrep = items.some((item) => item.failed || !item.file)
       if (preparing || failedPrep || preparationError) {
         toast.error(preparationError ?? "Shared files are not ready")
-        return { failedIds: targets.map((t) => t.id) }
+        return false
       }
 
       const content = composeShareInMessageContent(batch, optionalMessage)
       if (content.length > MAX_MESSAGE_CONTENT_LENGTH) {
         toast.error(`Message exceeds ${MAX_MESSAGE_CONTENT_LENGTH} character limit`)
-        return { failedIds: targets.map((t) => t.id) }
+        return false
       }
-      if (!content && items.length === 0) {
-        return { failedIds: targets.map((t) => t.id) }
-      }
+      if (!content && items.length === 0) return false
 
       sendingRef.current = true
       setSending(true)
-      const succeededIds: string[] = []
-      const failedIds: string[] = []
+      let succeeded = false
 
       try {
-        for (const target of targets) {
-          let nonce = noncesRef.current.get(target.id)
-          if (!nonce) {
-            nonce = sendNonce()
-            noncesRef.current.set(target.id, nonce)
-          }
-          try {
-            let uploaded: UploadFileResult[] | undefined
-            if (items.length > 0) {
-              const uploadTarget = target.kind === "dm" || target.kind === "group_dm"
-                ? { dmId: target.id }
-                : target.kind === "thread"
-                  ? { threadId: target.id }
-                  : { channelId: target.id }
-              uploaded = []
-              for (const item of items) {
-                const receipt = await uploadFile.mutateAsync({
-                  target: uploadTarget,
-                  file: item.file!,
-                  thumbnailBlob: item.thumbnailBlob ?? undefined,
-                  width: item.width,
-                  height: item.height,
-                })
-                uploaded.push(receipt)
-              }
-            }
-
-            if (target.kind === "dm" || target.kind === "group_dm") {
-              await sendDmMessage.mutateAsync({
-                dmId: target.id,
-                content,
-                nonce,
-                ...(uploaded ? { attachments: uploaded } : {}),
-              })
-            } else {
-              await sendMessage.mutateAsync({
-                serverId: target.serverId ?? null,
-                channelId: target.id,
-                ...(target.parentChannelType === "forum" && target.parentChannelId
-                  ? { forumParentChannelId: target.parentChannelId }
-                  : {}),
-                content,
-                nonce,
-                author,
-                ...(uploaded ? { attachments: uploaded } : {}),
-              })
-            }
-            succeededIds.push(target.id)
-            noncesRef.current.delete(target.id)
-          } catch {
-            failedIds.push(target.id)
+        let nonce = noncesRef.current.get(target.id)
+        if (!nonce) {
+          nonce = sendNonce()
+          noncesRef.current.set(target.id, nonce)
+        }
+        let uploaded: UploadFileResult[] | undefined
+        if (items.length > 0) {
+          const uploadTarget = target.kind === "dm" || target.kind === "group_dm"
+            ? { dmId: target.id }
+            : target.kind === "thread"
+              ? { threadId: target.id }
+              : { channelId: target.id }
+          uploaded = []
+          for (const item of items) {
+            const receipt = await uploadFile.mutateAsync({
+              target: uploadTarget,
+              file: item.file!,
+              thumbnailBlob: item.thumbnailBlob ?? undefined,
+              width: item.width,
+              height: item.height,
+            })
+            uploaded.push(receipt)
           }
         }
+
+        if (target.kind === "dm" || target.kind === "group_dm") {
+          await sendDmMessage.mutateAsync({
+            dmId: target.id,
+            content,
+            nonce,
+            ...(uploaded ? { attachments: uploaded } : {}),
+          })
+        } else {
+          await sendMessage.mutateAsync({
+            serverId: target.serverId ?? null,
+            channelId: target.id,
+            ...(target.parentChannelType === "forum" && target.parentChannelId
+              ? { forumParentChannelId: target.parentChannelId }
+              : {}),
+            content,
+            nonce,
+            author,
+            ...(uploaded ? { attachments: uploaded } : {}),
+          })
+        }
+        succeeded = true
+        noncesRef.current.delete(target.id)
+      } catch {
+        succeeded = false
       } finally {
         sendingRef.current = false
         setSending(false)
       }
 
-      if (failedIds.length === 0) {
+      if (succeeded) {
         revokeObjectUrls(urlsRef.current)
         urlsRef.current.clear()
         await onComplete(batch.batchId)
-        toast.success(
-          succeededIds.length === 1 ? "Sent" : `Sent to ${succeededIds.length} chats`,
-        )
-        return { failedIds: [] }
+        toast.success("Sent")
+        return true
       }
 
-      toast.error(
-        succeededIds.length > 0
-          ? `Sent to ${succeededIds.length}, failed for ${failedIds.length}`
-          : "Failed to send",
-      )
-      return { failedIds }
+      toast.error("Failed to send")
+      return false
     },
     [author, batch, items, onComplete, preparationError, sendDmMessage, sendMessage, uploadFile],
   )
@@ -334,7 +316,7 @@ export function useMobileShareInSession({
     preparing: items.some((item) => item.preparing),
     preparationError,
     sending,
-    sendToTargets,
+    sendToTarget,
     cancel,
   }
 }
