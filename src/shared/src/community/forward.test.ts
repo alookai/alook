@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest"
 import { ALOOK_PAGE_EMBED_KIND } from "./page"
 import {
   ALOOK_FORWARD_EMBED_KIND,
+  BOT_FORWARD_COMMENT_MAX_BYTES,
   ForwardMessagesRequestSchema,
   ForwardedMessageEmbedSchema,
+  MAX_FORWARDED_MESSAGES,
   extractForwardedMessageFromEmbeds,
   formatForwardedMessageAgentText,
   formatForwardedMessagePreview,
+  parseForwardMessageRefs,
+  parseForwardTargetRef,
 } from "./forward"
+import { BotForwardMessagesRequestSchema } from "../schemas"
 
 describe("forwarded message embed contract", () => {
   const sampleCard = {
@@ -186,5 +191,77 @@ describe("forwarded message embed contract", () => {
     const dashText = formatForwardedMessageAgentText(dashForward, "")
     expect(dashText).toContain("[Dashboard: Q4 Pulse]")
     expect(dashText).toContain("[Page: Board]")
+  })
+
+  it("validates BotForwardMessagesRequestSchema and single-channel message ref helpers", () => {
+    expect(BotForwardMessagesRequestSchema.safeParse({
+      target: "/acme#1234/digest",
+      messageRefs: ["/acme#1234/general#1", "/acme#1234/general#2"],
+      comment: "Summary",
+      nonce: "n_1",
+      force: true,
+    }).success).toBe(true)
+
+    expect(BotForwardMessagesRequestSchema.safeParse({
+      target: "/acme#1234/digest",
+      messageRefs: ["/acme#1234/general#1"],
+      comment: "a".repeat(BOT_FORWARD_COMMENT_MAX_BYTES + 1),
+    }).success).toBe(false)
+
+    expect(BotForwardMessagesRequestSchema.safeParse({
+      target: "/acme#1234/digest",
+      messageRefs: ["/acme#1234/general#1"],
+      nonce: "srv:forbidden",
+    }).success).toBe(false)
+
+    expect(parseForwardMessageRefs([
+      "/Acme#1234/general#10",
+      " /acme#1234/general#2 ",
+      "/acme#1234/general#10",
+    ])).toEqual({
+      ok: true,
+      sourceChannelRef: "/Acme#1234/general",
+      seqs: [2, 10],
+    })
+
+    expect(parseForwardMessageRefs([])).toMatchObject({ ok: false, code: "invalid_refs" })
+    expect(
+      parseForwardMessageRefs(
+        Array.from({ length: MAX_FORWARDED_MESSAGES + 1 }, (_, i) => `/acme#1234/general#${i + 1}`),
+      ),
+    ).toMatchObject({ ok: false, code: "invalid_refs" })
+    expect(parseForwardMessageRefs(["   "])).toMatchObject({ ok: false, code: "invalid_refs" })
+    expect(parseForwardMessageRefs(["/.local/clones#1"])).toMatchObject({
+      ok: false,
+      code: "local_ref_forbidden",
+    })
+    expect(parseForwardMessageRefs(["/acme#1234/general"])).toMatchObject({
+      ok: false,
+      code: "invalid_refs",
+    })
+    expect(parseForwardMessageRefs(["/acme#1234/general#1", "/acme#1234/random#2"])).toMatchObject({
+      ok: false,
+      code: "mixed_channels",
+    })
+    expect(parseForwardMessageRefs(["/acme#1234/general#1", "/acme#1234/general/#1#2"])).toMatchObject({
+      ok: false,
+      code: "mixed_channels",
+    })
+
+    expect(parseForwardTargetRef(" /acme#1234/digest ")).toEqual({
+      ok: true,
+      targetRef: "/acme#1234/digest",
+    })
+    expect(parseForwardTargetRef("")).toMatchObject({ ok: false, code: "invalid_target" })
+    expect(parseForwardTargetRef("/.local/clones")).toMatchObject({
+      ok: false,
+      code: "local_ref_forbidden",
+    })
+    expect(parseForwardTargetRef("bad-ref")).toMatchObject({ ok: false, code: "invalid_target" })
+    expect(parseForwardTargetRef("/acme#1234/digest#42")).toMatchObject({
+      ok: false,
+      code: "target_has_seq",
+      hint: expect.stringContaining("/acme#1234/digest"),
+    })
   })
 })

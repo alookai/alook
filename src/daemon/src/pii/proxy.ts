@@ -3,6 +3,7 @@ import {
   ALOOK_DOC_MAX_BYTES,
   AlookDocUpdateSchema,
   assertNever,
+  BotForwardMessagesRequestSchema,
   CommunityAgentSendRequestSchema,
   ExternalSendRequestSchema,
   isEmailReplyRef,
@@ -415,6 +416,40 @@ export async function filterPiiRequest(
     ...(nonce !== undefined ? { nonce } : {}),
   };
   return { bodyObj, rawAck, ...(channel ? { channel } : {}) };
+}
+
+export async function filterPiiForwardRequest(
+  request: IncomingMessage,
+  botId: string,
+  pii: PiiProxy,
+): Promise<{
+  bodyObj: Record<string, unknown>;
+  rawAck?: unknown;
+  target: string;
+  messageRefs: string[];
+}> {
+  const body = await readJson(request, 64 * 1024);
+  const rawAck = body.ack;
+  delete body.ack;
+  delete body.ackCursors;
+  delete body.piiSpans;
+  delete body.skipAlignment;
+  const parsed = BotForwardMessagesRequestSchema.safeParse(body);
+  if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
+  const { messageRefs, target, comment, seenUpToSeq, force, nonce } = parsed.data;
+  const fields: string[] = [];
+  if (comment && comment.length > 0) fields.push(comment);
+  if (nonce !== undefined) fields.push(nonce);
+  if (fields.length > 0) await checkTextsForPii(pii, botId, fields);
+  const bodyObj: Record<string, unknown> = {
+    messageRefs,
+    target,
+    ...(comment !== undefined ? { comment } : {}),
+    ...(seenUpToSeq !== undefined ? { seenUpToSeq } : {}),
+    ...(force !== undefined ? { force } : {}),
+    ...(nonce !== undefined ? { nonce } : {}),
+  };
+  return { bodyObj, rawAck, target, messageRefs };
 }
 
 export async function filterPiiExternalSendRequest(

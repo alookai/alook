@@ -32,24 +32,43 @@ import {
 } from "./message-send-bot-helpers"
 import {
   resolveMessageTarget,
+  type ApiDoorTarget,
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
 
 const log = createLogger({ service: "api-community-message-send" })
 
+interface BotDeliveryPayload {
+  resolved: ApiDoorTarget
+  channelRef: string
+  text: string
+  attachments: string[]
+  question?: Parameters<typeof prepareBotDecisionCard>[2]
+  page?: { id: string }
+  replyToSeq?: number
+  seenUpToSeq?: number
+  ackCursors?: CommunityAgentCursor[]
+  skipAlignment?: boolean
+  nonce?: string
+  forwardEmbeds?: string
+  forwardExtraStatementsForMessage?: (messageId: string) => unknown[]
+}
+
+export interface BotSendOptions {
+  requireAlignment?: boolean
+  ownerUserId?: string
+  localMachineId?: string
+  verifiedBotBinding?: { machineId: string; isActive: boolean }
+  authorKind?: "bot" | "human"
+}
+
 export async function handleBotSend(
   deps: ApiMessageSendDeps,
   botUserId: string,
   raw: unknown,
-  options: {
-    requireAlignment?: boolean
-    ownerUserId?: string
-    localMachineId?: string
-    verifiedBotBinding?: { machineId: string; isActive: boolean }
-    authorKind?: "bot" | "human"
-  } = {},
+  options: BotSendOptions = {},
 ): Promise<Response> {
-  const { db, env } = deps
+  const { db } = deps
   const authorKind = options.authorKind ?? "bot"
   const parsed = CommunityAgentSendRequestSchema.safeParse(raw)
   if (!parsed.success) {
@@ -59,20 +78,6 @@ export async function handleBotSend(
     )
   }
   const body = parsed.data
-
-  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
-  const localBotsPromise = prefetchLocalMachineBotIds(db, {
-    machineId: options.localMachineId,
-    ownerUserId: authorKind === "human" ? botUserId : undefined,
-    excludeUserId: botUserId,
-    enabled:
-      authorKind === "human"
-      || Boolean(
-        options.verifiedBotBinding?.isActive
-          && options.verifiedBotBinding.machineId === options.localMachineId,
-      ),
-  })
-
   const descriptor: ApiMessageTargetDescriptor = {
     ref: body.channel,
     createDmIfMissing: true,
@@ -86,7 +91,83 @@ export async function handleBotSend(
       { status: resolved.status },
     )
   }
-  const target = resolved.value.target
+  return executeBotMessageDelivery(
+    deps,
+    botUserId,
+    {
+      resolved: resolved.value,
+      channelRef: body.channel,
+      text: body.content.text,
+      attachments: body.attachments,
+      question: body.question,
+      page: body.page,
+      replyToSeq: body.replyToSeq,
+      seenUpToSeq: body.seenUpToSeq,
+      ackCursors: body.ackCursors,
+      skipAlignment: body.skipAlignment,
+      nonce: body.nonce,
+    },
+    options,
+  )
+}
+
+export async function sendBotForwardedMessage(
+  deps: ApiMessageSendDeps,
+  botUserId: string,
+  params: {
+    resolvedTarget: ApiDoorTarget
+    targetRef: string
+    content: string
+    embeds: string
+    attachmentIds?: string[]
+    extraStatementsForMessage?: (messageId: string) => unknown[]
+    seenUpToSeq?: number
+    ackCursors?: CommunityAgentCursor[]
+    nonce?: string
+  },
+  options: Omit<BotSendOptions, "authorKind"> = {},
+): Promise<Response> {
+  return executeBotMessageDelivery(
+    deps,
+    botUserId,
+    {
+      resolved: params.resolvedTarget,
+      channelRef: params.targetRef,
+      text: params.content,
+      attachments: params.attachmentIds ?? [],
+      seenUpToSeq: params.seenUpToSeq,
+      ackCursors: params.ackCursors,
+      nonce: params.nonce,
+      forwardEmbeds: params.embeds,
+      forwardExtraStatementsForMessage: params.extraStatementsForMessage,
+    },
+    { ...options, authorKind: "bot" },
+  )
+}
+
+async function executeBotMessageDelivery(
+  deps: ApiMessageSendDeps,
+  botUserId: string,
+  body: BotDeliveryPayload,
+  options: BotSendOptions = {},
+): Promise<Response> {
+  const { db, env } = deps
+  const authorKind = options.authorKind ?? "bot"
+  const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
+  const localBotsPromise = prefetchLocalMachineBotIds(db, {
+    machineId: options.localMachineId,
+    ownerUserId: authorKind === "human" ? botUserId : undefined,
+    excludeUserId: botUserId,
+    enabled:
+      authorKind === "human"
+      || Boolean(
+        options.verifiedBotBinding?.isActive
+          && options.verifiedBotBinding.machineId === options.localMachineId,
+      ),
+  })
+
+  const resolved = body.resolved
+  const target = resolved.target
   const skipOwnerDmAlignment = Boolean(
     body.skipAlignment
     && authorKind === "bot"
@@ -99,7 +180,7 @@ export async function handleBotSend(
     return Response.json({ error: "invalid nonce" }, { status: 400 })
   }
   const channelId = target.channelId
-  const normalizedBodyChannel = body.channel.trim().toLowerCase()
+  const normalizedBodyChannel = body.channelRef.trim().toLowerCase()
   const requestAckCursors = body.ackCursors ?? []
   let targetAckSeq = 0
   const targetAckCursors: CommunityAgentCursor[] = []
@@ -187,7 +268,7 @@ export async function handleBotSend(
       authorKind,
       parentChannelId: channelId,
       serverId,
-      body: { content: body.content.text },
+      body: { content: body.text },
       clientNonce: body.nonce,
       ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
@@ -197,9 +278,9 @@ export async function handleBotSend(
       ...(pagePublication ? { extraStatementsForMessage: pagePublication.statements } : {}),
     })
 
-  const resolvedChannel = resolved.value.access.channel
+  const resolvedChannel = resolved.access.channel
   const resolvedChannelAccess =
-    resolved.value.access.surface === "channel" ? resolved.value.access : undefined
+    resolved.access.surface === "channel" ? resolved.access : undefined
   const prefetchedChannels = resolvedChannel
     ? new Map([
         [
@@ -215,8 +296,18 @@ export async function handleBotSend(
         ],
       ])
     : undefined
-  const prefetchedScopeRefs = resolved.value.canonicalRef
-    ? new Map([[channelId, { ref: resolved.value.canonicalRef, isThread: target.kind === "thread", isDm: target.kind === "dm", isForum: target.kind === "forum" }]])
+  const prefetchedScopeRefs = resolved.canonicalRef
+    ? new Map([
+        [
+          channelId,
+          {
+            ref: resolved.canonicalRef,
+            isThread: target.kind === "thread",
+            isDm: target.kind === "dm",
+            isForum: target.kind === "forum",
+          },
+        ],
+      ])
     : undefined
   const buildAgentMessageOpts = (
     authorProfile?: { name: string; discriminator: string },
@@ -313,13 +404,13 @@ export async function handleBotSend(
       !shouldPrefetchReply
       && body.question === undefined
       && body.page === undefined
-      && resolved.value.prefetchedSeq !== undefined
-      && (!requireAlignment || resolved.value.prefetchedReadSeq !== undefined)
+      && resolved.prefetchedSeq !== undefined
+      && (!requireAlignment || resolved.prefetchedReadSeq !== undefined)
 
     if (canReuseKernelPreflight) {
-      currentLatestSeq = resolved.value.prefetchedSeq
-      readState = resolved.value.prefetchedReadSeq !== undefined
-        ? { lastReadSeq: resolved.value.prefetchedReadSeq }
+      currentLatestSeq = resolved.prefetchedSeq
+      readState = resolved.prefetchedReadSeq !== undefined
+        ? { lastReadSeq: resolved.prefetchedReadSeq }
         : null
     } else if (canBatchPreflight) {
       const preflight = await withD1Retry(
@@ -400,7 +491,7 @@ export async function handleBotSend(
   const blockUnalignedResponse = async (scopeLatestSeq: number): Promise<Response> => {
     const replay = await replayResponse()
     if (replay) return replay
-    if (target.kind === "thread" && resolved.value.prefetchedThreadParticipant !== true) {
+    if (target.kind === "thread" && resolved.prefetchedThreadParticipant !== true) {
       const joined = await withD1Retry(
         () =>
           queries.communityThread.addThreadParticipant(db, {
@@ -473,7 +564,7 @@ export async function handleBotSend(
     preparedQuestion = prepared
   }
 
-  const effectiveContent = preparedQuestion ? preparedQuestion.content : body.content.text
+  const effectiveContent = preparedQuestion ? preparedQuestion.content : body.text
 
   if (body.page) {
     const prepared = await preparePagePublication(
@@ -584,7 +675,7 @@ export async function handleBotSend(
         )
     if (!replyTarget || replyTarget.deletedAt) {
       return Response.json(
-        { error: `reply target #${body.replyToSeq} not found in ${body.channel}` },
+        { error: `reply target #${body.replyToSeq} not found in ${body.channelRef}` },
         { status: 400 },
       )
     }
@@ -592,9 +683,8 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const extraStatementsForMessage = pagePublication
-    ? (messageId: string) => pagePublication.statements(messageId)
-    : undefined
+  const extraStatementsForMessage = body.forwardExtraStatementsForMessage
+    ?? (pagePublication ? (messageId: string) => pagePublication.statements(messageId) : undefined)
 
   const sendMessageOnce = (expectedSeq?: number) =>
     createCommunityMessage(deps, {
@@ -614,13 +704,13 @@ export async function handleBotSend(
         : {}),
       ...(target.kind !== "dm"
         && !(target.kind === "thread" && target.dmOtherUserId)
-        && resolved.value.canonicalRef
-        ? { resolvedChannelRef: resolved.value.canonicalRef }
+        && resolved.canonicalRef
+        ? { resolvedChannelRef: resolved.canonicalRef }
         : {}),
-      ...(resolved.value.dmPeerIsBot !== undefined
-        ? { resolvedDmPeerIsBot: resolved.value.dmPeerIsBot }
+      ...(resolved.dmPeerIsBot !== undefined
+        ? { resolvedDmPeerIsBot: resolved.dmPeerIsBot }
         : {}),
-      ...(resolved.value.prefetchedThreadParticipant
+      ...(resolved.prefetchedThreadParticipant
         ? { authorAlreadyThreadParticipant: true }
         : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
@@ -635,7 +725,11 @@ export async function handleBotSend(
             explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
           }
         : {}),
-      ...(!preparedQuestion && pagePublication?.embeds ? { embeds: pagePublication.embeds } : {}),
+      ...(!preparedQuestion && body.forwardEmbeds
+        ? { embeds: body.forwardEmbeds, allowEmbedOnly: true }
+        : !preparedQuestion && pagePublication?.embeds
+          ? { embeds: pagePublication.embeds }
+          : {}),
       ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
     })
 
@@ -687,7 +781,7 @@ export async function handleBotSend(
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
-    channelRef: target.kind !== "dm" ? resolved.value.canonicalRef : undefined,
+    channelRef: target.kind !== "dm" ? resolved.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
   const [message, localWakes, piggybackAck] = await Promise.all([

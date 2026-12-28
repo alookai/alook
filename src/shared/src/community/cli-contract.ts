@@ -13,6 +13,7 @@ import { EmailApproveSendCommandSchema, EmailConnectCommandSchema, type EmailApp
 import { ImConfigSyncCommandSchema, ImQrStartCommandSchema, type ExternalSendRequest, type ImCommand, type ImStatusFrame } from "../contracts/im-contract";
 export * from "../contracts/im-contract";
 import type { BotFeedbackInput } from "./feedback";
+import type { ForwardRequest } from "./forward";
 import type { ExternalReplySendResponse, MailServerApi } from "./cli-mail-contract";
 export type { ExternalReplySendResponse, MailAccountsResponse, MailDraftCreateRequest, MailSendRequest, MailServerApi } from "./cli-mail-contract";
 import type { BotMemoryUpdateAgentPayload } from "./bot-memory-update";
@@ -678,10 +679,8 @@ export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
 
   /** Leave one exact thread or private top-level channel/forum as the authenticated agent. */
   leaveChannel(req: { agentId: AgentId; channel: ChannelRef }): Promise<LeaveChannelResult>;
-
   /** Rename an existing side thread (`/<server>/<text-channel>/#N` or `/.group/<id>/#N`). */
   renameChannel(req: { agentId: AgentId; channel: ChannelRef; name: string }): Promise<ChannelRenameResult>;
-
   /** Drain unread messages for this agent (across all its servers), flat JSONL. */
   inboxPull(req: InboxPullRequest): Promise<InboxPullResponse>;
   /** A bodiless summary of pending unread, bucketed per channel. */
@@ -690,6 +689,7 @@ export interface ServerApi extends MailServerApi, AlookPageStateServerApi {
   ack(req: AckRequest): Promise<AckResponse>;
   /** Send a message to a channel ref. May be held by the freshness guard. */
   send(req: SendRequest): Promise<SendResponse>;
+  forward?(req: ForwardRequest): Promise<SendResponse>;
   externalSend?(req: ExternalSendRequest): Promise<ExternalReplySendResponse>;
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;

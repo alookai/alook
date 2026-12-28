@@ -934,6 +934,15 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         inboxSnapshot: (c) => run("inboxSnapshot", () => c.inboxSnapshot({ agentId: "a1" })),
         ack: (c) => run("ack", () => c.ack({ agentId: "a1", cursors: [{ channel: "/Studio#0042/general", seq: 1 }] })),
         send: (c) => run("send", () => c.send({ agentId: "a1", channel: "/Studio#0042/general", content: { text: "hi" } })),
+        forward: (c) =>
+          run("forward", () =>
+            c.forward!({
+              agentId: "a1",
+              target: "/Studio#0042/digest",
+              messageRefs: ["/Studio#0042/general#1"],
+              comment: "FYI",
+            }),
+          ),
         externalSend: (c) => run("externalSend", () => c.externalSend!({ externalRef: "telegram:1", content: { text: "hi" } } as never)),
         mailAccounts: (c) => run("mailAccounts", () => c.mailAccounts!()),
         mailList: (c) => run("mailList", () => c.mailList!({ limit: 5 })),
@@ -1000,11 +1009,18 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
 
       // Every mutating Bot CLI route must declare its expected outbound PII requestTransform explicitly
       // so new content-writing endpoints cannot silently bypass PII redaction.
-      const expectedWritePiiPolicy: Record<
-        string,
-        "piiSend" | "piiExternalSend" | "piiDocWrite" | "piiAttachmentUpload" | "piiJsonStrings" | "piiPageUpload" | null
-      > = {
+      type ExpectedWritePiiTransform =
+        | "piiSend"
+        | "piiForward"
+        | "piiExternalSend"
+        | "piiDocWrite"
+        | "piiAttachmentUpload"
+        | "piiJsonStrings"
+        | "piiPageUpload"
+        | null;
+      const expectedWritePiiPolicy: Record<string, ExpectedWritePiiTransform> = {
         "POST channels.messages.send": "piiSend",
+        "POST messages.forward": "piiForward",
         "POST messages.externalSend": "piiExternalSend",
         // `handleLocalMailRoute` enforces `runEmailPiiGuard` directly on subject + body for both drafts and sends.
         "POST local.mail.drafts": null,

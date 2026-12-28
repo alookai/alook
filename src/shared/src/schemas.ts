@@ -20,6 +20,7 @@ import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
 import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
 import { BotMemoryUpdatePayloadSchema } from "./community/bot-memory-update";
 import { E2EE_PUBKEY_RE, HOST_FINGERPRINT_RE } from "./contracts/remote-clones-contract";
+import { BOT_FORWARD_COMMENT_MAX_BYTES, MAX_FORWARDED_MESSAGES } from "./community/forward";
 import { DecisionCardInputSchema } from "./community/decision-card";
 import {
   PiiRedactionSpansInputSchema,
@@ -562,6 +563,30 @@ export const CommunityAgentSendRequestSchema = z
     }
   });
 export type CommunityAgentSendRequest = z.infer<typeof CommunityAgentSendRequestSchema>;
+
+const utf8ByteLength = (value: string): number => new TextEncoder().encode(value).byteLength;
+
+export const BotForwardMessagesRequestSchema = z.strictObject({
+  messageRefs: z.array(z.string().min(1).max(256)).min(1).max(MAX_FORWARDED_MESSAGES),
+  target: z.string().min(1).max(256),
+  comment: z
+    .string()
+    .refine(
+      (value) => utf8ByteLength(value) <= BOT_FORWARD_COMMENT_MAX_BYTES,
+      `comment must be <= ${BOT_FORWARD_COMMENT_MAX_BYTES} UTF-8 bytes`,
+    )
+    .optional(),
+  seenUpToSeq: CommunityAgentSeqSchema.optional(),
+  ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
+  force: z.boolean().optional(),
+  nonce: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine((value) => !value.startsWith("srv:"), "Invalid nonce")
+    .optional(),
+});
+export type BotForwardMessagesRequest = z.infer<typeof BotForwardMessagesRequestSchema>;
 
 export const CommunityAgentUpdateProfileRequestSchema = z
   .object({

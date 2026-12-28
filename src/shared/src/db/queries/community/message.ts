@@ -640,6 +640,37 @@ export async function getMessagesByIdsInScope(db: Database, ids: string[], scope
   return getMessagesByIdsInChannels(db, ids, [scope.channelId]);
 }
 
+export async function getMessagesBySeqsInScope(db: Database, seqs: readonly number[], scope: MessageScope) {
+  const uniqueSeqs = [...new Set(seqs.filter((seq) => Number.isSafeInteger(seq) && seq > 0))];
+  if (uniqueSeqs.length === 0) return [];
+  const rows = (
+    await Promise.all(
+      chunk(uniqueSeqs, D1_MAX_IN_PARAMS - 1).map((batch) =>
+        db
+          .select({
+            ...messageProjection,
+            seq: communityMessage.seq,
+            clientNonce: communityMessage.clientNonce,
+            friendshipId: communityMessage.friendshipId,
+            discriminator: user.discriminator,
+            authorEmail: user.email,
+            authorIsBot: user.isBot,
+          })
+          .from(communityMessage)
+          .innerJoin(user, eq(communityMessage.authorId, user.id))
+          .where(
+            and(
+              eq(communityMessage.channelId, scope.channelId),
+              sql`${communityMessage.seq} > 0`,
+              inArray(communityMessage.seq, batch),
+            ),
+          )
+      ),
+    )
+  ).flat();
+  return rows.map(parseEmbeds);
+}
+
 export async function getMessagesByIdsInChannels(db: Database, ids: string[], channelIds: string[]) {
   if (ids.length === 0 || channelIds.length === 0) return [];
   // `ids` are the reply-target ids of a message page (up to ~200), so this

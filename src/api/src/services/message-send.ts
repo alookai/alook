@@ -40,7 +40,7 @@ import {
   type ApiMessageTargetDescriptor,
 } from "./resolve-ref"
 
-export { handleBotSend } from "./message-send-bot"
+export { handleBotSend, sendBotForwardedMessage } from "./message-send-bot"
 export type { ApiMessageSendDeps } from "./message-send-bot-helpers"
 
 const log = createLogger({ service: "api-community-message-send" })

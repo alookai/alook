@@ -13,7 +13,7 @@ import { communityPage } from "../../page-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
+import { D1_MAX_IN_PARAMS, maxInParams, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { applyFlatChannelReadableFilter } from "./channel-readable-sql";
 import { botPageReadableScopeSql } from "./page";
@@ -226,6 +226,26 @@ export function getBotAttachableAttachmentById(
     excludeDmExceptChannelId: options?.targetChannelId ?? null,
     ownUploadScope: options?.ownUploadScope ?? "bot",
   });
+}
+
+export async function listBotAttachableAttachmentsByIds(
+  db: Database,
+  ids: readonly string[],
+  actorUserId: string,
+  options?: BotAttachableAttachmentOptions,
+) {
+  const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  const readable = attachmentReadableSql(db, actorUserId, {
+    excludeDmExceptChannelId: options?.targetChannelId ?? null,
+    ownUploadScope: options?.ownUploadScope ?? "bot",
+  });
+  return queryInChunks(uniqueIds, maxInParams(50), (batch) =>
+    db
+      .select()
+      .from(communityAttachment)
+      .where(and(inArray(communityAttachment.id, batch), readable)),
+  );
 }
 
 export async function getOwnedAttachmentById(

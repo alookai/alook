@@ -6,7 +6,7 @@ import {
   isEmailReplyRef,
   parseEmailReplyRefPlatform,
 } from "@alook/shared/email-trigger-contract";
-import type { ServerApi } from "../server/contract.js";
+import type { SendResponse, ServerApi } from "../server/contract.js";
 import {
   LOCAL_CLONES_MAX_TEXT_BYTES,
   formatCanonicalMessageRef,
@@ -34,25 +34,6 @@ import {
 const CLIENT_MAX_MESSAGE_BODY_BYTES = 1024;
 const CLIENT_MAX_STDIN_READ_BYTES = 64 * 1024;
 
-/**
- * Send with a bounded, same-nonce internal retry (mutation-idempotency plan,
- * ② CLI). The `nonce` is generated ONCE by the caller and reused across every
- * attempt, so a "committed-but-response-lost" send is absorbed here — the
- * server dedupes on (author, nonce) and returns the canonical message — instead
- * of surfacing as an error the agent would naively re-run (creating a
- * duplicate). Only transient TRANSPORT errors are retried; business outcomes
- * (blocked return / thrown 4xx) pass straight through. Bounded so a genuinely
- * down gateway can't hang the agent: after the attempts are spent we throw the
- * real error. A lost response can still hide a committed send; a fresh nonce
- * would not preserve the same-send deduplication.
- */
-async function sendWithRetry(
-  api: ServerApi,
-  req: Parameters<ServerApi["send"]>[0],
-): Promise<Awaited<ReturnType<ServerApi["send"]>>> {
-  return withTransientMutationRetry(() => api.send(req));
-}
-
 function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?: string): number | undefined {
   if (replyFlag === undefined || replyFlag === "") return undefined;
   const raw = String(replyFlag).trim();
@@ -74,31 +55,57 @@ function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?
   return n;
 }
 
-async function dispatchSend(
-  api: ServerApi,
+/**
+ * Send or forward with a bounded, same-nonce internal retry (mutation-idempotency
+ * plan, ② CLI). The `nonce` is generated ONCE by the caller and reused across
+ * every attempt, so a "committed-but-response-lost" send is absorbed here — the
+ * server dedupes on (author, nonce) and returns the canonical message — instead
+ * of surfacing as an error the agent would naively re-run (creating a
+ * duplicate). Only transient TRANSPORT errors are retried; business outcomes
+ * (blocked return / thrown 4xx) pass straight through. Bounded so a genuinely
+ * down gateway can't hang the agent: after the attempts are spent we throw the
+ * real error. A lost response can still hide a committed send; a fresh nonce
+ * would not preserve the same-send deduplication.
+ */
+export async function dispatchCommunitySend(
   channel: string,
-  req: Parameters<ServerApi["send"]>[0],
+  ack: string | undefined,
+  run: () => Promise<SendResponse>,
 ): Promise<unknown> {
-  let res: Awaited<ReturnType<ServerApi["send"]>>;
+  let res: SendResponse;
   try {
-    res = await sendWithRetry(api, req);
+    res = await withTransientMutationRetry(run);
   } catch (err) {
     if (err instanceof Error && "code" in err && err.code === "duplicate_message") {
-      (err as Error & { hint?: string }).hint = "If this message really needs to be sent, retry with --force. This only bypasses duplicate detection; channel alignment is still required.";
+      (err as Error & { hint?: string }).hint =
+        "If this message really needs to be sent, retry with --force. "
+        + "This only bypasses duplicate detection; channel alignment is still required.";
     }
     throw err;
   }
   if (res.state === "blocked") {
-    const pullCmd = req.ack ? `alook inbox pull --ack ${req.ack}` : "alook inbox pull";
+    const pullCmd = ack ? `alook inbox pull --ack ${ack}` : "alook inbox pull";
     throw new CliError(
-      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). ` +
-        `Run \`${pullCmd}\` and READ the new messages before deciding whether to resend, ` +
-        `adjust, or skip your message.`,
+      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} `
+        + `(latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). `
+        + `Run \`${pullCmd}\` and READ the new messages before deciding whether to resend, `
+        + "adjust, or skip your message.",
     );
   }
   const sent = `${res.message.channel}${res.message.seq}`;
-  const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
+  const pii = {
+    ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
+    ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}),
+  };
   return { sent, ...pii };
+}
+
+function dispatchSend(
+  api: ServerApi,
+  channel: string,
+  req: Parameters<ServerApi["send"]>[0],
+): Promise<unknown> {
+  return dispatchCommunitySend(channel, req.ack, () => api.send(req));
 }
 
 async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {

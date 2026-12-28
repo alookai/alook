@@ -9,6 +9,7 @@ import { communityChannel, communityMessage } from "../../community-schema";
 import { ALOOK_FORWARD_EMBED_KIND } from "../../../community/forward";
 import { user } from "../../schema";
 import { jsonTextSet } from "../json-set";
+import { maxInParams, queryInChunks } from "../chunk";
 import { messageChannelReadableSql } from "./channel";
 import { createFlatChannelReadablePlan } from "./channel-readable-sql";
 
@@ -168,29 +169,41 @@ export async function getBotPublishableHouseholdResource(
   db: Database,
   data: { pageId: string; botId: string; targetChannelId: string },
 ) {
-  const scope = botPageReadableScopeSql(db, data.botId, {
-    pageId: data.pageId,
+  const [entry] = await listBotPublishableHouseholdResources(db, {
+    pageIds: [data.pageId],
+    botId: data.botId,
     targetChannelId: data.targetChannelId,
   });
-  const [row] = await db
-    .select({
-      ...getTableColumns(communityPage),
-      canPublish: sql<number>`CASE WHEN ${scope} THEN 1 ELSE 0 END`,
-    })
-    .from(communityPage)
-    .innerJoin(user, and(
-      eq(user.id, data.botId),
-      isNull(user.deletedAt),
-      or(
-        eq(user.id, communityPage.ownerUserId),
-        and(eq(user.isBot, true), eq(user.ownerUserId, communityPage.ownerUserId)),
-      ),
-    ))
-    .where(eq(communityPage.id, data.pageId))
-    .limit(1);
-  if (!row) return null;
-  const { canPublish, ...page } = row;
-  return { page, canPublish: Boolean(canPublish) };
+  return entry ?? null;
+}
+
+export async function listBotPublishableHouseholdResources(
+  db: Database,
+  data: { pageIds: readonly string[]; botId: string; targetChannelId: string },
+) {
+  const uniqueIds = [...new Set(data.pageIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return [];
+  const scope = botPageReadableScopeSql(db, data.botId, {
+    targetChannelId: data.targetChannelId,
+  });
+  const rows = await queryInChunks(uniqueIds, maxInParams(50), (batch) =>
+    db
+      .select({
+        ...getTableColumns(communityPage),
+        canPublish: sql<number>`CASE WHEN ${scope} THEN 1 ELSE 0 END`,
+      })
+      .from(communityPage)
+      .innerJoin(user, and(
+        eq(user.id, data.botId),
+        isNull(user.deletedAt),
+        or(
+          eq(user.id, communityPage.ownerUserId),
+          and(eq(user.isBot, true), eq(user.ownerUserId, communityPage.ownerUserId)),
+        ),
+      ))
+      .where(inArray(communityPage.id, batch)),
+  );
+  return rows.map(({ canPublish, ...page }) => ({ page, canPublish: Boolean(canPublish) }));
 }
 
 export function pageBindingStatement(

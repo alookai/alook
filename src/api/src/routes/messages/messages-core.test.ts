@@ -287,15 +287,22 @@ describe("community/messages core, channel messages, batch, and forward routes",
     await expect(res.json()).resolves.toEqual({ tags: ["bug"] })
   })
 
-  it("rejects unauthenticated bot Bearer request on human-only POST /api/community/messages/forward before JSON parse", async () => {
-    const res = await req.bot("POST", "/api/community/messages/forward", {
+  it("rejects unauth Bearer with 401 before JSON parse and validates auth bot JSON on /forward", async () => {
+    q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValueOnce(null)
+    const unauthRes = await req.bot("POST", "/api/community/messages/forward", {
       headers: {
         [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
         "Content-Type": "application/json",
       },
       rawBody: "{malformed",
     })
-    expect(res.status).toBe(401)
+    expect(unauthRes.status).toBe(401)
+
+    const botMalformedRes = await req.bot("POST", "/api/community/messages/forward", {
+      headers: { "Content-Type": "application/json" },
+      rawBody: "{malformed",
+    })
+    expect(botMalformedRes.status).toBe(400)
   })
 
   it("validates pure-read POST /api/community/messages/batch and /messages/tags/batch", async () => {

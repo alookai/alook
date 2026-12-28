@@ -360,7 +360,7 @@ describe("buildCliSystemPrompt", () => {
       "local.memoryCommit:POST", "local.pii:GET", "local.pii:POST",
       "local.clones.create:POST", "local.clones.deleted:GET", "local.clones.recover:POST", "local.clones.delete:DELETE",
       "local.mail.accounts:GET", "local.mail.messages:GET", "local.mail.message:GET", "local.mail.drafts:POST", "local.mail.send:POST",
-      "machines.discoverModels:POST", "messages.externalSend:POST",
+      "machines.discoverModels:POST", "messages.externalSend:POST", "messages.forward:POST",
       "channels.attachments.download:POST", "channels.members:DELETE", "channels.participants.self:DELETE",
       "users.inbox.snapshot:GET", "users.inbox.snapshot:POST", "users.profile:GET", "users.profile:PATCH", "users.avatar:POST",
       "users.notifications.list:GET", "users.notifications.channel:PUT", "users.notifications.channel:DELETE",

@@ -1,4 +1,17 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, communityChannelResourceFromStorage, communityReadSchemas, isDmRef, NOTIFICATION_LEVEL_VALUES, parseRef, WS_EVENTS, type CommunityAccessDecision, type CommunityContract } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_RESOURCE_CONTRACT_VERSION,
+  communityChannelResourceFromStorage,
+  communityReadSchemas,
+  isDmRef,
+  LOCAL_MACHINE_ID_HEADER,
+  NOTIFICATION_LEVEL_VALUES,
+  parseRef,
+  WS_EVENTS,
+  type CommunityAccessDecision,
+  type CommunityContract,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import type { Context } from "hono"
 import { formatZodIssues } from "../middleware/validation"
@@ -21,6 +34,13 @@ import type {
 } from "../types"
 
 const REF_PLACEHOLDER_ID = "resolve"
+const LOCAL_MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+
+export function parseLocalMachineIdHeader(headers: Headers): string | undefined {
+  const raw = headers.get(LOCAL_MACHINE_ID_HEADER)?.trim()
+  if (!raw || !LOCAL_MACHINE_ID_PATTERN.test(raw)) return undefined
+  return raw
+}
 
 type SafeParseSchema<T> = {
   safeParse: (

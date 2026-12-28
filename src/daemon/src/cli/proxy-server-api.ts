@@ -6,6 +6,7 @@ import { LOCAL_MAIL_PROXY_ROUTES } from "@alook/shared/email-trigger-contract";
 import type {
   BotFeedbackInput,
   EmailMessageDetail,
+  ForwardRequest,
   MailAccountsResponse,
   MailDraftCreateRequest,
   MailDraftCreateResponse,
@@ -231,6 +232,15 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       ? `${LOCAL_CLONES_PATH}/messages`
       : communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID);
     return requestJson<SendResponse>(endpoint, "POST", "send", omitAgentId(req));
+  }
+
+  function callForward(req: ForwardRequest): Promise<SendResponse> {
+    return requestJson<SendResponse>(
+      communityProxyRoutes.messageForward,
+      "POST",
+      "forward",
+      omitAgentId(req),
+    );
   }
 
   function callExternalSend(
@@ -777,6 +787,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     inboxSnapshot: (_r: { agentId: AgentId }) => callInboxSnapshot(),
     ack: callAck,
     send: callSend,
+    forward: callForward,
     externalSend: callExternalSend,
     mailAccounts: callMailAccounts,
     mailList: callMailList,
