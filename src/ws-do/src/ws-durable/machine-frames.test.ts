@@ -1802,15 +1802,20 @@ describe("WebSocketDurableObject", () => {
         )
         expect((ws._attachment as { presenceRenewedAt?: number } | null)?.presenceRenewedAt).toBeUndefined()
 
-        // First alarm hits a transient D1 error on listBotsForMachine -> stays fail-open and retries next alarm.
+        // First alarm hits transient D1 errors on listBotsForMachine -> stays fail-open,
+        // emits no owned-bot-runtime update, leaves presenceRenewedAt unset, and retries next alarm.
         failRuntime = false
         mockStubFetch.mockClear()
-        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP"))
+        mockListBotsForMachine
+          .mockRejectedValueOnce(new Error("D1_TEMP"))
+          .mockRejectedValueOnce(new Error("D1_TEMP"))
         mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
           machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T14:51:20.000Z" },
           priorStatus: "online",
         }))
         await durable.alarm()
+        expect(await readStubFetchBodies("/owned-bot-runtime")).toEqual([])
+        expect((ws._attachment as { presenceRenewedAt?: number } | null)?.presenceRenewedAt).toBeUndefined()
 
         // Next heartbeat alarm retries replace_machine and stamps presenceRenewedAt once D1 + User DO recover.
         mockStubFetch.mockClear()

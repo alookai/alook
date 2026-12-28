@@ -57,6 +57,7 @@ export async function handleCommunityMachineMessage(
     const ingressSeq = sync ? ++sync.ingressSeq : 0
     if (sync && frameType === "ready") {
       sync.latestReadySeq = ingressSeq
+      sync.latestReadySocket = ws
     } else if (sync && frameType === "agent_activity") {
       const rawAgentId = (parsed as { agentId?: unknown }).agentId
       if (typeof rawAgentId === "string" && rawAgentId.length > 0) {

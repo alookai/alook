@@ -26,6 +26,7 @@ import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/sh
 import {
   HANDLE_KEY,
   IDENTITY_KEY,
+  isMachineSocketOpen,
   RUNTIME_ERROR_KEY,
 } from "./internal"
 import type {
@@ -138,8 +139,6 @@ const MACHINE_READY_D1_RETRY_OPTS = {
   baseDelayMs: 200,
 } as const
 
-const WS_READY_STATE_OPEN = 1
-
 export async function handleReadyFrame(
   context: WsDurableContext,
   parsed: unknown,
@@ -149,10 +148,14 @@ export async function handleReadyFrame(
 ): Promise<boolean> {
   const readyParse = HostReadyBaseSchema.safeParse(parsed)
   if (!readyParse.success) return false
-  const isSocketClosed = (): boolean =>
-    typeof ws.readyState === "number" && ws.readyState !== WS_READY_STATE_OPEN
+  const isSocketLive = (socket: WebSocket): boolean => {
+    if (!isMachineSocketOpen(socket)) return false
+    const current = socket.deserializeAttachment() as import("./internal").ConnectionState
+    return current?.type === "community-machine" && current.authenticated
+  }
+  const isThisSocketLive = (): boolean => isSocketLive(ws)
   const sync = context.machineRuntimeSync
-  if (isSocketClosed()) {
+  if (!isThisSocketLive()) {
     if (
       sync
       && readySeq > 0
@@ -228,10 +231,17 @@ export async function handleReadyFrame(
     try { ws.close(1008, "Daemon upgrade required") } catch { }
     return true
   }
-  const isSuperseded = (): boolean =>
-    Boolean(sync && readySeq > 0 && (sync.latestOfflineSeq > readySeq || sync.latestReadySeq > readySeq))
+  const isOfflineSuperseded = (): boolean =>
+    Boolean(sync && readySeq > 0 && sync.latestOfflineSeq > readySeq && !isThisSocketLive())
+  const hasLiveNewerReady = (): boolean => {
+    if (!sync || readySeq <= 0 || sync.latestReadySeq <= readySeq) return false
+    const latest = sync.latestReadySocket
+    if (!latest || !isSocketLive(latest)) return false
+    return latest === ws || context.ctx.getWebSockets().includes(latest)
+  }
+  const isSuperseded = (): boolean => isOfflineSuperseded() || hasLiveNewerReady()
   const abortIfOfflineSuperseded = async (): Promise<boolean> => {
-    if (!sync || readySeq <= 0 || sync.latestOfflineSeq <= readySeq) return false
+    if (!isOfflineSuperseded()) return false
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
     } else {
@@ -306,7 +316,7 @@ export async function handleReadyFrame(
         sync.pendingOwnedBotRuntimeSync = true
       }
     }
-    if (!isSocketClosed()) {
+    if (isThisSocketLive()) {
       writeSocketAttachment(true)
     }
     if (isSuperseded()) {
@@ -430,7 +440,7 @@ export async function handleReadyFrame(
     if (await abortIfOfflineSuperseded()) return true
 
     let ownedRuntimeSynced = false
-    const stillSupersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
+    const stillSupersededByNewerReady = hasLiveNewerReady()
     if (!stillSupersededByNewerReady) {
       context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
       if (boundBots !== undefined) {

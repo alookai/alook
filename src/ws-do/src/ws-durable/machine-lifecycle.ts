@@ -16,6 +16,7 @@ import {
   enqueueMachineRuntimeTask,
   HANDLE_KEY,
   IDENTITY_KEY,
+  isMachineSocketOpen,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -26,7 +27,6 @@ import type {
 } from "./internal"
 
 const MACHINE_READY_GRACE_MS = 15_000
-const WS_READY_STATE_OPEN = 1
 
 type DiagnosticAlarmHint = Readonly<{ machineId: string; deadlineAt: number }>
 
@@ -39,9 +39,7 @@ async function ensureAlarmAtMost(context: WsDurableContext, targetMs: number): P
 
 function authenticatedMachineSockets(context: WsDurableContext): WebSocket[] {
   return context.ctx.getWebSockets().filter((socket) => {
-    if (typeof socket.readyState === "number" && socket.readyState !== WS_READY_STATE_OPEN) {
-      return false
-    }
+    if (!isMachineSocketOpen(socket)) return false
     const state = socket.deserializeAttachment() as ConnectionState
     return state?.type === "community-machine" && state.authenticated
   })
@@ -199,6 +197,7 @@ export async function clearLocalMachineLifecycle(
     context.telemetryCache?.clear()
     if (context.machineRuntimeSync) {
       context.machineRuntimeSync.latestActivitySeqByBotId.clear()
+      context.machineRuntimeSync.latestReadySocket = null
       context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
       context.machineRuntimeSync.pendingOwnedBotRuntimeSync = false
       context.machineRuntimeSync.pendingOfflineLastSeenAt = null
@@ -245,6 +244,7 @@ async function runMarkIdentityOffline(
   } else {
     lastSeenAt = result.machine.lastSeenAt ?? new Date().toISOString()
     if (sync) {
+      sync.latestReadySocket = null
       sync.pendingOfflineLastSeenAt = lastSeenAt
       sync.pendingOnlinePresenceBroadcast = false
       sync.pendingOwnedBotRuntimeSync = false
