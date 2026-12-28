@@ -10,7 +10,8 @@ export function registerPlatformCommands(
   getApi: () => ServerApi,
   output: (value: { success: unknown }) => void,
   readFeedbackInput?: (opts?: { command?: string; maxBytes?: number }) => Promise<string | undefined>,
-) {
+  registerLocalTriggers?: (triggerCmd: Command) => Promise<void>,
+): Promise<void> | void {
   const platform = silentCommand(
     program,
     "platform",
@@ -116,6 +117,10 @@ export function registerPlatformCommands(
   })
 
   const trigger = silentCommand(platform, "trigger", "inspect your own triggers/IMs/email or request owner-approved changes (owner enters API keys/secrets/app passwords directly on the DM approval card)")
+  if (registerLocalTriggers) {
+    return registerLocalTriggers(trigger)
+  }
+  trigger
     .option("--providers [provider]", "list supported webhook/IM/email providers (e.g. gmail, github, telegram), bot proposal fields, owner-approval secret fields, and setup steps (local, no network call)")
     .option("--list", "list your own triggers, IM, and email integrations (non-secret summaries)")
     .option("--deliveries", "list recent deliveries for --id (optional --limit 1-50)")
@@ -314,4 +319,11 @@ export function registerPlatformCommands(
     }
     output({ success: await api.platformTrigger({ action: "submit", request: parsed.data }) })
   })
+
+  silentCommand(
+    trigger,
+    "local",
+    "manage local TypeScript triggers when no built-in provider fits "
+      + "(create|update|start|stop|delete|status|test; interval 60s..30d)",
+  )
 }

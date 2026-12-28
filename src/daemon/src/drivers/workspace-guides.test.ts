@@ -325,4 +325,16 @@ describe("syncWorkspaceGuides", () => {
     renameCmd!.outputHelp();
     expect(helpOutput).toContain("/.dm/<peer>/#N");
   });
+
+  it("documents local triggers under ## Triggers for yourself with built-in-first rule and CLI entry", () => {
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("## Triggers for yourself");
+    expect(ALOOK_DOC_GUIDE_CONTENT).not.toContain("## External triggers for yourself");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("### Local script triggers (fallback when no built-in provider fits)");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("**When to use**");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger --providers");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("confirm with your owner before enabling a recurring watcher");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local create -h");
+    expect(ALOOK_DOC_GUIDE_CONTENT).toContain("$ALOOK_CLI platform trigger local test --file ./watch.ts");
+  });
 });

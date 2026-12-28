@@ -39,6 +39,7 @@ import {
   type EmailOutboundRateLimiter,
   type SendOwnerApprovalCardFn,
 } from "./proxy-local-mail.js";
+import { handleLocalTriggersRoute } from "./proxy-local-triggers.js";
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
   isMainOnlyRoute,
@@ -61,6 +62,7 @@ export interface LocalOnlyRouteContext {
   memoryCommitResetError: ((agentId: string, error: unknown) => void) | undefined;
   piiProxy: PiiProxy | undefined;
   clonesService: DaemonLocalServices["clones"] | undefined;
+  localTriggers?: DaemonLocalServices["localTriggers"];
   selfUploads?: DaemonLocalServices["selfUploads"];
   pullSendAlignmentGuard: PullSendAlignmentGuard;
   selfMachineId?: string;
@@ -99,6 +101,7 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
     memoryCommitResetError,
     piiProxy,
     clonesService,
+    localTriggers,
     selfUploads,
     pullSendAlignmentGuard,
     selfMachineId,
@@ -235,6 +238,9 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
         sendOwnerApprovalCard,
         log,
       });
+      return;
+    case "triggersLocal":
+      await handleLocalTriggersRoute({ req, res, requestUrl, matched, reg: localVerdict.reg, localTriggers });
       return;
     default:
       writeJson(res, 404, { error: "unknown local route", code: "not_found" });

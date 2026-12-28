@@ -14,6 +14,7 @@ import type { MachineE2eeKeyPair } from "../clones/e2ee.js";
 import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
+import type { LocalTriggerManager } from "../triggers/manager.js";
 
 interface LocalMemoryService {
   commit: (
@@ -57,6 +58,7 @@ export interface DaemonLocalServices {
   follow: LocalChannelFollowService;
   memory: LocalMemoryService;
   clones?: LocalCloneRuntime;
+  localTriggers?: LocalTriggerManager;
   selfUploads: LocalSelfUploadCache;
   ackBeacons?: InboxAckBeaconStore;
   e2eeKey?: MachineE2eeKeyPair;

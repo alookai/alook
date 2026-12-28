@@ -27,6 +27,8 @@ export interface DaemonBotSyncDeps {
   getChannel: () => WsControlChannel | null;
   invalidateAgentUnreadBoundary: (agentId: string, preservePending?: boolean, dropLaunchId?: string) => void;
   removeManagedBotDirectory?: (botId: string) => void;
+  onBotRemovedTeardown?: (botId: string, deleted: boolean) => Promise<void>;
+  onBotsReady?: (botIds: readonly string[]) => void;
   onSchedulesStatus?: (hasActiveSchedules: boolean) => void;
 }
 
@@ -227,6 +229,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       restorePendingIdleResetEvents(b.id);
     }
     botCacheReady = true;
+    deps.onBotsReady?.([...botsById.keys()]);
   }
 
   async function coldStartWarmup(): Promise<boolean> {
@@ -344,6 +347,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
           ownerDiscriminator: cmd.ownerDiscriminator,
         });
         restorePendingIdleResetEvents(cmd.botId);
+        deps.onBotsReady?.([cmd.botId]);
         log.debug("bot:added", { botId: cmd.botId, name: cmd.name });
         break;
       case "bot:updated": {
@@ -387,8 +391,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         const stopWork = Promise.resolve(
           manager?.stop(cmd.botId, deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined),
         );
+        const extraTeardown = Promise.resolve(deps.onBotRemovedTeardown?.(cmd.botId, cmd.reason === "deleted"));
         if (deleteManagedDir) {
-          void Promise.all([stopWork, clonesWipe]).then(
+          void Promise.all([stopWork, clonesWipe, extraTeardown]).then(
             () => {
               if (deps.isStopping() || botsById.has(cmd.botId) || enrollEpochs.get(cmd.botId) !== removedEpoch) return;
               deps.removeManagedBotDirectory!(cmd.botId);
@@ -403,6 +408,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         } else {
           void stopWork.catch(() => {});
           void clonesWipe.catch(() => {});
+          void extraTeardown.catch(() => {});
         }
         break;
       }

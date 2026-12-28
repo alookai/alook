@@ -2,26 +2,23 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Command } from "commander";
 import { LOCAL_PII_PATH } from "../credentials/local-paths.js";
-import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
+import { requestLocalProxyJson } from "./proxy-env.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {
   const pii = program.command("pii").description("inspect or append local privacy filters checked on outgoing messages, attachments, and images before leaving this machine (list|add; Home -> Privacy -> Privacy filters; AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter hits or errors block sending)").exitOverride();
   const request = async (input?: { action: "add"; name: string; description: string; source: string }) => {
-    const proxyEnv = resolveProxyEnv();
-    if (!proxyEnv) throw new Error("PII requires the running bot's local daemon proxy");
-    const response = await fetch(`${proxyEnv.baseUrl}${LOCAL_PII_PATH}`, {
+    const body = await requestLocalProxyJson({
+      commandLabel: "PII",
+      endpointPath: LOCAL_PII_PATH,
       method: input ? "POST" : "GET",
-      headers: proxyAuthHeaders(proxyEnv.voucher, { "content-type": "application/json" }),
-      ...(input ? { body: JSON.stringify(input) } : {}),
-      signal: AbortSignal.timeout(5_000),
+      body: input,
+      timeoutMs: 5_000,
+      missingProxyMessage: "PII requires the running bot's local daemon proxy",
+      alwaysSendJsonHeader: true,
+      nonJsonErrorMode: "null",
+      errorMessageFrom: "code",
+      fallbackCode: "PII_UNAVAILABLE",
     });
-    const body: unknown = await response.json().catch(() => null);
-    if (!response.ok) {
-      const rec = body && typeof body === "object" ? body as { code?: unknown; hint?: unknown } : null;
-      const code = typeof rec?.code === "string" && rec.code ? rec.code : "PII_UNAVAILABLE";
-      const hint = typeof rec?.hint === "string" && rec.hint ? rec.hint : undefined;
-      throw Object.assign(new Error(code), { code, ...(hint ? { hint } : {}) });
-    }
     const { PiiSnapshotSchema } = await import("@alook/shared");
     output({ success: PiiSnapshotSchema.parse(body) });
   };

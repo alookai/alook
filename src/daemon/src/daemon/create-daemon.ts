@@ -27,6 +27,7 @@ import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../m
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemoryReminder } from "../memory/size-reminder.js";
+import { LocalTriggerManager } from "../triggers/manager.js";
 import { WsControlChannel } from "../server/ws-control-channel.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { removeManagedBotDirectory } from "../cli/daemon-storage-cleanup.js";
@@ -140,6 +141,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   let router: AgentRouter | null = null;
   let brokerRef: CredentialBroker | null = null;
   let localClonesRef: ReturnType<typeof createDaemonLocalCloneRuntime> | null = null;
+  let localTriggersRef: LocalTriggerManager | null = null;
   let prepareUnreadDeliveryRef: PrepareUnreadDeliveryController | null = null;
 
   const telemetryDir = opts.daemonDir ?? opts.fsmTraceDir ?? workingDirectoryBase;
@@ -373,6 +375,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     removeManagedBotDirectory: (botId) => {
       removeManagedBotDirectory(workingDirectoryBase, botId, log);
     },
+    onBotRemovedTeardown: (botId, deleted) => (
+      deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
+    ) ?? Promise.resolve(),
+    onBotsReady: (botIds) => {
+      localTriggersRef?.resumePersistedAgents(botIds);
+    },
   });
   botSyncRef = botSync;
 
@@ -544,6 +552,22 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
   });
 
+  const localTriggers = new LocalTriggerManager({
+    stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    workdirFor,
+    deliverWake: async (agentId, message) => {
+      const hadAgent = Boolean(managerRef?.snapshot().agents[agentId]);
+      const delivered = await recovery.deliverLocalMessage(agentId, message);
+      if (delivered && !hadAgent) router?.markLocallyStarted(agentId);
+      return delivered;
+    },
+    onActiveCountChange: (count) => {
+      selfSleepScheduler?.setHasActiveLocalTriggers(count > 0);
+    },
+    log: log.child("local-triggers"),
+  });
+  localTriggersRef = localTriggers;
+
   const installSource = resolveDaemonInstallSource({ explicit: opts.installSource });
   const localServices = createDaemonLocalServices({
     machineId: opts.machineId,
@@ -553,6 +577,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     installSource,
     localMachineService,
     localClones: localClones.runtime,
+    localTriggers,
     localPiiStore,
     imConnectorManager,
     localFollowService: followSync.localFollowService,
@@ -781,6 +806,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
     onBotStopped: (agentId) => {
+      void localTriggers.stopForAgent(agentId);
       memoryTurnTracker.fenceReminder(agentId);
       memoryReminder.cancelPending(agentId);
     },
@@ -836,6 +862,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await accountLoginManager.cancelAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           const teardownResults = await Promise.allSettled([
+            Promise.resolve().then(() => localTriggers.stopAll()),
             Promise.resolve().then(() => localClones.runtime.closeAll()),
             Promise.resolve().then(() => manager.stopAll()),
           ]);

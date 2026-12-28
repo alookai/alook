@@ -55,9 +55,9 @@ function syncDirectory(dir: string): void {
   }
 }
 
-function writePrivateJsonViaTemp(
+function writePrivateContentViaTemp(
   filePath: string,
-  value: object,
+  content: string,
   commit: (tempPath: string, targetPath: string) => void,
 ): void {
   const dir = path.dirname(filePath);
@@ -68,11 +68,11 @@ function writePrivateJsonViaTemp(
   );
   let fd: number | null = fs.openSync(tempPath, "wx", 0o600);
   try {
-    fs.writeFileSync(fd, JSON.stringify(value));
+    fs.writeFileSync(fd, content, "utf8");
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
-    fs.chmodSync(tempPath, 0o600);
+    if (process.platform !== "win32") fs.chmodSync(tempPath, 0o600);
     commit(tempPath, filePath);
     syncDirectory(dir);
   } finally {
@@ -83,10 +83,39 @@ function writePrivateJsonViaTemp(
   }
 }
 
+export function writePrivateTextAtomic(filePath: string, content: string): void {
+  writePrivateContentViaTemp(filePath, content, fs.renameSync);
+}
+
 export function writePrivateJsonAtomic(filePath: string, value: object): void {
-  writePrivateJsonViaTemp(filePath, value, fs.renameSync);
+  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.renameSync);
 }
 
 export function writePrivateJsonExclusive(filePath: string, value: object): void {
-  writePrivateJsonViaTemp(filePath, value, fs.linkSync);
+  writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.linkSync);
+}
+
+export type PrivateFileReadResult =
+  | { ok: true; text: string }
+  | { ok: false; reason: "not_found" | "not_regular" | "too_large" | "io_error" };
+
+export function readPrivateRegularFile(filePath: string, maxBytes: number): PrivateFileReadResult {
+  let fd: number | null = null;
+  try {
+    if (!fs.lstatSync(filePath).isFile()) return { ok: false, reason: "not_regular" };
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return { ok: false, reason: "not_regular" };
+    if (st.size > maxBytes) return { ok: false, reason: "too_large" };
+    return { ok: true, text: fs.readFileSync(fd, "utf8") };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    return { ok: false, reason: code === "ENOENT" ? "not_found" : "io_error" };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
 }

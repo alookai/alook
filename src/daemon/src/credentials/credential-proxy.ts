@@ -113,6 +113,7 @@ export async function startCredentialProxy(
   const memoryCommit = localServices?.memory?.commit ?? options.onMemoryCommit;
   const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
   const clonesService = localServices?.clones;
+  const localTriggers = localServices?.localTriggers;
   const piiProxy = localServices?.pii ?? options.pii;
   const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
@@ -223,6 +224,7 @@ export async function startCredentialProxy(
           memoryCommitResetError,
           piiProxy,
           clonesService,
+          localTriggers,
           selfUploads,
           pullSendAlignmentGuard,
           selfMachineId,
