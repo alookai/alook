@@ -158,17 +158,20 @@ describe("executeAccountDeletion post-commit fanout", () => {
     const roomPresenceCalls = wsRequests
       .filter((r) => r.url.includes("/presence/room-change"))
       .map((r) => r.body as { serverIds?: string[]; userId?: string; userIds?: string[]; online?: boolean })
-    expect(roomPresenceCalls).toContainEqual({
-      serverIds: ["srv_ext"],
-      userId: "owner_del",
-      online: false,
-    })
-    expect(roomPresenceCalls).toContainEqual({
-      serverIds: ["srv_ext"],
-      userId: "bot_del",
-      online: false,
-    })
+    // Coalesced into ONE ServerRoomDO RPC per non-owned server for owner + bot combined.
+    expect(roomPresenceCalls).toEqual([
+      {
+        serverIds: ["srv_ext"],
+        userIds: ["owner_del", "bot_del"],
+        online: false,
+      },
+    ])
     expect(roomPresenceCalls.some((c) => c.serverIds?.includes("srv_own"))).toBe(false)
+
+    // Single OwnerScheduleDO alarm sync without redundant deleted WS broadcast to deleted owner.
+    const scheduleSyncs = wsRequests.filter((r) => r.url.includes("/owner-schedule/owner_del/sync-alarm"))
+    expect(scheduleSyncs).toHaveLength(1)
+    expect(scheduleSyncs[0]?.body).toEqual({ ownerUserId: "owner_del" })
 
     // Group DM surviving peer receives access removal for both owner and bot.
     expect(deliveries).toContainEqual({
@@ -222,15 +225,14 @@ describe("executeAccountDeletion post-commit fanout", () => {
       ),
     ).toBe(false)
 
-    // Deleted owner does NOT receive BOT_RUNTIME_UPDATE / BOT_FOLLOW_UPDATE deliveries; deleted bot receives none.
+    // Deleted owner and bot do NOT receive runtime/follow/presence/status/channel deliveries.
     expect(
       deliveries.some(
         (d) =>
-          d.userId === "owner_del"
-          && (d.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE || d.event.type === WS_EVENTS.BOT_FOLLOW_UPDATE),
+          (d.userId === "owner_del" || d.userId === "bot_del")
+          && d.event.type !== WS_EVENTS.MEMBER_LEAVE,
       ),
     ).toBe(false)
-    expect(deliveries.some((d) => d.userId === "bot_del")).toBe(false)
   })
 
   it("handles deleting a bot-free account with no direct peers cleanly", async () => {
@@ -267,5 +269,143 @@ describe("executeAccountDeletion post-commit fanout", () => {
     )
     expect(result).toEqual({ kind: "deleted" })
     await Promise.all(pending)
+  })
+
+  it("preserves owned-bot fanout on maintenance retry after deletedAt is already stamped (P1-1)", async () => {
+    sqlite = createMigratedBudgetSqlite()
+    const d1 = createBudgetedD1(sqlite).d1
+    const db = createDb(d1)
+    sqlite.exec(`
+      INSERT INTO user (
+        id, email, name, discriminator, image, "avatarVersion",
+        "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
+      ) VALUES
+        ('owner_r', 'owner@retry.test', 'RetryOwner', '0001', NULL, 0, 0, NULL, '${STAMP}', '${STAMP}', '${STAMP}'),
+        ('bot_r', 'bot@retry.test', 'RetryBot', '0002', NULL, 0, 1, 'owner_r', '${STAMP}', '${STAMP}', '${STAMP}'),
+        ('gdm_p', 'gdm@retry.test', 'GdmP', '0003', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
+        ('bf_p', 'bf@retry.test', 'BotFriend', '0004', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
+
+      INSERT INTO community_channel (id, server_id, name, type, topic, position, creator_id, created_at)
+      VALUES ('gdm_r', NULL, 'RetryGdm', 'group_dm', '', 0, 'gdm_p', '${STAMP}');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_r_p', 'gdm_r', 'gdm_p', 'access', '${STAMP}'),
+        ('cm_r_b', 'gdm_r', 'bot_r', 'access', '${STAMP}');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_r_b', 'bf_p', 'bot_r', 'accepted', '${STAMP}', '${STAMP}');
+    `)
+    const wsRequests: Array<{ url: string; body: unknown }> = []
+    const pending: Promise<unknown>[] = []
+    const env: ApiAccountDeletionEnv = {
+      DB: d1,
+      COMMUNITY_MEDIA: {
+        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
+        delete: vi.fn(async () => undefined),
+      },
+      BUG_REPORTS: {
+        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
+        delete: vi.fn(async () => undefined),
+      },
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
+          const url = typeof req === "string" ? req : req.url
+          let body: unknown = null
+          if (typeof init?.body === "string") {
+            try { body = JSON.parse(init.body) } catch { body = init.body }
+          } else if (typeof req !== "string") {
+            try { body = await req.clone().json() } catch { body = null }
+          }
+          wsRequests.push({ url, body })
+          return Response.json({ ok: true, sent: 1, closed: 1 })
+        }),
+      } as unknown as Fetcher,
+    }
+    const result = await executeAccountDeletion(
+      db,
+      env,
+      { waitUntil: (promise) => { pending.push(promise) } },
+      "owner_r",
+    )
+    expect(result).toEqual({ kind: "deleted" })
+    await Promise.all(pending)
+
+    const bodyText = JSON.stringify(wsRequests)
+    expect(bodyText).toContain(WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE)
+    expect(bodyText).toContain('"userId":"bot_r"')
+    expect(bodyText).toContain(WS_EVENTS.PRESENCE_UPDATE)
+    expect(bodyText).toContain(WS_EVENTS.STATUS_UPDATE)
+  })
+
+  it("emits non-owned server cleanup even when a later deletion step returns pending (P2-2)", async () => {
+    sqlite = createMigratedBudgetSqlite()
+    const d1 = createBudgetedD1(sqlite).d1
+    const db = createDb(d1)
+    sqlite.exec(`
+      INSERT INTO user (
+        id, email, name, discriminator, image, "avatarVersion",
+        "isBot", "ownerUserId", "deletedAt", "createdAt", "updatedAt"
+      ) VALUES
+        ('owner_p', 'owner@pend.test', 'PendOwner', '0001', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}'),
+        ('bot_p', 'bot@pend.test', 'PendBot', '0002', NULL, 0, 1, 'owner_p', NULL, '${STAMP}', '${STAMP}'),
+        ('adm_p', 'adm@pend.test', 'PendAdm', '0003', NULL, 0, 0, NULL, NULL, '${STAMP}', '${STAMP}');
+
+      INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at)
+      VALUES ('m_p', 'owner_p', 'Mac', 'online', '${STAMP}', '${STAMP}');
+      INSERT INTO community_machine_credential (id, machine_id, user_id, credential_hash, do_name, created_at)
+      VALUES ('cred_p', 'm_p', 'owner_p', 'hash_p', 'do_fail', '${STAMP}');
+      INSERT INTO community_bot_binding (user_id, machine_id, runtime, is_active, created_at)
+      VALUES ('bot_p', 'm_p', 'claude-code', 1, '${STAMP}');
+
+      INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
+      VALUES ('srv_p', 'ExtPend', '1099', 'adm_p', '${STAMP}');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_pa', 'srv_p', 'adm_p', 'owner', 1, '${STAMP}'),
+        ('sm_po', 'srv_p', 'owner_p', 'member', 0, '${STAMP}'),
+        ('sm_pb', 'srv_p', 'bot_p', 'member', 0, '${STAMP}');
+    `)
+    const wsRequests: Array<{ url: string; body: unknown }> = []
+    const pending: Promise<unknown>[] = []
+    const env: ApiAccountDeletionEnv = {
+      DB: d1,
+      COMMUNITY_MEDIA: {
+        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
+        delete: vi.fn(async () => undefined),
+      },
+      BUG_REPORTS: {
+        list: vi.fn(async () => ({ objects: [], truncated: false }) as unknown as R2Objects),
+        delete: vi.fn(async () => undefined),
+      },
+      WS_DO_WORKER: {
+        fetch: vi.fn(async (req: string | Request, init?: RequestInit) => {
+          const url = typeof req === "string" ? req : req.url
+          if (url.includes("do_fail")) {
+            return new Response("ws-do unavailable", { status: 503 })
+          }
+          let body: unknown = null
+          if (typeof init?.body === "string") {
+            try { body = JSON.parse(init.body) } catch { body = init.body }
+          } else if (typeof req !== "string") {
+            try { body = await req.clone().json() } catch { body = null }
+          }
+          wsRequests.push({ url, body })
+          return Response.json({ ok: true, sent: 1, closed: 1 })
+        }),
+      } as unknown as Fetcher,
+    }
+    const result = await executeAccountDeletion(
+      db,
+      env,
+      { waitUntil: (promise) => { pending.push(promise) } },
+      "owner_p",
+    )
+    expect(result).toEqual({ kind: "pending" })
+    await Promise.all(pending)
+
+    const roomCalls = wsRequests
+      .filter((r) => r.url.includes("/presence/room-change"))
+      .map((r) => r.body)
+    expect(roomCalls).toEqual([
+      { serverIds: ["srv_p"], userIds: ["owner_p", "bot_p"], online: false },
+    ])
+    expect(JSON.stringify(wsRequests)).toContain(WS_EVENTS.MEMBER_LEAVE)
   })
 })

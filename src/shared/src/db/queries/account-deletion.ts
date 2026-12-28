@@ -13,6 +13,7 @@ import {
   communityAttachment,
   communityMessageAttachment,
   communityChannel,
+  communityChannelMember,
   communityFriendship,
   communityMention,
   communityMessage,
@@ -26,7 +27,6 @@ import {
   communityMachineCredential,
 } from "../community-machine-schema"
 import { communityPage } from "../page-schema"
-import { communityScheduleEvent } from "../community-schedule-schema"
 import type { Database } from ".."
 
 const deviceCode = sqliteTable("deviceCode", {
@@ -494,24 +494,49 @@ export async function beginAccountDeletion(db: Database, userId: string) {
   ])
 }
 
-export async function listOwnerScheduleEventIdsByCreator(
+export async function listAccountOwnedBotIds(
   db: Database,
   ownerId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(eq(user.ownerUserId, ownerId), eq(user.isBot, true)))
+  return rows.map((row) => row.id)
+}
+
+export async function listAccountGroupDmChannelsByUser(
+  db: Database,
+  userId: string,
 ): Promise<Map<string, string[]>> {
   const rows = await db
     .select({
-      id: communityScheduleEvent.id,
-      createdByUserId: communityScheduleEvent.createdByUserId,
+      userId: communityChannelMember.userId,
+      channelId: communityChannelMember.channelId,
     })
-    .from(communityScheduleEvent)
-    .where(eq(communityScheduleEvent.ownerUserId, ownerId))
-  const byCreator = new Map<string, string[]>()
+    .from(user)
+    .innerJoin(
+      communityChannelMember,
+      and(
+        eq(communityChannelMember.userId, user.id),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    )
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    )
+    .where(or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))
+  const byUser = new Map<string, string[]>()
   for (const row of rows) {
-    const list = byCreator.get(row.createdByUserId)
-    if (list) list.push(row.id)
-    else byCreator.set(row.createdByUserId, [row.id])
+    const list = byUser.get(row.userId)
+    if (list) list.push(row.channelId)
+    else byUser.set(row.userId, [row.channelId])
   }
-  return byCreator
+  return byUser
 }
 
 export async function listPendingAccountDeletions(db: Database) {

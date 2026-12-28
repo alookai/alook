@@ -187,6 +187,41 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
       expect((await resA.json() as { bot: { presence: string } }).bot.presence).toBe("offline")
       expect(fetchA.mock.calls.some((call) => String(call[1]?.body ?? "").includes("bot.runtime_update"))).toBe(false)
 
+      // Direction A (mid-fanout drop): bot online on first check, offline on re-check -> HTTP returns offline
+      machineSpy.mockResolvedValueOnce({
+        id: "m1",
+        status: "online",
+        availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+      } as never)
+      createSpy.mockResolvedValueOnce({
+        botId: "b_mid",
+        name: "Helper",
+        discriminator: "0006",
+        description: "desc",
+        image: null,
+      } as never)
+      presenceSpy
+        .mockResolvedValueOnce({
+          botUserIds: new Set(["b_mid"]),
+          onlineBotUserIds: new Set(["b_mid"]),
+          botStatuses: [],
+        })
+        .mockResolvedValueOnce({
+          botUserIds: new Set(["b_mid"]),
+          onlineBotUserIds: new Set(),
+          botStatuses: [],
+        })
+      const fetchMid = vi.fn(async (_req: string | Request, _init?: RequestInit) => Response.json({ sent: 1 }))
+      const resMid = await createBotFromValidatedBody(
+        { WS_DO_WORKER: { fetch: fetchMid } as unknown as Fetcher },
+        {} as Database,
+        "u1",
+        body,
+      )
+      expect(resMid.status).toBe(201)
+      expect((await resMid.json() as { bot: { presence: string } }).bot.presence).toBe("offline")
+      expect(fetchMid.mock.calls.some((call) => String(call[1]?.body ?? "").includes("bot.runtime_update"))).toBe(false)
+
       // Direction B: machine stays online -> live D1 confirms online + BOT_RUNTIME_UPDATE emitted
       machineSpy.mockResolvedValueOnce({
         id: "m1",

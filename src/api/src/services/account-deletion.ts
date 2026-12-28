@@ -15,6 +15,7 @@ import {
   BULK_BROADCAST_MAX_ACTIVE,
   type ApiExecutionContextLike,
 } from "./broadcast"
+import { syncOwnerScheduleAlarm } from "./daemon-im-audit"
 import { getPrimaryDb } from "./db"
 import {
   broadcastDeliveriesSafe,
@@ -124,15 +125,12 @@ async function snapshotPreDeletionFanout(
   db: Database,
   userId: string,
 ): Promise<AccountDeletionPreFanout> {
-  const ownedBotIds = await queries.communityMachine.listOwnedBotIds(db, userId)
+  const ownedBotIds = await queries.accountDeletion.listAccountOwnedBotIds(db, userId)
   const allIdentityIds = [userId, ...ownedBotIds]
-  const [serversByUser, peersByUser, groupDmsByUser, schedulesByCreator] = await Promise.all([
+  const [serversByUser, peersByUser, groupDmsByUser] = await Promise.all([
     queries.communityMember.listServerIdsForUsers(db, allIdentityIds),
     queries.communityFriendship.listDirectPresencePeersForUsers(db, allIdentityIds),
-    queries.communityGroupDm.listGroupDmChannelIdsForUsers(db, allIdentityIds),
-    ownedBotIds.length > 0
-      ? queries.accountDeletion.listOwnerScheduleEventIdsByCreator(db, userId)
-      : Promise.resolve(new Map<string, string[]>()),
+    queries.accountDeletion.listAccountGroupDmChannelsByUser(db, userId),
   ])
   return {
     ownerServerIds: serversByUser.get(userId) ?? [],
@@ -148,11 +146,52 @@ async function snapshotPreDeletionFanout(
           priorFollows: [],
           priorGroupDmChannelIds: groupDmsByUser.get(botId) ?? [],
           priorDirectPeers: peerSnap?.allPeerIds ?? [],
-          priorScheduleEventIds: schedulesByCreator.get(botId) ?? [],
+          priorScheduleEventIds: [],
         },
       }
     }),
   }
+}
+
+function scheduleBackgroundWork(
+  executionContext: ApiExecutionContextLike | undefined,
+  work: Promise<unknown>,
+): void {
+  if (!executionContext) return
+  try {
+    executionContext.waitUntil(work)
+  } catch {
+    log.warn("account_deletion_wait_until_unavailable")
+  }
+}
+
+function scheduleNonOwnedServerRemovals(
+  env: ApiAccountDeletionEnv,
+  executionContext: ApiExecutionContextLike | undefined,
+  userId: string,
+  ownedServers: ReadonlyArray<{ id: string }>,
+  preFanout: AccountDeletionPreFanout,
+): void {
+  const ownedServerIds = new Set(ownedServers.map((server) => server.id))
+  const removedByServer = new Map<string, string[]>()
+  const addRemoved = (serverIds: readonly string[], uid: string) => {
+    for (const sid of serverIds) {
+      if (ownedServerIds.has(sid)) continue
+      const list = removedByServer.get(sid)
+      if (list) list.push(uid)
+      else removedByServer.set(sid, [uid])
+    }
+  }
+  addRemoved(preFanout.ownerServerIds, userId)
+  for (const bot of preFanout.bots) addRemoved(bot.snapshot.priorMemberships, bot.botId)
+  if (removedByServer.size === 0) return
+
+  const fanoutDeps = { env, db: getPrimaryDb(env.DB), executionCtx: executionContext }
+  const tasks = [...removedByServer.entries()].map(
+    ([serverId, removedUserIds]) => () =>
+      fanoutServerMemberRemoval(fanoutDeps, { serverId, removedUserIds, removedBotFollows: [] }),
+  )
+  scheduleBackgroundWork(executionContext, runBoundedSettled(tasks, SERVER_FANOUT_MAX_CONCURRENCY))
 }
 
 function scheduleAfterCommit(
@@ -165,7 +204,6 @@ function scheduleAfterCommit(
   const broadcastDeps = { env, executionCtx: executionContext }
   const fanoutDeps = { env, db: getPrimaryDb(env.DB), executionCtx: executionContext }
   const userId = snapshot.identity.id
-  const ownedServerIds = new Set(snapshot.ownedServers.map((server) => server.id))
   const deletedIdentityIds = new Set(snapshot.identities.map((identity) => identity.id))
   const readStateDeliveries = readStateRevisions.map((revision) => ({
     userId: revision.userId,
@@ -177,6 +215,7 @@ function scheduleAfterCommit(
   }))
   const leafTasks: Array<() => Promise<unknown>> = [
     () => unsubscribeResendContact(env, snapshot.identity.email),
+    () => syncOwnerScheduleAlarm(env, userId),
     ...snapshot.botBindings.map(
       (binding) => () =>
         pushBotEventToMachine(env, binding.machineId, {
@@ -192,13 +231,12 @@ function scheduleAfterCommit(
       .filter((provider) => provider.providerId !== "apple")
       .map((provider) => () => revokeProviderAccount(env, provider)),
   ]
-  const ownerNonOwnedServers = preFanout.ownerServerIds.filter((sid) => !ownedServerIds.has(sid))
   const ownerDirectPeers = preFanout.ownerDirectPeers.filter((uid) => !deletedIdentityIds.has(uid))
   const botFanoutTasks: Array<() => Promise<unknown>> = []
   for (const bot of preFanout.bots) {
     const filteredSnapshot: BotSoftDeleteSnapshot = {
       ...bot.snapshot,
-      priorMemberships: bot.snapshot.priorMemberships.filter((sid) => !ownedServerIds.has(sid)),
+      priorMemberships: [],
       priorDirectPeers: bot.snapshot.priorDirectPeers.filter((uid) => !deletedIdentityIds.has(uid)),
     }
     botFanoutTasks.push(
@@ -227,14 +265,6 @@ function scheduleAfterCommit(
         fanOutToUsers(broadcastDeps, server.memberIds, {
           type: WS_EVENTS.SERVER_DELETE,
           serverId: server.id,
-        }),
-    ),
-    ...ownerNonOwnedServers.map(
-      (serverId) => () =>
-        fanoutServerMemberRemoval(fanoutDeps, {
-          serverId,
-          removedUserIds: [userId],
-          removedBotFollows: [],
         }),
     ),
     ...preFanout.ownerGroupDmChannelIds.map(
@@ -268,13 +298,7 @@ function scheduleAfterCommit(
     }
   })()
 
-  if (executionContext) {
-    try {
-      executionContext.waitUntil(work)
-    } catch {
-      log.warn("account_deletion_wait_until_unavailable")
-    }
-  }
+  scheduleBackgroundWork(executionContext, work)
 }
 
 async function cleanupAccountDeletionMemeMedia(
@@ -303,6 +327,7 @@ export async function executeAccountDeletion(
     started = true
     const firstSnapshot = await queries.accountDeletion.getAccountDeletionSnapshot(db, userId)
     if (!firstSnapshot) return { kind: "missing" }
+    scheduleNonOwnedServerRemovals(env, executionContext, userId, firstSnapshot.ownedServers, preFanout)
     const allOwnerBotIds = [...new Set(firstSnapshot.botBindings.map((binding) => binding.botId))]
     await forceCloseCommunityMachinesByDoNames(env, firstSnapshot.machineDoNames, {
       required: true,

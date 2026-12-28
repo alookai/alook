@@ -162,7 +162,10 @@ export async function fanOutBotsPresenceUpdate(
   botIds: readonly string[],
   online: boolean,
   ownerUserId?: string | null,
-  options?: { readonly shouldBroadcast?: () => Promise<boolean> },
+  options?: {
+    readonly shouldBroadcast?: () => Promise<boolean>
+    readonly filterBotIds?: (ids: readonly string[]) => Promise<readonly string[]>
+  },
 ): Promise<void> {
   const uniqueBotIds = [...new Set(botIds.filter(Boolean))]
   if (uniqueBotIds.length === 0) return
@@ -178,6 +181,10 @@ export async function fanOutBotsPresenceUpdate(
       ),
     ])
     if (options?.shouldBroadcast && !(await options.shouldBroadcast())) return
+    const targetBotIds = options?.filterBotIds
+      ? await options.filterBotIds(uniqueBotIds)
+      : uniqueBotIds
+    if (targetBotIds.length === 0) return
 
     const directPeersFor = (id: string) => [
       ...new Set([
@@ -185,8 +192,8 @@ export async function fanOutBotsPresenceUpdate(
         ...(ownerUserId ? [ownerUserId] : []),
       ]),
     ]
-    if (uniqueBotIds.length === 1) {
-      const userId = uniqueBotIds[0]!
+    if (targetBotIds.length === 1) {
+      const userId = targetBotIds[0]!
       const directPeers = directPeersFor(userId)
       const serverIds = serversByBot.get(userId) ?? []
       await Promise.all([
@@ -202,7 +209,7 @@ export async function fanOutBotsPresenceUpdate(
 
     const deliveries: ApiCommunityUserDelivery[] = []
     const botsByServer = new Map<string, string[]>()
-    for (const botId of uniqueBotIds) {
+    for (const botId of targetBotIds) {
       for (const peerId of directPeersFor(botId)) {
         deliveries.push({
           userId: peerId,
@@ -517,32 +524,16 @@ export async function fanOutBotActivation(
         log.warn("bot_activation_presence_lookup_failed", { ownerId, err: String(err) })
         return null
       })
-  const onlineBotIds = await readOnlineBotIds(bots.map((b) => b.id))
-  const onlineIds: string[] = []
-  const runtimeEntries: OwnedBotRuntimeEntry[] = []
-  for (const bot of bots) {
-    if (!onlineBotIds?.has(bot.id)) continue
-    onlineIds.push(bot.id)
-    if (bot.machineId) {
-      runtimeEntries.push({
-        botId: bot.id,
-        machineId: bot.machineId,
-        online: true,
-        state: "idle",
-        clones: [],
-      })
-    }
-  }
-  const areAllStillOnline = async (): Promise<boolean> => {
-    const live = await readOnlineBotIds(onlineIds)
-    return Boolean(live && onlineIds.every((id) => live.has(id)))
+  let latestOnlineBotIds = await readOnlineBotIds(bots.map((b) => b.id))
+  const onlineIds = bots.filter((bot) => latestOnlineBotIds?.has(bot.id)).map((bot) => bot.id)
+  const filterStillOnline = async (ids: readonly string[]): Promise<string[]> => {
+    const live = await readOnlineBotIds(ids)
+    latestOnlineBotIds = live
+    return live ? ids.filter((id) => live.has(id)) : []
   }
   await Promise.all([
     onlineIds.length > 0
-      ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId, { shouldBroadcast: areAllStillOnline })
-      : undefined,
-    runtimeEntries.length > 0
-      ? broadcastToUserSafe(deps, ownerId, { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: runtimeEntries })
+      ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId, { filterBotIds: filterStillOnline })
       : undefined,
     ...(emitFollowUpdates
       ? bots.map((bot) => fanOutBotActivationFollowUpdates(deps, {
@@ -551,7 +542,21 @@ export async function fanOutBotActivation(
         }))
       : []),
   ])
-  return onlineBotIds
+  const runtimeEntries: OwnedBotRuntimeEntry[] = []
+  for (const bot of bots) {
+    if (!bot.machineId || !latestOnlineBotIds?.has(bot.id)) continue
+    runtimeEntries.push({
+      botId: bot.id,
+      machineId: bot.machineId,
+      online: true,
+      state: "idle",
+      clones: [],
+    })
+  }
+  if (runtimeEntries.length > 0) {
+    await broadcastToUserSafe(deps, ownerId, { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: runtimeEntries })
+  }
+  return latestOnlineBotIds
 }
 
 export async function fanOutBotDeactivation(

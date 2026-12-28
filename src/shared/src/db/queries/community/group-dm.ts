@@ -253,43 +253,23 @@ export async function findGroupDmMembersByHandles(
   return matched;
 }
 
-export async function listGroupDmChannelIdsForUsers(
+export async function listGroupDmChannelIdsForUser(
   db: Database,
-  userIds: readonly string[],
-): Promise<Map<string, string[]>> {
-  const uniqueIds = [...new Set(userIds.filter((id) => id.length > 0))];
-  const byUser = new Map<string, string[]>();
-  if (uniqueIds.length === 0) return byUser;
+  userId: string,
+): Promise<string[]> {
   const rows = await db
-    .select({
-      userId: communityChannelMember.userId,
-      channelId: communityChannelMember.channelId,
-    })
+    .select({ channelId: communityChannelMember.channelId })
     .from(communityChannelMember)
     .crossJoin(communityChannel)
     .where(
       and(
-        uniqueIds.length === 1
-          ? eq(communityChannelMember.userId, uniqueIds[0]!)
-          : inArray(communityChannelMember.userId, jsonTextSet(db, uniqueIds)),
+        eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
         eq(communityChannel.id, communityChannelMember.channelId),
         eq(communityChannel.type, "group_dm"),
       ),
     );
-  for (const row of rows) {
-    const list = byUser.get(row.userId);
-    if (list) list.push(row.channelId);
-    else byUser.set(row.userId, [row.channelId]);
-  }
-  return byUser;
-}
-
-export async function listGroupDmChannelIdsForUser(
-  db: Database,
-  userId: string,
-): Promise<string[]> {
-  return (await listGroupDmChannelIdsForUsers(db, [userId])).get(userId) ?? [];
+  return rows.map((r) => r.channelId);
 }
 
 type GroupDmChannelRow = CommunityChannelRow;
