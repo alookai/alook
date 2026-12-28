@@ -1068,8 +1068,17 @@ describe("step-0-reuse gate", () => {
     const caughtLines: Array<[string, string, string]> = [
       [testTs, loopPacked, "single-line loop"],
       [prodTs, "  if (ok) { a(); b() }", "single-line block"],
+      [prodTs, "  if (ok) { a(); b() } else { c() }", "single-line block"],
       [prodTs, "  else if (ok) { a(); b() }", "single-line block"],
       [prodTs, "  else { a(); b() }", "single-line block"],
+      [prodTs, "  (function() { a(); b() })()", "single-line block"],
+      [prodTs, "  const fn = function() { a(); b() }", "single-line block"],
+      [prodTs, "  const f = () => { if (ok) { a(); b() } }", "single-line block"],
+      [prodTs, "  const f = () => { for (const x of xs) { a(x); b(x) } }", "single-line loop"],
+      [prodTs, "  try { a(); b() } catch { c() }", "single-line block"],
+      [prodTs, "  try { a() } catch { b(); c() }", "single-line block"],
+      [prodTs, "  do { a(); b() } while (ok)", "single-line block"],
+      [prodTs, "  switch (x) { case 1: a(); break; case 2: b(); break }", "single-line block"],
       [prodTs, "  export async function run(x: number): Promise<void> { a(x); b() }", "single-line block"],
       [testTs, r1Callback, "semicolon-separated"],
       [testTs, r1TopLevel, "semicolon-separated"],
@@ -1082,9 +1091,9 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  const s = `outer ${`inner`}`; foo(); bar()", "semicolon-separated"],
       [prodTs, '  const s = `outer ${fn({ a: 1 }) + `inner`}`; foo(); bar()', "semicolon-separated"],
       [prodTs, '  const s = `outer ${"a;b"} ${/x;y/.source}`; foo(); bar()', "semicolon-separated"],
-      ["src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj, ">140ch"],
-      ["src/shared/test/community/dispatch.test.ts", r1LongProps, ">140ch"],
-      [prodTs, longObjWithUrl, ">140ch"],
+      ["src/daemon/src/cli/proxy-server-api.test.ts", r1LongObj, ">120ch"],
+      ["src/shared/test/community/dispatch.test.ts", r1LongProps, ">120ch"],
+      [prodTs, longObjWithUrl, ">120ch"],
     ]
     for (const [file, line, expected] of caughtLines) {
       expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
@@ -1102,7 +1111,338 @@ describe("step-0-reuse gate", () => {
       '  Server default is <span className="font-medium">Only @mentions</span>; ',
       '<span className="font-mono">/announcements</span> overrides it.',
     ].join("")
+    const exact120 = `  const ${"a".repeat(108)} = 1`
+    const over120 = `  const ${"a".repeat(109)} = 1`
+    const shortUrlLongCall = [
+      '  expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Bad", ',
+      "{ fetchImpl: badFetch, retryDelaysMs: [0, 0] })).toBeUndefined()",
+    ].join("")
+    const compactObj125 = [
+      '  { id: "thr_dm_1", serverId: null, name: "Audit sidechat", type: "thread", ',
+      'parentChannelId: "dm_owner_bot", archived: 0 },',
+    ].join("")
+    const compactType126 = [
+      "export type Status = { phase: 'idle' | 'run'; expectedVersion: number; ",
+      "availableBuildId?: string; latestTarget?: string }",
+    ].join("")
+    const psScriptSingleQuote = [
+      "  const ps = '$ErrorActionPreference = \"Stop\"; ",
+      "$procs = Get-CimInstance Win32_Process; foreach ($p in $procs) { Stop-Process $p.Id }; ",
+      "Write-Output $procs.Count'",
+    ].join("")
+    const psScriptDoubleQuote = [
+      '  const ps = "$pat = \'(?:^|[\\\\s=])\' + [regex]::Escape($env:TOKEN); ',
+      "$procs = Get-CimInstance Win32_Process; foreach ($p in $procs) { Stop-Process $p.Id }; ",
+      'Write-Output $procs.Count"',
+    ].join("")
+    const psScriptTemplate = [
+      "  const ps = `$ErrorActionPreference = 'Stop'; ",
+      "$p = Get-CimInstance Win32_Process -Filter \"Name='${name}'\"; ",
+      "if ($p) { Stop-Process -Id $p.ProcessId -Force }; exit 0`",
+    ].join("")
+    const shellScriptString = [
+      '  const cmd = "set -euo pipefail; cd \\"$DIR\\"; pnpm install --frozen-lockfile; ',
+      'pnpm run build --filter @alook/web; cp -r dist/ \\"$OUT_DIR\\""',
+    ].join("")
+    const sqlScriptString = [
+      '  const sql = "DELETE FROM sessions WHERE expired_at < ?; ',
+      "INSERT INTO audit_log (actor_id, action) VALUES (?, 'prune'); ",
+      'UPDATE stats SET pruned = pruned + 1"',
+    ].join("")
+    const jsScriptTemplate = [
+      "  code: `Object.defineProperty(Promise, Symbol.species, { get() { throw 'X'.repeat(5); } }); ",
+      "const y = computeResult(42); return y;`,",
+    ].join("")
+    const longBeforeTemplateOpen = [
+      "  const output = formatDetailedDiagnosticMessage(",
+      "workspaceIdentifier, channelIdentifier, sequenceNumber, activeContext) + `",
+    ].join("")
+    const ps2854Loop393 = [
+      '  "foreach ($p in $procs) { $cd = if ($p.CreationDate -is [datetime]) { ',
+      "$p.CreationDate.ToUniversalTime().Ticks } elseif ($p.CreationDate) { ",
+      '\\"$($p.CreationDate)\\" } else { \'0\' }; $key = \\"$($p.ProcessId):$cd\\"; ',
+      "$byPid[[int]$p.ProcessId] = $key; if (($p.CommandLine -and $p.CommandLine -imatch $pat) ",
+      "-or ($cd -ne '0' -and $tracked.Contains($key))) { [void]$matched.Add([int]$p.ProcessId) } }\",",
+    ].join("")
+    const ps2854NestedIf142 = [
+      '  "if ($env:ALOOK_SMOKE_TRACKED_PIDS) { foreach ($id in $env:ALOOK_SMOKE_TRACKED_PIDS.Split(\',\')) ',
+      '{ if ($id) { [void]$tracked.Add($id) } } }",',
+    ].join("")
+    const ps2854DoWhile175 = [
+      '  "do { $added = $false; foreach ($p in $procs) { if ($matched.Contains([int]$p.ParentProcessId) ',
+      '-and $matched.Add([int]$p.ProcessId)) { $added = $true } } } while ($added);",',
+    ].join("")
+    const ps2854ForeachIf198 = [
+      '  "foreach ($p in $procs) { if ($p.CommandLine -and $p.CommandLine.IndexOf(',
+      "$env:ALOOK_SMOKE_PROFILE_TOKEN, [StringComparison]::OrdinalIgnoreCase) -ge 0) ",
+      '{ [void]$matched.Add([int]$p.ProcessId) } }",',
+    ].join("")
+    const jsIifeString = [
+      '  const iife = "(()=>{let firstValue=1;let secondValue=2;let thirdValue=3;',
+      'let fourthValue=4;return firstValue+secondValue+thirdValue+fourthValue})()"',
+    ].join("")
+    const psWinPathQuoteTrap = [
+      "  const ps = '$dir = \"C:\\\\temp\\\\\"; Remove-Item $dir -Recurse -Force; ",
+      "Write-Output $dir; New-Item -ItemType Directory -Path $dir'",
+    ].join("")
+    const lowerSqlScript = [
+      '  const q = "delete from sessions where expired_at < 1; ',
+      "insert into audit_log (id, action) values (1, 'prune'); update stats set n = 1\"",
+    ].join("")
+    const commentSpoofClassName = [
+      "  const val = computeNormalizedAggregateTimelineScore(",
+      "workspaceIdentifier, channelIdentifier, messageSequenceNumber, anchorSeq) // className=foo",
+    ].join("")
+    const commentSpoofObjD = [
+      "  const cfg = { alpha: 1, beta: 2, gamma: 3, delta: 4, epsilon: 5, ",
+      'zeta: 6, eta: 7, theta: 8, iota: 9, kappa: 10, lambda: 11, mu: 12 } // d="M0 0"',
+    ].join("")
+    const dynamicImportLong = [
+      '  const mod = import("./very-long-lazy-module-path/heavy-subsystem")',
+      ".then((m) => m.initializeHeavySubsystem(workspaceId, channelId, sessionId))",
+    ].join("")
+    const jsClassNameAssign = [
+      "  element.className = computePrimaryClass(alpha, beta, gamma) ",
+      '+ " " + computeSecondaryClass(delta, epsilon, zeta) + " " + computeTertiaryClass(eta)',
+    ].join("")
+    const jsxShortClassPackedProps = [
+      '  <Button className="p-2" id={itemId} onClick={handleClick} ',
+      "onKeyDown={handleKeyDown} disabled={isBusy} aria-label={accessibleLabel} />",
+    ].join("")
+    const jsxReturnPackedTag = [
+      "  return <div id={itemId} onClick={handleClick} onKeyDown={handleKeyDown} ",
+      'aria-label={accessibleLabel} data-state={activeState}>hello</div>',
+    ].join("")
+    const jsxAndConditional = [
+      "  isReady && <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const jsxOrConditional = [
+      "  fallback || <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const jsxGtAndConditional = [
+      "  items.length > 0 && <Button id={itemId} onClick={handleClick} disabled={isBusy} ",
+      "aria-label={accessibleLabel} data-state={activeState}>Save</Button>",
+    ].join("")
+    const longUrlMultiPropObj = [
+      '  const cfg = { url: "https://example.com/a/very/long/path/segment/here", ',
+      "a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }",
+    ].join("")
+    const jsxLongClassMultiPropStyle = [
+      '  <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2" ',
+      "style={{ a: 1, b: 2, c: 3, d: 4 }} />",
+    ].join("")
+    const nestedTemplateCallback = "  const s = `outer ${`inner ${(() => { a(); b() })()}`}`"
+    const templateIifeBlock = "  const s = `outer ${(function() { a(); b() })()}`"
+    const templateNestedIf = "  const s = `outer ${(() => { if (ok) { a(); b() } })()}`"
+    const templateNestedFor = "  const s = `outer ${(() => { for (const x of xs) { a(x); b(x) } })()}`"
+    const templateLongPackedObj = [
+      "  const s = `static prefix long enough to exceed forty characters cleanly ",
+      "${fmt({ a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8, i: 9 })}`",
+    ].join("")
+    const templateInterpScriptSingle = [
+      "  const x = `this is a static prefix that is well over forty characters long: ",
+      '${run("const a = 1; const b = 2; return a + b")}`',
+    ].join("")
+    const bareCatchNestedScript = [
+      '  const s = "try { runPrimaryStep(inputPayload) } catch { if (shouldRetry(err)) ',
+      '{ scheduleFallbackRetry(inputPayload) } }"',
+    ].join("")
+    const deepNestedTemplate = `  const s = ${"`${".repeat(10)}x${"}`".repeat(10)}`
+    const unmatchedBraceBeforeBlock = [
+      '  const ps = "note { unmatched; foreach ($p in $procs) { $a = 1; $b = 2; ',
+      '$c = 3; $d = 4; Write-Output $p.Name } and trailing context"',
+    ].join("")
+    const templateHugeExpr = [
+      "  const s = `v=${computeFirstVeryLongExpression(alpha, beta, gamma) ",
+      "+ computeSecondVeryLongExpression(delta, epsilon, zeta) + computeThirdValue(eta)}`",
+    ].join("")
+    const templateCallbackMulti = "  const s = `res=${(() => { a(); b() })()}`"
+    const extraCaught: Array<[string, string, string]> = [
+      [prodTs, longNonObjectCall, "120 characters"],
+      [prodTs, longDestructureRename, "120 characters"],
+      [prodTs, over120, "120 characters"],
+      [testTs, shortUrlLongCall, "120 characters"],
+      [testTs, compactObj125, ">120ch"],
+      [prodTs, compactType126, "type/interface"],
+      [prodTs, psScriptDoubleQuote, "script statements"],
+      [prodTs, psScriptSingleQuote, "script statements"],
+      [prodTs, psScriptTemplate, "script statements"],
+      [prodTs, ps2854Loop393, "script statements"],
+      [prodTs, ps2854NestedIf142, "script statements"],
+      [prodTs, ps2854DoWhile175, "script statements"],
+      [prodTs, ps2854ForeachIf198, "script statements"],
+      [prodTs, jsIifeString, "script statements"],
+      [prodTs, psWinPathQuoteTrap, "script statements"],
+      [prodTs, shellScriptString, "script statements"],
+      [prodTs, sqlScriptString, "script statements"],
+      [prodTs, lowerSqlScript, "script statements"],
+      [testTs, jsScriptTemplate, "script statements"],
+      [prodTs, longBeforeTemplateOpen, "120 characters"],
+      [prodTs, commentSpoofClassName, "120 characters"],
+      [prodTs, commentSpoofObjD, ">120ch"],
+      [prodTs, dynamicImportLong, "120 characters"],
+      [prodTsx, jsClassNameAssign, "120 characters"],
+      [prodTsx, jsxShortClassPackedProps, "120 characters"],
+      [prodTsx, jsxReturnPackedTag, "120 characters"],
+      [prodTsx, jsxAndConditional, "120 characters"],
+      [prodTsx, jsxOrConditional, "120 characters"],
+      [prodTsx, jsxGtAndConditional, "120 characters"],
+      [prodTs, longUrlMultiPropObj, ">120ch"],
+      [prodTsx, jsxLongClassMultiPropStyle, ">120ch"],
+      [prodTs, nestedTemplateCallback, "callback block"],
+      [prodTs, templateIifeBlock, "single-line block"],
+      [prodTs, templateNestedIf, "single-line block"],
+      [prodTs, templateNestedFor, "single-line loop"],
+      [prodTs, templateLongPackedObj, ">120ch"],
+      [prodTs, templateInterpScriptSingle, "script statements"],
+      [prodTs, bareCatchNestedScript, "script statements"],
+      [prodTs, deepNestedTemplate, "deeply nested"],
+      [prodTs, unmatchedBraceBeforeBlock, "script statements"],
+      [prodTs, templateHugeExpr, "120 characters"],
+      [prodTs, templateCallbackMulti, "callback block"],
+    ]
+    for (const [file, line, expected] of extraCaught) {
+      expect(findHorizontalCompressionIssue(file, line), `${file}: ${line}`).toContain(expected)
+    }
+
+    // ReDoS & O(N) scaling regression: adversarial 5KB+ payloads must finish in linear time (<< 50ms)
+    const redosLine = `  const ps = "$A[${"[[]][".repeat(200)}; $B[${"[[]][".repeat(200)}"`
+    const cubicPerfLine = `  const s = "${"if (".repeat(833)}${"{".repeat(833)}${"}".repeat(833)}"`
+    const nestedSemiPerfLine = `  const s = "${"foo({ x; ".repeat(400)}${"})".repeat(400)}"`
+    for (const perfLine of [redosLine, cubicPerfLine, nestedSemiPerfLine]) {
+      const start = performance.now()
+      expect(findHorizontalCompressionIssue(prodTs, perfLine)).toBeNull()
+      expect(performance.now() - start).toBeLessThan(50)
+    }
+    const linearFlaggedPayloads = [
+      `  const s = ${"a / ".repeat(1250)}b`,
+      `${"() => {".repeat(700)}x;${"}".repeat(700)}`,
+      `${"function(){".repeat(500)}x;${"}".repeat(500)}`,
+      `${"`${"}${")/".repeat(2500)}${"}`"}`,
+      ";/[".repeat(1700),
+      `${";/[".repeat(1700)}]`,
+      `${";/[".repeat(1700)}\\]`,
+      `  a: ${"<".repeat(2500)}T${">".repeat(2500)}; b: number`,
+      "const {a:1}: ".repeat(400),
+    ]
+    for (const payload of linearFlaggedPayloads) {
+      const start = performance.now()
+      expect(findHorizontalCompressionIssue(prodTs, payload)).not.toBeNull()
+      expect(performance.now() - start).toBeLessThan(50)
+    }
+
+    const nonNestedCfProse = [
+      '  const msg = "If you run try { ok } then later { if (ready) { done } } ',
+      'it prints a summary of both code snippets cleanly"',
+    ].join("")
+
+    const proseWithSemi = [
+      '  "Cursor ACP authenticate timed out; verify sign-in via `cursor-agent login` ',
+      '(or CURSOR_API_KEY) and network access, then retry",',
+    ].join("")
+    const proseWithMultipleSemi = [
+      '  const hint = "Connection dropped; if this persists, try again later; ',
+      'set a new token in settings to recover from the expired session cleanly"',
+    ].join("")
+    const htmlEntityLongString = [
+      '  const msg = "Click &amp; confirm your workspace settings &mdash; see &#x2014; ',
+      'or &#169; copyright notice for more details about your account settings"',
+    ].join("")
+    const cookieHeaderString = [
+      '  const hdr = "Set-Cookie: session=abcdef0123456789; Path=/; HttpOnly; Secure; ',
+      'SameSite=Lax; Max-Age=86400; Domain=example.com; Partitioned"',
+    ].join("")
+    const singleSqlLongString = [
+      '  const sql = "UPDATE community_server_member SET hide_my_bots = 1 ',
+      "WHERE id IN ('sm_owner_main', 'sm_other_main', 'sm_jarvis_main', 'sm_maia_main');\"",
+    ].join("")
+    const tsTypeSchemaString = [
+      '  "type WinInfo = { id: string; index: number; title: string; appPid: number; ',
+      'minimized?: boolean; focused?: boolean };",',
+    ].join("")
+    const exportFromLong = [
+      "export { alphaLongHelperName, betaLongHelperName, gammaLongHelperName, ",
+      'deltaLongHelperName } from "./very-long-module-path/helpers.js"',
+    ].join("")
+    const exportStarAsLong = [
+      "export * as veryLongNamespaceExportAliasForSharedUtilities ",
+      'from "./very-long-module-path/shared-utilities/index.js"',
+    ].join("")
+    const trailingCommentLine = [
+      "  const value = computeNormalizedScore(workspaceId, channelId, seq) ",
+      "// trailing prose comment explaining the invariant past column 120 cleanly",
+    ].join("")
+    const daemonClonesTestTitle = [
+      '  it("P2-3(b): parent idle_stop and reset preserve both hibernated and live clones; ',
+      "onBotCommand(model_switch|stop) hibernates live clones for lazy --resume; ",
+      'onBotCommand(removed) wipes everything", async () => {',
+    ].join("")
+    const hyphenatedEnglishProse = [
+      '  const msg = "Read-Only mode is active for this workspace session; ',
+      'Add-On extensions are temporarily disabled until workspace sync completes"',
+    ].join("")
+    const clearSiteDataHeader = [
+      '  const h = "Set-Cookie: session=abc; Clear-Site-Data: \\"cache\\", \\"cookies\\"; ',
+      'Cache-Control: no-store, max-age=0, must-revalidate"',
+    ].join("")
+    const englishSqlLikeProse = [
+      '  const tip = "Select a channel from the sidebar to inspect threads; ',
+      'delete from your bookmarks when you no longer need quick access"',
+    ].join("")
+    const englishLetLocalProse = [
+      '  const tip = "Workspace defaults apply automatically; let owners configure permissions; ',
+      'local draft stays unsaved until published"',
+    ].join("")
+    const englishGitNodeProse = [
+      '  const tip = "Developer notes for contributors; git status shows pending edits; ',
+      'node 22 is required for local development builds"',
+    ].join("")
+    const shortTypeTrailingComment = [
+      "export type Pt = { a: number; b: number; c: number; d: number } ",
+      "// trailing comment explaining the type well past one hundred twenty characters",
+    ].join("")
+    const shortScriptTrailingComment = [
+      '  const s = "const a = 1; return a;" ',
+      "// trailing comment explaining the fixture well past one hundred twenty characters",
+    ].join("")
+    const jsxCnClassName = [
+      '  <div className={cn("flex items-center justify-between gap-2 rounded-md border ',
+      'border-border bg-background px-3 py-2 text-sm")} />',
+    ].join("")
+    const proseTemplateWithShortInterp = [
+      "  `Screenshot coordinates (${x}, ${y}) are outside captured image bounds ",
+      "[0..${geometry.width}, 0..${geometry.height}].`,",
+    ].join("")
+    const longUrlSmallObj = [
+      '  const cfg = { url: "https://example.com/a/very/long/path/segment/here/',
+      'with/extra/segments/items?a=1&b=2", ok: true }',
+    ].join("")
     const safeLines: Array<[string, string]> = [
+      [prodTs, exact120],
+      [prodTs, nonNestedCfProse],
+      [prodTs, longUrlSmallObj],
+      [prodTs, proseWithSemi],
+      [prodTs, proseWithMultipleSemi],
+      [prodTs, htmlEntityLongString],
+      [prodTs, cookieHeaderString],
+      [testTs, singleSqlLongString],
+      [prodTs, tsTypeSchemaString],
+      [prodTs, exportFromLong],
+      [prodTs, exportStarAsLong],
+      [prodTs, trailingCommentLine],
+      [testTs, daemonClonesTestTitle],
+      [prodTs, hyphenatedEnglishProse],
+      [prodTs, clearSiteDataHeader],
+      [prodTs, englishSqlLikeProse],
+      [prodTs, englishLetLocalProse],
+      [prodTs, englishGitNodeProse],
+      [prodTs, shortTypeTrailingComment],
+      [testTs, shortScriptTrailingComment],
+      [prodTsx, jsxCnClassName],
+      [prodTs, proseTemplateWithShortInterp],
+      [testTs, '  const res = runCode("const a = 1; return a;")'],
       [prodTs, "  for (const x of xs) { seen.add(x); }"],
       [prodTs, '  for (const x of xs) { parts.push("a;b") }'],
       [prodTs, "  try { fs.rmSync(veryLongTemporaryDirectoryPath, { recursive: true, force: true }); } catch { /* ignore */ }"],
@@ -1114,6 +1454,8 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  const x = 1; /* first; second"],
       [prodTs, '  const broken = "unclosed; string'],
       [prodTs, "  return /unterminated"],
+      [prodTs, "  return /foo\\/"],
+      [prodTs, "  return /[a\\] /b/"],
       [testTs, "  expect(row.n).toBe(1); // Author cursor only!"],
       [testTs, '  const msg = "first; second";'],
       [testTs, '  const tpl = `a; ${fmt("x;y")}; b`;'],
@@ -1128,6 +1470,7 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  do /foo;bar/.test(s)"],
       [prodTs, "  const ratio = total / count / scale"],
       [prodTs, "  const avg = (a + b) / (c + d) / 2"],
+      [prodTs, "  bar) / 2"],
       [prodTs, "  const q = fn(1) / fn(2) / 3"],
       [prodTs, "  const r = arr[0] / arr[1] / 2"],
       [prodTs, "  const inc = a++ / b / c"],
@@ -1143,10 +1486,9 @@ describe("step-0-reuse gate", () => {
       [prodTs, "  make<T = string>(): T; onEvent(cb: (x: number) => void): void; clear(): void"],
       [testTs, '  setParentActivity: (v: "idle" | "running") => { parentActivity = v; },'],
       [testTs, "  await assertSteerRejected(async () => { throw physicalFailure; }, physicalFailure, true);"],
-      [prodTs, longNonObjectCall],
-      [prodTs, longDestructureRename],
       [prodTs, `import type { ${Array.from({ length: 8 }, (_, i) => `LongTypeName${i}`).join(", ")} } from "@alook/shared"`],
       [testTs, `  const url = "https://example.com/api/v1/${"segment/".repeat(16)}items?a=1&b=2"`],
+      [testTs, `  const req = fetch("GET", "https://example.com/api/v1/${"segment/".repeat(14)}items")`],
       [prodTs, `  const pat = /^(${Array.from({ length: 12 }, (_, i) => `token_${i}_val`).join("|")})$/i`],
       [prodTsx, `    <path d="M12 2L15 8L22 9L17 14L18 21L12 18L6 21Z${" L10 10".repeat(15)}" />`],
       [prodTsx, `    <div role="alert" className="${"flex items-center justify-between gap-2 ".repeat(4)}" />`],
@@ -1168,34 +1510,153 @@ describe("step-0-reuse gate", () => {
       "- Edit \\`memory.md\\` directly.",
       "- Keep entries concise; prefer bullet lists.",
       "DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
-      "`",
+      [
+        "Reason from first principles: distill specific events into underlying causes, ",
+        "constraints, and reusable principles. Omit incidental dates.`;",
+      ].join(""),
     ]
     const promptHunk = fileDiff(
       "src/daemon/src/manager/memory-review-prompt.ts",
-      [`+${promptLines[2]}`, `+${promptLines[3]}`],
-      { hunk: "@@ -3,0 +3,2 @@" },
+      [`+${promptLines[2]}`, `+${promptLines[3]}`, `+${promptLines[4]}`],
+      { hunk: "@@ -3,0 +3,3 @@" },
     )
     expect(
       validateDiff(promptHunk, { readFileLine: (_file, ln) => promptLines[ln - 1] ?? "" }),
     ).toEqual([])
 
+    const closingPackedCode = [
+      "`)).toEqual([",
+      '".bare:hover", ".multi:hover", ".none-media:hover", ".not-media:hover", ',
+      '".any-hover:hover", ".or-comma:hover", ".or-kw:hover"])',
+    ].join("")
+    const closingSqlInterp = [
+      "  AND (${t.handoffCodeHash} IS NULL OR (length(${t.handoffCodeHash}) = 64 ",
+      "AND ${t.handoffCodeHash} NOT GLOB '*[^0-9a-f]*'))`,",
+    ].join("")
+    const closingWithSecondTpl = [
+      "`) + computeVeryLongIntermediateExpression(alphaValue, betaValue, gammaValue, deltaValue, ",
+      "epsilonValue, zetaValue) + `tail`",
+    ].join("")
+    const multilineInterpScript = [
+      "  prefix ${run(\"const a = 1; const b = 2; const c = 3; const d = 4; ",
+      'const e = 5; const f = 6; const g = 7; return a + b")}',
+    ].join("")
+    const multilineInterpCall = [
+      "  computeVeryLongFunctionName(workspaceIdentifier, channelIdentifier, ",
+      "messageSequenceNumber, previousAnchorValue, nextAnchorValue)",
+    ].join("")
+    const multilineInterpScriptCall = [
+      '  run("const a = 1; const b = 2; const c = 3; const d = 4; ',
+      'const e = 5; const f = 6; const g = 7; const h = 8; return a + b")',
+    ].join("")
+    const multilineInterpSafeStr = [
+      '  "a long descriptive prose message inside a multiline template interpolation ',
+      'that should stay exempt cleanly"',
+    ].join("")
+    const closingDiff = [
+      fileDiff(
+        "src/shared/src/db/schema.ts",
+        [" const q = sql`", `+${closingSqlInterp}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/sample.test.ts",
+        [" expect(parse(`body", `+${closingPackedCode}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/second-tpl.test.ts",
+        [" const out = (`body", `+${closingWithSecondTpl}`],
+        { hunk: "@@ -1,1 +1,2 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/interp-script.test.ts",
+        [" const out = `", `+${multilineInterpScript}`, " `"],
+        { hunk: "@@ -1,2 +1,3 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/open-tpl-multi.test.ts",
+        [
+          "+foo(); bar(); const s = `multiline",
+          "+text`",
+          "+const ok = `a; b",
+          "+c`",
+          "+foo(); `multiline",
+          "+end`",
+        ],
+        { hunk: "@@ -1,0 +1,6 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/regex-trailing-bracket.test.ts",
+        [
+          "+const m1 = /[\\`]/.exec(line)?.[0]",
+          "+foo(); bar()",
+          "+const m2 = /[/*]/.exec(line)?.[0]",
+          "+baz(); qux()",
+          '+const m3 = /["]/.exec(s)?.[0]; foo(); bar()',
+          "+const m4 = /[\\];]/.exec(line)?.[0]",
+          `+const m5 = /^(${Array.from({ length: 12 }, (_, i) => `tok_${i}_val`).join("|")})$/i.exec(line)?.[0]`,
+        ],
+        { hunk: "@@ -1,0 +1,7 @@" },
+      ),
+      fileDiff(
+        "src/web/src/test/multiline-interp.test.ts",
+        [
+          " const s = `prefix ${",
+          "+  (() => { a(); b() })()",
+          `+${multilineInterpCall}`,
+          `+${multilineInterpScriptCall}`,
+          `+${multilineInterpSafeStr}`,
+          "  /* comment",
+          "+  end */ safeCall()",
+          " }`",
+        ],
+        { hunk: "@@ -1,3 +1,8 @@" },
+      ),
+    ].join("\n")
+    expect(validateDiff(closingDiff).map((v) => [v.file, v.line, v.rule])).toEqual([
+      ["src/web/src/test/sample.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/second-tpl.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/interp-script.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/open-tpl-multi.test.ts", 1, "diff-horizontal-compression"],
+      ["src/web/src/test/open-tpl-multi.test.ts", 5, "diff-horizontal-compression"],
+      ["src/web/src/test/regex-trailing-bracket.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/regex-trailing-bracket.test.ts", 4, "diff-horizontal-compression"],
+      ["src/web/src/test/regex-trailing-bracket.test.ts", 5, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 2, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 3, "diff-horizontal-compression"],
+      ["src/web/src/test/multiline-interp.test.ts", 4, "diff-horizontal-compression"],
+    ])
+
+    const longTemplateProse = [
+      "+Keep all troubleshooting guidance concise and readable even when a prompt paragraph ",
+      "wraps past one hundred and twenty characters cleanly.",
+    ].join("")
+    const longTemplateScript = [
+      "+$pat = '(?:^|[\\s=])' + [regex]::Escape($env:TOKEN); ",
+      "$procs = Get-CimInstance Win32_Process; ",
+      "foreach ($p in $procs) { Stop-Process $p.Id }; Write-Output $procs.Count",
+    ].join("")
     const syntheticMultilineDiff = [
       fileDiff(
         "src/api/src/db/migrate.ts",
         [
           " const sql = `",
           "+DELETE FROM items WHERE expired = 1; INSERT INTO audit VALUES (1);",
+          longTemplateProse,
+          longTemplateScript,
           " `",
           " /*",
           "+  foo(); bar()",
           " */",
           "+baz(); qux()",
         ],
-        { hunk: "@@ -1,4 +1,7 @@" },
+        { hunk: "@@ -1,4 +1,9 @@" },
       ),
     ].join("\n")
     expect(validateDiff(syntheticMultilineDiff).map((v) => [v.line, v.rule])).toEqual([
-      [7, "diff-horizontal-compression"],
+      [4, "diff-horizontal-compression"],
+      [9, "diff-horizontal-compression"],
     ])
 
     const diff = [
