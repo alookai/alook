@@ -760,6 +760,7 @@ export {
   type RuntimeVersionKvCache,
 } from "./community/runtime-latest-versions";
 
+export { replaceInlineQuotesForPreview } from "./lib/chat-markdown-scan";
 export { messagePreview, messagePreviewText } from "./lib/message-preview";
 
 export * from "./community/feedback";

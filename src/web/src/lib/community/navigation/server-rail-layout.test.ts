@@ -41,11 +41,11 @@ describe("server-rail-layout", () => {
 
     expect(estimateRailEntryHeight({ kind: "server", id: "s0" }, state)).toBe(RAIL_ICON_SIZE)
     expect(estimateRailEntryHeight({ kind: "folder", id: "f-closed" }, state)).toBe(RAIL_ICON_SIZE)
-    // Open folder with 2 children: 4 + 40 + 8 + 40 + 8 + 40 + 4 = 144px
-    expect(estimateRailEntryHeight({ kind: "folder", id: "f-open" }, state)).toBe(144)
+    // Open folder with 2 children: 4 + 40 + 8 + 40 + 8 + 40 + 8 = 148px
+    expect(estimateRailEntryHeight({ kind: "folder", id: "f-open" }, state)).toBe(148)
     expect(
       estimateRailEntryHeight({ kind: "folder", id: "f-open" }, state, { activeEndDropFolderId: "f-open" }),
-    ).toBe(144 + RAIL_END_DROP_ACTIVE_HEIGHT)
+    ).toBe(148 + RAIL_END_DROP_ACTIVE_HEIGHT)
     // Dragging an open folder collapses its visual height to 40px
     expect(
       estimateRailEntryHeight({ kind: "folder", id: "f-open" }, state, { draggingFolderId: "f-open" }),
@@ -55,7 +55,7 @@ describe("server-rail-layout", () => {
       estimateRailEntryHeight({ kind: "folder", id: "f-closed" }, state, {
         keepOpenFolderIds: new Set(["f-closed"]),
       }),
-    ).toBe(144)
+    ).toBe(148)
     expect(entries).toHaveLength(4)
   })
 

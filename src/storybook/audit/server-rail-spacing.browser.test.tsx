@@ -403,11 +403,13 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     await settleFrames()
 
     const drawer = host.querySelector<HTMLElement>("[data-rail-folder-drawer]")!
+    const folderSurface = host.querySelector<HTMLElement>('[data-slot="community-rail-folder-surface"]')!
     const childBoxes = Array.from(drawer.querySelectorAll<HTMLElement>("[data-rail-active-tab-box]"))
     const folderEndDrop = drawer.querySelector<HTMLElement>(`[data-testid="${tid.serverRailFolderEnd(folderId)}"]`)!
     expect(childBoxes).toHaveLength(2)
 
     const drawerRect = drawer.getBoundingClientRect()
+    const surfaceRect = folderSurface.getBoundingClientRect()
     const child0 = childBoxes[0]!.getBoundingClientRect()
     const child1 = childBoxes[1]!.getBoundingClientRect()
     const endRect = folderEndDrop.getBoundingClientRect()
@@ -415,6 +417,9 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(Math.round(child0.top - drawerRect.top)).toBe(8)
     expect(Math.round(child1.top - child0.bottom)).toBe(8)
     expect(Math.round(endRect.top - child1.bottom)).toBe(0)
+    expect(Math.round(drawerRect.bottom - child1.bottom)).toBe(8)
+    expect(drawer.scrollHeight).toBeLessThanOrEqual(drawer.clientHeight)
+    expect(Math.round(surfaceRect.height)).toBe(148)
   })
 
   it("animates folder expand and collapse strictly via GPU transform and opacity without height, padding, inset, or grid-template-rows transitions", async () => {
@@ -591,6 +596,7 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     await settleFrames()
 
     const drawer = nav.querySelector<HTMLElement>("[data-rail-folder-drawer]")!
+    const megaWrap = drawer.firstElementChild as HTMLElement
     const childBoxes = Array.from(drawer.querySelectorAll<HTMLElement>("[data-rail-active-tab-box]"))
       .map((el) => el.getBoundingClientRect())
       .sort((a, b) => a.top - b.top)
@@ -598,6 +604,8 @@ describe("ServerRail unified vertical spacing symmetry across themes", () => {
     expect(childBoxes.length).toBeLessThanOrEqual(30)
     expect(Math.round(childBoxes[0]!.top - drawer.getBoundingClientRect().top)).toBe(8)
     expect(Math.round(childBoxes[1]!.top - childBoxes[0]!.bottom)).toBe(8)
+    expect(getComputedStyle(megaWrap).paddingBottom).toBe("8px")
+    expect(drawer.scrollHeight).toBeLessThanOrEqual(drawer.clientHeight)
     expect(nav.querySelectorAll("*").length).toBeLessThan(700)
   })
 

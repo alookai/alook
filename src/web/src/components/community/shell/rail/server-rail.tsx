@@ -702,7 +702,7 @@ function ServerRailContent({
               data-folder-id={folderId}
               data-rail-focus-entity={formatRailFocusEntity(entry)}
               data-rail-preview={operation || undefined}
-              className={`group/folder relative w-full ${showExpandedLayout ? "py-1" : "py-0"}`}
+              className={`group/folder relative w-full ${showExpandedLayout ? "pt-1" : "py-0"}`}
             >
               <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-before" testId={tid.serverRailFolderBefore(folderId)} />
               {virtualItem.index < topEntries.length - 1 && <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-after" testId={tid.serverRailFolderAfter(folderId)} />}
@@ -748,7 +748,7 @@ function ServerRailContent({
                 <div data-rail-folder-drawer="" className="min-h-0 overflow-hidden">
                   {mountChildren && (
                     isMega ? (
-                      <div className="w-full pt-2">
+                      <div className="w-full py-2">
                         <RailMegaFolderChildren
                           folderId={folderId}
                           childrenServers={children}
@@ -764,7 +764,7 @@ function ServerRailContent({
                       <div
                         data-slot="community-rail-folder-drawer-content"
                         data-open={open ? "true" : "false"}
-                        className="flex w-full flex-col items-center gap-2 pt-2"
+                        className="flex w-full flex-col items-center gap-2 py-2"
                       >
                         {children.map((server) => (
                           <div

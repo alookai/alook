@@ -40,6 +40,17 @@ describe("forwarded message embed contract", () => {
 
   it("formats concise previews and agent inbox summaries", () => {
     expect(formatForwardedMessagePreview(sampleCard)).toBe("Forwarded: Ship it after CI turns green.")
+    expect(
+      formatForwardedMessagePreview({
+        ...sampleCard,
+        items: [
+          {
+            ...sampleCard.items[0]!,
+            content: 'Agree with [[> #14560 "ship inline pills"]] today.',
+          },
+        ],
+      }),
+    ).toBe("Forwarded: Agree with “ship inline pills” today.")
     expect(formatForwardedMessageAgentText(sampleCard, "FYI")).toContain("FYI\n\n[Forwarded from #general]")
     expect(formatForwardedMessageAgentText(sampleCard, "")).toContain("> Alice: Ship it after CI turns green.")
 
