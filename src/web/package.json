@@ -121,7 +121,7 @@
     "react-dnd-touch-backend": "16.0.1",
     "react-dom": "19.3.1",
     "react-easy-crop": "^6.3.0",
-    "react-resizable-panels": "4.27.5",
+    "react-resizable-panels": "4.28.1",
     "recharts": "3.8.0",
     "rehype-autolink-headings": "^7.1.0",
     "rehype-external-links": "^3.0.0",
