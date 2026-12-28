@@ -92,7 +92,9 @@ describe("read-only channel metadata", () => {
     rendered.rerender(createElement(ServerSettingsChannels, { serverId: "server-1" }))
     expect(screen.getByTestId(tid.settingsChannel("public"))).toBeVisible()
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t refresh channels.")
-    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled()
+    const retryingButton = screen.getByRole("button", { name: "Retrying…" })
+    expect(retryingButton).toBeDisabled()
+    expect(retryingButton.querySelector('[data-slot="spinner"]')).not.toBeNull()
     query.error = new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/channels", {
       kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
     })

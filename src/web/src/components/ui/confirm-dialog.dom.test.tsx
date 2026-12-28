@@ -88,4 +88,38 @@ describe("ConfirmDialog", () => {
     expect(screen.getByTestId("leave-confirm").querySelector("svg")).not.toBeNull()
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled()
   })
+
+  it("shows a loading spinner and Unicode ellipsis by default and supports opting out", () => {
+    const { rerender } = render(
+      <ConfirmDialog
+        open
+        onOpenChange={vi.fn()}
+        title="Delete server?"
+        description="Permanent."
+        confirmLabel="Delete"
+        confirmTestId="default-spinner-confirm"
+        loading
+        onConfirm={vi.fn()}
+      />,
+    )
+    const confirmButton = screen.getByTestId("default-spinner-confirm")
+    expect(confirmButton).toBeDisabled()
+    expect(confirmButton).toHaveTextContent("Delete…")
+    expect(confirmButton.querySelector('[data-slot="spinner"]')).not.toBeNull()
+
+    rerender(
+      <ConfirmDialog
+        open
+        onOpenChange={vi.fn()}
+        title="Delete server?"
+        description="Permanent."
+        confirmLabel="Delete"
+        confirmTestId="default-spinner-confirm"
+        loading
+        showLoadingSpinner={false}
+        onConfirm={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId("default-spinner-confirm").querySelector('[data-slot="spinner"]')).toBeNull()
+  })
 })

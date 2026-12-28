@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { LoaderCircle } from "@/components/icons/lucide";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -60,13 +60,11 @@ export function ConfirmDialog({
   actionClassName,
   error,
   status,
-  showLoadingSpinner = false,
+  showLoadingSpinner = true,
   children,
 }: ConfirmDialogProps) {
-  const actionLabel = loading ? (loadingLabel ?? `${confirmLabel}...`) : confirmLabel;
-  const spinner = loading && showLoadingSpinner
-    ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
-    : null;
+  const actionLabel = loading ? (loadingLabel ?? `${confirmLabel}…`) : confirmLabel;
+  const spinner = loading && showLoadingSpinner ? <Spinner /> : null;
 
   if (alert) {
     return (
@@ -91,7 +89,7 @@ export function ConfirmDialog({
               className={actionClassName}
             >
               {spinner}
-              {actionLabel}
+              <span>{actionLabel}</span>
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -126,7 +124,7 @@ export function ConfirmDialog({
             disabled={loading || confirmDisabled}
           >
             {spinner}
-            {actionLabel}
+            <span>{actionLabel}</span>
           </Button>
         </DialogFooter>
       </DialogContent>

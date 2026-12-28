@@ -273,13 +273,19 @@ export function renderBotListView(
               })()}
             </TabsContent>
             <TabsContent value="usage" className="flex flex-col">
-              {controller.usageLoading ? (
+              {controller.usageLoading && !controller.usageError ? (
                 <BotTokenUsageSkeleton />
               ) : controller.usageError ? (
                 <Card data-shell="cassette" className="flex flex-col items-center justify-center gap-3 p-8 text-center">
                   <p className="text-sm font-medium text-foreground">Couldn&apos;t load token usage</p>
-                  <Button variant="outline" size="sm" onClick={() => controller.retryUsageLoad?.()}>
-                    Retry
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={controller.usageLoading}
+                    loadingText="Retrying…"
+                    onClick={() => controller.retryUsageLoad?.()}
+                  >
+                    <span>Retry</span>
                   </Button>
                 </Card>
               ) : (

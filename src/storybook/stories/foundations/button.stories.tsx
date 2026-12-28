@@ -22,4 +22,5 @@ type Story = StoryObj<typeof meta>
 export const Primary: Story = {}
 export const Outline: Story = { args: { variant: "outline", children: "Preview changes" } }
 export const Disabled: Story = { args: { disabled: true, children: "Waiting for permission" } }
+export const Loading: Story = { args: { loading: true, loadingText: "Saving…", children: "Save changes" } }
 export const LongLabel: Story = { args: { children: "Create a channel for the next shared project" } }

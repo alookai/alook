@@ -421,3 +421,25 @@ it("counts and filters online/offline bots using botRuntimeById when peer presen
   )
   view.unmount()
 })
+
+it("shows Retry and Retrying… spinner state when token usage fails to load", () => {
+  const retryUsageLoad = vi.fn()
+  const state = controller({
+    bots: [{ id: "b1" }] as BotListController["bots"],
+    activeTab: "usage",
+    usageError: true,
+    usageLoading: false,
+    retryUsageLoad,
+  })
+  const view = render(renderBotListView({}, state))
+  const retry = view.getByRole("button", { name: "Retry" })
+  fireEvent.click(retry)
+  expect(retryUsageLoad).toHaveBeenCalledTimes(1)
+
+  view.rerender(renderBotListView({}, { ...state, usageLoading: true }))
+  const retrying = view.getByRole("button", { name: "Retrying…" })
+  expect(retrying).toBeDisabled()
+  expect(retrying).toHaveAttribute("aria-busy", "true")
+  expect(retrying.querySelector('[data-slot="spinner"]')).not.toBeNull()
+  view.unmount()
+})

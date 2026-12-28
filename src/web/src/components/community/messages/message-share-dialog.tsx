@@ -8,11 +8,12 @@ import { saveFile, fileSaveMessage } from "@/lib/file-save"
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 import { domToBlob } from "modern-screenshot"
 import { toast } from "sonner"
-import { Check, Copy, Download, Highlighter, ImageDown, Loader2, Share2 } from "@/components/icons/lucide"
+import { Check, Copy, Download, Highlighter, ImageDown, Share2 } from "@/components/icons/lucide"
 import { isMobile, isTauri } from "@alook/shared"
 import { shareOutMedia, useTransferCapabilities } from "@/lib/transfer"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SHARE_CARD_WIDTH, ShareCard, type ShareProfilesMap } from "./share-card"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
@@ -362,7 +363,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 </>
               ) : (
                 <>
-                  <Loader2 className="animate-spin" />
+                  <Spinner />
                   <span>Preparing share image…</span>
                 </>
               )}
@@ -409,7 +410,7 @@ export function MessageShareDialog({ m, open, onClose }: {
               disabled={busy !== null || session.status !== "ready"}
             >
               {busy === "download"
-                ? <Loader2 className="animate-spin" />
+                ? <Spinner />
                 : transferCaps.saveImageToPhotos ? <ImageDown /> : <Download />}
               <span>{transferCaps.saveImageToPhotos ? "Save" : "Download"}</span>
             </Button>
@@ -422,7 +423,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 onClick={share}
                 disabled={busy !== null || session.status !== "ready"}
               >
-                {busy === "share" ? <Loader2 className="animate-spin" /> : <Share2 />}
+                {busy === "share" ? <Spinner /> : <Share2 />}
                 <span>Share</span>
               </Button>
             )}
@@ -434,7 +435,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 onClick={copy}
                 disabled={busy !== null || session.status !== "ready"}
               >
-                {busy === "copy" ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <Copy />}
+                {busy === "copy" ? <Spinner /> : copied ? <Check /> : <Copy />}
                 <span>{copied ? "Copied" : "Copy"}</span>
               </Button>
             )}

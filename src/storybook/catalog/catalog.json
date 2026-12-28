@@ -12276,6 +12276,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/spinner.tsx",
+      "application": "Web",
+      "candidates": [
+        "Spinner"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-spinner--default",
+          "region": "Canonical loading spinner sizes and optional accessible status label"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/step-number.tsx",
       "application": "Web",
       "candidates": [
@@ -15237,6 +15252,12 @@
       "source": "src/storybook/stories/foundations/button.stories.tsx"
     },
     {
+      "id": "web-foundations-button--loading",
+      "title": "Web/Foundations/Button",
+      "name": "Loading",
+      "source": "src/storybook/stories/foundations/button.stories.tsx"
+    },
+    {
       "id": "web-foundations-button--long-label",
       "title": "Web/Foundations/Button",
       "name": "Long Label",
@@ -15643,6 +15664,24 @@
       "title": "Web/Foundations/Slider",
       "name": "Disabled",
       "source": "src/storybook/stories/foundations/slider.stories.tsx"
+    },
+    {
+      "id": "web-foundations-spinner--default",
+      "title": "Web/Foundations/Spinner",
+      "name": "Default",
+      "source": "src/storybook/stories/foundations/spinner.stories.tsx"
+    },
+    {
+      "id": "web-foundations-spinner--small",
+      "title": "Web/Foundations/Spinner",
+      "name": "Small",
+      "source": "src/storybook/stories/foundations/spinner.stories.tsx"
+    },
+    {
+      "id": "web-foundations-spinner--with-label",
+      "title": "Web/Foundations/Spinner",
+      "name": "With Label",
+      "source": "src/storybook/stories/foundations/spinner.stories.tsx"
     },
     {
       "id": "web-foundations-step-number--active",

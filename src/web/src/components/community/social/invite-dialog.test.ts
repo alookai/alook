@@ -147,7 +147,9 @@ describe("InviteFriendRow", () => {
     withRow({ inviting: true }, document => {
       const button = document.querySelector<HTMLButtonElement>("button")!
       expect(button.disabled).toBe(true)
-      expect(button.textContent).toBe("")
+      expect(button.getAttribute("aria-busy")).toBe("true")
+      expect(button.textContent).toBe("Sending…")
+      expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull()
       expect(document.querySelector('[aria-label="Sending invite"]')).not.toBeNull()
     })
   })

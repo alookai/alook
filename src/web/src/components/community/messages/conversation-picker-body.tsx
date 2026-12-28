@@ -2,7 +2,6 @@
 
 import { Fragment, useMemo } from "react"
 import {
-  Loader2,
   MessageSquareLock,
   MessagesSquare,
   Search,
@@ -16,6 +15,8 @@ import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   buildForwardChannelGroups,
@@ -332,10 +333,22 @@ export function ConversationPickerBody({
               </div>
             )
           ) : picker.loading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-              <span>Loading channels…</span>
-            </div>
+            <SkeletonGroup
+              role="status"
+              aria-busy="true"
+              aria-label="Loading channels"
+              data-slot="conversation-picker-skeleton"
+              className="flex flex-col gap-1 px-1 py-1.5"
+            >
+              <span className="sr-only">Loading channels…</span>
+              <Skeleton className="mb-1 h-3 w-20 rounded" />
+              {["w-36", "w-28", "w-44", "w-32", "w-40"].map((widthClass, idx) => (
+                <div key={idx} className="flex items-center gap-2.5 rounded-md px-2 py-2">
+                  <Skeleton className="size-4 shrink-0 rounded" />
+                  <Skeleton className={`h-3.5 ${widthClass} rounded`} />
+                </div>
+              ))}
+            </SkeletonGroup>
           ) : picker.activeChannelGroups.length === 0 ? (
             <div className="py-10 text-center text-sm text-muted-foreground">
               <span>{emptyChannelsText}</span>

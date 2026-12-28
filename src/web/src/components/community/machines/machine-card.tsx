@@ -2,10 +2,11 @@
 
 import { PresenceStatus } from "../presence-status"
 import { useMemo, useState, type ReactNode } from "react"
-import { ArrowUp, Check, Copy, Loader2, Monitor, MoreVertical } from "@/components/icons/lucide"
+import { ArrowUp, Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import {
@@ -264,13 +265,14 @@ function MachineCardBody({
             <Button
               type="button"
               size="sm"
-              disabled={updatingClis}
+              loading={updatingClis}
+              loadingText={updateClisLabel}
               data-testid={tid.machineRuntimeUpdateAllButton(machine.id)}
               className="w-full shrink-0 gap-1.5 sm:w-auto"
               onClick={() => void handleUpdateClis()}
             >
-              {updatingClis ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <ArrowUp className="size-3.5" aria-hidden />}
-              {updateClisLabel}
+              <ArrowUp className="size-3.5" aria-hidden="true" />
+              <span>{updateClisLabel}</span>
             </Button>
           </div>
         )}
@@ -300,7 +302,12 @@ function MachineCardBody({
                   onClick={onRefresh}
                   disabled={refreshing || stopping || updating}
                 >
-                  {refreshing ? "Restarting…" : "Restart…"}
+                  {refreshing ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Spinner size="sm" />
+                      <span>Restarting…</span>
+                    </span>
+                  ) : <span>Restart…</span>}
                 </DropdownMenuItem>
               )}
               {(onUpdate || updating) && (
@@ -311,21 +318,35 @@ function MachineCardBody({
                 >
                   {updating ? (
                     <span className="inline-flex items-center gap-1.5">
-                      <Loader2 className="size-3.5 animate-spin" aria-hidden />
-                      Updating…
+                      <Spinner size="sm" />
+                      <span>Updating…</span>
                     </span>
                   ) : <span>Install update…</span>}
                 </DropdownMenuItem>
               )}
               {isOnline ? (
                 onStop && (
-                  <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing || updating}>
-                    {stopping ? "Disconnecting…" : "Disconnect…"}
+                  <DropdownMenuItem
+                    data-testid={tid.machineStop(machine.id)}
+                    onClick={onStop}
+                    disabled={stopping || refreshing || updating}
+                  >
+                    {stopping ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Spinner size="sm" />
+                        <span>Disconnecting…</span>
+                      </span>
+                    ) : <span>Disconnect…</span>}
                   </DropdownMenuItem>
                 )
               ) : (
                 <DropdownMenuItem onClick={onReconnect} disabled={refreshing || reconnecting || updating}>
-                  {reconnecting ? "Reconnecting…" : "Reconnect…"}
+                  {reconnecting ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Spinner size="sm" />
+                      <span>Reconnecting…</span>
+                    </span>
+                  ) : <span>Reconnect…</span>}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={onDelete} disabled={refreshing || updating} className="text-destructive">
@@ -340,14 +361,14 @@ function MachineCardBody({
           <Button
             variant="secondary"
             size="sm"
-            disabled={reconnecting}
+            loading={reconnecting}
+            loadingText="Reconnecting…"
             data-onboarding-target="reconnect-machine"
             data-onboarding-id={machine.id}
             data-reconnecting={reconnecting ? "true" : undefined}
             onClick={onReconnect}
           >
-            {reconnecting ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-            <span>{reconnecting ? "Reconnecting…" : "Reconnect"}</span>
+            <span>Reconnect</span>
           </Button>
         </div>
       )}

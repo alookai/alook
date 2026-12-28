@@ -6,7 +6,6 @@ import {
   FileSpreadsheet,
   FileText,
   Link2,
-  Loader2,
   MessageSquare,
   TriangleAlertIcon,
 } from "@/components/icons/lucide"
@@ -22,6 +21,7 @@ import { PeoplePickerHeader } from "@/components/community/people-picker"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
 import { useForwardPicker, type ForwardTarget } from "@/hooks/community/use-forward-picker"
 import {
   formatShareInFileSize,
@@ -108,7 +108,7 @@ function ShareInPreviewStrip({
                 + "bg-muted/60 text-muted-foreground dark:bg-white/10"
               }
             >
-              <Loader2 className="size-4 animate-spin" aria-hidden />
+              <Spinner />
             </div>
           )
         }
@@ -306,12 +306,13 @@ function ShareInTargetPickerView({
               <Button
                 type="button"
                 data-testid={tid.shareInSend}
+                loading={sending}
+                loadingText="Sending…"
                 disabled={sendDisabled}
                 onClick={onSend}
                 className="gap-1.5"
               >
-                {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-                <span>{sending ? "Sending" : "Send"}</span>
+                <span>Send</span>
               </Button>
             </div>
           </DialogFooter>

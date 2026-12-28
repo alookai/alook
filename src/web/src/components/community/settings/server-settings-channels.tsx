@@ -96,7 +96,16 @@ export function ServerSettingsChannelsView({
       {isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
           <p>{getErrorMessage(error, "Couldn’t refresh channels.")}</p>
-          <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={onRetry} disabled={isFetching}>Retry</Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-11 sm:h-8"
+            loading={isFetching}
+            loadingText="Retrying…"
+            onClick={onRetry}
+          >
+            <span>Retry</span>
+          </Button>
         </div>
       )}
       {!channels && !isError && <ServerSettingsChannelsSkeleton />}

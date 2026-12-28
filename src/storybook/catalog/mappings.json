@@ -357,6 +357,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/spinner.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-spinner--default",
+        "region": "Canonical loading spinner sizes and optional accessible status label"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/ui/step-slide.tsx": {
     "kind": "direct",
     "examples": [
