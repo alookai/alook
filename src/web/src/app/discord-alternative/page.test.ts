@@ -5,7 +5,7 @@ vi.mock("next/headers", () => ({ headers: mocks.headers }))
 vi.mock("@/components/home/discord-alternative-page", () => ({ DiscordAlternativePage: () => null }))
 import Page, { metadata } from "./page"
 import { DiscordAlternativePage } from "@/components/home/discord-alternative-page"
-import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import {
   DISCORD_ALTERNATIVE_META_DESCRIPTION,
   DISCORD_ALTERNATIVE_META_TITLE,
@@ -16,7 +16,7 @@ describe("discord-alternative landing page", () => {
     const page = Page()
     const children = Array.isArray(page.props.children) ? page.props.children : [page.props.children]
     const clientChild = children.find((child: { type?: unknown }) => child?.type === DiscordAlternativePage)
-    expect(clientChild?.props.releaseEntries).toBe(LANDING_RELEASE_ENTRIES)
+    expect(clientChild?.props.releasePreview).toBe(LANDING_RELEASE_PREVIEW)
     const html = renderToStaticMarkup(page)
     expect(mocks.headers).not.toHaveBeenCalled()
     expect(html).toContain('"@type":"WebPage"')

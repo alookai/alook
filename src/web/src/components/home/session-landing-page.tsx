@@ -1,14 +1,14 @@
 "use client"
 
 import { useSession } from "@/lib/auth-client"
-import type { ChangelogSummaryEntry } from "@/lib/changelog-summary"
+import type { LandingReleasePreview } from "@/lib/changelog-summary"
 import { LandingPage } from "./landing-page"
 
 export function SessionLandingPage({
-  releaseEntries,
+  releasePreview,
 }: {
-  releaseEntries?: readonly ChangelogSummaryEntry[]
+  releasePreview?: LandingReleasePreview
 }) {
   const session = useSession()
-  return <LandingPage isLoggedIn={Boolean(session.data?.user)} releaseEntries={releaseEntries} />
+  return <LandingPage isLoggedIn={Boolean(session.data?.user)} releasePreview={releasePreview} />
 }

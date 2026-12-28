@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { CHANGELOG_ENTRIES } from "@/lib/changelog"
-import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import { useCases } from "@/lib/usecases"
 import { LandingPage } from "./landing-page"
 import { DiscordAlternativePage } from "./discord-alternative-page"
@@ -146,7 +146,7 @@ describe("landing feature navigation", () => {
 describe("standalone interactive second screen", () => {
   it("reserves the loading workspace before the initial product scene", () => {
     const dom = new JSDOM(
-      renderToStaticMarkup(createElement(LandingPage, { isLoggedIn: false, releaseEntries: LANDING_RELEASE_ENTRIES })),
+      renderToStaticMarkup(createElement(LandingPage, { isLoggedIn: false, releasePreview: LANDING_RELEASE_PREVIEW })),
       { url: "https://alook.invalid/" },
     )
     try {
@@ -209,7 +209,7 @@ describe("standalone interactive second screen", () => {
       expect(homeH1).toMatch(/^New Discord for humans and /)
       expect(homeH1).not.toContain("humansand")
       const discordDom = new JSDOM(
-        renderToStaticMarkup(createElement(DiscordAlternativePage, { releaseEntries: LANDING_RELEASE_ENTRIES })),
+        renderToStaticMarkup(createElement(DiscordAlternativePage, { releasePreview: LANDING_RELEASE_PREVIEW })),
         { url: "https://alook.invalid/discord-alternative" },
       )
       try {

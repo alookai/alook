@@ -7,7 +7,7 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import type { ChangelogEntry } from "@/lib/changelog"
-import type { ChangelogSummaryEntry } from "@/lib/changelog-summary"
+import type { ChangelogSummaryEntry, LandingReleasePreview } from "@/lib/changelog-summary"
 import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 import heatmapStyles from "./landing-release-heatmap.module.css"
@@ -36,6 +36,7 @@ type ReleaseHeatmapDay = {
   readonly count: number
   readonly level: ReleaseHeatmapLevel
   readonly versions: readonly string[]
+  readonly versionRange?: string
 }
 
 type ReleaseHeatmapWindow = {
@@ -61,6 +62,53 @@ function leadReleaseTitle(summary: string): string {
 
 const formatVersionRange = (versions: readonly string[]) =>
   versions.length <= 1 ? (versions[0] ?? "") : `${versions[0]} – ${versions[versions.length - 1]}`
+
+const levelFromCount = (count: number): ReleaseHeatmapLevel =>
+  count <= 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : 3
+
+let summaryEntriesPromise: Promise<readonly ChangelogSummaryEntry[]> | null = null
+
+function loadSummaryEntries(): Promise<readonly ChangelogSummaryEntry[]> {
+  if (!summaryEntriesPromise) {
+    summaryEntriesPromise = import("@/lib/changelog-summary").then((mod) => mod.LANDING_RELEASE_ENTRIES)
+  }
+  return summaryEntriesPromise
+}
+
+function expandReleaseHeatmapPreview(preview: LandingReleasePreview): ReleaseHeatmapWindow {
+  const daysCount = preview.buckets.length
+  if (!preview.anchorDate || daysCount === 0) {
+    return { anchorDate: "", rangeLabel: "", totalReleases: 0, activeDays: 0, days: [] }
+  }
+  const startMs = Date.parse(`${preview.anchorDate}T00:00:00Z`) - (daysCount - 1) * HEATMAP_DAY_MS
+  let totalReleases = 0
+  let activeDays = 0
+  const days: ReleaseHeatmapDay[] = preview.buckets.map((bucket, i) => {
+    const dayMs = startMs + i * HEATMAP_DAY_MS
+    const date = new Date(dayMs).toISOString().slice(0, 10)
+    const count = bucket === 0 ? 0 : bucket[0]
+    const versionRange = bucket === 0 ? "" : bucket[1]
+    if (count > 0) {
+      totalReleases += count
+      activeDays += 1
+    }
+    return {
+      date,
+      label: HEATMAP_SHORT_DATE.format(new Date(dayMs)),
+      count,
+      level: levelFromCount(count),
+      versions: [],
+      versionRange,
+    }
+  })
+  return {
+    anchorDate: preview.anchorDate,
+    rangeLabel: `${days[0].label} – ${days[days.length - 1].label}`,
+    totalReleases,
+    activeDays,
+    days,
+  }
+}
 
 export function buildReleaseHeatmapWindow(entries: readonly LandingReleaseEntry[], days = 30): ReleaseHeatmapWindow {
   if (entries.length === 0 || days <= 0) return { anchorDate: "", rangeLabel: "", totalReleases: 0, activeDays: 0, days: [] }
@@ -91,21 +139,27 @@ export function buildReleaseHeatmapWindow(entries: readonly LandingReleaseEntry[
 }
 
 function LandingReleaseHeatmap({
-  entries,
+  windowData,
   days = 30,
   selectedDate,
   onSelectDate,
+  onWarmEntries,
 }: {
-  entries: readonly LandingReleaseEntry[]
+  windowData: ReleaseHeatmapWindow
   days?: number
   selectedDate: string | null
   onSelectDate: (date: string | null, trigger?: HTMLButtonElement | null) => void
+  onWarmEntries?: () => void
 }) {
-  const windowData = useMemo(() => buildReleaseHeatmapWindow(entries, days), [entries, days])
   if (windowData.days.length === 0) return null
 
   return (
-    <div className={heatmapStyles.heatmap} data-testid="landing-release-heatmap">
+    <div
+      className={heatmapStyles.heatmap}
+      data-testid="landing-release-heatmap"
+      onPointerEnter={onWarmEntries}
+      onFocus={onWarmEntries}
+    >
       <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="m-0 inline-flex items-baseline gap-1.5 text-foreground">
           <span className={cn(heatmapStyles.countValue, "leading-none tabular-nums")}>{windowData.totalReleases}</span>
@@ -121,9 +175,10 @@ function LandingReleaseHeatmap({
         <div role="group" aria-label={`Release activity over the past ${days} days (${windowData.rangeLabel})`} className={heatmapStyles.grid}>
           {windowData.days.map((day, index) => {
             const isSelected = selectedDate === day.date
+            const rangeText = day.versionRange ?? formatVersionRange(day.versions)
             const releaseText = day.count === 0
               ? "No releases"
-              : `${day.count} ${day.count === 1 ? "release" : "releases"} (${formatVersionRange(day.versions)})`
+              : `${day.count} ${day.count === 1 ? "release" : "releases"} (${rangeText})`
             return (
               <Button
                 key={day.date}
@@ -193,25 +248,56 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
 
 export function LandingReleaseSection({
   entries,
+  preview,
   containerClassName,
   isLoggedIn = false,
 }: {
-  entries: readonly LandingReleaseEntry[]
+  entries?: readonly LandingReleaseEntry[]
+  preview?: LandingReleasePreview
   containerClassName: string
   isLoggedIn?: boolean
 }) {
-  const recentReleases = useMemo(() => entries.slice(0, 5), [entries])
+  const [loadedEntries, setLoadedEntries] = useState<readonly ChangelogSummaryEntry[] | null>(null)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [hasInteracted, setHasInteracted] = useState(false)
   const lastKeycapRef = useRef<HTMLButtonElement | null>(null)
 
+  const fullEntries = entries ?? loadedEntries
+  const recentReleases = useMemo(
+    () => (fullEntries ? fullEntries.slice(0, 5) : (preview?.recent ?? [])),
+    [fullEntries, preview],
+  )
+  const windowData = useMemo(
+    () => (entries
+      ? buildReleaseHeatmapWindow(entries)
+      : preview
+        ? expandReleaseHeatmapPreview(preview)
+        : buildReleaseHeatmapWindow([])),
+    [entries, preview],
+  )
+
   if (recentReleases.length === 0) return null
 
-  const selectedEntries = selectedDate ? entries.filter((entry) => entry.date === selectedDate) : []
+  const warmEntries = () => {
+    if (fullEntries) return
+    void loadSummaryEntries().then((loaded) => setLoadedEntries(loaded))
+  }
+  const selectedDay = selectedDate ? windowData.days.find((d) => d.date === selectedDate) ?? null : null
+  const recentMatch = selectedDate ? recentReleases.filter((entry) => entry.date === selectedDate) : []
+  const selectedEntries = selectedDate
+    ? (fullEntries
+      ? fullEntries.filter((entry) => entry.date === selectedDate)
+      : (selectedDay && recentMatch.length === selectedDay.count ? recentMatch : []))
+    : []
+  const loadingSelected = Boolean(
+    selectedDate && !fullEntries && selectedDay && selectedDay.count > 0 && selectedEntries.length < selectedDay.count,
+  )
+  const selectedCount = selectedDay ? selectedDay.count : selectedEntries.length
   const selectedLabel = selectedDate ? formatShortReleaseDate(selectedDate) : ""
   const handleSelectDate = (next: string | null, trigger?: HTMLButtonElement | null) => {
     setHasInteracted(true)
     if (trigger) lastKeycapRef.current = trigger
+    if (next) warmEntries()
     setSelectedDate(next)
   }
   const handleBackToLatest = () => {
@@ -235,7 +321,12 @@ export function LandingReleaseSection({
             <h2 className={cn("mt-2 text-balance text-foreground", heatmapStyles.heading)}>
               Recently <HandAccent>shipped</HandAccent>
             </h2>
-            <LandingReleaseHeatmap entries={entries} selectedDate={selectedDate} onSelectDate={handleSelectDate} />
+            <LandingReleaseHeatmap
+              windowData={windowData}
+              selectedDate={selectedDate}
+              onSelectDate={handleSelectDate}
+              onWarmEntries={fullEntries ? undefined : warmEntries}
+            />
             <div className={cn("pt-6", heatmapStyles.ctaWrap)}>
               <p className="text-balance text-base font-medium leading-snug text-foreground">
                 We use Alook to ship Alook — and we ship a lot.
@@ -266,7 +357,9 @@ export function LandingReleaseSection({
                   <div className="inline-flex min-w-0 items-baseline gap-2">
                     <span className="text-sm font-bold tracking-tight text-foreground">{selectedLabel}</span>
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                      {selectedEntries.length === 0 ? "No releases" : `${selectedEntries.length} ${selectedEntries.length === 1 ? "release" : "releases"}`}
+                      {selectedCount === 0
+                        ? "No releases"
+                        : `${selectedCount} ${selectedCount === 1 ? "release" : "releases"}`}
                     </span>
                   </div>
                   <Button
@@ -283,6 +376,10 @@ export function LandingReleaseSection({
                   <ul className="space-y-1">
                     {selectedEntries.map((entry) => <ReleaseRow key={entry.version} entry={entry} />)}
                   </ul>
+                ) : loadingSelected ? (
+                  <p className="px-1 py-7 text-sm leading-relaxed text-muted-foreground">
+                    Loading releases…
+                  </p>
                 ) : (
                   <p className="px-1 py-7 text-sm leading-relaxed text-muted-foreground">
                     No releases shipped on {selectedLabel}.

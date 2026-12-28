@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import { HandAccent } from "@/components/brand/hand-accent"
-import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import { buildRootPillarSchema } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import {
@@ -37,7 +37,7 @@ export function CampaignPillarRoute({ variant }: { variant: CampaignLandingVaria
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: schemaJson }} />
       <CampaignLandingPage
         variant={variant}
-        releaseEntries={LANDING_RELEASE_ENTRIES}
+        releasePreview={LANDING_RELEASE_PREVIEW}
         pillarSlot={<CampaignPillarSections pillar={pillar} />}
         faq={{
           faqs: pillar.faq.items,

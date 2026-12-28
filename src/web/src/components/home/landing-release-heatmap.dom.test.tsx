@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CHANGELOG_ENTRIES, type ChangelogEntry } from "@/lib/changelog"
-import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"
+import {
+  LANDING_RELEASE_ENTRIES,
+  LANDING_RELEASE_PREVIEW,
+  buildLandingReleasePreview,
+} from "@/lib/changelog-summary"
 import {
   LandingReleaseSection,
   buildReleaseHeatmapWindow,
@@ -200,5 +204,29 @@ describe("30-day release heatmap and slide-in section", () => {
         highlightCount: entry.highlights.length,
       })),
     )
+    expect(buildLandingReleasePreview([])).toEqual({ anchorDate: "", recent: [], buckets: [] })
+  })
+
+  it("renders compact SSR preview identically and lazy-loads older day entries on heatmap click", async () => {
+    const { container } = render(
+      <LandingReleaseSection preview={LANDING_RELEASE_PREVIEW} containerClassName="site-container" />,
+    )
+    const heatmap = screen.getByTestId("landing-release-heatmap")
+    expect(heatmap.querySelectorAll('button[data-slot="button"][data-date]')).toHaveLength(30)
+    const latestEntry = LANDING_RELEASE_ENTRIES[0]!
+    expect(screen.getByTestId(`landing-release-card-${latestEntry.version}`)).toBeVisible()
+
+    // Click an older active day not in the top 5 recent releases -> lazy-loads full entries
+    const recentDates = new Set(LANDING_RELEASE_PREVIEW.recent.map((e) => e.date))
+    const olderEntry = LANDING_RELEASE_ENTRIES.find((e) => !recentDates.has(e.date))!
+    const olderCell = container.querySelector<HTMLButtonElement>(`button[data-date="${olderEntry.date}"]`)!
+    fireEvent.click(olderCell)
+    await waitFor(() => {
+      expect(screen.getByTestId(`landing-release-card-${olderEntry.version}`)).toBeVisible()
+    })
+
+    // Empty preview renders nothing
+    const emptyView = render(<LandingReleaseSection containerClassName="site-container" />)
+    expect(emptyView.container.firstChild).toBeNull()
   })
 })
