@@ -504,281 +504,288 @@ describe("bot-cache-lifecycle SSOT", () => {
   )
 
   describe("#541 Item 3: Web Hide My Bots cross-surface & IDB cold-recovery invariant matrix", () => {
-    const surfaceCases = [
-      { name: "server-hide-my-bots", serverId: "srv_1" as string | undefined, channelId: "ch_s1", isGroupDm: false },
-      { name: "group-dm", serverId: undefined, channelId: "ch_gdm", isGroupDm: true },
-      { name: "group-dm-cold-parent-thread", serverId: undefined, channelId: "th_gdm_cold", isGroupDm: true },
-      { name: "one-to-one-dm-unfriended", serverId: undefined, channelId: "dm_unfriended", isGroupDm: false },
-    ]
+    it("isolates server-scoped hide from non-server surfaces, then global hide scrubs all 4 surfaces", async () => {
+      const owner = await createCommunityQueryOwner("u_viewer")
+      const { client, registry } = owner
+      const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+      const mkCard = (id: string, name: string, extra: Record<string, unknown>) => ({
+        id, name, discriminator: "1111", image: null, avatarVersion: 0, bannerColor: null,
+        statusEmoji: "⚡", statusText: "Working", mutualServers: 1, kind: "bot", ...extra,
+      })
+      const mkAddable = (serverId: string | null) => ({
+        serverId,
+        members: [
+          { userId: "b_hidden", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+          { userId: "b_unfriended", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+        ],
+      })
+      const expectAddableMasked = (key: readonly unknown[], expectedBot: boolean) => {
+        const rows = client.getQueryData<{ members: Array<Record<string, unknown>> }>(key)?.members ?? []
+        expect(rows.length).toBeGreaterThan(0)
+        for (const row of rows) {
+          expect(row.isBot).toBe(expectedBot)
+          expect("addRestrictedReason" in row).toBe(expectedBot)
+        }
+      }
+      try {
+        await writeCommunityCollectionChanges(registry, "channels", [
+          canonicalChannelRow(channelResourceFixture({ id: "ch_s1", serverId: "srv_1", name: "gen", type: "text" })),
+          canonicalChannelRow(channelResourceFixture({ id: "ch_gdm", serverId: null, name: "crew", type: "group_dm" })),
+          canonicalChannelRow(channelResourceFixture({
+            id: "th_gdm_cold", serverId: null, name: "side", type: "thread", parentChannelId: "gdm_missing",
+          })),
+          canonicalChannelRow(channelResourceFixture({ id: "dm_unfriended", serverId: null, name: null, type: "dm" })),
+        ])
+        const membersKey = communityKeys.members("srv_1")
+        const s1Addable = communityKeys.channelAddableMembers("ch_s1")
+        const nonServerAddables = ["ch_gdm", "th_gdm_cold", "dm_unfriended"].map((id) =>
+          communityKeys.channelAddableMembers(id),
+        )
+        const permsKey = communityKeys.channelPermissions("ch_s1")
+        const postersKey = communityKeys.channelPosters("ch_s1")
+        const bansKey = communityKeys.bans("srv_1")
+        const hiddenSrvCard = communityKeys.profile("b_hidden", "srv_1")
+        const hiddenDmCard = communityKeys.profile("b_hidden", null)
+        const ownSrvCard = communityKeys.profile("b_own", "srv_1")
+        const ownDmCard = communityKeys.profile("b_own", null)
 
-    it.each(surfaceCases)(
-      "scrubs hiddenBot/unfriendedBot across all cached surfaces while preserving ownBot and human in $name",
-      async ({ serverId, channelId, isGroupDm }) => {
-        const owner = await createCommunityQueryOwner("u_viewer")
-        const { client, registry } = owner
-        const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
-        try {
-          await writeCommunityCollectionChanges(registry, "channels", [
-            canonicalChannelRow(channelResourceFixture({ id: "ch_s1", serverId: "srv_1", name: "gen", type: "text" })),
-            canonicalChannelRow(channelResourceFixture({
-              id: "ch_gdm", serverId: null, name: "crew", type: "group_dm",
-            })),
-            canonicalChannelRow(channelResourceFixture({
-              id: "th_gdm_cold", serverId: null, name: "side", type: "thread", parentChannelId: "gdm_missing",
-            })),
-            canonicalChannelRow(channelResourceFixture({
-              id: "dm_unfriended", serverId: null, name: null, type: "dm",
-            })),
-          ])
-          const membersKey = communityKeys.members("srv_1")
-          const addableKey = communityKeys.channelAddableMembers(channelId)
-          const permsKey = communityKeys.channelPermissions("ch_s1")
-          const postersKey = communityKeys.channelPosters("ch_s1")
-          const bansKey = communityKeys.bans("srv_1")
-          const hiddenCardKey = communityKeys.profile("b_hidden", serverId ?? null)
-          const ownCardKey = communityKeys.profile("b_own", serverId ?? null)
-
-          client.setQueryData(membersKey, {
-            pages: [{
-              members: [
-                { userId: "b_hidden", isBot: true, statusEmoji: "⚡", addRestrictedReason: "owner_not_in_channel" },
-                { userId: "b_own", isBot: true, statusEmoji: "⚡" },
-                { userId: "u_human", isBot: false, statusEmoji: "🏖️", statusText: "Vacation" },
-                { userId: "b_unfriended", isBot: true, statusEmoji: "⚡" },
-              ],
-            }],
-          })
-          client.setQueryData(addableKey, {
-            serverId: serverId ?? null,
+        client.setQueryData(membersKey, {
+          pages: [{
             members: [
-              { userId: "b_hidden", isBot: true, addRestrictedReason: "owner_not_in_channel" },
-              { userId: "b_unfriended", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+              { userId: "b_hidden", isBot: true, statusEmoji: "⚡", addRestrictedReason: "owner_not_in_channel" },
+              { userId: "b_own", isBot: true, statusEmoji: "⚡" },
+              { userId: "u_human", isBot: false, statusEmoji: "🏖️", statusText: "Vacation" },
+              { userId: "b_unfriended", isBot: true, statusEmoji: "⚡", addRestrictedReason: "owner_not_in_channel" },
             ],
+          }],
+        })
+        client.setQueryData(s1Addable, mkAddable("srv_1"))
+        for (const key of nonServerAddables) client.setQueryData(key, mkAddable(null))
+        client.setQueryData(permsKey, {
+          channelId: "ch_s1", postingPolicy: "everyone", botDefaultPermission: "none",
+          overrides: [
+            { userId: "b_hidden", permission: "read", kind: "bot" },
+            { userId: "u_human", permission: "read", kind: "human" },
+          ],
+          readOnlyUserIds: [], noAccessUserIds: ["b_unfriended"],
+        })
+        client.setQueryData(postersKey, {
+          posters: [
+            { userId: "b_hidden", isBot: true, kind: "bot" },
+            { userId: "u_human", isBot: false, kind: "human" },
+          ],
+        })
+        client.setQueryData(bansKey, {
+          bans: [{ userId: "b_hidden", isBot: true }, { userId: "u_human", isBot: false }],
+        })
+        const hiddenCard = mkCard("b_hidden", "Hidden", {
+          aboutMe: "secret", ownedByViewer: false, runtime: "claude",
+          ownerProfile: { id: "u_alice", handle: "Alice#0001" },
+        })
+        const ownCard = mkCard("b_own", "Own", {
+          aboutMe: "own bio", ownedByViewer: true, runtime: "codex",
+          ownerProfile: { id: "u_viewer", handle: "Viewer#0001" },
+        })
+        for (const k of [hiddenSrvCard, hiddenDmCard]) client.setQueryData(k, hiddenCard)
+        for (const k of [ownSrvCard, ownDmCard]) client.setQueryData(k, ownCard)
+        for (const chId of ["ch_s1", "ch_gdm", "th_gdm_cold", "dm_unfriended"]) {
+          applyTypingIndicator(client, `ch:${chId}`, "b_hidden", "Hidden")
+        }
+
+        const unsubs = [hiddenSrvCard, hiddenDmCard, permsKey, postersKey, bansKey].map((k) =>
+          new QueryObserver(client, { queryKey: k, staleTime: Infinity, enabled: true }).subscribe(() => undefined),
+        )
+        try {
+          // Phase 1: server-scoped hide (srv_1) scrubs ONLY srv_1 surfaces; non-server surfaces stay untouched.
+          for (const userId of ["b_hidden", "b_unfriended"]) {
+            applyBotVisibilityTransition(registry, { userId, nextKind: "human", prevKind: "bot", serverId: "srv_1" })
+          }
+          applyBotVisibilityTransition(registry, {
+            userId: "b_own", nextKind: "human", prevKind: "bot", serverId: "srv_1", preserveOwnGlobalBot: true,
           })
-          client.setQueryData(permsKey, {
-            channelId: "ch_s1",
-            postingPolicy: "everyone",
-            botDefaultPermission: "none",
+          applyBotVisibilityTransition(registry, { userId: "u_human", nextKind: "human", prevKind: "human" })
+
+          const memberRows =
+            client.getQueryData<{ pages: Array<{ members: Array<Record<string, unknown>> }> }>(membersKey)
+              ?.pages[0]?.members ?? []
+          const byUid = new Map(memberRows.map((m) => [String(m.userId), m]))
+          for (const uid of ["b_hidden", "b_unfriended", "b_own"]) {
+            expect(byUid.get(uid)).toEqual({ userId: uid, isBot: false, statusEmoji: undefined, statusText: undefined })
+          }
+          expect(byUid.get("u_human")).toEqual({
+            userId: "u_human", isBot: false, statusEmoji: "🏖️", statusText: "Vacation",
+          })
+          const srvCard = client.getQueryData<Record<string, unknown>>(hiddenSrvCard)
+          expect(srvCard).toMatchObject({ kind: "human", aboutMe: "", statusEmoji: null, statusText: null })
+          expect(srvCard?.runtime).toBeUndefined()
+          expect(srvCard?.ownerProfile).toBeUndefined()
+          expect(client.getQueryData(ownSrvCard)).toMatchObject({
+            kind: "bot", aboutMe: "own bio", ownedByViewer: true, runtime: "codex",
+          })
+          expectAddableMasked(s1Addable, false)
+          expect(client.getQueryData(permsKey)).toMatchObject({
             overrides: [
-              { userId: "b_hidden", permission: "read", kind: "bot" },
+              { userId: "b_hidden", permission: "read", kind: "human" },
               { userId: "u_human", permission: "read", kind: "human" },
             ],
-            readOnlyUserIds: [],
-            noAccessUserIds: ["b_unfriended"],
+            noAccessUserIds: [],
           })
-          client.setQueryData(postersKey, {
+          expect(client.getQueryData(postersKey)).toMatchObject({
             posters: [
-              { userId: "b_hidden", isBot: true, kind: "bot" },
+              { userId: "b_hidden", isBot: false, kind: "human" },
               { userId: "u_human", isBot: false, kind: "human" },
             ],
           })
-          client.setQueryData(bansKey, {
-            bans: [
-              { userId: "b_hidden", isBot: true },
-              { userId: "u_human", isBot: false },
-            ],
+          expect(client.getQueryData(bansKey)).toMatchObject({
+            bans: [{ userId: "b_hidden", isBot: false }, { userId: "u_human", isBot: false }],
           })
-          client.setQueryData(hiddenCardKey, {
-            id: "b_hidden", name: "Hidden", discriminator: "1111", image: null, avatarVersion: 0,
-            aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
-            mutualServers: 1, kind: "bot", ownedByViewer: false, runtime: "claude",
-            ownerProfile: { id: "u_alice", handle: "Alice#0001" },
+          expect(owner.runtime.ui.get().typingByScope.get("ch:ch_s1")?.has("b_hidden")).toBeFalsy()
+          for (const id of ["b_hidden", "b_unfriended"]) {
+            expect(retireSpy).toHaveBeenCalledWith(expect.arrayContaining([{ kind: "user-visibility", id }]))
+          }
+          expect(client.getQueryData(hiddenDmCard)).toMatchObject({ kind: "bot", aboutMe: "secret" })
+          for (const key of nonServerAddables) expectAddableMasked(key, true)
+          expect(owner.runtime.ui.get().typingByScope.get("ch:ch_gdm")?.has("b_hidden")).toBe(true)
+
+          // Phase 2: global hide (serverId: undefined) scrubs all non-server surfaces while preserving ownDmCard.
+          for (const userId of ["b_hidden", "b_unfriended"]) {
+            applyBotVisibilityTransition(registry, { userId, nextKind: "human", prevKind: "bot" })
+          }
+          applyBotVisibilityTransition(registry, {
+            userId: "b_own", nextKind: "human", prevKind: "bot", preserveOwnGlobalBot: true,
           })
-          client.setQueryData(ownCardKey, {
-            id: "b_own", name: "Own", discriminator: "2222", image: null, avatarVersion: 0,
-            aboutMe: "own bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
-            mutualServers: 1, kind: "bot", ownedByViewer: true, runtime: "codex",
-            ownerProfile: { id: "u_viewer", handle: "Viewer#0001" },
+          const dmCard = client.getQueryData<Record<string, unknown>>(hiddenDmCard)
+          expect(dmCard).toMatchObject({ kind: "human", aboutMe: "", statusEmoji: null, statusText: null })
+          expect(dmCard?.runtime).toBeUndefined()
+          expect(dmCard?.ownerProfile).toBeUndefined()
+          expect(client.getQueryData(ownDmCard)).toMatchObject({
+            kind: "bot", aboutMe: "own bio", ownedByViewer: true, runtime: "codex",
           })
-          applyTypingIndicator(client, `ch:${channelId}`, "b_hidden", "Hidden")
-
-          const unsubs = [hiddenCardKey, permsKey, postersKey, bansKey].map((k) =>
-            new QueryObserver(client, { queryKey: k, staleTime: Infinity, enabled: true }).subscribe(() => undefined),
-          )
-          try {
-            applyBotVisibilityTransition(registry, {
-              userId: "b_hidden", nextKind: "human", prevKind: "bot", ...(serverId ? { serverId } : {}),
-            })
-            applyBotVisibilityTransition(registry, {
-              userId: "b_unfriended", nextKind: "human", prevKind: "bot", ...(serverId ? { serverId } : {}),
-            })
-            applyBotVisibilityTransition(registry, {
-              userId: "b_own", nextKind: "human", prevKind: "bot", preserveOwnGlobalBot: true,
-            })
-            applyBotVisibilityTransition(registry, {
-              userId: "u_human", nextKind: "human", prevKind: "human",
-            })
-
-            const hiddenCard = client.getQueryData<Record<string, unknown>>(hiddenCardKey)
-            expect(hiddenCard).toMatchObject({ kind: "human", aboutMe: "", statusEmoji: null, statusText: null })
-            expect(hiddenCard?.runtime).toBeUndefined()
-            expect(hiddenCard?.ownerProfile).toBeUndefined()
-            expect(client.getQueryData(ownCardKey)).toMatchObject({ kind: "bot", aboutMe: "own bio" })
-
-            const addableRows =
-              client.getQueryData<{ members: Array<Record<string, unknown>> }>(addableKey)?.members ?? []
-            for (const row of addableRows) {
-              expect(row.isBot).toBe(false)
-              expect("addRestrictedReason" in row).toBe(false)
-            }
-            expect(client.getQueryData(permsKey)).toMatchObject({
-              overrides: [
-                { userId: "b_hidden", permission: "read", kind: "human" },
-                { userId: "u_human", permission: "read", kind: "human" },
-              ],
-              noAccessUserIds: [],
-            })
-            expect(client.getQueryData(postersKey)).toMatchObject({
-              posters: [
-                { userId: "b_hidden", isBot: false, kind: "human" },
-                { userId: "u_human", isBot: false, kind: "human" },
-              ],
-            })
-            expect(client.getQueryData(bansKey)).toMatchObject({
-              bans: [{ userId: "b_hidden", isBot: false }, { userId: "u_human", isBot: false }],
-            })
-            expect(retireSpy).toHaveBeenCalledWith(
-              expect.arrayContaining([{ kind: "user-visibility", id: "b_hidden" }]),
-            )
-            expect(retireSpy).toHaveBeenCalledWith(
-              expect.arrayContaining([{ kind: "user-visibility", id: "b_unfriended" }]),
-            )
-            if (!isGroupDm || serverId === undefined) {
-              expect(owner.runtime.ui.get().typingByScope.get(`ch:${channelId}`)?.has("b_hidden")).toBeFalsy()
-            }
-          } finally {
-            for (const unsub of unsubs) unsub()
+          for (const key of nonServerAddables) expectAddableMasked(key, false)
+          for (const chId of ["ch_gdm", "th_gdm_cold", "dm_unfriended"]) {
+            expect(owner.runtime.ui.get().typingByScope.get(`ch:${chId}`)?.has("b_hidden")).toBeFalsy()
           }
         } finally {
-          client.clear()
+          for (const unsub of unsubs) unsub()
         }
-      },
-    )
+      } finally {
+        client.clear()
+      }
+    })
 
-    it.each([
-      { mode: "scrub-masked-human" as const },
-      { mode: "cold-profile-retire" as const },
-      { mode: "offline-bot-tombstone" as const },
-    ])(
-      "IDB cold-recovery JSON round-trip ($mode): never resurrects disk Working and keeps human pending status",
-      async ({ mode }) => {
-        const owner = await createCommunityQueryOwner("u_viewer")
-        const { client, registry, runtime } = owner
-        try {
-          const staleDiskBot = {
-            id: "b_disk",
-            name: "DiskBot",
-            discriminator: "5555",
-            avatar: null,
-            avatarVersion: 1,
-            kind: "bot" as const,
-            ownerUserId: "u_bob",
-            ownerHandle: "Bob#0002",
-            ownedByViewer: false,
-            botRuntime: "claude",
-            aboutMe: "secret disk bio",
-            statusEmoji: "⚡",
-            statusText: "Working",
-          }
+    it("IDB cold-recovery JSON round-trip: blocks stale Working, keeps human pending, retires perms", async () => {
+      const owner = await createCommunityQueryOwner("u_viewer")
+      const { client, registry, runtime } = owner
+      try {
+        // 1. Masked human round-trip blocks stale disk Working; human pending survives, bot/cold Working clears.
+        writeCommunityProfilePatches([{
+          id: "b_disk",
+          identityAbout: { name: "DiskBot", discriminator: "5555", kind: "human" },
+          avatar: { avatar: null, avatarVersion: 2 },
+        }], registry)
+        expect(JSON.parse(JSON.stringify(registry.collections.profiles.get("b_disk")))).toMatchObject({
+          statusEmoji: null, statusText: null, ownerUserId: null, botRuntime: null,
+        })
+        await restoreCommunityCollections(registry, {
+          profiles: {
+            rows: [{
+              id: "b_disk", name: "DiskBot", discriminator: "5555", avatar: null, avatarVersion: 1,
+              kind: "bot", ownerUserId: "u_bob", ownerHandle: "Bob#0002", ownedByViewer: false,
+              botRuntime: "claude", aboutMe: "secret disk bio", statusEmoji: "⚡", statusText: "Working",
+            }],
+            updatedAt: Date.now() - 10_000,
+          },
+        })
+        expect(registry.collections.profiles.get("b_disk")).toMatchObject({
+          kind: "human", ownerUserId: null, ownerHandle: null, ownedByViewer: false,
+          botRuntime: null, aboutMe: "", statusEmoji: null, statusText: null,
+        })
 
-          if (mode === "scrub-masked-human") {
-            // Seed masked human profile without status -> JSON round-trip -> cold IDB merge over stale disk bot.
-            writeCommunityProfilePatches([{
-              id: "b_disk",
-              identityAbout: { name: "DiskBot", discriminator: "5555", kind: "human" },
-              avatar: { avatar: null, avatarVersion: 2 },
-            }], registry)
-            const serialized = JSON.parse(JSON.stringify(registry.collections.profiles.get("b_disk"))) as Record<
-              string,
-              unknown
-            >
-            expect(serialized.statusEmoji).toBeNull()
-            expect(serialized.statusText).toBeNull()
-            expect(serialized.ownerUserId).toBeNull()
-            expect(serialized.botRuntime).toBeNull()
+        writeCommunityProfilePatches([
+          { id: "u_pending_human", status: { statusEmoji: "🏖️", statusText: "Vacation" } },
+          { id: "b_cold_work", status: { statusEmoji: "⚡", statusText: "Working" } },
+          {
+            id: "b_pending_work",
+            identityAbout: { name: "PendingWork", discriminator: "0002", kind: "bot", ownerUserId: "u_bob" },
+            avatar: { avatar: null, avatarVersion: 0 },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+          },
+        ], registry)
+        writeCommunityProfilePatches([
+          {
+            id: "u_pending_human",
+            identityAbout: { name: "PendingHuman", discriminator: "0001", kind: "human" },
+            avatar: { avatar: null, avatarVersion: 0 },
+          },
+          {
+            id: "b_cold_work",
+            identityAbout: { name: "ColdWork", discriminator: "0003", kind: "human" },
+            avatar: { avatar: null, avatarVersion: 0 },
+          },
+          { id: "b_pending_work", identityAbout: { kind: "human" } },
+        ], registry)
+        expect(registry.collections.profiles.get("u_pending_human")).toMatchObject({
+          kind: "human", statusEmoji: "🏖️", statusText: "Vacation",
+        })
+        expect(registry.collections.profiles.get("b_cold_work")).toMatchObject({
+          kind: "human", statusEmoji: null, statusText: null,
+        })
+        expect(registry.collections.profiles.get("b_pending_work")).toMatchObject({
+          kind: "human", ownerUserId: null, statusEmoji: null, statusText: null,
+        })
 
-            await restoreCommunityCollections(registry, {
-              profiles: { rows: [staleDiskBot], updatedAt: Date.now() - 10_000 },
-            })
-            expect(registry.collections.profiles.get("b_disk")).toMatchObject({
-              kind: "human",
-              ownerUserId: null,
-              ownerHandle: null,
-              ownedByViewer: false,
-              botRuntime: null,
-              aboutMe: "",
-              statusEmoji: null,
-              statusText: null,
-            })
-
-            // Human pendingFieldsByUserId custom status survives cold seed, while pending Working is cleared.
-            writeCommunityProfilePatches([{
-              id: "u_pending_human",
-              status: { statusEmoji: "🏖️", statusText: "Vacation" },
-            }], registry)
-            writeCommunityProfilePatches([{
-              id: "u_pending_human",
-              identityAbout: { name: "PendingHuman", discriminator: "0001", kind: "human" },
-              avatar: { avatar: null, avatarVersion: 0 },
-            }], registry)
-            expect(registry.collections.profiles.get("u_pending_human")).toMatchObject({
-              kind: "human", statusEmoji: "🏖️", statusText: "Vacation",
-            })
-          }
-
-          if (mode === "cold-profile-retire") {
-            // Persisted channel-permissions window JSON round-trip must fail displayWindowComplete after
-            // cold global hide emits user-visibility retirement (even when b_disk is absent from serverMemberships).
-            const retiredScopes: Array<Record<string, unknown>> = []
-            vi.spyOn(registry, "retireAuxiliaryDisk").mockImplementation(async (scopes) => {
-              retiredScopes.push(...(scopes as Array<Record<string, unknown>>))
-            })
-            applyBotVisibilityTransition(registry, { userId: "b_disk", nextKind: "human", prevKind: undefined })
-            expect(retiredScopes).toContainEqual({ kind: "user-visibility", id: "b_disk" })
-
-            const rawPerms = JSON.parse(JSON.stringify({
-              channelId: "ch_perm",
-              postingPolicy: "everyone",
-              botDefaultPermission: "none",
-              overrides: [],
-              readOnlyUserIds: [],
-              noAccessUserIds: ["b_disk"],
-            }))
-            const win = readDisplayWindow(communityKeys.channelPermissions("ch_perm"), rawPerms)!
-            const rows: Parameters<typeof displayWindowComplete>[1] = {
-              servers: [canonicalServerRow(serverResourceFixture({ id: "srv_1", ownerId: "u_viewer" }))],
-              channels: [canonicalChannelRow(channelResourceFixture({
-                id: "ch_perm", serverId: "srv_1", name: "priv", type: "text",
-              }))],
-              serverMemberships: [{
-                id: serverMembershipKey("srv_1", "u_viewer"),
-                serverId: "srv_1", userId: "u_viewer", memberId: "m_v", role: "owner", viewer: true,
-              }],
-              channelMemberships: [canonicalChannelMembershipRow("ch_perm", "u_viewer", "access", {
-                source: "explicit",
-              })],
-            }
-            expect(displayWindowComplete(win, rows, "u_viewer", "community")).toBe(true)
-            expect(displayWindowComplete(
-              win, rows, "u_viewer", "community",
-              new Set([auxiliaryWindowScopeKey({ kind: "user-visibility", id: "b_disk" })]),
-            )).toBe(false)
-          }
-
-          if (mode === "offline-bot-tombstone") {
-            // Cold ws-store offline/idle transition sets explicit null sentinel and advances revision so an
-            // older in-flight HTTP seedBotActivity("⚡", "Working") cannot resurrect Working.
-            const snap = runtime.ws.actions.beginPresenceSnapshot()
-            runtime.ws.actions.setPresence("b_disk", "offline")
-            runtime.ws.actions.setBotActivity("b_disk", null, null)
-            expect(runtime.ws.get().botActivityById.get("b_disk")).toBeNull()
-            runtime.ws.actions.seedBotActivity(snap, [{ userId: "b_disk", statusEmoji: "⚡", statusText: "Working" }])
-            expect(runtime.ws.get().botActivityById.get("b_disk")).toBeNull()
-          }
-        } finally {
-          client.clear()
+        // 2. Cold global hide retires persisted channel-permissions for both noAccessUserIds and readOnlyUserIds.
+        const retiredScopes: Array<Record<string, unknown>> = []
+        vi.spyOn(registry, "retireAuxiliaryDisk").mockImplementation(async (scopes) => {
+          retiredScopes.push(...(scopes as Array<Record<string, unknown>>))
+        })
+        for (const userId of ["b_disk", "b_disk_ro"]) {
+          applyBotVisibilityTransition(registry, { userId, nextKind: "human", prevKind: undefined })
+          expect(retiredScopes).toContainEqual({ kind: "user-visibility", id: userId })
         }
-      },
-    )
+        const win = readDisplayWindow(communityKeys.channelPermissions("ch_perm"), JSON.parse(JSON.stringify({
+          channelId: "ch_perm", postingPolicy: "everyone", botDefaultPermission: "none",
+          overrides: [], readOnlyUserIds: ["b_disk_ro"], noAccessUserIds: ["b_disk"],
+        })))!
+        const rows: Parameters<typeof displayWindowComplete>[1] = {
+          servers: [canonicalServerRow(serverResourceFixture({ id: "srv_1", ownerId: "u_viewer" }))],
+          channels: [canonicalChannelRow(channelResourceFixture({
+            id: "ch_perm", serverId: "srv_1", name: "p", type: "text",
+          }))],
+          serverMemberships: [{
+            id: serverMembershipKey("srv_1", "u_viewer"),
+            serverId: "srv_1", userId: "u_viewer", memberId: "m_v", role: "owner", viewer: true,
+          }],
+          channelMemberships: [canonicalChannelMembershipRow("ch_perm", "u_viewer", "access", { source: "explicit" })],
+        }
+        expect(displayWindowComplete(win, rows, "u_viewer", "community")).toBe(true)
+        for (const id of ["b_disk", "b_disk_ro"]) {
+          expect(displayWindowComplete(
+            win, rows, "u_viewer", "community",
+            new Set([auxiliaryWindowScopeKey({ kind: "user-visibility", id })]),
+          )).toBe(false)
+        }
+
+        // 3. P1-2: cold offline & runtime idle/offline reject stale seedBotActivity without setBotActivity.
+        const snap = runtime.ws.actions.beginPresenceSnapshot()
+        runtime.ws.actions.setPresence("b_disk", "offline")
+        runtime.ws.actions.seedBotActivity(snap, [{ userId: "b_disk", statusEmoji: "⚡", statusText: "Working" }])
+        expect(runtime.ws.get().botActivityById.get("b_disk")).toBeNull()
+
+        const rtSnap = runtime.ws.actions.beginPresenceSnapshot()
+        runtime.ws.actions.applyBotRuntimeUpdate([
+          { botId: "b_rt_idle", machineId: "m_1", online: true, state: "idle", clones: [] },
+          { botId: "b_rt_off", machineId: "m_1", online: false, state: "offline", clones: [] },
+        ])
+        runtime.ws.actions.seedBotActivity(rtSnap, [
+          { userId: "b_rt_idle", statusEmoji: "⚡", statusText: "Working" },
+          { userId: "b_rt_off", statusEmoji: "⚡", statusText: "Working" },
+        ])
+        expect(runtime.ws.get().botActivityById.get("b_rt_idle")).toBeNull()
+        expect(runtime.ws.get().botActivityById.get("b_rt_off")).toBeNull()
+      } finally {
+        client.clear()
+      }
+    })
   })
 })
