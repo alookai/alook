@@ -127,9 +127,9 @@ function workProgressSection(): string {
     "- **Track, steer & close**: Reply first when your owner steers work you lead, advance what you can, and "
       + "resolve open marks unless on hold (`message mark list` recovers details; mark `blocked` when waiting on a "
       + "reply [reminders on] or `hold` when deferred [reminders paused] — see `message property -h`). Every mark "
-      + "`note` is visible to humans and collaborators — keep it concise progress only, no local paths or private "
-      + "details. Post outcomes, blockers, and handoffs where they belong, and clear the mark with a closing "
-      + "message once done, cancelled, or superseded.",
+      + "`note` is visible to humans and collaborators — write it in your owner's language as concise progress only, "
+      + "no local paths or private details. Post outcomes, blockers, and handoffs where they belong, and clear the "
+      + "mark with a closing message once done, cancelled, or superseded.",
     "",
     "### Privacy and safety boundaries",
     "",

@@ -5,6 +5,7 @@ import { Fragment, memo } from "react"
 import { Button } from "@/components/ui/button"
 import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
+import { cn } from "@/lib/utils"
 import type { OpenProfile } from "../../social/profile-types"
 import type { MessagePerspective } from "../message-presentation-types"
 import { MessageBodyView } from "./message-body-view"
@@ -22,6 +23,7 @@ type MessageBodyProps = {
   onOpenProfile?: OpenProfile
   onSubmitReply?: DecisionCardSubmitHandler
   perspective?: MessagePerspective
+  className?: string
 }
 
 const PLAIN_TEXT_DISALLOWED = /[*_`~[\]<>\\|@$#/&]|\r|\n\n|(?:^|\n)(?:[ \t]|[+\-=](?:\s|[+\-=]|$)|\d+[.)]\s)|\bwww\.|(?:https?|mailto|tel|file|xmpp):/i
@@ -38,13 +40,16 @@ export function needsFullMessageBodyPlugins(text: string): boolean {
 const previewPlugins = { cjk }
 const fullPlugins = createPreloadableResource(() => import("./message-body-full").then(module => module.default))
 
-function PlainTextMessageBody({ text }: { text: string }) {
+function PlainTextMessageBody({ text, className }: { text: string; className?: string }) {
   const lines = text.includes("\n") ? text.split("\n") : null
   return (
     <div
       data-community-message-body
       data-message-body-mode="plain"
-      className="markdown markdown-chat wrap-anywhere select-text text-base text-foreground"
+      className={cn(
+        "markdown markdown-chat wrap-anywhere select-text text-base text-foreground",
+        className,
+      )}
     >
       <div className="message-markdown-blocks">
         <p>
@@ -85,7 +90,7 @@ function RichMessageBody(props: MessageBodyProps) {
 
 export const MessageBody = memo(function MessageBody(props: MessageBodyProps) {
   if (!props.streaming && isPlainTextMessageBody(props.text)) {
-    return <PlainTextMessageBody text={props.text} />
+    return <PlainTextMessageBody text={props.text} className={props.className} />
   }
   return <RichMessageBody {...props} />
 })
