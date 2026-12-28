@@ -1181,4 +1181,86 @@ describe("ImageLightbox", () => {
     expect(closeBtn.previousElementSibling).toHaveAttribute("data-orientation", "vertical")
   })
 
+  it("wires Copy, Save photo, Share, and download cancel/error actions on the lightbox toolbar", async () => {
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: true,
+      saveVideoToPhotos: true,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      }))
+      .mockRejectedValue(new Error("network down"))
+    const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "mobile_transfer_capabilities") {
+        return {
+          saveToPhotos: true,
+          saveVideoToPhotos: true,
+          saveToFiles: true,
+          shareOut: true,
+          copyImage: true,
+        }
+      }
+      if (cmd === "file_save_begin") return { attemptId: (args!.payload as { attemptId: string }).attemptId }
+      if (cmd === "file_save_write_chunk") {
+        const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
+        return {
+          attemptId: p.attemptId,
+          sequence: p.sequence + 1,
+          bytes: p.offset + Buffer.from(p.data, "base64").byteLength,
+        }
+      }
+      if (cmd === "file_save_commit_action") {
+        const p = args!.payload as { attemptId: string; bytes: number }
+        return {
+          attemptId: p.attemptId,
+          status: "saved",
+          name: "pic.png",
+          mime: "image/png",
+          bytes: p.bytes,
+          sha256: "a".repeat(64),
+          destination: "photos",
+        }
+      }
+      return undefined
+    })
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value: { core: { invoke } } })
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone")
+    const { renderer } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
+
+    // Trigger Save photo success, Copy, and Share toolbar handlers
+    fireEvent.click(renderer.getByTestId(tid.lightboxSavePhotos))
+    await waitFor(() => expect(renderer.getByTestId(tid.lightboxSavePhotos))
+      .toHaveAttribute("aria-label", "Saved pic.png to Photos"))
+    fireEvent.click(renderer.getByTestId(tid.lightboxCopyImage))
+    await waitFor(() => expect(renderer.getByTestId(tid.lightboxCopyImage)).toBeEnabled())
+    fireEvent.click(renderer.getByTestId(tid.lightboxShare))
+    await waitFor(() => expect(renderer.getByTestId(tid.lightboxShare)).toBeEnabled())
+    Reflect.deleteProperty(window, "__TAURI__")
+
+    // Start download then click again to cancel, then trigger download error
+    let resolveDownload!: (res: Response) => void
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveDownload = resolve }),
+    )
+    const dlBtn = renderer.getByRole("button", { name: "Save file pic.png" })
+    fireEvent.click(dlBtn)
+    await waitFor(() => expect(renderer.getByRole("button", { name: "Cancel pic.png" })).toBeInTheDocument())
+    fireEvent.click(renderer.getByRole("button", { name: "Cancel pic.png" }))
+    resolveDownload(new Response("ok"))
+    await waitFor(() => expect(renderer.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument())
+
+    fireEvent.click(renderer.getByRole("button", { name: "Save file pic.png" }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+  })
+
 })

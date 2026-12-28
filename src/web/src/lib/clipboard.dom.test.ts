@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { copyTextToClipboard, copyTextWithFeedback } from "./clipboard"
+import { copyTextToClipboard, copyTextWithFeedback, writePngBlobToWebClipboard } from "./clipboard"
 
 describe("copyTextToClipboard", () => {
   const originalClipboard = navigator.clipboard
@@ -147,5 +147,29 @@ describe("copyTextWithFeedback", () => {
     expect(await pending).toBe(false)
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("falls back to awaiting blob when ClipboardItem rejects Promise values synchronously", async () => {
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { write },
+      configurable: true,
+    })
+    class SyncOnlyClipboardItem {
+      constructor(readonly items: Record<string, Blob | Promise<Blob>>) {
+        if ("then" in (items["image/png"] as object)) {
+          throw new TypeError("Promise values unsupported")
+        }
+      }
+    }
+    vi.stubGlobal("ClipboardItem", SyncOnlyClipboardItem)
+    const blob = new Blob(["png"], { type: "image/png" })
+    const assertActive = vi.fn()
+
+    await writePngBlobToWebClipboard(Promise.resolve(blob), assertActive)
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(assertActive).toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 })

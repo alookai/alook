@@ -451,5 +451,8 @@ describe("AttachmentPreviewSheet", () => {
     fireEvent.click(saveBtn)
     resolveDownload(new Response("bytes", { status: 200 }))
     await flush()
+
+    fireEvent.click(shareBtn)
+    await flush()
   })
 })

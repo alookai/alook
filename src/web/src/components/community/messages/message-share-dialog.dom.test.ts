@@ -880,6 +880,17 @@ describe("MessageShareDialog exports", () => {
     expect(saveButton.className).toContain("sm:flex-none")
     await act(async () => shareButton.click())
     await waitFor(() => expect(nativeInvoke).toHaveBeenCalledWith("file_save_commit_action", expect.anything()))
+    renderer.unmount()
+
+    sessionMocks.capture.mockRejectedValueOnce(new Error("share failed"))
+    const failingRenderer = await renderReady()
+    const failingShareBtn = await waitFor(() => {
+      const btn = failingRenderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareOut}"]`)
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    await act(async () => failingShareBtn.click())
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn’t share"))
   })
 
   it.each([

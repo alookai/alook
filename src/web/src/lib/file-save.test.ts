@@ -365,4 +365,60 @@ describe("product file save", () => {
     expect(await downloadUrl("/api/community/memes/builtin/alook-cooking?v=2", "alook-cooking.webp")).toEqual({ status: "started" })
     expect(anchor.download).toBe("alook-cooking.gif")
   })
+
+  it("maps mobile error codes, fallback MIME inference, and mobileAction destinations", async () => {
+    native()
+    const baseImpl = bridge.invoke.getMockImplementation()!
+    for (const [errCode, expectedMsg] of [
+      ["permission_denied", "Allow Photos access in Settings"],
+      ["unsupported_media", "Can’t save this file type to Photos"],
+      ["unavailable", "Couldn’t save — retry"],
+      ["invalid_request", "Couldn’t save — retry"],
+    ] as const) {
+      bridge.invoke.mockRejectedValueOnce(errCode)
+      const res = await saveFile(new Blob(["x"]), "a.png", { mobileAction: "save_to_photos" })
+      expect(res.status).toBe("error")
+      expect(fileSaveMessage(res)).toBe(expectedMsg)
+    }
+
+    let chunkBytes = 0
+    bridge.invoke.mockImplementation(async (command, args) => {
+      if (command === "file_save_begin") {
+        chunkBytes = 0
+        return { attemptId: id }
+      }
+      if (command === "file_save_write_chunk") {
+        chunkBytes += atob(args.payload.data).length
+        return { attemptId: id, bytes: chunkBytes, sequence: args.payload.sequence + 1 }
+      }
+      if (command === "file_save_commit_action") {
+        const p = args.payload as { attemptId: string; bytes: number; action: string }
+        const dest = p.action === "save_to_files" ? "files" : "downloads"
+        return {
+          attemptId: p.attemptId,
+          status: "saved",
+          name: p.action === "save_to_files" ? "clip.mp4" : "pic.png",
+          mime: p.action === "save_to_files" ? "video/mp4" : "image/png",
+          bytes: p.bytes,
+          sha256: "b".repeat(64),
+          destination: dest,
+        }
+      }
+      return baseImpl(command, args)
+    })
+
+    const savedVideo = await saveFile(
+      new Blob(["v"], { type: "application/octet-stream" }),
+      "clip.mp4",
+      { mobileAction: "save_to_files", fallbackMime: "video/mp4" },
+    )
+    expect(savedVideo.status).toBe("saved")
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("img", {
+      status: 200,
+      headers: { "content-type": "application/octet-stream" },
+    })))
+    const downloaded = await downloadUrl("/api/pic", "pic.png", { mobileAction: "share_out" })
+    expect(downloaded.status).toBe("saved")
+  })
 })

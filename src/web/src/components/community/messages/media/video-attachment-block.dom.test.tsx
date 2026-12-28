@@ -956,6 +956,18 @@ describe("video attachment", () => {
     expect(await screen.findByRole("menuitem", { name: "Save video" })).toBeVisible()
     expect(screen.getByRole("menuitem", { name: "Save file" })).toBeVisible()
     expect(screen.getByRole("menuitem", { name: "Share" })).toBeVisible()
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Save video" })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Share" })))
+
+    let resolvePending!: (res: Response) => void
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolvePending = resolve })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Save file" })))
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "More" })))
+    const cancelItem = await screen.findByRole("menuitem", { name: "Cancel" })
+    await act(async () => fireEvent.click(cancelItem))
+    resolvePending(new Response("ok"))
 
     fireEvent.contextMenu(screen.getByTestId("community-media-block-clip.mp4"), { button: 2 })
     expect(await screen.findByRole("menuitem", { name: "Save video" })).toBeVisible()
