@@ -18,6 +18,7 @@ const q = vi.hoisted(() => ({
   communityMachine: {
     findActiveAgentRunnerKeyByBearer: vi.fn(),
     findActiveCredentialByBearer: vi.fn(),
+    getBotPresenceStates: vi.fn(),
     isBotOnline: vi.fn(),
     listMachinesForUser: vi.fn(),
     clearBotActivityPresetOnDeactivate: vi.fn(),
@@ -320,6 +321,11 @@ describe("community bots core routes", () => {
     q.communityMember.listMemberUserIds.mockResolvedValue(["owner-1"])
     q.communityMember.listServerIdsForUsers.mockResolvedValue(new Map([["bot-1", ["srv-1"]]]))
     q.communityMachine.listMachinesForUser.mockResolvedValue([])
+    q.communityMachine.getBotPresenceStates.mockResolvedValue({
+      botUserIds: new Set<string>(),
+      onlineBotUserIds: new Set<string>(),
+      botStatuses: [],
+    })
     q.communityMachine.clearBotActivityPresetOnDeactivate.mockResolvedValue([])
     q.communityMembersResolver.resolveChannelContentRecipientUserIds.mockResolvedValue(["owner-1"])
   })
@@ -683,9 +689,10 @@ describe("community bots core routes", () => {
     expect((await setBotActive("bot-1", true)).status).toBe(409)
 
     const ws = makeWsRecorder()
-    const runDeactivate = async () => {
+    const runDeactivate = async (stillInactive = true) => {
       ws.clear()
       q.communityBot.setBotActive.mockResolvedValueOnce(makeActiveResult())
+      q.communityBot.getBotOwnedBy.mockResolvedValue(makeOwnedBot({ isActive: !stillInactive }))
       return setBotActive("bot-1", false, ws.env)
     }
 
@@ -712,13 +719,22 @@ describe("community bots core routes", () => {
     expect((await runDeactivate()).status).toBe(200)
     expectDeactivateEvents(ws, { expectStatusClear: false })
 
+    // Mid-flight reactivation suppresses stale offline fanout via isStillInactive race guard
+    expect((await runDeactivate(false)).status).toBe(200)
+    expect(ws.bodies().some((b) => b.type === WS_EVENTS.BOT_RUNTIME_UPDATE)).toBe(false)
+    expect(ws.calls.some((c) => c.url.includes("/presence/room-change"))).toBe(false)
+
     // Re-activation on an online machine emits bot:added, online PRESENCE_UPDATE, and BOT_RUNTIME_UPDATE upsert
     ws.clear()
     q.communityBot.setBotActive.mockResolvedValueOnce(
       makeActiveResult({ name: "Alpha", discriminator: "1234", description: "Helper", isActive: true }),
     )
     q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
-    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityMachine.getBotPresenceStates.mockResolvedValueOnce({
+      botUserIds: new Set(["bot-1"]),
+      onlineBotUserIds: new Set(["bot-1"]),
+      botStatuses: [],
+    })
     expect((await setBotActive("bot-1", true, ws.env)).status).toBe(200)
     const reactivatedBodies = ws.bodies()
     expect(reactivatedBodies).toContainEqual(expect.objectContaining({ type: "bot:added", botId: "bot-1" }))
@@ -848,26 +864,25 @@ describe("community bots core routes", () => {
       q.communityBot.listBotServerMemberships.mockResolvedValue([])
       q.communityBot.listBotChannelFollowTargets.mockResolvedValue([])
       q.communityBot.softDeleteBot.mockResolvedValue(true)
-      const { ctx } = makeExecutionCtx()
+      const { ctx, flush } = makeExecutionCtx()
       const delRes = await req.human("DELETE", `${BOTS_PATH}/bot-rem`, { env: ws.env, execCtx: ctx })
+      await flush()
       expect(delRes.status).toBe(204)
       expect(ws.calls.some((p) => p.url.includes("/cm_A/push") && p.body?.type === "bot:removed")).toBe(true)
       expectSingleCmBTeardown()
 
       ws.clear()
-      q.communityBot.setBotActive.mockResolvedValue(
-        makeActiveResult(
-          makeOwnedBot({
-            id: "bot-rem",
-            name: "Rem",
-            discriminator: "1001",
-            machineId: "cm_A",
-            modelName: null,
-            runtimeConfigRevision: 0,
-            isActive: false,
-          }),
-        ),
-      )
+      const inactiveBotRem = makeOwnedBot({
+        id: "bot-rem",
+        name: "Rem",
+        discriminator: "1001",
+        machineId: "cm_A",
+        modelName: null,
+        runtimeConfigRevision: 0,
+        isActive: false,
+      })
+      q.communityBot.setBotActive.mockResolvedValue(makeActiveResult(inactiveBotRem))
+      q.communityBot.getBotOwnedBy.mockResolvedValue(inactiveBotRem)
       expect((await setBotActive("bot-rem", false, ws.env)).status).toBe(200)
       expect(expectSingleCmBTeardown().body?.issuedAt).toBeTypeOf("number")
     },
@@ -998,7 +1013,11 @@ describe("community bots core routes", () => {
       runtime: "claude",
     }
     q.user.getUserPublic.mockResolvedValue({ id: "owner-1", name: "Alice", discriminator: "0001" })
-    q.communityMachine.isBotOnline.mockResolvedValue(true)
+    q.communityMachine.getBotPresenceStates.mockResolvedValue({
+      botUserIds: new Set(["bot-1"]),
+      onlineBotUserIds: new Set(["bot-1"]),
+      botStatuses: [],
+    })
     q.communityBot.listBotChannelFollowTargets.mockResolvedValue([
       { channelId: "ch-1", serverId: "srv-1" },
       { channelId: "dm-1", serverId: null },
@@ -1009,6 +1028,7 @@ describe("community bots core routes", () => {
     const toggleActive = async (isActive: boolean) => {
       ws.clear()
       q.communityBot.setBotActive.mockResolvedValueOnce(makeActiveResult({ ...botRow, isActive }))
+      q.communityBot.getBotOwnedBy.mockResolvedValue(makeOwnedBot({ ...botRow, isActive }))
       expect((await setBotActive("bot-1", isActive, ws.env)).status).toBe(200)
     }
 

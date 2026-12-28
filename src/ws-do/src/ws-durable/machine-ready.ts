@@ -43,7 +43,6 @@ import type {
   WsDurableContext,
 } from "./internal"
 import {
-  clearLocalMachineLifecycle,
   hasLiveMachineSocket,
   markIdentityOffline,
   scheduleHeartbeatAlarm,
@@ -100,14 +99,11 @@ async function recoverClosedReady(
     return
   }
   try {
-    const flipped = await markIdentityOffline(context, identity, "close", undefined, {
+    await markIdentityOffline(context, identity, "close", undefined, {
       serializeOnFrameQueue: false,
       startForceCloseGen,
+      clearLocalOnStaleFlip: true,
     })
-    if (isForceClosed()) return
-    if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
-      await clearLocalMachineLifecycle(context)
-    }
     if (!isForceClosed()) await scheduleHeartbeatAlarm(context)
   } catch (err) {
     context.log.warn("session close recovery after ready failed", {

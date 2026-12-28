@@ -1,13 +1,22 @@
-import { createLogger, mapWithConcurrency, WS_EVENTS } from "@alook/shared"
+import {
+  createLogger,
+  mapWithConcurrency,
+  WS_EVENTS,
+  type OwnedBotRuntimeEntry,
+} from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { createActorEgress } from "./actor-egress"
+import { fanOutRemoteLocalClonesTeardown, pushBotEventToMachine } from "./bot-push"
 import { broadcastToUsers, type ApiCommunityUserDelivery } from "./broadcast"
 import { syncOwnerScheduleAlarm } from "./daemon-im-audit"
-import { syncServerRoomPresence } from "./presence"
+import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
+import { offlineMachineOwnedBotRuntime, syncServerRoomPresence } from "./presence"
 import {
   broadcastDeliveriesSafe,
   broadcastSplitBotProfileUpdate,
+  broadcastToUserSafe,
   buildBotFollowUpdateEvent,
+  fanOutStatusUpdate,
   fanOutToChannel,
   fanOutToServerMembers,
   fanOutToUsers,
@@ -170,22 +179,19 @@ export async function fanOutBotsPresenceUpdate(
     ])
     if (options?.shouldBroadcast && !(await options.shouldBroadcast())) return
 
+    const directPeersFor = (id: string) => [
+      ...new Set([
+        ...(peersByBot.get(id)?.allPeerIds ?? []),
+        ...(ownerUserId ? [ownerUserId] : []),
+      ]),
+    ]
     if (uniqueBotIds.length === 1) {
       const userId = uniqueBotIds[0]!
-      const directPeers = [
-        ...new Set([
-          ...(peersByBot.get(userId)?.allPeerIds ?? []),
-          ...(ownerUserId ? [ownerUserId] : []),
-        ]),
-      ]
+      const directPeers = directPeersFor(userId)
       const serverIds = serversByBot.get(userId) ?? []
       await Promise.all([
         directPeers.length > 0
-          ? broadcastToUsers(deps, directPeers, {
-              type: WS_EVENTS.PRESENCE_UPDATE,
-              userId,
-              online,
-            })
+          ? broadcastToUsers(deps, directPeers, { type: WS_EVENTS.PRESENCE_UPDATE, userId, online })
           : Promise.resolve(),
         serverIds.length > 0
           ? syncServerRoomPresence(deps.env, serverIds, [userId], online)
@@ -197,13 +203,7 @@ export async function fanOutBotsPresenceUpdate(
     const deliveries: ApiCommunityUserDelivery[] = []
     const botsByServer = new Map<string, string[]>()
     for (const botId of uniqueBotIds) {
-      const directPeers = [
-        ...new Set([
-          ...(peersByBot.get(botId)?.allPeerIds ?? []),
-          ...(ownerUserId ? [ownerUserId] : []),
-        ]),
-      ]
-      for (const peerId of directPeers) {
+      for (const peerId of directPeersFor(botId)) {
         deliveries.push({
           userId: peerId,
           event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: botId, online },
@@ -336,9 +336,14 @@ export async function snapshotBotSoftDeleteTargets(
 
 export function buildBotSoftDeleteFanoutTasks(
   deps: ApiFanoutDeps,
-  input: { botId: string; ownerId: string; snapshot: BotSoftDeleteSnapshot },
+  input: {
+    botId: string
+    ownerId: string
+    snapshot: BotSoftDeleteSnapshot
+    teardownRemoteLocalClones?: { hostMachineId: string | null }
+  },
 ): Array<() => Promise<unknown>> {
-  const { botId, ownerId, snapshot } = input
+  const { botId, ownerId, snapshot, teardownRemoteLocalClones } = input
   const followUpdatedAt = new Date().toISOString()
   const ownerDeliveries = [
     {
@@ -392,6 +397,13 @@ export function buildBotSoftDeleteFanoutTasks(
         }),
     ),
   ]
+  if (teardownRemoteLocalClones) {
+    tasks.unshift(() =>
+      fanOutRemoteLocalClonesTeardown(
+        deps.env, deps.db, ownerId, botId, teardownRemoteLocalClones.hostMachineId, { includeHostMachine: false },
+      ),
+    )
+  }
   if (snapshot.priorDirectPeers.length > 0) {
     tasks.push(() =>
       fanOutToUsers(deps, snapshot.priorDirectPeers, {
@@ -404,29 +416,27 @@ export function buildBotSoftDeleteFanoutTasks(
   return tasks
 }
 
+export type BotLifecycleFanoutTarget = {
+  id: string
+  name: string
+  discriminator: string
+  description?: string | null
+  machineId?: string | null
+  image?: string | null
+  avatarVersion?: number
+  ownerUserId?: string | null
+}
+
 export async function fanOutBotActivationFollowUpdates(
   deps: ApiFanoutDeps,
-  input: {
-    bot: {
-      id: string
-      name: string
-      discriminator: string
-      image: string | null
-      avatarVersion: number
-      ownerUserId: string
-    }
-    active: boolean
-  },
+  input: { bot: BotLifecycleFanoutTarget & { ownerUserId: string }; active: boolean },
 ): Promise<void> {
   const { bot, active } = input
   try {
-    const followTargets = await queries.communityBot.listBotChannelFollowTargets(
-      deps.db,
-      bot.id,
-      bot.ownerUserId,
-    )
+    const followTargets = await queries.communityBot.listBotChannelFollowTargets(deps.db, bot.id, bot.ownerUserId)
     if (followTargets.length === 0) return
     const updatedAt = new Date().toISOString()
+    const followBot = active ? { ...bot, image: bot.image ?? null, avatarVersion: bot.avatarVersion ?? 0 } : undefined
     await broadcastDeliveriesSafe(
       deps,
       followTargets.map((target) => ({
@@ -437,7 +447,7 @@ export async function fanOutBotActivationFollowUpdates(
           botId: bot.id,
           state: active ? "following" : "unfollowed",
           updatedAt,
-          bot: active ? bot : undefined,
+          bot: followBot,
         }),
       })),
     )
@@ -449,4 +459,192 @@ export async function fanOutBotActivationFollowUpdates(
       errorCategory: error instanceof Error ? error.name : "NonError",
     })
   }
+}
+
+async function clearPresetsSafe(
+  run: () => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>,
+  route: string,
+  event: string,
+  meta: Record<string, string>,
+) {
+  return withD1Retry(run, { route }).catch((err) => {
+    log.warn(event, { ...meta, route, err: String(err) })
+    return []
+  })
+}
+
+export async function fanOutBotActivation(
+  deps: ApiFanoutDeps,
+  input: {
+    ownerId: string
+    owner?: { name: string; discriminator: string } | null
+    bots: readonly BotLifecycleFanoutTarget[]
+    onlineMachineIds?: ReadonlySet<string>
+    emitFollowUpdates?: boolean
+  },
+): Promise<void> {
+  const { ownerId, bots, onlineMachineIds, emitFollowUpdates } = input
+  if (bots.length === 0) return
+  const owner = input.owner !== undefined
+    ? input.owner
+    : await queries.user.getUserPublic(deps.db, ownerId).catch((err) => {
+        log.warn("bot_activation_owner_lookup_failed", { ownerId, err: String(err) })
+        return null
+      })
+  if (owner) {
+    for (const bot of bots) {
+      if (!bot.machineId) continue
+      await pushBotEventToMachine(deps.env, bot.machineId, {
+        type: "bot:added",
+        botId: bot.id,
+        name: bot.name,
+        discriminator: bot.discriminator,
+        description: bot.description || undefined,
+        ownerName: owner.name,
+        ownerDiscriminator: owner.discriminator,
+      }).catch((err) => {
+        log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
+      })
+    }
+  }
+  const onlineBotIds = onlineMachineIds === undefined
+    ? await queries.communityMachine
+        .getBotPresenceStates(deps.db, bots.map((b) => b.id))
+        .then((res) => res.onlineBotUserIds)
+        .catch((err) => {
+          log.warn("bot_activation_presence_lookup_failed", { ownerId, err: String(err) })
+          return null
+        })
+    : null
+  const onlineIds: string[] = []
+  const runtimeEntries: OwnedBotRuntimeEntry[] = []
+  for (const bot of bots) {
+    const online = onlineMachineIds !== undefined
+      ? Boolean(bot.machineId && onlineMachineIds.has(bot.machineId))
+      : (onlineBotIds?.has(bot.id) ?? false)
+    if (!online) continue
+    onlineIds.push(bot.id)
+    if (bot.machineId) {
+      runtimeEntries.push({ botId: bot.id, machineId: bot.machineId, online: true, state: "idle", clones: [] })
+    }
+  }
+  await Promise.all([
+    onlineIds.length > 0 ? fanOutBotsPresenceUpdate(deps, onlineIds, true, ownerId) : undefined,
+    runtimeEntries.length > 0
+      ? broadcastToUserSafe(deps, ownerId, { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: runtimeEntries })
+      : undefined,
+    ...(emitFollowUpdates
+      ? bots.map((bot) => fanOutBotActivationFollowUpdates(deps, {
+          bot: { ...bot, ownerUserId: bot.ownerUserId ?? ownerId },
+          active: true,
+        }))
+      : []),
+  ])
+}
+
+export async function fanOutBotDeactivation(
+  deps: ApiFanoutDeps,
+  input: { ownerId: string; bot: string | BotLifecycleFanoutTarget; route: string },
+): Promise<void> {
+  const { ownerId, route } = input
+  const botId = typeof input.bot === "string" ? input.bot : input.bot.id
+  try {
+    const bot = typeof input.bot === "string"
+      ? await queries.communityBot.getBotOwnedBy(deps.db, botId, ownerId)
+      : input.bot
+    if (!bot || ("isActive" in bot && bot.isActive)) return
+    const hostMachineId = bot.machineId ?? null
+    if (hostMachineId) {
+      await pushBotEventToMachine(deps.env, hostMachineId, { type: "bot:removed", botId })
+    }
+    const cleared = await clearPresetsSafe(
+      () => queries.communityMachine.clearBotActivityPresetOnDeactivate(deps.db, botId),
+      `${route}:deactivate-preset-clear`,
+      "bot_deactivate_preset_clear_failed",
+      { botId },
+    )
+    await fanOutRemoteLocalClonesTeardown(
+      deps.env, deps.db, ownerId, botId, hostMachineId, { includeHostMachine: false },
+    )
+    const isStillInactive = async () => {
+      const current = await queries.communityBot.getBotOwnedBy(deps.db, botId, ownerId)
+      return Boolean(current && !current.isActive)
+    }
+    if (!(await isStillInactive())) return
+    const botOwnerId = bot.ownerUserId ?? ownerId
+    await Promise.all([
+      cleared.length > 0 ? fanOutStatusUpdate(deps, botId, null, null, botOwnerId) : undefined,
+      fanOutBotsPresenceUpdate(deps, [botId], false, botOwnerId, { shouldBroadcast: isStillInactive }),
+      broadcastToUserSafe(deps, botOwnerId, { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [botId] }),
+      fanOutBotActivationFollowUpdates(deps, { bot: { ...bot, ownerUserId: botOwnerId }, active: false }),
+    ])
+  } catch (err) {
+    log.warn("bot_deactivation_fanout_failed", { botId, route, err: String(err) })
+  }
+}
+
+type MachineDisconnectOpts = { route: string; requireNullLastSeen?: boolean; activeBotsOnly?: boolean }
+
+async function fanOutSingleMachineDisconnect(
+  deps: ApiFanoutDeps,
+  input: MachineDisconnectOpts & { machineId: string; userId: string },
+): Promise<void> {
+  const { machineId, userId, route, requireNullLastSeen, activeBotsOnly } = input
+  const matchesOffline = (cur: { status: string; lastSeenAt: string | null } | null) =>
+    Boolean(cur && cur.status === "offline" && (!requireNullLastSeen || cur.lastSeenAt === null))
+  try {
+    const machine = await queries.communityMachine.getMachineByIdForUser(deps.db, userId, machineId)
+    if (!matchesOffline(machine)) return
+    const [clearedBots, bots] = await Promise.all([
+      clearPresetsSafe(
+        () => queries.communityMachine.clearBotActivityPresetsOnDisconnect(deps.db, machineId),
+        `${route}:disconnect-preset-clear`,
+        "machine_disconnect_preset_clear_failed",
+        { machineId },
+      ),
+      activeBotsOnly
+        ? queries.communityBot.listBotsForMachine(deps.db, machineId)
+        : queries.communityBot.listBotsBoundToMachine(deps.db, machineId, userId),
+    ])
+    const isStillOffline = async () =>
+      matchesOffline(await queries.communityMachine.getMachineByIdForUser(deps.db, userId, machineId))
+    if (!(await isStillOffline())) return
+    await Promise.all([
+      offlineMachineOwnedBotRuntime(deps.env, userId, machineId),
+      broadcastToUserSafe(deps, userId, {
+        type: WS_EVENTS.MACHINE_STATUS,
+        machineId,
+        status: "offline",
+        lastSeenAt: machine!.lastSeenAt ?? new Date().toISOString(),
+      }),
+      clearedBots.length > 0
+        ? mapWithConcurrency(clearedBots, BOT_PRESENCE_ROOM_CONCURRENCY, ({ botUserId }) =>
+            fanOutStatusUpdate(deps, botUserId, null, null, userId))
+        : undefined,
+      fanOutBotsPresenceUpdate(deps, bots.map((b) => b.id), false, userId, { shouldBroadcast: isStillOffline }),
+    ])
+  } catch (err) {
+    log.warn("machine_disconnect_fanout_failed", { machineId, route, err: String(err) })
+  }
+}
+
+export async function fanOutMachineDisconnect(
+  deps: ApiFanoutDeps,
+  input: MachineDisconnectOpts & {
+    machines: ReadonlyArray<{
+      machineId: string
+      userId: string
+      doName?: string | null
+      doNames?: readonly string[]
+    }>
+  },
+): Promise<void> {
+  const { machines, ...opts } = input
+  const uniqueDoNames = [
+    ...new Set(machines.flatMap((m) => [...(m.doName ? [m.doName] : []), ...(m.doNames ?? [])])),
+  ]
+  await forceCloseCommunityMachinesByDoNames(deps.env, uniqueDoNames)
+  const unique = [...new Map(machines.map((m) => [m.machineId, m])).values()]
+  await mapWithConcurrency(unique, BOT_PRESENCE_ROOM_CONCURRENCY, ({ machineId, userId }) =>
+    fanOutSingleMachineDisconnect(deps, { ...opts, machineId, userId }))
 }

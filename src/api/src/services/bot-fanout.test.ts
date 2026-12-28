@@ -3,13 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   broadcastToUsers: vi.fn(async () => undefined),
+  broadcastToUserSafe: vi.fn(async () => undefined),
   broadcastSplitBotProfileUpdate: vi.fn(async () => undefined),
   broadcastDeliveriesSafe: vi.fn(async () => undefined),
   buildBotFollowUpdateEvent: vi.fn((args: unknown) => args),
+  fanOutStatusUpdate: vi.fn(async () => undefined),
   fanOutToChannel: vi.fn(async () => undefined),
   fanOutToServerMembers: vi.fn(async () => undefined),
   fanOutToUsers: vi.fn(async () => undefined),
   getProfileAudience: vi.fn<() => Promise<string[]>>(async () => []),
+  pushBotEventToMachine: vi.fn(async () => ({ sent: 1 })),
+  fanOutRemoteLocalClonesTeardown: vi.fn(async () => undefined),
+  forceCloseCommunityMachinesByDoNames: vi.fn(async () => undefined),
+  offlineMachineOwnedBotRuntime: vi.fn(async () => undefined),
   syncServerRoomPresence: vi.fn(async () => undefined),
   listMemberUserIds: vi.fn<() => Promise<string[]>>(),
   listServerIdsForUsers: vi.fn<() => Promise<Map<string, string[]>>>(async () => new Map()),
@@ -19,14 +25,35 @@ const mocks = vi.hoisted(() => ({
   getFriendUserIds: vi.fn<() => Promise<string[]>>(),
   getVisibleBotCoMemberUserIds: vi.fn<() => Promise<string[]>>(),
   listBotChannelFollowTargets: vi.fn<() => Promise<Array<{ channelId: string; serverId: string | null }>>>(),
+  getBotOwnedBy: vi.fn(),
+  listBotsForMachine: vi.fn<() => Promise<Array<{ id: string }>>>(async () => []),
+  listBotsBoundToMachine: vi.fn<() => Promise<Array<{ id: string }>>>(async () => []),
+  getBotPresenceStates: vi.fn(),
+  clearBotActivityPresetOnDeactivate: vi.fn<
+    () => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>
+  >(async () => []),
+  clearBotActivityPresetsOnDisconnect: vi.fn<
+    () => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>
+  >(async () => []),
+  getMachineByIdForUser: vi.fn(),
   syncOwnerScheduleAlarm: vi.fn(async () => undefined),
   getUserInternal: vi.fn(),
+  getUserPublic: vi.fn(),
   getProfile: vi.fn(),
   isBotHidden: vi.fn(),
 }))
 
 vi.mock("./broadcast", () => ({
   broadcastToUsers: mocks.broadcastToUsers,
+}))
+
+vi.mock("./bot-push", () => ({
+  pushBotEventToMachine: mocks.pushBotEventToMachine,
+  fanOutRemoteLocalClonesTeardown: mocks.fanOutRemoteLocalClonesTeardown,
+}))
+
+vi.mock("./machine-disconnect", () => ({
+  forceCloseCommunityMachinesByDoNames: mocks.forceCloseCommunityMachinesByDoNames,
 }))
 
 vi.mock("./actor-egress", () => ({
@@ -38,13 +65,16 @@ vi.mock("./daemon-im-audit", () => ({
 }))
 
 vi.mock("./presence", () => ({
+  offlineMachineOwnedBotRuntime: mocks.offlineMachineOwnedBotRuntime,
   syncServerRoomPresence: mocks.syncServerRoomPresence,
 }))
 
 vi.mock("./fanout", () => ({
   broadcastDeliveriesSafe: mocks.broadcastDeliveriesSafe,
   broadcastSplitBotProfileUpdate: mocks.broadcastSplitBotProfileUpdate,
+  broadcastToUserSafe: mocks.broadcastToUserSafe,
   buildBotFollowUpdateEvent: mocks.buildBotFollowUpdateEvent,
+  fanOutStatusUpdate: mocks.fanOutStatusUpdate,
   fanOutToChannel: mocks.fanOutToChannel,
   fanOutToServerMembers: mocks.fanOutToServerMembers,
   fanOutToUsers: mocks.fanOutToUsers,
@@ -57,6 +87,7 @@ vi.mock("@alook/shared/db", () => ({
   queries: {
     user: {
       getUserInternal: mocks.getUserInternal,
+      getUserPublic: mocks.getUserPublic,
     },
     communityUserProfile: {
       getProfile: mocks.getProfile,
@@ -67,7 +98,16 @@ vi.mock("@alook/shared/db", () => ({
       getVisibleBotCoMemberUserIds: mocks.getVisibleBotCoMemberUserIds,
     },
     communityBot: {
+      getBotOwnedBy: mocks.getBotOwnedBy,
       listBotChannelFollowTargets: mocks.listBotChannelFollowTargets,
+      listBotsForMachine: mocks.listBotsForMachine,
+      listBotsBoundToMachine: mocks.listBotsBoundToMachine,
+    },
+    communityMachine: {
+      getBotPresenceStates: mocks.getBotPresenceStates,
+      clearBotActivityPresetOnDeactivate: mocks.clearBotActivityPresetOnDeactivate,
+      clearBotActivityPresetsOnDisconnect: mocks.clearBotActivityPresetsOnDisconnect,
+      getMachineByIdForUser: mocks.getMachineByIdForUser,
     },
     communityFriendship: {
       getFriendUserIds: mocks.getFriendUserIds,
@@ -78,9 +118,12 @@ vi.mock("@alook/shared/db", () => ({
 
 import {
   buildBotSoftDeleteFanoutTasks,
+  fanOutBotActivation,
   fanOutBotActivationFollowUpdates,
+  fanOutBotDeactivation,
   fanOutBotPresenceUpdate,
   fanOutBotsPresenceUpdate,
+  fanOutMachineDisconnect,
   fanOutMaskedBotProfileToViewerIfHidden,
   fanOutServerBotVisibilityToggle,
 } from "./bot-fanout"
@@ -373,5 +416,215 @@ describe("fanOutBotPresenceUpdate", () => {
     vi.clearAllMocks()
     mocks.listDirectPresencePeersForUsers.mockRejectedValueOnce(new Error("d1 timeout"))
     await expect(fanOutBotsPresenceUpdate(deps, ["bot_1"], false, "u_owner")).resolves.toBeUndefined()
+  })
+})
+
+describe("unified lifecycle fanout exits", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.listBotChannelFollowTargets.mockResolvedValue([])
+    mocks.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
+    mocks.listServerIdsForUsers.mockResolvedValue(new Map())
+    mocks.clearBotActivityPresetOnDeactivate.mockResolvedValue([])
+    mocks.clearBotActivityPresetsOnDisconnect.mockResolvedValue([])
+  })
+
+  it("buildBotSoftDeleteFanoutTasks prepends remote-clones teardown when requested", async () => {
+    const tasks = buildBotSoftDeleteFanoutTasks(deps, {
+      botId: "bot_1",
+      ownerId: "u_owner",
+      snapshot: {
+        priorMemberships: [],
+        priorFollows: [],
+        priorGroupDmChannelIds: [],
+        priorDirectPeers: [],
+        priorScheduleEventIds: [],
+      },
+      teardownRemoteLocalClones: { hostMachineId: "m_host" },
+    })
+    for (const task of tasks) await task()
+    expect(mocks.fanOutRemoteLocalClonesTeardown).toHaveBeenCalledWith(
+      deps.env,
+      deps.db,
+      "u_owner",
+      "bot_1",
+      "m_host",
+      { includeHostMachine: false },
+    )
+  })
+
+  it("fanOutBotDeactivation enforces isStillInactive, handles machineId=null presence, and fails open on errors", async () => {
+    const botBase = {
+      id: "bot_1",
+      name: "Helper",
+      discriminator: "0001",
+      image: null,
+      avatarVersion: 1,
+      ownerUserId: "u_owner",
+      machineId: null as string | null,
+      isActive: false,
+    }
+
+    // String botId: missing or still active skips all fanout
+    mocks.getBotOwnedBy.mockResolvedValueOnce(null)
+    await fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: "bot_missing", route: "test" })
+    mocks.getBotOwnedBy.mockResolvedValueOnce({ ...botBase, isActive: true })
+    await fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: "bot_1", route: "test" })
+    expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+
+    // machineId === null skips bot:removed push, STILL broadcasts offline presence & runtime & status clear
+    mocks.getBotOwnedBy.mockResolvedValue({ ...botBase, machineId: null, isActive: false })
+    mocks.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([
+      { botUserId: "bot_1", statusEmoji: null, statusText: null },
+    ])
+    mocks.listServerIdsForUsers.mockResolvedValueOnce(new Map([["bot_1", ["srv_1"]]]))
+    await fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: "bot_1", route: "test" })
+    expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+    expect(mocks.fanOutStatusUpdate).toHaveBeenCalledWith(deps, "bot_1", null, null, "u_owner")
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(deps.env, ["srv_1"], ["bot_1"], false)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(deps, "u_owner", {
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [],
+      removedBotIds: ["bot_1"],
+    })
+
+    // isStillInactive race guard: bot reactivated mid-flight aborts status/presence/runtime broadcasts
+    vi.clearAllMocks()
+    mocks.getBotOwnedBy
+      .mockResolvedValueOnce({ ...botBase, machineId: "m_1", isActive: false })
+      .mockResolvedValueOnce({ ...botBase, machineId: "m_1", isActive: true })
+    mocks.clearBotActivityPresetOnDeactivate.mockResolvedValueOnce([
+      { botUserId: "bot_1", statusEmoji: null, statusText: null },
+    ])
+    await fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: "bot_1", route: "test" })
+    expect(mocks.pushBotEventToMachine).toHaveBeenCalledWith(deps.env, "m_1", {
+      type: "bot:removed",
+      botId: "bot_1",
+    })
+    expect(mocks.fanOutStatusUpdate).not.toHaveBeenCalled()
+    expect(mocks.broadcastToUserSafe).not.toHaveBeenCalled()
+    expect(mocks.syncServerRoomPresence).not.toHaveBeenCalled()
+
+    // Preset clear failure fails open; unexpected outer lookup error is swallowed
+    vi.clearAllMocks()
+    mocks.getBotOwnedBy.mockResolvedValue({ ...botBase, machineId: null, isActive: false })
+    mocks.clearBotActivityPresetOnDeactivate.mockRejectedValueOnce(new Error("d1_busy"))
+    await fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: botBase, route: "test" })
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(deps, "u_owner", {
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [],
+      removedBotIds: ["bot_1"],
+    })
+
+    vi.clearAllMocks()
+    mocks.getBotOwnedBy.mockRejectedValueOnce(new Error("fatal_d1"))
+    await expect(
+      fanOutBotDeactivation(deps, { ownerId: "u_owner", bot: "bot_1", route: "test" }),
+    ).resolves.toBeUndefined()
+  })
+
+  it("fanOutBotActivation resolves owner/online state, emits follow updates, and isolates transient errors", async () => {
+    await fanOutBotActivation(deps, { ownerId: "u_owner", bots: [] })
+    expect(mocks.getUserPublic).not.toHaveBeenCalled()
+
+    mocks.getUserPublic.mockResolvedValueOnce({ name: "Alice", discriminator: "0001" })
+    mocks.getBotPresenceStates.mockResolvedValueOnce({
+      onlineBotUserIds: new Set(["bot_1"]),
+    })
+    mocks.listBotChannelFollowTargets.mockResolvedValueOnce([{ channelId: "ch_1", serverId: "srv_1" }])
+    await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      bots: [
+        { id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1", description: "bio" },
+        { id: "bot_2", name: "B", discriminator: "0002", machineId: null },
+      ],
+      emitFollowUpdates: true,
+    })
+    expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(1)
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledWith(deps, "u_owner", {
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [{ botId: "bot_1", machineId: "m_1", online: true, state: "idle", clones: [] }],
+    })
+    expect(mocks.broadcastDeliveriesSafe).toHaveBeenCalledTimes(1)
+
+    // Error resilience: owner lookup, push, and presence lookup failures never reject
+    vi.clearAllMocks()
+    mocks.getUserPublic.mockRejectedValueOnce(new Error("owner_err"))
+    mocks.getBotPresenceStates.mockRejectedValueOnce(new Error("presence_err"))
+    await expect(
+      fanOutBotActivation(deps, {
+        ownerId: "u_owner",
+        bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
+      }),
+    ).resolves.toBeUndefined()
+
+    vi.clearAllMocks()
+    mocks.pushBotEventToMachine.mockRejectedValueOnce(new Error("push_err"))
+    await fanOutBotActivation(deps, {
+      ownerId: "u_owner",
+      owner: { name: "Alice", discriminator: "0001" },
+      bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
+      onlineMachineIds: new Set(["m_1"]),
+    })
+    expect(mocks.broadcastToUserSafe).toHaveBeenCalledTimes(1)
+  })
+
+  it("fanOutMachineDisconnect enforces offline/null-lastSeen guards, deduplicates, and isolates errors", async () => {
+    mocks.getMachineByIdForUser.mockResolvedValue({ id: "m_1", status: "offline", lastSeenAt: null })
+    mocks.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+      { botUserId: "bot_1", statusEmoji: null, statusText: null },
+    ])
+    mocks.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
+    await fanOutMachineDisconnect(deps, {
+      machines: [
+        { machineId: "m_1", userId: "u_owner", doName: "do_a", doNames: ["do_b", "do_a"] },
+        { machineId: "m_1", userId: "u_owner", doName: "do_b" },
+      ],
+      route: "daemon-activate",
+      requireNullLastSeen: true,
+      activeBotsOnly: true,
+    })
+    expect(mocks.forceCloseCommunityMachinesByDoNames).toHaveBeenCalledWith(deps.env, ["do_a", "do_b"])
+    expect(mocks.listBotsForMachine).toHaveBeenCalledTimes(1)
+    expect(mocks.offlineMachineOwnedBotRuntime).toHaveBeenCalledWith(deps.env, "u_owner", "m_1")
+    expect(mocks.fanOutStatusUpdate).toHaveBeenCalledWith(deps, "bot_1", null, null, "u_owner")
+
+    // requireNullLastSeen rejects non-null lastSeenAt; mid-flight reconnect aborts fanout
+    vi.clearAllMocks()
+    mocks.getMachineByIdForUser.mockResolvedValueOnce({
+      id: "m_1",
+      status: "offline",
+      lastSeenAt: "2026-12-28T00:00:00.000Z",
+    })
+    await fanOutMachineDisconnect(deps, {
+      machines: [{ machineId: "m_1", userId: "u_owner" }],
+      route: "daemon-activate",
+      requireNullLastSeen: true,
+    })
+    expect(mocks.offlineMachineOwnedBotRuntime).not.toHaveBeenCalled()
+
+    vi.clearAllMocks()
+    mocks.getMachineByIdForUser
+      .mockResolvedValueOnce({ id: "m_2", status: "offline", lastSeenAt: "2026-12-28T00:00:00.000Z" })
+      .mockResolvedValueOnce({ id: "m_2", status: "online", lastSeenAt: "2026-12-28T00:01:00.000Z" })
+    mocks.clearBotActivityPresetsOnDisconnect.mockRejectedValueOnce(new Error("d1_busy"))
+    mocks.listBotsBoundToMachine.mockResolvedValueOnce([{ id: "bot_2" }])
+    await fanOutMachineDisconnect(deps, {
+      machines: [{ machineId: "m_2", userId: "u_owner" }],
+      route: "billing-reconcile",
+    })
+    expect(mocks.listBotsBoundToMachine).toHaveBeenCalledWith(deps.db, "m_2", "u_owner")
+    expect(mocks.offlineMachineOwnedBotRuntime).not.toHaveBeenCalled()
+
+    // Unexpected outer error per machine is swallowed cleanly
+    vi.clearAllMocks()
+    mocks.getMachineByIdForUser.mockRejectedValueOnce(new Error("d1_down"))
+    await expect(
+      fanOutMachineDisconnect(deps, {
+        machines: [{ machineId: "m_err", userId: "u_owner" }],
+        route: "billing-reconcile",
+      }),
+    ).resolves.toBeUndefined()
   })
 })

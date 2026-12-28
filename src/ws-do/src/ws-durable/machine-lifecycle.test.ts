@@ -31,6 +31,8 @@ import {
   resetHarness,
   sendWsJson,
 } from "./test-harness"
+import { markIdentityOffline } from "./machine-lifecycle"
+import { createMachineRuntimeSyncState, type WsDurableContext } from "./internal"
 
 const HANDLE_KEY = "community-machine-handle"
 const IDENTITY_KEY = "community-machine-identity"
@@ -1890,6 +1892,80 @@ describe("WebSocketDurableObject", () => {
         mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
         await durable.alarm()
         expect(ws1.close).not.toHaveBeenCalled()
+      }
+    })
+
+    it("gates clearLocalOnStaleFlip inside markIdentityOffline on stale_epoch, replacement socket, and forceCloseGen", async () => {
+      const makeCtx = (initialSockets: WebSocket[] = []) => {
+        let sockets = initialSockets
+        const store = new Map<string, unknown>()
+        const identity = { userId: "u_1", machineId: "cm_1", credentialHash: "hash-stale" }
+        store.set(IDENTITY_KEY, identity)
+        store.set(HANDLE_KEY, { userId: "u_1", machineId: "cm_1" })
+        const sync = createMachineRuntimeSyncState()
+        const ctx = {
+          ctx: {
+            getWebSockets: () => sockets,
+            storage: {
+              get: vi.fn(async (k: string) => store.get(k)),
+              put: vi.fn(async (k: string, v: unknown) => { store.set(k, v) }),
+              delete: vi.fn(async (k: string) => store.delete(k)),
+              getAlarm: vi.fn(async () => null),
+              setAlarm: vi.fn(async () => undefined),
+              deleteAlarm: vi.fn(async () => undefined),
+            },
+          },
+          env: { DB: {} },
+          log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+          machineRuntimeSync: sync,
+          machineIdentityCache: { value: identity },
+          pendingTunnels: new Map(),
+          pendingRestarts: new Map(),
+        } as unknown as WsDurableContext
+        return { ctx, store, sync, identity, setSockets: (next: WebSocket[]) => { sockets = next } }
+      }
+
+      // 1. Default clearLocalOnStaleFlip=false preserves local identity/handle on stale_epoch.
+      const keep = makeCtx()
+      mockMarkMachineOffline.mockResolvedValueOnce(null)
+      expect(await markIdentityOffline(keep.ctx, keep.identity, "close")).toBe(false)
+      expect(keep.store.has(IDENTITY_KEY)).toBe(true)
+      expect(keep.store.has(HANDLE_KEY)).toBe(true)
+
+      // 2. clearLocalOnStaleFlip=true clears local lifecycle on stale_epoch (no pending offline + invalid cred).
+      const cleared = makeCtx()
+      mockMarkMachineOffline.mockResolvedValueOnce(null)
+      expect(await markIdentityOffline(cleared.ctx, cleared.identity, "close", undefined, {
+        clearLocalOnStaleFlip: true,
+      })).toBe(false)
+      expect(cleared.store.has(IDENTITY_KEY)).toBe(false)
+      expect(cleared.store.has(HANDLE_KEY)).toBe(false)
+
+      const rotated = makeCtx()
+      rotated.sync.pendingOfflineLastSeenAt = "2026-12-28T00:00:00.000Z"
+      mockMarkMachineOffline.mockResolvedValueOnce(null)
+      mockFindCredentialByHash.mockResolvedValueOnce(null)
+      expect(await markIdentityOffline(rotated.ctx, rotated.identity, "expire", undefined, {
+        clearLocalOnStaleFlip: true,
+      })).toBe(false)
+      expect(rotated.store.has(IDENTITY_KEY)).toBe(false)
+      expect(rotated.sync.pendingOfflineLastSeenAt).toBeNull()
+
+      // 3. Replacement socket attaching mid-D1 or forceCloseGen bump suppresses stale-flip local clear.
+      for (const mode of ["replacement", "forceClose"] as const) {
+        const guarded = makeCtx()
+        let releaseD1!: () => void
+        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((r) => { releaseD1 = () => r(null) }))
+        const pending = markIdentityOffline(guarded.ctx, guarded.identity, "close", undefined, {
+          clearLocalOnStaleFlip: true,
+        })
+        await vi.waitFor(() => expect(releaseD1).toBeTypeOf("function"))
+        if (mode === "replacement") guarded.setSockets([createMachineSocket() as unknown as WebSocket])
+        else guarded.sync.forceCloseGen += 1
+        releaseD1()
+        expect(await pending).toBe(false)
+        expect(guarded.store.has(IDENTITY_KEY)).toBe(true)
+        expect(guarded.store.has(HANDLE_KEY)).toBe(true)
       }
     })
   })

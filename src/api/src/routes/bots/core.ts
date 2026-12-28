@@ -22,9 +22,9 @@ import { validateJson } from "../../middleware/validation"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "../../services/media-cleanup"
 import {
   buildBotSoftDeleteFanoutTasks,
-  fanOutBotActivationFollowUpdates,
+  fanOutBotActivation,
+  fanOutBotDeactivation,
   fanOutBotIdentityUpdate,
-  fanOutBotPresenceUpdate,
   fanOutBotProfileUpdate,
   snapshotBotSoftDeleteTargets,
 } from "../../services/bot-fanout"
@@ -41,10 +41,7 @@ import {
 } from "../../services/bot-push-commands"
 import { BULK_BROADCAST_MAX_ACTIVE } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
-import {
-  broadcastToUserSafe,
-  fanOutStatusUpdate,
-} from "../../services/fanout"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { fetchOwnedBotRuntime } from "../../services/presence"
 import { scheduleCommunityMediaCleanup } from "../../services/media-cleanup"
 import { generateApiId } from "../../services/member-dto"
@@ -522,6 +519,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       botId: id,
       ownerId: authUser.userId,
       snapshot: deleteSnapshot,
+      teardownRemoteLocalClones: { hostMachineId: before.machineId },
     })
     if (fanoutTasks.length > 0) {
       const fanoutWork = runBoundedTasks(fanoutTasks, DELETE_FANOUT_MAX_ACTIVE)
@@ -539,9 +537,6 @@ export const botsCoreRoutes = new Hono<AppEnv>()
         reason: "deleted",
       })
     }
-    await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, id, before.machineId, {
-      includeHostMachine: false,
-    })
 
     return new Response(null, { status: 204 })
   })
@@ -574,95 +569,17 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       const changed = result.state === "updated"
       if (changed) {
         const fanoutDeps = makeFanoutDeps(c, db)
-        if (body.active) {
-          try {
-            const owner = await queries.user.getUserPublic(db, authUser.userId)
-            if (owner && result.bot.machineId) {
-              await pushBotEventToMachine(c.env, result.bot.machineId, {
-                type: "bot:added",
-                botId: result.bot.id,
-                name: result.bot.name,
-                discriminator: result.bot.discriminator,
-                description: result.bot.description || undefined,
-                ownerName: owner.name,
-                ownerDiscriminator: owner.discriminator,
-              })
-            }
-            if (await queries.communityMachine.isBotOnline(db, result.bot.id)) {
-              await fanOutBotPresenceUpdate(
-                fanoutDeps,
-                result.bot.id,
-                true,
-                result.bot.ownerUserId,
-              )
-              if (result.bot.machineId) {
-                await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
-                  type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-                  bots: [{
-                    botId: result.bot.id,
-                    machineId: result.bot.machineId,
-                    online: true,
-                    state: "idle",
-                    clones: [],
-                  }],
-                })
-              }
-            }
-            await fanOutBotActivationFollowUpdates(fanoutDeps, {
+        await (body.active
+          ? fanOutBotActivation(fanoutDeps, {
+              ownerId: authUser.userId,
+              bots: [result.bot],
+              emitFollowUpdates: true,
+            })
+          : fanOutBotDeactivation(fanoutDeps, {
+              ownerId: authUser.userId,
               bot: result.bot,
-              active: true,
-            })
-          } catch (err) {
-            log.warn("bot_activation_post_commit_delivery_failed", {
-              botId: result.bot.id,
-              err: String(err),
-            })
-          }
-        } else {
-          if (result.bot.machineId) {
-            await pushBotEventToMachine(c.env, result.bot.machineId, {
-              type: "bot:removed",
-              botId: result.bot.id,
-            })
-          }
-          let statusCleared = false
-          try {
-            const cleared = await withD1Retry(
-              () => queries.communityMachine.clearBotActivityPresetOnDeactivate(db, result.bot.id),
-              { route: "bots-core:deactivate-preset-clear" },
-            )
-            statusCleared = cleared.length > 0
-          } catch (err) {
-            log.warn("bot_deactivate_preset_clear_failed", {
-              botId: result.bot.id,
-              err: String(err),
-            })
-          }
-          if (statusCleared) {
-            await fanOutStatusUpdate(
-              fanoutDeps,
-              result.bot.id,
-              null,
-              null,
-              result.bot.ownerUserId,
-            )
-          }
-          if (result.bot.machineId) {
-            await fanOutBotPresenceUpdate(fanoutDeps, result.bot.id, false, result.bot.ownerUserId)
-          }
-          await fanOutRemoteLocalClonesTeardown(c.env, db, authUser.userId, result.bot.id, result.bot.machineId, {
-            includeHostMachine: false,
-          })
-          await broadcastToUserSafe(fanoutDeps, result.bot.ownerUserId, {
-            type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-            bots: [],
-            removedBotIds: [result.bot.id],
-          })
-          await fanOutBotActivationFollowUpdates(fanoutDeps, {
-            bot: result.bot,
-            active: false,
-          })
-        }
+              route: "bots-core",
+            }))
       }
 
       return c.json(

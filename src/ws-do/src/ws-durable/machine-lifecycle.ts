@@ -223,11 +223,18 @@ async function runMarkIdentityOffline(
   offlineSeq: number,
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
   startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0,
+  clearLocalOnStaleFlip = false,
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
   const isForceClosed = () => Boolean(sync && sync.forceCloseGen !== startForceCloseGen)
   const hasReplacement = () =>
     hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)
+  const handleStaleFlip = async (): Promise<false> => {
+    if (clearLocalOnStaleFlip && !isForceClosed() && !hasReplacement()) {
+      await clearLocalMachineLifecycle(context)
+    }
+    return false
+  }
   const isSuperseded = () =>
     hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets, true)
     || Boolean(sync && offlineSeq > 0 && sync.latestReadySeq > offlineSeq)
@@ -243,7 +250,7 @@ async function runMarkIdentityOffline(
   let lastSeenAt: string
   if (result.type === "stale_epoch") {
     const pendingLastSeenAt = sync?.pendingOfflineLastSeenAt ?? null
-    if (!pendingLastSeenAt) return false
+    if (!pendingLastSeenAt) return handleStaleFlip()
     const activeCred = await queries.communityMachine.findCredentialByHash(
       db,
       identity.credentialHash,
@@ -258,7 +265,7 @@ async function runMarkIdentityOffline(
         sync.offlineRetryCount = 0
         await persistMachinePendingSync(context)
       }
-      return false
+      return handleStaleFlip()
     }
     lastSeenAt = pendingLastSeenAt
   } else {
@@ -361,7 +368,11 @@ export async function markIdentityOffline(
   identity: CommunityMachineIdentity,
   cause: "close" | "expire",
   excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
-  options?: { readonly serializeOnFrameQueue?: boolean; readonly startForceCloseGen?: number },
+  options?: {
+    readonly serializeOnFrameQueue?: boolean
+    readonly startForceCloseGen?: number
+    readonly clearLocalOnStaleFlip?: boolean
+  },
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
   const startForceCloseGen = options?.startForceCloseGen ?? (sync?.forceCloseGen ?? 0)
@@ -373,7 +384,9 @@ export async function markIdentityOffline(
     sync.latestOfflineSeq = offlineSeq
   }
   const run = () =>
-    runMarkIdentityOffline(context, identity, cause, offlineSeq, excludeSockets, startForceCloseGen)
+    runMarkIdentityOffline(
+      context, identity, cause, offlineSeq, excludeSockets, startForceCloseGen, options?.clearLocalOnStaleFlip,
+    )
   if (options?.serializeOnFrameQueue === false) return run()
   return enqueueMachineRuntimeTask(sync, "frameQueue", run)
 }
@@ -433,23 +446,11 @@ export async function handleCommunityMachineClose(
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
   clearPendingTunnels(context)
   try {
-    const flipped = await markIdentityOffline(
-      context,
-      identity,
-      "close",
-      closingSocket,
-      { startForceCloseGen },
-    )
-    if (isForceClosed()) return
-    if (!flipped) {
-      // The guarded row belongs to a newer credential (or is already
-      // offline), so this close is terminal for the old DO identity unless a
-      // replacement socket connected while the D1 transition was in flight.
-      if (!hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) {
-        await clearLocalMachineLifecycle(context)
-      }
-      return
-    }
+    const flipped = await markIdentityOffline(context, identity, "close", closingSocket, {
+      startForceCloseGen,
+      clearLocalOnStaleFlip: true,
+    })
+    if (isForceClosed() || !flipped) return
   } catch (err) {
     context.log.warn("session close transition failed", { err: String(err) })
     if (!isForceClosed()) {
@@ -636,21 +637,11 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   if (isForceClosed()) return
   if ((expiredMachineSocket || Boolean(sync?.pendingOfflineLastSeenAt)) && identity) {
     try {
-      const flipped = await markIdentityOffline(
-        context,
-        identity,
-        "expire",
-        expiredSockets,
-        { startForceCloseGen },
-      )
+      await markIdentityOffline(context, identity, "expire", expiredSockets, {
+        startForceCloseGen,
+        clearLocalOnStaleFlip: true,
+      })
       if (isForceClosed()) return
-      if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
-        // A guarded no-op means this credential no longer owns the D1 row
-        // (or another actor already won the offline transition). Forget only
-        // this DO's stale lifecycle state; do not broadcast over the current
-        // credential's presence.
-        await clearLocalMachineLifecycle(context)
-      }
     } catch (err) {
       context.log.warn("session expiry transition failed", { err: String(err) })
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
@@ -689,28 +680,17 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   const elapsed = now - lastSeen
   if (elapsed >= COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS) {
     if (identity) {
-      let flipped: boolean
       try {
-        flipped = await markIdentityOffline(
-          context,
-          identity,
-          "expire",
-          undefined,
-          { startForceCloseGen },
-        )
+        await markIdentityOffline(context, identity, "expire", undefined, {
+          startForceCloseGen,
+          clearLocalOnStaleFlip: true,
+        })
       } catch (err) {
         context.log.warn("stale session expiry transition failed", { err: String(err) })
         await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
         return
       }
       if (isForceClosed()) return
-      // This is the legacy no-socket stale-row cleanup path. Once its D1
-      // observation is stale, drop the local lifecycle record even when the
-      // guarded flip was already won elsewhere. A thrown update is transient
-      // and retains the identity for the retry path above.
-      if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
-        await clearLocalMachineLifecycle(context)
-      }
     } else {
       await publishMachinePresence(
         context,

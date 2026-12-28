@@ -28,19 +28,16 @@ import {
   tokenUsageCapability,
   utcDayKey,
   utcDayKeyDaysAgo,
-  WS_EVENTS,
   type BotTriggerRequestAction,
   type BotTriggerStoredResult,
   type DailyUsageBreakdownEntry,
   type DailyUsageMetric,
-  type OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
-import { fanOutBotPresenceUpdate } from "./bot-fanout"
+import { fanOutBotActivation } from "./bot-fanout"
 import { pushBotEventToMachine } from "./bot-push"
-import { broadcastToUserSafe } from "./fanout"
 import { generateApiId } from "./member-dto"
 import type { ApiEnv } from "../types"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -208,65 +205,10 @@ export async function completeBotCreation(
     }
   }
 
-  for (const bot of bots) {
-    try {
-      await pushBotEventToMachine(env, bot.machineId, {
-        type: "bot:added",
-        botId: bot.id,
-        name: bot.name,
-        discriminator: bot.discriminator,
-        description: bot.description || undefined,
-        ownerName: owner.name,
-        ownerDiscriminator: owner.discriminator,
-      })
-    } catch {
-      // Best-effort daemon notify.
-    }
-  }
-
-  let onlineBotIds: ReadonlySet<string> | null = null
-  if (options.onlineMachineIds === undefined && bots.length > 0) {
-    try {
-      const presence = await queries.communityMachine.getBotPresenceStates(
-        db,
-        bots.map((bot) => bot.id),
-      )
-      onlineBotIds = presence.onlineBotUserIds
-    } catch {
-      // Best-effort online lookup for newly created bots.
-    }
-  }
-
-  const onlineRuntimeEntries: OwnedBotRuntimeEntry[] = []
-  const fanoutDeps = { env, db }
-  for (const bot of bots) {
-    const online = options.onlineMachineIds !== undefined
-      ? options.onlineMachineIds.has(bot.machineId)
-      : (onlineBotIds?.has(bot.id) ?? false)
-    if (!online) continue
-    onlineRuntimeEntries.push({
-      botId: bot.id,
-      machineId: bot.machineId,
-      online: true,
-      state: "idle",
-      clones: [],
-    })
-    try {
-      await fanOutBotPresenceUpdate(fanoutDeps, bot.id, true, ownerId)
-    } catch {
-      // Best-effort presence update for newly created online bots.
-    }
-  }
-  if (onlineRuntimeEntries.length > 0) {
-    try {
-      await broadcastToUserSafe(fanoutDeps, ownerId, {
-        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-        bots: onlineRuntimeEntries,
-      })
-    } catch {
-      // Best-effort owner bot runtime upsert.
-    }
-  }
+  await fanOutBotActivation(
+    { env, db },
+    { ownerId, owner, bots, onlineMachineIds: options.onlineMachineIds },
+  )
 
   if (greet) {
     for (const bot of bots) {
