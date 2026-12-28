@@ -14,29 +14,55 @@ func mobilePushValidTargetId(_ value: String) -> Bool {
   return mobilePushSafeId.firstMatch(in: value, range: range)?.range == range
 }
 
+func mobilePushParsePositiveSeq(_ value: Any?) -> Int? {
+  guard let value = value else { return nil }
+  if let number = value as? NSNumber {
+    if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+    let doubleValue = number.doubleValue
+    let intValue = number.intValue
+    guard doubleValue.isFinite, doubleValue == Double(intValue), intValue > 0 else { return nil }
+    return intValue
+  }
+  if let text = value as? String {
+    guard !text.isEmpty, text.first != "0", text.allSatisfy({ $0.isASCII && $0.isNumber }),
+          let parsed = Int(text), parsed > 0
+    else { return nil }
+    return parsed
+  }
+  return nil
+}
+
 struct MobilePushRoute: Codable, Equatable {
   let notificationId: String
   let messageId: String
   let targetId: String
   let viewerUserId: String?
+  let serverId: String?
+  let seq: Int?
 
   init(
     notificationId: String,
     messageId: String,
     targetId: String,
-    viewerUserId: String? = nil
+    viewerUserId: String? = nil,
+    serverId: String? = nil,
+    seq: Int? = nil
   ) {
     self.notificationId = notificationId
     self.messageId = messageId
     self.targetId = targetId
     self.viewerUserId = viewerUserId
+    self.serverId = serverId
+    self.seq = seq
   }
 
   static func create(
     notificationId: String?,
     messageId: String?,
     targetId: String?,
-    viewerUserId: String? = nil
+    viewerUserId: String? = nil,
+    serverId: String? = nil,
+    seq: Int? = nil
   ) -> MobilePushRoute? {
     guard let notificationId = notificationId,
           let messageId = messageId,
@@ -45,29 +71,64 @@ struct MobilePushRoute: Codable, Equatable {
           uuid.uuidString.lowercased() == notificationId.lowercased(),
           matchesSafeId(messageId),
           matchesSafeId(targetId),
-          viewerUserId == nil || matchesSafeId(viewerUserId!)
+          viewerUserId == nil || matchesSafeId(viewerUserId!),
+          serverId == nil || matchesSafeId(serverId!),
+          seq == nil || seq! > 0
     else { return nil }
     return MobilePushRoute(
       notificationId: uuid.uuidString.lowercased(),
       messageId: messageId,
       targetId: targetId,
-      viewerUserId: viewerUserId
+      viewerUserId: viewerUserId,
+      serverId: serverId,
+      seq: seq
     )
   }
 
   static func from(_ values: [AnyHashable: Any]) -> MobilePushRoute? {
     let viewerUserId = values["viewerUserId"]
     guard viewerUserId == nil || viewerUserId is String else { return nil }
+    let serverId = values["serverId"]
+    guard serverId == nil || serverId is String else { return nil }
+    let rawSeq = values["seq"]
+    let parsedSeq: Int?
+    if rawSeq == nil {
+      parsedSeq = nil
+    } else {
+      guard let validSeq = mobilePushParsePositiveSeq(rawSeq) else { return nil }
+      parsedSeq = validSeq
+    }
     return create(
       notificationId: values["notificationId"] as? String,
       messageId: values["messageId"] as? String,
       targetId: values["targetId"] as? String,
-      viewerUserId: viewerUserId as? String
+      viewerUserId: viewerUserId as? String,
+      serverId: serverId as? String,
+      seq: parsedSeq
     )
   }
 
   private static func matchesSafeId(_ value: String) -> Bool {
     mobilePushValidTargetId(value)
+  }
+}
+
+func mobilePushDeliveredNotificationIdentifiersForId(
+  notificationId: String,
+  delivered: [(String, [AnyHashable: Any])]
+) -> [String] {
+  guard let uuid = UUID(uuidString: notificationId),
+        uuid.uuidString.lowercased() == notificationId.lowercased()
+  else { return [] }
+  let normalized = uuid.uuidString.lowercased()
+  return delivered.compactMap { identifier, userInfo in
+    if identifier.lowercased() == normalized {
+      return identifier
+    }
+    if MobilePushRoute.from(userInfo)?.notificationId == normalized {
+      return identifier
+    }
+    return nil
   }
 }
 
@@ -176,10 +237,7 @@ final class MobilePushStore {
     return true
   }
 
-  func saveActivation(
-    _ route: MobilePushRoute,
-    deliveredNotificationIdentifier: String? = nil
-  ) {
+  func saveActivation(_ route: MobilePushRoute) {
     lock.lock()
     defer { lock.unlock() }
     var queue = readPendingUnlocked()
@@ -189,17 +247,6 @@ final class MobilePushStore {
         queue = Array(queue.suffix(Self.maxPendingActivations))
       }
       writePendingUnlocked(queue)
-    }
-    if let deliveredNotificationIdentifier = deliveredNotificationIdentifier {
-      var map = readDeliveredMapUnlocked()
-      map[route.notificationId] = deliveredNotificationIdentifier
-      if map.count > Self.maxDeliveredIdentifiers {
-        let excess = map.count - Self.maxDeliveredIdentifiers
-        for key in map.keys.sorted().prefix(excess) {
-          map.removeValue(forKey: key)
-        }
-      }
-      defaults.set(map, forKey: Keys.deliveredNotificationIdentifiers)
     }
   }
 
@@ -233,37 +280,6 @@ final class MobilePushStore {
     }
   }
 
-  func deliveredNotificationIdentifier(for notificationId: String) -> String? {
-    lock.lock()
-    defer { lock.unlock() }
-    let normalized = notificationId.lowercased()
-    if let mapped = readDeliveredMapUnlocked()[normalized] {
-      return mapped
-    }
-    guard defaults.string(forKey: Keys.dismissNotificationId) == normalized else {
-      return nil
-    }
-    return defaults.string(forKey: Keys.deliveredNotificationIdentifier)
-  }
-
-  func completeDeliveredNotificationIdentifier(for notificationId: String) {
-    lock.lock()
-    defer { lock.unlock() }
-    let normalized = notificationId.lowercased()
-    var map = readDeliveredMapUnlocked()
-    if map.removeValue(forKey: normalized) != nil {
-      if map.isEmpty {
-        defaults.removeObject(forKey: Keys.deliveredNotificationIdentifiers)
-      } else {
-        defaults.set(map, forKey: Keys.deliveredNotificationIdentifiers)
-      }
-    }
-    if defaults.string(forKey: Keys.dismissNotificationId) == normalized {
-      defaults.removeObject(forKey: Keys.dismissNotificationId)
-      defaults.removeObject(forKey: Keys.deliveredNotificationIdentifier)
-    }
-  }
-
   private func readPendingUnlocked() -> [MobilePushRoute] {
     var queue: [MobilePushRoute] = []
     if let data = defaults.data(forKey: Keys.pendingActivations),
@@ -274,7 +290,9 @@ final class MobilePushStore {
           notificationId: route.notificationId,
           messageId: route.messageId,
           targetId: route.targetId,
-          viewerUserId: route.viewerUserId
+          viewerUserId: route.viewerUserId,
+          serverId: route.serverId,
+          seq: route.seq
         )
       }
     }
@@ -304,10 +322,6 @@ final class MobilePushStore {
     }
   }
 
-  private func readDeliveredMapUnlocked() -> [String: String] {
-    defaults.dictionary(forKey: Keys.deliveredNotificationIdentifiers) as? [String: String] ?? [:]
-  }
-
   private func unlockedRegistration() -> MobilePushRegistrationState {
     MobilePushRegistrationState(
       currentToken: currentToken,
@@ -316,7 +330,6 @@ final class MobilePushStore {
   }
 
   private static let maxPendingActivations = 32
-  private static let maxDeliveredIdentifiers = 256
 
   private enum Keys {
     static let installationId = "alook.mobilePush.installationId"
@@ -327,9 +340,6 @@ final class MobilePushStore {
     static let pendingMessageId = "alook.mobilePush.pendingMessageId"
     static let pendingTargetId = "alook.mobilePush.pendingTargetId"
     static let pendingViewerUserId = "alook.mobilePush.pendingViewerUserId"
-    static let dismissNotificationId = "alook.mobilePush.dismissNotificationId"
-    static let deliveredNotificationIdentifier = "alook.mobilePush.deliveredNotificationIdentifier"
-    static let deliveredNotificationIdentifiers = "alook.mobilePush.deliveredNotificationIdentifiers"
   }
 }
 
@@ -420,10 +430,7 @@ private final class MobilePushNotificationHandler: NSObject, UNUserNotificationC
       return
     }
     defer { completionHandler() }
-    MobilePushBridge.shared.acceptActivation(
-      route,
-      deliveredNotificationIdentifier: response.notification.request.identifier
-    )
+    MobilePushBridge.shared.acceptActivation(route)
   }
 }
 
@@ -434,6 +441,14 @@ private final class MobilePushBridge {
   let notificationHandler = MobilePushNotificationHandler()
   weak var plugin: MobilePushPlugin?
 
+  func installNotificationDelegate() {
+    let center = UNUserNotificationCenter.current()
+    if let existing = center.delegate, existing !== notificationHandler {
+      notificationHandler.previousDelegate = existing
+    }
+    center.delegate = notificationHandler
+  }
+
   func acceptDeviceToken(_ data: Data) {
     let token = data.map { String(format: "%02x", $0) }.joined()
     if store.updateCurrentToken(token) { plugin?.signal() }
@@ -443,14 +458,8 @@ private final class MobilePushBridge {
     plugin?.signal()
   }
 
-  func acceptActivation(
-    _ route: MobilePushRoute,
-    deliveredNotificationIdentifier: String
-  ) {
-    store.saveActivation(
-      route,
-      deliveredNotificationIdentifier: deliveredNotificationIdentifier
-    )
+  func acceptActivation(_ route: MobilePushRoute) {
+    store.saveActivation(route)
     plugin?.signal()
   }
 }
@@ -614,14 +623,15 @@ final class MobilePushPlugin: Plugin {
   override init() {
     super.init()
     bridge.plugin = self
-    let center = UNUserNotificationCenter.current()
-    if let existing = center.delegate, existing !== bridge.notificationHandler {
-      bridge.notificationHandler.previousDelegate = existing
-    }
-    center.delegate = bridge.notificationHandler
-    DispatchQueue.main.async {
+    bridge.installNotificationDelegate()
+    let attachHooks = {
       MobilePushDelegateHooks.install()
       UIApplication.shared.registerForRemoteNotifications()
+    }
+    if Thread.isMainThread {
+      attachHooks()
+    } else {
+      DispatchQueue.main.async(execute: attachHooks)
     }
     lifecycleObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didBecomeActiveNotification,
@@ -718,21 +728,25 @@ final class MobilePushPlugin: Plugin {
   @objc public func dismissNotification(_ invoke: Invoke) {
     do {
       let args = try invoke.parseArgs(DismissNotificationArgs.self)
-      let identifier = bridge.store.deliveredNotificationIdentifier(
-        for: args.notificationId
-      ) ?? args.notificationId
-      UNUserNotificationCenter.current().removeDeliveredNotifications(
-        withIdentifiers: [identifier]
-      )
-      UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
-        if delivered.contains(where: { $0.request.identifier == identifier }) {
-          invoke.reject("Notification remains delivered", code: "notification_unavailable")
-        } else {
-          self.bridge.store.completeDeliveredNotificationIdentifier(
-            for: args.notificationId
-          )
-          invoke.resolve()
-        }
+      guard MobilePushRoute.create(
+        notificationId: args.notificationId,
+        messageId: "message",
+        targetId: "target"
+      ) != nil else {
+        invoke.reject("Notification dismissal is invalid", code: "invalid_request")
+        return
+      }
+      let center = UNUserNotificationCenter.current()
+      center.getDeliveredNotifications { delivered in
+        let identifiers = mobilePushDeliveredNotificationIdentifiersForId(
+          notificationId: args.notificationId,
+          delivered: delivered.map {
+            ($0.request.identifier, $0.request.content.userInfo)
+          }
+        )
+        let targets = identifiers.isEmpty ? [args.notificationId.lowercased()] : identifiers
+        center.removeDeliveredNotifications(withIdentifiers: targets)
+        invoke.resolve()
       }
     } catch {
       invoke.reject("Notification dismissal is invalid", code: "invalid_request")
@@ -757,24 +771,10 @@ final class MobilePushPlugin: Plugin {
             ($0.request.identifier, $0.request.content.userInfo)
           }
         )
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
-        center.getDeliveredNotifications { remaining in
-          let stillDelivered = mobilePushDeliveredNotificationIdentifiers(
-            viewerUserId: args.viewerUserId,
-            targetId: args.targetId,
-            delivered: remaining.map {
-              ($0.request.identifier, $0.request.content.userInfo)
-            }
-          )
-          if stillDelivered.isEmpty {
-            invoke.resolve()
-          } else {
-            invoke.reject(
-              "Conversation notifications remain delivered",
-              code: "notification_unavailable"
-            )
-          }
+        if !identifiers.isEmpty {
+          center.removeDeliveredNotifications(withIdentifiers: identifiers)
         }
+        invoke.resolve()
       }
     } catch {
       invoke.reject("Conversation dismissal is invalid", code: "invalid_request")
@@ -865,6 +865,11 @@ final class MobilePushPlugin: Plugin {
     return "production"
     #endif
   }
+}
+
+@_cdecl("alook_mobile_push_install_early_delegate")
+func installEarlyDelegate() {
+  MobilePushBridge.shared.installNotificationDelegate()
 }
 
 @_cdecl("init_plugin_mobile_push")

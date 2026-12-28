@@ -18,6 +18,7 @@ import type { Database } from "../..";
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
+  serverId?: string;
   seq?: number;
   authorName: string;
   content: string;
@@ -106,6 +107,7 @@ function mapPushNotificationTarget(
   return {
     messageId: message.messageId,
     channelId: message.channelId,
+    ...(message.channelServerId ? { serverId: message.channelServerId } : {}),
     ...(typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? { seq: message.seq } : {}),
     authorName: message.authorName,
     content: message.content,

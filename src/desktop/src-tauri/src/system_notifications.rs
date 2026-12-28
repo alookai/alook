@@ -11,7 +11,7 @@ const RECORD_VERSION: u8 = 1;
 const MAX_RECENT: usize = 256;
 const MAX_PENDING_ACTIVATIONS: usize = 32;
 #[cfg(target_os = "linux")]
-const MAX_LINUX_HANDLES: usize = 64;
+const MAX_LINUX_HANDLES: usize = 128;
 const ACTIVATION_SCHEME: &str = "ai.alook.desktop";
 const ACTIVATION_HOST: &str = "notification";
 const ACTIVATION_PATH: &str = "/open";
@@ -255,6 +255,23 @@ impl NotificationTarget {
         }
     }
 
+    #[cfg(any(windows, test))]
+    fn conversation(&self) -> NotificationConversation {
+        match self {
+            Self::Server {
+                server_id,
+                channel_id,
+                ..
+            } => NotificationConversation::Server {
+                server_id: server_id.clone(),
+                channel_id: channel_id.clone(),
+            },
+            Self::Dm { channel_id, .. } => NotificationConversation::Dm {
+                channel_id: channel_id.clone(),
+            },
+        }
+    }
+
     fn message_id(&self) -> &str {
         match self {
             Self::Server { message_id, .. } | Self::Dm { message_id, .. } => message_id,
@@ -397,16 +414,29 @@ impl NotificationRecord {
         let item = self
             .recent
             .iter()
-            .find(|item| item.notification_id == notification_id && !item.activated)?;
+            .find(|item| item.notification_id == notification_id)?;
         let activation = NotificationActivation {
             notification_id: item.notification_id.clone(),
             viewer_user_id: item.viewer_user_id.clone(),
             target: item.target.clone(),
         };
+        self.enqueue_activation(activation)
+    }
+
+    fn enqueue_activation(
+        &mut self,
+        activation: NotificationActivation,
+    ) -> Option<NotificationActivation> {
+        if !valid_notification_id(&activation.notification_id)
+            || !valid_id(&activation.viewer_user_id)
+            || !activation.target.valid()
+        {
+            return None;
+        }
         if !self
             .pending_activations
             .iter()
-            .any(|pending| pending.notification_id == notification_id)
+            .any(|pending| pending.notification_id == activation.notification_id)
         {
             self.pending_activations.push(activation.clone());
             if self.pending_activations.len() > MAX_PENDING_ACTIVATIONS {
@@ -482,9 +512,19 @@ impl NotificationRecord {
             .collect()
     }
 
-    fn clear_viewer_pending(&mut self, viewer_user_id: &str) {
+    fn pending_activation_ids_for_viewer(&self, viewer_user_id: &str) -> Vec<String> {
         self.pending_activations
-            .retain(|item| item.viewer_user_id != viewer_user_id);
+            .iter()
+            .filter(|item| item.viewer_user_id == viewer_user_id)
+            .map(|item| item.notification_id.clone())
+            .collect()
+    }
+
+    fn clear_viewer_pending_ids(&mut self, viewer_user_id: &str, snapshot_ids: &[String]) {
+        self.pending_activations.retain(|item| {
+            item.viewer_user_id != viewer_user_id
+                || !snapshot_ids.contains(&item.notification_id)
+        });
     }
 
     fn complete_dismissals(&mut self, notification_ids: &[String]) {
@@ -592,11 +632,169 @@ fn activation_id_from_url(url: &url::Url) -> Option<String> {
     Some(value.into_owned())
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_user_info_fields(
+    notification_id: &str,
+    viewer_user_id: &str,
+    target: &NotificationTarget,
+) -> Vec<(&'static str, String)> {
+    let mut fields = vec![
+        ("notificationId", notification_id.to_string()),
+        ("viewerUserId", viewer_user_id.to_string()),
+    ];
+    match target {
+        NotificationTarget::Server {
+            server_id,
+            channel_id,
+            message_id,
+            seq,
+        } => {
+            fields.push(("kind", "server".to_string()));
+            fields.push(("serverId", server_id.clone()));
+            fields.push(("channelId", channel_id.clone()));
+            fields.push(("messageId", message_id.clone()));
+            fields.push(("seq", seq.to_string()));
+        }
+        NotificationTarget::Dm {
+            channel_id,
+            message_id,
+            seq,
+        } => {
+            fields.push(("kind", "dm".to_string()));
+            fields.push(("channelId", channel_id.clone()));
+            fields.push(("messageId", message_id.clone()));
+            fields.push(("seq", seq.to_string()));
+        }
+    }
+    fields
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_field<'a>(fields: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, value)| value.as_str())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_macos_user_info_activation(
+    fields: &[(String, String)],
+) -> Option<NotificationActivation> {
+    let notification_id = macos_field(fields, "notificationId")?;
+    let viewer_user_id = macos_field(fields, "viewerUserId")?;
+    let kind = macos_field(fields, "kind")?;
+    let channel_id = macos_field(fields, "channelId")?;
+    let message_id = macos_field(fields, "messageId")?;
+    let seq = macos_field(fields, "seq")?.parse::<u64>().ok()?;
+    let target = match kind {
+        "server" => NotificationTarget::Server {
+            server_id: macos_field(fields, "serverId")?.to_string(),
+            channel_id: channel_id.to_string(),
+            message_id: message_id.to_string(),
+            seq,
+        },
+        "dm" => NotificationTarget::Dm {
+            channel_id: channel_id.to_string(),
+            message_id: message_id.to_string(),
+            seq,
+        },
+        _ => return None,
+    };
+    if !valid_notification_id(notification_id)
+        || !valid_id(viewer_user_id)
+        || !target.valid()
+    {
+        return None;
+    }
+    Some(NotificationActivation {
+        notification_id: notification_id.to_lowercase(),
+        viewer_user_id: viewer_user_id.to_string(),
+        target,
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_user_info_presentation_identity(
+    fields: &[(String, String)],
+) -> Option<(String, String)> {
+    let activation = parse_macos_user_info_activation(fields)?;
+    Some((
+        activation.viewer_user_id,
+        activation.target.channel_id().to_string(),
+    ))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn merge_unique_ids(mut primary: Vec<String>, secondary: Vec<String>) -> Vec<String> {
+    for id in secondary {
+        if !primary.contains(&id) {
+            primary.push(id);
+        }
+    }
+    primary
+}
+
+#[cfg(any(windows, test))]
+fn short_hash_12(domain: &[u8], parts: &[&str]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(domain);
+    for part in parts {
+        digest.update(b"\0");
+        digest.update(part.as_bytes());
+    }
+    let bytes = digest.finalize();
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
+    )
+}
+
+#[cfg(any(windows, test))]
+fn windows_viewer_group_prefix(viewer_user_id: &str) -> String {
+    format!("a1:{}:", short_hash_12(b"alook:win-viewer:v1", &[viewer_user_id]))
+}
+
+#[cfg(any(windows, test))]
+fn windows_conversation_group(
+    viewer_user_id: &str,
+    conversation: &NotificationConversation,
+) -> String {
+    let conv_hash = match conversation {
+        NotificationConversation::Server {
+            server_id,
+            channel_id,
+        } => short_hash_12(b"alook:win-conv:v1", &["server", server_id, channel_id]),
+        NotificationConversation::Dm { channel_id } => {
+            short_hash_12(b"alook:win-conv:v1", &["dm", channel_id])
+        }
+    };
+    format!("{}{}", windows_viewer_group_prefix(viewer_user_id), conv_hash)
+}
+
+#[cfg(any(windows, test))]
+fn windows_group_matches_viewer(group: &str, viewer_user_id: &str) -> bool {
+    group.starts_with(&windows_viewer_group_prefix(viewer_user_id))
+}
+
 fn activate(app: &AppHandle, notification_id: &str) {
+    activate_with_fallback(app, notification_id, None);
+}
+
+fn activate_with_fallback(
+    app: &AppHandle,
+    notification_id: &str,
+    fallback: Option<NotificationActivation>,
+) {
     let Some(state) = app.try_state::<DesktopSystemNotificationState>() else {
         return;
     };
-    let Ok(Some(_activation)) = state.transact(|record| Ok(record.activate(notification_id))) else {
+    let Ok(Some(_activation)) = state.transact(|record| {
+        if let Some(existing) = record.activate(notification_id) {
+            return Ok(Some(existing));
+        }
+        Ok(fallback.and_then(|value| record.enqueue_activation(value)))
+    }) else {
         return;
     };
     crate::commands::show_main_window(app);
@@ -706,8 +904,7 @@ pub async fn desktop_system_notification_show(
     let displayed = display_notification(
         window.app_handle(),
         &notification_id,
-        &candidate.title,
-        &candidate.body,
+        &candidate,
     )
     .await;
     notification_diagnostic!(
@@ -859,7 +1056,7 @@ pub async fn desktop_system_notification_dismiss_conversation(
     if !valid {
         return Err("notification_invalid");
     }
-    let notification_ids = {
+    let record_ids = {
         let record = state.record.lock().map_err(|_| "store_unavailable")?;
         let ids = record.notification_ids(&viewer_user_id, &target);
         notification_diagnostic!(
@@ -872,6 +1069,14 @@ pub async fn desktop_system_notification_dismiss_conversation(
         );
         ids
     };
+    let notification_ids = dismiss_conversation_os(
+        &viewer_user_id,
+        &target,
+        record_ids,
+        diagnostics,
+    )
+    .await
+    .map_err(|_| "notification_unavailable")?;
     notification_diagnostic!(
         diagnostics,
         "native.conversation.select",
@@ -882,9 +1087,6 @@ pub async fn desktop_system_notification_dismiss_conversation(
     if notification_ids.is_empty() {
         return Ok(());
     }
-    dismiss_notifications_confirmed(&notification_ids, diagnostics)
-        .await
-        .map_err(|_| "notification_unavailable")?;
     let completed = state.transact(|record| {
         record.complete_dismissals(&notification_ids);
         Ok(())
@@ -910,18 +1112,21 @@ pub async fn desktop_system_notification_clear_viewer(
         return Err("notification_invalid");
     }
     let state = notification_state(&window)?;
-    let notification_ids = {
+    let (record_ids, pending_ids) = {
         let record = state.record.lock().map_err(|_| "store_unavailable")?;
-        record.notification_ids_for_viewer(&viewer_user_id)
+        (
+            record.notification_ids_for_viewer(&viewer_user_id),
+            record.pending_activation_ids_for_viewer(&viewer_user_id),
+        )
     };
-    if !notification_ids.is_empty() {
-        dismiss_notifications_confirmed(&notification_ids, diagnostics)
-            .await
-            .map_err(|_| "notification_unavailable")?;
-    }
+    let notification_ids = clear_viewer_os(&viewer_user_id, record_ids, diagnostics)
+        .await
+        .map_err(|_| "notification_unavailable")?;
     state.transact(|record| {
-        record.complete_dismissals(&notification_ids);
-        record.clear_viewer_pending(&viewer_user_id);
+        if !notification_ids.is_empty() {
+            record.complete_dismissals(&notification_ids);
+        }
+        record.clear_viewer_pending_ids(&viewer_user_id, &pending_ids);
         Ok(())
     })
 }
@@ -956,86 +1161,215 @@ async fn notification_diagnostic_pending(stage: &'static str) {
 }
 
 #[cfg(target_os = "macos")]
+fn extract_macos_user_info_fields(
+    content: &objc2_user_notifications::UNNotificationContent,
+) -> Vec<(String, String)> {
+    use objc2_foundation::NSString;
+
+    let dict = content.userInfo();
+    let mut fields = Vec::new();
+    for key in [
+        "notificationId",
+        "viewerUserId",
+        "kind",
+        "serverId",
+        "channelId",
+        "messageId",
+        "seq",
+    ] {
+        let ns_key = NSString::from_str(key);
+        if let Some(value) = dict.objectForKey(&ns_key) {
+            if let Some(text) = value.downcast_ref::<NSString>() {
+                fields.push((key.to_string(), text.to_string()));
+            }
+        }
+    }
+    fields
+}
+
+#[cfg(target_os = "macos")]
+async fn macos_os_matching_ids<F>(matches: F) -> Result<Vec<String>, ()>
+where
+    F: Fn(&[(String, String)]) -> bool + Send + Sync + 'static,
+{
+    use block2::RcBlock;
+    use objc2_foundation::NSArray;
+    use objc2_user_notifications::{
+        UNNotification, UNNotificationRequest, UNUserNotificationCenter,
+    };
+    use std::ptr::NonNull;
+
+    let predicate = Arc::new(matches);
+    let delivered_pred = predicate.clone();
+    let delivered_rx = {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let completion = RcBlock::new(move |notifications: NonNull<NSArray<UNNotification>>| {
+            let mut ids = Vec::new();
+            for notification in unsafe { notifications.as_ref() }.iter() {
+                let request = notification.request();
+                let fields = extract_macos_user_info_fields(&request.content());
+                if delivered_pred(&fields) {
+                    ids.push(request.identifier().to_string());
+                }
+            }
+            let _ = sender.send(ids);
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getDeliveredNotificationsWithCompletionHandler(&completion);
+        receiver
+    };
+    let pending_rx = {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let completion = RcBlock::new(move |requests: NonNull<NSArray<UNNotificationRequest>>| {
+            let mut ids = Vec::new();
+            for request in unsafe { requests.as_ref() }.iter() {
+                let fields = extract_macos_user_info_fields(&request.content());
+                if predicate(&fields) {
+                    ids.push(request.identifier().to_string());
+                }
+            }
+            let _ = sender.send(ids);
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .getPendingNotificationRequestsWithCompletionHandler(&completion);
+        receiver
+    };
+    let delivered = tauri::async_runtime::spawn_blocking(move || delivered_rx.recv().map_err(|_| ()))
+        .await
+        .map_err(|_| ())??;
+    let pending = tauri::async_runtime::spawn_blocking(move || pending_rx.recv().map_err(|_| ()))
+        .await
+        .map_err(|_| ())??;
+    Ok(merge_unique_ids(delivered, pending))
+}
+
+#[cfg(target_os = "macos")]
+async fn dismiss_conversation_os(
+    viewer_user_id: &str,
+    conversation: &NotificationConversation,
+    record_ids: Vec<String>,
+    diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    let viewer = viewer_user_id.to_string();
+    let target = conversation.clone();
+    let os_ids = macos_os_matching_ids(move |fields| {
+        parse_macos_user_info_activation(fields).is_some_and(|activation| {
+            activation.viewer_user_id == viewer && target.matches(&activation.target)
+        })
+    })
+    .await
+    .unwrap_or_default();
+    let ids = merge_unique_ids(os_ids, record_ids);
+    if !ids.is_empty() {
+        dismiss_notifications_confirmed(&ids, diagnostics).await?;
+    }
+    Ok(ids)
+}
+
+#[cfg(target_os = "macos")]
+async fn clear_viewer_os(
+    viewer_user_id: &str,
+    record_ids: Vec<String>,
+    diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    let viewer = viewer_user_id.to_string();
+    let os_ids = macos_os_matching_ids(move |fields| {
+        parse_macos_user_info_activation(fields)
+            .is_some_and(|activation| activation.viewer_user_id == viewer)
+    })
+    .await
+    .unwrap_or_default();
+    let ids = merge_unique_ids(os_ids, record_ids);
+    if !ids.is_empty() {
+        dismiss_notifications_confirmed(&ids, diagnostics).await?;
+    }
+    Ok(ids)
+}
+
+#[cfg(target_os = "macos")]
 async fn dismiss_notifications_confirmed(
     notification_ids: &[String],
     diagnostics: bool,
 ) -> Result<(), ()> {
-    use block2::RcBlock;
     use objc2_foundation::{NSArray, NSString};
-    use objc2_user_notifications::{UNNotification, UNUserNotificationCenter};
-    use std::ptr::NonNull;
+    use objc2_user_notifications::UNUserNotificationCenter;
 
     if diagnostics {
         notification_diagnostic_pending("os.pending.before").await;
-        let receiver = {
-            let (sender, receiver) = std::sync::mpsc::channel();
-            let completion =
-                RcBlock::new(move |notifications: NonNull<NSArray<UNNotification>>| {
-                    let ids = unsafe { notifications.as_ref() }
-                        .iter()
-                        .map(|notification| notification.request().identifier().to_string())
-                        .collect::<Vec<_>>();
-                    notification_diagnostic!(
-                        true,
-                        "os.delivered.before",
-                        serde_json::json!({"deliveredIds": ids})
-                    );
-                    let _ = sender.send(Ok(()));
-                });
-            UNUserNotificationCenter::currentNotificationCenter()
-                .getDeliveredNotificationsWithCompletionHandler(&completion);
-            receiver
-        };
-        let result = wait_for_macos_completion(receiver).await;
-        notification_diagnostic!(
-            true,
-            "os.delivered.before.wait",
-            serde_json::json!({"result": result})
-        );
     }
-    let receiver = {
+    {
         let identifiers = notification_ids
             .iter()
             .map(|value| NSString::from_str(value))
             .collect::<Vec<_>>();
         let identifier_refs = identifiers.iter().map(|value| &**value).collect::<Vec<_>>();
+        let ns_identifiers = NSArray::from_slice(&identifier_refs);
         let center = UNUserNotificationCenter::currentNotificationCenter();
         notification_diagnostic!(
             diagnostics,
             "os.removeDelivered.call",
             serde_json::json!({"notificationIds": notification_ids})
         );
-        center.removeDeliveredNotificationsWithIdentifiers(&NSArray::from_slice(&identifier_refs));
-        let requested = notification_ids.to_vec();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let completion = RcBlock::new(move |notifications: NonNull<NSArray<UNNotification>>| {
-            let notifications = unsafe { notifications.as_ref() };
-            let remains = notifications.iter().any(|notification| {
-                requested.contains(&notification.request().identifier().to_string())
-            });
-            notification_diagnostic!(
-                diagnostics,
-                "os.delivered.originalCallback",
-                serde_json::json!({
-                    "requestedIds": requested, "remains": remains,
-                    "deliveredIds": notifications.iter().map(|notification| notification.request().identifier().to_string()).collect::<Vec<_>>()
-                })
-            );
-            let _ = sender.send(if remains { Err(()) } else { Ok(()) });
-        });
-        center.getDeliveredNotificationsWithCompletionHandler(&completion);
-        receiver
-    };
-    let result = wait_for_macos_completion(receiver).await;
-    notification_diagnostic!(
-        diagnostics,
-        "native.dismiss.originalResult",
-        serde_json::json!({"notificationIds": notification_ids, "result": result})
-    );
+        center.removePendingNotificationRequestsWithIdentifiers(&ns_identifiers);
+        center.removeDeliveredNotificationsWithIdentifiers(&ns_identifiers);
+    }
     if diagnostics {
         notification_diagnostic_pending("os.pending.after").await;
     }
-    result
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn dismiss_conversation_os(
+    viewer_user_id: &str,
+    conversation: &NotificationConversation,
+    record_ids: Vec<String>,
+    diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    let history = ToastNotificationManager::History().map_err(|_| ())?;
+    let group = windows_conversation_group(viewer_user_id, conversation);
+    let _ = history.RemoveGroupWithId(&HSTRING::from(group.as_str()), &HSTRING::from(WINDOWS_APP_ID));
+    if !record_ids.is_empty() {
+        dismiss_notifications_confirmed(&record_ids, diagnostics).await?;
+    }
+    Ok(record_ids)
+}
+
+#[cfg(windows)]
+async fn clear_viewer_os(
+    viewer_user_id: &str,
+    record_ids: Vec<String>,
+    diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    use windows::core::HSTRING;
+    use windows::UI::Notifications::ToastNotificationManager;
+
+    let history = ToastNotificationManager::History().map_err(|_| ())?;
+    if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
+        if let Ok(size) = delivered.Size() {
+            for index in 0..size {
+                if let Ok(toast) = delivered.GetAt(index) {
+                    if let (Ok(tag), Ok(group)) = (toast.Tag(), toast.Group()) {
+                        let group_str = group.to_string();
+                        if windows_group_matches_viewer(&group_str, viewer_user_id) {
+                            let _ = history.RemoveGroupedTagWithId(
+                                &tag,
+                                &group,
+                                &HSTRING::from(WINDOWS_APP_ID),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !record_ids.is_empty() {
+        dismiss_notifications_confirmed(&record_ids, diagnostics).await?;
+    }
+    Ok(record_ids)
 }
 
 #[cfg(windows)]
@@ -1047,25 +1381,29 @@ async fn dismiss_notifications_confirmed(
     use windows::UI::Notifications::ToastNotificationManager;
 
     let history = ToastNotificationManager::History().map_err(|_| ())?;
-    for notification_id in notification_ids {
-        history
-            .RemoveGroupedTagWithId(
-                &HSTRING::from(notification_id.as_str()),
-                &HSTRING::from(WINDOWS_NOTIFICATION_GROUP),
-                &HSTRING::from(WINDOWS_APP_ID),
-            )
-            .map_err(|_| ())?;
-    }
-    let delivered = history
-        .GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID))
-        .map_err(|_| ())?;
-    for index in 0..delivered.Size().map_err(|_| ())? {
-        let toast = delivered.GetAt(index).map_err(|_| ())?;
-        let tag = toast.Tag().map_err(|_| ())?.to_string();
-        let group = toast.Group().map_err(|_| ())?.to_string();
-        if group == WINDOWS_NOTIFICATION_GROUP && notification_ids.contains(&tag) {
-            return Err(());
+    if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
+        if let Ok(size) = delivered.Size() {
+            for index in 0..size {
+                if let Ok(toast) = delivered.GetAt(index) {
+                    if let (Ok(tag), Ok(group)) = (toast.Tag(), toast.Group()) {
+                        if notification_ids.contains(&tag.to_string()) {
+                            let _ = history.RemoveGroupedTagWithId(
+                                &tag,
+                                &group,
+                                &HSTRING::from(WINDOWS_APP_ID),
+                            );
+                        }
+                    }
+                }
+            }
         }
+    }
+    for notification_id in notification_ids {
+        let _ = history.RemoveGroupedTagWithId(
+            &HSTRING::from(notification_id.as_str()),
+            &HSTRING::from(WINDOWS_NOTIFICATION_GROUP),
+            &HSTRING::from(WINDOWS_APP_ID),
+        );
     }
     Ok(())
 }
@@ -1110,6 +1448,19 @@ impl<H> BoundedHandleRegistry<H> {
         Some(self.entries.remove(position).1)
     }
 
+    fn remove_where(&mut self, mut predicate: impl FnMut(&str, &H) -> bool) -> Vec<(String, H)> {
+        let mut removed = Vec::new();
+        let mut index = 0;
+        while index < self.entries.len() {
+            if predicate(&self.entries[index].0, &self.entries[index].1) {
+                removed.push(self.entries.remove(index));
+            } else {
+                index += 1;
+            }
+        }
+        removed
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.len()
@@ -1118,6 +1469,8 @@ impl<H> BoundedHandleRegistry<H> {
 
 #[cfg(target_os = "linux")]
 struct LinuxNotificationEntry {
+    viewer_user_id: String,
+    target: NotificationTarget,
     handle: Arc<notify_rust::NotificationHandle>,
     watcher: tauri::async_runtime::JoinHandle<()>,
 }
@@ -1127,6 +1480,53 @@ fn linux_handles() -> &'static Mutex<BoundedHandleRegistry<LinuxNotificationEntr
     static HANDLES: std::sync::OnceLock<Mutex<BoundedHandleRegistry<LinuxNotificationEntry>>> =
         std::sync::OnceLock::new();
     HANDLES.get_or_init(|| Mutex::new(BoundedHandleRegistry::new(MAX_LINUX_HANDLES)))
+}
+
+#[cfg(target_os = "linux")]
+async fn dismiss_conversation_os(
+    viewer_user_id: &str,
+    conversation: &NotificationConversation,
+    mut record_ids: Vec<String>,
+    _diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    let entries = {
+        let mut registry = linux_handles().lock().map_err(|_| ())?;
+        registry.remove_where(|id, entry| {
+            record_ids.iter().any(|existing| existing == id)
+                || (entry.viewer_user_id == viewer_user_id && conversation.matches(&entry.target))
+        })
+    };
+    for (id, entry) in entries {
+        if !record_ids.contains(&id) {
+            record_ids.push(id);
+        }
+        entry.handle.close_async().await;
+        entry.watcher.abort();
+    }
+    Ok(record_ids)
+}
+
+#[cfg(target_os = "linux")]
+async fn clear_viewer_os(
+    viewer_user_id: &str,
+    mut record_ids: Vec<String>,
+    _diagnostics: bool,
+) -> Result<Vec<String>, ()> {
+    let entries = {
+        let mut registry = linux_handles().lock().map_err(|_| ())?;
+        registry.remove_where(|id, entry| {
+            record_ids.iter().any(|existing| existing == id)
+                || entry.viewer_user_id == viewer_user_id
+        })
+    };
+    for (id, entry) in entries {
+        if !record_ids.contains(&id) {
+            record_ids.push(id);
+        }
+        entry.handle.close_async().await;
+        entry.watcher.abort();
+    }
+    Ok(record_ids)
 }
 
 #[cfg(target_os = "linux")]
@@ -1152,12 +1552,11 @@ async fn dismiss_notifications_confirmed(
 async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
-    title: &str,
-    body: &str,
+    candidate: &NotificationCandidate,
 ) -> Result<(), ()> {
     use block2::RcBlock;
-    use objc2::runtime::Bool;
-    use objc2_foundation::{NSError, NSString};
+    use objc2::runtime::{AnyObject, Bool, ProtocolObject};
+    use objc2_foundation::{NSCopying, NSDictionary, NSError, NSString};
     use objc2_user_notifications::{
         UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest,
         UNNotificationSound, UNUserNotificationCenter,
@@ -1190,9 +1589,35 @@ async fn display_notification(
     let scheduled = {
         let center = UNUserNotificationCenter::currentNotificationCenter();
         let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(title));
-        content.setBody(&NSString::from_str(body));
+        content.setTitle(&NSString::from_str(&candidate.title));
+        content.setBody(&NSString::from_str(&candidate.body));
         content.setSound(Some(&UNNotificationSound::defaultSound()));
+        content.setThreadIdentifier(&NSString::from_str(candidate.target.channel_id()));
+        let fields = macos_user_info_fields(
+            notification_id,
+            &candidate.viewer_user_id,
+            &candidate.target,
+        );
+        let ns_keys = fields
+            .iter()
+            .map(|(k, _)| NSString::from_str(k))
+            .collect::<Vec<_>>();
+        let ns_values = fields
+            .iter()
+            .map(|(_, v)| NSString::from_str(v))
+            .collect::<Vec<_>>();
+        let key_refs = ns_keys
+            .iter()
+            .map(|key| ProtocolObject::<dyn NSCopying>::from_ref(&**key))
+            .collect::<Vec<_>>();
+        let value_refs = ns_values
+            .iter()
+            .map(|value| -> &AnyObject { &**value })
+            .collect::<Vec<_>>();
+        let user_info = NSDictionary::from_slices(&key_refs, &value_refs);
+        let user_info_any: &NSDictionary =
+            unsafe { &*((&*user_info) as *const _ as *const NSDictionary) };
+        unsafe { content.setUserInfo(user_info_any) };
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(notification_id),
             &content,
@@ -1334,6 +1759,7 @@ fn macos_presentation_options(
 fn decide_macos_presentation(
     app: &AppHandle,
     identifier: String,
+    fallback_identity: Option<(String, String)>,
     completion: &block2::DynBlock<
         dyn Fn(objc2_user_notifications::UNNotificationPresentationOptions),
     >,
@@ -1345,7 +1771,8 @@ fn decide_macos_presentation(
 
     let identity = app
         .try_state::<DesktopSystemNotificationState>()
-        .and_then(|state| state.record.lock().ok()?.presentation_identity(&identifier));
+        .and_then(|state| state.record.lock().ok()?.presentation_identity(&identifier))
+        .or(fallback_identity);
     let Some((viewer, target)) = identity else {
         completion.call((macos_presentation_options(false),));
         return;
@@ -1365,7 +1792,6 @@ fn decide_macos_presentation(
     let identity = serde_json::json!({ "viewerUserId": viewer, "targetId": target });
     let script = format!("(()=>{{try{{return window.alookNativeNotificationPresentationV1?.({identity})===true?'suppress':'present'}}catch{{return 'present'}}}})()");
     let main_decision = decision.clone();
-    let app = app.clone();
     if window
         .with_webview(move |platform| {
             if MainThreadMarker::new().is_none() {
@@ -1379,14 +1805,7 @@ fn decide_macos_presentation(
                     && unsafe { result.as_ref() }
                         .and_then(|value| value.downcast_ref::<NSString>())
                         .is_some_and(|value| value.to_string() == "suppress");
-                if result_decision.finish(suppress) && suppress {
-                    if let Some(state) = app.try_state::<DesktopSystemNotificationState>() {
-                        let _ = state.transact(|record| {
-                            record.complete_dismissals(&[identifier.clone()]);
-                            Ok(())
-                        });
-                    }
-                }
+                result_decision.finish(suppress);
             });
             // SAFETY: Tauri supplies the live WKWebView on the main thread. This
             // borrowed pointer is used only here; WK copies its escaping completion.
@@ -1437,15 +1856,24 @@ fn install_macos_delegate(app: &AppHandle) {
                 notification: &UNNotification,
                 completion: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
             ) {
-                let identifier = notification.request().identifier().to_string();
-                let owned = self
-                    .ivars()
-                    .app
-                    .try_state::<DesktopSystemNotificationState>()
-                    .and_then(|state| state.record.lock().ok().map(|record| record.has_notification(&identifier)))
-                    .unwrap_or(false);
+                let request = notification.request();
+                let identifier = request.identifier().to_string();
+                let fields = extract_macos_user_info_fields(&request.content());
+                let fallback_identity = macos_user_info_presentation_identity(&fields);
+                let owned = fallback_identity.is_some()
+                    || self
+                        .ivars()
+                        .app
+                        .try_state::<DesktopSystemNotificationState>()
+                        .and_then(|state| state.record.lock().ok().map(|record| record.has_notification(&identifier)))
+                        .unwrap_or(false);
                 if owned {
-                    decide_macos_presentation(&self.ivars().app, identifier, completion);
+                    decide_macos_presentation(
+                        &self.ivars().app,
+                        identifier,
+                        fallback_identity,
+                        completion,
+                    );
                     return;
                 }
                 if let Some(previous) = &self.ivars().previous {
@@ -1468,15 +1896,19 @@ fn install_macos_delegate(app: &AppHandle) {
                 response: &UNNotificationResponse,
                 completion: &DynBlock<dyn Fn()>,
             ) {
-                let identifier = response.notification().request().identifier().to_string();
-                let owned = self
-                    .ivars()
-                    .app
-                    .try_state::<DesktopSystemNotificationState>()
-                    .and_then(|state| state.record.lock().ok().map(|record| record.has_notification(&identifier)))
-                    .unwrap_or(false);
+                let request = response.notification().request();
+                let identifier = request.identifier().to_string();
+                let fields = extract_macos_user_info_fields(&request.content());
+                let fallback = parse_macos_user_info_activation(&fields);
+                let owned = fallback.is_some()
+                    || self
+                        .ivars()
+                        .app
+                        .try_state::<DesktopSystemNotificationState>()
+                        .and_then(|state| state.record.lock().ok().map(|record| record.has_notification(&identifier)))
+                        .unwrap_or(false);
                 if owned {
-                    activate(&self.ivars().app, &identifier);
+                    activate_with_fallback(&self.ivars().app, &identifier, fallback);
                     completion.call(());
                     return;
                 }
@@ -1516,8 +1948,7 @@ fn install_macos_delegate(app: &AppHandle) {
 async fn display_notification(
     _app: &AppHandle,
     notification_id: &str,
-    title: &str,
-    body: &str,
+    candidate: &NotificationCandidate,
 ) -> Result<(), ()> {
     use windows::core::HSTRING;
     use windows::Data::Xml::Dom::XmlDocument;
@@ -1528,8 +1959,8 @@ async fn display_notification(
     let xml = format!(
         "<toast activationType=\"protocol\" launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio src=\"ms-winsoundevent:Notification.Default\"/></toast>",
         escape_xml(&launch),
-        escape_xml(title),
-        escape_xml(body),
+        escape_xml(&candidate.title),
+        escape_xml(&candidate.body),
     );
     let document = XmlDocument::new().map_err(|_| ())?;
     document.LoadXml(&HSTRING::from(xml)).map_err(|_| ())?;
@@ -1537,9 +1968,8 @@ async fn display_notification(
     toast
         .SetTag(&HSTRING::from(notification_id))
         .map_err(|_| ())?;
-    toast
-        .SetGroup(&HSTRING::from(WINDOWS_NOTIFICATION_GROUP))
-        .map_err(|_| ())?;
+    let group = windows_conversation_group(&candidate.viewer_user_id, &candidate.target.conversation());
+    toast.SetGroup(&HSTRING::from(group.as_str())).map_err(|_| ())?;
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_APP_ID))
             .map_err(|_| ())?;
@@ -1560,14 +1990,13 @@ fn escape_xml(value: &str) -> String {
 async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
-    title: &str,
-    body: &str,
+    candidate: &NotificationCandidate,
 ) -> Result<(), ()> {
     let handle = Arc::new(
         notify_rust::Notification::new()
             .appname("Alook")
-            .summary(title)
-            .body(body)
+            .summary(&candidate.title)
+            .body(&candidate.body)
             .action("default", "Open")
             .show_async()
             .await
@@ -1593,7 +2022,12 @@ async fn display_notification(
         let mut registry = linux_handles().lock().map_err(|_| ())?;
         registry.insert(
             notification_id.to_string(),
-            LinuxNotificationEntry { handle, watcher },
+            LinuxNotificationEntry {
+                viewer_user_id: candidate.viewer_user_id.clone(),
+                target: candidate.target.clone(),
+                handle,
+                watcher,
+            },
         )
     };
     for old in evicted {
@@ -1834,35 +2268,127 @@ mod tests {
         assert!(restored.ack_activation(&id));
         assert!(restored.peek_activation().is_none());
         assert!(restored.recent[0].activated);
-        assert!(restored.activate(&id).is_none());
+        let reclicked = restored.activate(&id).unwrap();
+        assert_eq!(reclicked.notification_id, id);
+        assert_eq!(restored.peek_activation(), Some(reclicked));
     }
 
     #[test]
-    fn clear_viewer_drops_pending_activations_and_selects_only_that_viewer() {
+    fn clear_viewer_drops_only_snapshotted_pending_activations_and_preserves_mid_flight_clicks() {
         let mut record = NotificationRecord::new();
         let id_a = record.claim(&candidate("viewer_a", "message_1")).unwrap();
         let id_b = record.claim(&candidate("viewer_b", "message_2")).unwrap();
         assert!(record.activate(&id_a).is_some());
         assert!(record.activate(&id_b).is_some());
 
+        let snapshot_pending = record.pending_activation_ids_for_viewer("viewer_a");
+        assert_eq!(snapshot_pending, vec![id_a.clone()]);
         assert_eq!(record.notification_ids_for_viewer("viewer_a"), vec![id_a.clone()]);
-        record.complete_dismissals(&[id_a]);
-        record.clear_viewer_pending("viewer_a");
 
-        assert!(record.notification_ids_for_viewer("viewer_a").is_empty());
+        let mid_flight = record.claim(&candidate("viewer_a", "message_3")).unwrap();
+        assert!(record.activate(&mid_flight).is_some());
+
+        record.complete_dismissals(&[id_a]);
+        record.clear_viewer_pending_ids("viewer_a", &snapshot_pending);
+
+        assert_eq!(
+            record.notification_ids_for_viewer("viewer_a"),
+            vec![mid_flight.clone()]
+        );
         assert_eq!(record.notification_ids_for_viewer("viewer_b"), vec![id_b.clone()]);
         assert_eq!(record.peek_activation().unwrap().notification_id, id_b);
+        assert!(record.ack_activation(&id_b));
+        assert_eq!(record.peek_activation().unwrap().notification_id, mid_flight);
     }
 
     #[test]
-    fn bounded_handle_registry_evicts_oldest_entries() {
-        let mut registry = BoundedHandleRegistry::new(2);
-        assert!(registry.insert("n1".into(), 1).is_empty());
-        assert!(registry.insert("n2".into(), 2).is_empty());
-        assert_eq!(registry.insert("n3".into(), 3), vec![1]);
-        assert_eq!(registry.len(), 2);
-        assert_eq!(registry.remove("n2"), Some(2));
-        assert_eq!(registry.remove("n2"), None);
+    fn macos_user_info_round_trips_server_and_dm_evicted_activations() {
+        let srv_target = NotificationTarget::Server {
+            server_id: "srv_1".into(),
+            channel_id: "ch_1".into(),
+            message_id: "msg_1".into(),
+            seq: 42,
+        };
+        let srv_id = deterministic_notification_id("viewer_1", "msg_1");
+        let srv_fields: Vec<(String, String)> =
+            macos_user_info_fields(&srv_id, "viewer_1", &srv_target)
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+        let parsed_srv = parse_macos_user_info_activation(&srv_fields).unwrap();
+        assert_eq!(parsed_srv.notification_id, srv_id);
+        assert_eq!(parsed_srv.viewer_user_id, "viewer_1");
+        assert_eq!(parsed_srv.target, srv_target);
+        assert_eq!(
+            macos_user_info_presentation_identity(&srv_fields),
+            Some(("viewer_1".into(), "ch_1".into()))
+        );
+
+        let dm_target = NotificationTarget::Dm {
+            channel_id: "dm_1".into(),
+            message_id: "msg_2".into(),
+            seq: 7,
+        };
+        let dm_id = deterministic_notification_id("viewer_1", "msg_2");
+        let dm_fields: Vec<(String, String)> =
+            macos_user_info_fields(&dm_id, "viewer_1", &dm_target)
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+        let parsed_dm = parse_macos_user_info_activation(&dm_fields).unwrap();
+        assert_eq!(parsed_dm.target, dm_target);
+
+        let mut record = NotificationRecord::new();
+        assert!(record.enqueue_activation(parsed_srv.clone()).is_some());
+        assert_eq!(record.peek_activation(), Some(parsed_srv));
+
+        assert_eq!(
+            merge_unique_ids(vec!["a".into(), "b".into()], vec!["b".into(), "c".into()]),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
+    }
+
+    #[test]
+    fn windows_group_hashes_stay_bounded_and_scoped_by_viewer_and_conversation() {
+        let conv_a = NotificationTarget::Server {
+            server_id: "srv_1".into(),
+            channel_id: "ch_1".into(),
+            message_id: "m_1".into(),
+            seq: 1,
+        }
+        .conversation();
+        let conv_dm = NotificationTarget::Dm {
+            channel_id: "dm_1".into(),
+            message_id: "m_2".into(),
+            seq: 2,
+        }
+        .conversation();
+        let group_a = windows_conversation_group("viewer_1", &conv_a);
+        let group_dm = windows_conversation_group("viewer_1", &conv_dm);
+        let group_other = windows_conversation_group("viewer_2", &conv_a);
+        assert!(group_a.len() <= 64);
+        assert!(group_dm.len() <= 64);
+        assert_ne!(group_a, group_dm);
+        assert_ne!(group_a, group_other);
+        assert!(windows_group_matches_viewer(&group_a, "viewer_1"));
+        assert!(windows_group_matches_viewer(&group_dm, "viewer_1"));
+        assert!(!windows_group_matches_viewer(&group_other, "viewer_1"));
+        assert!(!windows_group_matches_viewer("messages", "viewer_1"));
+    }
+
+    #[test]
+    fn bounded_handle_registry_evicts_oldest_and_removes_matching_entries() {
+        let mut registry = BoundedHandleRegistry::new(3);
+        assert!(registry.insert("n1".into(), ("v1", "c1")).is_empty());
+        assert!(registry.insert("n2".into(), ("v1", "c2")).is_empty());
+        assert!(registry.insert("n3".into(), ("v2", "c1")).is_empty());
+        assert_eq!(registry.insert("n4".into(), ("v1", "c1")), vec![("v1", "c1")]);
+        assert_eq!(registry.len(), 3);
+        let removed = registry.remove_where(|_, (viewer, _)| *viewer == "v1");
+        assert_eq!(removed.len(), 2);
+        assert_eq!(registry.len(), 1);
+        assert_eq!(registry.remove("n3"), Some(("v2", "c1")));
+        assert_eq!(registry.remove("n3"), None);
     }
 
     #[test]

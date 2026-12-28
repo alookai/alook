@@ -90,6 +90,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-channel")).resolves.toEqual({
       messageId: "message-channel",
       channelId: "channel-1",
+      serverId: "server-1",
       seq: 12,
       authorName: "Alice",
       content: "**hello**",
@@ -110,6 +111,7 @@ describe("community notification target query", () => {
       await expect(getPushNotificationTarget(db, messageId)).resolves.toEqual({
         messageId,
         channelId,
+        serverId: "server-1",
         seq,
         authorName: "Alice",
         content: "**hello**",
@@ -126,6 +128,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-fallback")).resolves.toEqual({
       messageId: "message-fallback",
       channelId: "thread-blank",
+      serverId: "server-blank",
       seq: 15,
       authorName: "   ",
       content: "**hello**",
@@ -141,6 +144,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-orphan")).resolves.toEqual({
       messageId: "message-orphan",
       channelId: "thread-orphan",
+      serverId: "server-missing",
       seq: 16,
       authorName: "Alice",
       content: "**hello**",

@@ -203,6 +203,29 @@ describe("FCM HTTP v1 adapter", () => {
     })
   })
 
+  it("serializes optional serverId and seq strings in FCM data when present", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ name: "accepted" })
+    ))
+    const serverPayload = {
+      ...payload,
+      route: { ...payload.route, serverId: "server-1", seq: 42 },
+    }
+    await expect(sendFcmNotification({
+      providerToken: "provider-token",
+      accessToken: "access-token",
+      payload: serverPayload,
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect(JSON.parse(init?.body as string).message.data).toEqual({
+      ...payload.route,
+      serverId: "server-1",
+      seq: "42",
+    })
+  })
+
   it("uses the default fetch dependency for notification sends", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
       Response.json({ name: "accepted" })

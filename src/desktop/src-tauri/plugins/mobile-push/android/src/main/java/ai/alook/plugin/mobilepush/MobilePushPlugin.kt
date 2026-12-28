@@ -176,6 +176,12 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             if (route.viewerUserId != null) {
                 response.put("viewerUserId", route.viewerUserId)
             }
+            if (route.serverId != null) {
+                response.put("serverId", route.serverId)
+            }
+            if (route.seq != null) {
+                response.put("seq", route.seq)
+            }
             invoke.resolve(response)
         } catch (_: Exception) {
             invoke.reject("Native push storage is unavailable", "store_unavailable")
@@ -333,11 +339,15 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun intake(intent: Intent?) {
         val route = intent?.let {
+            val seqRaw = it.getStringExtra("seq")
+                ?: if (it.hasExtra("seq")) it.getLongExtra("seq", -1L).takeIf { v -> v > 0L }?.toString() else null
             MobilePushRoute.create(
                 it.getStringExtra("notificationId"),
                 it.getStringExtra("messageId"),
                 it.getStringExtra("targetId"),
                 it.getStringExtra("viewerUserId"),
+                it.getStringExtra("serverId"),
+                seqRaw,
             )
         } ?: return
         val secret = intent.getStringExtra(EXTRA_INTENT_SECRET)
@@ -345,6 +355,8 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         intent.removeExtra("messageId")
         intent.removeExtra("targetId")
         intent.removeExtra("viewerUserId")
+        intent.removeExtra("serverId")
+        intent.removeExtra("seq")
         intent.removeExtra(EXTRA_INTENT_SECRET)
         try {
             if (!store.verifyLaunchIntent(activity.packageName, intent.action, secret, route)) {

@@ -941,6 +941,7 @@ static BOOL alookViewContainsFirstResponder(UIView *view) {
 
 int main(int argc, char * argv[]) {
 	ffi::alook_startup_native_entry();
+	ffi::alook_mobile_push_prepare_launch();
 	[AlookNativeTelemetry install];
 	[AlookNetworkMonitor install];
 	ffi::start_app();

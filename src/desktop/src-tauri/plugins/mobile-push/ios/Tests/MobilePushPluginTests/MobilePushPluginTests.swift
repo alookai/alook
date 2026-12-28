@@ -71,17 +71,30 @@ final class MobilePushPluginTests: XCTestCase {
     ))
   }
 
-  func testRouteIgnoresTransportExtrasAndStoresOnlyThreeFields() {
+  func testRouteIgnoresTransportExtrasAndExtractsOptionalServerIdAndSeq() {
     let route = MobilePushRoute.from([
       "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
       "messageId": "message_1",
       "targetId": "channel_2",
       "viewerUserId": "viewer_1",
+      "serverId": "server_1",
+      "seq": 42,
       "aps": ["transport": true],
     ])
     XCTAssertEqual(route?.messageId, "message_1")
     XCTAssertEqual(route?.targetId, "channel_2")
     XCTAssertEqual(route?.viewerUserId, "viewer_1")
+    XCTAssertEqual(route?.serverId, "server_1")
+    XCTAssertEqual(route?.seq, 42)
+    XCTAssertEqual(
+      MobilePushRoute.from([
+        "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+        "messageId": "message_1",
+        "targetId": "channel_2",
+        "seq": "17",
+      ])?.seq,
+      17
+    )
     XCTAssertNil(MobilePushRoute.from([
       "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
       "messageId": "message_1",
@@ -92,7 +105,63 @@ final class MobilePushPluginTests: XCTestCase {
       "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
       "messageId": "message_1",
       "targetId": "channel_2",
+      "serverId": "../bad",
+    ]))
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
+      "seq": 0,
+    ]))
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
+      "seq": true,
+    ]))
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
+      "seq": 1.5,
+    ]))
+    XCTAssertNil(MobilePushRoute.from([
+      "notificationId": "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+      "messageId": "message_1",
+      "targetId": "channel_2",
     ])?.viewerUserId)
+  }
+
+  func testDeliveredNotificationIdSelectionUsesOsIdentifiersAndUserInfo() {
+    let targetId = "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e"
+    let otherId = "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e"
+    let delivered: [(String, [AnyHashable: Any])] = [
+      (targetId.uppercased(), [:]),
+      ("apns-generated-id", [
+        "notificationId": targetId,
+        "messageId": "message_1",
+        "targetId": "channel_1",
+      ]),
+      ("apns-other", [
+        "notificationId": otherId,
+        "messageId": "message_2",
+        "targetId": "channel_1",
+      ]),
+    ]
+    XCTAssertEqual(
+      mobilePushDeliveredNotificationIdentifiersForId(
+        notificationId: targetId,
+        delivered: delivered
+      ),
+      [targetId.uppercased(), "apns-generated-id"]
+    )
+    XCTAssertEqual(
+      mobilePushDeliveredNotificationIdentifiersForId(
+        notificationId: "bad-id",
+        delivered: delivered
+      ),
+      []
+    )
   }
 
   func testDeliveredRouteSelectionMatchesOnlyExactViewerAndConversation() {
@@ -180,7 +249,9 @@ final class MobilePushPluginTests: XCTestCase {
       notificationId: "4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
       messageId: "message_1",
       targetId: "channel_2",
-      viewerUserId: "viewer_a"
+      viewerUserId: "viewer_a",
+      serverId: "server_1",
+      seq: 42
     )
     let second = MobilePushRoute(
       notificationId: "5f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
@@ -188,8 +259,8 @@ final class MobilePushPluginTests: XCTestCase {
       targetId: "channel_3",
       viewerUserId: "viewer_b"
     )
-    store.saveActivation(first, deliveredNotificationIdentifier: "apns-delivered-1")
-    store.saveActivation(second, deliveredNotificationIdentifier: "apns-delivered-2")
+    store.saveActivation(first)
+    store.saveActivation(second)
     XCTAssertEqual(store.peekActivation(), first)
     XCTAssertEqual(store.peekActivation(), first)
     XCTAssertTrue(store.ackActivation(first.notificationId))
@@ -197,20 +268,20 @@ final class MobilePushPluginTests: XCTestCase {
     store.clearViewerPending("viewer_b")
     XCTAssertNil(store.peekActivation())
 
-    XCTAssertNil(store.deliveredNotificationIdentifier(for: "another-notification"))
-    XCTAssertEqual(
-      store.deliveredNotificationIdentifier(for: first.notificationId),
-      "apns-delivered-1"
+    let legacyJson = Data(
+      """
+      [{"notificationId":"6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e","messageId":"m3","targetId":"c3","viewerUserId":"v3"}]
+      """.utf8
     )
+    defaults.set(legacyJson, forKey: "alook.mobilePush.pendingActivations")
     XCTAssertEqual(
-      store.deliveredNotificationIdentifier(for: second.notificationId),
-      "apns-delivered-2"
-    )
-    store.completeDeliveredNotificationIdentifier(for: first.notificationId)
-    XCTAssertNil(store.deliveredNotificationIdentifier(for: first.notificationId))
-    XCTAssertEqual(
-      store.deliveredNotificationIdentifier(for: second.notificationId),
-      "apns-delivered-2"
+      store.peekActivation(),
+      MobilePushRoute(
+        notificationId: "6f3bb3fd-5d7f-4a26-8e0e-3ddd1154f71e",
+        messageId: "m3",
+        targetId: "c3",
+        viewerUserId: "v3"
+      )
     )
   }
 
