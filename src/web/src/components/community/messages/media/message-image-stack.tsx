@@ -194,11 +194,13 @@ function StackCard({
             attachmentName={item.attachment.name}
             trigger={frame}
             onOpen={onOpen}
-            onDownload={() => {
-              void download.start((receipt) => {
-                if (receipt.status === "error") toast.error("Couldn’t save")
-              })
-            }}
+            onDownload={!transfer.canSaveToPhotos
+              ? () => {
+                  void download.start((receipt) => {
+                    if (receipt.status === "error") toast.error("Couldn’t save")
+                  })
+                }
+              : undefined}
             downloading={download.state.status === "downloading"}
             downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
             onCopyImage={transfer.canCopyImage ? () => { void transfer.copyImage() } : undefined}

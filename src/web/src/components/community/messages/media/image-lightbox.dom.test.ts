@@ -1110,10 +1110,27 @@ describe("ImageLightbox", () => {
     expect(mobile.getByTestId(tid.lightboxCopyImage)).toHaveAttribute("aria-label", "Copy pic.png")
     expect(mobile.getByTestId(tid.lightboxSavePhotos)).toHaveAttribute("aria-label", "Save photo pic.png")
     expect(mobile.getByTestId(tid.lightboxShare)).toHaveAttribute("aria-label", "Share pic.png")
-    expect(mobile.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument()
+    expect(mobile.queryByRole("button", { name: /^(Save file|Download) pic\.png$/ })).not.toBeInTheDocument()
     const closeBtn = mobile.getByRole("button", { name: "Close image preview" })
     expect(closeBtn.previousElementSibling).toHaveAttribute("data-slot", "separator")
     expect(closeBtn.previousElementSibling).toHaveAttribute("data-orientation", "vertical")
+    mobile.unmount()
+
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: false,
+      saveVideoToPhotos: false,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const { renderer: mobileFallback } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
+    expect(mobileFallback.queryByTestId(tid.lightboxSavePhotos)).not.toBeInTheDocument()
+    expect(mobileFallback.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument()
   })
 
   it("wires Copy, Save photo, Share, and download cancel/error actions on the lightbox toolbar", async () => {
@@ -1169,21 +1186,36 @@ describe("ImageLightbox", () => {
     await waitFor(() => expect(renderer.getByTestId(tid.lightboxCopyImage)).toBeEnabled())
     fireEvent.click(renderer.getByTestId(tid.lightboxShare))
     await waitFor(() => expect(renderer.getByTestId(tid.lightboxShare)).toBeEnabled())
+    expect(renderer.queryByRole("button", { name: /^(Save file|Download) pic\.png$/ })).not.toBeInTheDocument()
     Reflect.deleteProperty(window, "__TAURI__")
+    renderer.unmount()
 
-    // Start download then click again to cancel, then trigger download error
+    // Fallback without Save to Photos renders Save file and supports cancel + error recovery
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: false,
+      saveVideoToPhotos: false,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const { renderer: fallback } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
     let resolveDownload!: (res: Response) => void
     fetchMock.mockImplementationOnce(
       () => new Promise<Response>((resolve) => { resolveDownload = resolve }),
     )
-    const dlBtn = renderer.getByRole("button", { name: "Save file pic.png" })
+    const dlBtn = fallback.getByRole("button", { name: "Save file pic.png" })
     fireEvent.click(dlBtn)
-    await waitFor(() => expect(renderer.getByRole("button", { name: "Cancel pic.png" })).toBeInTheDocument())
-    fireEvent.click(renderer.getByRole("button", { name: "Cancel pic.png" }))
+    await waitFor(() => expect(fallback.getByRole("button", { name: "Cancel pic.png" })).toBeInTheDocument())
+    fireEvent.click(fallback.getByRole("button", { name: "Cancel pic.png" }))
     resolveDownload(new Response("ok"))
-    await waitFor(() => expect(renderer.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument())
+    await waitFor(() => expect(fallback.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument())
 
-    fireEvent.click(renderer.getByRole("button", { name: "Save file pic.png" }))
+    fireEvent.click(fallback.getByRole("button", { name: "Save file pic.png" }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
   })
 

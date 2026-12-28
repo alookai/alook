@@ -1031,7 +1031,8 @@ describe("unified outbound transfer actions", () => {
     }))
     expect(await pendingCopy).toEqual({ status: "cancelled" })
 
-    // 4. MessageImageAttachment context menu Copy + Download error toast
+    // 4. MessageImageAttachment hides redundant Save file when Save photo is available, and shows
+    //    Save file with error toast when Save photo is unavailable
     vi.useRealTimers()
     setTransferCapabilitiesOverrideForTest({
       copyText: true,
@@ -1052,9 +1053,30 @@ describe("unified outbound transfer actions", () => {
     }))
     fireEvent.contextMenu(imgView.getByTestId("ctx-photo").parentElement!, { button: 2 })
     const copyItem = await imgView.findByRole("menuitem", { name: "Copy" })
+    expect(imgView.getByRole("menuitem", { name: "Save photo" })).toBeInTheDocument()
+    expect(imgView.getByRole("menuitem", { name: "Share" })).toBeInTheDocument()
+    expect(imgView.queryByRole("menuitem", { name: /^(Save file|Download)$/ })).not.toBeInTheDocument()
     fireEvent.click(copyItem)
-    fireEvent.contextMenu(imgView.getByTestId("ctx-photo").parentElement!, { button: 2 })
-    const saveItem = await imgView.findByRole("menuitem", { name: "Save file" })
+    imgView.unmount()
+
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: false,
+      saveVideoToPhotos: false,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const fallbackView = render(React.createElement(MessageImageAttachment, {
+      attachment: { kind: "image", id: "img-2", name: "shot.png", url: "/shot.png", width: 200, height: 150 },
+      testId: "ctx-photo-fallback",
+    }))
+    fireEvent.contextMenu(fallbackView.getByTestId("ctx-photo-fallback").parentElement!, { button: 2 })
+    const saveItem = await fallbackView.findByRole("menuitem", { name: "Save file" })
     fireEvent.click(saveItem)
     await waitFor(() => expect(errorSpy).toHaveBeenCalledWith("Couldn’t save"))
   })

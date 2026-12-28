@@ -57,7 +57,8 @@ export function AttachmentContextMenu({
   disabled?: boolean
 }) {
   const [touchInput, setTouchInput] = useState(false)
-  if (!onDownload && !onSaveToMemes && !onCopyImage && !onSaveToPhotos && !onShare) return trigger
+  const hasPrimaryActions = Boolean(onDownload || onSaveToPhotos || onCopyImage || onShare)
+  if (!hasPrimaryActions && !onSaveToMemes) return trigger
   const menuDisabled = disabled || (!allowTouchMenu && touchInput)
 
   return (
@@ -97,37 +98,35 @@ export function AttachmentContextMenu({
         }}
       />
       {!menuDisabled && <ContextMenuContent aria-label={`Attachment actions for ${attachmentName}`}>
+        {!allowTouchMenu && hasPrimaryActions && (
+          <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
+            <FolderOpen aria-hidden className="size-4" />
+            Open
+          </ContextMenuItem>
+        )}
+        {onCopyImage && (
+          <ContextMenuItem disabled={copyingImage} onClick={onCopyImage}>
+            <Copy aria-hidden className="size-4" />
+            Copy
+          </ContextMenuItem>
+        )}
+        {onSaveToPhotos && (
+          <ContextMenuItem disabled={savingToPhotos} onClick={onSaveToPhotos}>
+            <ImageDown aria-hidden className="size-4" />
+            {saveToPhotosLabel}
+          </ContextMenuItem>
+        )}
         {onDownload && (
-          <>
-            {!allowTouchMenu && (
-              <ContextMenuItem disabled={!onOpen} onClick={onOpen}>
-                <FolderOpen aria-hidden className="size-4" />
-                Open
-              </ContextMenuItem>
-            )}
-            {onCopyImage && (
-              <ContextMenuItem disabled={copyingImage} onClick={onCopyImage}>
-                <Copy aria-hidden className="size-4" />
-                Copy
-              </ContextMenuItem>
-            )}
-            {onSaveToPhotos && (
-              <ContextMenuItem disabled={savingToPhotos} onClick={onSaveToPhotos}>
-                <ImageDown aria-hidden className="size-4" />
-                {saveToPhotosLabel}
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem disabled={downloading} onClick={onDownload}>
-              <Download aria-hidden className="size-4" />
-              {downloadLabel}
-            </ContextMenuItem>
-            {onShare && (
-              <ContextMenuItem disabled={sharing} onClick={onShare}>
-                <Share2 aria-hidden className="size-4" />
-                Share
-              </ContextMenuItem>
-            )}
-          </>
+          <ContextMenuItem disabled={downloading} onClick={onDownload}>
+            <Download aria-hidden className="size-4" />
+            {downloadLabel}
+          </ContextMenuItem>
+        )}
+        {onShare && (
+          <ContextMenuItem disabled={sharing} onClick={onShare}>
+            <Share2 aria-hidden className="size-4" />
+            Share
+          </ContextMenuItem>
         )}
         {onSaveToMemes && (
           <ContextMenuItem disabled={savingToMemes || savedToMemes} onClick={onSaveToMemes}>

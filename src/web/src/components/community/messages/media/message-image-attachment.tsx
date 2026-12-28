@@ -91,7 +91,7 @@ export function MessageImageAttachment({
         <AttachmentContextMenu
           attachmentName={attachment.name} trigger={frame}
           onOpen={!isSticker && onOpen ? () => onOpen(findLightboxSourceRect(sourceKey)) : undefined}
-          onDownload={!isSticker || !saveMeme.canSave
+          onDownload={(isSticker ? !saveMeme.canSave : !transfer.canSaveToPhotos)
             ? () => {
                 void download.start((receipt) => {
                   if (receipt.status === "error") toast.error("Couldn’t save")
