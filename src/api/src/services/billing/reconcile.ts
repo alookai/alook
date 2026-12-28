@@ -1,5 +1,10 @@
-import { queries, type Database } from "@alook/shared/db"
-import { WS_EVENTS, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
+import { queries, withD1Retry, type Database } from "@alook/shared/db"
+import {
+  mapWithConcurrency,
+  WS_EVENTS,
+  type BillingSubscription,
+  type ResolvedProductPlan,
+} from "@alook/shared"
 import type Stripe from "stripe"
 import type { ApiEnv } from "../../types"
 import { fanOutBotActivationFollowUpdates, fanOutBotsPresenceUpdate } from "../bot-fanout"
@@ -208,7 +213,15 @@ async function notifyDeactivated(
       if (bot.machineId) {
         await pushBotEventToMachine(env, bot.machineId, { type: "bot:removed", botId: id })
       }
-      const cleared = await queries.communityMachine.clearBotActivityPresetOnDeactivate(db, id)
+      let cleared: Array<{ botUserId: string; statusEmoji: null; statusText: null }> = []
+      try {
+        cleared = await withD1Retry(
+          () => queries.communityMachine.clearBotActivityPresetOnDeactivate(db, id),
+          { route: "billing-reconcile:deactivate-preset-clear" },
+        )
+      } catch {
+        console.warn("billing_deactivate_preset_clear_failed", { botId: id })
+      }
       await fanOutRemoteLocalClonesTeardown(env, db, ownerId, id, bot.machineId, {
         includeHostMachine: false,
       })
@@ -256,7 +269,13 @@ async function notifyDisconnectedMachines(
       const machine = await queries.communityMachine.getMachineByIdForUser(db, userId, machineId)
       if (!machine || machine.status !== "offline") continue
       const [clearedBots, bots] = await Promise.all([
-        queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
+        withD1Retry(
+          () => queries.communityMachine.clearBotActivityPresetsOnDisconnect(db, machineId),
+          { route: "billing-reconcile:disconnect-preset-clear" },
+        ).catch(() => {
+          console.warn("billing_disconnect_preset_clear_failed", { machineId })
+          return [] as Array<{ botUserId: string; statusEmoji: null; statusText: null }>
+        }),
         queries.communityBot.listBotsBoundToMachine(db, machineId, userId),
       ])
       const isStillOffline = async () => {
@@ -272,9 +291,10 @@ async function notifyDisconnectedMachines(
           status: "offline",
           lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
         }),
-        ...clearedBots.map(({ botUserId }) =>
-          fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId),
-        ),
+        clearedBots.length > 0
+          ? mapWithConcurrency(clearedBots, 4, ({ botUserId }) =>
+              fanOutStatusUpdate(fanoutDeps, botUserId, null, null, userId))
+          : Promise.resolve(),
         fanOutBotsPresenceUpdate(
           fanoutDeps,
           bots.map((bot) => bot.id),

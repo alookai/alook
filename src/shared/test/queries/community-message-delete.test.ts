@@ -432,5 +432,64 @@ describe("softDeleteMessage on migrated SQLite (db-query-check coverage)", () =>
     expect(
       sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'f_th'").all(),
     ).toEqual([{ bot_id: "bot_forum" }])
+
+    // Non-forum side threads (text + group_dm) and direct Group DM (server_id IS NULL):
+    // Always prune direct community_bot_channel_follow in D1, suppressing WS only when parent-root mark remains.
+    sqlite.exec(`
+      INSERT INTO community_channel (
+        id, server_id, name, type, message_count, last_message_at, created_at
+      ) VALUES ('gdm1', NULL, 'Squad', 'group_dm', 2, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('txt_root', 'u_owner', 'text root', 'default', '${t1}', 'c1', 3),
+        ('gdm_root', 'u_owner', 'gdm root', 'default', '${t1}', 'gdm1', 1),
+        ('gdm_msg', 'u_owner', 'gdm msg', 'default', '${t2}', 'gdm1', 2);
+      INSERT INTO community_channel (
+        id, server_id, name, type, parent_channel_id, parent_message_id,
+        message_count, last_message_at, created_at
+      ) VALUES
+        ('th_text', 's1', 'txt-sub', 'thread', 'c1', 'txt_root', 1, '${t2}', '${t1}'),
+        ('th_gdm', NULL, 'gdm-sub', 'thread', 'gdm1', 'gdm_root', 1, '${t2}', '${t1}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('txt_sub_rep', 'u_owner', 'txt reply', 'default', '${t2}', 'th_text', 1),
+        ('gdm_sub_rep', 'u_owner', 'gdm reply', 'default', '${t2}', 'th_gdm', 1);
+      INSERT INTO community_message_mark (id, user_id, channel_id, message_id, following, created_at) VALUES
+        ('mk_b1_txt_root', 'bot_one', 'c1', 'txt_root', 1, '${t1}'),
+        ('mk_b1_txt_rep', 'bot_one', 'th_text', 'txt_sub_rep', 1, '${t2}'),
+        ('mk_b2_txt_rep', 'bot_two', 'th_text', 'txt_sub_rep', 1, '${t2}'),
+        ('mk_b1_gdm_root', 'bot_one', 'gdm1', 'gdm_root', 1, '${t1}'),
+        ('mk_b1_gdm_rep', 'bot_one', 'th_gdm', 'gdm_sub_rep', 1, '${t2}'),
+        ('mk_b2_gdm_rep', 'bot_two', 'th_gdm', 'gdm_sub_rep', 1, '${t2}'),
+        ('mk_b2_gdm_msg', 'bot_two', 'gdm1', 'gdm_msg', 1, '${t2}');
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+        ('bot_one', 'th_text', 's1', '${t1}', '${t1}'),
+        ('bot_two', 'th_text', 's1', '${t1}', '${t1}'),
+        ('bot_one', 'th_gdm', NULL, '${t1}', '${t1}'),
+        ('bot_two', 'th_gdm', NULL, '${t1}', '${t1}'),
+        ('bot_two', 'gdm1', NULL, '${t1}', '${t1}');
+    `)
+
+    // Text side thread: BOTH direct rows pruned in D1; WS emitted only for bot_two (bot_one keeps txt_root mark).
+    const resTxtSub = await softDeleteMessage(db as never, { messageId: "txt_sub_rep", channelId: "th_text" })
+    expect(resTxtSub.deleted).toBe(true)
+    expect(resTxtSub.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'th_text'").all(),
+    ).toEqual([])
+
+    // Group DM side thread: BOTH direct rows pruned in D1; WS emitted only for bot_two (bot_one keeps gdm_root).
+    const resGdmSub = await softDeleteMessage(db as never, { messageId: "gdm_sub_rep", channelId: "th_gdm" })
+    expect(resGdmSub.deleted).toBe(true)
+    expect(resGdmSub.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'th_gdm'").all(),
+    ).toEqual([])
+
+    // Direct Group DM (server_id IS NULL): prunes follow and returns unfollowedBots.
+    const resGdmDirect = await softDeleteMessage(db as never, { messageId: "gdm_msg", channelId: "gdm1" })
+    expect(resGdmDirect.deleted).toBe(true)
+    expect(resGdmDirect.unfollowedBots).toEqual([{ botId: "bot_two", ownerUserId: "u_owner" }])
+    expect(
+      sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'gdm1'").all(),
+    ).toEqual([])
   })
 })

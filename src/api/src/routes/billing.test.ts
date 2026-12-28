@@ -332,8 +332,8 @@ describe("billing and stripe/webhook routes", () => {
             {
               friendIds: ["u_friend"],
               dmPeerIds: [],
-              groupDmPeerIds: [],
-              allPeerIds: ["u_friend"],
+              groupDmPeerIds: ["u_gdm_peer"],
+              allPeerIds: ["u_friend", "u_gdm_peer"],
             },
           ],
         ]),
@@ -345,8 +345,8 @@ describe("billing and stripe/webhook routes", () => {
             {
               friendIds: ["u_friend"],
               dmPeerIds: [],
-              groupDmPeerIds: [],
-              allPeerIds: ["u_friend"],
+              groupDmPeerIds: ["u_gdm_peer"],
+              allPeerIds: ["u_friend", "u_gdm_peer"],
             },
           ],
         ]),
@@ -457,6 +457,101 @@ describe("billing and stripe/webhook routes", () => {
         body: { serverIds: ["srv_hidden"], userId: "bot_m1", online: false },
       }),
     )
+
+    // Hide My Bots negative isolation: non-friend Group DM peer receives PRESENCE_UPDATE(false),
+    // and neither hidden-server co-member nor non-friend Group DM peer receives STATUS/FOLLOW/RUNTIME.
+    const presenceTargets = wsCalls
+      .filter((c) => (c.body?.message as { type?: string } | undefined)?.type === WS_EVENTS.PRESENCE_UPDATE)
+      .flatMap((c) => (c.body?.userIds as string[] | undefined) ?? [])
+    expect(presenceTargets).toContain("u_gdm_peer")
+    const leakedEvents = wsCalls.filter((c) => {
+      const msgType =
+        (c.body?.message as { type?: string } | undefined)?.type ?? (c.body?.type as string | undefined)
+      if (
+        msgType !== WS_EVENTS.STATUS_UPDATE
+        && msgType !== WS_EVENTS.BOT_FOLLOW_UPDATE
+        && msgType !== WS_EVENTS.BOT_RUNTIME_UPDATE
+      ) {
+        return false
+      }
+      const recipients = (c.body?.userIds as string[] | undefined) ?? []
+      return (
+        recipients.includes("u_hidden_member")
+        || recipients.includes("u_gdm_peer")
+        || c.url.includes("u_hidden_member")
+        || c.url.includes("u_gdm_peer")
+      )
+    })
+    expect(leakedEvents).toEqual([])
+
+    // Preset clear throwing or returning empty must NOT abort downstream runtime/presence/follow cleanup
+    wsCalls.length = 0
+    q.billing.getBilling.mockResolvedValueOnce({
+      userId: "u_owner",
+      customerId: null,
+      subscriptionId: null,
+      subscription: null,
+      checkoutAttempt: null,
+    })
+    q.billing.getEffectivePlan.mockResolvedValueOnce({
+      plan: { id: "pro", displayName: "Pro" },
+      isFounder: false,
+    })
+    q.user.getUserInternal.mockResolvedValueOnce({ id: "u_owner", deletedAt: null, isBot: false })
+    q.billing.listPrices.mockResolvedValueOnce([])
+    q.billing.getDefaultPlan.mockResolvedValueOnce({ id: "free", displayName: "Free" })
+    q.billing.applyBillingPlan.mockResolvedValueOnce({
+      applied: true,
+      deactivatedBotIds: ["bot_idle"],
+      disconnectedMachines: [{ machineId: "mach_err", userId: "u_owner", doName: null }],
+    })
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot_idle",
+      name: "IdleBot",
+      discriminator: "0002",
+      image: null,
+      avatarVersion: 1,
+      ownerUserId: "u_owner",
+      isActive: false,
+      machineId: null,
+    })
+    q.communityMachine.clearBotActivityPresetOnDeactivate.mockRejectedValueOnce(new Error("d1 transient"))
+    q.communityMachine.listMachinesByUser.mockResolvedValueOnce([])
+    q.communityBot.listBotChannelFollowTargets.mockResolvedValueOnce([])
+    q.communityFriendship.listDirectPresencePeersForUsers
+      .mockResolvedValueOnce(new Map())
+      .mockResolvedValueOnce(new Map())
+    q.communityMember.listServerIdsForUsers
+      .mockResolvedValueOnce(new Map([["bot_idle", ["srv_hidden"]]]))
+      .mockResolvedValueOnce(new Map())
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
+      id: "mach_err",
+      status: "offline",
+      lastSeenAt: "2026-12-28T00:00:00.000Z",
+    })
+    q.communityMachine.clearBotActivityPresetsOnDisconnect.mockRejectedValueOnce(new Error("d1 transient"))
+    q.communityBot.listBotsBoundToMachine.mockResolvedValueOnce([])
+
+    expect(await reconcileBilling({} as never, {} as never, reconcileEnv, "u_owner")).toBe("applied")
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          removedBotIds: ["bot_idle"],
+        }),
+      }),
+    )
+    expect(wsCalls).toContainEqual(
+      expect.objectContaining({
+        url: expect.stringContaining("/presence/owned-bot-runtime"),
+        body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "mach_err" } },
+      }),
+    )
+    expect(
+      wsCalls.filter(
+        (c) => (c.body?.message as { type?: string } | undefined)?.type === WS_EVENTS.STATUS_UPDATE,
+      ),
+    ).toEqual([])
 
     // Race guards: bot re-activated or machine reconnected mid-flight skips stale offline fanout
     wsCalls.length = 0

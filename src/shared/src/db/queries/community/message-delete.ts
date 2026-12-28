@@ -1,4 +1,15 @@
-import { and, eq, inArray, isNotNull, isNull, notExists, notInArray, sql, type SQLWrapper } from "drizzle-orm";
+import {
+  aliasedTable,
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  notExists,
+  notInArray,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import {
   accountChannelCursor,
   communityAttachment,
@@ -122,6 +133,7 @@ async function softDeleteMessageAttempt(
       humanUserExistsCondition(db, communityQuestionTodo.userId),
     ));
 
+  const parentChannel = aliasedTable(communityChannel, "parent_channel");
   const [
     impactedMentions,
     impactedTodos,
@@ -178,15 +190,20 @@ async function softDeleteMessageAttempt(
         ownerUserId: user.ownerUserId,
       })
       .from(communityMessageMark)
-      .innerJoin(user, eq(user.id, communityMessageMark.userId))
+      .crossJoin(user)
       .where(and(
         eq(communityMessageMark.messageId, input.messageId),
         eq(communityMessageMark.following, 1),
+        eq(user.id, communityMessageMark.userId),
         eq(user.isBot, true),
       )),
     db
-      .select({ parentMessageId: communityChannel.parentMessageId })
+      .select({
+        parentMessageId: communityChannel.parentMessageId,
+        parentType: parentChannel.type,
+      })
       .from(communityChannel)
+      .leftJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
       .where(eq(communityChannel.id, input.channelId))
       .limit(1),
   ]);
@@ -195,7 +212,14 @@ async function softDeleteMessageAttempt(
     if (row.ownerUserId) ownerByFollowingBotId.set(row.botId, row.ownerUserId);
   }
   const followingBotIds = [...new Set(followingMarkBotRows.map((row) => row.botId))];
-  const forumOpenerMessageId = channelMetaRows[0]?.parentMessageId ?? null;
+  const channelParentMessageId = channelMetaRows[0]?.parentMessageId ?? null;
+  const channelParentType = channelMetaRows[0]?.parentType ?? null;
+  const forumOpenerMessageId =
+    channelParentType === "forum" ? channelParentMessageId : null;
+  const inheritedParentMessageId =
+    channelParentType === "text" || channelParentType === "group_dm"
+      ? channelParentMessageId
+      : null;
   const deletedReplyTarget = targetMsgRows[0]?.replyToId
     ? { authorId: targetMsgRows[0].authorId, replyToId: targetMsgRows[0].replyToId }
     : null;
@@ -389,8 +413,34 @@ async function softDeleteMessageAttempt(
       )
   )`;
 
+  const followingBotIdsJson = JSON.stringify(followingBotIds);
+  const followingMarksStable = notExists(
+    db
+      .select({ one: sql<number>`1` })
+      .from(communityMessageMark)
+      .crossJoin(user)
+      .where(and(
+        eq(communityMessageMark.messageId, input.messageId),
+        eq(communityMessageMark.following, 1),
+        eq(user.id, communityMessageMark.userId),
+        eq(user.isBot, true),
+        ...(followingBotIds.length > 0
+          ? [
+              sql`${communityMessageMark.userId} NOT IN (
+                SELECT value FROM json_each(${followingBotIdsJson})
+              )`,
+            ]
+          : []),
+      )),
+  );
+
   const now = new Date().toISOString();
-  const guard = and(messageStillLive, impactedHumansStable, childThreadStable)!;
+  const guard = and(
+    messageStillLive,
+    impactedHumansStable,
+    childThreadStable,
+    followingMarksStable,
+  )!;
 
   const deleteChildThread = childThreadId
     ? db
@@ -450,6 +500,7 @@ async function softDeleteMessageAttempt(
       isNull(communityMessage.deletedAt),
       impactedHumansStable,
       childThreadStable,
+      followingMarksStable,
     ))
     .returning({ id: communityMessage.id, deletedAt: communityMessage.deletedAt });
 
@@ -582,7 +633,13 @@ async function softDeleteMessageAttempt(
       ? [advanceReadStateRevisionsForUsersBuilder(
           db,
           impactedUserIds,
-          and(messageStillLive, impactedHumansStable, childThreadStable, enumeratedUserHasEffect)!,
+          and(
+            messageStillLive,
+            impactedHumansStable,
+            childThreadStable,
+            followingMarksStable,
+            enumeratedUserHasEffect,
+          )!,
           uniqueThreadImpacted.length > 0 ? { bumpFullSyncUserIds: uniqueThreadImpacted } : undefined,
         )]
       : []),
@@ -656,6 +713,22 @@ async function softDeleteMessageAttempt(
     }
   }
 
+  let stillInheritedBotIds = new Set<string>();
+  if (prunedFollowRows.length > 0 && inheritedParentMessageId) {
+    const prunedBotIds = prunedFollowRows.map((row) => row.botId);
+    const inheritedRows = await db
+      .select({ userId: communityMessageMark.userId })
+      .from(communityMessageMark)
+      .where(and(
+        eq(communityMessageMark.messageId, inheritedParentMessageId),
+        eq(communityMessageMark.following, 1),
+        sql`${communityMessageMark.userId} IN (
+          SELECT value FROM json_each(${JSON.stringify(prunedBotIds)})
+        )`,
+      ));
+    stillInheritedBotIds = new Set(inheritedRows.map((row) => row.userId));
+  }
+
   return {
     deleted: true,
     deletedAt: deletedRow.deletedAt ?? now,
@@ -667,6 +740,7 @@ async function softDeleteMessageAttempt(
     readStateRevisions: revisions,
     orphanedR2Keys,
     unfollowedBots: prunedFollowRows.flatMap(({ botId }) => {
+      if (stillInheritedBotIds.has(botId)) return [];
       const ownerUserId = ownerByFollowingBotId.get(botId);
       return ownerUserId ? [{ botId, ownerUserId }] : [];
     }),
