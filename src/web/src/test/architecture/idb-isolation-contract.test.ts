@@ -396,6 +396,7 @@ describe("IndexedDB account isolation contract", () => {
     for (const delegatedRel of [
       "lib/community/media/genui-source-cache.ts",
       "lib/community/media/html-preview-height-cache.ts",
+      "lib/community/media/html-preview-source-cache.ts",
     ]) {
       const delegatedSf = parseTs(delegatedRel)
       expect(isIdbCacheModule(delegatedSf)).toBe(false)

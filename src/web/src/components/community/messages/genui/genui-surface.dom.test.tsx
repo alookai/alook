@@ -12,7 +12,9 @@ import {
   invalidateGenUiSourceMemoryCache,
   isGenUiSourceCacheKey,
   readGenUiMemorySource,
+  writeGenUiMemorySource,
 } from "@/lib/community/media/genui-source-cache"
+import { buildGenUiReplyKey, writePersistedGenUiReply } from "./genui-collapsed-card"
 import * as storage from "@/lib/query-cache-store"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister } from "@/lib/query-persister"
 import * as evaluatorMod from "@alook/shared/genui-evaluator"
@@ -34,7 +36,28 @@ const toastMocks = vi.hoisted(() => ({
   error: vi.fn(),
 }))
 
+const preloadMocks = vi.hoisted(() => ({
+  calls: 0,
+}))
+
 vi.mock("sonner", () => ({ toast: toastMocks }))
+vi.mock("@/lib/preloadable-lazy", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/preloadable-lazy")>()
+  return {
+    ...actual,
+    createPreloadableLazy: <P extends object>(...args: Parameters<typeof actual.createPreloadableLazy<P>>) => {
+      const created = actual.createPreloadableLazy<P>(...args)
+      const originalPreload = created.preload
+      return {
+        ...created,
+        preload: () => {
+          preloadMocks.calls += 1
+          return originalPreload()
+        },
+      }
+    },
+  }
+})
 
 const FULL_CATALOG_JSX = `
 const [tab, setTab] = useState("overview");
@@ -879,5 +902,77 @@ describe("GenUI catalog, renderer & message integration", () => {
     fireEvent.click(await selectView.findByText("Desktop Card"))
     expect(onToggleSelect).toHaveBeenCalledOnce()
     selectView.unmount()
+  })
+
+  it(
+    "preloads lazyGenUiRenderer on memorySource and inlineSource cache hits, and skips shareMode or collapsed state",
+    async () => {
+    const attachment: FileAttachment & { id: string } = {
+      id: "att_preload_hit",
+      kind: "file",
+      name: "preload.jsx",
+      url: "/api/community/channels/c1/attachments/att_preload_hit",
+      contentType: "text/jsx",
+      size: "64 B",
+    }
+    const source = `<Card title="Preload Hit"><Text>Ready</Text></Card>`
+    const fetchMock = vi.fn(() => Promise.reject(new Error("unexpected fetch")))
+    vi.stubGlobal("fetch", fetchMock)
+
+    // 1. shareMode skips renderer preload
+    preloadMocks.calls = 0
+    const shareOwner = createApplicationOwner("preload-viewer")
+    writeGenUiMemorySource(shareOwner.queryClient, attachment.id, source)
+    const shareView = render(
+      <ApplicationOwnerProvider owner={shareOwner}>
+        <ShareImageRenderContext value={true}>
+          <GenUiAttachmentPreview attachment={attachment} messageId="m-preload-share" />
+        </ShareImageRenderContext>
+      </ApplicationOwnerProvider>,
+    )
+    expect(preloadMocks.calls).toBe(0)
+    shareView.unmount()
+
+    // 2. Collapsed persisted reply skips renderer preload until user expands
+    const replyKey = buildGenUiReplyKey("m-preload-collapsed", `m-preload-collapsed:${attachment.id}`, "preload-viewer")
+    writePersistedGenUiReply(replyKey, "Approved", "Preload Hit")
+    try {
+      preloadMocks.calls = 0
+      const collapsedView = render(
+        <ApplicationOwnerProvider owner={shareOwner}>
+          <GenUiAttachmentPreview
+            attachment={attachment}
+            messageId="m-preload-collapsed"
+            viewerUserId="preload-viewer"
+          />
+        </ApplicationOwnerProvider>,
+      )
+      expect(preloadMocks.calls).toBe(0)
+      collapsedView.unmount()
+    } finally {
+      window.localStorage.removeItem(`alook:genui-reply:${replyKey}`)
+    }
+
+    // 3. memorySource cache hit triggers preload with zero network fetch
+    preloadMocks.calls = 0
+    const memView = render(
+      <ApplicationOwnerProvider owner={shareOwner}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-preload-mem" />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(preloadMocks.calls).toBeGreaterThanOrEqual(1))
+    expect(fetchMock).not.toHaveBeenCalled()
+    memView.unmount()
+
+    // 4. inlineSource triggers preload with zero network fetch
+    preloadMocks.calls = 0
+    const inlineView = render(
+      <ApplicationOwnerProvider owner={createApplicationOwner("preload-inline")}>
+        <GenUiAttachmentPreview attachment={attachment} messageId="m-preload-inline" inlineSource={source} />
+      </ApplicationOwnerProvider>,
+    )
+    await waitFor(() => expect(preloadMocks.calls).toBeGreaterThanOrEqual(1))
+    expect(fetchMock).not.toHaveBeenCalled()
+    inlineView.unmount()
   })
 })

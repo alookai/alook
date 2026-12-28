@@ -1,7 +1,77 @@
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024
 export const HTML_PREVIEW_MARKER = "[alook-html-preview]"
+export const HTML_PREVIEW_SANDBOX_VERSION = "63bd25ccf888e3a0"
 export const MAX_GENUI_BYTES = 256 * 1024
 export const GENUI_PREVIEW_MARKER = "[alook-ui]"
+
+export const HTML_PREVIEW_CSS_SOURCE_RE = new RegExp(
+  [
+    String.raw`<!--[\s\S]*?(?:-->|$)`,
+    String.raw`<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)`,
+    String.raw`\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))`,
+  ].join("|"),
+  "gi",
+)
+export const HTML_PREVIEW_VIEWPORT_HEIGHT_RE = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
+export const HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR = "Use content height instead of viewport height units"
+
+export class HtmlPreviewValidationError extends Error {}
+
+export async function readHtmlPreview(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<string> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
+  function decode(value?: Uint8Array, stream = false) {
+    try {
+      return decoder.decode(value, { stream })
+    } catch {
+      throw new HtmlPreviewValidationError("HTML must use UTF-8")
+    }
+  }
+  let size = 0
+  let html = ""
+  let finished = false
+  const abort = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  signal?.addEventListener("abort", abort, { once: true })
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) {
+        finished = true
+        break
+      }
+      size += value.byteLength
+      if (size > MAX_HTML_PREVIEW_BYTES) {
+        throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
+      }
+      html += decode(value, true)
+    }
+    html += decode()
+    if (!html.trim() || html.includes("\0")) {
+      throw new HtmlPreviewValidationError("Invalid HTML document")
+    }
+    return html
+  } finally {
+    signal?.removeEventListener("abort", abort)
+    if (!finished) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+export function hasForbiddenHtmlPreviewViewportHeight(html: string): boolean {
+  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(HTML_PREVIEW_CSS_SOURCE_RE)) {
+    if (HTML_PREVIEW_VIEWPORT_HEIGHT_RE.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
+      return true
+    }
+  }
+  return false
+}
 
 const HTML_FILE_EXT_RE = /\.html?$/i
 const GENUI_FILE_EXT_RE = /\.(?:jsx|ui|genui)$/i

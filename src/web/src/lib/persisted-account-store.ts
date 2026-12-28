@@ -112,17 +112,20 @@ export function isVideoPreviewCacheKey(key: IDBValidKey, accountId?: string | nu
   return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
 }
 
-export function isHtmlPreviewHeightCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
-  if (typeof key !== "string") return false
-  const match = /^alook:html-preview-height:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
-  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
+function makeAccountChannelCacheKeyMatcher(prefix: string) {
+  const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}v\\d+:([^:]+):([^:]*):(.+)$`)
+  return (key: IDBValidKey, accountId?: string | null): key is string => {
+    if (typeof key !== "string") return false
+    const match = pattern.exec(key)
+    return Boolean(
+      match && (accountId === undefined || (accountId !== null && match[1] === encodeURIComponent(accountId))),
+    )
+  }
 }
 
-export function isGenUiSourceCacheKey(key: IDBValidKey, accountId?: string | null): key is string {
-  if (typeof key !== "string") return false
-  const match = /^alook:genui-source:v\d+:([^:]+):([^:]*):(.+)$/.exec(key)
-  return Boolean(match && (accountId === undefined || accountId !== null && match[1] === encodeURIComponent(accountId)))
-}
+export const isHtmlPreviewHeightCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-height:")
+export const isHtmlPreviewSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:html-preview-source:")
+export const isGenUiSourceCacheKey = makeAccountChannelCacheKeyMatcher("alook:genui-source:")
 
 export type PersistedAccountEligibility = {
   device: string
@@ -203,6 +206,7 @@ export async function clearAccountRows(store: IDBObjectStore, userId: string | n
         && (
           isVideoPreviewCacheKey(cursor.key, userId)
           || isHtmlPreviewHeightCacheKey(cursor.key, userId)
+          || isHtmlPreviewSourceCacheKey(cursor.key, userId)
           || isGenUiSourceCacheKey(cursor.key, userId)
         )
       ) {

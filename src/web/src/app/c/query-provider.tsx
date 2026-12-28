@@ -44,12 +44,21 @@ import { discardCommunityRestoreReplacements, restoreCommunityCollections } from
 import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
 import { cacheTransaction, IDB_RESTORE_TIMEOUT_MS } from "@/lib/query-cache-store"
 import { warmHtmlPreviewMemoryHeights } from "@/lib/community/media/html-preview-height-cache"
-import { clearKnownLoadedHtmlPreviewUrls } from "@/lib/community/media/html-preview-policy"
+import {
+  invalidateHtmlPreviewSourceMemoryCache,
+  warmHtmlPreviewMemorySources,
+} from "@/lib/community/media/html-preview-source-cache"
+import {
+  clearHtmlPreviewSandboxUnavailable,
+  clearKnownLoadedHtmlPreviewUrls,
+} from "@/lib/community/media/html-preview-policy"
 import { invalidateGenUiSourceMemoryCache, warmGenUiMemorySources } from "@/lib/community/media/genui-source-cache"
 import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 
 registerAccountCacheResetHook(clearKnownLoadedImageSources)
 registerAccountCacheResetHook(clearKnownLoadedHtmlPreviewUrls)
+registerAccountCacheResetHook(clearHtmlPreviewSandboxUnavailable)
+registerAccountCacheResetHook(invalidateHtmlPreviewSourceMemoryCache)
 registerAccountCacheResetHook(invalidateGenUiSourceMemoryCache)
 registerAccountCacheResetHook(clearDesktopOnboardingSetupReplies)
 
@@ -166,6 +175,7 @@ function ScopedQueryProvider({
           await cacheTransaction("readonly", async (store) => {
             await Promise.all([
               warmHtmlPreviewMemoryHeights(queryClient, userId, { store, isCurrent }),
+              warmHtmlPreviewMemorySources(queryClient, userId, { store, isCurrent }),
               warmGenUiMemorySources(queryClient, userId, { store, isCurrent }),
               warmVideoMemoryDimensions(communityDb, userId, { store, isCurrent }),
             ])

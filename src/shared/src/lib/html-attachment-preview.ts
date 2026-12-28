@@ -1,16 +1,40 @@
 import { contentDisposition } from "./content-disposition"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "./html-preview"
+import {
+  hasForbiddenHtmlPreviewViewportHeight,
+  HTML_PREVIEW_CSS_SOURCE_RE,
+  HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR,
+  HTML_PREVIEW_VIEWPORT_HEIGHT_RE,
+  HtmlPreviewValidationError,
+  isHtmlPreviewFile,
+  MAX_HTML_PREVIEW_BYTES,
+  readHtmlPreview,
+} from "./html-preview-rules"
 import { HTML_PREVIEW_BASE_CSS } from "./html-preview-base-css"
 import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
 import { withR2Retry } from "./r2-retry"
 
-export { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX }
+export {
+  buildHtmlPreviewCsp,
+  HTML_PREVIEW_CSP,
+  HTML_PREVIEW_SANDBOX,
+  HtmlPreviewValidationError,
+  readHtmlPreview,
+}
 
 const MAX_SELECTION_QUOTE_CHARS = 1_000
 const HTML_PREVIEW_CACHE_CONTROL = "private, no-store"
+const HTML_PREVIEW_SANDBOX_IMMUTABLE_CACHE_CONTROL = "private, max-age=31536000, immutable"
+const HTML_PREVIEW_SANDBOX_REVALIDATE_CACHE_CONTROL = "private, max-age=300, must-revalidate"
 const HTML_PREVIEW_MAX_CACHE_AGE_SEC = 900
-
-export class HtmlPreviewValidationError extends Error {}
+const HTML_PREVIEW_DOCTYPE_RE = /^\s*<!doctype[^>]*>/i
+const HTML_PREVIEW_PREFIX_HEAD = [
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width,initial-scale=1">',
+  `<style>${HTML_PREVIEW_BASE_CSS}</style>`,
+  '<style id="alook-preview-theme"></style>',
+  '<style id="alook-preview-fonts"></style>',
+].join("")
+const HTML_PREVIEW_SCRIPT_CLOSE = "</" + "script>"
 
 export interface HtmlPreviewAttachmentRow {
   filename: string
@@ -22,56 +46,6 @@ export interface HtmlPreviewAttachmentRow {
 export interface HtmlPreviewMediaBucket {
   get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>
 }
-
-export async function readHtmlPreview(
-  body: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<string> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false })
-  function decode(value?: Uint8Array, stream = false) {
-    try {
-      return decoder.decode(value, { stream })
-    } catch {
-      throw new HtmlPreviewValidationError("HTML must use UTF-8")
-    }
-  }
-  let size = 0
-  let html = ""
-  let finished = false
-  const abort = () => {
-    void reader.cancel().catch(() => undefined)
-  }
-  signal?.addEventListener("abort", abort, { once: true })
-  try {
-    while (true) {
-      signal?.throwIfAborted()
-      const { done, value } = await reader.read()
-      signal?.throwIfAborted()
-      if (done) {
-        finished = true
-        break
-      }
-      size += value.byteLength
-      if (size > MAX_HTML_PREVIEW_BYTES) {
-        throw new HtmlPreviewValidationError("HTML exceeds the preview limit")
-      }
-      html += decode(value, true)
-    }
-    html += decode()
-    if (!html.trim() || html.includes("\0")) {
-      throw new HtmlPreviewValidationError("Invalid HTML document")
-    }
-    return html
-  } finally {
-    signal?.removeEventListener("abort", abort)
-    if (!finished) await reader.cancel().catch(() => undefined)
-    reader.releaseLock()
-  }
-}
-
-const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
-const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
 
 const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
@@ -562,22 +536,162 @@ function resolveHtmlPreviewCacheControl(cacheMaxAgeSec?: number): string {
   return maxAge > 0 ? `private, max-age=${maxAge}` : HTML_PREVIEW_CACHE_CONTROL
 }
 
+function buildHtmlPreviewPrefix(parentOrigin: string): string {
+  const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
+  return `${HTML_PREVIEW_PREFIX_HEAD}<script>${bootstrap}${HTML_PREVIEW_SCRIPT_CLOSE}`
+}
+
+function spliceHtmlPreviewPrefix(html: string, prefix: string): string {
+  const doctype = HTML_PREVIEW_DOCTYPE_RE.exec(html)
+  return doctype
+    ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
+    : `<!doctype html>${prefix}${html}`
+}
+
 export function prepareHtmlPreview(
   html: string,
   options?: { parentOrigin?: string },
 ): string {
-  for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
-    if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
-      throw new HtmlPreviewValidationError("Use content height instead of viewport height units")
-    }
+  if (hasForbiddenHtmlPreviewViewportHeight(html)) {
+    throw new HtmlPreviewValidationError(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)
   }
   const parentOrigin = normalizeParentOrigin(options?.parentOrigin)
-  const bootstrap = `(() => {\n  const PARENT_ORIGIN = ${JSON.stringify(parentOrigin)};\n${BOOTSTRAP_BODY}`
-  const prefix = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${HTML_PREVIEW_BASE_CSS}</style><style id="alook-preview-theme"></style><style id="alook-preview-fonts"></style><script>${bootstrap}</script>`
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
-  return doctype
-    ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
-    : `<!doctype html>${prefix}${html}`
+  return spliceHtmlPreviewPrefix(html, buildHtmlPreviewPrefix(parentOrigin))
+}
+
+function serializeForInlineScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+}
+
+export function buildHtmlPreviewSandboxShell(options: {
+  allowedParentOrigins: readonly string[]
+}): string {
+  const allowedOrigins = [
+    ...new Set(
+      options.allowedParentOrigins
+        .map((origin) => normalizeParentOrigin(origin))
+        .filter((origin) => origin !== "*"),
+    ),
+  ]
+  const readyTargetOrigin = allowedOrigins.length === 1 ? allowedOrigins[0]! : "*"
+  const shellScript = `(() => {
+  const ALLOWED_PARENT_ORIGINS = ${serializeForInlineScript(allowedOrigins)};
+  const READY_TARGET_ORIGIN = ${serializeForInlineScript(readyTargetOrigin)};
+  const MAX_BYTES = ${MAX_HTML_PREVIEW_BYTES};
+  const PREFIX_HEAD = ${serializeForInlineScript(HTML_PREVIEW_PREFIX_HEAD)};
+  const BOOTSTRAP_BODY = ${serializeForInlineScript(BOOTSTRAP_BODY)};
+  const CSS_SOURCE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_CSS_SOURCE_RE.source)}, "gi");
+  const VIEWPORT_HEIGHT = new RegExp(${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_RE.source)}, "i");
+  const VIEWPORT_HEIGHT_ERROR = ${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)};
+  const DOCTYPE_RE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_DOCTYPE_RE.source)}, "i");
+  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  let loaded = false;
+  function notifyReady() {
+    if (!loaded && window.parent !== window) {
+      window.parent.postMessage({ type: "alook-html-shell-ready" }, READY_TARGET_ORIGIN);
+    }
+  }
+  function notifyError(origin, error) {
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: "alook-html-render-error", error }, origin);
+    }
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent || !ALLOWED_PARENT_ORIGINS.includes(event.origin)) return;
+    const data = event.data;
+    if (!data || typeof data !== "object") return;
+    if (data.type === "alook-html-shell-ping") {
+      notifyReady();
+      return;
+    }
+    if (loaded || data.type !== "alook-html-render") return;
+    loaded = true;
+    const html = data.html;
+    if (typeof html !== "string" || !html.trim() || html.includes("\\0")) {
+      notifyError(event.origin, "Invalid HTML document");
+      return;
+    }
+    const byteLength = encoder ? encoder.encode(html).byteLength : html.length;
+    if (byteLength > MAX_BYTES) {
+      notifyError(event.origin, "HTML exceeds the preview limit");
+      return;
+    }
+    for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
+      if (VIEWPORT_HEIGHT.test(sheet ?? doubleQuoted ?? singleQuoted ?? unquoted ?? "")) {
+        notifyError(event.origin, VIEWPORT_HEIGHT_ERROR);
+        return;
+      }
+    }
+    const bootstrap = "(() => {\\n  const PARENT_ORIGIN = " + JSON.stringify(event.origin) + ";\\n" + BOOTSTRAP_BODY;
+    const prefix = PREFIX_HEAD + "<script>" + bootstrap + "</" + "script>";
+    const doctype = DOCTYPE_RE.exec(html);
+    const prepared = doctype
+      ? html.slice(0, doctype[0].length) + prefix + html.slice(doctype[0].length)
+      : "<!doctype html>" + prefix + html;
+    document.open();
+    document.write(prepared);
+    document.close();
+  });
+  notifyReady();
+})();`
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<style>html,body{margin:0;background:transparent}</style>",
+    `<script>${shellScript}</script></head><body></body></html>`,
+  ].join("")
+}
+
+function fnv1aHex(seed: number, parts: readonly string[]): string {
+  let hash = seed >>> 0
+  for (const part of parts) {
+    for (let i = 0; i < part.length; i += 1) {
+      hash ^= part.charCodeAt(i)
+      hash = Math.imul(hash, 0x01000193) >>> 0
+    }
+    hash ^= 0xff
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, "0")
+}
+
+export function computeHtmlPreviewSandboxVersion(): string {
+  const inputs = [HTML_PREVIEW_CSP, buildHtmlPreviewSandboxShell({ allowedParentOrigins: [] })]
+  return fnv1aHex(0x811c9dc5, inputs) + fnv1aHex(0x9e3779b1, inputs)
+}
+
+const COMPUTED_HTML_PREVIEW_SANDBOX_VERSION = computeHtmlPreviewSandboxVersion()
+
+export function serveHtmlPreviewSandboxShell(
+  req: { headers?: Pick<Headers, "get">; method?: string },
+  options: { frameAncestors: readonly string[]; requestedVersion?: string | null },
+): Response {
+  if (isBlockedHtmlPreviewFetchMetadata(req.headers, { allowCrossSite: true })) {
+    const blocked = htmlPreviewIframeRequiredResponse({ allowCrossSite: true })
+    return req.method === "HEAD"
+      ? new Response(null, { status: blocked.status, headers: blocked.headers })
+      : blocked
+  }
+  const cacheControl = options.requestedVersion === COMPUTED_HTML_PREVIEW_SANDBOX_VERSION
+    ? HTML_PREVIEW_SANDBOX_IMMUTABLE_CACHE_CONTROL
+    : HTML_PREVIEW_SANDBOX_REVALIDATE_CACHE_CONTROL
+  const html = buildHtmlPreviewSandboxShell({ allowedParentOrigins: options.frameAncestors })
+  return new Response(req.method === "HEAD" ? null : html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": buildHtmlPreviewCsp(options.frameAncestors),
+      "Cache-Control": cacheControl,
+      "Vary": htmlPreviewVaryHeader(true),
+      "X-Content-Type-Options": "nosniff",
+      "X-DNS-Prefetch-Control": "off",
+      "Referrer-Policy": "no-referrer",
+    },
+  })
 }
 
 const HTML_PREVIEW_VARY = "Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site"

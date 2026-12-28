@@ -1,17 +1,27 @@
 import { z } from "zod"
+import {
+  hasForbiddenHtmlPreviewViewportHeight,
+  HTML_PREVIEW_SANDBOX_VERSION,
+  HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR,
+  MAX_HTML_PREVIEW_BYTES,
+  readHtmlPreview,
+} from "@alook/shared/html-preview-rules"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { webSdk } from "@/lib/alook-sdk"
 import { createEpochScopedLruCache } from "./preview-cache-utils"
 
-export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview"
+export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview-rules"
 export { EMBED_THEME_VARIABLES as HTML_PREVIEW_THEME_VARIABLES } from "@/lib/theme/embed-theme"
 export { HTML_PREVIEW_SANDBOX } from "@alook/shared/html-preview-csp"
 
 export const HTML_PREVIEW_TOKEN_STALE_TIME_MS = 10 * 60_000
 export const HTML_PREVIEW_TOKEN_GC_TIME_MS = 12 * 60_000
+export const HTML_PREVIEW_SOURCE_GC_TIME_MS = 30 * 60_000
+export const HTML_PREVIEW_SANDBOX_COOLDOWN_MS = 60_000
 
 const MAX_KNOWN_LOADED_HTML_PREVIEW_URLS = 256
 const knownLoadedPreviewUrls = createEpochScopedLruCache<true>(MAX_KNOWN_LOADED_HTML_PREVIEW_URLS)
+const unavailableSandboxOrigins = new Map<string, number>()
 
 export function isKnownLoadedHtmlPreviewUrl(scope: object, url: string | null | undefined): boolean {
   return Boolean(url && knownLoadedPreviewUrls.read(scope, url))
@@ -29,7 +39,36 @@ export function clearKnownLoadedHtmlPreviewUrls(): void {
   knownLoadedPreviewUrls.invalidate()
 }
 
-registerAccountStorageResetListener(clearKnownLoadedHtmlPreviewUrls)
+export function isHtmlPreviewSandboxUnavailable(
+  origin: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!origin) return false
+  const until = unavailableSandboxOrigins.get(origin)
+  if (until === undefined) return false
+  if (until <= now) {
+    unavailableSandboxOrigins.delete(origin)
+    return false
+  }
+  return true
+}
+
+export function markHtmlPreviewSandboxUnavailable(
+  origin: string | null | undefined,
+  now = Date.now(),
+): void {
+  if (origin) unavailableSandboxOrigins.set(origin, now + HTML_PREVIEW_SANDBOX_COOLDOWN_MS)
+}
+
+export function clearHtmlPreviewSandboxUnavailable(origin?: string | null): void {
+  if (origin) unavailableSandboxOrigins.delete(origin)
+  else unavailableSandboxOrigins.clear()
+}
+
+registerAccountStorageResetListener(() => {
+  clearKnownLoadedHtmlPreviewUrls()
+  clearHtmlPreviewSandboxUnavailable()
+})
 
 const CHANNEL_ATTACHMENT_TARGET_RE = /^\/api\/community\/channels\/([^/]+)\/attachments\/([^/]+)$/
 const STATIC_FIXTURE_PREVIEW_RE = /^\/preview\/[A-Za-z0-9._-]+\.html$/
@@ -79,6 +118,75 @@ export function resolveHtmlPreviewPreconnectOrigin(hostname?: string): string | 
   if (normalized === "alook.ai") return PRODUCTION_HTML_PREVIEW_ORIGIN
   if (normalized === "staging.alook.ai") return STAGING_HTML_PREVIEW_ORIGIN
   return null
+}
+
+export function resolveHtmlPreviewSandboxOrigin(currentOrigin?: string): string | null {
+  const pageOrigin = currentOrigin ?? (typeof window !== "undefined" ? window.location.origin : "")
+  if (!pageOrigin) return null
+  try {
+    const parsed = new URL(pageOrigin)
+    const host = stripTrailingDots(parsed.hostname)
+    if (parsed.protocol === "https:" && (parsed.port === "" || parsed.port === "443")) {
+      return resolveHtmlPreviewPreconnectOrigin(host)
+    }
+    if (parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1")) {
+      return `http://preview.alook.page.localhost${parsed.port ? `:${parsed.port}` : ""}`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export function buildHtmlPreviewSandboxUrl(
+  attachmentUrl: string,
+  currentOrigin?: string,
+): string | null {
+  if (!parseHtmlPreviewAttachmentTarget(attachmentUrl)) return null
+  const origin = resolveHtmlPreviewSandboxOrigin(currentOrigin)
+  if (!origin) return null
+  return `${origin}/_sandbox?v=${encodeURIComponent(HTML_PREVIEW_SANDBOX_VERSION)}`
+}
+
+async function readBoundedHtmlBody(res: Response, signal?: AbortSignal): Promise<string> {
+  const rawLength = res.headers?.get("content-length")
+  if (rawLength !== null && rawLength !== undefined) {
+    const contentLength = Number(rawLength)
+    if (Number.isFinite(contentLength) && contentLength > MAX_HTML_PREVIEW_BYTES) {
+      void res.body?.cancel?.().catch(() => undefined)
+      throw new Error("HTML exceeds the preview limit")
+    }
+  }
+  if (res.body && typeof res.body.getReader === "function") {
+    return readHtmlPreview(res.body, signal)
+  }
+  const buffer = await res.arrayBuffer()
+  if (buffer.byteLength > MAX_HTML_PREVIEW_BYTES) {
+    throw new Error("HTML exceeds the preview limit")
+  }
+  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer)
+  if (!text.trim() || text.includes("\0")) {
+    throw new Error("Invalid HTML document")
+  }
+  return text
+}
+
+export async function fetchHtmlPreviewSource(
+  attachmentUrl: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!parseHtmlPreviewAttachmentTarget(attachmentUrl)) {
+    throw new Error("Unsupported HTML attachment URL")
+  }
+  const res = await fetch(attachmentUrl, { credentials: "include", signal })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch HTML preview (${res.status})`)
+  }
+  const text = await readBoundedHtmlBody(res, signal)
+  if (hasForbiddenHtmlPreviewViewportHeight(text)) {
+    throw new Error(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)
+  }
+  return text
 }
 
 export function verifyHtmlPreviewUrl(

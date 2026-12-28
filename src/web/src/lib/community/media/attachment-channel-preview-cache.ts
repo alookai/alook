@@ -8,8 +8,10 @@ import {
 import { cacheTransaction } from "@/lib/query-cache-store"
 import {
   attachmentChannelIdFromUrl,
+  capturePersistedPreviewOwner,
   createEpochScopedLruCache,
   deleteIdbPrefixCacheChannels,
+  isValidStoredPreviewBase,
   parseAccountAttachmentKey,
   pruneIdbPrefixCache,
   readCurrentPreviewOwner,
@@ -91,18 +93,16 @@ async function readEligiblePreviewOwner(
   return current && samePersistedPreviewOwner(current, owner) ? current : null
 }
 
-export function createAttachmentChannelPreviewCache<TValue>(config: {
+export function createAttachmentChannelPreviewCache<TValue, TKey extends string>(config: {
   cachePrefix: string
   versionPrefix: string
+  valueField: TKey
   maxMemoryEntries: number
   maxIdbEntries: number
+  maxTotalBytes?: { limit: number; sizeOf: (value: unknown) => number }
   isCacheKey: (key: IDBValidKey, accountId?: string | null) => boolean
-  parseRecord: (
-    value: unknown,
-    owner: PersistedPreviewOwner,
-    expectedChannelId: string,
-  ) => { value: TValue; savedAt: number } | undefined
-  buildRecord: (owner: PersistedPreviewOwner, channelId: string, value: TValue, savedAt: number) => unknown
+  isValidValue: (value: unknown) => value is TValue
+  normalizeValue?: (value: TValue) => TValue
 }) {
   const memoryCache = createEpochScopedLruCache<TValue>(config.maxMemoryEntries)
   const channelPattern = new RegExp(`^${config.cachePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}v\\d+:[^:]+:([^:]+):.+$`)
@@ -113,8 +113,34 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
     if (!match?.[1]) return undefined
     try { return decodeURIComponent(match[1]) } catch { return undefined }
   }
+  const normalize = (value: TValue): TValue => (config.normalizeValue ? config.normalizeValue(value) : value)
+  const parseRecord = (
+    value: unknown,
+    owner: PersistedPreviewOwner,
+    expectedChannelId: string,
+  ): { value: TValue; savedAt: number } | undefined => {
+    if (!isValidStoredPreviewBase(value, owner, expectedChannelId)) return undefined
+    const raw = (value as Record<string, unknown>)[config.valueField]
+    if (!config.isValidValue(raw)) return undefined
+    return { value: normalize(raw), savedAt: value.savedAt }
+  }
+  const buildRecord = (owner: PersistedPreviewOwner, channelId: string, value: TValue, savedAt: number) => ({
+    version: 1 as const,
+    owner,
+    [config.valueField]: value,
+    channelId,
+    savedAt,
+  })
   const invalidateMemory = () => { memoryCache.invalidate() }
   registerAccountStorageResetListener(invalidateMemory)
+
+  const readMemory = (scope: object, attachmentId: string): TValue | undefined =>
+    memoryCache.read(scope, attachmentId)
+
+  const writeMemory = (scope: object, attachmentId: string, value: TValue): void => {
+    if (!config.isValidValue(value)) return
+    memoryCache.write(scope, attachmentId, normalize(value))
+  }
 
   const read = async (owner: PersistedPreviewOwner, attachmentId: string, url: string): Promise<TValue | null> => {
     const precheckChannel = attachmentChannelIdFromUrl(url)
@@ -124,7 +150,7 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
         const current = await readEligiblePreviewOwner(store, owner, url)
         if (!current) return null
         const raw = await promisifyRequest<unknown>(store.get(keyFor(owner.id, current.channelId, attachmentId)))
-        return config.parseRecord(raw, current, current.channelId)?.value ?? null
+        return parseRecord(raw, current, current.channelId)?.value ?? null
       })
     } catch {
       return null
@@ -132,20 +158,57 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
   }
 
   const save = async (owner: PersistedPreviewOwner, attachmentId: string, url: string, value: TValue): Promise<boolean> => {
+    if (!config.isValidValue(value)) return false
     const precheckChannel = attachmentChannelIdFromUrl(url)
     if (!precheckChannel || precheckChannel !== owner.channelId) return false
+    const normalized = normalize(value)
     try {
       return await cacheTransaction("readwrite", async (store) => {
         const current = await readEligiblePreviewOwner(store, owner, url)
         if (!current) return false
         const key = keyFor(owner.id, current.channelId, attachmentId)
-        store.put(config.buildRecord(current, current.channelId, value, Date.now()), key)
-        await pruneIdbPrefixCache(store, config.cachePrefix, config.isCacheKey, config.maxIdbEntries, key)
+        store.put(buildRecord(current, current.channelId, normalized, Date.now()), key)
+        await pruneIdbPrefixCache(
+          store,
+          config.cachePrefix,
+          config.isCacheKey,
+          config.maxIdbEntries,
+          key,
+          config.maxTotalBytes,
+        )
         return true
       })
     } catch {
       return false
     }
+  }
+
+  const load = async (
+    scope: object,
+    accountId: string | null | undefined,
+    attachmentId: string,
+    url: string,
+    fetcher: () => Promise<TValue>,
+    assertCurrent: () => void,
+  ): Promise<TValue> => {
+    assertCurrent()
+    const persistedOwner = await capturePersistedPreviewOwner(accountId, url)
+    assertCurrent()
+    if (persistedOwner) {
+      const persisted = await read(persistedOwner, attachmentId, url)
+      assertCurrent()
+      if (persisted !== null) {
+        writeMemory(scope, attachmentId, persisted)
+        return persisted
+      }
+    }
+    const fetched = await fetcher()
+    assertCurrent()
+    writeMemory(scope, attachmentId, fetched)
+    if (persistedOwner) {
+      void save(persistedOwner, attachmentId, url, fetched)
+    }
+    return fetched
   }
 
   const warm = (
@@ -162,7 +225,7 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
       if (!parsed?.channelId) return undefined
       const expectedOwner = ownerForChannel(parsed.channelId)
       if (!expectedOwner) return undefined
-      const record = config.parseRecord(value, expectedOwner, parsed.channelId)
+      const record = parseRecord(value, expectedOwner, parsed.channelId)
       return record ? { attachmentId: parsed.attachmentId, value: record.value, savedAt: record.savedAt } : undefined
     },
     applyEntry(entry) {
@@ -181,5 +244,5 @@ export function createAttachmentChannelPreviewCache<TValue>(config: {
     )
   }
 
-  return { memoryCache, invalidateMemory, read, save, warm, clearChannels }
+  return { memoryCache, invalidateMemory, readMemory, writeMemory, read, save, load, warm, clearChannels }
 }

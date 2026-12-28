@@ -17,14 +17,28 @@ interface JsdomConstructor {
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as { JSDOM: JsdomConstructor }
 import {
   buildHtmlPreviewCsp,
+  buildHtmlPreviewSandboxShell,
+  computeHtmlPreviewSandboxVersion,
   HTML_PREVIEW_CSP,
   HtmlPreviewValidationError,
   isBlockedHtmlPreviewFetchMetadata,
   prepareHtmlPreview,
   readHtmlPreview,
+  serveHtmlPreviewSandboxShell,
   serveSandboxedHtmlPreview,
 } from "@alook/shared/html-attachment-preview"
-import { MAX_HTML_PREVIEW_BYTES, verifyHtmlPreviewUrl } from "./html-preview-policy"
+import { HTML_PREVIEW_SANDBOX_VERSION } from "@alook/shared/html-preview-rules"
+import {
+  buildHtmlPreviewSandboxUrl,
+  clearHtmlPreviewSandboxUnavailable,
+  fetchHtmlPreviewSource,
+  HTML_PREVIEW_SANDBOX_COOLDOWN_MS,
+  isHtmlPreviewSandboxUnavailable,
+  markHtmlPreviewSandboxUnavailable,
+  MAX_HTML_PREVIEW_BYTES,
+  resolveHtmlPreviewSandboxOrigin,
+  verifyHtmlPreviewUrl,
+} from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
 
 const stream = (text: string) => new Response(text).body!
@@ -907,5 +921,256 @@ describe("generated HTML bootstrap", () => {
     )
     expect(invalid.status).toBe(422)
     expect(invalid.headers.get("cache-control")).toBe("private, no-store")
+  })
+
+  it(
+    "includes body{padding:4px} inside @layer alook-base and serves immutable /_sandbox shell with strict guards",
+    async () => {
+    const prepared = prepareHtmlPreview("<!doctype html><html><body><p>Edge</p></body></html>")
+    expect(prepared).toContain("@layer alook-base{*,*::before,*::after{box-sizing:border-box}body{padding:4px}")
+
+    const docBlocked = serveHtmlPreviewSandboxShell(
+      {
+        method: "GET",
+        headers: new Headers({
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "none",
+        }),
+      },
+      { frameAncestors: ["https://alook.ai"] },
+    )
+    expect(docBlocked.status).toBe(403)
+    const headBlocked = serveHtmlPreviewSandboxShell(
+      {
+        method: "HEAD",
+        headers: new Headers({
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "none",
+        }),
+      },
+      { frameAncestors: ["https://alook.ai"] },
+    )
+    expect(headBlocked.status).toBe(403)
+    expect(await headBlocked.text()).toBe("")
+
+    const iframeHeaders = new Headers({
+      "sec-fetch-dest": "iframe",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "cross-site",
+    })
+    expect(HTML_PREVIEW_SANDBOX_VERSION).toBe(computeHtmlPreviewSandboxVersion())
+
+    const shellRes = serveHtmlPreviewSandboxShell(
+      { method: "GET", headers: iframeHeaders },
+      { frameAncestors: ["https://alook.ai"], requestedVersion: HTML_PREVIEW_SANDBOX_VERSION },
+    )
+    expect(shellRes.status).toBe(200)
+    expect(shellRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(shellRes.headers.get("content-security-policy")).toBe(buildHtmlPreviewCsp(["https://alook.ai"]))
+    expect(shellRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(shellRes.headers.get("referrer-policy")).toBe("no-referrer")
+    expect(shellRes.headers.get("vary")).toBe("Sec-Fetch-Dest, Sec-Fetch-Mode, Sec-Fetch-Site, Origin")
+
+    const unversionedRes = serveHtmlPreviewSandboxShell(
+      { method: "GET", headers: iframeHeaders },
+      { frameAncestors: ["https://alook.ai"] },
+    )
+    expect(unversionedRes.headers.get("cache-control")).toBe("private, max-age=300, must-revalidate")
+    const mismatchedRes = serveHtmlPreviewSandboxShell(
+      { method: "GET", headers: iframeHeaders },
+      { frameAncestors: ["https://alook.ai"], requestedVersion: "mismatched" },
+    )
+    expect(mismatchedRes.headers.get("cache-control")).toBe("private, max-age=300, must-revalidate")
+
+    const headRes = serveHtmlPreviewSandboxShell(
+      { method: "HEAD", headers: iframeHeaders },
+      { frameAncestors: ["https://alook.ai"], requestedVersion: HTML_PREVIEW_SANDBOX_VERSION },
+    )
+    expect(headRes.status).toBe(200)
+    expect(headRes.headers.get("cache-control")).toBe("private, max-age=31536000, immutable")
+    expect(await headRes.text()).toBe("")
+
+    // Execute the shell script in JSDOM: verify ready ping, origin/source check, vh rejection, and single-shot write
+    const postMessage = vi.fn()
+    const shellHtml = buildHtmlPreviewSandboxShell({ allowedParentOrigins: ["https://alook.ai"] })
+    const dom = new JSDOM(shellHtml, {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage } })
+      },
+    })
+    try {
+      expect(postMessage).toHaveBeenCalledWith({ type: "alook-html-shell-ready" }, "https://alook.ai")
+
+      // Foreign origin and non-parent source must be ignored
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        origin: "https://evil.example",
+        data: { type: "alook-html-render", html: "<p>Spoofed</p>" },
+      }))
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window,
+        origin: "https://alook.ai",
+        data: { type: "alook-html-render", html: "<p>WrongSource</p>" },
+      }))
+
+      // Ping from allowed parent re-emits ready while unloaded
+      postMessage.mockClear()
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        origin: "https://alook.ai",
+        data: { type: "alook-html-shell-ping" },
+      }))
+      expect(postMessage).toHaveBeenCalledWith({ type: "alook-html-shell-ready" }, "https://alook.ai")
+
+      // Valid render calls document.open/write/close once and locks against second render
+      const openSpy = vi
+        .spyOn(dom.window.document, "open")
+        .mockImplementation((() => dom.window.document) as typeof dom.window.document.open)
+      const writeSpy = vi.spyOn(dom.window.document, "write").mockImplementation(() => undefined)
+      const closeSpy = vi.spyOn(dom.window.document, "close").mockImplementation(() => undefined)
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        origin: "https://alook.ai",
+        data: { type: "alook-html-render", html: "<!doctype html><html><body><p>OK</p></body></html>" },
+      }))
+      expect(openSpy).toHaveBeenCalledTimes(1)
+      expect(writeSpy).toHaveBeenCalledTimes(1)
+      expect(writeSpy.mock.calls[0]?.[0]).toContain("body{padding:4px}")
+      expect(writeSpy.mock.calls[0]?.[0]).toContain('const PARENT_ORIGIN = "https://alook.ai";')
+      expect(closeSpy).toHaveBeenCalledTimes(1)
+
+      // Second render attempt is ignored by the single-shot loaded guard
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        origin: "https://alook.ai",
+        data: { type: "alook-html-render", html: "<p>Second</p>" },
+      }))
+      expect(writeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      dom.window.close()
+    }
+
+    // Viewport-height rejection posts alook-html-render-error without writing
+    const errPost = vi.fn()
+    const errDom = new JSDOM(shellHtml, {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: errPost } })
+      },
+    })
+    try {
+      errDom.window.dispatchEvent(new errDom.window.MessageEvent("message", {
+        source: errDom.window.parent,
+        origin: "https://alook.ai",
+        data: { type: "alook-html-render", html: "<style>.x{height:100dvh}</style><p>bad</p>" },
+      }))
+      expect(errPost).toHaveBeenCalledWith(
+        { type: "alook-html-render-error", error: "Use content height instead of viewport height units" },
+        "https://alook.ai",
+      )
+    } finally {
+      errDom.window.close()
+    }
+
+    // Sandbox URL resolution, cooldown TTL, and streaming/viewport-height validation
+    expect(resolveHtmlPreviewSandboxOrigin("https://alook.ai")).toBe("https://preview.alook.page")
+    expect(resolveHtmlPreviewSandboxOrigin("https://staging.alook.ai")).toBe("https://staging-preview.alook.page")
+    expect(resolveHtmlPreviewSandboxOrigin("http://localhost:3000")).toBe("http://preview.alook.page.localhost:3000")
+    expect(resolveHtmlPreviewSandboxOrigin("http://127.0.0.1:4100")).toBe("http://preview.alook.page.localhost:4100")
+    expect(resolveHtmlPreviewSandboxOrigin("https://selfhosted.example")).toBeNull()
+    expect(resolveHtmlPreviewSandboxOrigin("http://selfhosted.example")).toBeNull()
+    expect(resolveHtmlPreviewSandboxOrigin("not-a-valid-origin")).toBeNull()
+    expect(buildHtmlPreviewSandboxUrl("/api/community/channels/c1/attachments/a1", "https://alook.ai"))
+      .toBe(`https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`)
+    expect(buildHtmlPreviewSandboxUrl("/preview/demo.html", "https://alook.ai")).toBeNull()
+
+    clearHtmlPreviewSandboxUnavailable()
+    expect(isHtmlPreviewSandboxUnavailable("https://preview.alook.page", 1_000)).toBe(false)
+    markHtmlPreviewSandboxUnavailable("https://preview.alook.page", 1_000)
+    expect(isHtmlPreviewSandboxUnavailable("https://preview.alook.page", 1_000 + HTML_PREVIEW_SANDBOX_COOLDOWN_MS - 1))
+      .toBe(true)
+    expect(isHtmlPreviewSandboxUnavailable("https://preview.alook.page", 1_000 + HTML_PREVIEW_SANDBOX_COOLDOWN_MS))
+      .toBe(false)
+    markHtmlPreviewSandboxUnavailable("https://preview.alook.page", 2_000)
+    clearHtmlPreviewSandboxUnavailable("https://preview.alook.page")
+    expect(isHtmlPreviewSandboxUnavailable("https://preview.alook.page", 2_000)).toBe(false)
+
+    await expect(fetchHtmlPreviewSource("/preview/demo.html")).rejects.toThrow("Unsupported")
+    const fetchSpy = vi.fn(async () => new Response("<p>raw</p>", { status: 200 }))
+    vi.stubGlobal("fetch", fetchSpy)
+    try {
+      expect(await fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).toBe("<p>raw</p>")
+      fetchSpy.mockResolvedValueOnce(new Response("   ", { status: 200 }))
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("Invalid HTML")
+      fetchSpy.mockResolvedValueOnce(new Response("<style>.a{height:100vh}</style><p>bad</p>", { status: 200 }))
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1"))
+        .rejects.toThrow("viewport height")
+
+      // Upfront Content-Length rejection aborts before reading stream chunks
+      const cancelHeaderBody = vi.fn(async () => undefined)
+      const arrayBufferHeaderBody = vi.fn(async () => new ArrayBuffer(0))
+      fetchSpy.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-length": String(MAX_HTML_PREVIEW_BYTES + 1) }),
+        body: { cancel: cancelHeaderBody, getReader: vi.fn() },
+        arrayBuffer: arrayBufferHeaderBody,
+      } as unknown as Response)
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
+      expect(cancelHeaderBody).toHaveBeenCalledTimes(1)
+      expect(arrayBufferHeaderBody).not.toHaveBeenCalled()
+
+      // Streaming overflow cancels reader early without pulling subsequent chunks
+      let chunksPulled = 0
+      let cancelled = false
+      const halfPlus = new Uint8Array(Math.floor(MAX_HTML_PREVIEW_BYTES / 2) + 16).fill(97)
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksPulled += 1
+          controller.enqueue(halfPlus)
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      fetchSpy.mockResolvedValueOnce(new Response(stream, { status: 200 }))
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
+      expect(cancelled).toBe(true)
+      expect(chunksPulled).toBeLessThanOrEqual(3)
+
+      // Null-body test-shim fallback enforces limit and validity via arrayBuffer()
+      fetchSpy.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: null,
+        arrayBuffer: async () => new Uint8Array(MAX_HTML_PREVIEW_BYTES + 1).buffer,
+      } as unknown as Response)
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
+      fetchSpy.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: null,
+        arrayBuffer: async () => new TextEncoder().encode("   ").buffer,
+      } as unknown as Response)
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("Invalid HTML")
+      fetchSpy.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        body: null,
+        arrayBuffer: async () => new TextEncoder().encode("<p>shim</p>").buffer,
+      } as unknown as Response)
+      expect(await fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).toBe("<p>shim</p>")
+
+      fetchSpy.mockResolvedValueOnce(new Response("nope", { status: 404 }))
+      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("404")
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

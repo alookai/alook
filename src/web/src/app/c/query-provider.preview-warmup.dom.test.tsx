@@ -13,6 +13,13 @@ import {
 } from "@/lib/community/media/html-preview-height-cache"
 import * as htmlPreviewCache from "@/lib/community/media/html-preview-height-cache"
 import {
+  captureHtmlPreviewSourceOwner,
+  invalidateHtmlPreviewSourceMemoryCache,
+  readHtmlPreviewMemorySource,
+  saveHtmlPreviewSource,
+} from "@/lib/community/media/html-preview-source-cache"
+import * as htmlPreviewSourceCache from "@/lib/community/media/html-preview-source-cache"
+import {
   isKnownLoadedHtmlPreviewUrl,
   markKnownLoadedHtmlPreviewUrl,
 } from "@/lib/community/media/html-preview-policy"
@@ -67,6 +74,7 @@ beforeEach(async () => {
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined)
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined)
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateHtmlPreviewSourceMemoryCache()
   invalidateGenUiSourceMemoryCache()
   invalidateVideoMemoryDimensionsCache()
   await clearAllPersistedCaches()
@@ -79,6 +87,7 @@ afterEach(async () => {
   if (popoverDescriptor) Object.defineProperty(HTMLElement.prototype, "popover", popoverDescriptor)
   if (audioTracksDescriptor) Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", audioTracksDescriptor)
   invalidateHtmlPreviewHeightMemoryCache()
+  invalidateHtmlPreviewSourceMemoryCache()
   invalidateGenUiSourceMemoryCache()
   invalidateVideoMemoryDimensionsCache()
   await clearAllPersistedCaches()
@@ -138,6 +147,9 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const otherHtmlOwner = await captureHtmlPreviewHeightOwner("account-b", otherHtmlUrl)
     expect(otherHtmlOwner).not.toBeNull()
     expect(await saveHtmlPreviewHeight(otherHtmlOwner!, "html-other", otherHtmlUrl, 620)).toBe(true)
+    const otherHtmlSourceOwner = await captureHtmlPreviewSourceOwner("account-b", otherHtmlUrl)
+    expect(otherHtmlSourceOwner).not.toBeNull()
+    expect(await saveHtmlPreviewSource(otherHtmlSourceOwner!, "html-other", otherHtmlUrl, "<p>Other</p>")).toBe(true)
     const otherGenUiOwner = await captureGenUiSourceOwner("account-b", "/api/community/channels/ch-9/attachments/genui-other")
     expect(otherGenUiOwner).not.toBeNull()
     expect(await saveGenUiSource(otherGenUiOwner!, "genui-other", "/api/community/channels/ch-9/attachments/genui-other", "<Text>Other</Text>")).toBe(true)
@@ -146,9 +158,13 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const persister = createIdbPersister("account-a")
     expect(await persister.isCurrent()).toBe(true)
     await persister.rememberAccountIdentity({ id: "account-a", email: "account-a@example.test" }, () => {})
+    const htmlSource = "<!doctype html><html><body><p>Warmed HTML</p></body></html>"
     const htmlOwner = await captureHtmlPreviewHeightOwner("account-a", htmlAttachment.url)
     expect(htmlOwner).not.toBeNull()
     expect(await saveHtmlPreviewHeight(htmlOwner!, htmlAttachment.id, htmlAttachment.url, 480)).toBe(true)
+    const htmlSourceOwner = await captureHtmlPreviewSourceOwner("account-a", htmlAttachment.url)
+    expect(htmlSourceOwner).not.toBeNull()
+    expect(await saveHtmlPreviewSource(htmlSourceOwner!, htmlAttachment.id, htmlAttachment.url, htmlSource)).toBe(true)
     const genUiOwner = await captureGenUiSourceOwner("account-a", genUiAttachment.url)
     expect(genUiOwner).not.toBeNull()
     expect(await saveGenUiSource(genUiOwner!, genUiAttachment.id, genUiAttachment.url, genUiSource)).toBe(true)
@@ -161,9 +177,11 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     persister.stopPersisting()
 
     invalidateHtmlPreviewHeightMemoryCache()
+    invalidateHtmlPreviewSourceMemoryCache()
     invalidateGenUiSourceMemoryCache()
     invalidateVideoMemoryDimensionsCache()
     const readHtmlSpy = vi.spyOn(htmlPreviewCache, "readHtmlPreviewHeight")
+    const readHtmlSourceSpy = vi.spyOn(htmlPreviewSourceCache, "readHtmlPreviewSource")
 
     const observedFirstPaint = {
       htmlHeights: [] as string[],
@@ -223,7 +241,11 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       expect(observedFirstPaint.tallRatios[0]).toBe("720/1280")
       expect(observedFirstPaint.tallRatios).not.toContain("4/3")
       expect(readHtmlSpy).not.toHaveBeenCalled()
+      expect(readHtmlSourceSpy).not.toHaveBeenCalled()
       expect(readHtmlPreviewMemoryHeight(mountedClient!, "html-other")).toBeUndefined()
+      expect(readHtmlPreviewMemorySource(mountedClient!, htmlAttachment.id)).toBe(htmlSource)
+      expect(readHtmlPreviewMemorySource(mountedClient!, "html-other")).toBeUndefined()
+      expect(fetchMock).not.toHaveBeenCalledWith(htmlAttachment.url, expect.anything())
       expect(readGenUiMemorySource(mountedClient!, genUiAttachment.id)).toBe(genUiSource)
       expect(readGenUiMemorySource(mountedClient!, "genui-other")).toBeUndefined()
       await waitFor(() => expect(view.getByText("Warmed GenUI")).toBeInTheDocument())
@@ -246,6 +268,9 @@ describe("QueryProvider cold-start preview cache warmup", () => {
     const htmlOwnerA = await captureHtmlPreviewHeightOwner("account-a", htmlUrlA)
     expect(htmlOwnerA).not.toBeNull()
     expect(await saveHtmlPreviewHeight(htmlOwnerA!, "html-a", htmlUrlA, 510)).toBe(true)
+    const htmlSourceOwnerA = await captureHtmlPreviewSourceOwner("account-a", htmlUrlA)
+    expect(htmlSourceOwnerA).not.toBeNull()
+    expect(await saveHtmlPreviewSource(htmlSourceOwnerA!, "html-a", htmlUrlA, "<p>SecretHtmlA</p>")).toBe(true)
     const genUiOwnerA = await captureGenUiSourceOwner("account-a", genUiUrlA)
     expect(genUiOwnerA).not.toBeNull()
     expect(await saveGenUiSource(genUiOwnerA!, "genui-a", genUiUrlA, "<Text>SecretA</Text>")).toBe(true)
@@ -310,6 +335,8 @@ describe("QueryProvider cold-start preview cache warmup", () => {
       })
       expect(readHtmlPreviewMemoryHeight(clients["account-a"]!, "html-a")).toBeUndefined()
       expect(readHtmlPreviewMemoryHeight(clients["account-b"]!, "html-a")).toBeUndefined()
+      expect(readHtmlPreviewMemorySource(clients["account-a"]!, "html-a")).toBeUndefined()
+      expect(readHtmlPreviewMemorySource(clients["account-b"]!, "html-a")).toBeUndefined()
       expect(readGenUiMemorySource(clients["account-a"]!, "genui-a")).toBeUndefined()
       expect(readGenUiMemorySource(clients["account-b"]!, "genui-a")).toBeUndefined()
       expect(isKnownLoadedHtmlPreviewUrl(clients["account-a"]!, "https://preview.alook.page/_att/tok_a.sig")).toBe(false)

@@ -8,11 +8,16 @@ import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
 import { attachmentUrl } from "@/lib/community/storage"
+import { HTML_PREVIEW_SANDBOX_VERSION } from "@alook/shared/html-preview-rules"
+import * as htmlPreviewPolicy from "@/lib/community/media/html-preview-policy"
 import {
+  clearHtmlPreviewSandboxUnavailable,
   clearKnownLoadedHtmlPreviewUrls,
+  HTML_PREVIEW_SANDBOX_COOLDOWN_MS,
   isKnownLoadedHtmlPreviewUrl,
   verifyHtmlPreviewUrl,
 } from "@/lib/community/media/html-preview-policy"
+import { writeHtmlPreviewMemorySource } from "@/lib/community/media/html-preview-source-cache"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
@@ -55,8 +60,14 @@ function seedPreviewToken(
 }
 function setup(
   body = <HtmlAttachmentPreview attachment={file} />,
-  options: { seedTokens?: Array<{ id: string; url: string; previewUrl?: string; expiresAt?: string }> } = {},
+  options: {
+    seedTokens?: Array<{ id: string; url: string; previewUrl?: string; expiresAt?: string }>
+    sandboxMode?: boolean
+  } = {},
 ) {
+  if (!options.sandboxMode) {
+    vi.spyOn(htmlPreviewPolicy, "buildHtmlPreviewSandboxUrl").mockReturnValue(null)
+  }
   const owner = createApplicationOwner("viewer")
   owners.push(owner)
   const seedTargets: Array<{ id: string; url: string; previewUrl?: string; expiresAt?: string }> = options.seedTokens ?? [file]
@@ -211,7 +222,7 @@ describe("HTML attachment frame", () => {
     const loading = view.getByRole("status", { name: "Loading preview" })
     expect(preview.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
     expect(loading).toHaveAttribute("data-slot", "skeleton")
-    expect(loading).toHaveClass("inset-0", "bg-muted", "animate-none", "rounded-none")
+    expect(loading).toHaveClass("inset-y-0", "inset-x-1", "bg-muted", "animate-none", "rounded-none")
     expect(loading).not.toHaveClass("animate-pulse")
     expect(loading.querySelector("svg")).toHaveClass("motion-safe:animate-spin")
     expect(loading.textContent).toBe("")
@@ -986,5 +997,226 @@ describe("HTML preview full message compositions", () => {
     fireEvent.pointerUp(outside, { pointerType: "touch", pointerId: 2, clientX: 50, clientY: 20, button: 0 })
     fireEvent.click(outside, { clientX: 50, clientY: 20 })
     expect(await screen.findByRole("menu")).toBeVisible()
+  })
+
+  it(
+    "renders warm IDB/memory HTML via /_sandbox with 0 fetch/preview-token/spinner and aligns edge offsets",
+    () => {
+    clearHtmlPreviewSandboxUnavailable()
+    const fetchMock = vi.fn(() => Promise.reject(new Error("unexpected network fetch")))
+    vi.stubGlobal("fetch", fetchMock)
+    const owner = createApplicationOwner("sandbox-warm-viewer")
+    owners.push(owner)
+    const cachedHtml = "<!doctype html><html><body><div class='al-card'>Instant</div></body></html>"
+    writeHtmlPreviewMemorySource(owner.queryClient, file.id, cachedHtml)
+
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={file} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+
+    const root = view.getByTestId(tid.htmlPreview(file.id))
+    // Safe edge padding bleed applies to inline wrapper ONLY
+    expect(root).toHaveClass("-mx-1", "w-[calc(100%+0.5rem)]", "max-w-none")
+    // Warm source hit suppresses loading spinner immediately
+    expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
+
+    const frame = view.getByTestId(tid.htmlPreviewFrame(file.id)) as HTMLIFrameElement
+    expect(frame).toHaveAttribute(
+      "src",
+      `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+    )
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    const post = vi.spyOn(frame.contentWindow!, "postMessage")
+    frameMessage(frame, { type: "alook-html-shell-ready" })
+    expect(post).toHaveBeenCalledWith({ type: "alook-html-render", html: cachedHtml }, "*")
+    frameMessage(frame, { type: "alook-html-ready" })
+    frameMessage(frame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(root).toHaveAttribute("data-html-preview-status", "ready")
+
+    // Fullscreen modal keeps full width without inline -mx-1 offset
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
+    const fsFrame = modal.querySelector("iframe") as HTMLIFrameElement
+    expect(fsFrame.parentElement?.className).not.toContain("-mx-1")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it(
+    "isolates per-attachment loading spinners in sandboxMode so cold Attachment B shows aligned spinner after A loads",
+    async () => {
+    clearHtmlPreviewSandboxUnavailable()
+    const htmlA = "<!doctype html><html><body><p>A</p></body></html>"
+    let resolveB!: (value: Response) => void
+    const pendingB = new Promise<Response>((resolve) => { resolveB = resolve })
+    const fileA = { ...file, id: "a-iso-1", url: "/api/community/channels/c1/attachments/a-iso-1" }
+    const fileB = { ...file, id: "a-iso-2", url: "/api/community/channels/c1/attachments/a-iso-2" }
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (String(input) === fileA.url) return Promise.resolve(new Response(htmlA, { status: 200 }))
+      return pendingB
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const owner = createApplicationOwner("sandbox-isolation-viewer")
+    owners.push(owner)
+    const viewA = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={fileA} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frameA = viewA.getByTestId(tid.htmlPreviewFrame(fileA.id)) as HTMLIFrameElement
+    frameMessage(frameA, { type: "alook-html-shell-ready" })
+    await waitFor(() => { expect(fetchMock).toHaveBeenCalledWith(fileA.url, expect.anything()) })
+    frameMessage(frameA, { type: "alook-html-ready" })
+    frameMessage(frameA, { type: "alook-html-theme-applied", colorScheme: "light" })
+    expect(viewA.getByTestId(tid.htmlPreview(fileA.id))).toHaveAttribute("data-html-preview-status", "ready")
+
+    // Mounting cold Attachment B under the same owner & shared /_sandbox URL must still show its aligned spinner
+    const viewB = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={fileB} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const spinnerB = viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')
+    expect(spinnerB).not.toBeNull()
+    expect(spinnerB).toHaveClass("inset-x-1")
+
+    // Retrying Attachment A after error must not perturb Attachment B
+    frameMessage(frameA, { type: "alook-html-render-error", error: "fail" })
+    expect(viewA.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
+    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+    fireEvent.click(viewA.container.querySelector("button")!)
+    expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
+
+    resolveB(new Response("<!doctype html><html><body><p>B</p></body></html>", { status: 200 }))
+    viewA.unmount()
+    viewB.unmount()
+  })
+
+  it(
+    "handles /_sandbox errors, propagates N->N+1 fallback cooldown to siblings, and recovers after TTL or Retry",
+    async () => {
+    clearHtmlPreviewSandboxUnavailable()
+    const rawHtml = "<!doctype html><html><body><p>Fallback</p></body></html>"
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/preview-token")) {
+        return new Response(
+          JSON.stringify({
+            previewUrl: "https://preview.alook.page/_att/fallback_tok.sig",
+            origin: "https://preview.alook.page",
+            expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+            },
+          },
+        )
+      }
+      return new Response(rawHtml, { status: 200, headers: { "Content-Type": "text/html" } })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const owner = createApplicationOwner("sandbox-error-viewer")
+    owners.push(owner)
+    writeHtmlPreviewMemorySource(owner.queryClient, file.id, rawHtml)
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={file} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frame = view.getByTestId(tid.htmlPreviewFrame(file.id)) as HTMLIFrameElement
+    frameMessage(frame, { type: "alook-html-render-error", error: "Use content height" })
+    const alert = view.getByRole("alert")
+    expect(alert).toHaveTextContent("Preview didn't finish loading.")
+    expect(alert).toHaveClass("mx-1")
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/preview-token"))).toBe(false)
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(file.url, expect.objectContaining({ credentials: "include" }))
+    })
+    view.unmount()
+
+    // Rolling deploy N -> N+1 fallback when /_sandbox loads without emitting alook-html-shell-ready
+    vi.useFakeTimers()
+    const fbOwner = createApplicationOwner("sandbox-fallback-viewer")
+    owners.push(fbOwner)
+    const fbFile = { ...file, id: "a-fallback", url: "/api/community/channels/c1/attachments/a-fallback" }
+    writeHtmlPreviewMemorySource(fbOwner.queryClient, fbFile.id, rawHtml)
+    const fbView = render(
+      <ApplicationOwnerProvider owner={fbOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={fbFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const fbFrame = fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id)) as HTMLIFrameElement
+    const fbPost = vi.spyOn(fbFrame.contentWindow!, "postMessage")
+    fireEvent.load(fbFrame)
+    expect(fbPost).toHaveBeenCalledWith({ type: "alook-html-shell-ping" }, "*")
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    expect(fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id))).toHaveAttribute(
+      "src",
+      "https://preview.alook.page/_att/fallback_tok.sig",
+    )
+
+    // Sibling preview mounts during cooldown and routes straight to /preview-token with 0 raw HTML fetch & 0 stall
+    fetchMock.mockClear()
+    const siblingFile = { ...file, id: "a-sibling", url: "/api/community/channels/c1/attachments/a-sibling" }
+    const siblingView = render(
+      <ApplicationOwnerProvider owner={fbOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={siblingFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(siblingView.getByTestId(tid.htmlPreviewFrame(siblingFile.id))).toHaveAttribute(
+      "src",
+      "https://preview.alook.page/_att/fallback_tok.sig",
+    )
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === siblingFile.url)).toBe(false)
+
+    // Manual Retry clears cooldown and re-attempts /_sandbox immediately
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_100) })
+    expect(siblingView.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
+    fireEvent.click(siblingView.container.querySelector("button")!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(siblingView.getByTestId(tid.htmlPreviewFrame(siblingFile.id))).toHaveAttribute(
+      "src",
+      `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+    )
+    fbView.unmount()
+    siblingView.unmount()
+
+    // Cooldown also auto-expires after HTML_PREVIEW_SANDBOX_COOLDOWN_MS
+    htmlPreviewPolicy.markHtmlPreviewSandboxUnavailable("http://preview.alook.page.localhost:3000")
+    await act(async () => { await vi.advanceTimersByTimeAsync(HTML_PREVIEW_SANDBOX_COOLDOWN_MS + 10) })
+    const recoveredFile = { ...file, id: "a-recovered", url: "/api/community/channels/c1/attachments/a-recovered" }
+    const recoveredView = render(
+      <ApplicationOwnerProvider owner={fbOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={recoveredFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    expect(recoveredView.getByTestId(tid.htmlPreviewFrame(recoveredFile.id))).toHaveAttribute(
+      "src",
+      `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+    )
+    recoveredView.unmount()
+    clearHtmlPreviewSandboxUnavailable()
   })
 })
