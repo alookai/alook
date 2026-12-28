@@ -139,7 +139,7 @@
   },
   "runtimeOverlaySelectors": {
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
-      "[data-slot=\"channel-pinned-dialog\"]"
+      "[data-channel-pinned-dialog]"
     ],
     "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": [
       "[data-testid=\"community-open-artifact-sheet\"]"

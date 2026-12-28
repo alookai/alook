@@ -174,6 +174,8 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const pendingUnpinRef = useRef<Set<string>>(new Set())
   const [pendingUnpinIds, setPendingUnpinIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [mobileSheetMounted, setMobileSheetMounted] = useState(false)
+  if (isMobile && open && !mobileSheetMounted) setMobileSheetMounted(true)
 
   const authorIds = useMemo(() => {
     const scope = open ? pinned : pinned.slice(0, 1)
@@ -197,19 +199,27 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
     { escape: true, escapeExempt: () => hasOpenInboxChildOverlay(document) },
   )
 
-  if (!latest && !open) return null
+  if (!latest && !open && !mobileSheetMounted) return null
 
   const latestAuthor = latest ? authorOf(latest, profilesByUserId) : null
+  const releasePendingUnpin = (id: string) => {
+    pendingUnpinRef.current.delete(id)
+    setPendingUnpinIds(new Set(pendingUnpinRef.current))
+  }
   const handleUnpin = canManagePins && onUnpinMessage
     ? (id: string) => {
         if (pendingUnpinRef.current.has(id)) return
         pendingUnpinRef.current.add(id)
         setPendingUnpinIds(new Set(pendingUnpinRef.current))
         trackPinned("unpin")
-        void Promise.resolve(onUnpinMessage(id)).finally(() => {
-          pendingUnpinRef.current.delete(id)
-          setPendingUnpinIds(new Set(pendingUnpinRef.current))
-        })
+        let result: Promise<unknown> | void
+        try {
+          result = onUnpinMessage(id)
+        } catch {
+          releasePendingUnpin(id)
+          return
+        }
+        void Promise.resolve(result).catch(() => undefined).finally(() => releasePendingUnpin(id))
       }
     : undefined
 
@@ -303,12 +313,17 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
           </span>
         </button>
       )}
-      {open && (isMobile ? (
-        <Sheet open onOpenChange={onOpenChange} modal>
+      {isMobile ? (mobileSheetMounted && (
+        <Sheet
+          open={open}
+          onOpenChange={onOpenChange}
+          onOpenChangeComplete={(nowOpen) => { if (!nowOpen) setMobileSheetMounted(false) }}
+          modal
+        >
           <SheetContent
             side="bottom"
             showCloseButton={false}
-            data-slot="channel-pinned-dialog"
+            data-channel-pinned-dialog=""
             style={{ maxHeight: "82dvh" }}
             className="rounded-t-xl border-t border-border bg-card text-card-foreground"
           >
@@ -319,12 +334,13 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
             <SheetBody className="p-3.5">{body}</SheetBody>
           </SheetContent>
         </Sheet>
-      ) : (
+      )) : open ? (
         <div
           ref={dialogRef}
           role="dialog"
           aria-label="Pinned Messages"
           data-slot="channel-pinned-dialog"
+          data-channel-pinned-dialog=""
           style={{ maxHeight: "min(28rem, calc(100% - 4.5rem))" }}
           className={cn(
             "absolute left-3 right-3 z-30 flex flex-col overflow-hidden rounded-xl border border-border",
@@ -337,7 +353,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
             <div className="p-3.5">{body}</div>
           </ScrollArea>
         </div>
-      ))}
+      ) : null}
     </>
   )
 }

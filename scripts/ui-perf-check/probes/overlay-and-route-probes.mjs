@@ -433,7 +433,7 @@ export async function runMobileViewportNavigation({
         const pinnedItem = page.locator('[role="menuitemcheckbox"]:has-text("Pinned messages"):visible').first()
         if (await pinnedItem.count()) {
           await pinnedItem.click()
-          const pinnedDialog = page.locator('[data-slot="channel-pinned-dialog"]:visible').first()
+          const pinnedDialog = page.locator('[data-channel-pinned-dialog]:visible').first()
           await pinnedDialog.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
           await settleFramesFn(page, 2)
           await page.keyboard?.press('Escape')

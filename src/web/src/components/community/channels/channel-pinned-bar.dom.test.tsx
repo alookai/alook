@@ -258,9 +258,32 @@ describe("ChannelPinnedBar", () => {
 
     settleUnpin()
     await waitFor(() => expect(unpinBtn).not.toBeDisabled())
+
+    // Synchronous throw and rejected promise both release the pending lock so retry works.
+    const throwingUnpin = vi.fn()
+      .mockImplementationOnce(() => { throw new Error("AbortError") })
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(undefined)
+    view.rerender(
+      <ChannelPinnedBar
+        pinned={PIN_LIST}
+        open
+        onOpenChange={vi.fn()}
+        canManagePins
+        onUnpinMessage={throwingUnpin}
+      />,
+    )
+    const retryBtn = view.getAllByRole("button", { name: "Unpin message" })[0]!
+    fireEvent.click(retryBtn)
+    expect(retryBtn).not.toBeDisabled()
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(retryBtn).not.toBeDisabled())
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(retryBtn).not.toBeDisabled())
+    expect(throwingUnpin).toHaveBeenCalledTimes(3)
   })
 
-  it("promotes to a portaled canonical bottom Sheet on mobile with 44px touch targets", () => {
+  it("promotes to a portaled canonical bottom Sheet on mobile preserving data-slot=sheet-content", async () => {
     mocks.breakpoint = "mobile"
     const onOpenChange = vi.fn()
     const view = render(
@@ -275,6 +298,8 @@ describe("ChannelPinnedBar", () => {
     )
     const dialog = screen.getByRole("dialog", { name: "Pinned Messages" })
     expect(dialog).toBeVisible()
+    expect(dialog).toHaveAttribute("data-slot", "sheet-content")
+    expect(dialog).toHaveAttribute("data-channel-pinned-dialog", "")
     expect(dialog).toHaveAttribute("data-side", "bottom")
     expect(view.container.contains(dialog)).toBe(false)
     expect(within(dialog).getByRole("button", { name: "Close" }).className).toContain("size-11")
@@ -283,6 +308,19 @@ describe("ChannelPinnedBar", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }))
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+
+    // Closing even after the last pin is removed transitions cleanly via Sheet open={false}.
+    view.rerender(
+      <ChannelPinnedBar
+        pinned={[]}
+        open={false}
+        onOpenChange={onOpenChange}
+        canManagePins
+        onJumpToMessage={vi.fn()}
+        onUnpinMessage={vi.fn()}
+      />,
+    )
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull())
   })
 
   it("dismisses desktop popover on Escape/Close with focus return, and yields Escape to open child overlays", () => {

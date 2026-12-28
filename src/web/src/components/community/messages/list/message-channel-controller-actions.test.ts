@@ -181,12 +181,16 @@ describe("createMessageActions", () => {
     expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(1)
     unpinOptions.onSettled()
     // Retrying after settlement succeeds; unpinning an already-unpinned message never calls pinMessageMutate.
-    harness.actions.onUnpin("m1")
+    // Synchronous throw from unpinMessageMutate releases the in-flight lock so a retry succeeds.
+    harness.unpinMessageMutate.mockImplementationOnce(() => { throw new Error("AbortError") })
+    expect(() => harness.actions.onUnpin("m1")).toThrow("AbortError")
     expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(2)
-    harness.unpinMessageMutate.mock.calls[1][1].onSettled()
+    harness.actions.onUnpin("m1")
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(3)
+    harness.unpinMessageMutate.mock.calls[2][1].onSettled()
     harness.actionContext.setState((state) => ({ ...state, pinnedIds: new Set() }))
     harness.actions.onUnpin("m1")
-    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(2)
+    expect(harness.unpinMessageMutate).toHaveBeenCalledTimes(3)
     expect(harness.pinMessageMutate).toHaveBeenCalledTimes(1)
 
     let resolveThread: (value: { id: string }) => void = () => {}

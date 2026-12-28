@@ -115,11 +115,16 @@ export function createMessageActions({
     original()
     if (!actionContext.get().pinnedIds.has(id) || unpinningIds.has(id)) return
     unpinningIds.add(id)
-    unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
-      onSuccess: () => { if (current(original)) toast("Message unpinned") },
-      onError: (error) => toastApiError(error, "Failed to unpin message", original),
-      onSettled: () => { unpinningIds.delete(id) },
-    })
+    try {
+      unpinMessageMutate({ channelId, messageId: id, assertActive: original }, {
+        onSuccess: () => { if (current(original)) toast("Message unpinned") },
+        onError: (error) => toastApiError(error, "Failed to unpin message", original),
+        onSettled: () => { unpinningIds.delete(id) },
+      })
+    } catch (error) {
+      unpinningIds.delete(id)
+      throw error
+    }
   }
   return {
     onToggleReaction: (id, emoji) => (
