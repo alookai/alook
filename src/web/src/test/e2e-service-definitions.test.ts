@@ -8,6 +8,7 @@ import { dirname, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   E2E_PREBUILT_ENTRYPOINTS,
+  HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS,
   hasExactHealth,
   readinessExitMessage,
   resolveE2EWranglerRuntime,
@@ -297,6 +298,11 @@ describe("UI E2E service definitions", () => {
       status: null,
       detail: "health probe timed out after 5ms",
     })
+  })
+
+  it("gives the steady-state health supervisor headroom above 3s CI CPU bursts without masking hangs", () => {
+    expect(HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS).toBeGreaterThanOrEqual(5_000)
+    expect(HEALTH_SUPERVISOR_PROBE_TIMEOUT_MS).toBeLessThanOrEqual(10_000)
   })
 
   it("turns a child close before readiness into an immediate failure", () => {

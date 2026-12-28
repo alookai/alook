@@ -486,9 +486,9 @@ export function checkInteractiveHitTest(
 
   for (const el of candidates) {
     if (sampled >= maxSamples) break
-    if (!isElementVisible(el)) continue
     if (el.getAttribute("aria-hidden") === "true" || el.tabIndex < 0) continue
     if (el.closest('[inert], [aria-hidden="true"]')) continue
+    if (!isElementVisible(el)) continue
     const style = window.getComputedStyle(el)
     if (style.pointerEvents === "none") continue
 

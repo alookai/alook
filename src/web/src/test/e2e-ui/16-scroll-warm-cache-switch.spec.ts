@@ -181,16 +181,25 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   await alice.page.goto(`/c/channels/${serverId}/${warmChannelId}`, { waitUntil: "commit" })
   const scroller = alice.page.getByTestId(tid.messageScroller)
   await expect(alice.page.getByTestId(tid.message(staleTailId))).toBeVisible({ timeout: 30_000 })
-  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute("data-read-position-ready", "true", { timeout: 20_000 })
+  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute(
+    "data-read-position-ready",
+    "true",
+    { timeout: 20_000 },
+  )
 
   // Switch away so warmChannelId stays warm in React Query + height cache, then drop WS frames to keep its cache stale.
   await alice.page.getByTestId(tid.channelRow(otherChannelId)).click()
   await alice.page.waitForURL(new RegExp(otherChannelId), { waitUntil: "commit" })
   await expect(scroller).toBeVisible({ timeout: 20_000 })
+  await expect(scroller.locator("[data-message-list-content]")).toHaveAttribute(
+    "data-read-position-ready",
+    "true",
+    { timeout: 20_000 },
+  )
   dropWarmChannelWs = true
 
   // Hold ?entry=1 so the stale warm cache paints & settles first, then deliver +40 with a tail cursor inversion.
-  // Also block background non-entry prefetches (e.g. idle inbox warmup) while dropWarmChannelWs is active
+  // Also block background prefetches/refetches (e.g. idle inbox warmup) while dropWarmChannelWs is active
   // so Alice's cached warmChannelId stays deterministically stale at seq 25 until the switch.
   let releaseEntry!: () => void
   const entryGate = new Promise<void>((resolve) => { releaseEntry = resolve })
@@ -198,10 +207,11 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   const matchedEntry = new Promise<void>((resolve) => { entryMatched = resolve })
   let intercepted = false
   let allowEntryIntercept = false
+  let disposed = false
   const routePattern = `**/api/community/channels/${warmChannelId}/messages**`
   const routeHandler = async (route: import("@playwright/test").Route) => {
     const url = new URL(route.request().url())
-    if (dropWarmChannelWs && url.searchParams.get("entry") !== "1") {
+    if (dropWarmChannelWs && (!allowEntryIntercept || url.searchParams.get("entry") !== "1")) {
       await route.abort()
       return
     }
@@ -209,26 +219,31 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
       intercepted = true
       entryMatched()
       await entryGate
-      if (alice.page.isClosed()) return
-      const response = await route.fetch()
-      if (alice.page.isClosed()) return
-      const json = await response.json() as { messages?: Array<{ id: string; createdAt: string }> }
-      if (Array.isArray(json.messages) && json.messages.length >= 2) {
-        const prev = json.messages[json.messages.length - 2]!
-        const last = json.messages[json.messages.length - 1]!
-        if (prev.id > last.id) {
-          prev.createdAt = last.createdAt
-        } else {
-          prev.createdAt = new Date(Date.parse(last.createdAt) + 1).toISOString()
+      if (disposed || alice.page.isClosed()) return
+      try {
+        const response = await route.fetch()
+        if (disposed || alice.page.isClosed()) return
+        const json = await response.json() as { messages?: Array<{ id: string; createdAt: string }> }
+        if (Array.isArray(json.messages) && json.messages.length >= 2) {
+          const prev = json.messages[json.messages.length - 2]!
+          const last = json.messages[json.messages.length - 1]!
+          if (prev.id > last.id) {
+            prev.createdAt = last.createdAt
+          } else {
+            prev.createdAt = new Date(Date.parse(last.createdAt) + 1).toISOString()
+          }
         }
+        await route.fulfill({ response, json })
+      } catch {
+        // Ignore teardown disposal when the page closes while an intercepted response is in flight.
       }
-      await route.fulfill({ response, json })
       return
     }
     await route.continue()
   }
   await alice.page.route(routePattern, routeHandler)
   actors.onCleanup(async () => {
+    disposed = true
     releaseEntry()
     if (!alice.page.isClosed()) await alice.page.unroute(routePattern, routeHandler)
   })

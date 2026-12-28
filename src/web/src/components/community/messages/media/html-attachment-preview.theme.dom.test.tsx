@@ -278,13 +278,19 @@ it("defers THEME_PACK_CHANGE_EVENT postTheme reads to rAF during an active ViewT
     post.mockClear()
 
     // While a ViewTransition is active, toggling theme and firing THEME_PACK_CHANGE_EVENT must defer
-    // postTheme to a single coalesced rAF instead of calling getComputedStyle synchronously.
+    // postTheme until the transition settles so getComputedStyle never fires mid-ViewTransition.
     holdThemeSwitchGuardForTransition(42)
     fireEvent.click(view.getByRole("button", { name: "Dark" }))
     act(() => {
       const eventDetail = { detail: { packId: "technostalgia", mode: "dark" } }
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, eventDetail))
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, eventDetail))
+    })
+    expect(post).not.toHaveBeenCalled()
+    expect(rafQueue).toHaveLength(0)
+
+    act(() => {
+      releaseThemeSwitchGuardForTransition(42)
     })
     expect(post).not.toHaveBeenCalled()
     expect(rafQueue).toHaveLength(1)
@@ -295,7 +301,6 @@ it("defers THEME_PACK_CHANGE_EVENT postTheme reads to rAF during an active ViewT
     expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-theme" }), "*")
 
-    releaseThemeSwitchGuardForTransition(42)
     view.unmount()
   } finally {
     resetThemeSwitchGuardForTest()
