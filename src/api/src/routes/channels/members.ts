@@ -476,8 +476,7 @@ export const channelMembersRoutes = new Hono<AppEnv>()
     const notifyUsers = [...new Set([...recipients, ...allRemovedUserIds])]
     const updatedAt = new Date().toISOString()
     const removedFollows = result.removedFollows ?? []
-    const removedMarks =
-      removedBotIds.length > 0 || (isSelf && actor.kind === "human") ? [] : (result.removedMarks ?? [])
+    const removedMarks = result.removedMarks ?? []
     for (const removedId of allRemovedUserIds) {
       void fanOutToUsers(
         fanoutDeps,

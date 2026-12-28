@@ -768,38 +768,46 @@ export async function updateEmailSendApprovalDmCardStatus(
   digest: string,
   status: EmailSendApprovalStatus,
   sentMessageId?: string | null,
-): Promise<boolean> {
+): Promise<{ channelId: string; embed: EmailSendApprovalEmbed } | null> {
   const dm = await createOrGetDM(db, { userId1: ownerUserId, userId2: botUserId })
   const rows = await db
     .select({ id: communityMessage.id, embeds: communityMessage.embeds })
     .from(communityMessage)
-    .where(and(eq(communityMessage.id, messageId), eq(communityMessage.channelId, dm.id), isNull(communityMessage.deletedAt)))
+    .where(
+      and(
+        eq(communityMessage.id, messageId),
+        eq(communityMessage.channelId, dm.id),
+        isNull(communityMessage.deletedAt),
+      ),
+    )
     .limit(1)
   const row = rows[0]
-  if (!row?.embeds) return false
+  if (!row?.embeds) return null
   let parsed: unknown
   try {
     parsed = JSON.parse(row.embeds)
   } catch {
-    return false
+    return null
   }
-  if (!Array.isArray(parsed)) return false
-  let updated = false
+  if (!Array.isArray(parsed)) return null
+  let updatedEmbed: EmailSendApprovalEmbed | null = null
   const next = parsed.map((item) => {
     const check = EmailSendApprovalEmbedSchema.safeParse(item)
-    if (!check.success || check.data.approvalId !== approvalId || check.data.digest !== digest) return item
-    updated = true
-    return {
+    if (!check.success || check.data.approvalId !== approvalId || check.data.digest !== digest) {
+      return item
+    }
+    updatedEmbed = {
       ...check.data,
       status,
       decidedAt: new Date().toISOString(),
       ...(sentMessageId !== undefined ? { sentMessageId } : {}),
     }
+    return updatedEmbed
   })
-  if (!updated) return false
+  if (!updatedEmbed) return null
   await db
     .update(communityMessage)
     .set({ embeds: JSON.stringify(next) })
     .where(eq(communityMessage.id, messageId))
-  return true
+  return { channelId: dm.id, embed: updatedEmbed }
 }

@@ -36,13 +36,17 @@ interface ApiMemberRow {
   ownerHideMyBots?: boolean | null
 }
 
-type ApiMappedMember = Pick<CommunityResourceProfile, "name" | "discriminator" | "avatar" | "avatarVersion"> &
+type ApiMappedMember = Pick<
+  CommunityResourceProfile,
+  "name" | "discriminator" | "avatar" | "avatarVersion"
+> &
   Required<Pick<CommunityResourceProfile, "statusEmoji" | "statusText">> & {
     id: string
     userId: string
     status: "online" | "offline"
     sub: string
     role: string
+    kind: "human" | "bot"
     isCreator?: boolean
     source?: string
     isBot?: true
@@ -73,6 +77,38 @@ function scopeCacheKey(scope: ActorVisibilityScope): string {
       return `owner:${scope.ownerUserId}`
     default:
       return "bgdm"
+  }
+}
+
+export function projectMemberJoinMember(row: {
+  id: string
+  userId: string
+  name: string
+  discriminator: string
+  image: string | null
+  avatarVersion: number
+  role: string
+  joinedAt: string
+  isBot?: boolean | null
+  ownerHideMyBots?: boolean | null
+}) {
+  const badge = projectServerActorBadge({
+    id: row.userId,
+    image: row.image,
+    avatarVersion: row.avatarVersion,
+    isBot: row.isBot,
+    ownerHideMyBots: row.ownerHideMyBots,
+  })
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    discriminator: row.discriminator,
+    avatar: badge.avatar,
+    avatarVersion: row.avatarVersion,
+    role: row.role,
+    joinedAt: row.joinedAt,
+    kind: badge.kind,
   }
 }
 
@@ -250,6 +286,7 @@ export function createActorEgress(db: Database, viewerId: string) {
         status: row.userId === viewerId ? "online" : "offline",
         sub: "",
         role: row.role ?? "member",
+        kind: projected.kind,
         statusEmoji: projected.statusEmoji,
         statusText: projected.statusText,
         ...(opts?.isCreator !== undefined ? { isCreator: opts.isCreator } : {}),

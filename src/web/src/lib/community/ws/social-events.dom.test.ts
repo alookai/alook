@@ -199,6 +199,7 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     { type: "community:friend.reject", friendshipId: "f_1" },
     { type: "community:friend.remove", friendshipId: "f_1" },
     { type: "community:friend.block", userId: "u_a" },
+    { type: "community:friend.unblock", userId: "u_a" },
   ])("$type invalidates Friends and reconciles canonical attention once", async (event) => {
     await mountHook()
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
@@ -481,5 +482,26 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
       if (childLease) releaseInboxReadReservationSurface(childLease)
       vi.useRealTimers()
     }
+  })
+
+  it("invalidates message mark queries on community:message_mark.changed", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:message_mark.changed",
+      messageId: "m_mark_1",
+      channelId: "ch_1",
+      marked: true,
+    }))
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.messageMarked("m_mark_1"),
+      exact: true,
+      refetchType: "active",
+    })
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: communityKeys.inboxMarked(),
+      exact: true,
+      refetchType: "active",
+    })
   })
 })

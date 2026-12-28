@@ -1025,4 +1025,104 @@ describe("native model observations", () => {
       expect(await q.listAllowedRemoteBotIdsForMachine(db, "owner_1", "cm_B")).toEqual(["bot_remote_ok"])
     } finally { sqlite.close() }
   })
+
+  it("softDeleteBot removes schedules, private inbox, and Group DM memberships while preserving 1:1 DMs", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const nowMs = 1_700_000_000_000
+      const nowIso = "2026-12-28T00:00:00.000Z"
+      await db.insert(user).values([
+        { id: "peer_u", name: "Peer", email: "peer@example.test", discriminator: "2001" },
+        {
+          id: "bot_del",
+          name: "DelBot",
+          email: "del@bots.test",
+          isBot: true,
+          ownerUserId: "owner_1",
+          discriminator: "2002",
+        },
+        {
+          id: "bot_keep",
+          name: "KeepBot",
+          email: "keep@bots.test",
+          isBot: true,
+          ownerUserId: "owner_1",
+          discriminator: "2003",
+        },
+      ]).run()
+      await db.insert(communityBotBinding).values([
+        { userId: "bot_del", machineId: "machine_1", runtime: "codex", isActive: true, createdAt: nowIso },
+        { userId: "bot_keep", machineId: "machine_1", runtime: "codex", isActive: true, createdAt: nowIso },
+      ]).run()
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, name, type, position, creator_id, created_at) VALUES
+          ('ch_dm_1', NULL, NULL, 'dm', 0, 'owner_1', '${nowIso}'),
+          ('ch_gdm_1', NULL, 'Team', 'group_dm', 0, 'owner_1', '${nowIso}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_dm_owner', 'ch_dm_1', 'owner_1', 'access', '${nowIso}'),
+          ('cm_dm_bot', 'ch_dm_1', 'bot_del', 'access', '${nowIso}'),
+          ('cm_gdm_owner', 'ch_gdm_1', 'owner_1', 'access', '${nowIso}'),
+          ('cm_gdm_peer', 'ch_gdm_1', 'peer_u', 'access', '${nowIso}'),
+          ('cm_gdm_del', 'ch_gdm_1', 'bot_del', 'access', '${nowIso}'),
+          ('cm_gdm_keep', 'ch_gdm_1', 'bot_keep', 'access', '${nowIso}');
+        INSERT INTO community_schedule_event (
+          id, owner_user_id, created_by_user_id, title, start_at_ms, time_zone,
+          next_run_at_ms, source_message_id, source_channel_id, created_at_ms, updated_at_ms
+        ) VALUES
+          (
+            'sch_del', 'owner_1', 'bot_del', 'Del job', ${nowMs}, 'UTC',
+            ${nowMs}, 'm1', 'ch_dm_1', ${nowMs}, ${nowMs}
+          ),
+          (
+            'sch_keep', 'owner_1', 'bot_keep', 'Keep job', ${nowMs}, 'UTC',
+            ${nowMs}, 'm2', 'ch_dm_1', ${nowMs}, ${nowMs}
+          );
+        INSERT INTO community_schedule_run (
+          id, owner_user_id, event_id, event_version, bot_user_id, scheduled_at_ms,
+          source_message_id, source_channel_id, title_snapshot, description_snapshot,
+          status, created_at_ms, updated_at_ms
+        ) VALUES
+          (
+            'sr_del', 'owner_1', 'sch_del', 1, 'bot_del', ${nowMs},
+            'm1', 'ch_dm_1', 'Del job', '', 'pending', ${nowMs}, ${nowMs}
+          ),
+          (
+            'sr_keep', 'owner_1', 'sch_keep', 1, 'bot_keep', ${nowMs},
+            'm2', 'ch_dm_1', 'Keep job', '', 'pending', ${nowMs}, ${nowMs}
+          );
+        INSERT INTO community_bot_private_inbox (
+          id, owner_user_id, bot_user_id, source_kind, source_id, event_type, summary,
+          prompt_text, status, created_at_ms
+        ) VALUES
+          (
+            'bpi_del', 'owner_1', 'bot_del', 'schedule', 'sch_del',
+            'schedule.triggered', 'Del', '', 'pending', ${nowMs}
+          ),
+          (
+            'bpi_keep', 'owner_1', 'bot_keep', 'schedule', 'sch_keep',
+            'schedule.triggered', 'Keep', '', 'pending', ${nowMs}
+          );
+      `)
+
+      expect(await q.listBotScheduleEventIds(db, "bot_del", "owner_1")).toEqual(["sch_del"])
+      expect(await q.listBotScheduleEventIds(db, "bot_del", "other_owner")).toEqual([])
+
+      expect(await q.softDeleteBot(db, "bot_del", "owner_1")).toBe(true)
+
+      const remainingSchedules = sqlite.prepare("SELECT id FROM community_schedule_event").all()
+      expect(remainingSchedules).toEqual([{ id: "sch_keep" }])
+      const remainingRuns = sqlite.prepare("SELECT id FROM community_schedule_run").all()
+      expect(remainingRuns).toEqual([{ id: "sr_keep" }])
+      const remainingInbox = sqlite.prepare("SELECT id FROM community_bot_private_inbox").all()
+      expect(remainingInbox).toEqual([{ id: "bpi_keep" }])
+      const gdmMembers = sqlite
+        .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'ch_gdm_1' ORDER BY user_id")
+        .all()
+      expect(gdmMembers).toEqual([{ user_id: "bot_keep" }, { user_id: "owner_1" }, { user_id: "peer_u" }])
+      const dmMembers = sqlite
+        .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'ch_dm_1' ORDER BY user_id")
+        .all()
+      expect(dmMembers).toEqual([{ user_id: "bot_del" }, { user_id: "owner_1" }])
+    } finally { sqlite.close() }
+  })
 })

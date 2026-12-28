@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQLWrapper } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
 import {
@@ -441,6 +441,34 @@ export function listGroupDmSummariesByChannelIds(
   return opts?.plan
     ? hydrateGroupDmSummaries(db, hasAllPrefetched ? prefetched : [], input, opts.plan)
     : hydrateGroupDmSummaries(db, hasAllPrefetched ? prefetched : [], input);
+}
+
+export function buildSoftDeleteBotGroupDmMemberStatement(
+  db: Database,
+  botId: string,
+  ownerScopedIds: SQLWrapper,
+) {
+  const botGroupDmChannelIds = db
+    .select({ channelId: communityChannelMember.channelId })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityChannel,
+      eq(communityChannel.id, communityChannelMember.channelId),
+    )
+    .where(
+      and(
+        eq(communityChannelMember.userId, botId),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    );
+  return db
+    .delete(communityChannelMember)
+    .where(
+      and(
+        inArray(communityChannelMember.userId, ownerScopedIds),
+        inArray(communityChannelMember.channelId, botGroupDmChannelIds),
+      ),
+    );
 }
 
 export async function listGroupDMs(db: Database, userId: string) {

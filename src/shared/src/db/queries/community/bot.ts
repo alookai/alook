@@ -42,6 +42,11 @@ import {
 import { buildSoftDeleteBotWebhookStatements } from "./bot-webhook";
 import { buildSoftDeleteBotTaskStatements } from "./bot-task";
 import {
+  buildSoftDeleteBotScheduleAndInboxStatements,
+  listBotScheduleEventIds,
+} from "./bot-private-inbox";
+import { buildSoftDeleteBotGroupDmMemberStatement } from "./group-dm";
+import {
   accountChannelCursor,
   communityBotChannelFollow,
   communityServerMember,
@@ -1148,31 +1153,15 @@ export {
   touchBotRefreshContextForAuditEventStatement,
 } from "./bot-audit-log";
 
-/**
- * Soft-delete a bot atomically:
- *   1. UPDATE `user` set deletedAt (scoped by ownerUserId + isBot).
- *   2. DELETE `community_server_member` rows (scoped by ownerUserId subquery).
- *   3. UPDATE `community_agent_runner_key` set revokedAt (scoped by ownerUserId subquery).
- *   4. DELETE `community_bot_binding` (scoped by ownerUserId subquery).
- *
- * Every statement carries the `ownerUserId` predicate via subquery — see
- * §Ownership scoping invariant. Returns true iff step 1 changed a row.
- */
+export { listBotScheduleEventIds };
+
 export async function softDeleteBot(
   db: Database,
   botId: string,
-  ownerId: string
+  ownerId: string,
 ): Promise<boolean> {
   const nowIso = new Date().toISOString();
-
-  // Ownership-scoping subquery — used by every statement so a cross-owner
-  // botId is a no-op across the whole batch.
   const ownerScopedIds = selectOwnerScopedBotIds(db, botId, ownerId, { includeDeleted: true });
-
-  // Use RETURNING on the primary UPDATE so we can portably detect whether the
-  // soft-delete landed — driver-specific `meta.changes` shapes differ between
-  // D1 (`.meta.changes`), the libsql/sqlite test driver (rows[]), and future
-  // shims, and mis-reads can flip a real success into a 404.
   const s1 = db
     .update(user)
     .set({ deletedAt: nowIso, updatedAt: nowIso })
@@ -1188,16 +1177,26 @@ export async function softDeleteBot(
       and(
         eq(communityAgentRunnerKey.userId, ownerId),
         inArray(communityAgentRunnerKey.agentId, ownerScopedIds),
-        isNull(communityAgentRunnerKey.revokedAt)
-      )
+        isNull(communityAgentRunnerKey.revokedAt),
+      ),
     );
   const s4 = db
     .delete(communityBotBinding)
     .where(inArray(communityBotBinding.userId, ownerScopedIds));
-  const s5 = db.delete(communityBotChannelFollow).where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
-  const results = (await db.batch([s1, s2, s3, s4, s5, ...buildSoftDeleteBotWebhookStatements(db, ownerId, ownerScopedIds), ...buildSoftDeleteBotTaskStatements(db, ownerScopedIds)] as any)) as any[];
-  // With RETURNING, statement 1 returns an array of matched rows. Zero rows
-  // means the predicate didn't match (cross-owner or already-tombstoned).
+  const s5 = db
+    .delete(communityBotChannelFollow)
+    .where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
+  const results = (await db.batch([
+    s1,
+    s2,
+    s3,
+    s4,
+    s5,
+    ...buildSoftDeleteBotWebhookStatements(db, ownerId, ownerScopedIds),
+    ...buildSoftDeleteBotTaskStatements(db, ownerScopedIds),
+    ...buildSoftDeleteBotScheduleAndInboxStatements(db, ownerId, ownerScopedIds),
+    buildSoftDeleteBotGroupDmMemberStatement(db, botId, ownerScopedIds),
+  ] as any)) as any[];
   const firstRows = Array.isArray(results?.[0]) ? results[0] : [];
   return firstRows.length > 0;
 }

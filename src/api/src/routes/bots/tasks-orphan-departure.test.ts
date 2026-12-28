@@ -166,7 +166,9 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect((await humanReq("GET", "/bots/tasks/msg_main_pub")).status).toBe(200)
   })
 
-  it("emits BOT_TASK_UPDATE on bot revocations/multi-mark removals and skips wasted frames on human-owner cascades", async () => {
+  it(
+    "emits BOT_TASK_UPDATE on bot revocations and cascading human-owner removals without human marks",
+    async () => {
     const expectTaskEvent = (targetUserId: string, botId: string, channelId: string, messageId: string) => ({
       targetUserId,
       viaDeliveries: expect.any(Boolean),
@@ -244,30 +246,84 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect((await humanReq("PATCH", "/channels/ch_main_pub", { botDefaultPermission: "none" })).status).toBe(200)
     expect(taskUpdateEvents()).toEqual([expectTaskEvent("u_other", "b_other", "ch_main_pub", "msg_main_pub")])
 
-    // 9. P1-2: Private channel human-owner kick cascading b_other deletes bot mark in D1 with 0 wasted BOT_TASK_UPDATE to departing owner
+    // 9. R2-P1-3: Private channel human-owner kick cascading b_other emits BOT_TASK_UPDATE(done) for b_other
     seedMark("mk_priv_cascade", "b_other", "ch_main_priv", "msg_main_priv")
     wsEvents = []
     expect((await humanReq("DELETE", "/channels/ch_main_priv/members/u_other")).status).toBe(204)
-    expect(taskUpdateEvents()).toEqual([])
-    expect((handle.sqlite.prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE id = 'mk_priv_cascade'").get() as { c: number }).c).toBe(0)
+    expect(taskUpdateEvents()).toEqual([
+      expectTaskEvent("u_other", "b_other", "ch_main_priv", "msg_main_priv"),
+    ])
+    const privCascadeCount = handle.sqlite
+      .prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE id = 'mk_priv_cascade'")
+      .get() as { c: number }
+    expect(privCascadeCount.c).toBe(0)
 
-    // 10. Human self-leave of private channel with own human mark skips getUsersByIdsInternal and emits 0 BOT_TASK_UPDATE
-    handle.sqlite.prepare("INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES ('cm_other_priv2', 'ch_main_priv', 'u_other', 'access', '2026-12-20T01:08:00.000Z')").run()
+    // 10. Human self-leave of private channel with own human mark emits 0 BOT_TASK_UPDATE
+    handle.sqlite
+      .prepare(
+        "INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)"
+          + " VALUES ('cm_other_priv2', 'ch_main_priv', 'u_other', 'access', '2026-12-20T01:08:00.000Z')",
+      )
+      .run()
     seedMark("mk_human_self_priv", "u_owner", "ch_main_priv", "msg_main_priv")
-    const userLookupSpy = vi.spyOn(queries.user, "getUsersByIdsInternal")
     wsEvents = []
     expect((await humanReq("DELETE", "/channels/ch_main_priv/members/u_owner")).status).toBe(204)
     expect(taskUpdateEvents()).toEqual([])
-    expect(userLookupSpy).not.toHaveBeenCalled()
-    userLookupSpy.mockRestore()
 
-    // 11. P1-2: Server human-owner kick cascading b_other (with active bot mark + human mark) deletes marks with 0 wasted BOT_TASK_UPDATE
+    // 11. R2-P1-3: Server human-owner kick cascading b_other emits BOT_TASK_UPDATE(done) for b_other only
     seedMark("mk_srv_cascade_bot", "b_other", "ch_main_pub", "msg_main_pub")
     seedMark("mk_srv_cascade_human", "u_other", "ch_main_pub", "msg_main_pub_2")
     wsEvents = []
     expect((await humanReq("DELETE", "/servers/srv_main/members/sm_other_main")).status).toBe(204)
-    expect(taskUpdateEvents()).toEqual([])
-    expect((handle.sqlite.prepare("SELECT COUNT(*) as c FROM community_message_mark WHERE id IN ('mk_srv_cascade_bot', 'mk_srv_cascade_human')").get() as { c: number }).c).toBe(0)
+    expect(taskUpdateEvents()).toEqual([
+      expectTaskEvent("u_other", "b_other", "ch_main_pub", "msg_main_pub"),
+    ])
+    const srvCascadeCount = handle.sqlite
+      .prepare(
+        "SELECT COUNT(*) as c FROM community_message_mark"
+          + " WHERE id IN ('mk_srv_cascade_bot', 'mk_srv_cascade_human')",
+      )
+      .get() as { c: number }
+    expect(srvCascadeCount.c).toBe(0)
+
+    // 12. R2-P1-3: Server human-owner ban cascading b_other emits BOT_TASK_UPDATE(done) for b_other
+    handle.sqlite.exec(`
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_other_rejoin', 'srv_main', 'u_other', 'member', 0, '2026-12-20T01:09:00.000Z'),
+        ('sm_other_bot_rejoin', 'srv_main', 'b_other', 'member', 0, '2026-12-20T01:09:00.000Z');
+    `)
+    seedMark("mk_ban_cascade_bot", "b_other", "ch_main_pub", "msg_main_pub")
+    wsEvents = []
+    expect((await humanReq("POST", "/servers/srv_main/bans", { userId: "u_other", reason: "ban" })).status).toBe(201)
+    expect(taskUpdateEvents()).toEqual([
+      expectTaskEvent("u_other", "b_other", "ch_main_pub", "msg_main_pub"),
+    ])
+
+    // 13. R2-P1-3: Human-owner server self-leave cascading b_other emits BOT_TASK_UPDATE(done) for b_other
+    const otherToken = "sess_other_leave_token"
+    handle.sqlite.exec(`
+      DELETE FROM community_server_ban WHERE server_id = 'srv_main' AND user_id = 'u_other';
+      INSERT INTO session (id, userId, token, expiresAt, createdAt, updatedAt)
+      VALUES (
+        's_other', 'u_other', '${otherToken}',
+        '2099-01-01T00:00:00.000Z', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z'
+      );
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_other_leave', 'srv_main', 'u_other', 'member', 0, '2026-12-20T01:10:00.000Z'),
+        ('sm_other_bot_leave', 'srv_main', 'b_other', 'member', 0, '2026-12-20T01:10:00.000Z');
+    `)
+    seedMark("mk_leave_cascade_bot", "b_other", "ch_main_pub", "msg_main_pub")
+    wsEvents = []
+    const otherReq = createRouteRequester(app, SECRET, { token: otherToken })
+    const leaveRes = await otherReq.human("POST", "/api/community/servers/srv_main/leave", {
+      env,
+      execCtx: execCtxHandle.ctx,
+    })
+    await flushBackground()
+    expect(leaveRes.status).toBe(204)
+    expect(taskUpdateEvents()).toEqual([
+      expectTaskEvent("u_other", "b_other", "ch_main_pub", "msg_main_pub"),
+    ])
   })
 
   it("registers waitUntil synchronously before the first await so async D1 lookups are never dropped after HTTP response", async () => {
@@ -385,5 +441,39 @@ describe("Bot Tasks orphan mark filtering & departure BOT_TASK_UPDATE fanout (re
     expect(countEvents("msg_gdm_foreign_bot")).toBe(1)
     expect(taskUpdateEvents()).toEqual([])
     expect((await humanReq("GET", "/bots/tasks/msg_gdm_foreign_bot")).status).toBe(404)
+  })
+
+  it("broadcasts MESSAGE_MARK_CHANGED on human PUT/DELETE /messages/:id/marks (skipping no-op DELETE)", async () => {
+    wsEvents = []
+    expect((await humanReq("PUT", "/messages/msg_main_pub/marks", { channelId: "ch_main_pub" })).status).toBe(200)
+    expect(wsEvents).toContainEqual(
+      expect.objectContaining({
+        targetUserId: "u_owner",
+        event: expect.objectContaining({
+          type: WS_EVENTS.MESSAGE_MARK_CHANGED,
+          messageId: "msg_main_pub",
+          channelId: "ch_main_pub",
+          marked: true,
+        }),
+      }),
+    )
+
+    wsEvents = []
+    expect((await humanReq("DELETE", "/messages/msg_main_pub/marks")).status).toBe(200)
+    expect(wsEvents).toContainEqual(
+      expect.objectContaining({
+        targetUserId: "u_owner",
+        event: expect.objectContaining({
+          type: WS_EVENTS.MESSAGE_MARK_CHANGED,
+          messageId: "msg_main_pub",
+          channelId: "ch_main_pub",
+          marked: false,
+        }),
+      }),
+    )
+
+    wsEvents = []
+    expect((await humanReq("DELETE", "/messages/msg_main_pub/marks")).status).toBe(200)
+    expect(wsEvents.filter((e) => e.event.type === WS_EVENTS.MESSAGE_MARK_CHANGED)).toEqual([])
   })
 })

@@ -600,4 +600,52 @@ describe("block", () => {
     expect(calls.inserted?.status).toBe("blocked")
     expect(res.broadcasts).toEqual([])
   })
+
+  it("listGroupDmPeerUserIds excludes peers blocked in either direction when excludeBlocked is true", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      const { listGroupDmPeerUserIds } = await import("../../src/db/queries/community/presence-peers")
+      const nowIso = "2026-12-28T00:00:00.000Z"
+      await db.insert(user).values([
+        { id: "u_me", name: "Me", email: "me@example.test", discriminator: "1001" },
+        { id: "u_ok", name: "Ok", email: "ok@example.test", discriminator: "1002" },
+        { id: "u_blocked_by_me", name: "BlkOut", email: "bo@example.test", discriminator: "1003" },
+        { id: "u_blocked_me", name: "BlkIn", email: "bi@example.test", discriminator: "1004" },
+      ]).run()
+      sqlite.exec(`
+        INSERT INTO community_channel (id, server_id, name, type, position, creator_id, created_at)
+        VALUES ('gdm_presence', NULL, 'Room', 'group_dm', 0, 'u_me', '${nowIso}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('m1', 'gdm_presence', 'u_me', 'access', '${nowIso}'),
+          ('m2', 'gdm_presence', 'u_ok', 'access', '${nowIso}'),
+          ('m3', 'gdm_presence', 'u_blocked_by_me', 'access', '${nowIso}'),
+          ('m4', 'gdm_presence', 'u_blocked_me', 'access', '${nowIso}');
+      `)
+      await db.insert(communityFriendship).values([
+        {
+          id: "blk_1",
+          requesterId: "u_me",
+          addresseeId: "u_blocked_by_me",
+          status: "blocked",
+          blockerId: "u_me",
+        },
+        {
+          id: "blk_2",
+          requesterId: "u_blocked_me",
+          addresseeId: "u_me",
+          status: "blocked",
+          blockerId: "u_blocked_me",
+        },
+      ]).run()
+
+      expect((await listGroupDmPeerUserIds(db, "u_me")).sort()).toEqual([
+        "u_blocked_by_me",
+        "u_blocked_me",
+        "u_ok",
+      ])
+      expect(await listGroupDmPeerUserIds(db, "u_me", { excludeBlocked: true })).toEqual(["u_ok"])
+    } finally {
+      sqlite.close()
+    }
+  })
 })

@@ -805,13 +805,20 @@ describe("applyStreamEvent reducer", () => {
     expect(s.channels.c2).toBeUndefined()
     expect(apply(s, { type: "community:channel.reorder", serverId: "s1", channels: [] }).refresh).toBe("servers")
     expect(apply(s, { type: "community:category.delete", serverId: "s1", categoryId: "cat1" }).refresh).toBe("servers")
+    expect(apply(s, { type: "community:friend.unblock", userId: "u2" }).refresh).toBe("friends")
   })
 
   it("reduces server, member, message.updated, machine, bot, and reaction-removal edge cases", () => {
     const fx = makeFixtures()
     let s = baseState()
     const steps: Record<string, unknown>[] = [
-      { type: "community:message.updated", channelId: "c1", messageId: "m1", approval: { status: "approved" } },
+      {
+        type: "community:message.updated",
+        channelId: "c1",
+        messageId: "m1",
+        approval: { status: "approved" },
+        emailSendApproval: { approvalId: "ap_1", status: "approved" },
+      },
       { type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
       { type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "u1", emoji: "👍" },
       { type: "community:server.update", serverId: "s1", changes: { name: "HQ2" } },

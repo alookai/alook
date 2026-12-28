@@ -46,6 +46,7 @@ import {
   handleFriendEvent,
   handleInboxChanged,
   handleMentionCreate,
+  handleMessageMarkChanged,
   handleReadStateAdvanced,
   handleUnreadBump,
 } from "@/lib/community/ws/social-events"
@@ -93,7 +94,14 @@ export const communityWsRegistry = {
   "community:channel.child_create": { handler: handleChildChannelCreate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
   "community:channel.child_update": { handler: handleChildChannelUpdate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
   "community:server_rail.changed": { handler: handleServerRailChanged, reconnectPolicies: ["server-rail"] },
-  "community:channel_pin.changed": { handler: handleChannelPinChanged, reconnectPolicies: ["inbox-dms", "all-cached-servers", "focused-threads"] },
+  "community:channel_pin.changed": {
+    handler: handleChannelPinChanged,
+    reconnectPolicies: ["inbox-dms", "all-cached-servers", "focused-threads"],
+  },
+  "community:message_mark.changed": {
+    handler: handleMessageMarkChanged,
+    reconnectPolicies: ["inbox-dms"],
+  },
   "community:server.update": { handler: handleServerUpdate, reconnectPolicies: ["all-cached-servers"] },
   "community:server.delete": { handler: handleServerDelete, reconnectPolicies: ["all-cached-servers"] },
   "community:channel.create": { handler: handleChannelEvent, reconnectPolicies: ["all-cached-servers"] },
@@ -115,6 +123,7 @@ export const communityWsRegistry = {
   "community:friend.reject": { handler: handleFriendEvent, reconnectPolicies: ["friends", "inbox-dms"] },
   "community:friend.remove": { handler: handleFriendEvent, reconnectPolicies: ["friends", "inbox-dms"] },
   "community:friend.block": { handler: handleFriendEvent, reconnectPolicies: ["friends", "inbox-dms"] },
+  "community:friend.unblock": { handler: handleFriendEvent, reconnectPolicies: ["friends", "inbox-dms"] },
   "community:invite.create": { handler: handleInviteCreate, reconnectPolicies: ["all-cached-servers"] },
   "community:mention.create": { handler: handleMentionCreate, reconnectPolicies: ["inbox-dms"] },
   "community:unread.bump": { handler: handleUnreadBump, reconnectPolicies: ["inbox-dms", "all-cached-servers"] },

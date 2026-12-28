@@ -352,23 +352,23 @@ export async function resolveHiddenBotChannelKeys(
     }
     if (!row.serverId || !row.botId || row.isBot !== true) continue;
     const key = `${row.botId}\u0000${row.channelId}`;
-    if (row.ownerHideMyBots === false) {
-      visibleServerPairs.add(key);
-      continue;
-    }
-    if (
-      row.ownerUserId
+    const hasActiveOwnerMember =
+      Boolean(row.ownerUserId)
       && row.ownerUserId !== row.botId
       && row.ownerRecordId === row.ownerUserId
       && row.ownerDeletedAt == null
-      && row.ownerMemberUserId != null
-    ) {
+      && row.ownerMemberUserId != null;
+    if (row.ownerHideMyBots === false && hasActiveOwnerMember) {
+      visibleServerPairs.add(key);
+      continue;
+    }
+    if (hasActiveOwnerMember) {
       const passesPrivacy =
         !row.anchorPrivate || row.anchorCreatorId === row.ownerUserId || row.ownerAccessUserId != null;
       const passesPermission =
         row.ownerRole === "owner" || row.ownerRole === "admin" || row.ownerPermNoneUserId == null;
       if (passesPrivacy && passesPermission) {
-        hiddenServerOwnerTargets.set(key, row.ownerUserId);
+        hiddenServerOwnerTargets.set(key, row.ownerUserId!);
       }
     }
   }

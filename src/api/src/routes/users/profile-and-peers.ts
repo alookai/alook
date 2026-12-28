@@ -12,6 +12,7 @@ import {
   scheduleAvatarMediaReconciliation,
   uploadAndPublishBotAvatar,
 } from "../../services/avatar-media"
+import { fanOutMaskedBotProfileToViewerIfHidden } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import type { ApiCommunityUserDelivery } from "../../services/broadcast"
 import { getDb, getPrimaryDb } from "../../services/db"
@@ -538,14 +539,15 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     if (targetId === auth.userId) return c.json({ error: "cannot block yourself" }, 400)
 
     const db = getPrimaryDb(c.env.DB)
-    const target = await queries.user.getUserPublic(db, targetId)
-    if (!target) return c.json({ error: "user not found" }, 404)
+    const target = await queries.user.getUserInternal(db, targetId)
+    if (!target || target.deletedAt !== null) return c.json({ error: "user not found" }, 404)
 
     const result = await queries.communityFriendship.block(db, {
       blockerId: auth.userId,
       targetId,
     })
 
+    const fanoutDeps = makeFanoutDeps(c, db)
     const deliveries: ApiCommunityUserDelivery[] = [
       { userId: targetId, event: { type: WS_EVENTS.FRIEND_BLOCK, userId: auth.userId } },
       {
@@ -565,7 +567,10 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         : []),
       ...result.broadcasts.map((b) => ({ userId: b.userId, event: b.event })),
     ]
-    void broadcastDeliveriesSafe(makeFanoutDeps(c, db), deliveries)
+    void broadcastDeliveriesSafe(fanoutDeps, deliveries)
+    if (target.isBot === true && target.ownerUserId !== auth.userId) {
+      void fanOutMaskedBotProfileToViewerIfHidden(fanoutDeps, auth.userId, target)
+    }
 
     return c.json(result.row, 200)
   })
@@ -580,6 +585,16 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       blockerId: auth.userId,
       targetId,
     })
+    if (result) {
+      const deliveries: ApiCommunityUserDelivery[] = [
+        { userId: targetId, event: { type: WS_EVENTS.FRIEND_UNBLOCK, userId: auth.userId } },
+        {
+          userId: auth.userId,
+          event: { type: WS_EVENTS.FRIEND_UNBLOCK, userId: targetId, unblockedByViewer: true },
+        },
+      ]
+      void broadcastDeliveriesSafe(makeFanoutDeps(c, db), deliveries)
+    }
 
     return c.json({ ok: true, removed: result ?? null }, 200)
   })

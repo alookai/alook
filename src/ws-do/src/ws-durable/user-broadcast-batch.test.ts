@@ -149,7 +149,7 @@ describe("user-broadcast-batch", () => {
         channelId: "ch_deleted",
         serverId: "srv_1",
         botId: "bot_1",
-        state: "unfollowed",
+        state: "following",
         updatedAt: "2026-12-22T00:00:00.000Z",
         schemaVersion: BUSINESS_SCHEMA_VERSION,
       }),

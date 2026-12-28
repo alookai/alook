@@ -1,6 +1,5 @@
 import {
   ALLOWED_ICON_MIME_TYPES,
-  canonicalCommunityUserImage,
   communityBotAvatarUrl,
   communityUserAvatarUrl,
   createLogger,
@@ -16,6 +15,7 @@ import {
   requireCommunityActor,
   requireHumanAuth,
 } from "../middleware/auth"
+import { projectMemberJoinMember } from "../services/actor-egress"
 import { resolveAvatarMediaKey } from "../services/avatar-media"
 import { getDb, getPrimaryDb } from "../services/db"
 import { broadcastToUserSafe, fanOutToServerMembers } from "../services/fanout"
@@ -322,20 +322,18 @@ export const invitesRoutes = new Hono<AppEnv>()
       type: WS_EVENTS.MEMBER_JOIN,
       serverId: result.invite.serverId,
       online,
-      member: {
+      member: projectMemberJoinMember({
         id: result.member.id,
         userId: result.member.userId,
         name: result.member.userName,
         discriminator: result.member.discriminator,
-        avatar: canonicalCommunityUserImage(
-          result.member.userId,
-          result.member.userImage,
-          result.member.userAvatarVersion,
-        ),
+        image: result.member.userImage,
         avatarVersion: result.member.userAvatarVersion,
         role: result.member.role ?? ROLES.MEMBER,
         joinedAt: result.member.joinedAt,
-      },
+        isBot: actor.kind === "bot",
+        ownerHideMyBots: result.member.hideMyBots,
+      }),
     }
 
     const fanoutDeps = makeFanoutDeps(c, db)

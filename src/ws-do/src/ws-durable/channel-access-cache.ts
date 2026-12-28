@@ -212,6 +212,7 @@ export class ChannelAccessCache {
         this.invalidateServer(userId, event.serverId)
         return
       case "community:friend.block":
+      case "community:friend.unblock":
       case "community:friend.remove":
         this.invalidateDms(userId)
         return

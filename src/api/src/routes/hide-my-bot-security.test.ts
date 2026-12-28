@@ -1890,4 +1890,248 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       })
     }
   })
+
+  it(
+    "Round 2 PR C: 1:1 DM masking, unfriend/block real-time masking, visible bot kind/MEMBER_JOIN, and orphan twins",
+    async () => {
+    const db = createDb(d1Wrap.d1)
+    const wsPayloads = getWsPayloads()
+    const stealthPreset = pickMaskedBotStatus("bot_stealth")
+
+    const extractWsEvents = (targetUserId?: string) =>
+      wsPayloads.flatMap((entry) => {
+        const body = (typeof entry.body === "string" ? JSON.parse(entry.body) : entry.body) as Record<
+          string,
+          unknown
+        >
+        const url = entry.url
+        if (Array.isArray(body.deliveries)) {
+          return (body.deliveries as Array<{ userId: string; event: Record<string, unknown> }>)
+            .filter((d) => !targetUserId || d.userId === targetUserId)
+            .map((d) => d.event)
+        }
+        if (Array.isArray(body.userIds) && (body.message || body.event)) {
+          if (targetUserId && !(body.userIds as string[]).includes(targetUserId)) return []
+          return [(body.message ?? body.event) as Record<string, unknown>]
+        }
+        if (targetUserId && !url.includes(encodeURIComponent(targetUserId)) && !url.includes(targetUserId)) {
+          return []
+        }
+        const ev = (body.payload ?? body.message ?? body) as Record<string, unknown>
+        return ev && typeof ev.type === "string" ? [ev] : []
+      })
+
+    // 1. R2-P0-1: 1:1 DM GET /channels/:id/members masks non-friend/unfriended bot status & kind
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_channel (id, server_id, name, type, position, creator_id, created_at)
+      VALUES ('dm_r2_unfriended', NULL, NULL, 'dm', 0, 'outsider_u', '${oldIso}');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_dm_r2_1', 'dm_r2_unfriended', 'outsider_u', 'access', '${oldIso}'),
+        ('cm_dm_r2_2', 'dm_r2_unfriended', 'bot_stealth', 'access', '${oldIso}');
+    `)
+    const dmMembersRes = await expectJson<{
+      profiles: Array<{ id: string; kind: string; statusEmoji?: string | null; statusText?: string | null }>
+    }>(await humanReq("tok-outsider", "/api/community/channels/dm_r2_unfriended/members?relation=access"))
+    const dmBotProfile = dmMembersRes.profiles.find((p) => p.id === "bot_stealth")
+    expect(dmBotProfile).toMatchObject({
+      id: "bot_stealth",
+      kind: "human",
+      statusEmoji: stealthPreset.statusEmoji,
+      statusText: stealthPreset.statusText,
+    })
+
+    // 2. R2-P1-1: Unfriend & block real-time masking (masks hidden bot, does NOT mask visible bot)
+    // Ensure outsider_u has no leftover membership in srv_open so bot_stealth is hidden after unfriend.
+    sqlite.exec(`
+      DELETE FROM community_server_member WHERE server_id = 'srv_open' AND user_id = 'outsider_u';
+      INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_r2_unfriend', 'outsider_u', 'bot_stealth', 'accepted', '${oldIso}', '${oldIso}');
+    `)
+    wsPayloads.length = 0
+    expect((await humanReq("tok-outsider", "/api/community/friends/fr_r2_unfriend", "DELETE")).status).toBe(204)
+    const afterHumanUnfriend = extractWsEvents("outsider_u")
+    expect(afterHumanUnfriend).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.PROFILE_UPDATE,
+        userId: "bot_stealth",
+        kind: "human",
+        ownerUserId: null,
+        aboutMe: "",
+      }),
+    )
+    expect(afterHumanUnfriend).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_stealth",
+        statusEmoji: stealthPreset.statusEmoji,
+        statusText: stealthPreset.statusText,
+      }),
+    )
+
+    // Bot-initiated unfriend also pushes masked PROFILE_UPDATE + STATUS_UPDATE to human peer
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_r2_bot_unfriend', 'bot_stealth', 'outsider_u', 'accepted', '${oldIso}', '${oldIso}');
+    `)
+    wsPayloads.length = 0
+    const botUnfriendRes = await botReq(
+      "/api/community/friends/resolve?username=MalloryOut%231004",
+      "DELETE",
+    )
+    expect(botUnfriendRes.status).toBe(200)
+    const afterBotUnfriend = extractWsEvents("outsider_u")
+    expect(afterBotUnfriend).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.PROFILE_UPDATE,
+        userId: "bot_stealth",
+        kind: "human",
+        ownerUserId: null,
+      }),
+    )
+    expect(afterBotUnfriend).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_stealth",
+        statusEmoji: stealthPreset.statusEmoji,
+        statusText: stealthPreset.statusText,
+      }),
+    )
+
+    // Block of a hidden bot pushes masked PROFILE_UPDATE + STATUS_UPDATE to blocker
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_r2_block_bot', 'outsider_u', 'bot_stealth', 'accepted', '${oldIso}', '${oldIso}');
+    `)
+    wsPayloads.length = 0
+    expect((await humanReq("tok-outsider", "/api/community/users/bot_stealth/block", "POST")).status).toBe(200)
+    const afterBlockHidden = extractWsEvents("outsider_u")
+    expect(afterBlockHidden).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.PROFILE_UPDATE,
+        userId: "bot_stealth",
+        kind: "human",
+        ownerUserId: null,
+      }),
+    )
+    expect(afterBlockHidden).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_stealth",
+        statusEmoji: stealthPreset.statusEmoji,
+        statusText: stealthPreset.statusText,
+      }),
+    )
+    // Cleanup block on outsider_u
+    expect((await humanReq("tok-outsider", "/api/community/users/bot_stealth/unblock", "POST")).status).toBe(200)
+
+    // Blocking/unfriending a bot that remains VISIBLE in a shared server (srv_open) MUST NOT mask it!
+    sqlite.exec(`
+      INSERT OR REPLACE INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at)
+      VALUES ('fr_r2_vis_unfriend', 'stranger_u', 'bot_stealth', 'accepted', '${oldIso}', '${oldIso}');
+    `)
+    wsPayloads.length = 0
+    expect((await humanReq("tok-stranger", "/api/community/friends/fr_r2_vis_unfriend", "DELETE")).status).toBe(204)
+    expect(
+      extractWsEvents("stranger_u").filter(
+        (e) => e.type === WS_EVENTS.PROFILE_UPDATE && e.userId === "bot_stealth",
+      ),
+    ).toEqual([])
+
+    // 3. R2-P1-4: GET /servers/:id/members & /search mark visible bots (owner + other users) and mask hidden bots
+    const openMembersStranger = await expectJson<{
+      members: Array<{ userId: string; kind?: string; isBot?: boolean; ownerUserId?: string }>
+    }>(await humanReq("tok-stranger", "/api/community/servers/srv_open/members"))
+    expect(openMembersStranger.members.find((m) => m.userId === "bot_stealth")).toMatchObject({
+      userId: "bot_stealth",
+      kind: "bot",
+    })
+    expect(openMembersStranger.members.find((m) => m.userId === "bot_stealth")?.isBot).toBeUndefined()
+    expect(openMembersStranger.members.find((m) => m.userId === "admin_u")?.kind).toBe("human")
+
+    const openSearchOwner = await expectJson<{
+      members: Array<{ userId: string; kind?: string; isBot?: boolean; ownerUserId?: string }>
+    }>(await humanReq("tok-owner", "/api/community/servers/srv_open/members/search?q=Stealth"))
+    expect(openSearchOwner.members.find((m) => m.userId === "bot_stealth")).toMatchObject({
+      userId: "bot_stealth",
+      kind: "bot",
+      isBot: true,
+      ownerUserId: "owner_u",
+    })
+
+    const hiddenSearchStranger = await expectJson<{
+      members: Array<{ userId: string; kind?: string; isBot?: boolean; ownerUserId?: string }>
+    }>(await humanReq("tok-stranger", "/api/community/servers/srv_hidden/members/search?q=Stealth"))
+    expect(hiddenSearchStranger.members.find((m) => m.userId === "bot_stealth")).toMatchObject({
+      userId: "bot_stealth",
+      kind: "human",
+    })
+    expect(hiddenSearchStranger.members.find((m) => m.userId === "bot_stealth")?.isBot).toBeUndefined()
+
+    // MEMBER_JOIN emits kind="bot" when adding to open server and kind="human" when adding to hidden server
+    sqlite.exec(`
+      DELETE FROM community_server_member WHERE server_id IN ('srv_open', 'srv_hidden') AND user_id = 'bot_ban_target';
+    `)
+    wsPayloads.length = 0
+    expect(
+      (await humanReq("tok-owner", "/api/community/servers/srv_open/members", "POST", { userId: "bot_ban_target" }))
+        .status,
+    ).toBe(201)
+    expect(extractWsEvents()).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.MEMBER_JOIN,
+        serverId: "srv_open",
+        member: expect.objectContaining({ userId: "bot_ban_target", kind: "bot" }),
+      }),
+    )
+
+    wsPayloads.length = 0
+    expect(
+      (await humanReq("tok-owner", "/api/community/servers/srv_hidden/members", "POST", { userId: "bot_ban_target" }))
+        .status,
+    ).toBe(201)
+    expect(extractWsEvents()).toContainEqual(
+      expect.objectContaining({
+        type: WS_EVENTS.MEMBER_JOIN,
+        serverId: "srv_hidden",
+        member: expect.objectContaining({ userId: "bot_ban_target", kind: "human" }),
+      }),
+    )
+
+    // 4. R2-P2-3: Orphan bot with hide_my_bots=0 (owner absent from server) fails closed in posters & wake typing twins
+    sqlite.exec(`
+      INSERT OR REPLACE INTO user (
+        id, name, email, emailVerified, createdAt, updatedAt,
+        discriminator, isBot, ownerUserId, deletedAt
+      )
+      VALUES
+        ('owner_orph2', 'GhostOwner2', 'orph2@hmb.test', 1, '${oldIso}', '${oldIso}', '9911', 0, NULL, NULL),
+        (
+          'bot_orph2', 'OrphBot2', 'borph2@bots.alook.local', 1,
+          '${oldIso}', '${oldIso}', '9912', 1, 'owner_orph2', NULL
+        );
+      INSERT OR REPLACE INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+      VALUES ('sm_open_orph2', 'srv_open', 'bot_orph2', 'member', 0, '${oldIso}');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+      VALUES ('cm_open_orph2_post', 'ch_open', 'bot_orph2', 'poster', '${oldIso}');
+    `)
+    try {
+      const postersJson = await expectJson<{
+        posters: Array<{ userId: string; kind: string }>
+      }>(await humanReq("tok-admin", "/api/community/channels/ch_open/posters"))
+      expect(postersJson.posters.find((p) => p.userId === "bot_orph2")?.kind).toBe("human")
+
+      const hiddenKeys = await queries.communityUserProfile.resolveHiddenBotChannelKeys(db, [
+        { botId: "bot_orph2", channelId: "ch_open" },
+      ])
+      expect(hiddenKeys.has("bot_orph2\u0000ch_open")).toBe(true)
+      expect(hiddenKeys.get("bot_orph2\u0000ch_open")).toBeNull()
+    } finally {
+      sqlite.exec(`
+        DELETE FROM community_channel_member WHERE id IN ('cm_open_orph2_post', 'cm_dm_r2_1', 'cm_dm_r2_2');
+        DELETE FROM community_channel WHERE id = 'dm_r2_unfriended';
+        DELETE FROM community_server_member WHERE id = 'sm_open_orph2';
+        DELETE FROM user WHERE id IN ('bot_orph2', 'owner_orph2');
+      `)
+    }
+  })
 })

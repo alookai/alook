@@ -128,8 +128,8 @@ describe("Messaging Kernel V2 black-box: Write-Path Parity & RED Baseline Marker
   // LOUDLY RED the instant V2.1 fixes each bug so it can be promoted to `it`.
   // =========================================================================
 
-  // Deferred to post-#457 v27 schema bump (frozen v26 community:message.updated has no emailSendApproval field).
-  it.fails(
+  // Promoted from RED baseline marker once email-approval decide broadcasts WS_EVENTS.MESSAGE_UPDATED.
+  it(
     "[RED-BASELINE-MARKER #1] email-approval decide broadcasts WS_EVENTS.MESSAGE_UPDATED after updating DM card",
     async () => {
       const digest = "a".repeat(64)

@@ -7,6 +7,7 @@ import {
   EMAIL_CONNECT_COMMAND_TYPE,
   EmailConnectRequestSchema,
   EmailSendApprovalDecideRequestSchema,
+  WS_EVENTS,
   buildBotWebhookEventPrompt,
   computeBotTriggerConnectionStatus,
 } from "@alook/shared"
@@ -33,9 +34,10 @@ import {
   resolveBotTriggerTarget,
 } from "../../services/bot-webhook-mutations"
 import { getDb, getPrimaryDb } from "../../services/db"
+import { broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import type { AppEnv } from "../../types"
-import { parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
+import { makeFanoutDeps, parseValidatedJsonBody, resolveOwnedBotPrimary } from "../route-helpers"
 
 const enforceNoStore = async (c: { header: (k: string, v: string) => void; res: Response }, next: () => Promise<void>) => {
   await next()
@@ -468,17 +470,50 @@ export const botsWebhookRoutes = new Hono<AppEnv>()
     }
     if (!result.frame.ok) {
       if (body.messageId && result.frame.code === "expired") {
-        await queries.communityBotWebhook
-          .updateEmailSendApprovalDmCardStatus(db, actor.userId, botId, body.messageId, approvalId, body.digest, "expired")
-          .catch(() => {})
+        const updatedCard = await queries.communityBotWebhook
+          .updateEmailSendApprovalDmCardStatus(
+            db,
+            actor.userId,
+            botId,
+            body.messageId,
+            approvalId,
+            body.digest,
+            "expired",
+          )
+          .catch(() => null)
+        if (updatedCard) {
+          void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
+            type: WS_EVENTS.MESSAGE_UPDATED,
+            channelId: updatedCard.channelId,
+            messageId: body.messageId,
+            emailSendApproval: updatedCard.embed,
+          })
+        }
       }
       const statusMap: Record<string, 400 | 404 | 409 | 410 | 422> = { not_found: 404, expired: 410, already_consumed: 409, digest_mismatch: 409, trigger_paused: 409, pii_blocked: 422, invalid_request: 400 }
       return c.json({ ok: false, code: result.frame.code, error: result.frame.error }, statusMap[result.frame.code] ?? 502)
     }
     if (body.messageId) {
-      await queries.communityBotWebhook
-        .updateEmailSendApprovalDmCardStatus(db, actor.userId, botId, body.messageId, approvalId, body.digest, result.frame.status, result.frame.messageId ?? null)
-        .catch(() => {})
+      const updatedCard = await queries.communityBotWebhook
+        .updateEmailSendApprovalDmCardStatus(
+          db,
+          actor.userId,
+          botId,
+          body.messageId,
+          approvalId,
+          body.digest,
+          result.frame.status,
+          result.frame.messageId ?? null,
+        )
+        .catch(() => null)
+      if (updatedCard) {
+        void broadcastToUserSafe(makeFanoutDeps(c, db), actor.userId, {
+          type: WS_EVENTS.MESSAGE_UPDATED,
+          channelId: updatedCard.channelId,
+          messageId: body.messageId,
+          emailSendApproval: updatedCard.embed,
+        })
+      }
     }
     return c.json(
       {

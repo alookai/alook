@@ -193,9 +193,18 @@ const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>>
   "community:category.update": "servers", "community:category.delete": "servers",
   "community:category.reorder": "servers", "community:schedule.changed": "schedules",
   "community:friend.request": "friends", "community:friend.accept": "friends",
-  "community:friend.reject": "friends", "community:friend.remove": "friends", "community:friend.block": "friends",
+  "community:friend.reject": "friends",
+  "community:friend.remove": "friends",
+  "community:friend.block": "friends",
+  "community:friend.unblock": "friends",
 }
-const MSG_UPDATE_KEYS = ["approval", "botCreation", "serverSetup", "botTrigger"] as const
+const MSG_UPDATE_KEYS = [
+  "approval",
+  "botCreation",
+  "serverSetup",
+  "botTrigger",
+  "emailSendApproval",
+] as const
 type HandlerResult = AlookStateSnapshot | { state: AlookStateSnapshot; refresh?: StateRefreshHint }
 type Handlers = {
   [K in CommunityWsEvent["type"]]?: (s: AlookStateSnapshot, ev: Ev<K>, seen: Set<string>) => HandlerResult

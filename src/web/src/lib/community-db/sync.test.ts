@@ -2496,7 +2496,45 @@ describe("community DB sync", () => {
       channel: channelResourceFixture({ serverId: db.collections.channels.get("missing")?.serverId ?? "s1", parentChannelId: "missing", parentMessageId: "m1", ...{ id: "missing-parent", name: "Missing", type: "thread", createdAt: "2026-09-25T00:00:00.000Z" } }),
     })
     event({ type: "community:unread.bump", serverId: "s1", channelId: "c1", userId: "other", isMention: true })
-    event({ type: "community:message.updated", channelId: "c1", messageId: "m1", approval: pendingApproval })
+    const emailApprovalBase = {
+      kind: "email_send_approval" as const,
+      approvalId: "ap_1",
+      botId: "b_1",
+      triggerId: "tr_1",
+      accountEmail: "me@example.com",
+      digest: "a".repeat(64),
+      summary: {
+        to: ["bob@example.com"],
+        cc: [],
+        bcc: [],
+        subject: "Hello",
+        attachmentCount: 0,
+        attachments: [],
+        bodyTruncated: false,
+        bodyCharLength: 10,
+      },
+      expiresAt: "2026-09-25T01:00:00.000Z",
+    }
+    event({
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      approval: pendingApproval,
+      emailSendApproval: { ...emailApprovalBase, status: "pending" },
+    })
+    event({
+      type: "community:message.updated",
+      channelId: "c1",
+      messageId: "m1",
+      emailSendApproval: {
+        ...emailApprovalBase,
+        status: "approved",
+        decidedAt: "2026-09-25T00:00:00.000Z",
+      },
+    })
+    expect(db.collections.messages.get("m1")?.embeds).toEqual([
+      expect.objectContaining({ kind: "email_send_approval", status: "approved" }),
+    ])
     event({ type: "community:reaction.add", channelId: "c1", messageId: "m1", userId: "viewer", emoji: "👍" })
     event({ type: "community:reaction.remove", channelId: "c1", messageId: "m1", userId: "peer", emoji: "👍" })
     event({ type: "community:server.update", serverId: "s1", changes: { name: "Renamed" } })
