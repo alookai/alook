@@ -1386,4 +1386,122 @@ describe("useShellProfileController", () => {
       hook.renderer.unmount()
     },
   )
+
+  it.each([
+    { name: "server-hide-my-bots", view: "server" as const, serverId: "s1", path: "/c/channels/s1/c1" },
+    { name: "group-dm", view: "dm" as const, serverId: undefined, path: "/c/me/grp_m" },
+    { name: "group-dm-cold-parent-thread", view: "dm" as const, serverId: undefined, path: "/c/me/grp_m_cold_th" },
+    { name: "one-to-one-dm-unfriended", view: "dm" as const, serverId: undefined, path: "/c/me/dm_unfr_m" },
+  ])(
+    "#541 Item 3 matrix ($name): zero bot leakage for hiddenBot/unfriendedBot while ownBot and human stay intact",
+    async ({ view, serverId, path }) => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.friendsLoaded = true
+      mocks.friendsList = []
+      mocks.blockedList = [{ id: "blocked:b_unfriended", userId: "b_unfriended", name: "UnfriendedBot" }]
+      mocks.pathname = path
+      mocks.query.mockImplementation((reqPath: string) => {
+        if (reqPath.includes("/b_own/profile")) {
+          return {
+            id: "b_own", name: "OwnBot", discriminator: "2222", image: null, avatarVersion: 0,
+            bannerColor: null, aboutMe: "own bio", mutualServers: 1, statusEmoji: null, statusText: null,
+            kind: "bot", runtime: "codex", ownerProfile: { id: "self", handle: "Self#0001" }, ownedByViewer: true,
+          }
+        }
+        if (reqPath.includes("/u_human/profile")) {
+          return {
+            id: "u_human", name: "RealHuman", discriminator: "3333", image: null, avatarVersion: 0,
+            bannerColor: null, aboutMe: "Human bio", mutualServers: 1, statusEmoji: "🏖️", statusText: "Vacation",
+            kind: "human",
+          }
+        }
+        // Server-scoped Hide My Bots returns masked human; unscoped fallback would leak bot if mistakenly called.
+        if (reqPath.includes("serverId=s1")) {
+          return {
+            id: reqPath.split("/").at(-2)?.split("?")[0] ?? "b_hidden",
+            name: "Masked", discriminator: "1111", image: null, avatarVersion: 0,
+            bannerColor: null, aboutMe: "", mutualServers: 0, statusEmoji: null, statusText: null, kind: "human",
+          }
+        }
+        return {
+          id: "leaked", name: "Leaked", discriminator: "9999", image: null, avatarVersion: 0,
+          bannerColor: null, aboutMe: "SECRET", mutualServers: 2, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", runtime: "claude", ownerProfile: { id: "u_alice", handle: "Alice#0001" }, ownedByViewer: false,
+        }
+      })
+
+      const hook = await renderController({ view, activeServerId: serverId })
+      await act(async () => {
+        await writeCommunityCollectionRows(
+          hook.registry,
+          "channels",
+          [
+            canonicalChannelRow(channelResourceFixture({ id: "grp_m", type: "group_dm", serverId: null, name: "M" })),
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_m_cold_th", type: "thread", serverId: null, parentChannelId: "grp_unloaded", name: "ColdTh",
+            })),
+            canonicalChannelRow(channelResourceFixture({ id: "dm_unfr_m", type: "dm", serverId: null, name: null })),
+          ],
+          (row) => row.id,
+        )
+        writeCommunityProfilePatches([
+          {
+            id: "b_hidden",
+            identityAbout: {
+              name: "HiddenBot", discriminator: "1111", aboutMe: "SECRET", kind: "bot", ownerUserId: "u_alice",
+            },
+            avatar: { avatar: null, avatarVersion: 0 },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+            card: { mutualServers: 2, ownerHandle: "Alice#0001", ownedByViewer: false, botRuntime: "claude" },
+          },
+          {
+            id: "b_unfriended",
+            identityAbout: {
+              name: "UnfriendedBot", discriminator: "4444", aboutMe: "SECRET", kind: "bot", ownerUserId: "u_bob",
+            },
+            avatar: { avatar: null, avatarVersion: 0 },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+            card: { mutualServers: 1, ownerHandle: "Bob#0002", ownedByViewer: false, botRuntime: "claude" },
+          },
+          {
+            id: "b_own",
+            identityAbout: { name: "OwnBot", discriminator: "2222", kind: "bot", ownerUserId: "self" },
+            avatar: { avatar: null, avatarVersion: 0 },
+          },
+          {
+            id: "u_human",
+            identityAbout: { name: "RealHuman", discriminator: "3333", aboutMe: "Human bio", kind: "human" },
+            avatar: { avatar: null, avatarVersion: 0 },
+            status: { statusEmoji: "🏖️", statusText: "Vacation" },
+          },
+        ], hook.registry)
+      })
+
+      for (const uid of ["b_hidden", "b_unfriended"]) {
+        await act(async () => hook.current.openProfile(uid, { clientX: 5, clientY: 6 } as never, undefined, uid))
+        await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("human"))
+        expect(hook.current.profile?.data).toMatchObject({
+          userId: uid,
+          scoped: true,
+          mutual: 0,
+          about: "",
+          statusEmoji: null,
+          statusText: null,
+          identity: { kind: "human" },
+        })
+        if (!serverId) {
+          expect(mocks.query.mock.calls.some(([p]) => String(p).includes(`/${uid}/profile`))).toBe(false)
+        }
+      }
+
+      await act(async () => hook.current.openProfile("OwnBot", { clientX: 5, clientY: 6 } as never, "2222", "b_own"))
+      await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
+
+      await act(async () =>
+        hook.current.openProfile("RealHuman", { clientX: 5, clientY: 6 } as never, "3333", "u_human"),
+      )
+      await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("human"))
+      hook.renderer.unmount()
+    },
+  )
 })

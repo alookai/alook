@@ -672,14 +672,8 @@ const HANDLERS: Handlers = {
     const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
       const existing = ch.profiles[ev.userId]
       if (!existing) return null
-      const isDmSurface =
-        s.channels[chId]?.type === "dm"
-        || s.channels[chId]?.type === "group_dm"
-        || s.dms.some((d) => d.id === chId)
-      return {
-        ...ch,
-        profiles: setKey(ch.profiles, ev.userId, patchProfile(existing, isOwnBot || (isDmSurface && isAcceptedFriend))),
-      }
+      const allowBotPromotion = isOwnBot || (isAcceptedFriend && resolveChannelServerId(s, chId) === null)
+      return { ...ch, profiles: setKey(ch.profiles, ev.userId, patchProfile(existing, allowBotPromotion)) }
     })
     const existingFriend = s.friends.profiles[ev.userId]
     const nextFriends = existingFriend

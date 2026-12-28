@@ -1909,4 +1909,373 @@ describe("applyStreamEvent reducer", () => {
       }
     },
   )
+
+  describe("#541 Item 3: Hide My Bots cross-surface & DM side-thread invariant matrix", () => {
+    const assertZeroBotLeak = (profile: CommunityResourceProfile | undefined) => {
+      expect(profile).toBeDefined()
+      expect(profile).toMatchObject({
+        kind: "human",
+        aboutMe: "",
+        ownerUserId: null,
+        ownerHandle: null,
+        ownedByViewer: false,
+        botRuntime: null,
+        statusEmoji: null,
+        statusText: null,
+      })
+    }
+
+    it("PR #2959 R2 P2: resolves DM side-thread promotion via resolveChannelServerId for friend vs non-friend", () => {
+      const fx = makeFixtures()
+      const maskedProfile = (id: string, name: string): CommunityResourceProfile => ({
+        ...fx.friend,
+        id,
+        name,
+        aboutMe: "",
+        kind: "human",
+        ownerUserId: null,
+        ownerHandle: null,
+        ownedByViewer: false,
+        botRuntime: null,
+        statusEmoji: null,
+        statusText: null,
+      })
+      const mkLoaded = (
+        msgs: AlookStateSnapshot["messagesByChannel"][string]["messages"],
+        profiles: Record<string, CommunityResourceProfile>,
+      ) => ({
+        messages: msgs,
+        profiles,
+        hasMoreOlder: false,
+        hasMoreNewer: false,
+        olderCursor: null,
+        newerCursor: null,
+        latestSeq: msgs.at(-1)?.seq ?? 0,
+      })
+      const dmFriend = {
+        ...fx.dm, id: "dm_friend", userId: "b_friend", profile: maskedProfile("b_friend", "FriendBot"),
+      }
+      const dmStranger = {
+        ...fx.dm, id: "dm_stranger", userId: "b_stranger", profile: maskedProfile("b_stranger", "StrangerBot"),
+      }
+      const s0: AlookStateSnapshot = {
+        ...baseState(),
+        channels: { c1: fx.ch1 },
+        dms: [dmFriend, dmStranger],
+        friends: {
+          accepted: [{ id: "fr_b", userId: "b_friend", sub: "" }],
+          pending: [],
+          blocked: [],
+          profiles: { b_friend: maskedProfile("b_friend", "FriendBot") },
+        },
+        messagesByChannel: {
+          dm_friend: mkLoaded(
+            [{
+              ...mkMsg("m_pf", "dm_friend", 1),
+              thread: { id: "dm_friend_th", name: "F", messageCount: 1, participants: [] },
+            }],
+            { b_friend: maskedProfile("b_friend", "FriendBot") },
+          ),
+          dm_friend_th: mkLoaded(
+            [mkMsg("m_tf", "dm_friend_th", 1)],
+            { b_friend: maskedProfile("b_friend", "FriendBot") },
+          ),
+          dm_stranger: mkLoaded(
+            [{
+              ...mkMsg("m_ps", "dm_stranger", 1),
+              thread: { id: "dm_stranger_th", name: "S", messageCount: 1, participants: [] },
+            }],
+            { b_stranger: maskedProfile("b_stranger", "StrangerBot") },
+          ),
+          dm_stranger_th: mkLoaded(
+            [mkMsg("m_ts", "dm_stranger_th", 1)],
+            { b_stranger: maskedProfile("b_stranger", "StrangerBot") },
+          ),
+          th_cold_unknown: mkLoaded(
+            [mkMsg("m_cu", "th_cold_unknown", 1)],
+            { b_friend: maskedProfile("b_friend", "FriendBot") },
+          ),
+        },
+      }
+
+      // Accepted-friend DM side thread promotes b_friend, while cold unknown-parent thread stays fail-closed.
+      const afterFriend = apply(s0, {
+        type: "community:profile.update",
+        userId: "b_friend",
+        name: "FriendBotV2",
+        discriminator: "1001",
+        aboutMe: "Friend bot bio",
+        bannerColor: "#112233",
+        kind: "bot",
+        ownerUserId: "u_bob",
+      }).state
+      expect(afterFriend.messagesByChannel.dm_friend_th?.profiles.b_friend).toMatchObject({
+        name: "FriendBotV2", kind: "bot", aboutMe: "Friend bot bio", ownerUserId: "u_bob",
+      })
+      assertZeroBotLeak(afterFriend.messagesByChannel.th_cold_unknown?.profiles.b_friend)
+
+      // Non-friend DM side thread stays strictly fail-closed on global profile.update(kind: "bot").
+      const afterStranger = apply(afterFriend, {
+        type: "community:profile.update",
+        userId: "b_stranger",
+        name: "StrangerBotV2",
+        discriminator: "1001",
+        aboutMe: "Leaked bio",
+        bannerColor: "#445566",
+        kind: "bot",
+        ownerUserId: "u_bob",
+      }).state
+      assertZeroBotLeak(afterStranger.messagesByChannel.dm_stranger_th?.profiles.b_stranger)
+      expect(afterStranger.messagesByChannel.dm_stranger_th?.profiles.b_stranger?.name).toBe("StrangerBotV2")
+    })
+
+    const scenarios = [
+      { name: "server-normal", mode: "server-normal" as const },
+      { name: "server-hide-my-bots", mode: "server-hide" as const },
+      { name: "group-dm", mode: "group-dm" as const },
+      { name: "group-dm-cold-parent-thread", mode: "group-dm-cold-parent" as const },
+      { name: "one-to-one-dm-unfriended", mode: "dm-unfriended" as const },
+    ]
+
+    it.each(scenarios)(
+      "enforces zero bot-field leakage across {hiddenBot, ownBot, human, unfriendedBot} in $name",
+      ({ mode }) => {
+        const fx = makeFixtures()
+        const actors = {
+          hiddenBot: {
+            ...fx.friend,
+            id: "b_hidden",
+            name: "HiddenBot",
+            aboutMe: "hidden bio",
+            kind: "bot" as const,
+            ownerUserId: "u_alice",
+            ownerHandle: "Alice#0001",
+            ownedByViewer: false,
+            botRuntime: "claude",
+            statusEmoji: "⚡",
+            statusText: "Working",
+          },
+          ownBot: {
+            ...fx.friend,
+            id: "b1",
+            name: "OwnBot",
+            aboutMe: "own bio",
+            kind: "bot" as const,
+            ownerUserId: "u1",
+            ownerHandle: "Owner#1001",
+            ownedByViewer: true,
+            botRuntime: "codex",
+            statusEmoji: "⚡",
+            statusText: "Working",
+          },
+          human: {
+            ...fx.friend,
+            id: "u_human",
+            name: "RealHuman",
+            aboutMe: "Human bio",
+            kind: "human" as const,
+            ownerUserId: null,
+            ownerHandle: null,
+            ownedByViewer: false,
+            botRuntime: null,
+            statusEmoji: "🏖️",
+            statusText: "Vacation",
+          },
+          unfriendedBot: {
+            ...fx.friend,
+            id: "b_unfriended",
+            name: "UnfriendedBot",
+            aboutMe: "ex-friend bio",
+            kind: "bot" as const,
+            ownerUserId: "u_bob",
+            ownerHandle: "Bob#0002",
+            ownedByViewer: false,
+            botRuntime: "claude",
+            statusEmoji: "⚡",
+            statusText: "Working",
+          },
+        }
+        const masked = (p: CommunityResourceProfile): CommunityResourceProfile => ({
+          ...p,
+          aboutMe: "",
+          kind: "human",
+          ownerUserId: null,
+          ownerHandle: null,
+          ownedByViewer: false,
+          botRuntime: null,
+          statusEmoji: null,
+          statusText: null,
+        })
+        const mkPage = (chId: string, profiles: Record<string, CommunityResourceProfile>) => ({
+          messages: [mkMsg(`m_${chId}`, chId, 1)],
+          profiles,
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          olderCursor: null,
+          newerCursor: null,
+          latestSeq: 1,
+        })
+
+        const startMasked = mode === "group-dm" || mode === "group-dm-cold-parent" || mode === "dm-unfriended"
+        const hiddenInit = startMasked ? masked(actors.hiddenBot) : actors.hiddenBot
+        const unfriendedInit = startMasked ? masked(actors.unfriendedBot) : actors.unfriendedBot
+        const channelId = mode === "group-dm"
+          ? "gdm_1"
+          : mode === "group-dm-cold-parent"
+            ? "gdm_cold_th"
+            : mode === "dm-unfriended"
+              ? "dm_unfriended"
+              : "c1"
+
+        let s: AlookStateSnapshot = {
+          ...baseState(),
+          channels: mode === "group-dm-cold-parent"
+            ? { c1: fx.ch1 }
+            : { c1: fx.ch1, gdm_1: { ...fx.gdmCh, id: "gdm_1" }, dm_unfriended: { ...fx.dmCh, id: "dm_unfriended" } },
+          dms: [
+            { ...fx.gdm, id: "gdm_1", memberPreviews: [hiddenInit, actors.ownBot, actors.human, unfriendedInit] },
+            { ...fx.dm, id: "dm_unfriended", userId: "b_unfriended", profile: unfriendedInit },
+          ],
+          friends: {
+            accepted: [],
+            pending: [],
+            blocked: [{ id: "blk_u", userId: "b_unfriended" }],
+            profiles: { b_unfriended: unfriendedInit, u_human: actors.human },
+          },
+          membersByServer: {
+            s1: [
+              {
+                ...hiddenInit,
+                id: "m_h", userId: "b_hidden", role: "member", status: "online", sub: "",
+                ownerUserId: startMasked ? undefined : "u_alice",
+                ...(startMasked ? {} : { isBot: true as const, addRestrictedReason: "owner_not_in_channel" as const }),
+                statusEmoji: hiddenInit.statusEmoji ?? null, statusText: hiddenInit.statusText ?? null,
+              },
+              {
+                ...actors.ownBot,
+                id: "m_o", userId: "b1", role: "member", status: "online", sub: "",
+                isBot: true as const, ownerUserId: "u1", statusEmoji: "⚡", statusText: "Working",
+              },
+              {
+                ...actors.human,
+                id: "m_u", userId: "u_human", role: "member", status: "online", sub: "",
+                ownerUserId: undefined, statusEmoji: "🏖️", statusText: "Vacation",
+              },
+              {
+                ...unfriendedInit,
+                id: "m_f", userId: "b_unfriended", role: "member", status: "online", sub: "",
+                ownerUserId: startMasked ? undefined : "u_bob",
+                ...(startMasked ? {} : { isBot: true as const }),
+                statusEmoji: unfriendedInit.statusEmoji ?? null, statusText: unfriendedInit.statusText ?? null,
+              },
+            ],
+          },
+          messagesByChannel: {
+            [channelId]: mkPage(channelId, {
+              b_hidden: hiddenInit,
+              b1: actors.ownBot,
+              u_human: actors.human,
+              b_unfriended: unfriendedInit,
+            }),
+            ...(mode === "server-hide"
+              ? {
+                  th_unindexed_s1: mkPage("th_unindexed_s1", {
+                    b_hidden: actors.hiddenBot,
+                    b1: actors.ownBot,
+                    u_human: actors.human,
+                  }),
+                }
+              : {}),
+          },
+        }
+
+        if (mode === "server-hide") {
+          for (const uid of ["b_hidden", "b_unfriended"]) {
+            s = apply(s, {
+              type: "community:member.update",
+              serverId: "s1",
+              memberId: "",
+              userId: uid,
+              changes: {},
+            }).state
+          }
+        }
+
+        // Attack every surface with unscoped global profile.update(kind: "bot") for external bots,
+        // profile.update(kind: "human") for ownBot, and normal update for human.
+        for (const bot of [actors.hiddenBot, actors.unfriendedBot]) {
+          s = apply(s, {
+            type: "community:profile.update",
+            userId: bot.id,
+            name: `${bot.name}Renamed`,
+            discriminator: "1001",
+            aboutMe: "leaked secret",
+            bannerColor: "#ff0000",
+            kind: "bot",
+            ownerUserId: bot.ownerUserId,
+          }).state
+        }
+        s = apply(s, {
+          type: "community:profile.update",
+          userId: "b1",
+          name: "OwnBotRenamed",
+          discriminator: "9000",
+          aboutMe: "own updated",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        }).state
+        s = apply(s, {
+          type: "community:profile.update",
+          userId: "u_human",
+          name: "RealHumanV2",
+          discriminator: "1001",
+          aboutMe: "Updated human bio",
+          bannerColor: "#00ff00",
+          kind: "human",
+          ownerUserId: null,
+        }).state
+
+        // Invariants across ALL scenarios: ownBot never downgraded, human custom status/bio preserved.
+        expect(s.messagesByChannel[channelId]?.profiles.b1).toMatchObject({
+          kind: "bot", ownerUserId: "u1", ownedByViewer: true,
+        })
+        expect(s.messagesByChannel[channelId]?.profiles.u_human).toMatchObject({
+          kind: "human", aboutMe: "Updated human bio", statusEmoji: "🏖️", statusText: "Vacation",
+        })
+
+        if (mode === "server-normal") {
+          expect(s.messagesByChannel.c1?.profiles.b_hidden?.kind).toBe("bot")
+          expect(s.membersByServer.s1?.find((m) => m.userId === "b_hidden")?.kind).toBe("bot")
+          return
+        }
+
+        // Hidden / DM / cold-thread / unfriended-DM modes: ZERO bot-field leakage on every surface!
+        assertZeroBotLeak(s.messagesByChannel[channelId]?.profiles.b_hidden)
+        assertZeroBotLeak(s.messagesByChannel[channelId]?.profiles.b_unfriended)
+        if (mode === "server-hide") {
+          assertZeroBotLeak(s.messagesByChannel.th_unindexed_s1?.profiles.b_hidden)
+          const hiddenMember = s.membersByServer.s1?.find((m) => m.userId === "b_hidden")
+          expect(hiddenMember).toMatchObject({ kind: "human", statusEmoji: null, statusText: null })
+          expect("isBot" in (hiddenMember ?? {})).toBe(false)
+          expect("ownerUserId" in (hiddenMember ?? {})).toBe(false)
+          expect("addRestrictedReason" in (hiddenMember ?? {})).toBe(false)
+        }
+        if (mode === "group-dm") {
+          const gdm = s.dms.find((d) => d.id === "gdm_1")
+          expect(gdm && "kind" in gdm).toBe(true)
+          if (gdm && "kind" in gdm) {
+            assertZeroBotLeak(gdm.memberPreviews.find((p) => p.id === "b_hidden"))
+            assertZeroBotLeak(gdm.memberPreviews.find((p) => p.id === "b_unfriended"))
+          }
+        }
+        if (mode === "dm-unfriended") {
+          const dm = s.dms.find((d) => d.id === "dm_unfriended")
+          expect(dm && !("kind" in dm)).toBe(true)
+          if (dm && !("kind" in dm)) assertZeroBotLeak(dm.profile)
+          assertZeroBotLeak(s.friends.profiles.b_unfriended)
+        }
+      },
+    )
+  })
 })
