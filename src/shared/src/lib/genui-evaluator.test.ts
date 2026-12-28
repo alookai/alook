@@ -1,24 +1,20 @@
 import { describe, expect, it, vi } from "vitest"
-import { parseGenUiSource } from "@alook/shared/genui-parser"
+import { parseGenUiSource } from "./genui-parser"
 import {
   DEFAULT_MAX_DEPTH,
   DEFAULT_MAX_STEPS,
   evaluateGenUiProgram,
   GenUiRuntimeError,
+  GenUiSurfaceState,
   isGenUiElement,
   MAX_ARRAY_OUTPUT,
   MAX_RENDER_NODES,
   MAX_SET_SIZE,
   MAX_STRING_OUTPUT,
+  preflightGenUiSource,
   type GenUiElementNode,
   type GenUiHostCapabilities,
-} from "./evaluator"
-import {
-  acquireSurfaceState,
-  peekOrCreateSurfaceState,
-  releaseSurfaceState,
-  SurfaceState,
-} from "./state"
+} from "./genui-evaluator"
 
 function makeCaps() {
   return {
@@ -30,7 +26,7 @@ function makeCaps() {
 
 function runProgram(
   source: string,
-  state = new SurfaceState(),
+  state = new GenUiSurfaceState(),
   caps = makeCaps(),
   options?: Parameters<typeof evaluateGenUiProgram>[3],
 ) {
@@ -40,7 +36,7 @@ function runProgram(
 
 describe("genui evaluator & state", () => {
   it("evaluates expressions, destructuring, closures, local sub-components, safe built-ins, and bounded Set", () => {
-    const state = new SurfaceState()
+    const state = new GenUiSurfaceState()
     const tree = runProgram(`
       const [count, setCount] = useState(() => 3);
       const [first, , ...rest] = [10, 20, 30, 40];
@@ -92,7 +88,7 @@ describe("genui evaluator & state", () => {
     const caps = makeCaps()
     const globalsTree = runProgram(`
       <Text>{typeof window}|{typeof document}|{typeof globalThis}|{typeof fetch}|{typeof eval}|{typeof Function}</Text>
-    `, new SurfaceState(), caps) as GenUiElementNode
+    `, new GenUiSurfaceState(), caps) as GenUiElementNode
     expect(globalsTree.children).toEqual(["undefined", "|", "undefined", "|", "undefined", "|", "undefined", "|", "undefined", "|", "undefined"])
 
     expect(() => runProgram(`const x = ({}).__proto__; <Text>{x}</Text>`)).toThrow(/forbidden property "__proto__"/i)
@@ -147,7 +143,7 @@ describe("genui evaluator & state", () => {
 
     expect(() => runProgram(
       `const items = Array.from({ length: 200 }, (_, i) => i); const total = items.map((x) => items.map((y) => x + y)).flat(2); <Text>{total.length}</Text>`,
-      new SurfaceState(),
+      new GenUiSurfaceState(),
       makeCaps(),
       { maxSteps: 500 },
     )).toThrow(/Execution step limit exceeded \(500 steps\)/)
@@ -163,7 +159,7 @@ describe("genui evaluator & state", () => {
         <Button onClick={() => { alook.sendReply("ok"); alook.copy("clip"); alook.toast("hi", "success"); }}>Act</Button>
         <Button onClick={() => { const x = null; return x.boom; }}>Fail</Button>
       </Row>
-    `, new SurfaceState(), caps, { onEventError }) as GenUiElementNode
+    `, new GenUiSurfaceState(), caps, { onEventError }) as GenUiElementNode
 
     const [actBtn, failBtn] = tree.children as GenUiElementNode[]
     ;(actBtn!.props.onClick as () => void)()
@@ -215,21 +211,25 @@ describe("genui evaluator & state", () => {
     expect(() => runProgram(`const f = 123; <Text>{f()}</Text>`)).toThrow(/Attempted to call a non-function value/)
   })
 
-  it("maintains ref-counted LRU surface state store and evicts oldest unpinned entries beyond 128", () => {
-    const pinned = acquireSurfaceState("lru-pinned-key")
-    pinned.set("v", 99)
+  it("manages GenUiSurfaceState init idempotency, subscriptions, and no-op updates", () => {
+    const state = new GenUiSurfaceState()
+    const listener = vi.fn()
+    const unsub = state.subscribe(listener)
 
-    for (let i = 0; i < 140; i += 1) {
-      const s = peekOrCreateSurfaceState(`lru-ephemeral-${i}`)
-      s.set("i", i)
-    }
+    expect(state.init("count", 1)).toBe(1)
+    expect(state.init("count", 99)).toBe(1)
+    expect(state.get("count")).toBe(1)
 
-    // Pinned entry survives eviction while earliest unpinned entry is evicted
-    expect(peekOrCreateSurfaceState("lru-pinned-key").get("v")).toBe(99)
-    expect(peekOrCreateSurfaceState("lru-ephemeral-0").get("i")).toBeUndefined()
-    expect(peekOrCreateSurfaceState("lru-ephemeral-139").get("i")).toBe(139)
+    state.set("count", 1)
+    expect(listener).not.toHaveBeenCalled()
 
-    releaseSurfaceState("lru-pinned-key")
+    state.set("count", (prev: unknown) => Number(prev) + 4)
+    expect(state.get("count")).toBe(5)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    unsub()
+    state.set("count", 6)
+    expect(listener).toHaveBeenCalledTimes(1)
   })
 
   it("blocks all P0-2 OOM/DoS vectors (JSX DAG, RegExp, BigInt, flat/JSON DAG, join, replaceAll, flatMap, concat) fast", () => {
@@ -294,7 +294,7 @@ describe("genui evaluator & state", () => {
         <Text>{Array.from(forgedSet).length}</Text>
         {forgedEl}
       </Column>
-    `, new SurfaceState(), caps, { onEventError }) as GenUiElementNode
+    `, new GenUiSurfaceState(), caps, { onEventError }) as GenUiElementNode
 
     const [slider, sw, btn, setTxt, forged] = tree.children as [GenUiElementNode, GenUiElementNode, GenUiElementNode, GenUiElementNode, unknown]
     // Slider.onChange cannot call alook.sendReply
@@ -320,11 +320,229 @@ describe("genui evaluator & state", () => {
     const tree = runProgram(`
       const a = null?.foo.bar;
       const b = null?.fn();
+      const obj = { missing: undefined };
       const c = ({ x: { y: 42 } })?.x.y;
+      const d = obj.missing?.();
+      const e = (null)?.();
       const chars = Array.from("abc", (ch) => ch.toUpperCase());
-      <Text>{String(a)}|{String(b)}|{c}|{chars.join("")}</Text>
+      <Text>{String(a)}|{String(b)}|{c}|{String(d)}|{String(e)}|{chars.join("")}</Text>
     `) as GenUiElementNode
-    expect(tree.children).toEqual(["undefined", "|", "undefined", "|", 42, "|", "ABC"])
+    expect(tree.children).toEqual([
+      "undefined", "|", "undefined", "|", 42, "|", "undefined", "|", "undefined", "|", "ABC",
+    ])
+  })
+
+  it("preflights GenUI cards with actionable sandbox diagnostics and allows valid trees", () => {
+    expect(preflightGenUiSource(`<Card title="OK"><Text>Ready</Text></Card>`).ok).toBe(true)
+    expect(preflightGenUiSource(`const items = [<Text>A</Text>, <Text>B</Text>]; items;`).ok).toBe(true)
+
+    const syntax = preflightGenUiSource(`<Card title='broken'`)
+    expect(syntax.ok).toBe(false)
+
+    const cases: Array<{ src: string; errMatch: RegExp; hintMatch: RegExp }> = [
+      {
+        src: `const s = "A";\nconst code = s.codePointAt(0);\n<Text>{code}</Text>`,
+        errMatch: /String\.codePointAt\(\) is not allowed in the GenUI sandbox \(line 2, col 14\)/,
+        hintMatch: /GenUI sandbox-allowed String\/Array\/Number methods/,
+      },
+      {
+        src: `const list = [1]; const n = list.push(2); <Text>{n}</Text>`,
+        errMatch: /Array\.push\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const num = 1.5; const exp = num.toExponential(); <Text>{exp}</Text>`,
+        errMatch: /Number\.toExponential\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const O = Object; const r = O.assign({}, {}); <Text>{String(r)}</Text>`,
+        errMatch: /Object\.assign\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const M = Math; const r = M.random(); <Text>{r}</Text>`,
+        errMatch: /Math\.random\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const S = String; const r = S.fromCharCode(65); <Text>{r}</Text>`,
+        errMatch: /String\.fromCharCode\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const A = Array; const r = A.of(1); <Text>{String(r)}</Text>`,
+        errMatch: /Array\.of\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const I = Intl; const r = I.DateTimeFormat(); <Text>{String(r)}</Text>`,
+        errMatch: /Intl\.DateTimeFormat\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        src: `const a = [1]; const v = a[0](); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "a\.0"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const a = []; const v = a[0](); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "a\.0"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const a = [1]; const v = a.length(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "a\.length"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const v = [1].length(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "length"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const v = "abc".length(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "length"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const s = "a"; const v = s.length(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "s\.length"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const s = ""; const v = s[0](); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "s\.0"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const v = Math.PI(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "Math\.PI"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const v = ({}).missing(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value "missing"/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const u = undefined; const x = u.foo; <Text>{x}</Text>`,
+        errMatch: /Cannot read property "foo" of undefined \(line 1, col 32\)/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const v = (123)(); <Text>{v}</Text>`,
+        errMatch: /Attempted to call a non-function value \(line 1, col 11\)/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const NotAComp = 42; <NotAComp />`,
+        errMatch: /Unknown or non-function GenUI component <NotAComp>/,
+        hintMatch: /Fix the GenUI sandbox runtime error/,
+      },
+      {
+        src: `const Bad = () => ({ title: "plain" }); <Bad />`,
+        errMatch: /GenUI card root did not render a GenUI element/,
+        hintMatch: /Return a GenUI JSX element/,
+      },
+      {
+        src: `const x = alook.sendReply("now"); <Text>{x}</Text>`,
+        errMatch: /alook\.sendReply\(\) can only be called from user event handlers/,
+        hintMatch: /Move alook\.\* and useState setter calls inside event handlers/,
+      },
+    ]
+
+    for (const tc of cases) {
+      const res = preflightGenUiSource(tc.src)
+      expect(res.ok, tc.src).toBe(false)
+      if (!res.ok) {
+        expect(res.error, tc.src).toMatch(tc.errMatch)
+        expect(res.hint ?? "", tc.src).toMatch(tc.hintMatch)
+      }
+    }
+
+    // Direct runtime evaluator diagnostics for unbound globals & edge safe-ops branches
+    expect(() => runProgram(`const d = Date.now(); <Text>{d}</Text>`)).toThrow(
+      /Cannot read property "now" of undefined \("Date" is not defined or allowed/,
+    )
+    expect(() => runProgram(`const r = fetch("/api"); <Text>{r}</Text>`)).toThrow(
+      /"fetch" is not defined or allowed in the GenUI sandbox/,
+    )
+    expect(() => runProgram(`const a = [1].flatMap(123); <Text>{a}</Text>`)).toThrow(
+      /Array\.flatMap callback must be a function/,
+    )
+    expect(() => runProgram(`<Text>{~1}</Text>`)).toThrow(/Unsupported unary operator: ~/)
+    expect(() => runProgram(`<Text>{1 & 2}</Text>`)).toThrow(/Unsupported binary operator: &/)
+    expect(() => runProgram(`<Text>{"abc".replace("a", 1)}</Text>`)).toThrow(
+      /requires string search and replacement/,
+    )
+    const multiText = runProgram(`<Text>\n  line one\n  line two\n</Text>`) as GenUiElementNode
+    expect(multiText.children).toEqual(["line one line two"])
+
+    // P1-1 spread args in new Set(...), P1-3 callable array literal index, P2-1 block fn hoisting
+    const paritySrc = `
+      const spreadSet = new Set(...[[1, 2, 1]]);
+      const fnIdx = [() => "ok"]["0"]();
+      function outer() {
+        return inner();
+        function inner() { return 42; }
+      }
+      <Text>{spreadSet.size}|{fnIdx}|{outer()}</Text>
+    `
+    expect(preflightGenUiSource(paritySrc).ok).toBe(true)
+    const parityTree = runProgram(paritySrc) as GenUiElementNode
+    expect(parityTree.children).toEqual([2, "|", "ok", "|", 42])
+    const replaceEdge = runProgram(`
+      const r1 = "ab".replace("", "-");
+      const r2 = "ab".replaceAll("", "-");
+      const r3 = "aba".replace("a", "X");
+      const r4 = "aba".replaceAll("a", "X");
+      const r5 = "abc".replace("z", "X");
+      const fl = [[1], [2]].flat();
+      const fl0 = [[1]].flat(0);
+      const cc = [1].concat(2, [3]);
+      const j = JSON.stringify([null, true, false, 1, 1 / 0, "hi", undefined, { k: 2, fn: () => 1 }]);
+      const strObj = String({ a: 1 }) + "|" + String([1, null, 2]);
+      <Text>
+        {r1}|{r2}|{r3}|{r4}|{r5}|{fl.join(",")}|{fl0.length}|{cc.join(",")}|{j}|{strObj}
+      </Text>
+    `) as GenUiElementNode
+    expect(replaceEdge.children).toEqual([
+      "-ab", "|", "-a-b-", "|", "Xba", "|", "XbX", "|", "abc", "|",
+      "1,2", "|", 1, "|", "1,2,3", "|",
+      '[null,true,false,1,null,"hi",null,{"k":2}]', "|", "[object Object]|1,,2",
+    ])
+  })
+
+  it("handles omitted host capabilities in event handlers and AST nodes without loc metadata", () => {
+    const program = parseGenUiSource(`
+      <Row>
+        <Button onClick={() => {
+          alook.sendReply("ok");
+          alook.sendReply();
+          alook.copy("clip");
+          alook.copy();
+          alook.toast("hi", "success");
+          alook.toast();
+        }}>Act</Button>
+      </Row>
+    `)
+    const tree = evaluateGenUiProgram(program, new GenUiSurfaceState()) as GenUiElementNode
+    const btn = (tree.children as GenUiElementNode[])[0]!
+    expect(() => (btn.props.onClick as () => void)()).not.toThrow()
+
+    const noLocProgram = {
+      statements: [],
+      stateDecls: new Map(),
+      rootExpr: {
+        type: "CallExpression",
+        callee: { type: "Literal", value: 123 },
+        arguments: [],
+      },
+    }
+    expect(() => evaluateGenUiProgram(noLocProgram, new GenUiSurfaceState())).toThrow(
+      /^Attempted to call a non-function value$/,
+    )
   })
 
   it("tags submit-bound Button onClick handlers and leaves non-submit buttons untouched", () => {

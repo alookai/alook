@@ -176,4 +176,148 @@ describe("cli message send --ui", () => {
     expect(help).toContain("interactive UI card (--ui <file>)");
     expect(help).toContain("--ui /tmp/estimator.jsx");
   });
+
+  it("blocks GenUI sandbox runtime errors (including String.codePointAt) before upload or send", async () => {
+    const dir = makeTmpDir();
+    const uploadSpy = vi.fn(async () => ({
+      id: "att_never",
+      filename: "x.jsx",
+      contentType: "text/jsx",
+      size: 1,
+    }));
+    const sendSpy = vi.fn(async () => ({
+      state: "sent" as const,
+      message: {
+        seq: "#99",
+        channel: "/team#0001/general",
+        sender: "@bot#0001",
+        content: { text: "" },
+        time: "",
+      },
+    }));
+
+    const badgePreviewFixture = [
+      `const [leftText, setLeftText] = useState("Alook");`,
+      `function measureTextPx(str) {`,
+      `  const chars = Array.from(str);`,
+      `  return Math.ceil(chars.reduce((sum, ch) => sum + ((ch.codePointAt(0) || 0) > 90 ? 8 : 6), 0));`,
+      `}`,
+      `function BadgeSvg({ left }) {`,
+      `  const width = measureTextPx(left) + 12;`,
+      `  return <svg width={width} height="20" viewBox={\`0 0 \${width} 20\`}>`
+        + `<rect width={width} height="20" /></svg>;`,
+      `}`,
+      `<Card title="Badge Preview">`,
+      `  <Input label="Left" value={leftText} onChange={setLeftText} />`,
+      `  <BadgeSvg left={leftText} />`,
+      `</Card>`,
+    ].join("\n");
+
+    const cases: Array<{ name: string; content: string; errMatch: RegExp; hintMatch?: RegExp }> = [
+      {
+        name: "badge-preview-codepoint.jsx",
+        content: badgePreviewFixture,
+        errMatch: /String\.codePointAt\(\) is not allowed in the GenUI sandbox \(line 4, col 54\)/,
+        hintMatch: /GenUI sandbox-allowed String\/Array\/Number methods/,
+      },
+      {
+        name: "array-push.jsx",
+        content: `const arr = [1]; const len = arr.push(2); <Text>{len}</Text>`,
+        errMatch: /Array\.push\(\) is not allowed in the GenUI sandbox/,
+      },
+      {
+        name: "blocked-global-date.jsx",
+        content: `const ts = Date.now(); <Text>{ts}</Text>`,
+        errMatch: /"Date" is not defined or allowed in the GenUI sandbox/,
+      },
+      {
+        name: "blocked-global-fetch.jsx",
+        content: `const res = fetch("https://example.test"); <Text>{res}</Text>`,
+        errMatch: /"fetch" is not defined or allowed in the GenUI sandbox/,
+      },
+      {
+        name: "render-throw-json.jsx",
+        content: `const parsed = JSON.parse("{broken"); <Text>{String(parsed)}</Text>`,
+        errMatch: /GenUI sandbox runtime error:/,
+      },
+      {
+        name: "non-function-component.jsx",
+        content: `const Widget = 123; <Widget />`,
+        errMatch: /Unknown or non-function GenUI component <Widget>/,
+      },
+      {
+        name: "non-element-root.jsx",
+        content: `const Bad = () => null; <Bad />`,
+        errMatch: /GenUI card root did not render a GenUI element/,
+      },
+      {
+        name: "render-time-capability.jsx",
+        content: `const r = alook.sendReply("auto"); <Text>{r}</Text>`,
+        errMatch: /alook\.sendReply\(\) can only be called from user event handlers/,
+        hintMatch: /Move alook\.\* and useState setter calls inside event handlers/,
+      },
+      {
+        name: "depth-budget.jsx",
+        content: `function rec(n) { return n <= 0 ? 0 : rec(n - 1); } <Text>{rec(50)}</Text>`,
+        errMatch: /Maximum call depth exceeded/,
+      },
+      {
+        name: "oom-budget.jsx",
+        content: `const big = "x".repeat(100000); <Text>{big}</Text>`,
+        errMatch: /String\.repeat output exceeds/,
+      },
+      {
+        name: "handler-unsupported-switch.jsx",
+        content: `<Button onClick={() => { switch (1) { default: return 1; } }}>Go</Button>`,
+        errMatch: /Unsupported statement SwitchStatement/,
+      },
+      {
+        name: "handler-blocked-global.jsx",
+        content: `<Button onClick={() => Date.now()}>Go</Button>`,
+        errMatch: /"Date" is not defined or allowed in the GenUI sandbox/,
+      },
+      {
+        name: "handler-blocked-builtin.jsx",
+        content: `<Button onClick={() => Object.assign({}, {})}>Go</Button>`,
+        errMatch: /Object\.assign\(\) is not allowed in the GenUI sandbox/,
+        hintMatch: /GenUI sandbox-allowed/,
+      },
+      {
+        name: "handler-disallowed-new.jsx",
+        content: `<Button onClick={() => new Date()}>Go</Button>`,
+        errMatch: /`new` is only permitted for Set and Intl\.NumberFormat/,
+      },
+      {
+        name: "handler-computed-proto.jsx",
+        content: `<Button onClick={() => ({})["__proto__"]}>Go</Button>`,
+        errMatch: /Access to forbidden property "__proto__" is blocked/,
+      },
+      {
+        name: "non-button-send-reply.jsx",
+        content: `<Slider value={1} onChange={() => alook.sendReply("hijack")} />`,
+        errMatch: /alook\.sendReply\(\) can only be called from a <Button onClick> handler/,
+      },
+      {
+        name: "leading-blank-lines.jsx",
+        content: `\n\nconst code = "A".codePointAt(0);\n<Text>{code}</Text>`,
+        errMatch: /String\.codePointAt\(\) is not allowed in the GenUI sandbox \(line 3, col 14\)/,
+      },
+    ];
+
+    for (const tc of cases) {
+      const filePath = path.join(dir, tc.name);
+      fs.writeFileSync(filePath, tc.content, "utf8");
+      const { env } = await runSend(
+        ["--target", "/team#0001/general", "--ui", filePath],
+        "Preview below:",
+        { attachmentUpload: uploadSpy, send: sendSpy },
+      );
+      expect(env.success, tc.name).toBeUndefined();
+      expect(env.error, tc.name).toMatch(tc.errMatch);
+      if (tc.hintMatch) expect(env.hint, tc.name).toMatch(tc.hintMatch);
+    }
+
+    expect(uploadSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
 });
