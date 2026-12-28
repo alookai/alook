@@ -268,7 +268,11 @@
   [data-slot="badge"]
 ):focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+
+.alook-tn :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]):focus-visible {
+  outline-color: rgb(255 255 255 / 88%);
 }
 
 .alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {

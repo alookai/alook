@@ -154,6 +154,8 @@ describe("hover-edge stability CSS contracts", () => {
     const quickSwitcherCss = readCss("components/community/shell/quick-switcher-dialog.module.css")
     expect(quickSwitcherCss).toMatch(/\.keycap:hover::after\s*\{[^}]*bottom:\s*-2px/)
     expect(quickSwitcherCss).toMatch(/\.keycap:active\s*\{[^}]*transform:\s*translateY\(2px\)/)
-    expect(quickSwitcherCss).toMatch(/:global\(\.dark\)\s+\.keycap:active\s*\{[^}]*0 0 0 rgb\(78 106 210 \/ 48%\)/)
+    expect(quickSwitcherCss).toMatch(
+      /:global\(\.dark\)\s+\.keycap:active\s*\{[^}]*0 0 0 rgb\(var\(--tn-neon, 212 212 212\) \/ 42%\)/,
+    )
   })
 })
