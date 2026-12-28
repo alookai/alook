@@ -25,15 +25,10 @@ export function buildLandingReleasePreview(
   const anchorDate = entries[0].date;
   const startMs = Date.parse(`${anchorDate}T00:00:00Z`) - (days - 1) * HEATMAP_DAY_MS;
   const byDate = new Map<string, ChangelogSummaryEntry[]>();
-  for (const entry of entries) {
-    const bucket = byDate.get(entry.date);
-    if (bucket) bucket.push(entry);
-    else byDate.set(entry.date, [entry]);
-  }
+  for (const entry of entries) (byDate.get(entry.date) ?? byDate.set(entry.date, []).get(entry.date)!).push(entry);
   const buckets: LandingReleaseHeatmapBucket[] = Array.from({ length: days }, (_, i) => {
-    const date = new Date(startMs + i * HEATMAP_DAY_MS).toISOString().slice(0, 10);
-    const dayEntries = byDate.get(date);
-    if (!dayEntries || dayEntries.length === 0) return 0;
+    const dayEntries = byDate.get(new Date(startMs + i * HEATMAP_DAY_MS).toISOString().slice(0, 10));
+    if (!dayEntries?.length) return 0;
     const oldest = dayEntries[dayEntries.length - 1].version;
     const newest = dayEntries[0].version;
     return [dayEntries.length, dayEntries.length === 1 ? newest : `${oldest} – ${newest}`];

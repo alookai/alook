@@ -12,14 +12,25 @@ import {
 } from "./landing-release-section"
 import heatmapStyles from "./landing-release-heatmap.module.css"
 
-const { trackLandingCtaClicked } = vi.hoisted(() => ({
+const { trackLandingCtaClicked, lazyControl } = vi.hoisted(() => ({
   trackLandingCtaClicked: vi.fn(),
+  lazyControl: { failNext: false },
 }))
 
 vi.mock("@/lib/analytics", () => ({ trackLandingCtaClicked }))
+vi.mock("@/lib/changelog-summary.json", async (importOriginal) => {
+  const actual = await importOriginal<{ default: readonly unknown[] }>()
+  return {
+    get default() {
+      if (lazyControl.failNext) throw new Error("Simulated chunk load failure")
+      return actual.default
+    },
+  }
+})
 
 beforeEach(() => {
   trackLandingCtaClicked.mockClear()
+  lazyControl.failNext = false
 })
 
 function makeEntry(version: ChangelogEntry["version"], date: string, summary: string): ChangelogEntry {
@@ -205,28 +216,90 @@ describe("30-day release heatmap and slide-in section", () => {
       })),
     )
     expect(buildLandingReleasePreview([])).toEqual({ anchorDate: "", recent: [], buckets: [] })
+    expect(buildReleaseHeatmapWindow([]).days).toEqual([])
+
+    // P2-3: O(1) bounded preview regardless of how many entries ship (>30 entries across >30 days)
+    const synthetic = Array.from({ length: 40 }, (_, i) => {
+      const d = new Date(Date.parse("2026-12-28T00:00:00Z") - i * 86_400_000).toISOString().slice(0, 10)
+      return { version: `v0.2.${40 - i}` as const, date: d, summary: `Release ${i}`, highlightCount: 2 }
+    })
+    const bounded = buildLandingReleasePreview(synthetic)
+    expect(bounded.recent).toHaveLength(5)
+    expect(bounded.buckets).toHaveLength(30)
   })
 
-  it("renders compact SSR preview identically and lazy-loads older day entries on heatmap click", async () => {
-    const { container } = render(
-      <LandingReleaseSection preview={LANDING_RELEASE_PREVIEW} containerClassName="site-container" />,
+  it("matches full entries 1:1 in SSR preview, handles lazy load failure/retry, and loads partial days", async () => {
+    // Full 30-day DOM equivalence between entries and compact preview
+    const fullView = render(
+      <LandingReleaseSection entries={LANDING_RELEASE_ENTRIES} containerClassName="site-container" />,
     )
-    const heatmap = screen.getByTestId("landing-release-heatmap")
-    expect(heatmap.querySelectorAll('button[data-slot="button"][data-date]')).toHaveLength(30)
-    const latestEntry = LANDING_RELEASE_ENTRIES[0]!
-    expect(screen.getByTestId(`landing-release-card-${latestEntry.version}`)).toBeVisible()
-
-    // Click an older active day not in the top 5 recent releases -> lazy-loads full entries
-    const recentDates = new Set(LANDING_RELEASE_PREVIEW.recent.map((e) => e.date))
-    const olderEntry = LANDING_RELEASE_ENTRIES.find((e) => !recentDates.has(e.date))!
-    const olderCell = container.querySelector<HTMLButtonElement>(`button[data-date="${olderEntry.date}"]`)!
-    fireEvent.click(olderCell)
-    await waitFor(() => {
-      expect(screen.getByTestId(`landing-release-card-${olderEntry.version}`)).toBeVisible()
+    const extractHeatmapSnapshot = (root: HTMLElement) => ({
+      text: root.querySelector('[data-testid="landing-release-heatmap"]')?.textContent,
+      cells: Array.from(root.querySelectorAll('button[data-slot="button"][data-date]')).map((el) => ({
+        date: el.getAttribute("data-date"),
+        level: el.getAttribute("data-level"),
+        aria: el.getAttribute("aria-label"),
+        title: el.getAttribute("title"),
+      })),
     })
+    const fullSnap = extractHeatmapSnapshot(fullView.container)
+    fullView.unmount()
 
-    // Empty preview renders nothing
-    const emptyView = render(<LandingReleaseSection containerClassName="site-container" />)
-    expect(emptyView.container.firstChild).toBeNull()
+    // P1-1: failed lazy chunk load must NOT cause unhandledrejection or deadlock on Loading releases…
+    const rejections: unknown[] = []
+    const onRejection = (e: PromiseRejectionEvent) => rejections.push(e.reason)
+    window.addEventListener("unhandledrejection", onRejection)
+    try {
+      lazyControl.failNext = true
+      const previewView = render(
+        <LandingReleaseSection preview={LANDING_RELEASE_PREVIEW} containerClassName="site-container" />,
+      )
+      expect(extractHeatmapSnapshot(previewView.container)).toEqual(fullSnap)
+
+      // Half-covered day (e.g. 2026-12-27 has 3 releases, only 2 in preview.recent)
+      const countByDate = new Map<string, number>()
+      for (const e of LANDING_RELEASE_ENTRIES) countByDate.set(e.date, (countByDate.get(e.date) ?? 0) + 1)
+      const recentCountByDate = new Map<string, number>()
+      for (const e of LANDING_RELEASE_PREVIEW.recent) {
+        recentCountByDate.set(e.date, (recentCountByDate.get(e.date) ?? 0) + 1)
+      }
+      const isPartial = (date: string) => {
+        const recentCount = recentCountByDate.get(date) ?? 0
+        return recentCount > 0 && recentCount < (countByDate.get(date) ?? 0)
+      }
+      const partialDate = LANDING_RELEASE_ENTRIES.find((e) => isPartial(e.date))?.date
+        ?? LANDING_RELEASE_ENTRIES.find((e) => !recentCountByDate.has(e.date))!.date
+      const partialEntries = LANDING_RELEASE_ENTRIES.filter((e) => e.date === partialDate)
+      const partialCell = previewView.container.querySelector<HTMLButtonElement>(`button[data-date="${partialDate}"]`)!
+
+      fireEvent.click(partialCell)
+      expect(screen.getByText("Loading releases…")).toBeVisible()
+      await waitFor(() => {
+        expect(screen.getByTestId("landing-release-day-panel")).toHaveTextContent("Couldn't load releases for")
+      })
+      expect(screen.queryByText("Loading releases…")).toBeNull()
+      expect(rejections).toHaveLength(0)
+
+      // Recover and click Try again -> clears failed cache, loads full day entries
+      lazyControl.failNext = false
+      fireEvent.click(screen.getByTestId("landing-release-retry"))
+      expect(screen.getByText("Loading releases…")).toBeVisible()
+      await waitFor(() => {
+        for (const entry of partialEntries) {
+          expect(screen.getByTestId(`landing-release-card-${entry.version}`)).toBeVisible()
+        }
+      })
+      previewView.unmount()
+    } finally {
+      window.removeEventListener("unhandledrejection", onRejection)
+    }
+
+    // Empty preview & omitted preview both render null cleanly
+    const emptyPreviewView = render(
+      <LandingReleaseSection preview={buildLandingReleasePreview([])} containerClassName="site-container" />,
+    )
+    expect(emptyPreviewView.container.firstChild).toBeNull()
+    const omittedView = render(<LandingReleaseSection containerClassName="site-container" />)
+    expect(omittedView.container.firstChild).toBeNull()
   })
 })
