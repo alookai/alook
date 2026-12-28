@@ -18,7 +18,8 @@ import type { MessagePerspective } from "@/components/community/messages/message
 import { inviteInfoReadSchema, type InviteInfoWindow } from "@/lib/community/directory-window-persistence"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { ApiError, isAbortError } from "@/lib/errors"
+import { getErrorMessage, toastApiError } from "@/lib/api/client"
+import { ApiError } from "@/lib/errors"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 
 export function resolveInviteCardPresentation(
@@ -106,10 +107,7 @@ export function CommunityInviteCard({
       router.push(`/c/channels/${result.serverId}`)
     } catch (err) {
       try { assert() } catch { return }
-      if (isAbortError(err)) return
-      const msg =
-        err instanceof Error ? err.message : "Couldn't join the server — try again"
-      toast(msg)
+      toastApiError(err, "Couldn't join the server — try again", assert)
     }
   }
 
@@ -143,13 +141,16 @@ export function CommunityInviteCard({
   }
 
   if (!data) {
+    const loadMessage = rejected
+      ? "This invite has expired or is no longer valid."
+      : getErrorMessage(query.error, "Couldn't load invite.")
     return (
       <div
         className={`${cardBase} text-sm text-muted-foreground`}
         data-testid={tid.inviteCard(token)}
         data-perspective={perspective}
       >
-        <span>{rejected ? "This invite has expired or is no longer valid." : "Couldn't load invite."}</span>
+        <span>{loadMessage}</span>
         {!rejected && <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => { void query.refetch() }}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
       </div>
     )
@@ -177,7 +178,15 @@ export function CommunityInviteCard({
         <div className="truncate text-xs text-muted-foreground">
           {data.memberCount} {data.memberCount === 1 ? "member" : "members"}
         </div>
-        {isError && <div className="text-xs text-muted-foreground">{rejected ? "This invite has expired or is no longer valid." : "Couldn't refresh invite."}</div>}
+        {isError && (
+          <div className="text-xs text-muted-foreground">
+            <span>
+              {rejected
+                ? "This invite has expired or is no longer valid."
+                : getErrorMessage(query.error, "Couldn't refresh invite.")}
+            </span>
+          </div>
+        )}
       </div>
       {presentation.action === "open" && alreadyMemberServerId ? (
         <Button

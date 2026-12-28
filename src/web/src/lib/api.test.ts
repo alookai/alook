@@ -121,7 +121,7 @@ describe("apiFetch", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(0);
-      expect((e as ApiError).message).toBe("Unable to connect — check your network");
+      expect((e as ApiError).message).toBe("You're offline. Try again.");
       expect((e as ApiError).isNetworkError).toBe(true);
     }
   });
@@ -135,7 +135,7 @@ describe("apiFetch", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(429);
-      expect((e as ApiError).message).toBe("Please wait a moment before trying again");
+      expect((e as ApiError).message).toBe("Too many requests. Try again shortly.");
       expect((e as ApiError).isRateLimit).toBe(true);
     }
   });
@@ -149,7 +149,7 @@ describe("apiFetch", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(500);
-      expect((e as ApiError).message).toBe("Something went wrong — please try again");
+      expect((e as ApiError).message).toBe("Something went wrong.");
     }
   });
 
@@ -163,7 +163,7 @@ describe("apiFetch", () => {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).kind).toBe("server");
       expect((e as ApiError).retryable).toBe(true);
-      expect((e as ApiError).message).toBe("Something went wrong — please try again");
+      expect((e as ApiError).message).toBe("Something went wrong.");
     }
   });
 
@@ -176,7 +176,7 @@ describe("apiFetch", () => {
     } catch (e) {
       expect(e).toBeInstanceOf(ApiError);
       expect((e as ApiError).status).toBe(502);
-      expect((e as ApiError).message).toBe("Something went wrong — please try again");
+      expect((e as ApiError).message).toBe("Something went wrong.");
     }
   });
 

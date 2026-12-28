@@ -122,7 +122,7 @@ describe("@alook/sdk errors", () => {
     const comm = new AlookCommunityError(
       { code: "not_allowed", message: "MACHINE_LIMIT_REACHED", retryable: false },
       403,
-      "You don't have permission to do that.",
+      "You don't have permission.",
       "/api/community/machines/pair",
       { serverCode: "MACHINE_LIMIT_REACHED" },
     )
@@ -135,12 +135,18 @@ describe("@alook/sdk errors", () => {
 
   it("classifies every API failure kind cleanly without leaking internal details", () => {
     const timeout = classifyApiError({ status: 0, isJson: false, isTimeout: true })
-    expect(timeout.meta).toMatchObject({ kind: "timeout", code: "timeout", retryable: true, isJson: false })
+    expect(timeout).toMatchObject({
+      message: "Request timed out.",
+      meta: { kind: "timeout", code: "timeout", retryable: true, isJson: false },
+    })
     const timeoutErr = new AlookApiError(timeout.message, 0, undefined, "/api/x", timeout.meta)
     expect([timeoutErr.isNetworkError, timeoutErr.isTimeoutError]).toEqual([true, true])
 
     const net = classifyApiError({ status: 0, isJson: false })
-    expect(net.meta).toMatchObject({ kind: "network", code: "network_error", retryable: true })
+    expect(net).toMatchObject({
+      message: "You're offline. Try again.",
+      meta: { kind: "network", code: "network_error", retryable: true },
+    })
 
     const unauth = classifyApiError({ status: 401, isJson: true, traceId: "req-401" })
     expect(unauth).toMatchObject({
@@ -149,12 +155,15 @@ describe("@alook/sdk errors", () => {
     })
 
     const waf = classifyApiError({ status: 403, isJson: false, serverError: "<html>1020</html>", traceId: "8f12a-SJC" })
-    expect(waf.meta).toMatchObject({ kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false })
+    expect(waf).toMatchObject({
+      message: "Couldn't connect. Try another network.",
+      meta: { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+    })
     expect(new AlookApiError(waf.message, 403, undefined, "/api/x", waf.meta).isBlocked).toBe(true)
 
     const perm = classifyApiError({ status: 403, isJson: true, serverError: "MACHINE_LIMIT_REACHED" })
     expect(perm).toMatchObject({
-      message: "You don't have permission to do that.",
+      message: "You don't have permission.",
       meta: {
         kind: "permission",
         code: "MACHINE_LIMIT_REACHED",
@@ -176,22 +185,23 @@ describe("@alook/sdk errors", () => {
     expect(classifyApiError({ status: 404, isJson: true }).message).toBe("Not found.")
     expect(classifyApiError({ status: 409, isJson: true, serverError: "Name taken" }).message).toBe("Name taken")
     expect(classifyApiError({ status: 409, isJson: true, serverError: "BOT_ACTIVE_LIMIT_REACHED" })).toMatchObject({
-      message: "That couldn't be completed because of a conflict.",
+      message: "Couldn't complete due to a conflict.",
       meta: { kind: "conflict", code: "BOT_ACTIVE_LIMIT_REACHED", serverCode: "BOT_ACTIVE_LIMIT_REACHED" },
     })
-    expect(classifyApiError({ status: 429, isJson: true, retryAfterSec: 30 }).meta).toMatchObject({
-      kind: "rate_limited", retryable: true, retryAfterSec: 30,
+    expect(classifyApiError({ status: 429, isJson: true, retryAfterSec: 30 })).toMatchObject({
+      message: "Too many requests. Try again shortly.",
+      meta: { kind: "rate_limited", retryable: true, retryAfterSec: 30 },
     })
     expect(classifyApiError({ status: 500, isJson: true, serverError: "SQLITE_BUSY" })).toMatchObject({
-      message: "Something went wrong — please try again",
+      message: "Something went wrong.",
       meta: { kind: "server", code: "server_error", retryable: true },
     })
     expect(classifyApiError({ status: 503, isJson: false, retryAfterSec: 2 }).meta).toMatchObject({
       kind: "server", code: "temporarily_unavailable", retryable: true, retryAfterSec: 2,
     })
-    expect(classifyApiError({ status: 418, isJson: true }).meta).toMatchObject({
-      kind: "unknown",
-      code: "request_failed",
+    expect(classifyApiError({ status: 418, isJson: true })).toMatchObject({
+      message: "Something went wrong.",
+      meta: { kind: "unknown", code: "request_failed" },
     })
   })
 })

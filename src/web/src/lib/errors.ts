@@ -16,5 +16,4 @@ export type FormattedApiError = {
   kind: AlookApiErrorKind
   code: string
   traceId?: string
-  refText?: string
 }

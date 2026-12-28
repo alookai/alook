@@ -179,8 +179,7 @@ export function useDesktopOnboarding({
     source,
     connectedHostname,
     successMessage: "Connected",
-    errorFallback: "Couldn't finish setup. Try again.",
-    toastErrorFallback: "Couldn't finish setup. Try again.",
+    errorFallback: "Couldn't finish setup.",
   })
 
   const autoConnectSignalRef = useRef<AbortSignal | null>(null)
@@ -227,7 +226,7 @@ export function useDesktopOnboarding({
       if (currentSignal.aborted) return
       if (!launched) {
         setPairSession((current) => (current?.signal === currentSignal ? null : current))
-        setConnectSilentError("Couldn't finish setup. Try again.")
+        setConnectSilentError("Couldn't finish setup.")
         return
       }
       setPairSession((current) =>
@@ -235,6 +234,10 @@ export function useDesktopOnboarding({
           ? { ...current, tokenId: launched.key }
           : current,
       )
+    } catch (err) {
+      if (currentSignal.aborted) return
+      setPairSession((current) => (current?.signal === currentSignal ? null : current))
+      setConnectSilentError(getErrorMessage(err, "Couldn't finish setup."))
     } finally {
       connectInFlightRef.current = false
     }

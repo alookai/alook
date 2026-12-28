@@ -260,16 +260,12 @@ export type { FormattedApiError }
 
 export function formatApiError(err: unknown, fallback: string): FormattedApiError {
   if (err instanceof ApiError) {
-    const refText = (err.kind === "network_blocked" || err.kind === "server") && err.traceId
-      ? `Ref: ${err.traceId}`
-      : undefined
     return {
       message: err.message || fallback,
       retryable: err.retryable,
       kind: err.kind,
       code: err.code,
       ...(err.traceId ? { traceId: err.traceId } : {}),
-      ...(refText ? { refText } : {}),
     }
   }
   if (err instanceof CommunityResourceError || (isSchemaMismatchError(err) && err instanceof Error)) {

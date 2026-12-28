@@ -145,7 +145,7 @@ describe("@alook/sdk transport", () => {
       retryable: true,
       isJson: true,
       traceId: "req-500-abc",
-      message: "Something went wrong — please try again",
+      message: "Something went wrong.",
     })
     const commErr = (code: string, status: number, cv: number = V) =>
       Response.json(
@@ -181,7 +181,7 @@ describe("@alook/sdk transport", () => {
       retryable: true,
       isBlocked: true,
       traceId: "8f1234abcd-SJC",
-      message: "Request was blocked by a network filter. Try again or switch networks.",
+      message: "Couldn't connect. Try another network.",
     })
     expect(onRequestError).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "network_blocked", status: 403 }),
@@ -200,7 +200,7 @@ describe("@alook/sdk transport", () => {
       isJson: true,
       retryable: false,
       traceId: "req-limit-1",
-      message: "You don't have permission to do that.",
+      message: "You don't have permission.",
     })
 
     const rateRes = mockT(async () => new Response("slow", {

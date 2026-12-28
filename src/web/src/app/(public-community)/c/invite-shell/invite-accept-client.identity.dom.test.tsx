@@ -12,11 +12,11 @@ const guest: Identity = { data: null, isPending: false, error: null }
 const known = (id: string): Identity => ({ data: { user: { id } }, isPending: false, error: null })
 const identityInput = createContext<Identity>(pending)
 let viewer: string | null | undefined
-const mocks = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), autojoin: false }))
+const mocks = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), toastError: vi.fn(), autojoin: false }))
 
 vi.mock("@/lib/auth-client", () => ({ useSession: () => useContext(identityInput), currentSessionViewer: () => viewer }))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }), useSearchParams: () => new URLSearchParams(mocks.autojoin ? "autojoin=1" : "") }))
-vi.mock("sonner", () => ({ toast: mocks.toast }))
+vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { error: mocks.toastError }) }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: vi.fn(async () => undefined) }))
 
 type Post = { path: string; signal: AbortSignal; response: Promise<Response>; complete: (value: Response) => void }
@@ -157,7 +157,9 @@ describe("real public invitation identity boundary", () => {
     mount(known("A"))
     await waitFor(() => expect(posts).toHaveLength(1))
     await complete(posts[0]!, failure(500))
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledExactlyOnceWith("Something went wrong — please try again"))
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith("Something went wrong."),
+    )
     await transition(known("A"))
     await preview()
     expect(posts).toHaveLength(1)
@@ -182,6 +184,7 @@ describe("real public invitation identity boundary", () => {
     await complete(original, result === "success" ? current({ serverId: "stale-A" }) : failure(result === "401" ? 401 : 500))
     expect(mocks.push).not.toHaveBeenCalled()
     expect(mocks.toast).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
     expect(posts).toHaveLength(1)
   })
 

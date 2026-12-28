@@ -164,7 +164,7 @@ test.describe("bot memberships", () => {
     const confirm = page.getByTestId(tid.botMembershipsConfirm)
     await confirm.click()
     await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText(
-      "Something went wrong — please try again",
+      "Something went wrong.",
     )
     expect(membershipRows(studio.id,[first.id,second.id])).toEqual(before)
     fail=false

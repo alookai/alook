@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
+import { getErrorMessage } from "@/lib/api/client"
 import { isApiErrorCode } from "@/lib/errors"
 import type { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -18,10 +19,17 @@ export type { DaemonRuntimeCapability }
 
 export const DESKTOP_CONNECT_TIMEOUT_MS = 30_000
 
-function nativeErrorMessage(error: unknown, fallback: string): string {
+class DesktopDaemonPairError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "DesktopDaemonPairError"
+  }
+}
+
+function desktopPairErrorMessage(error: unknown, fallback: string): string {
   if (typeof error === "string" && error.trim()) return error.trim()
-  if (error instanceof Error && error.message) return error.message
-  return fallback
+  if (error instanceof DesktopDaemonPairError && error.message) return error.message
+  return getErrorMessage(error, fallback)
 }
 
 function isMachineLimitReachedError(error: unknown): boolean {
@@ -39,7 +47,6 @@ type UseDesktopMachinePairOptions = {
   connectedHostname?: string | null
   successMessage: string
   errorFallback: string
-  toastErrorFallback: string
   silent?: boolean
   blockedByAutoPairGuard?: boolean
   onLimitReached?: () => void
@@ -55,7 +62,6 @@ export function useDesktopMachinePair({
   connectedHostname = null,
   successMessage,
   errorFallback,
-  toastErrorFallback,
   silent = false,
   blockedByAutoPairGuard = false,
   onLimitReached,
@@ -84,7 +90,7 @@ export function useDesktopMachinePair({
 
   const runtimeCapability = capability.data ?? (capability.error ? {
     available: false,
-    reason: nativeErrorMessage(capability.error, "Alook couldn't check automatic setup on this computer."),
+    reason: desktopPairErrorMessage(capability.error, "Alook couldn't check automatic setup on this computer."),
     nodeVersion: null,
   } : null)
   const checkingRuntime = enabled && capability.isPending
@@ -120,7 +126,7 @@ export function useDesktopMachinePair({
       }
       const result = await pairLocalDaemon(machineKey, machineId)
       assert()
-      if (!result.success) throw new Error(result.message || "Couldn't connect this computer.")
+      if (!result.success) throw new DesktopDaemonPairError(result.message || "Couldn't connect this computer.")
       return { key: machineKey }
     },
   })
@@ -146,7 +152,7 @@ export function useDesktopMachinePair({
     && !(onLimitReached && isMachineLimitReachedError(launch.error))
     ? (isMachineLimitReachedError(launch.error)
         ? errorFallback
-        : nativeErrorMessage(launch.error, errorFallback))
+        : desktopPairErrorMessage(launch.error, errorFallback))
     : null
 
   const connect = async (
@@ -190,16 +196,8 @@ export function useDesktopMachinePair({
       return launched
     } catch (error) {
       try { assert() } catch { return null }
-      if (isMachineLimitReachedError(error)) {
-        if (onLimitReached) {
-          onLimitReached()
-          return null
-        }
-        if (!silent) toast.error(toastErrorFallback)
-        return null
-      }
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        if (!silent) toast.error(nativeErrorMessage(error, toastErrorFallback))
+      if (isMachineLimitReachedError(error) && onLimitReached) {
+        onLimitReached()
       }
       return null
     }

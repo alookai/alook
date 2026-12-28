@@ -221,12 +221,12 @@ export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiErr
   if (input.status === 0) {
     if (input.isTimeout) {
       return {
-        message: "Request timed out — check your network",
+        message: "Request timed out.",
         meta: { ...shared, kind: "timeout", code: "timeout", retryable: true, isJson: false },
       }
     }
     return {
-      message: "Unable to connect — check your network",
+      message: "You're offline. Try again.",
       meta: { ...shared, kind: "network", code: "network_error", retryable: true, isJson: false },
     }
   }
@@ -238,20 +238,20 @@ export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiErr
   }
   if (input.status === 403 && !input.isJson) {
     return {
-      message: "Request was blocked by a network filter. Try again or switch networks.",
+      message: "Couldn't connect. Try another network.",
       meta: { ...shared, kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
     }
   }
   if (input.status === 429) {
     return {
-      message: "Please wait a moment before trying again",
+      message: "Too many requests. Try again shortly.",
       meta: { ...shared, kind: "rate_limited", code: "rate_limited", retryable: true },
     }
   }
   if (input.status >= 500) {
     const code = input.communityCode ?? (input.status === 503 ? "temporarily_unavailable" : "server_error")
     return {
-      message: "Something went wrong — please try again",
+      message: "Something went wrong.",
       meta: { ...shared, kind: "server", code, retryable: true },
     }
   }
@@ -262,7 +262,7 @@ export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiErr
   if (input.status === 403) {
     const code = input.communityCode ?? serverCode ?? "not_allowed"
     return {
-      message: safeMsg ?? "You don't have permission to do that.",
+      message: safeMsg ?? "You don't have permission.",
       meta: { ...shared, kind: "permission", code, retryable: false },
     }
   }
@@ -281,12 +281,12 @@ export function classifyApiError(input: ClassifyApiErrorInput): ClassifiedApiErr
   }
   if (input.status === 409) {
     return {
-      message: safeMsg ?? "That couldn't be completed because of a conflict.",
+      message: safeMsg ?? "Couldn't complete due to a conflict.",
       meta: { ...shared, kind: "conflict", code: input.communityCode ?? serverCode ?? "conflict", retryable: false },
     }
   }
   return {
-    message: safeMsg ?? "Something went wrong",
+    message: safeMsg ?? "Something went wrong.",
     meta: { ...shared, kind: "unknown", code: input.communityCode ?? serverCode ?? "request_failed", retryable: false },
   }
 }

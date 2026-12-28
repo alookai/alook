@@ -9,6 +9,7 @@ import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/commun
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend } from "@/lib/community/models/people"
+import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({
   resolveInvite: vi.fn(),
@@ -16,19 +17,27 @@ const mocks = vi.hoisted(() => ({
   acceptDm: vi.fn(),
   addOwnedBot: vi.fn(),
   toast: vi.fn(),
+  toastError: vi.fn(),
   friends: [] as Friend[],
   friendsObserved: true,
+  friendsData: { friends: [] as Friend[] } as { friends: Friend[] } | undefined,
+  friendsIsError: false,
+  friendsError: null as unknown,
   invites: [] as Array<{ code: string }>,
+  invitesIsError: false,
+  invitesError: null as unknown,
+  invitesRefetch: vi.fn(),
 }))
-vi.mock("sonner", () => ({ toast: mocks.toast }))
+vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { error: mocks.toastError }) }))
 vi.mock("@/hooks/community/use-invitable-friends", () => ({
   useInvitableFriends: () => ({
     friends: mocks.friends,
     totalFriends: mocks.friends.length,
-    data: { friends: mocks.friends },
+    data: mocks.friendsData,
     observed: mocks.friendsObserved,
     isLoading: false,
-    isError: false,
+    isError: mocks.friendsIsError,
+    error: mocks.friendsError,
     isFetching: false,
     isCurrentRead: () => mocks.friendsObserved,
     refetch: vi.fn(),
@@ -40,6 +49,10 @@ vi.mock("@/hooks/community/use-server-panels", () => ({
     invites: mocks.invites,
     observed: mocks.invites.length > 0,
     isLoading: false,
+    isError: mocks.invitesIsError,
+    error: mocks.invitesError,
+    isFetching: false,
+    refetch: mocks.invitesRefetch,
     isCurrentRead: () => mocks.invites.length > 0,
   }),
 }))
@@ -59,7 +72,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.friends = []
   mocks.friendsObserved = true
+  mocks.friendsData = { friends: [] }
+  mocks.friendsIsError = false
+  mocks.friendsError = null
   mocks.invites = []
+  mocks.invitesIsError = false
+  mocks.invitesError = null
 })
 
 it("keeps an invitation dialog open without resolving an invite until its original account confirms", async () => {
@@ -169,4 +187,137 @@ it("adds an owned bot directly without waiting for an invite token or sending a 
   expect(mocks.createDm).not.toHaveBeenCalled()
   expect(mocks.acceptDm).not.toHaveBeenCalled()
   expect(mocks.toast).toHaveBeenCalledWith("Maia joined Alook")
+})
+
+it("shows classified error + Try again without Ref on initial invite error and recovers on retry", async () => {
+  const owner = await createCommunityQueryOwner()
+  const err503 = new ApiError(
+    "Something went wrong.",
+    503,
+    undefined,
+    "/api/community/servers/:id/invites",
+    { kind: "server", code: "server_error", retryable: true, isJson: false, traceId: "req-503-inv" },
+  )
+  mocks.resolveInvite.mockRejectedValueOnce(err503).mockResolvedValueOnce({ token: "inv-ok" })
+
+  const view = render(<CommunityTestProvider client={owner.client} registry={owner.registry}>
+    <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+      <InviteDialog open onOpenChange={() => {}} serverId="s1" serverName="Alook" />
+    </CurrentUserProvider>
+  </CommunityTestProvider>)
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong."),
+  )
+  expect(screen.queryByText(/Ref:/)).toBeNull()
+  expect(screen.queryByText("Loading link…")).not.toBeInTheDocument()
+  expect(mocks.toastError).not.toHaveBeenCalled()
+
+  mocks.invites = [{ code: "inv-ok" }]
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  await waitFor(() => expect(mocks.resolveInvite).toHaveBeenCalledTimes(2))
+  view.rerender(<CommunityTestProvider client={owner.client} registry={owner.registry}>
+    <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+      <InviteDialog open onOpenChange={() => {}} serverId="s1" serverName="Alook" />
+    </CurrentUserProvider>
+  </CommunityTestProvider>)
+  await waitFor(() => expect(screen.getByDisplayValue(/\/c\/invite\/inv-ok$/)).toBeInTheDocument())
+})
+
+it("shows classified error + Try again when invitesQuery errors with no active invite", async () => {
+  const owner = await createCommunityQueryOwner()
+  mocks.resolveInvite.mockResolvedValue({ token: "inv-1" })
+  mocks.invitesIsError = true
+  mocks.invitesError = new ApiError(
+    "Something went wrong.",
+    503,
+    undefined,
+    "/api/community/servers/:id/invites",
+    { kind: "server", code: "server_error", retryable: true, isJson: false, traceId: "req-list-503" },
+  )
+  mocks.friendsData = undefined
+  mocks.friendsIsError = true
+  mocks.friendsError = new ApiError(
+    "Couldn't connect. Try another network.",
+    403,
+    undefined,
+    "/api/community/friends",
+    { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+  )
+
+  render(<CommunityTestProvider client={owner.client} registry={owner.registry}>
+    <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+      <InviteDialog open onOpenChange={() => {}} serverId="s1" serverName="Alook" />
+    </CurrentUserProvider>
+  </CommunityTestProvider>)
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong."),
+  )
+  expect(screen.queryByText(/Ref:/)).toBeNull()
+  expect(screen.queryByText("Loading link…")).not.toBeInTheDocument()
+  expect(screen.getByText("Couldn't connect. Try another network.")).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  expect(mocks.invitesRefetch).toHaveBeenCalledOnce()
+})
+
+it("uses toastApiError on send/add failures and shows classified error on custom link failure", async () => {
+  const owner = await createCommunityQueryOwner()
+  mocks.invites = [{ code: "inv-existing" }]
+  const customErr = new ApiError(
+    "Something went wrong.",
+    502,
+    undefined,
+    "/api/community/servers/:id/invites",
+    { kind: "server", code: "server_error", retryable: true, isJson: false, traceId: "req-custom-502" },
+  )
+  const permErr = new ApiError(
+    "You don't have permission.",
+    403,
+    undefined,
+    "/api/community/servers/:id/invites",
+    { kind: "permission", code: "not_allowed", retryable: false, isJson: true },
+  )
+  mocks.resolveInvite
+    .mockResolvedValueOnce({ token: "inv-existing" })
+    .mockRejectedValueOnce(customErr)
+    .mockRejectedValueOnce(permErr)
+  mocks.addOwnedBot.mockRejectedValueOnce(new Error("raw internal db failure"))
+  mocks.friends = [
+    {
+      id: "self-bot:bot_1",
+      userId: "bot_1",
+      name: "Maia",
+      discriminator: "6751",
+      avatar: "M",
+      avatarVersion: 0,
+      status: "online",
+      sub: "",
+    },
+  ]
+
+  render(<CommunityTestProvider client={owner.client} registry={owner.registry}>
+    <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer" }}>
+      <InviteDialog open onOpenChange={() => {}} serverId="s1" serverName="Alook" />
+    </CurrentUserProvider>
+  </CommunityTestProvider>)
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add" })).toBeEnabled())
+  fireEvent.click(screen.getByRole("button", { name: "Add" }))
+  await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't add bot"))
+  expect(mocks.toast).not.toHaveBeenCalledWith("raw internal db failure")
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit link" }))
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong."),
+  )
+  expect(screen.queryByText(/Ref:/)).toBeNull()
+
+  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission."),
+  )
+  expect(screen.queryByText(/Ref:/)).toBeNull()
 })
