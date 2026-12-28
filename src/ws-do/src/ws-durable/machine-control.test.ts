@@ -1,3 +1,4 @@
+import { CONTROL_HEARTBEAT_CAPABILITY } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
@@ -785,5 +786,142 @@ describe("on-demand model discovery dispatch", () => {
         state: "working",
       }),
     }))
+  })
+
+  it("evicts stale same-credential machine sockets on reconnect without AUTH_REJECTED or false offline", async () => {
+    const { durable, acceptWebSocket, getWebSockets, store } = createDO()
+    const accepted: ReturnType<typeof createMockWebSocket>[] = []
+    acceptWebSocket.mockImplementation((ws: unknown) => {
+      accepted.push(ws as ReturnType<typeof createMockWebSocket>)
+    })
+    getWebSockets.mockImplementation(() => accepted)
+    mockHashCredential.mockResolvedValue("hash-same")
+    mockFindCredentialByHash.mockResolvedValue({
+      credentialId: "cred_1",
+      userId: "u_1",
+      machineId: "cm_1",
+      credentialHash: "hash-same",
+      doName: "cm_1",
+    })
+    mockGetMachineByIdForUser.mockResolvedValue({
+      id: "cm_1",
+      userId: "u_1",
+      status: "online",
+      displayName: "Mac",
+    } as never)
+
+    const req1 = new Request("http://internal/ws", {
+      headers: { Upgrade: "websocket", Authorization: "Bearer cmk_live_token" },
+    })
+    expect((await durable.fetch(req1)).status).toBe(101)
+    expect(accepted).toHaveLength(1)
+    const ws1 = accepted[0]!
+    ws1.serializeAttachment({
+      ...(ws1.deserializeAttachment() as Record<string, unknown>),
+      accounts: true,
+      machineRefresh: true,
+      lastHeartbeatAckAt: 1_000,
+    })
+    // Record ws1 as latestReadySocket and add an unrelated user socket that must remain untouched.
+    await durable.webSocketMessage(
+      ws1 as never,
+      JSON.stringify({
+        type: "ready",
+        capabilities: [CONTROL_HEARTBEAT_CAPABILITY],
+        runtimeReport: [],
+        runningAgents: [],
+      }),
+    )
+    ws1.send.mockClear()
+    ws1.close.mockClear()
+    const unrelatedUserWs = createMockWebSocket()
+    unrelatedUserWs.serializeAttachment({ type: "user", authenticated: true, userId: "u_1" })
+    accepted.push(unrelatedUserWs)
+
+    const req2 = new Request("http://internal/ws", {
+      headers: { Upgrade: "websocket", Authorization: "Bearer cmk_live_token" },
+    })
+    expect((await durable.fetch(req2)).status).toBe(101)
+    expect(accepted).toHaveLength(3)
+    const ws2 = accepted[2]!
+    ws2.serializeAttachment({
+      ...(ws2.deserializeAttachment() as Record<string, unknown>),
+      accounts: true,
+      machineRefresh: true,
+      lastHeartbeatAckAt: 2_000,
+    })
+
+    // Old socket is evicted with 1000 (not 1008/AUTH_REJECTED) and marked unauthenticated immediately;
+    // unrelated sockets are untouched.
+    expect(ws1.close).toHaveBeenCalledWith(1000, "Superseded")
+    expect(ws1.send).not.toHaveBeenCalled()
+    expect((ws1.deserializeAttachment() as { authenticated: boolean }).authenticated).toBe(false)
+    expect(unrelatedUserWs.close).not.toHaveBeenCalled()
+
+    // Subsequent webSocketClose on evicted ws1 does NOT mark machine offline or clear identity.
+    await durable.webSocketClose(ws1 as never, 1000, "Superseded", true)
+    expect(store.get("community-machine-identity")).toEqual({
+      userId: "u_1",
+      machineId: "cm_1",
+      credentialHash: "hash-same",
+    })
+
+    // Both singleSocket (/accounts) and multi-socket (/refresh) commands go ONLY to ws2.
+    const accRes = await durable.fetch(new Request("http://internal/accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "accounts:manage",
+        requestId: "req_1",
+        operation: { type: "list" },
+      }),
+    }))
+    expect(await accRes.json()).toEqual({ sent: 1, unsupported: 0 })
+    expect(ws1.send).not.toHaveBeenCalled()
+    expect(ws2.send).toHaveBeenCalledTimes(1)
+
+    const refRes = await durable.fetch(new Request("http://internal/refresh", {
+      method: "POST",
+      body: JSON.stringify({ type: "machine:refresh" }),
+    }))
+    expect(await refRes.json()).toEqual({ sent: 1, unsupported: 0 })
+    expect(ws1.send).not.toHaveBeenCalled()
+    expect(ws2.send).toHaveBeenCalledTimes(2)
+  })
+
+  it("prefers newer/latest-ready socket for singleSocket commands when multiple sockets exist", async () => {
+    const { durable, getWebSockets } = createDO()
+    const stale = createMockWebSocket()
+    const fresh = createMockWebSocket()
+    stale.serializeAttachment({
+      type: "community-machine",
+      authenticated: true,
+      machineId: "cm_1",
+      userId: "u_1",
+      accounts: true,
+      connectedAt: 1_000,
+      lastHeartbeatAckAt: 1_500,
+    })
+    fresh.serializeAttachment({
+      type: "community-machine",
+      authenticated: true,
+      machineId: "cm_1",
+      userId: "u_1",
+      accounts: true,
+      connectedAt: 2_000,
+      lastHeartbeatAckAt: 2_500,
+    })
+    getWebSockets.mockReturnValue([stale, fresh])
+
+    const res = await durable.fetch(new Request("http://internal/accounts", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "accounts:manage",
+        requestId: "req_fresh",
+        operation: { type: "list" },
+      }),
+    }))
+    expect(await res.json()).toEqual({ sent: 1, unsupported: 0 })
+    expect(fresh.send).toHaveBeenCalledTimes(1)
+    expect(stale.send).not.toHaveBeenCalled()
   })
 })

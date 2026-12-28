@@ -131,6 +131,8 @@ export async function listVisibleServerIdsForBots(
   const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
   const byBot = new Map<string, string[]>();
   if (uniqueBotIds.length === 0) return byBot;
+  const ownerUser = alias(user, "vis_srv_owner_user");
+  const ownerMember = alias(communityServerMember, "vis_srv_owner_member");
   const rows = await db
     .select({
       botId: communityServerMember.userId,
@@ -138,6 +140,14 @@ export async function listVisibleServerIdsForBots(
     })
     .from(communityServerMember)
     .innerJoin(user, eq(user.id, communityServerMember.userId))
+    .innerJoin(ownerUser, and(eq(ownerUser.id, user.ownerUserId), isNull(ownerUser.deletedAt)))
+    .innerJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
     .where(
       and(
         uniqueBotIds.length === 1
@@ -145,6 +155,7 @@ export async function listVisibleServerIdsForBots(
           : inArray(communityServerMember.userId, jsonTextSet(db, uniqueBotIds)),
         sql`+${user.isBot} = 1`,
         isNull(user.deletedAt),
+        ne(user.ownerUserId, user.id),
         eq(communityServerMember.hideMyBots, false),
       ),
     );
@@ -193,22 +204,44 @@ export async function getBotCoMemberAudienceSplit(
   db: Database,
   botId: string,
 ): Promise<{ visibleCoMembers: string[]; hiddenOnlyCoMembers: string[] }> {
+  const ownerUser = alias(user, "comem_owner_user");
+  const ownerMember = alias(communityServerMember, "comem_owner_member");
   const rawRows = await db
     .select({
       serverId: communityServerMember.serverId,
       isBot: user.isBot,
       deletedAt: user.deletedAt,
+      ownerUserId: user.ownerUserId,
       hideMyBots: communityServerMember.hideMyBots,
+      ownerActiveId: sql<string | null>`${ownerUser.id}`.as("owner_active_id"),
+      ownerMemberId: sql<string | null>`${ownerMember.id}`.as("owner_member_id"),
     })
     .from(communityServerMember)
     .leftJoin(user, eq(user.id, communityServerMember.userId))
+    .leftJoin(ownerUser, and(eq(ownerUser.id, user.ownerUserId), isNull(ownerUser.deletedAt)))
+    .leftJoin(
+      ownerMember,
+      and(
+        eq(ownerMember.serverId, communityServerMember.serverId),
+        eq(ownerMember.userId, user.ownerUserId),
+      ),
+    )
     .where(eq(communityServerMember.userId, botId));
   const serverRows = rawRows.filter((row) => row.isBot === true && row.deletedAt === null);
   if (serverRows.length === 0) {
     return { visibleCoMembers: [], hiddenOnlyCoMembers: [] };
   }
   const visibleServers = new Set(
-    serverRows.filter((row) => row.hideMyBots === false).map((row) => row.serverId),
+    serverRows
+      .filter(
+        (row) =>
+          row.hideMyBots === false
+          && row.ownerUserId !== null
+          && row.ownerUserId !== botId
+          && row.ownerActiveId !== null
+          && row.ownerMemberId !== null,
+      )
+      .map((row) => row.serverId),
   );
   const allServerIds = serverRows.map((row) => row.serverId);
   const memberRows = await db

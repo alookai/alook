@@ -1155,4 +1155,69 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     expect(resyncedSpy.every((a) => a.dailyUsage === undefined)).toBe(true);
     await telemetry.sealAndDrain();
   });
+
+  it("resyncActivities includes idle bots with unreported clone or contextUsage clears after disconnect", async () => {
+    const dir = makeTempDir("daemon-telemetry-resync-clears-");
+    let connected = true;
+    let snapshots: NonNullable<HostAgentActivity["clones"]> = [
+      {
+        handle: "Bot#0001#2001",
+        purpose: "Task",
+        status: "working",
+        createdAt: "2026-12-28T00:00:00.000Z",
+        workingSince: "2026-12-28T00:01:00.000Z",
+        model: "gpt-5.4",
+      },
+    ];
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-resync-dirty-clears",
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "idle",
+        liveAgentActivities: () => [],
+      }),
+      getLocalClones: () => ({
+        workingCloneAgentIds: () => [],
+        loadedCloneAgentIds: () => [],
+        hasWorkingClones: () => false,
+        activeBackendId: () => null,
+        listCloneSnapshots: (id: string) => (id === "bot-clones" ? snapshots : []),
+      }),
+      getChannel: () => ({
+        status: connected ? "open" : "closed",
+        reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+          if (!connected) return false;
+          sent.push(payload);
+          return true;
+        }),
+      }),
+    });
+
+    // 1. Online: report clones for bot-clones and contextUsage for bot-ctx.
+    telemetry.reportClonesSnapshot("bot-clones");
+    telemetry.recordContextUsage({ agentId: "bot-ctx", used: 5_000, limit: 100_000 });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+
+    // 2. Half-open disconnect: clone deleted and context cleared while sendFrame returns false.
+    connected = false;
+    snapshots = [];
+    telemetry.reportClonesSnapshot("bot-clones");
+    telemetry.clearContextUsage("bot-ctx");
+    await Promise.resolve();
+
+    // 3. Reconnect: resyncActivities MUST explicitly emit empty clones and null contextUsage.
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ agentId: "bot-clones", state: "idle", mainState: "idle", clones: [] }),
+        expect.objectContaining({ agentId: "bot-ctx", state: "idle", mainState: "idle", contextUsage: null }),
+      ]),
+    );
+
+    // 4. Once sent and marked reported, dirty sets clear and subsequent resync is empty.
+    for (const activity of resynced) telemetry.markActivityReported(activity);
+    expect(await telemetry.resyncActivities()).toEqual([]);
+    await telemetry.sealAndDrain();
+  });
 });

@@ -855,6 +855,12 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         for (const agentId of contextUsageByAgent.keys()) {
           if (!byAgent.has(agentId)) addAgent(agentId, "idle");
         }
+        for (const agentId of reportedClonesAgents) {
+          if (!byAgent.has(agentId)) addAgent(agentId, "idle");
+        }
+        for (const agentId of reportedContextUsageAgents) {
+          if (!byAgent.has(agentId)) addAgent(agentId, "idle");
+        }
         const trackedBotIds = await readDailyTokenUsage(
           () => dailyTokenUsage.trackedBotIds(),
           [],

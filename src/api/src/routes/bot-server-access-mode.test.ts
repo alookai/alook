@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  encodeCommunityUserTargetPathSegment,
   WS_EVENTS,
 } from "@alook/shared"
 import { type Database, queries } from "@alook/shared/db"
@@ -670,6 +671,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       env,
     )
     expect(badPref.status).toBe(400)
+    wsRequests.length = 0
     const ownerDefaultPatch = await app.request(
       "https://alook.ai/api/community/servers/srv/my-preferences",
       {
@@ -698,12 +700,47 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         expect.objectContaining({ botId: "bot_ro", botAccessMode: "read_write" }),
       ]),
     })
-    const targetedTargets = wsRequests
-      .filter((r) => JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE))
-      .map((r) => JSON.stringify(r.body))
-    expect(targetedTargets.some((s) => s.includes('"userId":"bot_ro"'))).toBe(true)
-    expect(targetedTargets.some((s) => s.includes('"userId":"member"'))).toBe(false)
-    expect(targetedTargets.some((s) => s.includes('"userId":"bot_other"'))).toBe(false)
+    const hidePatch = await app.request(
+      "https://alook.ai/api/community/servers/srv/my-preferences",
+      {
+        method: "PATCH",
+        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
+        body: JSON.stringify({ hideMyBots: false }),
+      },
+      env,
+    )
+    expect(hidePatch.status).toBe(200)
+
+    const memberUpdateCalls = wsRequests.filter((r) => JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE))
+    const ownerSegment = `/broadcast/community/user/${encodeCommunityUserTargetPathSegment("owner")}`
+    const ownerTargets = memberUpdateCalls.filter((r) => r.url.endsWith(ownerSegment))
+    expect(ownerTargets).toHaveLength(3)
+    expect(
+      ownerTargets.every((r) => {
+        const ev = r.body as Record<string, unknown>
+        return ev.type === WS_EVENTS.MEMBER_UPDATE
+          && ev.serverId === "srv"
+          && ev.memberId === ""
+          && ev.userId === undefined
+      }),
+    ).toBe(true)
+    expect(memberUpdateCalls.some((r) => r.url.includes("bot_ro"))).toBe(false)
+    expect(memberUpdateCalls.some((r) => r.url.includes("member"))).toBe(false)
+    expect(memberUpdateCalls.some((r) => r.url.includes("bot_other"))).toBe(false)
+
+    // No-op preference patch emits no redundant owner sync event
+    wsRequests.length = 0
+    const noopPatch = await app.request(
+      "https://alook.ai/api/community/servers/srv/my-preferences",
+      {
+        method: "PATCH",
+        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
+        body: JSON.stringify({ hideMyBots: false }),
+      },
+      env,
+    )
+    expect(noopPatch.status).toBe(200)
+    expect(wsRequests.some((r) => JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE))).toBe(false)
 
     // self_state (ALLOWED under read_only): bot can self-leave a read_only server & thread
     store.sqlite.exec(`

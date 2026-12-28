@@ -599,6 +599,8 @@ const otherBotMarksBatch = {
       creatorId: communityChannel.creatorId,
     };
     const botMember = alias(communityServerMember, "mark_bot_member");
+    const ownerUser = alias(user, "mark_owner_user");
+    const ownerMember = alias(communityServerMember, "mark_owner_member");
     const viewerUser = alias(user, "mark_viewer_user");
     const friendFwd = alias(communityFriendship, "mark_friend_fwd");
     const friendRev = alias(communityFriendship, "mark_friend_rev");
@@ -625,11 +627,19 @@ const otherBotMarksBatch = {
       .innerJoin(communityMessage, eq(communityMessage.id, communityMessageMark.messageId))
       .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
       .leftJoin(viewerUser, eq(viewerUser.id, viewerId))
+      .leftJoin(ownerUser, and(eq(ownerUser.id, user.ownerUserId), isNull(ownerUser.deletedAt)))
+      .leftJoin(
+        ownerMember,
+        and(eq(ownerMember.serverId, communityChannel.serverId), eq(ownerMember.userId, user.ownerUserId)),
+      )
       .leftJoin(
         botMember,
         and(
           eq(botMember.serverId, communityChannel.serverId),
           eq(botMember.userId, user.id),
+          isNotNull(ownerUser.id),
+          isNotNull(ownerMember.id),
+          ne(user.ownerUserId, user.id),
         ),
       )
       .leftJoin(

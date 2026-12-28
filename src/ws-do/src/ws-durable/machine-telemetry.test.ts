@@ -1553,7 +1553,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 
-    it("omits clones on legacy daemon activity without clearing existing clones, and marks inactive bots offline with empty clones", async () => {
+    it("omits clones on legacy activity and skips owned-bot-runtime upsert for inactive bots", async () => {
       const { durable, ws } = setupCloneRouting(null)
 
       const legacyMutations = await expectRuntimeCount(durable, ws, {}, 1, { clear: false })
@@ -1567,20 +1567,21 @@ describe("WebSocketDurableObject", () => {
       })
       expect(legacyMutations[0]!.body).not.toHaveProperty("clones")
 
+      // Deactivating bot_2 pushes bot:removed (which removes bot_2 from UserDO owned-bot-runtime);
+      // an in-flight agent_activity frame arriving right after MUST NOT re-write an offline ghost entry.
+      const removeRes = await durable.fetch(new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot_2" }),
+      }))
+      expect(removeRes.status).toBe(200)
+      mockStubFetch.mockClear()
+
       mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, isActive: false })
-      const inactiveMutations = await expectRuntimeCount(durable, ws, {
+      await expectRuntimeCount(durable, ws, {
         agentId: "bot_2",
         clones: [makeCloneEntry({ handle: "Bot#0001#1111", purpose: "Inactive bot clone" })],
-      }, 1)
-      expect(inactiveMutations[0]!.targetUserId).toBe("u_1")
-      expect(inactiveMutations[0]!.body).toEqual({
-        op: "upsert_bot",
-        botId: "bot_2",
-        machineId: "cm_1",
-        online: false,
-        state: "offline",
-        clones: [],
-      })
+      }, 0)
       expect(mockGetBotBindingWithOwner).not.toHaveBeenCalled()
     })
 

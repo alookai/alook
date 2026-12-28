@@ -6,13 +6,23 @@ import {
   unsubscribeResendContact,
   type ApiProviderRevocationEnv,
 } from "./account-deletion-providers"
+import {
+  buildBotSoftDeleteFanoutTasks,
+  type BotSoftDeleteSnapshot,
+} from "./bot-fanout"
 import { pushBotEventToMachine } from "./bot-push"
 import {
   BULK_BROADCAST_MAX_ACTIVE,
   type ApiExecutionContextLike,
 } from "./broadcast"
+import { syncOwnerScheduleAlarm } from "./daemon-im-audit"
 import { getPrimaryDb } from "./db"
-import { broadcastDeliveriesSafe, fanOutToUsers } from "./fanout"
+import {
+  broadcastDeliveriesSafe,
+  fanOutToChannel,
+  fanOutToUsers,
+  fanoutServerMemberRemoval,
+} from "./fanout"
 import { forceCloseCommunityMachinesByDoNames } from "./machine-disconnect"
 import {
   cleanupUnreferencedCommunityMediaKeys,
@@ -100,13 +110,101 @@ async function deleteAccountStorage(
   )
 }
 
+interface AccountDeletionPreFanout {
+  ownerServerIds: string[]
+  ownerGroupDmChannelIds: string[]
+  ownerDirectPeers: string[]
+  bots: Array<{
+    botId: string
+    snapshot: BotSoftDeleteSnapshot
+    priorFriendPeers: string[]
+  }>
+}
+
+async function snapshotPreDeletionFanout(
+  db: Database,
+  userId: string,
+): Promise<AccountDeletionPreFanout> {
+  const ownedBotIds = await queries.accountDeletion.listAccountOwnedBotIds(db, userId)
+  const allIdentityIds = [userId, ...ownedBotIds]
+  const [serversByUser, peersByUser, groupDmsByUser] = await Promise.all([
+    queries.communityMember.listServerIdsForUsers(db, allIdentityIds),
+    queries.communityFriendship.listDirectPresencePeersForUsers(db, allIdentityIds),
+    queries.accountDeletion.listAccountGroupDmChannelsByUser(db, userId),
+  ])
+  return {
+    ownerServerIds: serversByUser.get(userId) ?? [],
+    ownerGroupDmChannelIds: groupDmsByUser.get(userId) ?? [],
+    ownerDirectPeers: peersByUser.get(userId)?.allPeerIds ?? [],
+    bots: ownedBotIds.map((botId) => {
+      const peerSnap = peersByUser.get(botId)
+      return {
+        botId,
+        priorFriendPeers: peerSnap?.friendIds ?? [],
+        snapshot: {
+          priorMemberships: serversByUser.get(botId) ?? [],
+          priorFollows: [],
+          priorGroupDmChannelIds: groupDmsByUser.get(botId) ?? [],
+          priorDirectPeers: peerSnap?.allPeerIds ?? [],
+          priorScheduleEventIds: [],
+        },
+      }
+    }),
+  }
+}
+
+function scheduleBackgroundWork(
+  executionContext: ApiExecutionContextLike | undefined,
+  work: Promise<unknown>,
+): void {
+  if (!executionContext) return
+  try {
+    executionContext.waitUntil(work)
+  } catch {
+    log.warn("account_deletion_wait_until_unavailable")
+  }
+}
+
+function scheduleNonOwnedServerRemovals(
+  env: ApiAccountDeletionEnv,
+  executionContext: ApiExecutionContextLike | undefined,
+  userId: string,
+  ownedServers: ReadonlyArray<{ id: string }>,
+  preFanout: AccountDeletionPreFanout,
+): void {
+  const ownedServerIds = new Set(ownedServers.map((server) => server.id))
+  const removedByServer = new Map<string, string[]>()
+  const addRemoved = (serverIds: readonly string[], uid: string) => {
+    for (const sid of serverIds) {
+      if (ownedServerIds.has(sid)) continue
+      const list = removedByServer.get(sid)
+      if (list) list.push(uid)
+      else removedByServer.set(sid, [uid])
+    }
+  }
+  addRemoved(preFanout.ownerServerIds, userId)
+  for (const bot of preFanout.bots) addRemoved(bot.snapshot.priorMemberships, bot.botId)
+  if (removedByServer.size === 0) return
+
+  const fanoutDeps = { env, db: getPrimaryDb(env.DB), executionCtx: executionContext }
+  const tasks = [...removedByServer.entries()].map(
+    ([serverId, removedUserIds]) => () =>
+      fanoutServerMemberRemoval(fanoutDeps, { serverId, removedUserIds, removedBotFollows: [] }),
+  )
+  scheduleBackgroundWork(executionContext, runBoundedSettled(tasks, SERVER_FANOUT_MAX_CONCURRENCY))
+}
+
 function scheduleAfterCommit(
   env: ApiAccountDeletionEnv,
   executionContext: ApiExecutionContextLike | undefined,
   snapshot: queries.accountDeletion.AccountDeletionSnapshot,
   readStateRevisions: Array<{ userId: string; revision: number }>,
+  preFanout: AccountDeletionPreFanout,
 ): void {
   const broadcastDeps = { env, executionCtx: executionContext }
+  const fanoutDeps = { env, db: getPrimaryDb(env.DB), executionCtx: executionContext }
+  const userId = snapshot.identity.id
+  const deletedIdentityIds = new Set(snapshot.identities.map((identity) => identity.id))
   const readStateDeliveries = readStateRevisions.map((revision) => ({
     userId: revision.userId,
     event: {
@@ -117,6 +215,7 @@ function scheduleAfterCommit(
   }))
   const leafTasks: Array<() => Promise<unknown>> = [
     () => unsubscribeResendContact(env, snapshot.identity.email),
+    () => syncOwnerScheduleAlarm(env, userId),
     ...snapshot.botBindings.map(
       (binding) => () =>
         pushBotEventToMachine(env, binding.machineId, {
@@ -132,13 +231,63 @@ function scheduleAfterCommit(
       .filter((provider) => provider.providerId !== "apple")
       .map((provider) => () => revokeProviderAccount(env, provider)),
   ]
-  const serverFanoutTasks: Array<() => Promise<unknown>> = snapshot.ownedServers.map(
-    (server) => () =>
-      fanOutToUsers(broadcastDeps, server.memberIds, {
-        type: WS_EVENTS.SERVER_DELETE,
-        serverId: server.id,
+  const ownerDirectPeers = preFanout.ownerDirectPeers.filter((uid) => !deletedIdentityIds.has(uid))
+  const botFanoutTasks: Array<() => Promise<unknown>> = []
+  for (const bot of preFanout.bots) {
+    const filteredSnapshot: BotSoftDeleteSnapshot = {
+      ...bot.snapshot,
+      priorMemberships: [],
+      priorDirectPeers: bot.snapshot.priorDirectPeers.filter((uid) => !deletedIdentityIds.has(uid)),
+    }
+    botFanoutTasks.push(
+      ...buildBotSoftDeleteFanoutTasks(fanoutDeps, {
+        botId: bot.botId,
+        ownerId: userId,
+        snapshot: filteredSnapshot,
+        skipOwnerDeliveries: true,
       }),
-  )
+    )
+    const friendPeers = bot.priorFriendPeers.filter((uid) => !deletedIdentityIds.has(uid))
+    if (friendPeers.length > 0) {
+      botFanoutTasks.push(() =>
+        fanOutToUsers(broadcastDeps, friendPeers, {
+          type: WS_EVENTS.STATUS_UPDATE,
+          userId: bot.botId,
+          statusEmoji: null,
+          statusText: null,
+        }),
+      )
+    }
+  }
+  const serverFanoutTasks: Array<() => Promise<unknown>> = [
+    ...snapshot.ownedServers.map(
+      (server) => () =>
+        fanOutToUsers(broadcastDeps, server.memberIds, {
+          type: WS_EVENTS.SERVER_DELETE,
+          serverId: server.id,
+        }),
+    ),
+    ...preFanout.ownerGroupDmChannelIds.map(
+      (channelId) => () =>
+        fanOutToChannel(fanoutDeps, channelId, {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          channelId,
+          serverId: null,
+          userId,
+          relation: "access",
+          present: false,
+        }),
+    ),
+    ...(ownerDirectPeers.length > 0
+      ? [() =>
+          fanOutToUsers(broadcastDeps, ownerDirectPeers, {
+            type: WS_EVENTS.PRESENCE_UPDATE,
+            userId,
+            online: false,
+          })]
+      : []),
+    ...botFanoutTasks,
+  ]
 
   const work = (async () => {
     const leafFailures = await runBoundedSettled(leafTasks, WORKERS_MAX_CONNECTIONS)
@@ -149,13 +298,7 @@ function scheduleAfterCommit(
     }
   })()
 
-  if (executionContext) {
-    try {
-      executionContext.waitUntil(work)
-    } catch {
-      log.warn("account_deletion_wait_until_unavailable")
-    }
-  }
+  scheduleBackgroundWork(executionContext, work)
 }
 
 async function cleanupAccountDeletionMemeMedia(
@@ -179,10 +322,12 @@ export async function executeAccountDeletion(
   let started = false
   try {
     const finalDb = getPrimaryDb(env.DB)
+    const preFanout = await snapshotPreDeletionFanout(finalDb, userId)
     await queries.accountDeletion.beginAccountDeletion(finalDb, userId)
     started = true
     const firstSnapshot = await queries.accountDeletion.getAccountDeletionSnapshot(db, userId)
     if (!firstSnapshot) return { kind: "missing" }
+    scheduleNonOwnedServerRemovals(env, executionContext, userId, firstSnapshot.ownedServers, preFanout)
     const allOwnerBotIds = [...new Set(firstSnapshot.botBindings.map((binding) => binding.botId))]
     await forceCloseCommunityMachinesByDoNames(env, firstSnapshot.machineDoNames, {
       required: true,
@@ -218,7 +363,7 @@ export async function executeAccountDeletion(
       const remaining = await queries.user.getUserInternal(verifyDb, userId)
       if (remaining) throw error
       await cleanupAccountDeletionMemeMedia(verifyDb, env, candidateMemeMediaKeys)
-      scheduleAfterCommit(env, executionContext, finalSnapshot, [])
+      scheduleAfterCommit(env, executionContext, finalSnapshot, [], preFanout)
       return { kind: "deleted" }
     }
     if (!deletion.deleted) {
@@ -229,7 +374,7 @@ export async function executeAccountDeletion(
 
     await cleanupAccountDeletionMemeMedia(finalDb, env, candidateMemeMediaKeys)
 
-    scheduleAfterCommit(env, executionContext, finalSnapshot, deletion.readStateRevisions)
+    scheduleAfterCommit(env, executionContext, finalSnapshot, deletion.readStateRevisions, preFanout)
     return { kind: "deleted" }
   } catch (error) {
     log.warn("account_deletion_failed", {

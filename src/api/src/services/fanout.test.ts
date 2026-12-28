@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   broadcastToUser: vi.fn(async () => undefined),
   broadcastToUsers: vi.fn(async () => undefined),
   broadcastCommunityDeliveries: vi.fn(async () => undefined),
+  syncServerRoomPresence: vi.fn(async () => undefined),
 }))
 
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
@@ -41,6 +42,9 @@ vi.mock("./broadcast", () => ({
   broadcastToUser: mocks.broadcastToUser,
   broadcastToUsers: mocks.broadcastToUsers,
   broadcastCommunityDeliveries: mocks.broadcastCommunityDeliveries,
+}))
+vi.mock("./presence", () => ({
+  syncServerRoomPresence: mocks.syncServerRoomPresence,
 }))
 
 import {
@@ -261,12 +265,18 @@ describe("fanout service behavioral baseline", () => {
     vi.clearAllMocks()
     await fanoutServerMemberRemoval(deps, {
       serverId: "srv_1",
-      removedUserIds: ["u_left"],
+      removedUserIds: ["u_left", "bot_1"],
       railChangedUserId: "u_left",
       removedBotFollows: [{ channelId: "ch_1", serverId: "srv_1", botId: "bot_1", ownerUserId: "u_owner_1" }],
     })
     expect(mocks.broadcastToUser).toHaveBeenCalledWith(deps, "u_left", {
       type: WS_EVENTS.SERVER_RAIL_CHANGED,
     })
+    expect(mocks.syncServerRoomPresence).toHaveBeenCalledWith(
+      deps.env,
+      ["srv_1"],
+      ["u_left", "bot_1"],
+      false,
+    )
   })
 })

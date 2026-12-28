@@ -425,10 +425,8 @@ export async function handleActivityFrame(
       }
     },
   })
-  if (boundActivityBinding && !isAborted()) {
-    const activeBinding = boundActivityBinding as { isActive: boolean }
-    const online = activeBinding.isActive
-    if (profileWriteCompleted && online) {
+  if ((boundActivityBinding as { isActive: boolean } | null)?.isActive && !isAborted()) {
+    if (profileWriteCompleted) {
       try {
         await hydrateMachinePendingSync(context)
         if (!isAborted() && context.machineRuntimeSync?.pendingClearedStatusBotIds.delete(agentId)) {
@@ -443,19 +441,18 @@ export async function handleActivityFrame(
       }
     }
     const mainActivityState = mainState ?? state
-    const runtimeState: OwnedBotRuntimeState = !online
-      ? "offline"
-      : mainActivityState === "starting" || mainActivityState === "running"
+    const runtimeState: OwnedBotRuntimeState =
+      mainActivityState === "starting" || mainActivityState === "running"
         ? "working"
         : "idle"
-    const effectiveClones = !online ? [] : validClones
-    const effectiveContextUsage: BotContextUsage | null | undefined = !online || !Object.hasOwn(raw, "contextUsage")
+    const effectiveClones = validClones
+    const effectiveContextUsage: BotContextUsage | null | undefined = !Object.hasOwn(raw, "contextUsage")
       ? undefined
       : raw.contextUsage === null
         ? null
         : BotContextUsageSchema.safeParse(raw.contextUsage).data
     const runtimeInput = {
-      online,
+      online: true,
       state: runtimeState,
       ...(effectiveClones !== undefined ? { clones: effectiveClones } : {}),
       ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),
@@ -470,7 +467,7 @@ export async function handleActivityFrame(
           op: "upsert_bot",
           botId: agentId,
           machineId: identity.machineId,
-          online,
+          online: true,
           state: runtimeState,
           ...(sanitizedClones !== undefined ? { clones: sanitizedClones } : {}),
           ...(effectiveContextUsage !== undefined ? { contextUsage: effectiveContextUsage } : {}),

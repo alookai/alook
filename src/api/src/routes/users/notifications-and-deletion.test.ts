@@ -47,6 +47,10 @@ const q = vi.hoisted(() => ({
   },
   communityMember: {
     getMember: vi.fn(),
+    listServerIdsForUsers: vi.fn(),
+  },
+  communityFriendship: {
+    listDirectPresencePeersForUsers: vi.fn(),
   },
   communityServer: {
     resolveServerByNameForMember: vi.fn(),
@@ -59,6 +63,8 @@ const q = vi.hoisted(() => ({
     beginAccountDeletion: vi.fn(),
     getAccountDeletionSnapshot: vi.fn(),
     deleteAccountRows: vi.fn(),
+    listAccountOwnedBotIds: vi.fn(),
+    listAccountGroupDmChannelsByUser: vi.fn(),
   },
   billing: {
     getBilling: vi.fn(),
@@ -124,6 +130,10 @@ describe("community/users notifications & account deletion routes", () => {
     )
     q.communityMeme.listOwnedMemeMediaKeysForAccount.mockResolvedValue([])
     q.reliability.findReferencedAttachmentMediaKeys.mockResolvedValue(new Set())
+    q.accountDeletion.listAccountOwnedBotIds.mockResolvedValue([])
+    q.accountDeletion.listAccountGroupDmChannelsByUser.mockResolvedValue(new Map())
+    q.communityMember.listServerIdsForUsers.mockResolvedValue(new Map())
+    q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
     q.communityMachine.findActiveAgentRunnerKeyByBearer.mockResolvedValue(
       makeRunnerKeyAuth({ userId: "u_owner", agentId: "b_1" }),
     )

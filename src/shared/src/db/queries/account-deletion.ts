@@ -13,6 +13,7 @@ import {
   communityAttachment,
   communityMessageAttachment,
   communityChannel,
+  communityChannelMember,
   communityFriendship,
   communityMention,
   communityMessage,
@@ -491,6 +492,51 @@ export async function beginAccountDeletion(db: Database, userId: string) {
     db.delete(communityServerMember).where(inArray(communityServerMember.userId, identitiesQuery)),
     db.update(user).set({ updatedAt: now }).where(eq(user.id, userId)),
   ])
+}
+
+export async function listAccountOwnedBotIds(
+  db: Database,
+  ownerId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .where(and(eq(user.ownerUserId, ownerId), eq(user.isBot, true)))
+  return rows.map((row) => row.id)
+}
+
+export async function listAccountGroupDmChannelsByUser(
+  db: Database,
+  userId: string,
+): Promise<Map<string, string[]>> {
+  const rows = await db
+    .select({
+      userId: communityChannelMember.userId,
+      channelId: communityChannelMember.channelId,
+    })
+    .from(user)
+    .innerJoin(
+      communityChannelMember,
+      and(
+        eq(communityChannelMember.userId, user.id),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    )
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    )
+    .where(or(eq(user.id, userId), and(eq(user.ownerUserId, userId), eq(user.isBot, true))))
+  const byUser = new Map<string, string[]>()
+  for (const row of rows) {
+    const list = byUser.get(row.userId)
+    if (list) list.push(row.channelId)
+    else byUser.set(row.userId, [row.channelId])
+  }
+  return byUser
 }
 
 export async function listPendingAccountDeletions(db: Database) {
