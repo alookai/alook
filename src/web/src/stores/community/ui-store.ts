@@ -25,6 +25,7 @@ export type UserSettingsInitialTab =
   | "billing"
   | "storage"
   | "automation"
+  | "notifications"
   | "computer_use"
   | "computer-use"
 

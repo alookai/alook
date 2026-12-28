@@ -270,3 +270,117 @@ test.describe("desktop system notifications", () => {
     await expect.poll(()=>dismissedNotifications(bob.page)).toEqual(["4f3bb3fd-5d7f-4a26-8e0e-3ddd1154f720"])
   })
 })
+
+test.describe("web browser notifications", () => {
+  test("opt-in toggle enables SW notification show on unread.bump and activates SPA route without reload", async ({
+    caseActors,
+  }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser, userName } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverName = `web-notif-${stamp}`
+    const channelName = `web-notif-${stamp}`
+    const serverId = await seedServer("alice", serverName)
+    const channelId = await seedChannel("alice", serverId, channelName)
+    await seedJoinServer("alice", "bob", serverId)
+
+    const bob = await asUser("bob")
+    await bob.page.addInitScript(() => {
+      const posted: unknown[] = []
+      const listeners: Array<(event: MessageEvent<unknown>) => void> = []
+      let permission: NotificationPermission = "default"
+      const state = {
+        posted,
+        documentLoads: Number(sessionStorage.getItem("qa-web-notif-loads") ?? "0") + 1,
+        activate: (data: unknown) => {
+          let reply: unknown = null
+          const port = { postMessage: (value: unknown) => { reply = value } }
+          for (const listener of listeners) {
+            listener({
+              data: { type: "alook:web-notification:activate", data },
+              ports: [port],
+            } as unknown as MessageEvent)
+          }
+          return reply
+        },
+      }
+      sessionStorage.setItem("qa-web-notif-loads", String(state.documentLoads))
+      Object.defineProperty(window, "__webNotificationQa", { configurable: true, value: state })
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: {
+          get permission() { return permission },
+          requestPermission: async () => {
+            permission = "granted"
+            return permission
+          },
+        },
+      })
+      const registration = { active: { postMessage: (msg: unknown) => posted.push(msg) } }
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          controller: registration.active,
+          getRegistration: async () => registration,
+          addEventListener: (type: string, fn: (event: MessageEvent<unknown>) => void) => {
+            if (type === "message") listeners.push(fn)
+          },
+          removeEventListener: (type: string, fn: (event: MessageEvent<unknown>) => void) => {
+            const idx = listeners.indexOf(fn)
+            if (idx >= 0) listeners.splice(idx, 1)
+          },
+        },
+      })
+    })
+
+    await gotoAfterUserWsAuth(bob.page, "/c/me/friends")
+    await bob.page.getByTestId(tid.userSettingsOpen).click()
+    await bob.page.getByTestId(tid.settingsTab("advanced")).click()
+    await bob.page.getByRole("tab", { name: "Notifications" }).click()
+    const toggle = bob.page.getByTestId(tid.settingsWebNotificationsSwitch)
+    await expect(toggle).toHaveAttribute("aria-checked", "false")
+    await toggle.click()
+    await expect(toggle).toHaveAttribute("aria-checked", "true")
+    await bob.page.getByTestId(tid.settingsClose).click()
+
+    const body = `Browser notification ${stamp}`
+    const messageId = await seedMessage("alice", channelId, body)
+    await expect.poll(async () => bob.page.evaluate(() => {
+      type WebQa = { posted: Array<{ type: string; payload?: unknown }> }
+      const qa = (window as typeof window & { __webNotificationQa: WebQa }).__webNotificationQa
+      return qa.posted
+        .filter((entry) => entry.type === "alook:web-notification:show")
+        .map((entry) => entry.payload)
+    })).toEqual([
+      expect.objectContaining({
+        title: `${serverName} · #${channelName}`,
+        body: `${userName("alice")}: ${body}`,
+        data: expect.objectContaining({
+          targetId: channelId,
+          serverId,
+          messageId,
+          pathname: `/c/channels/${serverId}/${channelId}`,
+        }),
+      }),
+    ])
+
+    const activateReply = await bob.page.evaluate(() => {
+      const qa = (window as typeof window & {
+        __webNotificationQa: {
+          posted: Array<{ type: string; payload?: { data?: unknown } }>
+          activate: (data: unknown) => unknown
+        }
+      }).__webNotificationQa
+      const shown = qa.posted.find((entry) => entry.type === "alook:web-notification:show")
+      return qa.activate(shown?.payload?.data)
+    })
+    expect(activateReply).toEqual({ accepted: true })
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${channelId}`))
+    await expect(bob.page.getByTestId(tid.message(messageId))).toBeVisible({ timeout: 30_000 })
+    expect(await bob.page.evaluate(() => (
+      window as typeof window & { __webNotificationQa: { documentLoads: number } }
+    ).__webNotificationQa.documentLoads)).toBe(1)
+  })
+})

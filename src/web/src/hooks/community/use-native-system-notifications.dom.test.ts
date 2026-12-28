@@ -38,6 +38,9 @@ const hookMocks = vi.hoisted(() => ({
   mobileDismiss: vi.fn(async () => undefined),
   mobileDismissConversation: vi.fn(async () => undefined),
   mobileRevalidate: vi.fn(),
+  webClearViewer: vi.fn(async () => undefined),
+  webDismissConversation: vi.fn(async () => undefined),
+  webListen: vi.fn(),
 }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -86,6 +89,17 @@ vi.mock("@/lib/community/notifications/mobile-system-notification", async () => 
     dismissMobileSystemNotification: hookMocks.mobileDismiss,
     dismissMobileSystemNotificationConversation: hookMocks.mobileDismissConversation,
     revalidateMobileSystemNotificationActivation: hookMocks.mobileRevalidate,
+  }
+})
+vi.mock("@/lib/community/notifications/web-system-notification", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/web-system-notification")>(
+    "@/lib/community/notifications/web-system-notification",
+  )
+  return {
+    ...actual,
+    clearWebSystemNotificationsForViewer: hookMocks.webClearViewer,
+    dismissWebSystemNotificationConversation: hookMocks.webDismissConversation,
+    listenWebSystemNotificationActivations: hookMocks.webListen,
   }
 })
 
@@ -155,6 +169,9 @@ beforeEach(()=>{
   hookMocks.mobileAckActivation.mockResolvedValue(undefined);hookMocks.mobileClearViewer.mockResolvedValue(undefined)
   hookMocks.mobileCheck.mockResolvedValue("denied");hookMocks.mobileDismiss.mockResolvedValue(undefined)
   hookMocks.mobileDismissConversation.mockResolvedValue(undefined)
+  hookMocks.webClearViewer.mockResolvedValue(undefined)
+  hookMocks.webDismissConversation.mockResolvedValue(undefined)
+  hookMocks.webListen.mockReturnValue(vi.fn())
   vi.spyOn(document,"visibilityState","get").mockReturnValue("visible")
 })
 afterEach(()=>{window.localStorage.clear();window.sessionStorage.clear();vi.useRealTimers();vi.restoreAllMocks();vi.unstubAllGlobals();vi.unstubAllEnvs()})
@@ -174,7 +191,7 @@ describe("notification activation",()=>{
     expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBeUndefined()
     for (const call of [hookMocks.listen, hookMocks.peek, hookMocks.mobileListen, hookMocks.mobileCheck, hookMocks.mobilePeek, hookMocks.dismissConversation, hookMocks.mobileDismissConversation]) expect(call).not.toHaveBeenCalled()
     act(() => { viewer = "viewer"; owner.registry.confirmAuthentication() })
-    await waitFor(() => expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(platform !== "web"))
+    await waitFor(() => expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true))
     if (platform === "desktop") await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledOnce())
     if (platform === "mobile") await waitFor(() => expect(hookMocks.mobilePeek).toHaveBeenCalledOnce())
     rendered.unmount()
@@ -378,6 +395,16 @@ describe("current native conversation",()=>{
     else expect(hookMocks.dismissConversation).not.toHaveBeenCalled()
     if (platform === "mobile") await waitFor(() => expect(hookMocks.mobileDismissConversation).toHaveBeenCalledExactlyOnceWith("viewer", target.channelId))
     else expect(hookMocks.mobileDismissConversation).not.toHaveBeenCalled()
+    if (platform === "web") {
+      await waitFor(() =>
+        expect(hookMocks.webDismissConversation).toHaveBeenCalledExactlyOnceWith(
+          "viewer",
+          target.channelId,
+        ),
+      )
+    } else {
+      expect(hookMocks.webDismissConversation).not.toHaveBeenCalled()
+    }
     await waitFor(() => expect(window.localStorage.length).toBe(0))
     expect(route.navigation.pushImmediate).not.toHaveBeenCalled()
     rendered.unmount()
@@ -804,6 +831,105 @@ describe("current native conversation",()=>{
       expect(hookMocks.mobileDismiss).toHaveBeenCalledWith(withServerAndSeq.notificationId),
     )
     rendered.unmount()
+  })
+
+  it(
+    "handles web SW activation SPA navigation, viewer-mismatch rejection, and dismissal without localStorage",
+    async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = false
+    setRoute("/c/channels/server_1/channel_1")
+    const stopListening = vi.fn()
+    let onActivate!: (
+      data: {
+        version: 1
+        notificationId: string
+        viewerUserId: string
+        targetId: string
+        serverId?: string
+        messageId: string
+        seq?: number
+        href: string
+        pathname: string
+      },
+      reply: (value: { accepted: boolean; reason?: string }) => void,
+    ) => void
+    hookMocks.webListen.mockImplementation((cb: typeof onActivate) => {
+      onActivate = cb
+      return stopListening
+    })
+
+    const rendered = renderHook(() => {
+      useNotifications()
+      useNativeSystemNotificationConversationDismissal("viewer", target, true)
+    }, { wrapper })
+
+    await waitFor(() =>
+      expect(hookMocks.webDismissConversation).toHaveBeenCalledWith("viewer", "channel_1"),
+    )
+    expect(window.localStorage.length).toBe(0)
+    expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBe(true)
+
+    const mismatchReply = vi.fn()
+    act(() => {
+      onActivate(
+        {
+          version: 1,
+          notificationId: "v1:other:msg_1",
+          viewerUserId: "other",
+          targetId: "channel_2",
+          serverId: "server_1",
+          messageId: "msg_1",
+          seq: 2,
+          href: "/c/channels/server_1/channel_2?seq=2",
+          pathname: "/c/channels/server_1/channel_2",
+        },
+        mismatchReply,
+      )
+    })
+    expect(mismatchReply).toHaveBeenCalledWith({ accepted: false, reason: "viewer-mismatch" })
+    expect(route.navigation.pushImmediate).not.toHaveBeenCalled()
+
+    const acceptedReply = vi.fn()
+    act(() => {
+      onActivate(
+        {
+          version: 1,
+          notificationId: "v1:viewer:msg_2",
+          viewerUserId: "viewer",
+          targetId: "channel_2",
+          serverId: "server_1",
+          messageId: "msg_2",
+          seq: 5,
+          href: "/c/channels/server_1/channel_2?seq=5",
+          pathname: "/c/channels/server_1/channel_2",
+        },
+        acceptedReply,
+      )
+    })
+    expect(route.navigation.pushImmediate).toHaveBeenCalledWith(
+      "/c/channels/server_1/channel_2?seq=5",
+    )
+    expect(hookMocks.webDismissConversation).toHaveBeenCalledWith("viewer", "channel_2")
+    expect(acceptedReply).toHaveBeenCalledWith({ accepted: true })
+
+    rendered.unmount()
+    expect(stopListening).toHaveBeenCalledOnce()
+
+    const retiredReply = vi.fn()
+    onActivate(
+      {
+        version: 1,
+        notificationId: "v1:viewer:msg_3",
+        viewerUserId: "viewer",
+        targetId: "channel_2",
+        messageId: "msg_3",
+        href: "/c/me/channel_2",
+        pathname: "/c/me/channel_2",
+      },
+      retiredReply,
+    )
+    expect(retiredReply).toHaveBeenCalledWith({ accepted: false, reason: "unavailable" })
   })
 
 })
