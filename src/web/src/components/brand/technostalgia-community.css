@@ -734,7 +734,7 @@ body[data-tn-page-mode="dark"] {
   border-radius: 12px !important;
   background: transparent !important;
   box-shadow: none !important;
-  transition: transform 90ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out !important;
+  transition: transform 90ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2110,7 +2110,7 @@ body[data-tn-page-mode="dark"] {
     inset 0 -3px 0 rgb(0 0 0 / 22%),
     0 var(--tn-key-depth) 0 var(--tn-blue-side) !important;
   text-shadow: 0 1px 0 rgb(0 0 0 / 35%) !important;
-  transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 140ms ease-out !important;
+  transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 140ms ease-out;
 }
 
 .alook-tn [data-sonner-toast][data-styled="true"] [data-button]::before {
@@ -2234,7 +2234,7 @@ body[data-tn-page-mode="dark"] {
   opacity: 1 !important;
   transition:
     color 200ms cubic-bezier(0.4, 0, 0.2, 1),
-    width 240ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+    width 240ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .alook-tn button[class~="community-composer-send"][data-variant][data-slot="button"]::before {
@@ -2245,7 +2245,7 @@ body[data-tn-page-mode="dark"] {
   color: var(--primary-foreground) !important;
   transition:
     color 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1) !important;
+    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
 }
 
 .alook-tn button[class~="community-composer-send"][data-variant][data-slot="button"]:is(:disabled, [data-disabled]) {

@@ -44,12 +44,6 @@ const LEGACY_UNCOVERED_CSS_ANIMATIONS = [
 // override loses cascade specificity, !important, source order, or media constraints. Keep sorted; only shrink.
 const LEGACY_LOSING_REDUCED_MOTION_TRANSITIONS = [
   "src/app/globals.css :: .markdown a.platform-link-badge",
-  'src/components/brand/technostalgia-community.css :: .alook-tn button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled])',
-  'src/components/brand/technostalgia-community.css :: .alook-tn button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
-  'src/components/brand/technostalgia-community.css :: .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-slot="button"]',
-  'src/components/brand/technostalgia-community.css :: .alook-tn[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
-  'src/components/brand/technostalgia-community.css :: [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-slot="button"]',
-  'src/components/brand/technostalgia-community.css :: [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled])',
   'src/components/brand/technostalgia.css :: .alook-tn :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-variant="outline"], [data-slot="badge"])',
   'src/components/brand/technostalgia.css :: .alook-tn :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])',
   'src/components/community/shell/inbox/community-inbox-popover.module.css :: :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"]',

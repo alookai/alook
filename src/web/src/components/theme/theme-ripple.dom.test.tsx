@@ -182,10 +182,14 @@ describe("theme ripple core helper", () => {
     })
 
     await Promise.resolve()
-    const expectedR = Math.hypot(
-      Math.max(120, window.innerWidth - 120),
-      Math.max(80, window.innerHeight - 80),
-    )
+    const viewportWidth = Math.max(window.innerWidth, document.documentElement.clientWidth)
+    const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight)
+    const expectedR = Math.ceil(
+      Math.hypot(
+        Math.max(120, viewportWidth - 120),
+        Math.max(80, viewportHeight - 80),
+      ),
+    ) + 1
     expect(animateMock).toHaveBeenCalledWith(
       {
         clipPath: [
@@ -196,6 +200,7 @@ describe("theme ripple core helper", () => {
       {
         duration: 450,
         easing: "ease-in",
+        fill: "both",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -570,7 +575,9 @@ describe("theme ripple core helper", () => {
 
     let resolveFirstFinished!: () => void
     const firstSkip = vi.fn()
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    window.matchMedia = vi.fn(
+      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
+    ) as unknown as typeof window.matchMedia
     Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
@@ -630,7 +637,9 @@ describe("theme ripple core helper", () => {
     }
 
     let resolveFinished!: () => void
-    window.matchMedia = vi.fn(() => createControllableMql("(prefers-reduced-motion: reduce)", false)) as unknown as typeof window.matchMedia
+    window.matchMedia = vi.fn(
+      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
+    ) as unknown as typeof window.matchMedia
     Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
     Object.defineProperty(document, "startViewTransition", {
       configurable: true,
@@ -678,6 +687,126 @@ describe("theme ripple core helper", () => {
     flushNextRaf()
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
     flushNextRaf()
+    expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
+  })
+
+  it("flushes --app-edge-fade-color and theme-color atomically inside startViewTransition and fallback", async () => {
+    const { AppEdgeFade } = await import("@/components/ui/app-edge-fade")
+    history.replaceState(null, "", "/c")
+    document.documentElement.classList.add("light")
+    document.body.style.setProperty("--app-edge-fade-color", "rgb(250, 246, 238)")
+    const meta = document.createElement("meta")
+    meta.name = "theme-color"
+    meta.content = "rgb(250, 246, 238)"
+    document.head.appendChild(meta)
+
+    const view = render(
+      <div data-slot="community-shell-root">
+        <div data-slot="community-frame-paint" style={{ backgroundColor: "rgb(250, 246, 238)" }} />
+        <AppEdgeFade />
+      </div>,
+    )
+    const framePaint = view.container.querySelector<HTMLElement>('[data-slot="community-frame-paint"]')!
+    const topEdge = view.container.querySelector<HTMLElement>('[data-app-edge="top"]')!
+    expect(topEdge.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(250, 246, 238)")
+
+    let capturedInVt: Record<string, string> | null = null
+    window.matchMedia = vi.fn(
+      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
+    ) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        cb()
+        capturedInVt = {
+          bodyEdge: document.body.style.getPropertyValue("--app-edge-fade-color"),
+          topEdge: topEdge.style.getPropertyValue("--app-edge-fade-color"),
+          meta: meta.content,
+        }
+        return {
+          ready: Promise.resolve(),
+          finished: Promise.resolve(),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition: vi.fn(),
+        } as unknown as ViewTransition
+      }),
+    })
+
+    act(() => {
+      runThemeRippleTransition({
+        nextMode: "dark",
+        currentMode: "light",
+        apply: () => {
+          framePaint.style.backgroundColor = "rgb(13, 13, 13)"
+        },
+      })
+    })
+
+    expect(capturedInVt).toEqual({
+      bodyEdge: "rgb(13, 13, 13)",
+      topEdge: "rgb(13, 13, 13)",
+      meta: "rgb(13, 13, 13)",
+    })
+
+    // Non-VT reduced-motion fallback also updates edge-fade synchronously.
+    window.matchMedia = vi.fn((query: string) =>
+      createControllableMql(query, query === "(prefers-reduced-motion: reduce)"),
+    ) as unknown as typeof window.matchMedia
+    act(() => {
+      runThemeRippleTransition({
+        nextMode: "light",
+        currentMode: "dark",
+        apply: () => {
+          framePaint.style.backgroundColor = "rgb(250, 246, 238)"
+        },
+      })
+    })
+    expect(document.body.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(250, 246, 238)")
+    expect(topEdge.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(250, 246, 238)")
+    expect(meta.content).toBe("rgb(250, 246, 238)")
+
+    view.unmount()
+    meta.remove()
+    document.body.style.removeProperty("--app-edge-fade-color")
+    history.replaceState(null, "", "/")
+  })
+
+  it("cancels a pending async ViewTransition when a rapid reversal hits nextMode === currentMode", () => {
+    document.documentElement.classList.add("light")
+    const queued: (() => void)[] = []
+    const skipTransition = vi.fn()
+    window.matchMedia = vi.fn(
+      () => createControllableMql("(prefers-reduced-motion: reduce)", false),
+    ) as unknown as typeof window.matchMedia
+    Object.defineProperty(document.documentElement, "animate", { configurable: true, value: vi.fn() })
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      value: vi.fn((cb: () => void) => {
+        queued.push(cb)
+        return {
+          ready: Promise.resolve(),
+          finished: new Promise<void>(() => {}),
+          updateCallbackDone: Promise.resolve(),
+          skipTransition,
+        } as unknown as ViewTransition
+      }),
+    })
+
+    const darkApply = vi.fn()
+    const lightApply = vi.fn()
+    runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: darkApply })
+    // Rapid reversal back to light before queuedCb fires:
+    runThemeRippleTransition({ nextMode: "light", currentMode: "light", apply: lightApply })
+
+    expect(skipTransition).toHaveBeenCalledTimes(1)
+    expect(lightApply).toHaveBeenCalledTimes(1)
+
+    // When the stale queued callback eventually invokes, it must be a complete no-op.
+    expect(queued).toHaveLength(1)
+    queued[0]!()
+    expect(darkApply).not.toHaveBeenCalled()
+    expect(document.documentElement.classList.contains("light")).toBe(true)
     expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
   })
 })

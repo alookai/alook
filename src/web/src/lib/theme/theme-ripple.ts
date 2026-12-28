@@ -2,6 +2,7 @@
 
 import { flushSync } from "react-dom"
 import { THEME_MODE_ATTR, type ThemeMode } from "./registry-core"
+import { syncThemeColorToVisibleBackground } from "./theme-color-surface"
 import {
   holdThemeSwitchGuardForTransition,
   releaseThemeSwitchGuardForTransition,
@@ -73,14 +74,34 @@ export function syncRootThemeMode(
   root.setAttribute(THEME_MODE_ATTR, mode)
   root.setAttribute("data-tn-mode", mode)
   root.style.colorScheme = mode
-  // Clear stale inline backgroundColor stamped by bootstrap/ThemeColorSync so CSS
-  // root variables paint the new mode immediately inside the new snapshot.
+  // Clear stale inline backgroundColor and edge-fade paint so CSS variables
+  // paint the new mode immediately inside the new snapshot.
   root.style.backgroundColor = ""
+  document.body?.style.removeProperty("--app-edge-fade-color")
   if (options?.viewTransitionSeq !== undefined) {
     holdThemeSwitchGuardForTransition(options.viewTransitionSeq)
   } else {
     triggerThemeSwitchTransitionGuard()
   }
+}
+
+function cancelActiveThemeViewTransition(): void {
+  if (activeThemeViewTransition === null) return
+  const prev = activeThemeViewTransition
+  const prevSeq = activeThemeViewTransitionSeq
+  activeThemeViewTransition = null
+  activeThemeViewTransitionSeq += 1
+  try {
+    prev.skipTransition()
+  } catch {}
+  releaseThemeSwitchGuardForTransition(prevSeq)
+}
+
+function syncEdgeFadeSynchronously(): void {
+  if (typeof document === "undefined" || !document.body) return
+  flushSync(() => {
+    syncThemeColorToVisibleBackground()
+  })
 }
 
 export function resolveThemeRippleOrigin(origin?: ThemeRippleOrigin): ThemeRipplePoint {
@@ -134,6 +155,7 @@ export function runThemeRippleTransition({
   origin?: ThemeRippleOrigin
 }): void {
   if (nextMode === (currentMode ?? readCurrentRootThemeMode())) {
+    cancelActiveThemeViewTransition()
     apply()
     return
   }
@@ -150,26 +172,22 @@ export function runThemeRippleTransition({
     || document.visibilityState !== "visible"
     || reduced
   ) {
-    if (activeThemeViewTransition !== null) {
-      const prev = activeThemeViewTransition
-      const prevSeq = activeThemeViewTransitionSeq
-      activeThemeViewTransition = null
-      activeThemeViewTransitionSeq += 1
-      try {
-        prev.skipTransition()
-      } catch {}
-      releaseThemeSwitchGuardForTransition(prevSeq)
-    }
+    cancelActiveThemeViewTransition()
     syncRootThemeMode(nextMode)
-    apply()
+    flushSync(apply)
+    syncEdgeFadeSynchronously()
     return
   }
 
   const { x, y } = resolveThemeRippleOrigin(origin)
-  const maxR = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y),
-  )
+  const viewportWidth = Math.max(window.innerWidth, document.documentElement.clientWidth)
+  const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight)
+  const maxR = Math.ceil(
+    Math.hypot(
+      Math.max(x, viewportWidth - x),
+      Math.max(y, viewportHeight - y),
+    ),
+  ) + 1
 
   const prev = activeThemeViewTransition
   activeThemeViewTransition = null
@@ -187,6 +205,7 @@ export function runThemeRippleTransition({
       if (activeThemeViewTransitionSeq !== seq) return
       syncRootThemeMode(nextMode, { viewTransitionSeq: seq })
       flushSync(apply)
+      syncEdgeFadeSynchronously()
     })
   } catch (error) {
     releaseThemeSwitchGuardForTransition(seq)
@@ -209,6 +228,7 @@ export function runThemeRippleTransition({
         {
           duration: 450,
           easing: "ease-in",
+          fill: "both",
           pseudoElement: "::view-transition-new(root)",
         },
       )

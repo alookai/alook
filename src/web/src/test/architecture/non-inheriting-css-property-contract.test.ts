@@ -15,7 +15,7 @@ import {
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 const SCAN_ROOTS = [path.join(WEB_ROOT, "src"), path.join(WEB_ROOT, "blog/src")] as const
-const THEME_SYNC_PATH = path.join(WEB_ROOT, "src/components/theme/theme-color-sync.tsx")
+const THEME_SYNC_PATH = path.join(WEB_ROOT, "src/lib/theme/theme-color-surface.ts")
 const FULLSCREEN_MODAL_PATH = path.join(WEB_ROOT, "src/components/community/messages/markdown/message-block-fullscreen-modal.tsx")
 
 const SKIP_DIR_RE = /(?:^|\/)(?:test|__tests__|tests|node_modules|\.next|out)(?:\/|$)/

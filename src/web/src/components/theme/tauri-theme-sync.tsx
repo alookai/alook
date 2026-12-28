@@ -4,6 +4,10 @@ import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { isTauri, isDesktop, tauriInvoke } from "@alook/shared/mode";
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry-core";
+import {
+  isThemeViewTransitionActive,
+  onThemeViewTransitionSettled,
+} from "@/lib/theme/theme-switch-guard";
 
 export function readTauriWindowBackground(
   doc: Document = document,
@@ -50,14 +54,39 @@ export function TauriThemeSync() {
     if (!isTauri() || !isDesktop()) return;
     if (!resolvedTheme) return;
 
-    const sync = () => {
-      const dark = document.documentElement.classList.contains("dark") || resolvedTheme === "dark";
-      void syncTauriWindowTheme(dark, readTauriWindowBackground()).catch(() => {});
+    let deferred = false;
+    let lastDeferredKey: string | null = null;
+    const syncNow = (dedupe: boolean) => {
+      const root = document.documentElement;
+      const dark = root.classList.contains("dark")
+        ? true
+        : root.classList.contains("light")
+          ? false
+          : resolvedTheme === "dark";
+      const background = readTauriWindowBackground();
+      const key = `${dark ? 1 : 0}:${background ? background.join(",") : ""}`;
+      if (dedupe && key === lastDeferredKey) return;
+      lastDeferredKey = key;
+      void syncTauriWindowTheme(dark, background).catch(() => {});
     };
+    const sync = () => {
+      if (isThemeViewTransitionActive()) {
+        deferred = true;
+        return;
+      }
+      deferred = false;
+      syncNow(false);
+    };
+    const unsubscribeSettled = onThemeViewTransitionSettled(() => {
+      if (!deferred) return;
+      deferred = false;
+      syncNow(true);
+    });
     window.addEventListener("alook:theme-color-change", sync);
     window.addEventListener(THEME_PACK_CHANGE_EVENT, sync);
     sync();
     return () => {
+      unsubscribeSettled();
       window.removeEventListener("alook:theme-color-change", sync);
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, sync);
     };
