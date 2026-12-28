@@ -483,6 +483,8 @@ export async function resolveAndScanForwardedMessages(
     if ((msg as { seq?: unknown }).seq !== expectedSeq) {
       return failFetch(502, "Forwarded message lookup returned mismatched seq");
     }
+    const sender = (msg as { sender?: unknown }).sender;
+    if (typeof sender === "string" && sender.length > 0) texts.push(sender);
     const content = (msg as { content?: unknown }).content;
     if (!content || typeof content !== "object" || Array.isArray(content)) {
       return failFetch(502, "Forwarded message lookup missing content");

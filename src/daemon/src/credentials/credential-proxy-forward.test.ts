@@ -520,4 +520,106 @@ describe("credential proxy POST /api/community/messages/forward", () => {
 
     expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(0);
   });
+
+  it("blocks outward 1:1 DM & DM side-thread forwards locally with 403 and 0 upstream fetches (P1-2)", async () => {
+    const upstream = await startMockUpstream((call, res) => {
+      if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
+        const u = new URL(call.path, "http://upstream");
+        const ref = u.searchParams.get("ref") ?? "";
+        const seq = u.searchParams.get("seq") ?? "1";
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            message: {
+              seq: `#${seq}`,
+              channel: ref,
+              sender: "@alice#0001",
+              content: { text: "safe same-DM message" },
+              time: "",
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          state: "sent",
+          message: { channel: "/.dm/alice#0001", seq: "#9", content: { text: "" } },
+        }),
+      );
+    });
+
+    const { proxy, mainVoucher } = await setupProxy({
+      upstreamUrl: upstream.url,
+      pii: makeBlockingPii("TOP_SECRET"),
+    });
+    const send = (target: string, messageRefs: string[]) =>
+      fetch(`${proxy.url}${FORWARD_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ target, messageRefs }),
+      });
+
+    const outwardCases: Array<[string, string[]]> = [
+      ["/srv#0001/general", ["/.dm/alice#0001#1"]],
+      ["/.group/grp_1", ["/.dm/alice#0001#1"]],
+      ["/.dm/bob#0002", ["/.dm/alice#0001#1"]],
+      ["/.dm/alice#0001/#42", ["/.dm/alice#0001#1"]],
+      ["/.dm/alice#0001", ["/.dm/alice#0001/#42#1"]],
+      ["/srv#0001/general", ["/.dm/alice#0001/#42#1"]],
+    ];
+    for (const [target, refs] of outwardCases) {
+      const r = await send(target, refs);
+      expect(r.status, `${refs[0]} -> ${target}`).toBe(403);
+      await expect(r.json()).resolves.toMatchObject({ code: "DM_FORWARD_FORBIDDEN" });
+    }
+    expect(upstream.calls).toHaveLength(0);
+
+    // Same-DM and same-DM-thread forwards are allowed through
+    const sameDm = await send("/.dm/ALICE#0001", ["/.dm/alice#0001#1"]);
+    expect(sameDm.status).toBe(200);
+    const sameDmThread = await send("/.dm/alice#0001/#42", ["/.dm/alice#0001/#42#1"]);
+    expect(sameDmThread.status).toBe(200);
+  });
+
+  it("blocks forwarded message when msg.sender matches local PII filter (P1-3)", async () => {
+    const upstream = await startMockUpstream((call, res) => {
+      if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            message: {
+              seq: "#1",
+              channel: "/srv#0001/general",
+              sender: "@TOP_SECRET_USER#0001",
+              content: { text: "benign message body" },
+              time: "",
+            },
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({ state: "sent", message: { channel: "/srv#0001/digest", seq: "#1" } }),
+      );
+    });
+
+    const { proxy, mainVoucher } = await setupProxy({
+      upstreamUrl: upstream.url,
+      pii: makeBlockingPii("TOP_SECRET"),
+    });
+    const res = await fetch(`${proxy.url}${FORWARD_PATH}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        target: "/srv#0001/digest",
+        messageRefs: ["/srv#0001/general#1"],
+      }),
+    });
+    expect(res.status).toBe(422);
+    await expect(res.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(0);
+  });
 });

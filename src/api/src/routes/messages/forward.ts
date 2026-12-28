@@ -5,6 +5,7 @@ import {
   canonicalCommunityUserImage,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   DECISION_CARD_MESSAGE_TYPE,
+  DM_FORWARD_FORBIDDEN_HINT,
   extractBotErrorFromEmbeds,
   extractBotMemoryUpdateFromEmbeds,
   extractBotTriggerRequestEmbed,
@@ -37,10 +38,6 @@ import { checkRateLimit } from "../../services/rate-limit"
 import { resolveMessageTarget, type ApiDoorTarget } from "../../services/resolve-ref"
 import type { AppEnv } from "../../types"
 import { makeMessageSendDeps, parseJsonBody, parseLocalMachineIdHeader } from "../route-helpers"
-
-const DM_FORWARD_FORBIDDEN_HINT =
-  "1:1 DM messages cannot be forwarded outward by a bot; keep DM content inside the 1:1 DM "
-  + "or summarize explicitly only if your owner authorized sharing."
 
 function truncateForwardedContent(text: string): string {
   if (text.length <= MAX_FORWARDED_ITEM_CONTENT_LENGTH) return text
@@ -80,25 +77,23 @@ function validateForwardableMessages(
   return null
 }
 
-async function buildForwardPayload(
+interface CollectedForwardAssets {
+  attachmentsByMessageId: Map<string, ForwardedMessageAttachmentSummary[]>
+  pagesByMessageId: Map<string, AlookPageEmbed[]>
+  reusedAttachmentIds: string[]
+  boundPageIds: string[]
+}
+
+async function collectAndValidateForwardAssets(
   db: Database,
   params: {
     actorKind: "human" | "bot"
     actorUserId: string
     orderedMessages: readonly SourceMessageRow[]
-    sourceTarget: ApiDoorTarget
-    target: ApiDoorTarget
+    targetChannelId: string | null
   },
-): Promise<
-  | {
-      ok: true
-      forwardEmbed: ForwardedMessageEmbed
-      reusedAttachmentIds: string[]
-      boundPageIds: string[]
-    }
-  | { ok: false; response: Response }
-> {
-  const { actorKind, actorUserId, orderedMessages, sourceTarget, target } = params
+): Promise<{ ok: true; assets: CollectedForwardAssets } | { ok: false; response: Response }> {
+  const { actorKind, actorUserId, orderedMessages, targetChannelId } = params
   const orderedMessageIds = orderedMessages.map((message) => message.id)
   const [attachments, pageRows] = await Promise.all([
     queries.communityAttachment.listByMessageIds(db, orderedMessageIds),
@@ -166,14 +161,13 @@ async function buildForwardPayload(
   }
 
   if (actorKind === "bot") {
-    const targetChannelId = target.target.channelId
     const [attachableRows, publishablePages] = await Promise.all([
       reusedAttachmentIds.length > 0
         ? queries.communityAttachment.listBotAttachableAttachmentsByIds(
             db,
             reusedAttachmentIds,
             actorUserId,
-            { targetChannelId },
+            { targetChannelId: targetChannelId ?? undefined },
           )
         : Promise.resolve([]),
       boundPageIds.length > 0
@@ -187,8 +181,7 @@ async function buildForwardPayload(
 
     const attachableById = new Map(attachableRows.map((row) => [row.id, row]))
     for (const attId of reusedAttachmentIds) {
-      const attachable = attachableById.get(attId)
-      if (!attachable || attachable.uploadScope === "remote_clone") {
+      if (!attachableById.has(attId)) {
         return {
           ok: false,
           response: Response.json(
@@ -211,7 +204,9 @@ async function buildForwardPayload(
           ok: false,
           response: Response.json(
             {
-              error: queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR,
+              error: checked
+                ? queries.communityPage.BOT_PAGE_PUBLISH_FORBIDDEN_ERROR
+                : "Page cannot be published to this channel",
               code: "PAGE_FORWARD_FORBIDDEN",
             },
             { status: 403 },
@@ -220,6 +215,24 @@ async function buildForwardPayload(
       }
     }
   }
+
+  return {
+    ok: true,
+    assets: { attachmentsByMessageId, pagesByMessageId, reusedAttachmentIds, boundPageIds },
+  }
+}
+
+async function buildForwardEmbed(
+  db: Database,
+  params: {
+    orderedMessages: readonly SourceMessageRow[]
+    assets: CollectedForwardAssets
+    sourceTarget: ApiDoorTarget
+    target: ApiDoorTarget
+  },
+): Promise<ForwardedMessageEmbed> {
+  const { orderedMessages, assets, sourceTarget, target } = params
+  const { attachmentsByMessageId, pagesByMessageId } = assets
 
   const items: ForwardedMessageItem[] = []
   for (const message of orderedMessages) {
@@ -278,39 +291,27 @@ async function buildForwardPayload(
     && sourceAccess.channel.serverId
     && sourceAccess.channel.serverId === targetAccess.channel.serverId
     && sourceAccess.channel.name
+    && !sourceAccess.isPrivate
   ) {
-    const sourceIsPrivate =
-      sourceAccess.isPrivate
-      ?? (await queries.communityChannel.isChannelPrivate(db, sourceAccess.channel.id))
-    if (!sourceIsPrivate) {
-      sourceLabel = `#${sourceAccess.channel.name}`
-      if (!sourceAccess.channel.parentChannelId) {
-        const serverRow = await queries.communityServer.getServer(
-          db,
-          sourceAccess.channel.serverId,
-        )
-        if (serverRow) {
-          sourceRef = formatRef({
-            server: formatHandle(serverRow.name, serverRow.discriminator),
-            channel: sourceAccess.channel.name,
-            ...(orderedMessages.length === 1 ? { seq: orderedMessages[0]!.seq } : {}),
-          })
-        }
+    sourceLabel = `#${sourceAccess.channel.name}`
+    if (!sourceAccess.channel.parentChannelId) {
+      const serverRow = await queries.communityServer.getServer(db, sourceAccess.channel.serverId)
+      if (serverRow) {
+        sourceRef = formatRef({
+          server: formatHandle(serverRow.name, serverRow.discriminator),
+          channel: sourceAccess.channel.name,
+          ...(orderedMessages.length === 1 ? { seq: orderedMessages[0]!.seq } : {}),
+        })
       }
     }
   }
 
   return {
-    ok: true,
-    forwardEmbed: {
-      kind: ALOOK_FORWARD_EMBED_KIND,
-      sourceKind,
-      ...(sourceLabel ? { sourceLabel } : {}),
-      ...(sourceRef ? { sourceRef } : {}),
-      items,
-    },
-    reusedAttachmentIds,
-    boundPageIds,
+    kind: ALOOK_FORWARD_EMBED_KIND,
+    sourceKind,
+    ...(sourceLabel ? { sourceLabel } : {}),
+    ...(sourceRef ? { sourceRef } : {}),
+    items,
   }
 }
 
@@ -326,6 +327,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
     let sourceResolved: Extract<Awaited<ReturnType<typeof resolveMessageTarget>>, { ok: true }>
     let targetResolved: Extract<Awaited<ReturnType<typeof resolveMessageTarget>>, { ok: true }>
     let orderedMessages: SourceMessageRow[]
+    let assets: CollectedForwardAssets
     let comment: string | undefined
     let nonce: string | undefined
     let botDeliveryMeta:
@@ -337,6 +339,14 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       | undefined
     let humanContract = COMMUNITY_RESOURCE_CONTRACT_VERSION
     const sendDeps = makeMessageSendDeps(c, db)
+    const forumTargetResponse = () =>
+      c.json(
+        {
+          error:
+            "cannot forward directly into a forum; choose a channel, thread, or direct message",
+        },
+        400,
+      )
 
     if (actor.kind === "bot") {
       const parsed = BotForwardMessagesRequestSchema.safeParse(rawBody)
@@ -365,9 +375,16 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         )
       }
 
-      const [rateLimit, srcRes] = await Promise.all([
+      const [rateLimit, srcRes, existingTargetRes] = await Promise.all([
         checkRateLimit(c.env, "community:msgSend", actor.userId),
         resolveMessageTarget(db, actor.userId, { ref: parsedRefs.sourceChannelRef }, "bot", "read"),
+        resolveMessageTarget(
+          db,
+          actor.userId,
+          { ref: parsedTarget.targetRef, createDmIfMissing: false, createThreadIfMissing: false },
+          "bot",
+          "communicate",
+        ),
       ])
       if (!rateLimit.allowed) {
         return Response.json(
@@ -388,18 +405,10 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
         sourceAccess.surface === "dm"
         || (sourceAccess.surface === "channel" && sourceAccess.parentChannel?.type === "dm")
 
-      let preResolvedSameDmTarget: ApiDoorTarget | undefined
       if (isSourceOneToOneDm) {
-        const existingTarget = await resolveMessageTarget(
-          db,
-          actor.userId,
-          { ref: parsedTarget.targetRef, createDmIfMissing: false, createThreadIfMissing: false },
-          "bot",
-          "communicate",
-        )
         if (
-          !existingTarget.ok
-          || existingTarget.value.target.channelId !== sourceResolved.value.target.channelId
+          !existingTargetRes.ok
+          || existingTargetRes.value.target.channelId !== sourceResolved.value.target.channelId
         ) {
           return c.json(
             {
@@ -410,7 +419,17 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
             403,
           )
         }
-        preResolvedSameDmTarget = existingTarget.value
+      } else if (!existingTargetRes.ok && existingTargetRes.status !== 404) {
+        return Response.json(
+          {
+            error: existingTargetRes.error,
+            ...(existingTargetRes.hint ? { hint: existingTargetRes.hint } : {}),
+          },
+          { status: existingTargetRes.status },
+        )
+      }
+      if (existingTargetRes.ok && existingTargetRes.value.target.kind === "forum") {
+        return forumTargetResponse()
       }
 
       const sourceMessages = await queries.communityMessage.getMessagesBySeqsInScope(
@@ -430,27 +449,42 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       const invalidCardRes = validateForwardableMessages(orderedMessages)
       if (invalidCardRes) return invalidCardRes
 
-      const dstRes = preResolvedSameDmTarget
-        ? ({ ok: true as const, value: preResolvedSameDmTarget })
-        : await resolveMessageTarget(
-            db,
-            actor.userId,
-            {
-              ref: parsedTarget.targetRef,
-              createDmIfMissing: true,
-              createThreadIfMissing: true,
-              fanoutDeps: sendDeps,
-            },
-            "bot",
-            "communicate",
-          )
-      if (!dstRes.ok) {
-        return Response.json(
-          { error: dstRes.error, ...(dstRes.hint ? { hint: dstRes.hint } : {}) },
-          { status: dstRes.status },
+      const assetCheck = await collectAndValidateForwardAssets(db, {
+        actorKind: "bot",
+        actorUserId: actor.userId,
+        orderedMessages,
+        targetChannelId: existingTargetRes.ok ? existingTargetRes.value.target.channelId : null,
+      })
+      if (!assetCheck.ok) return assetCheck.response
+      assets = assetCheck.assets
+
+      if (existingTargetRes.ok) {
+        targetResolved = existingTargetRes
+      } else {
+        const createdTarget = await resolveMessageTarget(
+          db,
+          actor.userId,
+          {
+            ref: parsedTarget.targetRef,
+            createDmIfMissing: true,
+            createThreadIfMissing: true,
+            fanoutDeps: sendDeps,
+          },
+          "bot",
+          "communicate",
         )
+        if (!createdTarget.ok) {
+          return Response.json(
+            {
+              error: createdTarget.error,
+              ...(createdTarget.hint ? { hint: createdTarget.hint } : {}),
+            },
+            { status: createdTarget.status },
+          )
+        }
+        if (createdTarget.value.target.kind === "forum") return forumTargetResponse()
+        targetResolved = createdTarget
       }
-      targetResolved = dstRes
       botDeliveryMeta = { targetRef: parsedTarget.targetRef, seenUpToSeq, ackCursors }
     } else {
       humanContract =
@@ -483,6 +517,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       if (!dstRes.ok) {
         return Response.json({ error: dstRes.error }, { status: dstRes.status })
       }
+      if (dstRes.value.target.kind === "forum") return forumTargetResponse()
       sourceResolved = srcRes
       targetResolved = dstRes
 
@@ -502,32 +537,29 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       orderedMessages = [...sourceMessages].sort((a, b) => a.seq - b.seq)
       const invalidCardRes = validateForwardableMessages(orderedMessages)
       if (invalidCardRes) return invalidCardRes
+
+      const assetCheck = await collectAndValidateForwardAssets(db, {
+        actorKind: "human",
+        actorUserId: actor.userId,
+        orderedMessages,
+        targetChannelId: targetResolved.value.target.channelId,
+      })
+      if (!assetCheck.ok) return assetCheck.response
+      assets = assetCheck.assets
     }
 
-    if (targetResolved.value.target.kind === "forum") {
-      return c.json(
-        {
-          error:
-            "cannot forward directly into a forum; choose a channel, thread, or direct message",
-        },
-        400,
-      )
-    }
-
-    const built = await buildForwardPayload(db, {
-      actorKind: actor.kind,
-      actorUserId: actor.userId,
+    const forwardEmbed = await buildForwardEmbed(db, {
       orderedMessages,
+      assets,
       sourceTarget: sourceResolved.value,
       target: targetResolved.value,
     })
-    if (!built.ok) return built.response
 
     const targetChannelId = targetResolved.value.target.channelId
     const extraStatementsForMessage =
-      built.boundPageIds.length > 0
+      assets.boundPageIds.length > 0
         ? (messageId: string) =>
-            built.boundPageIds.map((id) =>
+            assets.boundPageIds.map((id) =>
               queries.communityPage.pageBindingStatement(db, {
                 id,
                 messageId,
@@ -546,9 +578,9 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
           resolvedTarget: targetResolved.value,
           targetRef: botDeliveryMeta!.targetRef,
           content: comment?.trim() ?? "",
-          embeds: JSON.stringify([built.forwardEmbed]),
+          embeds: JSON.stringify([forwardEmbed]),
           attachmentIds:
-            built.reusedAttachmentIds.length > 0 ? built.reusedAttachmentIds : undefined,
+            assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
           extraStatementsForMessage,
           seenUpToSeq: botDeliveryMeta!.seenUpToSeq,
           ackCursors: botDeliveryMeta!.ackCursors,
@@ -570,8 +602,8 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       authorId: actor.userId,
       target: targetResolved.value.target,
       content: comment?.trim() ?? "",
-      embeds: JSON.stringify([built.forwardEmbed]),
-      attachmentIds: built.reusedAttachmentIds.length > 0 ? built.reusedAttachmentIds : undefined,
+      embeds: JSON.stringify([forwardEmbed]),
+      attachmentIds: assets.reusedAttachmentIds.length > 0 ? assets.reusedAttachmentIds : undefined,
       extraStatementsForMessage,
       clientNonce: nonce,
       contract: humanContract,

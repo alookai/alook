@@ -67,7 +67,6 @@ describe("cli message forward", () => {
         "-m", "/team#0001/general#1,/team#0001/general#2",
         "-m", "/team#0001/general#3",
         "--ack", "a7f2",
-        "--force",
       ],
       {
         api: {
@@ -96,7 +95,6 @@ describe("cli message forward", () => {
       target: "/team#0001/digest",
       messageRefs: ["/team#0001/general#1", "/team#0001/general#2", "/team#0001/general#3"],
       ack: "a7f2",
-      force: true,
       nonce: expect.any(String),
     });
     expect(received[0]!.comment).toBeUndefined();

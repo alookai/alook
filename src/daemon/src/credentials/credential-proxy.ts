@@ -2,6 +2,12 @@ import * as http from "http";
 import * as https from "https";
 import { URL } from "url";
 import {
+  DM_FORWARD_FORBIDDEN_HINT,
+  isDmRef,
+  parseForwardMessageRefs,
+  parseForwardTargetRef,
+} from "@alook/shared";
+import {
   CredentialBroker,
   type Capability,
   type CloneVoucherIdentity,
@@ -358,6 +364,24 @@ export async function startCredentialProxy(
       if (reg.clone && enforceCloneChannelScope(res, matched, reg, scoped)) {
         if (!filteredBody) req.resume();
         return;
+      }
+
+      if (isMessageForward && forwardMessageRefs.length > 0 && filteredSendChannel) {
+        const parsedRefs = parseForwardMessageRefs(forwardMessageRefs);
+        const parsedTarget = parseForwardTargetRef(filteredSendChannel);
+        if (
+          parsedRefs.ok
+          && parsedTarget.ok
+          && isDmRef(parsedRefs.sourceChannelRef)
+          && parsedRefs.sourceChannelRef.toLowerCase() !== parsedTarget.targetRef.toLowerCase()
+        ) {
+          writeJson(res, 403, {
+            error: "1:1 DM messages cannot be forwarded outward to another conversation",
+            code: "DM_FORWARD_FORBIDDEN",
+            hint: DM_FORWARD_FORBIDDEN_HINT,
+          });
+          return;
+        }
       }
 
       // Main-bot or bound-clone `inbox pull --ack <localBeacon>` is resolved locally.

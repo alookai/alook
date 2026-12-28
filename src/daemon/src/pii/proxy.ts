@@ -436,7 +436,7 @@ export async function filterPiiForwardRequest(
   delete body.skipAlignment;
   const parsed = BotForwardMessagesRequestSchema.safeParse(body);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-  const { messageRefs, target, comment, seenUpToSeq, force, nonce } = parsed.data;
+  const { messageRefs, target, comment, seenUpToSeq, nonce } = parsed.data;
   const fields: string[] = [];
   if (comment && comment.length > 0) fields.push(comment);
   if (nonce !== undefined) fields.push(nonce);
@@ -446,7 +446,6 @@ export async function filterPiiForwardRequest(
     target,
     ...(comment !== undefined ? { comment } : {}),
     ...(seenUpToSeq !== undefined ? { seenUpToSeq } : {}),
-    ...(force !== undefined ? { force } : {}),
     ...(nonce !== undefined ? { nonce } : {}),
   };
   return { bodyObj, rawAck, target, messageRefs };

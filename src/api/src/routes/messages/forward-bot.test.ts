@@ -223,6 +223,24 @@ function stubCreatedMessage(overrides: Record<string, unknown> = {}) {
   })
 }
 
+function makeMsgRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "m_1",
+    channelId: "ch_src",
+    authorId: "human_1",
+    authorName: "Alice",
+    authorImage: null,
+    authorAvatarVersion: 0,
+    content: "hello",
+    type: "default",
+    seq: 1,
+    embeds: null,
+    deletedAt: null,
+    createdAt: "2026-12-28T09:00:00.000Z",
+    ...overrides,
+  }
+}
+
 function stubChannelResolver(map: Record<string, ReturnType<typeof okKernel>>) {
   q.communityServer.getServer.mockResolvedValue({ id: "srv_1", name: "studio", discriminator: "0042" })
   mockResolveAndAuthorize.mockImplementation(async (_db: unknown, input: { kind: string; ref?: string }) => {
@@ -284,34 +302,27 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
       ),
     })
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
+      makeMsgRow({
         id: "m_src_2",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
         content: "Second update",
-        type: "default",
         seq: 2,
-        embeds: null,
-        deletedAt: null,
         createdAt: "2026-12-28T09:02:00.000Z",
-      },
-      {
+      }),
+      makeMsgRow({
         id: "m_src_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
         content: "First update",
-        type: "default",
         seq: 1,
-        embeds: [{ kind: "alook_page", id: "page_doc_1", type: "docs", title: "Spec", excerpt: "Summary" }],
-        deletedAt: null,
+        embeds: [
+          {
+            kind: "alook_page",
+            id: "page_doc_1",
+            type: "docs",
+            title: "Spec",
+            excerpt: "Summary",
+          },
+        ],
         createdAt: "2026-12-28T09:01:00.000Z",
-      },
+      }),
     ])
     q.communityAttachment.listByMessageIds.mockResolvedValueOnce([
       { id: "att_pub_1", messageId: "m_src_1", filename: "notes.md", contentType: "text/markdown", size: 128 },
@@ -431,20 +442,7 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
 
     // 3. Same-DM forward -> allowed (200)
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_dm_5",
-        channelId: "dm_1",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "Keep inside DM",
-        type: "default",
-        seq: 5,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:05:00.000Z",
-      },
+      makeMsgRow({ id: "m_dm_5", channelId: "dm_1", content: "Keep inside DM", seq: 5 }),
     ])
     const sameDmRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/.dm/alice#0001", messageRefs: ["/.dm/alice#0001#5"] },
@@ -453,20 +451,7 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
 
     // 4. group_dm -> channel outward -> allowed (200, sourceKind: group_dm, no sourceLabel)
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_gdm_2",
-        channelId: "gdm_1",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "Group decision",
-        type: "default",
-        seq: 2,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:06:00.000Z",
-      },
+      makeMsgRow({ id: "m_gdm_2", channelId: "gdm_1", content: "Group decision", seq: 2 }),
     ])
     const gdmRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/digest", messageRefs: ["/.group/abcd1234#2"] },
@@ -480,22 +465,8 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     expect(gdmEmbed.sourceRef).toBeUndefined()
 
     // 5. Readable private channel -> public channel -> allowed, sourceLabel/sourceRef suppressed
-    q.communityChannel.isChannelPrivate.mockResolvedValueOnce(true)
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_priv_1",
-        channelId: "ch_priv",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "Private channel summary",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:07:00.000Z",
-      },
+      makeMsgRow({ id: "m_priv_1", channelId: "ch_priv", content: "Private summary", seq: 1 }),
     ])
     const privRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/digest", messageRefs: ["/studio#0042/priv#1"] },
@@ -509,26 +480,13 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     expect(privEmbed.sourceRef).toBeUndefined()
   })
 
-  it("blocks DM-origin attachment (403) and DM-origin Page (403) smuggling", async () => {
+  it("blocks DM-origin attachment, DM-origin Page, and foreign-household Page smuggling", async () => {
     stubChannelResolver({
       "/studio#0042/general": okKernel({ id: "ch_src", name: "general", serverId: "srv_1" }),
       "/studio#0042/digest": okKernel({ id: "ch_dst", name: "digest", serverId: "srv_1" }),
     })
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValue([
-      {
-        id: "m_smuggle",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "Look at this",
-        type: "default",
-        seq: 3,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:03:00.000Z",
-      },
+      makeMsgRow({ id: "m_smuggle", content: "Look at this", seq: 3 }),
     ])
 
     q.communityAttachment.listByMessageIds.mockResolvedValueOnce([
@@ -562,6 +520,21 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     expect(pageBlocked.status).toBe(403)
     await expect(pageBlocked.json()).resolves.toMatchObject({
       code: "PAGE_FORWARD_FORBIDDEN",
+      error: "DM pages cannot be published to external channels",
+    })
+
+    // Foreign-household Page (absent from household lookup) gets accurate non-DM error copy
+    q.communityPage.listByMessageIds.mockResolvedValueOnce([
+      { id: "page_foreign", messageId: "m_smuggle", type: "docs", title: "Other User Doc" },
+    ])
+    q.communityPage.listBotPublishableHouseholdResources.mockResolvedValueOnce([])
+    const foreignPage = await req.bot("POST", "/api/community/messages/forward", {
+      body: { target: "/studio#0042/digest", messageRefs: ["/studio#0042/general#3"] },
+    })
+    expect(foreignPage.status).toBe(403)
+    await expect(foreignPage.json()).resolves.toMatchObject({
+      code: "PAGE_FORWARD_FORBIDDEN",
+      error: "Page cannot be published to this channel",
     })
     expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
   })
@@ -600,43 +573,12 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     })
     expect(rateLimited.status).toBe(429)
 
-    q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "hello",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
-    ])
     const forumRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/ideas", messageRefs: ["/studio#0042/general#1"] },
     })
     expect(forumRes.status).toBe(400)
 
-    q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "hello",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
-    ])
+    q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([makeMsgRow()])
     q.communityAgentInbox.getLatestSeqForScope.mockResolvedValueOnce(12)
     q.communityReadState.getEffectiveWatermarkSeq.mockResolvedValueOnce(8)
     q.communityAgentInbox.hasDeliverableUnreadForAgentScope.mockResolvedValueOnce(true)
@@ -658,20 +600,7 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     expect(missingRes.status).toBe(404)
 
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_sys",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "System",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "joined",
-        type: "system",
-        seq: 4,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
+      makeMsgRow({ id: "m_sys", authorName: "System", content: "joined", type: "system", seq: 4 }),
     ])
     const sysRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/digest", messageRefs: ["/studio#0042/general#4"] },
@@ -696,22 +625,6 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     mockResolveAndAuthorize.mockImplementationOnce(async () =>
       okKernel({ id: "ch_ro", name: "readonly", serverId: "srv_1" }, { canWrite: false }),
     )
-    q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "hello",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
-    ])
     const roTarget = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/readonly", messageRefs: ["/studio#0042/general#1"] },
     })
@@ -729,20 +642,7 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
       "/studio#0042/digest": okKernel({ id: "ch_dst", name: "digest", serverId: "srv_1" }),
     })
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_th_1",
-        channelId: "th_srv_1",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "Thread note",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
+      makeMsgRow({ id: "m_th_1", channelId: "th_srv_1", content: "Thread note", seq: 1 }),
     ])
     const thRes = await req.bot("POST", "/api/community/messages/forward", {
       body: { target: "/studio#0042/digest", messageRefs: ["/studio#0042/general/#10#1"] },
@@ -792,22 +692,6 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     mockResolveAndAuthorize.mockResolvedValueOnce(
       okKernel({ id: "ch_forum", name: "ideas", type: "forum" }),
     )
-    q.communityMessage.getMessagesByIdsInScope.mockResolvedValueOnce([
-      {
-        id: "m_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "hello",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
-    ])
     const humanForum = await req.human("POST", "/api/community/messages/forward", {
       body: { sourceChannelId: "ch_src", targetChannelId: "ch_forum", messageIds: ["m_1"] },
     })
@@ -830,34 +714,13 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
 
     // P1-1: 10 attachments on msg 1 + 11th overflow attachment on msg 2
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
-        id: "m_att_1",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
-        content: "First batch",
-        type: "default",
-        seq: 1,
-        embeds: null,
-        deletedAt: null,
-        createdAt: "2026-12-28T09:00:00.000Z",
-      },
-      {
+      makeMsgRow({ id: "m_att_1", content: "First batch", seq: 1 }),
+      makeMsgRow({
         id: "m_att_2",
-        channelId: "ch_src",
-        authorId: "human_1",
-        authorName: "Alice",
-        authorImage: null,
-        authorAvatarVersion: 0,
         content: "Overflow item",
-        type: "default",
         seq: 2,
-        embeds: null,
-        deletedAt: null,
         createdAt: "2026-12-28T09:01:00.000Z",
-      },
+      }),
     ])
     const tenClean = Array.from({ length: 10 }, (_, idx) => ({
       id: `att_${idx + 1}`,
@@ -901,15 +764,11 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
 
     // P2-1: bot_memory_update card is rejected with 400
     q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-      {
+      makeMsgRow({
         id: "m_mem_card",
-        channelId: "ch_src",
         authorId: "bot_1",
         authorName: "Maia",
-        authorImage: null,
-        authorAvatarVersion: 0,
         content: "Memory updated",
-        type: "default",
         seq: 3,
         embeds: [
           {
@@ -923,9 +782,7 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
             removedLines: 0,
           },
         ],
-        deletedAt: null,
-        createdAt: "2026-12-28T09:02:00.000Z",
-      },
+      }),
     ])
     const memCardRes = await req.bot("POST", "/api/community/messages/forward", {
       body: {
@@ -944,21 +801,15 @@ describe("POST /api/community/messages/forward (bot native forwarding)", () => {
     ]
     for (const card of forbiddenCardRows) {
       q.communityMessage.getMessagesBySeqsInScope.mockResolvedValueOnce([
-        {
+        makeMsgRow({
           id: card.id,
-          channelId: "ch_src",
           authorId: "bot_1",
           authorName: "Maia",
-          authorImage: null,
-          authorAvatarVersion: 0,
           content: "Card",
           type: card.type,
           friendshipId: card.friendshipId,
           seq: card.seq,
-          embeds: null,
-          deletedAt: null,
-          createdAt: "2026-12-28T09:03:00.000Z",
-        },
+        }),
       ])
       const cardRes = await req.bot("POST", "/api/community/messages/forward", {
         body: {

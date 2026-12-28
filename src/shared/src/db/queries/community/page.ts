@@ -109,7 +109,7 @@ function nonForwardedMessageEmbedsSql() {
 export function botPageReadableScopeSql(
   db: Database,
   botId: string,
-  options?: { pageId?: string; targetChannelId?: string; aliasPrefix?: string },
+  options?: { pageId?: string; targetChannelId?: string | null; aliasPrefix?: string },
 ) {
   const prefix = options?.aliasPrefix ?? "bp";
   const pageIdRef = options?.pageId ?? communityPage.id;
@@ -136,9 +136,11 @@ export function botPageReadableScopeSql(
     ne(communityChannel.type, "group_dm"),
     isNotNull(communityChannel.serverId),
   )!;
-  const targetScope = options?.targetChannelId !== undefined
-    ? or(nonDmChannel, eq(communityMessage.channelId, options.targetChannelId))
-    : undefined;
+  const targetScope = options?.targetChannelId === undefined
+    ? undefined
+    : options.targetChannelId === null
+      ? nonDmChannel
+      : or(nonDmChannel, eq(communityMessage.channelId, options.targetChannelId));
   const householdOwner = sql<string>`CASE WHEN +${bpViewer.isBot} = 1
     THEN ${bpViewer.ownerUserId} ELSE ${bpViewer.id} END`;
   const readableBinding = readPlan
@@ -179,7 +181,7 @@ export async function getBotPublishableHouseholdResource(
 
 export async function listBotPublishableHouseholdResources(
   db: Database,
-  data: { pageIds: readonly string[]; botId: string; targetChannelId: string },
+  data: { pageIds: readonly string[]; botId: string; targetChannelId: string | null },
 ) {
   const uniqueIds = [...new Set(data.pageIds.filter((id) => id.length > 0))];
   if (uniqueIds.length === 0) return [];

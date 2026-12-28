@@ -9,6 +9,9 @@ export const ALOOK_FORWARD_EMBED_KIND = "forwarded_message" as const;
 export const MAX_FORWARDED_MESSAGES = 10;
 export const MAX_FORWARDED_ITEM_CONTENT_LENGTH = 4000;
 export const BOT_FORWARD_COMMENT_MAX_BYTES = 1024;
+export const DM_FORWARD_FORBIDDEN_HINT =
+  "1:1 DM messages cannot be forwarded outward by a bot; keep DM content inside the 1:1 DM "
+  + "or summarize explicitly only if your owner authorized sharing.";
 
 export interface ForwardRequest {
   agentId: string;
@@ -18,7 +21,6 @@ export interface ForwardRequest {
   seenUpToSeq?: number;
   ack?: string;
   ackCursors?: Array<{ channel: string; channelId?: string; seq: number }>;
-  force?: boolean;
   nonce?: string;
 }
 

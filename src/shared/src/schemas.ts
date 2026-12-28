@@ -578,7 +578,6 @@ export const BotForwardMessagesRequestSchema = z.strictObject({
     .optional(),
   seenUpToSeq: CommunityAgentSeqSchema.optional(),
   ackCursors: z.array(CommunityAgentCursorSchema).max(200).optional(),
-  force: z.boolean().optional(),
   nonce: z
     .string()
     .min(1)

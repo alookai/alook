@@ -40,12 +40,7 @@ async function cmdMessageForward(
 ): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
-  const rawTarget = opts.target as string | undefined;
-  if (!rawTarget) {
-    throw new CliError(
-      "message forward: --target <ref> is required (e.g. /demo-workspace#1234/digest)",
-    );
-  }
+  const rawTarget = String(opts.target);
   const messageRefs = collectMessageRefs(opts.message);
   if (messageRefs.length === 0) {
     throw new CliError(
@@ -99,7 +94,6 @@ async function cmdMessageForward(
     ...(comment !== undefined ? { comment } : {}),
     nonce: randomUUID(),
     ...(ack ? { ack } : {}),
-    ...(opts.force === true ? { force: true } : {}),
   };
   return dispatchCommunitySend(parsedTarget.targetRef, req.ack, () => api.forward!(req));
 }
@@ -138,10 +132,6 @@ export function registerMessageForwardCommand(
       "--ack <id>",
       "acknowledge an inline delivery beacon (e.g. a7f2) in the same request "
         + "(acknowledges the delivered batch)",
-    )
-    .option(
-      "--force",
-      "bypass duplicate detection only; channel alignment and privacy boundaries still apply",
     )
     .addHelpText(
       "after",

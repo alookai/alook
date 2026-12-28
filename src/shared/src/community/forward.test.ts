@@ -199,7 +199,6 @@ describe("forwarded message embed contract", () => {
       messageRefs: ["/acme#1234/general#1", "/acme#1234/general#2"],
       comment: "Summary",
       nonce: "n_1",
-      force: true,
     }).success).toBe(true)
 
     expect(BotForwardMessagesRequestSchema.safeParse({
