@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, type RefObject } from "react"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { cn } from "@/lib/utils"
 import {
   ALOOK_LOGO_BACKGROUND_FACES,
@@ -188,7 +188,7 @@ export function AnimatedAlookLogo({ className, characterOnly = false }: { classN
       fill="none"
       role="img"
       aria-label="Alook"
-      data-testid={tid.alookLogo}
+      data-testid={publicTid.alookLogo}
       data-state="default"
       className={cn("pointer-events-none select-none", className)}
     >

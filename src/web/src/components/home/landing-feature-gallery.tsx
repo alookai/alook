@@ -9,7 +9,7 @@ import { DocumentNavigationLink } from "./document-navigation-link"
 
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { trackLandingCtaClicked } from "@/lib/analytics"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { sceneDurationMs, type LandingScene } from "./landing-shell-motion-timeline"
 import styles from "./landing-feature-gallery.module.css"
 import mediaStyles from "./deferred-landing-media.module.css"
@@ -153,7 +153,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
   return <section ref={gallerySection} id="product" className={`${styles.section} ${current.id === "ownership" ? styles.dark : ""}`} aria-label="Explore Alook features"
     onMouseEnter={() => { setNearViewport(true); setHovered(true) }} onMouseLeave={() => setHovered(false)}
     onFocusCapture={() => { setNearViewport(true); setFocused(true) }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
-    <div className={styles.container} data-testid={tid.landingMainContainer}>
+    <div className={styles.container} data-testid={publicTid.landingMainContainer}>
       <div className={styles.controls} data-left={edges.left} data-right={edges.right}>
         {/* The shared Tabs component (Gus #2354); the panel below is the step slide. */}
         <Tabs value={current.id} onValueChange={value => { const index = features.findIndex(feature => feature.id === value); if (index >= 0) select(index) }}>
@@ -209,14 +209,19 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
         </div>
         </Tabs>
       </div>
-      <StepSlide testId={tid.landingFeatureTransition} step={current.id} order={selected} className={styles.slide}>
+      <StepSlide
+        testId={publicTid.landingFeatureTransition}
+        step={current.id}
+        order={selected}
+        className={styles.slide}
+      >
       <div id="feature-panel" role="tabpanel" aria-labelledby={`feature-tab-${current.id}`} className={styles.panel}>
         <div className={styles.copy}>
           <h2>{current.title.slice(0, current.title.lastIndexOf(current.accent))}<HandAccent>{current.accent}</HandAccent>{current.title.slice(current.title.lastIndexOf(current.accent) + current.accent.length)}</h2>
           <p>{current.description}</p>
           <div className={styles.copyActions}>
             <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default" className={buttonVariants({ size: "lg" })}
-              data-testid={tid.landingSectionCta(current.id)}
+              data-testid={publicTid.landingSectionCta(current.id)}
               onClick={event => trackLandingCtaClicked({ cta_name: `${current.id}_${isLoggedIn ? "open_app" : "get_started"}` }, event)}>{current.cta}</DocumentNavigationLink>
             {current.secondaryLink ? (
               <Link

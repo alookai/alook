@@ -26,7 +26,7 @@ import { Button } from "@/components/ui/button"
 import { useAfterWindowLoad } from "@/hooks/use-after-window-load"
 import technostalgia from "@/components/brand/technostalgia"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 
 import { ANALYTICS_ORIGIN } from "@/lib/product-analytics-contract"
 
@@ -261,7 +261,7 @@ function ConsentButtons({
         type="button"
         className="relative z-1 min-h-11 px-4"
         disabled={saving !== null}
-        data-testid={tid.analyticsConsentNecessary}
+        data-testid={publicTid.analyticsConsentNecessary}
         onClick={() => onChoose("denied")}
       >
         {saving === "denied" ? "Saving…" : "Only necessary"}
@@ -270,7 +270,7 @@ function ConsentButtons({
         <span
           className="pointer-events-none absolute top-0 right-2 z-0 block h-8 w-22.5"
           aria-hidden="true"
-          data-testid={tid.analyticsConsentAvatarCluster}
+          data-testid={publicTid.analyticsConsentAvatarCluster}
         >
           {avatarSeeds.map((seed, index) => (
             <span
@@ -286,7 +286,7 @@ function ConsentButtons({
           variant="default"
           className="relative z-1 min-h-11 w-full px-4"
           disabled={saving !== null}
-          data-testid={tid.analyticsConsentAllow}
+          data-testid={publicTid.analyticsConsentAllow}
           onClick={() => onChoose("granted")}
         >
           {saving === "granted" ? "Saving…" : "Allow measurement"}
@@ -332,7 +332,7 @@ export function AnalyticsConsent() {
         <iframe
           key={pathname}
           title="Ahrefs analytics"
-          data-testid={tid.ahrefsAnalyticsFrame}
+          data-testid={publicTid.ahrefsAnalyticsFrame}
           className="hidden"
           hidden aria-hidden="true"
           sandbox="allow-scripts"
@@ -356,7 +356,7 @@ export function AnalyticsPreferenceControl() {
     <section
       id="analytics-choices"
       className={`${technostalgia.theme} relative isolate mb-12 grid grid-cols-1 items-stretch gap-3.5 rounded-(--radius) border border-border bg-card p-5.5 text-foreground shadow-(--e1) sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6`}
-      data-testid={tid.analyticsPreferenceControl}
+      data-testid={publicTid.analyticsPreferenceControl}
     >
       <div className="min-w-0 flex-1">
         <p className="m-0 mb-1 font-sans text-xs leading-snug font-semibold tracking-widest text-muted-foreground">

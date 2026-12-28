@@ -6,7 +6,7 @@ import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Badge } from "@/components/ui/badge"
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { MARKETING_FOOTER_COLUMNS, MARKETING_SITE_LINK_CLASS_NAME, MARKETING_SITE_LINK_STYLE } from "./marketing-site-links"
 import styles from "./landing-page.module.css"
 
@@ -46,20 +46,24 @@ function FooterSocialLinks() {
 export function LandingFooter({ zone = "main" }: { zone?: PublicZone }) {
   return (
       <footer className={`${technostalgia.theme} ${styles.footer}`}>
-        <div className={styles.siteContainer} data-testid={tid.landingFooterContainer}>
+        <div className={styles.siteContainer} data-testid={publicTid.landingFooterContainer}>
           <div className={styles.footerLayout}>
             <div className={styles.footerPrimary}>
-              <div className={styles.footerBrand} data-testid={tid.landingFooterBrand}>
+              <div className={styles.footerBrand} data-testid={publicTid.landingFooterBrand}>
                 <Brand zone={zone} />
               </div>
-              <p className={styles.footerSlogan} data-testid={tid.landingFooterSlogan}>
+              <p className={styles.footerSlogan} data-testid={publicTid.landingFooterSlogan}>
                 {BRAND_SLOGAN.replace(FOOTER_ACCENT, "")}<HandAccent>{FOOTER_ACCENT}</HandAccent>
               </p>
-              <div className={styles.footerSocialGroup} data-testid={tid.landingFooterSocial}>
+              <div className={styles.footerSocialGroup} data-testid={publicTid.landingFooterSocial}>
                 <FooterSocialLinks />
               </div>
             </div>
-            <nav className={styles.footerNavigation} aria-label="Footer navigation" data-testid={tid.landingFooterNavigation}>
+            <nav
+              className={styles.footerNavigation}
+              aria-label="Footer navigation"
+              data-testid={publicTid.landingFooterNavigation}
+            >
               {MARKETING_FOOTER_COLUMNS.map((column) => {
                 const headingId = `footer-col-${column.title.toLowerCase()}`
                 return (

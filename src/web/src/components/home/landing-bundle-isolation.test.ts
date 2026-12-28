@@ -72,6 +72,18 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "lib/community/messages/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
   { prefix: "components/community/schedule/", reason: "Schedule UI must stay behind the lazy feature scene boundary." },
   { prefix: "components/community/bots/", reason: "Bot Triggers & management UI must stay behind lazy boundaries." },
+  {
+    prefix: "lib/community/testids.ts",
+    reason: "Full community testid registry must stay isolated from `/`; import public keys from @/lib/public-testids.",
+  },
+  {
+    prefix: "components/community/community-avatar.tsx",
+    reason: "Community avatar pulls profile-avatar and remote-image into `/`; use next/image or GeneratedAvatar.",
+  },
+  {
+    prefix: "components/remote-image/",
+    reason: "Remote image loader and blob-url lease runtime must stay isolated from `/`.",
+  },
 ]
 
 // Baseline after PR #1631: 111 static internal modules (down from 319 on pre-fix main).

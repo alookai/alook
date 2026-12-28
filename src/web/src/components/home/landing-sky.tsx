@@ -1,6 +1,7 @@
+import Image from "next/image"
 import { useId, type CSSProperties } from "react"
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import styles from "./landing-sky.module.css"
-import { Avatar } from "@/components/community/community-avatar"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 
 type CubicCurve = readonly [number, number, number, number, number, number]
@@ -63,8 +64,29 @@ function sheetVars(sheet: Sheet, index: number): CSSProperties {
 
 const SHEET_STYLES: readonly CSSProperties[] = SHEETS.map(sheetVars)
 
+function PaperAvatar({ src, seed, size }: { src?: string; seed: string; size: number }) {
+  if (src) {
+    return (
+      <Image
+        src={src}
+        alt=""
+        width={size}
+        height={size}
+        aria-hidden="true"
+        className="shrink-0 rounded-full object-cover"
+      />
+    )
+  }
+  return (
+    <span aria-hidden="true" className="inline-flex shrink-0">
+      <GeneratedAvatar seed={seed} size={size} className="shrink-0 rounded-full" />
+    </span>
+  )
+}
+
 function CurledSheet({ line, size }: { line: Sheet["line"]; size: number }) {
   const id = useId()
+  const avatarSize = Math.round(size * 0.17)
   return (
     <>
       <svg viewBox="0 0 100 126" className={styles.paper}>
@@ -90,7 +112,7 @@ function CurledSheet({ line, size }: { line: Sheet["line"]; size: number }) {
       </svg>
       <span className={styles.line}>
         <span className={styles.lineAuthor}>
-          <Avatar label={line.who} seed={line.seed} src={LANDING_HUMAN_AVATARS[line.seed]} size={Math.round(size * 0.17)} />
+          <PaperAvatar src={LANDING_HUMAN_AVATARS[line.seed]} seed={line.seed} size={avatarSize} />
           <b>{line.who}</b>
         </span>
         {line.text}

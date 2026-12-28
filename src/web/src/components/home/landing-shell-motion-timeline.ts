@@ -1,4 +1,4 @@
-import { tid } from "@/lib/community/testids"
+import { publicTid } from "@/lib/public-testids"
 import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 
 export type LandingScene = "server" | "machine" | "provider" | "spaces" | "identity" | "continuity" | "automation" | "schedules" | "chat-apps"
@@ -224,13 +224,28 @@ export function sceneSnapshot(scene: LandingScene, requestedBeat: number): Scene
     return makeSnapshot({
       visibleMessages: beat === 0 ? 1 : beat === 1 ? 2 : 3,
       pairSheet: beat >= 4 ? "waiting" : "closed",
-      focus: [null, tid.botTriggerApprove, null, "my-bots-shortcut", null, tid.botWebhookCard(cardId), null][beat] ?? null,
+      focus: [
+        null,
+        publicTid.botTriggerApprove,
+        null,
+        "my-bots-shortcut",
+        null,
+        publicTid.botWebhookCard(cardId),
+        null,
+      ][beat] ?? null,
     })
   }
   if (scene === "schedules") {
     return makeSnapshot({
       visibleMessages: beat === 0 ? 1 : 2,
-      focus: [null, null, "schedule-shortcut", null, tid.scheduleEvent("sched-overnight-pr"), null][beat] ?? null,
+      focus: [
+        null,
+        null,
+        "schedule-shortcut",
+        null,
+        publicTid.scheduleEvent("sched-overnight-pr"),
+        null,
+      ][beat] ?? null,
     })
   }
   if (scene === "identity") {
