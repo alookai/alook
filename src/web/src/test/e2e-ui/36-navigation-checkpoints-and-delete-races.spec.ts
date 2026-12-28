@@ -697,7 +697,7 @@ test.describe("community navigation checkpoint matrix", () => {
       `[data-slot="community-conversation-surface"][data-channel-id="${channelA}"]`,
     )
     await expect(pendingMain.or(targetReady).first()).toBeVisible()
-    await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
+    await expect(page.locator('main[data-community-conversation-subtype="unknown"]')).toHaveCount(0)
     await expect(channelHeader(page, channelAName)).toHaveCount(0)
     await expect(oldMain).toHaveCount(0)
     await page.waitForTimeout(150)
@@ -864,7 +864,7 @@ test.describe("community navigation checkpoint matrix", () => {
       `[data-slot="community-conversation-surface"][data-channel-id="${pendingChannel}"]`,
     ).filter({ has: page.getByTestId(tid.composerInput) }) })
     await expect(pendingMain.or(targetReady).first()).toBeVisible()
-    await expect(page.getByLabel("Loading conversation")).toHaveCount(0)
+    await expect(page.locator('main[data-community-conversation-subtype="unknown"]')).toHaveCount(0)
     await expect(channelHeader(page, fastName)).toHaveCount(0)
     await expect(page.locator(
       `[data-slot="community-conversation-surface"][data-channel-id="${fastChannel}"]`,
