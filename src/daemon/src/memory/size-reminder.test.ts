@@ -62,14 +62,19 @@ describe("memory reminder formatters & prompts", () => {
     );
     const mainPrompt = buildMainMemoryTokenReminderPrompt(200_000);
     expect(mainPrompt).toBe(
-      "[Memory Reminder] 200k new tokens in this session. Re-check `./memory.md` and matching `experiences/` "
-      + "to keep following your memory, and clean up stale, duplicate, or useless entries (no need to reply to this reminder).",
+      "[Memory Reminder] 200k new tokens in this session. "
+      + "You MUST re-read `./memory.md` (and matching `experiences/`) now so you do not forget "
+      + "rules or preferences. Re-reading memory takes only a moment; skipping it and building "
+      + "something nobody wants defeats the whole purpose. Clean up stale, duplicate, or useless "
+      + "entries (no need to reply to this reminder).",
     );
-    const clonePrompt = buildCloneMemoryTokenReminderPrompt(300_000);
+    const clonePrompt = buildCloneMemoryTokenReminderPrompt(400_000);
     expect(clonePrompt).toBe(
-      "[Memory Compliance Reminder] 300k new tokens in this session. Re-check `./memory.md` and matching `experiences/` "
-      + "to keep following your memory. Do not edit memory directly—report needed updates to the main bot in `/.local/clones` "
-      + "(no need to reply to this reminder).",
+      "[Memory Compliance Reminder] 400k new tokens in this session. "
+      + "You MUST re-read `./memory.md` (and matching `experiences/`) now so you do not forget "
+      + "rules or preferences. Re-reading memory takes only a moment; skipping it and building "
+      + "something nobody wants defeats the whole purpose. Do not edit memory directly—report "
+      + "needed updates to the main bot in `/.local/clones` (no need to reply to this reminder).",
     );
     for (const p of [sizePrompt, mainPrompt, clonePrompt]) {
       expect(p).toContain("`./memory.md`");
@@ -77,14 +82,14 @@ describe("memory reminder formatters & prompts", () => {
       expect(p).not.toContain("Red Lines");
     }
     expect(mainPrompt).not.toContain("KiB");
-    expect(clonePrompt).not.toContain("clean up");
+    expect(clonePrompt.toLowerCase()).not.toContain("clean up");
   });
 });
 
 describe("TokenMilestoneCounter", () => {
-  it("ignores cache/invalid usage, skips 100k, triggers 200k/300k/400k, and collapses multi-step jumps", () => {
+  it("ignores cache/invalid usage, skips 100k/300k, triggers 200k/400k/600k, and collapses multi-step jumps", () => {
     expect(DEFAULT_MEMORY_TOKEN_REMINDER_START).toBe(200_000);
-    expect(DEFAULT_MEMORY_TOKEN_REMINDER_STEP).toBe(100_000);
+    expect(DEFAULT_MEMORY_TOKEN_REMINDER_STEP).toBe(200_000);
     const c = new TokenMilestoneCounter();
 
     expect(c.observe({ input: 0, output: 0, cache: 500_000, cacheRead: 500_000, cacheWrite: 100_000 })).toBeNull();
@@ -93,30 +98,39 @@ describe("TokenMilestoneCounter", () => {
     expect(c.observe({ input: 99_999, output: 0, cache: 0 })).toBeNull();
     expect(c.peek()).toBeNull();
 
-    // Crossing 200k -> pending 200k; committing advances threshold to 300k.
+    // Crossing 200k -> pending 200k; committing advances threshold to 400k.
     expect(c.observe({ input: 1, output: 0, cache: 0 })).toBe(200_000);
     expect(c.observe({ input: 50_000, output: 0, cache: 0 })).toBeNull();
     expect(c.peek()).toBe(200_000);
     c.commit(200_000);
     expect(c.peek()).toBeNull();
 
-    // Single jump across 300k and 400k collapses to 400k.
-    expect(c.observe({ input: 120_000, output: 80_000, cache: 0 })).toBe(400_000);
+    // Crossing 300k must NOT trigger a second reminder; 400k triggers next.
+    expect(c.observe({ input: 50_000, output: 0, cache: 0 })).toBeNull();
+    expect(c.observe({ input: 99_999, output: 0, cache: 0 })).toBeNull();
+    expect(c.peek()).toBeNull();
+    expect(c.observe({ input: 1, output: 0, cache: 0 })).toBe(400_000);
     c.commit(400_000);
     expect(c.peek()).toBeNull();
 
-    // Reverting 400k restores pending 400k; stale revert after committing 500k is ignored.
-    c.revert(400_000);
-    expect(c.peek()).toBe(400_000);
-    c.commit(400_000);
-    expect(c.observe({ input: 100_000, output: 0, cache: 0 })).toBe(500_000);
-    c.commit(500_000);
-    c.revert(400_000);
+    // Single jump across 600k and 800k collapses to 800k.
+    expect(c.observe({ input: 300_000, output: 100_000, cache: 0 })).toBe(800_000);
+    c.commit(800_000);
+    expect(c.peek()).toBeNull();
+
+    // Reverting 800k restores pending 800k; stale revert after committing 1000k is ignored.
+    c.revert(800_000);
+    expect(c.peek()).toBe(800_000);
+    c.commit(800_000);
+    expect(c.observe({ input: 100_000, output: 0, cache: 0 })).toBeNull();
+    expect(c.observe({ input: 100_000, output: 0, cache: 0 })).toBe(1_000_000);
+    c.commit(1_000_000);
+    c.revert(800_000);
     expect(c.peek()).toBeNull();
   });
 
   it("deduplicates by TokenUsageIdentity with bounded FIFO eviction, ignores whitespace sources, and resets on session change", () => {
-    const c = new TokenMilestoneCounter(200_000, 100_000);
+    const c = new TokenMilestoneCounter(200_000, 200_000);
     c.observeSession("   ");
     c.observeSession("sess-1");
     const ts = "2026-01-01T00:00:00.000Z";
@@ -218,10 +232,12 @@ describe("MemoryReminder", () => {
     expect(h.deliveries).toHaveLength(2);
     expect(h.deliveries[1]!.text).toContain("[Memory Reminder] 200k new tokens");
 
-    // Post-turn_end terminal token_usage arriving while clean & idle flushes 300k immediately.
-    h.reminder.observeTokenUsage("bot-1", { input: 90_000, output: 0, cache: 0 });
+    // Reaching 300k does NOT trigger; post-turn_end terminal token_usage crossing 400k flushes immediately.
+    h.reminder.observeTokenUsage("bot-1", { input: 80_000, output: 0, cache: 0 });
+    expect(h.deliveries).toHaveLength(2);
+    h.reminder.observeTokenUsage("bot-1", { input: 100_000, output: 0, cache: 0 });
     expect(h.deliveries).toHaveLength(3);
-    expect(h.deliveries[2]!.text).toContain("300k new tokens");
+    expect(h.deliveries[2]!.text).toContain("400k new tokens");
 
     // clearSession resets token counter and suppresses idle flush until next clean turn.
     h.reminder.clearSession("bot-1");

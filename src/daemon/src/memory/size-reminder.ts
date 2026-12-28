@@ -5,7 +5,7 @@ import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 export const MEMORY_SIZE_REMINDER_THRESHOLD_BYTES = 16 * 1024;
 export const DEFAULT_MEMORY_SIZE_REMINDER_MAX_NO_PROGRESS = 3;
 export const DEFAULT_MEMORY_TOKEN_REMINDER_START = 200_000;
-export const DEFAULT_MEMORY_TOKEN_REMINDER_STEP = 100_000;
+export const DEFAULT_MEMORY_TOKEN_REMINDER_STEP = 200_000;
 const MAX_LOG_ERROR_LEN = 160;
 const MAX_SEEN_IDENTITIES = 4_096;
 
@@ -90,17 +90,20 @@ export function buildMemorySizeReminderPrompt(
 export function buildMainMemoryTokenReminderPrompt(milestoneTokens: number): string {
   return (
     `[Memory Reminder] ${formatTokenMilestone(milestoneTokens)} new tokens in this session. `
-    + "Re-check `./memory.md` and matching `experiences/` to keep following your memory, "
-    + "and clean up stale, duplicate, or useless entries (no need to reply to this reminder)."
+    + "You MUST re-read `./memory.md` (and matching `experiences/`) now so you do not forget "
+    + "rules or preferences. Re-reading memory takes only a moment; skipping it and building "
+    + "something nobody wants defeats the whole purpose. Clean up stale, duplicate, or useless "
+    + "entries (no need to reply to this reminder)."
   );
 }
 
 export function buildCloneMemoryTokenReminderPrompt(milestoneTokens: number): string {
   return (
     `[Memory Compliance Reminder] ${formatTokenMilestone(milestoneTokens)} new tokens in this session. `
-    + "Re-check `./memory.md` and matching `experiences/` to keep following your memory. "
-    + "Do not edit memory directly—report needed updates to the main bot in `/.local/clones` "
-    + "(no need to reply to this reminder)."
+    + "You MUST re-read `./memory.md` (and matching `experiences/`) now so you do not forget "
+    + "rules or preferences. Re-reading memory takes only a moment; skipping it and building "
+    + "something nobody wants defeats the whole purpose. Do not edit memory directly—report "
+    + "needed updates to the main bot in `/.local/clones` (no need to reply to this reminder)."
   );
 }
 
