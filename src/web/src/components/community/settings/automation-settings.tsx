@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAutomation } from "@/hooks/community/use-automation"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { getErrorMessage } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { isAbortError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import { tagColorClassName } from "@/lib/community/channels/tag-color"
@@ -238,7 +239,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className={control} onClick={async () => {
           const assert = source.capture()
-          try { assert(); await navigator.clipboard.writeText(result.secret); assert(); setCopyState("copied") } catch (cause) {
+          try { assert(); await copyTextToClipboard(result.secret); assert(); setCopyState("copied") } catch (cause) {
             if (!isAbortError(cause)) { try { assert(); setCopyState("error") } catch { return } }
           }
         }}><Copy className="size-4" />{copyState === "copied" ? "Copied" : "Copy code"}</Button>

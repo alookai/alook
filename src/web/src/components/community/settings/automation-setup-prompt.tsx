@@ -4,6 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
+import { copyTextToClipboard } from "@/lib/clipboard"
 
 const setupPrompt = "Read https://alook.ai/agent.md and help me set up Alook Automation. Ask what I want to automate, help me choose permissions and limits, and walk me through connecting it on my computer."
 
@@ -38,7 +39,7 @@ export function AutomationSetupPrompt() {
             copied={copyState === "copied"}
             onCopy={async () => {
               try {
-                await navigator.clipboard.writeText(setupPrompt)
+                await copyTextToClipboard(setupPrompt)
                 setCopyState("copied")
               } catch {
                 setCopyState("error")

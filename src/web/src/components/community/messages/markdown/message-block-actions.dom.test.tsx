@@ -369,6 +369,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
   it("Markdown Table uses one-click HTML+Markdown copy with check feedback, overflow-only Expand, and minimal Fullscreen modal", async () => {
     installControlledResizeObserver()
     const clipboardWrite = vi.fn().mockResolvedValue(undefined)
+    const clipboardWriteText = vi.fn().mockResolvedValue(undefined)
     const writtenItems: Array<Record<string, Blob>> = []
     class MockClipboardItem {
       data: Record<string, Blob>
@@ -380,7 +381,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     vi.stubGlobal("ClipboardItem", MockClipboardItem)
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
-      value: { write: clipboardWrite, writeText: vi.fn() },
+      value: { write: clipboardWrite, writeText: clipboardWriteText },
     })
 
     const tableMd = [
@@ -473,6 +474,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     })
 
     clipboardWrite.mockRejectedValueOnce(new Error("denied"))
+    clipboardWriteText.mockRejectedValueOnce(new Error("denied"))
     fireEvent.click(sheetCopyBtn)
     await waitFor(() => {
       expect(sheetCopyBtn).toHaveAttribute("aria-label", "Copy failed")

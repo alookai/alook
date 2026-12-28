@@ -49,6 +49,85 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   throw primaryError ?? new Error("Clipboard copy failed")
 }
 
+export async function copyRichTextToClipboard(payload: {
+  html: string
+  plainText: string
+}): Promise<void> {
+  if (
+    typeof navigator !== "undefined"
+    && typeof ClipboardItem !== "undefined"
+    && typeof navigator.clipboard?.write === "function"
+  ) {
+    try {
+      const item = new ClipboardItem({
+        "text/html": new Blob([payload.html], { type: "text/html" }),
+        "text/plain": new Blob([payload.plainText], { type: "text/plain" }),
+      })
+      await navigator.clipboard.write([item])
+      return
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error
+    }
+  }
+  await copyTextToClipboard(payload.plainText)
+}
+
+export function canWriteWebClipboardImage(): boolean {
+  return (
+    typeof navigator !== "undefined"
+    && typeof navigator.clipboard?.write === "function"
+    && typeof ClipboardItem !== "undefined"
+  )
+}
+
+export async function writePngBlobToWebClipboard(
+  blobOrPromise: Blob | Promise<Blob>,
+  assertActive?: () => void,
+): Promise<void> {
+  assertActive?.()
+  if (
+    typeof blobOrPromise === "object"
+    && blobOrPromise !== null
+    && "then" in blobOrPromise
+    && typeof blobOrPromise.then === "function"
+  ) {
+    let captureError: unknown = null
+    const trackedPromise = blobOrPromise.then(
+      (blob) => {
+        assertActive?.()
+        return blob
+      },
+      (error) => {
+        captureError = error
+        throw error
+      },
+    )
+    let item: ClipboardItem
+    try {
+      item = new ClipboardItem({ "image/png": trackedPromise })
+    } catch {
+      const blob = await trackedPromise
+      assertActive?.()
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])
+      return
+    }
+    try {
+      await Promise.all([
+        trackedPromise,
+        navigator.clipboard.write([item]),
+      ])
+    } catch (error) {
+      if (captureError !== null) throw captureError
+      throw error
+    }
+    return
+  }
+
+  await navigator.clipboard.write([
+    new ClipboardItem({ "image/png": blobOrPromise }),
+  ])
+}
+
 export async function copyTextWithFeedback(
   text: string,
   options: {

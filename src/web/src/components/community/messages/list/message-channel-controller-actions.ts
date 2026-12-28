@@ -3,6 +3,7 @@ import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   buildTextSelectionQuote,
   type ComposerQuoteInput,
@@ -200,8 +201,7 @@ export function createMessageActions({
         if (!message) return
         const content = selectedText ?? message.content ?? ""
         if (!content) return
-        if (!navigator.clipboard) return
-        try { await navigator.clipboard.writeText(content); original(); toast("Copied to clipboard") }
+        try { await copyTextToClipboard(content); original(); toast("Copied to clipboard") }
         catch (error) { if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original) }
       })()
     },

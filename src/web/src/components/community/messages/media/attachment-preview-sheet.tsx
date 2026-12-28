@@ -8,7 +8,7 @@ import { fetchAttachmentResponse } from "@/lib/file-save"
 import { UnauthorizedError } from "@/lib/errors"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { FileWarning } from "lucide-react";
-import { CircleCheck, Download, Loader2, RefreshCw } from "@/components/icons/lucide";
+import { CircleCheck, Download, Loader2, RefreshCw, Share2 } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
@@ -26,6 +26,7 @@ import {
   fileDownloadStatusText,
   useFileDownload,
 } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 
 export const CodePreview = createPreloadableLazy(
   () => import("./code-preview").then((module) => module.CodePreview),
@@ -82,7 +83,14 @@ const IDLE_STATE: PreviewState = { status: "idle", content: null, error: null }
 
 function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment }) {
   const download = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: "file",
+  })
   const statusText = fileDownloadStatusText(download.state)
+  const defaultLabel = transfer.preferSaveToFilesLabel ? "Save" : "Download"
   const Icon = download.state.status === "downloading"
     ? Loader2
     : (download.state.status === "saved" || download.state.status === "started")
@@ -92,18 +100,43 @@ function AttachmentPreviewDownload({ attachment }: { attachment: FileAttachment 
         : Download
 
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      data-testid={tid.attachmentPreviewDownload}
-      onClick={() => download.state.status === "downloading" ? download.cancel() : void download.start()}
-      aria-busy={download.state.status === "downloading"}
-      className="h-11 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground sm:h-7"
-    >
-      <Icon className={`size-3.5 ${download.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`} />
-      {download.state.status === "downloading" ? "Cancel download" : statusText ?? "Download"}
-    </Button>
+    <div className="flex w-full flex-nowrap items-center justify-end gap-2 sm:w-auto">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid={tid.attachmentPreviewDownload}
+        onClick={() => download.state.status === "downloading" ? download.cancel() : void download.start()}
+        aria-busy={download.state.status === "downloading"}
+        className={
+          "h-11 min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
+          + "disabled:text-muted-foreground sm:h-7 sm:flex-none"
+        }
+      >
+        <Icon className={`size-3.5 ${download.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`} />
+        <span>{download.state.status === "downloading" ? "Cancel" : statusText ?? defaultLabel}</span>
+      </Button>
+      {transfer.canShare && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid={tid.attachmentPreviewShare}
+          disabled={transfer.busyAction !== null}
+          aria-busy={transfer.busyAction === "share"}
+          onClick={() => { void transfer.share() }}
+          className={
+            "h-11 min-w-0 flex-1 disabled:cursor-not-allowed disabled:bg-muted "
+            + "disabled:text-muted-foreground sm:h-7 sm:flex-none"
+          }
+        >
+          {transfer.busyAction === "share"
+            ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+            : <Share2 className="size-3.5" />}
+          <span>Share</span>
+        </Button>
+      )}
+    </div>
   )
 }
 

@@ -19,6 +19,7 @@ import {
   useBotBugReport,
 } from "@/hooks/community/use-bot-bug-report"
 import { tid } from "@/lib/community/testids"
+import { copyTextToClipboard } from "@/lib/clipboard"
 
 type BugIdentity = { id: string; name: string }
 
@@ -50,7 +51,7 @@ function ReportIdCopy({ reportId }: { reportId: string }) {
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(reportId)
+      await copyTextToClipboard(reportId)
       setCopyStatus("copied")
     } catch {
       setCopyStatus("failed")

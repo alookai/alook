@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useBotImQrStatus } from "@/hooks/community/use-bot-webhooks"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { getErrorMessage } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
@@ -50,7 +51,7 @@ function useCopyText(sourceKey: string) {
     const assert = source.capture()
     try {
       assert()
-      await navigator.clipboard.writeText(text)
+      await copyTextToClipboard(text)
       assert()
       setCopyState("copied")
     } catch (cause) {

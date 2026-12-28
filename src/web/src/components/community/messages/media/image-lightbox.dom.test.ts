@@ -29,6 +29,10 @@ vi.mock("@/components/ui/dialog", () => ({
 
 import { ImageLightbox } from "./image-lightbox"
 import { computePaintedImageRect } from "./image-lightbox-layout"
+import {
+  resetTransferCapabilitiesForTest,
+  setTransferCapabilitiesOverrideForTest,
+} from "@/lib/transfer"
 
 function renderLightbox(image: React.ComponentProps<typeof ImageLightbox>["image"], onClose = vi.fn()) {
   return { renderer: render(React.createElement(ImageLightbox, { image, onClose })), onClose }
@@ -94,6 +98,7 @@ describe("ImageLightbox", () => {
   })
 
   afterEach(() => {
+    resetTransferCapabilitiesForTest()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -1132,6 +1137,48 @@ describe("ImageLightbox", () => {
     // Outside zoomed thumbnail (x=150) -> closes
     fireEvent.click(thumbnail, { clientX: 150, clientY: 250 })
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it("adapts lightbox toolbar actions to platform capabilities with zero dead buttons", () => {
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: false,
+      saveImageToPhotos: false,
+      saveVideoToPhotos: false,
+      saveToFiles: true,
+      shareText: false,
+      shareFile: false,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: false,
+    })
+    const { renderer: webLimited } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
+    expect(webLimited.queryByTestId(tid.lightboxCopyImage)).not.toBeInTheDocument()
+    expect(webLimited.queryByTestId(tid.lightboxSavePhotos)).not.toBeInTheDocument()
+    expect(webLimited.queryByTestId(tid.lightboxShare)).not.toBeInTheDocument()
+    expect(webLimited.getByRole("button", { name: "Download pic.png" })).toBeInTheDocument()
+    webLimited.unmount()
+
+    setTransferCapabilitiesOverrideForTest({
+      copyText: true,
+      copyImage: true,
+      saveImageToPhotos: true,
+      saveVideoToPhotos: true,
+      saveToFiles: true,
+      shareText: true,
+      shareFile: true,
+      maxFileBytes: 100 * 1024 * 1024,
+      maxCopyImageBytes: 10 * 1024 * 1024,
+      nativeMobileTransfer: true,
+    })
+    const { renderer: mobile } = renderLightbox({ originalUrl: "/pic.png", name: "pic.png" })
+    expect(mobile.getByTestId(tid.lightboxCopyImage)).toHaveAttribute("aria-label", "Copy pic.png")
+    expect(mobile.getByTestId(tid.lightboxSavePhotos)).toHaveAttribute("aria-label", "Save photo pic.png")
+    expect(mobile.getByTestId(tid.lightboxShare)).toHaveAttribute("aria-label", "Share pic.png")
+    expect(mobile.getByRole("button", { name: "Save file pic.png" })).toBeInTheDocument()
+    const closeBtn = mobile.getByRole("button", { name: "Close image preview" })
+    expect(closeBtn.previousElementSibling).toHaveAttribute("data-slot", "separator")
+    expect(closeBtn.previousElementSibling).toHaveAttribute("data-orientation", "vertical")
   })
 
 })

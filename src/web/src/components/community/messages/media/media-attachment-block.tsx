@@ -14,6 +14,7 @@ import {
   fileDownloadStatusText,
   useFileDownload,
 } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 
 type MediaKind = "audio" | "video"
 type MediaStatus = "idle" | "loading" | "ready" | "blocked" | "error"
@@ -37,6 +38,12 @@ export function MediaAttachmentBlock({
   const playbackActiveRef = useRef(false)
   const MediaIcon = mediaKind === "video" ? FileVideo : FileAudio
   const attachmentDownload = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: mediaKind === "video" ? "video" : "file",
+  })
   const downloadStatusText = attachmentDownload.state.status === "downloading" || attachmentDownload.state.status === "error"
     ? fileDownloadStatusText(attachmentDownload.state)
     : null
@@ -302,5 +309,11 @@ export function MediaAttachmentBlock({
     onOpen={status === "error" ? retryPlayer : startPlayback}
     onDownload={() => { void attachmentDownload.start() }}
     downloading={attachmentDownload.state.status === "downloading"}
+    downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+    onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
+    savingToPhotos={transfer.busyAction === "photos"}
+    saveToPhotosLabel={mediaKind === "video" ? "Save video" : undefined}
+    onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
+    sharing={transfer.busyAction === "share"}
   />
 }

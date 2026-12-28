@@ -10,6 +10,7 @@ import type { Attachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, findLightboxSourceRect, type FlightRect } from "@/lib/motion/lightbox-flight"
 import { useFileDownload } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import { attachmentImageFrameStyle, stickerImageFrameStyle } from "./attachment-layout"
 import { cn } from "@/lib/utils"
@@ -30,6 +31,12 @@ export function MessageImageAttachment({
   contextMenuDisabled?: boolean
 }) {
   const download = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: "image",
+  })
   const hoverCapable = useHoverCapable()
   const preloadMediaOverlays = useOptionalMediaOverlaysPreload()
   const saveMeme = useSaveAttachmentToMemes(attachment.id, attachment.url)
@@ -77,8 +84,21 @@ export function MessageImageAttachment({
         <AttachmentContextMenu
           attachmentName={attachment.name} trigger={frame}
           onOpen={!isSticker && onOpen ? () => onOpen(findLightboxSourceRect(sourceKey)) : undefined}
-          onDownload={!isSticker || !saveMeme.canSave ? () => { void download.start((r) => { if (r.status === "error") toast.error("Couldn’t save this attachment") }) } : undefined}
+          onDownload={!isSticker || !saveMeme.canSave
+            ? () => {
+                void download.start((receipt) => {
+                  if (receipt.status === "error") toast.error("Couldn’t save")
+                })
+              }
+            : undefined}
           downloading={download.state.status === "downloading"}
+          downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+          onCopyImage={!isSticker && transfer.canCopyImage ? () => { void transfer.copyImage() } : undefined}
+          copyingImage={transfer.busyAction === "copy"}
+          onSaveToPhotos={!isSticker && transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
+          savingToPhotos={transfer.busyAction === "photos"}
+          onShare={!isSticker && transfer.canShare ? () => { void transfer.share() } : undefined}
+          sharing={transfer.busyAction === "share"}
           onSaveToMemes={saveMeme.canSave ? saveMeme.save : undefined}
           savedToMemes={saveMeme.saved} savingToMemes={saveMeme.saving}
           allowTouchMenu={isSticker} disabled={contextMenuDisabled}

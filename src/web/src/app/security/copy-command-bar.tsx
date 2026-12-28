@@ -2,6 +2,7 @@
 
 import { Check, Copy, Terminal } from "lucide-react"
 import { useTransientState } from "@/hooks/use-transient-state"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import styles from "./security.module.css"
 
 export function CopyCommandBar({
@@ -16,7 +17,7 @@ export function CopyCommandBar({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(command)
+      await copyTextToClipboard(command)
       setCopiedState(true)
     } catch {
       setCopiedState(null)

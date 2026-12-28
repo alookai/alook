@@ -14,6 +14,7 @@ import { useOptionalMediaOverlaysPreload } from "@/stores/community/runtime"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { useFileDownload } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 import { captureFlightRect } from "@/lib/motion/lightbox-flight"
 import { cn } from "@/lib/utils"
 import { AttachmentContextMenu } from "./attachment-context-menu"
@@ -101,6 +102,12 @@ function StackCard({
   onReady?: () => void
 }) {
   const download = useFileDownload(item.attachment)
+  const transfer = useMediaTransfer({
+    url: item.attachment.url,
+    name: item.attachment.name,
+    contentType: item.attachment.contentType,
+    kind: "image",
+  })
   const saveMeme = useSaveAttachmentToMemes(item.attachment.id, item.attachment.url)
   const rest = IMAGE_STACK_REST_TRANSFORMS[slot] ?? IMAGE_STACK_REST_TRANSFORMS[IMAGE_STACK_REST_TRANSFORMS.length - 1]
   const isThrowingOut = throwPhase === "throw" && throwDirection !== null
@@ -189,10 +196,17 @@ function StackCard({
             onOpen={onOpen}
             onDownload={() => {
               void download.start((receipt) => {
-                if (receipt.status === "error") toast.error("Couldn’t save this attachment")
+                if (receipt.status === "error") toast.error("Couldn’t save")
               })
             }}
             downloading={download.state.status === "downloading"}
+            downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+            onCopyImage={transfer.canCopyImage ? () => { void transfer.copyImage() } : undefined}
+            copyingImage={transfer.busyAction === "copy"}
+            onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
+            savingToPhotos={transfer.busyAction === "photos"}
+            onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
+            sharing={transfer.busyAction === "share"}
             onSaveToMemes={saveMeme.canSave ? saveMeme.save : undefined}
             savedToMemes={saveMeme.saved}
             savingToMemes={saveMeme.saving}

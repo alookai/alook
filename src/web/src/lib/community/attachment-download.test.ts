@@ -3,7 +3,11 @@ import { createApplicationOwner, type ApplicationOwner } from "../application-ow
 import { fileDownloadKey, readFileDownloadState, resetFileDownloadsForTest, startFileDownload } from "../file-download"
 import { cancelFileDownload } from "../file-download"
 const service = vi.hoisted(() => ({ download: vi.fn() }))
-vi.mock("../file-save", () => ({ downloadUrl: service.download, fileSaveMessage: (r: { status: string }) => r.status }))
+vi.mock("../file-save", () => ({
+  FILE_SAVE_MAX_BYTES: 100 * 1024 * 1024,
+  downloadUrl: service.download,
+  fileSaveMessage: (r: { status: string }) => r.status,
+}))
 let owner: ApplicationOwner
 beforeEach(() => { owner = createApplicationOwner("viewer"); service.download.mockReset() })
 afterEach(() => { resetFileDownloadsForTest(owner); owner.queryClient.clear(); vi.useRealTimers() })

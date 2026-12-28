@@ -13,6 +13,7 @@ import {
 import { extractTableDataFromElement, tableDataToMarkdown } from "streamdown/core"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useTableScrollHints } from "@/hooks/community/use-message-block-actions"
+import { copyRichTextToClipboard } from "@/lib/clipboard"
 import { tid } from "@/lib/community/testids"
 import { MessageBlockSheetShell } from "./message-block-sheet-shell"
 
@@ -159,19 +160,9 @@ export function TableBlockSheet({
 
   async function copyTable(): Promise<boolean> {
     const table = tableRef.current
-    if (!table || typeof navigator === "undefined" || !navigator.clipboard) return false
+    if (!table) return false
     const markdown = tableDataToMarkdown(extractTableDataFromElement(table))
-    if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
-      const item = new ClipboardItem({
-        "text/html": new Blob([table.outerHTML], { type: "text/html" }),
-        "text/plain": new Blob([markdown], { type: "text/plain" }),
-      })
-      await navigator.clipboard.write([item])
-    } else if (typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(markdown)
-    } else {
-      throw new Error("Clipboard API unavailable")
-    }
+    await copyRichTextToClipboard({ html: table.outerHTML, plainText: markdown })
     return true
   }
 

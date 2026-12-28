@@ -3,7 +3,7 @@
 import { useState, type ReactElement } from "react"
 import { flushSync } from "react-dom"
 import { FolderOpen } from "lucide-react"
-import { Check, Download, Heart } from "@/components/icons/lucide"
+import { Check, Copy, Download, Heart, ImageDown, Share2 } from "@/components/icons/lucide"
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,6 +23,14 @@ export function AttachmentContextMenu({
   onOpen,
   onDownload,
   downloading,
+  downloadLabel = "Download",
+  onCopyImage,
+  copyingImage,
+  onSaveToPhotos,
+  savingToPhotos,
+  saveToPhotosLabel = "Save photo",
+  onShare,
+  sharing,
   onSaveToMemes,
   savedToMemes,
   savingToMemes,
@@ -34,6 +42,14 @@ export function AttachmentContextMenu({
   onOpen?: () => void
   onDownload?: () => void
   downloading?: boolean
+  downloadLabel?: string
+  onCopyImage?: () => void
+  copyingImage?: boolean
+  onSaveToPhotos?: () => void
+  savingToPhotos?: boolean
+  saveToPhotosLabel?: string
+  onShare?: () => void
+  sharing?: boolean
   onSaveToMemes?: () => void
   savedToMemes?: boolean
   savingToMemes?: boolean
@@ -41,7 +57,7 @@ export function AttachmentContextMenu({
   disabled?: boolean
 }) {
   const [touchInput, setTouchInput] = useState(false)
-  if (!onDownload && !onSaveToMemes) return trigger
+  if (!onDownload && !onSaveToMemes && !onCopyImage && !onSaveToPhotos && !onShare) return trigger
   const menuDisabled = disabled || (!allowTouchMenu && touchInput)
 
   return (
@@ -89,10 +105,28 @@ export function AttachmentContextMenu({
                 Open
               </ContextMenuItem>
             )}
+            {onCopyImage && (
+              <ContextMenuItem disabled={copyingImage} onClick={onCopyImage}>
+                <Copy aria-hidden className="size-4" />
+                Copy
+              </ContextMenuItem>
+            )}
+            {onSaveToPhotos && (
+              <ContextMenuItem disabled={savingToPhotos} onClick={onSaveToPhotos}>
+                <ImageDown aria-hidden className="size-4" />
+                {saveToPhotosLabel}
+              </ContextMenuItem>
+            )}
             <ContextMenuItem disabled={downloading} onClick={onDownload}>
               <Download aria-hidden className="size-4" />
-              Download
+              {downloadLabel}
             </ContextMenuItem>
+            {onShare && (
+              <ContextMenuItem disabled={sharing} onClick={onShare}>
+                <Share2 aria-hidden className="size-4" />
+                Share
+              </ContextMenuItem>
+            )}
           </>
         )}
         {onSaveToMemes && (

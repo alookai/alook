@@ -9,11 +9,15 @@ import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Check, ChevronLeftIcon, ChevronRightIcon, CircleCheck, Download, Heart, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
+import {
+  Check, ChevronLeftIcon, ChevronRightIcon, CircleCheck, Copy, Download,
+  Heart, ImageDown, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, Share2, XIcon,
+} from "@/components/icons/lucide";
 import { useSaveAttachmentToMemes } from "@/hooks/community/use-memes"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 import {
   computePaintedImageRect,
   type ImageDimensions,
@@ -68,9 +72,11 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     gestureRef.current = null
   }, [])
   const download = useFileDownload({ url: image.originalUrl, name: image.name })
+  const transfer = useMediaTransfer({ url: image.originalUrl, name: image.name, kind: "image" })
   const saveMeme = useSaveAttachmentToMemes(image.attachmentId, image.originalUrl)
   const downloading = download.state.status === "downloading"
   const downloadStatus = fileDownloadStatusText(download.state)
+  const downloadActionLabel = transfer.preferSaveToFilesLabel ? "Save file" : "Download"
   const { frameRef, view, reset, compensateScale, zoomIn, zoomOut, handlers } = useImageLightboxZoom(canInteract, {
     disableFitTouchPan: Boolean(onNavigate),
     onInteractionReset: clearRootInteraction,
@@ -261,12 +267,24 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         role="toolbar"
         aria-label="Image controls"
         data-closing={closing ? "true" : undefined}
-        className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-1 self-center rounded-lg border border-border bg-background p-1"
+        className={
+          "alook-lightbox-chrome relative z-20 flex max-w-full shrink-0 items-center gap-1 self-center "
+          + "rounded-lg border border-border bg-background p-1"
+        }
       >
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom out" disabled={!canInteract} onClick={zoomOut}><MinusIcon /></IconButton>
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
-        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!canInteract} onClick={zoomIn}><PlusIcon /></IconButton>
-        <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
+        <IconButton
+          variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
+          tooltip="Zoom out" disabled={!canInteract} onClick={zoomOut}
+        ><MinusIcon /></IconButton>
+        <IconButton
+          variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
+          tooltip="Fit image" disabled={!canInteract || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}
+        ><RotateCcwIcon /></IconButton>
+        <IconButton
+          variant="ghost" size="icon" className="hidden size-11 sm:inline-flex sm:size-9"
+          tooltip="Zoom in" disabled={!canInteract} onClick={zoomIn}
+        ><PlusIcon /></IconButton>
+        <Separator orientation="vertical" aria-hidden className="mx-0.5 hidden h-5 data-vertical:self-auto sm:block" />
         {saveMeme.canSave && (
           <IconButton
             variant="ghost" size="icon" data-testid={tid.lightboxSaveMeme} data-saved={saveMeme.saved ? "true" : "false"}
@@ -278,13 +296,39 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
             {saveMeme.saving ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : saveMeme.saved ? <Check /> : <Heart />}
           </IconButton>
         )}
+        {transfer.canCopyImage && (
+          <IconButton
+            variant="ghost" size="icon" data-testid={tid.lightboxCopyImage}
+            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "copy"}
+            aria-label={transfer.copied ? `Copied ${image.name}` : `Copy ${image.name}`}
+            tooltip={transfer.busyAction === "copy" ? "Copying…" : transfer.copied ? "Copied" : "Copy"}
+            onClick={() => { void transfer.copyImage() }}
+          >
+            {transfer.busyAction === "copy"
+              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+              : transfer.copied ? <Check /> : <Copy />}
+          </IconButton>
+        )}
+        {transfer.canSaveToPhotos && (
+          <IconButton
+            variant="ghost" size="icon" data-testid={tid.lightboxSavePhotos}
+            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "photos"}
+            aria-label={transfer.savedToPhotos ? `Saved ${image.name} to Photos` : `Save photo ${image.name}`}
+            tooltip={transfer.busyAction === "photos" ? "Saving…" : transfer.savedToPhotos ? "Saved to Photos" : "Save photo"}
+            onClick={() => { void transfer.saveToPhotos() }}
+          >
+            {transfer.busyAction === "photos"
+              ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+              : transfer.savedToPhotos ? <CircleCheck /> : <ImageDown />}
+          </IconButton>
+        )}
         <IconButton
           variant="ghost"
           size="icon"
           className="size-11 sm:size-9"
-          aria-label={downloading ? `Cancel download ${image.name}` : `Download ${image.name}`}
+          aria-label={downloading ? `Cancel ${image.name}` : `${downloadActionLabel} ${image.name}`}
           aria-busy={downloading}
-          tooltip={downloading ? "Cancel download" : downloadStatus ?? "Download"}
+          tooltip={downloading ? "Cancel" : downloadStatus ?? downloadActionLabel}
           onClick={() => {
             if (downloading) {
               download.cancel()
@@ -303,7 +347,19 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
                 ? <RefreshCw />
                 : <Download />}
         </IconButton>
+        {transfer.canShare && (
+          <IconButton
+            variant="ghost" size="icon" data-testid={tid.lightboxShare}
+            className="size-11 sm:size-9" disabled={transfer.busyAction !== null} aria-busy={transfer.busyAction === "share"}
+            aria-label={`Share ${image.name}`}
+            tooltip={transfer.busyAction === "share" ? "Sharing…" : "Share"}
+            onClick={() => { void transfer.share() }}
+          >
+            {transfer.busyAction === "share" ? <Loader2 className="animate-spin motion-reduce:animate-none" /> : <Share2 />}
+          </IconButton>
+        )}
         <span role="status" className="sr-only">{downloadStatus}</span>
+        <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" tooltip="Close" onClick={onClose}><XIcon /></IconButton>
       </div>
       <div

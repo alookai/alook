@@ -30,6 +30,7 @@ import {
   fileDownloadStatusText,
   useFileDownload,
 } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 import "./video-attachment.css"
 
 const panePreviewLazy = createPreloadableLazy(
@@ -71,6 +72,12 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   const hoverCapable = useHoverCapable()
   const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
   const download = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: "video",
+  })
   const rawPosterUrl = attachment.thumbnailUrl?.trim() || undefined
   const fallbackPosterUrl = mediaEdgeFallbackUrl(rawPosterUrl)
   const step = rawPosterUrl && posterStep?.raw === rawPosterUrl ? posterStep.step : null
@@ -125,7 +132,13 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
       <>
         <AttachmentContextMenu attachmentName={attachment.name} trigger={card} disabled={contextMenuDisabled}
           onOpen={() => setIntent({ mode: "expand", clickedAt: analyticsNowMs() })}
-          onDownload={() => { void download.start() }} downloading={download.state.status === "downloading"} />
+          onDownload={() => { void download.start() }} downloading={download.state.status === "downloading"}
+          downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+          onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
+          savingToPhotos={transfer.busyAction === "photos"}
+          saveToPhotosLabel="Save video"
+          onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
+          sharing={transfer.busyAction === "share"} />
         {download.state.status === "error" && (
           <div className="alook-video-download-error" role="alert">
             <span>{fileDownloadStatusText(download.state)}</span>
@@ -199,6 +212,12 @@ function FileAttachmentCard({
       })
     : onPreview
   const download = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: "file",
+  })
   const Icon = CATEGORY_ICONS[presentation.category]
   const hasUrl = attachment.url.trim().length > 0
   const canPreview = hasUrl && presentation.previewKind !== null && !!preview
@@ -286,6 +305,9 @@ function FileAttachmentCard({
       onOpen={canPreview ? () => preview(attachment) : undefined}
       onDownload={() => { if (hasUrl) void download.start() }}
       downloading={download.state.status === "downloading"}
+      downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+      onShare={hasUrl && transfer.canShare ? () => { void transfer.share() } : undefined}
+      sharing={transfer.busyAction === "share"}
     />
   )
 }

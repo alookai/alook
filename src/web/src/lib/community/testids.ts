@@ -61,6 +61,9 @@ export const tid = {
   memeTile: (memeId: string) => `community-meme-tile-${memeId}`,
   attachmentSaveMeme: "community-attachment-save-meme",
   lightboxSaveMeme: "community-lightbox-save-meme",
+  lightboxCopyImage: "community-lightbox-copy-image",
+  lightboxSavePhotos: "community-lightbox-save-photos",
+  lightboxShare: "community-lightbox-share",
   composerAccessoryRail: "community-composer-accessory-rail",
   scrollToPresent: "community-scroll-to-present",
   messageSelectionToolbar: "community-message-selection-toolbar",
@@ -535,6 +538,7 @@ export const tid = {
   attachmentCard: (name: string) => `community-attachment-card-${name}`,
   attachmentPreviewSheet: "community-attachment-preview-sheet",
   attachmentPreviewDownload: "community-attachment-preview-download",
+  attachmentPreviewShare: "community-attachment-preview-share",
   attachmentPreviewContent: "community-attachment-preview-content",
   pdfPreview: "community-pdf-preview",
   pdfPreviewStatus: "community-pdf-preview-status",
@@ -582,6 +586,7 @@ export const tid = {
     `message-share-image-${msgId}-${index}`,
   messageShareCopy: `community-message-share-copy`,
   messageShareSave: `community-message-share-save`,
+  messageShareOut: `community-message-share-out`,
   threadIndicator: (msgId: string) => `community-thread-indicator-${msgId}`,
   get threadSplit() {
     return "community-thread-split" as const

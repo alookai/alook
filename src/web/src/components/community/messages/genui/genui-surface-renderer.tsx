@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { validateGenUiSource } from "@alook/shared/genui-parser"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { copyTextWithFeedback } from "@/lib/clipboard"
 import { registerAccountCacheResetHook } from "@/lib/community/account-cache-lifecycle"
 import { evaluateGenUiProgram, type GenUiHostCapabilities } from "@/lib/community/genui/evaluator"
 import { useGenUiSurfaceState } from "@/lib/community/genui/state"
@@ -154,11 +155,10 @@ export function GenUiSurfaceRenderer({
         .finally(() => { inFlightReplies.delete(replyKey) })
     },
     copy: (text: string) => {
-      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Could not copy to clipboard"))
-      } else {
-        toast.success("Copied")
-      }
+      void copyTextWithFeedback(text, {
+        onSuccess: () => toast.success("Copied"),
+        onError: () => toast.error("Could not copy to clipboard"),
+      })
     },
     toast: (message: string, tone = "info") => {
       if (tone === "success") toast.success(message)

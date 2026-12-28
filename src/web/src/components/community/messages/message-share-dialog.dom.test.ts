@@ -14,6 +14,7 @@ import {
 import type { RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { formatMessageTime } from "@/lib/community/format-time"
+import { resetTransferCapabilitiesForTest } from "@/lib/transfer"
 
 const profileState = vi.hoisted(() => ({ map: new Map<string, Record<string, unknown>>() }))
 const componentMocks = vi.hoisted(() => ({
@@ -78,10 +79,10 @@ vi.mock("./markdown/message-body", () => ({
   },
 }))
 vi.mock("@/components/ui/button", () => ({
-  Button: ({ variant: _variant, size: _size, ...props }: React.ComponentProps<"button"> & {
+  Button: ({ variant, size: _size, ...props }: React.ComponentProps<"button"> & {
     variant?: string
     size?: string
-  }) => React.createElement("button", props),
+  }) => React.createElement("button", { ...props, "data-variant": variant ?? "default" }),
 }))
 vi.mock("@/components/ui/dialog", () => {
   const Passthrough = ({ children }: { children?: React.ReactNode }) => children
@@ -177,12 +178,23 @@ function installWebClipboard(write = vi.fn().mockResolvedValue(undefined)) {
   return write
 }
 
-function installMobileNative(invoke: ReturnType<typeof vi.fn>) {
+function installMobileNative(
+  invoke: (...args: any[]) => unknown,
+  capabilities?: Record<string, unknown>,
+) {
+  const routed = vi.fn((command: string, ...rest: unknown[]) => {
+    if (command === "mobile_transfer_capabilities") {
+      if (capabilities) return Promise.resolve(capabilities)
+      return Promise.reject(new Error("Command mobile_transfer_capabilities not found"))
+    }
+    return invoke(command, ...rest)
+  })
   Object.defineProperty(window, "__TAURI__", {
     configurable: true,
-    value: { core: { invoke } },
+    value: { core: { invoke: routed } },
   })
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone")
+  return routed
 }
 
 beforeEach(() => {
@@ -204,6 +216,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetTransferCapabilitiesForTest()
   Reflect.deleteProperty(window, "__TAURI__")
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -211,6 +224,7 @@ afterEach(() => {
 
 describe("MessageShareDialog session lifecycle", () => {
   it("keeps export actions disabled until the immutable preview is ready", async () => {
+    installWebClipboard()
     const preparation = deferred<ReturnType<typeof preparedFrom>>()
     sessionMocks.prepare.mockReturnValueOnce(preparation.promise)
     const renderer = renderMessage()
@@ -219,7 +233,7 @@ describe("MessageShareDialog session lifecycle", () => {
     expect(renderer.container.querySelector("[data-share-card-source]")).not.toBeNull()
     expect(renderer.container.querySelector("[data-share-card]")).toBeNull()
     expect(buttonWithText(renderer.container, "Download").disabled).toBe(true)
-    expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(true)
+    expect(buttonWithText(renderer.container, "Copy").disabled).toBe(true)
 
     await act(async () => preparation.resolve(preparedFrom(
       sessionMocks.prepare.mock.calls[0]![0] as HTMLElement,
@@ -228,7 +242,18 @@ describe("MessageShareDialog session lifecycle", () => {
     await waitFor(() => expect(renderer.container.querySelector("[data-share-card-source]")).toBeNull())
     expect(renderer.container.querySelector("[data-share-card]")).not.toBeNull()
     expect(buttonWithText(renderer.container, "Download").disabled).toBe(false)
-    expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(false)
+    expect(buttonWithText(renderer.container, "Copy").disabled).toBe(false)
+  })
+
+  it("hides Copy and Share on browsers lacking ClipboardItem and Web Share", async () => {
+    vi.stubGlobal("ClipboardItem", undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined })
+    Object.defineProperty(navigator, "share", { configurable: true, value: undefined })
+    const renderer = await renderReady()
+
+    expect(buttonWithText(renderer.container, "Download")).toBeTruthy()
+    expect(renderer.container.querySelector(`[data-testid="${tid.messageShareCopy}"]`)).toBeNull()
+    expect(renderer.container.querySelector(`[data-testid="${tid.messageShareOut}"]`)).toBeNull()
   })
 
   it("renders message context and an inline brand SVG in the prepared preview", async () => {
@@ -285,13 +310,14 @@ describe("MessageShareDialog session lifecycle", () => {
   })
 
   it("shows a typed preparation error and retries from the source tree", async () => {
+    installWebClipboard()
     sessionMocks.prepare
       .mockRejectedValueOnce(new ShareImageSessionError("assets", true))
       .mockImplementationOnce(async (source: HTMLElement) => preparedFrom(source))
     const renderer = renderMessage()
 
     await waitFor(() => expect(renderer.container.textContent).toContain("preparing images took too long"))
-    expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(true)
+    expect(buttonWithText(renderer.container, "Copy").disabled).toBe(true)
 
     await act(async () => buttonWithText(renderer.container, "Retry").click())
     await waitFor(() => expect(renderer.container.querySelector("[data-share-card]")).not.toBeNull())
@@ -721,8 +747,8 @@ describe("MessageShareDialog exports", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }))
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Copied"))
     await act(async () => buttonWithText(renderer.container, "Download").click())
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Download started"))
 
@@ -744,14 +770,14 @@ describe("MessageShareDialog exports", () => {
     sessionMocks.capture.mockRejectedValueOnce(new ShareImageSessionError("rasterize", true))
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
       "Couldn't generate image — rendering the image took too long",
     ))
     const item = write.mock.calls[0]?.[0]?.[0] as ClipboardItemStub | undefined
     await expect(item?.items["image/png"]).rejects.toMatchObject({ stage: "rasterize", timedOut: true })
     expect(toast.success).not.toHaveBeenCalled()
-    expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(false)
+    expect(buttonWithText(renderer.container, "Copy").disabled).toBe(false)
   })
 
   it("aborts an active export and rejects late clipboard bytes after close", async () => {
@@ -765,7 +791,7 @@ describe("MessageShareDialog exports", () => {
     })
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     const dialogProps = componentMocks.dialogProps.mock.calls.at(-1)?.[0] as {
       onOpenChange: (open: boolean) => void
     }
@@ -783,8 +809,8 @@ describe("MessageShareDialog exports", () => {
     const invoke = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>(() => native.promise)
     installMobileNative(invoke)
     const renderer = await renderReady()
-    const copy = buttonWithText(renderer.container, "Copy image")
-    const save = buttonWithText(renderer.container, "Save image")
+    const copy = buttonWithText(renderer.container, "Copy")
+    const save = buttonWithText(renderer.container, "Save")
 
     await act(async () => copy.click())
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
@@ -800,14 +826,62 @@ describe("MessageShareDialog exports", () => {
       status: "copied",
       destination: "clipboard",
     }))
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Copied"))
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it("shows Share button on native mobile binaries in a single outline/primary row and hides it on legacy binaries", async () => {
+    const legacyInvoke = vi.fn()
+    installMobileNative(legacyInvoke)
+    const legacyRenderer = await renderReady()
+    expect(legacyRenderer.container.querySelector(`[data-testid="${tid.messageShareOut}"]`)).toBeNull()
+    legacyRenderer.unmount()
+
+    resetTransferCapabilitiesForTest()
+    const nativeInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "file_save_begin") return { attemptId: (args!.payload as { attemptId: string }).attemptId }
+      if (cmd === "file_save_write_chunk") {
+        const p = args!.payload as { attemptId: string; sequence: number; offset: number; data: string }
+        return { attemptId: p.attemptId, sequence: p.sequence + 1, bytes: p.offset + Buffer.from(p.data, "base64").byteLength }
+      }
+      if (cmd === "file_save_commit_action") {
+        const p = args!.payload as { attemptId: string; bytes: number; action: string }
+        expect(p.action).toBe("share_out")
+        return {
+          attemptId: p.attemptId, status: "started", name: "alook-message-Alice.png",
+          mime: "image/png", bytes: p.bytes, sha256: "d".repeat(64), destination: "share",
+        }
+      }
+      throw new Error(`unexpected ${cmd}`)
+    })
+    installMobileNative(nativeInvoke, {
+      saveToPhotos: true, saveVideoToPhotos: true, saveToFiles: true, shareOut: true, copyImage: true,
+    })
+    const renderer = await renderReady()
+    const shareButton = await waitFor(() => {
+      const btn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareOut}"]`)
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    const saveButton = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareSave}"]`)!
+    const copyButton = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareCopy}"]`)!
+    expect(saveButton.dataset.variant).toBe("outline")
+    expect(shareButton.dataset.variant).toBe("outline")
+    expect(copyButton.dataset.variant).toBe("default")
+    expect(saveButton.textContent).toBe("Save")
+    expect(shareButton.textContent).toBe("Share")
+    expect(copyButton.textContent).toBe("Copy")
+    expect(saveButton.parentElement?.className).toContain("flex-nowrap")
+    expect(saveButton.className).toContain("flex-1")
+    expect(saveButton.className).toContain("sm:flex-none")
+    await act(async () => shareButton.click())
+    await waitFor(() => expect(nativeInvoke).toHaveBeenCalledWith("file_save_commit_action", expect.anything()))
   })
 
   it.each([
     ["photos", "Saved to Photos"],
     ["pictures", "Saved to Pictures/Alook"],
-    ["document", "Image saved"],
+    ["document", "Saved"],
   ] as const)("maps the mobile %s receipt to exact save feedback", async (destination, feedback) => {
     const invoke = vi.fn(async (_command: string, _args: { pngBase64: string }, options: {
       headers: Record<string, string>
@@ -819,7 +893,7 @@ describe("MessageShareDialog exports", () => {
     installMobileNative(invoke)
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Save image").click())
+    await act(async () => buttonWithText(renderer.container, "Save").click())
 
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(invoke.mock.calls[0]![0]).toBe("mobile_share_image_save")
@@ -834,12 +908,12 @@ describe("MessageShareDialog exports", () => {
     installMobileNative(invoke)
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Save image").click())
+    await act(async () => buttonWithText(renderer.container, "Save").click())
 
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
-    expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(false)
-    expect(buttonWithText(renderer.container, "Save image").disabled).toBe(false)
+    expect(buttonWithText(renderer.container, "Copy").disabled).toBe(false)
+    expect(buttonWithText(renderer.container, "Save").disabled).toBe(false)
   })
 
   it("shows mobile permission and oversize failures without success", async () => {
@@ -847,25 +921,22 @@ describe("MessageShareDialog exports", () => {
     installMobileNative(denied)
     let renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Save image").click())
+    await act(async () => buttonWithText(renderer.container, "Save").click())
     expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't save image — allow Photos access in Settings",
+      "Couldn’t save — allow Photos access in Settings",
     )
     expect(toast.success).not.toHaveBeenCalled()
 
     renderer.unmount()
     vi.mocked(toast.error).mockReset()
     const invoke = vi.fn()
-    Object.defineProperty(window, "__TAURI__", {
-      configurable: true,
-      value: { core: { invoke } },
-    })
+    installMobileNative(invoke)
     sessionMocks.capture.mockResolvedValueOnce({
       type: "image/png",
       size: 10 * 1024 * 1024 + 1,
     } as Blob)
     renderer = await renderReady()
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     expect(toast.error).toHaveBeenCalledWith("Image is too large — select fewer messages")
     expect(toast.success).not.toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalled()
@@ -876,8 +947,8 @@ describe("MessageShareDialog exports", () => {
     const invoke = vi.fn<(...args: unknown[]) => Promise<Record<string, unknown>>>(() => native.promise)
     installMobileNative(invoke)
     const renderer = await renderReady()
-    const copy = buttonWithText(renderer.container, "Copy image")
-    const save = buttonWithText(renderer.container, "Save image")
+    const copy = buttonWithText(renderer.container, "Copy")
+    const save = buttonWithText(renderer.container, "Save")
 
     act(() => {
       copy.click()
@@ -900,7 +971,7 @@ describe("MessageShareDialog exports", () => {
     installMobileNative(invoke)
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Save image").click())
+    await act(async () => buttonWithText(renderer.container, "Save").click())
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
     const dialogProps = componentMocks.dialogProps.mock.calls.at(-1)?.[0] as {
       onOpenChange: (open: boolean) => void
@@ -919,8 +990,8 @@ describe("MessageShareDialog exports", () => {
   })
 
   it.each([
-    ["Copy", "Download", "Image copied to clipboard"],
-    ["Download", "Copy image", "Download started"],
+    ["Copy", "Download", "Copied"],
+    ["Download", "Copy", "Download started"],
   ] as const)("keeps %s as first winner when %s overlaps", async (first, second, feedback) => {
     const rendered = deferred<Blob>()
     sessionMocks.capture.mockReturnValueOnce(rendered.promise)
@@ -931,7 +1002,7 @@ describe("MessageShareDialog exports", () => {
       revokeObjectURL: vi.fn(),
     }))
     const renderer = await renderReady()
-    const firstButton = buttonWithText(renderer.container, first === "Copy" ? "Copy image" : first)
+    const firstButton = buttonWithText(renderer.container, first)
     const secondButton = buttonWithText(renderer.container, second)
 
     act(() => {
@@ -961,12 +1032,12 @@ describe("MessageShareDialog exports", () => {
     }))
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
-      "Couldn't copy image — try Download instead",
+      "Couldn’t copy — try Download instead",
     ))
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Copied"))
 
     expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
     expect(write).toHaveBeenCalledTimes(2)
@@ -985,7 +1056,7 @@ describe("MessageShareDialog exports", () => {
     const write = installWebClipboard()
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     renderer.unmount()
     await act(async () => rendered.resolve(new Blob(["late"], { type: "image/png" })))
 
@@ -1000,7 +1071,7 @@ describe("MessageShareDialog exports", () => {
     installWebClipboard(vi.fn(() => write.promise))
     const renderer = await renderReady()
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
     await waitFor(() => expect(navigator.clipboard.write).toHaveBeenCalledTimes(1))
     const dialogProps = componentMocks.dialogProps.mock.calls.at(-1)?.[0] as {
       onOpenChange: (open: boolean) => void
@@ -1099,8 +1170,8 @@ describe("MessageShareDialog exports", () => {
     expect(body.querySelectorAll("mark[data-hl]")).toHaveLength(1)
     expect(body.querySelector("mark[data-hl]")?.textContent).toBe("Highlight")
 
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    await act(async () => buttonWithText(renderer.container, "Copy").click())
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Copied"))
     expect(write).toHaveBeenCalledTimes(1)
     expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
     expect((sessionMocks.capture.mock.calls[0]![0] as HTMLElement).dataset.shareCardWidth).toBe("560")

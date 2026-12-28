@@ -3,6 +3,7 @@
 import type { ComponentPropsWithoutRef, MouseEvent } from "react"
 import { isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import {
   EXTERNAL_LINK_OPEN_ERROR,
   isAllowedExternalLinkUrl,
@@ -52,11 +53,7 @@ export async function copyMessageExternalLink(
 ): Promise<boolean> {
   const onSuccess = options.onSuccess ?? (() => toast(MESSAGE_EXTERNAL_LINK_COPY_SUCCESS))
   const onError = options.onError ?? (() => toast.error(MESSAGE_EXTERNAL_LINK_COPY_ERROR))
-  const writeText = options.writeText === undefined
-    ? typeof navigator === "undefined"
-      ? null
-      : navigator.clipboard?.writeText.bind(navigator.clipboard) ?? null
-    : options.writeText
+  const writeText = options.writeText === undefined ? copyTextToClipboard : options.writeText
 
   if (!isAllowedExternalLinkUrl(target.href) || !writeText) {
     onError()
