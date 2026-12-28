@@ -59,6 +59,7 @@ function clearChannelTransientState(
   }
   if (serverId) void registry.queryClient.invalidateQueries({ queryKey: communityKeys.forumSidebarThreads(serverId), exact: true })
   if (channelIds.size === 0) return
+  registry.runtime.ws.actions.deleteChannelTitles(channelIds)
   for (const entry of registry.runtime.messageStream.get().entries.values()) {
     if (channelIds.has(entry.scope.id)) registry.runtime.messageStream.actions.removeScope(entry.scope)
   }

@@ -20,6 +20,7 @@ type RunningOwnedBot = BotSummary & {
 const absentRuntimeStore = createStore({
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
   channelAccessScopes: new Map<string, { revoked?: boolean }>(),
+  botRuntimeHydrated: false,
 })
 
 function resolveRunningOwnedBots(
@@ -27,6 +28,7 @@ function resolveRunningOwnedBots(
   profilesByUserId: ReadonlyMap<string, CommunityProfile>,
   botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>,
   channelAccessScopes: ReadonlyMap<string, { revoked?: boolean }>,
+  botRuntimeHydrated: boolean,
 ): RunningOwnedBot[] {
   return bots.flatMap((bot) => {
     if (!bot.isActive) return []
@@ -36,6 +38,7 @@ function resolveRunningOwnedBots(
       profile,
       profile?.presence ?? bot.presence,
       ownedRuntime,
+      botRuntimeHydrated,
     )
     const hasWorkingClone = Boolean(
       ownedRuntime?.online
@@ -62,9 +65,16 @@ export function useRunningOwnedBots() {
   const wsStore = botIds.length > 0 ? (registry?.runtime.ws ?? absentRuntimeStore) : absentRuntimeStore
   const botRuntimeById = useSelector(wsStore, (state) => state.botRuntimeById)
   const channelAccessScopes = useSelector(wsStore, (state) => state.channelAccessScopes)
+  const botRuntimeHydrated = useSelector(wsStore, (state) => state.botRuntimeHydrated)
   const runningBots = useMemo(
-    () => resolveRunningOwnedBots(botsQuery.bots, profilesByUserId, botRuntimeById, channelAccessScopes),
-    [botsQuery.bots, profilesByUserId, botRuntimeById, channelAccessScopes],
+    () => resolveRunningOwnedBots(
+      botsQuery.bots,
+      profilesByUserId,
+      botRuntimeById,
+      channelAccessScopes,
+      botRuntimeHydrated,
+    ),
+    [botsQuery.bots, profilesByUserId, botRuntimeById, channelAccessScopes, botRuntimeHydrated],
   )
   return {
     runningBots,

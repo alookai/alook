@@ -840,4 +840,152 @@ describe("applyStreamEvent reducer", () => {
     expect(s.bots.b1?.runtimeConfigRevision).toBe(4)
     expect(s.bots.b1?.statusText).toBe("ok")
   })
+
+  it(
+    "handles P1-9 bot reducer drift: machine.removed cascade, presence clear, snapshot sync, and bots refresh",
+    async () => {
+    const fx = makeFixtures()
+    const botA: AlookStateBot = {
+      ...fx.bot,
+      id: "b_a",
+      machineId: "mach1",
+      isActive: true,
+      presence: "online",
+      statusEmoji: "⚡",
+      statusText: "Working",
+    }
+    const botCustom: AlookStateBot = {
+      ...fx.bot,
+      id: "b_custom",
+      machineId: "mach2",
+      isActive: true,
+      presence: "online",
+      statusEmoji: "🎨",
+      statusText: "Designing",
+    }
+    const botPaused: AlookStateBot = {
+      ...fx.bot,
+      id: "b_paused",
+      machineId: "mach2",
+      isActive: false,
+      presence: "offline",
+      statusEmoji: null,
+      statusText: null,
+    }
+    let s: AlookStateSnapshot = {
+      ...baseState(),
+      bots: { b_a: botA, b_custom: botCustom, b_paused: botPaused },
+    }
+
+    // 1. presence.update(false) clears stale active statusText while preserving custom status.
+    s = apply(s, { type: "community:presence.update", userId: "b_a", online: false }).state
+    expect(s.bots.b_a).toMatchObject({ presence: "offline", statusEmoji: null, statusText: null })
+    s = apply(s, { type: "community:presence.update", userId: "b_custom", online: false }).state
+    expect(s.bots.b_custom).toMatchObject({
+      presence: "offline",
+      statusEmoji: "🎨",
+      statusText: "Designing",
+    })
+
+    // 2. presence.snapshot syncs s.bots[id].presence and clears stale statusText when omitted from botStatuses.
+    s = {
+      ...s,
+      bots: {
+        ...s.bots,
+        b_a: { ...botA, presence: "offline", statusEmoji: "🧠", statusText: "Thinking" },
+        b_custom: { ...botCustom, presence: "online", statusEmoji: "🎨", statusText: "Designing" },
+      },
+    }
+    s = apply(s, {
+      type: "community:presence.snapshot",
+      scope: "direct",
+      onlineUserIds: ["b_a"],
+      scopeUserIds: ["b_a", "b_custom"],
+      botStatuses: [],
+    }).state
+    expect(s.bots.b_a).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+    expect(s.bots.b_custom).toMatchObject({
+      presence: "offline",
+      statusEmoji: "🎨",
+      statusText: "Designing",
+    })
+
+    // 3. machine.removed cascade-removes bots bound to that machine and requests refresh: "bots".
+    const removedRes = apply(s, { type: "community:machine.removed", machineId: "mach1" })
+    expect(removedRes.refresh).toBe("bots")
+    expect(removedRes.state.machines.mach1).toBeUndefined()
+    expect(removedRes.state.bots.b_a).toBeUndefined()
+    expect(removedRes.state.bots.b_custom).toBeDefined()
+    s = removedRes.state
+
+    // 4. bot.model_changed and bot.runtime_snapshot/update request refresh: "bots" for lifecycle changes.
+    const modelRes = apply(s, {
+      type: "community:bot.model_changed",
+      botId: "b_custom",
+      runtimeConfigRevision: 7,
+    })
+    expect(modelRes.refresh).toBe("bots")
+    expect(modelRes.state.bots.b_custom?.runtimeConfigRevision).toBe(7)
+
+    const snapNew = apply(s, {
+      type: "community:bot.runtime_snapshot",
+      bots: [{ botId: "b_brand_new", machineId: "mach2", online: true, state: "idle", clones: [] }],
+    })
+    expect(snapNew.refresh).toBe("bots")
+
+    const reactivated = apply(s, {
+      type: "community:bot.runtime_update",
+      bots: [{ botId: "b_paused", machineId: "mach2", online: true, state: "idle", clones: [] }],
+    })
+    expect(reactivated.refresh).toBe("bots")
+    expect(reactivated.state.bots.b_paused?.presence).toBe("online")
+
+    const removedRuntime = apply(
+      {
+        ...s,
+        bots: {
+          ...s.bots,
+          b_custom: { ...botCustom, presence: "online", statusEmoji: "⚡", statusText: "Working" },
+        },
+      },
+      { type: "community:bot.runtime_update", bots: [], removedBotIds: ["b_custom"] },
+    )
+    expect(removedRuntime.refresh).toBe("bots")
+    expect(removedRuntime.state.bots.b_custom).toMatchObject({
+      presence: "offline",
+      statusEmoji: null,
+      statusText: null,
+    })
+
+    // 5. End-to-end createAlookState executes refresh: "bots" via GET /api/community/bots.
+    let botsFetchCount = 0
+    const { fetcher } = createMockFetch({
+      "/api/community/bots": () => {
+        botsFetchCount += 1
+        return jsonRes({
+          bots: botsFetchCount === 1
+            ? [botA]
+            : [{ ...botA, name: "Helper-Updated" }],
+        })
+      },
+    })
+    const liveState = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+    try {
+      await liveState.start()
+      await flush()
+      expect(botsFetchCount).toBe(1)
+      const ws = FakeSocket.instances.at(-1)!
+      ws.emitAuthOk()
+      ws.emitEvent({
+        type: "community:bot.model_changed",
+        botId: "b_a",
+        runtimeConfigRevision: 2,
+      })
+      await flush()
+      expect(botsFetchCount).toBe(2)
+      expect(liveState.getSnapshot().bots.b_a?.name).toBe("Helper-Updated")
+    } finally {
+      liveState.close()
+    }
+  })
 })

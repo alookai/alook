@@ -487,6 +487,10 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     const [foregroundResult] = await Promise.allSettled([foregroundPromise, refetchWedged])
     if (foregroundResult.status === "rejected") throw foregroundResult.reason
   }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
+  const handleValidated = useCallback(() => {
+    if (!isCurrentActiveViewer() || !authenticatedRef.current) return
+    sendBotRuntimeResync()
+  }, [isCurrentActiveViewer, sendBotRuntimeResync])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
@@ -496,6 +500,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     onInitialAuthenticated: reconcileInitialMessages,
     onForeground: reconcileForeground,
     onNetworkChange: handleNetworkChange,
+    onValidated: handleValidated,
     onConnectionStateChange: handleConnectionStateChange,
   })
   useLayoutEffect(() => {

@@ -204,7 +204,12 @@ export function renderBotListView(
                   const runtime = controller.botRuntimeById?.get(bot.id)
                   const presence = controller.profilesByUserId.get(bot.id)?.presence ?? bot.presence
                   if (bot.isActive === undefined && !runtime) return presence === "online"
-                  return resolveOwnedBotOnlineState(bot, presence, runtime).online
+                  return resolveOwnedBotOnlineState(
+                    bot,
+                    presence,
+                    runtime,
+                    controller.botRuntimeHydrated,
+                  ).online
                 }
                 const onlineBots = controller.bots.filter(isBotOnline).length
                 const offlineBots = controller.bots.length - onlineBots

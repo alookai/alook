@@ -61,7 +61,8 @@ const allBotSurfaceKeys = () => botSurfaceKeys()
 const botIdSurfaceKeys = ({ id }: { id: string }) => botSurfaceKeys(id)
 const botAvatarSurfaceKeys = ({ botId }: { botId: string }) => botSurfaceKeys(botId)
 const botAuditKeys = ({ id }: { id: string }) => [communityKeys.botAuditLog(id), communityKeys.botAuditPreview(id), communityKeys.botWakeTriggers(id)]
-const noBotKeys = () => []
+const botResetKeys = ({ id }: { id: string }) => [...botAuditKeys({ id }), communityKeys.bots()]
+const botListKeys = () => [communityKeys.bots()]
 
 function useBotCommand<TInput extends BotViewInput, TResult>(kind: string, execute: (input: TInput, context: BotCommandContext) => Promise<TResult>, keys: (input: TInput) => QueryKey[]) {
   const client = useQueryClient(), origin = useBotMutationOrigin()
@@ -247,7 +248,7 @@ export function useResetBotSession() {
   const native = useBotCommand<BotIdInput, ResetBotSessionResult>(
     "reset-command",
     ({ id }, context) => context.run((options) => webSdk.bots.resetSession(id, options)),
-    botAuditKeys,
+    botResetKeys,
   )
   return useBotIdFacade<ResetBotSessionResult>(native)
 }
@@ -257,7 +258,7 @@ export function useResetMachineAgents() {
   const native = useBotCommand<BotIdInput, ResetMachineAgentsResult>(
     "machine-reset-command",
     ({ id }, context) => context.run((options) => webSdk.machines.resetAgents(id, options)),
-    noBotKeys,
+    botListKeys,
   )
   return useBotIdFacade<ResetMachineAgentsResult>(native)
 }

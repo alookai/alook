@@ -44,6 +44,7 @@ export type BotListController = {
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   botContextUsageById?: ReadonlyMap<string, BotContextUsage>
   botRuntimeById?: ReadonlyMap<string, OwnedBotRuntimeEntry>
+  botRuntimeHydrated?: boolean
   createOpen: boolean
   setCreateOpen: Atom<boolean>["set"]
   editingBot: BotSummary | null

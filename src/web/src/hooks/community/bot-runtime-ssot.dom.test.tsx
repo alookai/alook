@@ -12,13 +12,22 @@ import {
   writeCommunityProfilePatches,
 } from "@/lib/community/social/profile-seed"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
-import { useCanonicalCommunityProfile, useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
+import {
+  useCanonicalCommunityProfile,
+  useCanonicalProfilesByUserId,
+  useDmProjection,
+} from "@/lib/community-db/projections"
+import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
+import { canonicalChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"
 import {
+  applyLiveBotRuntimeToProfile,
   deriveBotRuntimeState,
   resolveOwnedBotOnlineState,
 } from "@/lib/community/bots/bot-activity-status"
+import { useActiveSessions } from "@/hooks/community/use-active-sessions"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { webSdk } from "@/lib/alook-sdk"
 import { botProfilePatch } from "@/lib/community/bots/bots"
 import { loadAndSeedProfiles, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
@@ -943,5 +952,333 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     hooks.unmount()
     rail.unmount()
     qc.clear()
+  })
+
+  it(
+    "P1-6 & P2-4: makes botRuntimeById SSOT across projections and resolves missing hydrated owned bots offline",
+    async () => {
+    // Unit assertions for ownedRuntimeHydrated = true when ownedRuntime is absent.
+    expect(
+      deriveBotRuntimeState(
+        { presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+        "online",
+        undefined,
+        true,
+      ),
+    ).toEqual({ state: "offline", isWorking: false, canStop: false, statusEmoji: null, statusText: null })
+    expect(
+      deriveBotRuntimeState(
+        { presence: "online", statusEmoji: "🎨", statusText: "Designing" },
+        "online",
+        undefined,
+        true,
+      ),
+    ).toEqual({ state: "offline", isWorking: false, canStop: false, statusEmoji: "🎨", statusText: "Designing" })
+    expect(resolveOwnedBotOnlineState({ isActive: true, presence: "online" }, "online", undefined, true)).toEqual({
+      online: false,
+      statusKnown: true,
+    })
+    expect(
+      applyLiveBotRuntimeToProfile(
+        { id: "b_idb", name: "IdbBot", presence: "online", statusEmoji: "⚡", statusText: "Working on it" },
+        "b_idb",
+        "online",
+        { statusEmoji: "⚡", statusText: "Working on it" },
+        undefined,
+        true,
+      ),
+    ).toMatchObject({ presence: "offline", statusEmoji: null, statusText: null })
+
+    const { qc, registry, runtime, wrapper, seedServerFollowing } = await createBotRuntimeFixture()
+    try {
+      await writeCommunityCollectionChanges(registry, "profiles", [
+        {
+          ...profileResourceFixture({
+            id: "bot_owned_stale",
+            name: "OwnedStale",
+            discriminator: "1111",
+            kind: "bot",
+            ownerUserId: "u_me",
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+          }),
+          presence: "online",
+        },
+        {
+          ...profileResourceFixture({
+            id: "bot_other_live",
+            name: "OtherLive",
+            discriminator: "2222",
+            kind: "bot",
+            ownerUserId: "u_other",
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+          }),
+          presence: "online",
+        },
+      ])
+      await writeCommunityCollectionChanges(registry, "channels", [
+        {
+          id: "dm_owned_stale",
+          type: "dm",
+          serverId: null,
+          categoryId: null,
+          name: null,
+          topic: "",
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "u_me",
+          position: 0,
+          archived: false,
+          muted: false,
+          tags: [],
+          pending: false,
+          createdAt: "2026-12-28T00:00:00.000Z",
+          lastMessageAt: "2026-12-28T00:00:00.000Z",
+          messageCount: 1,
+        },
+      ])
+      await writeCommunityCollectionChanges(registry, "channelMemberships", [
+        canonicalChannelMembershipRow("dm_owned_stale", "u_me", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_owned_stale", "bot_owned_stale", "access", { source: "explicit" }),
+      ])
+      qc.setQueryData(communityKeys.bots(), {
+        bots: [{ id: "bot_owned_stale", machineId: "m_1", runtime: "codex-cli", isActive: true }],
+      })
+      seedServerFollowing("srv_p24", {
+        ch_p24: [
+          { id: "bot_owned_stale", name: "OwnedStale", discriminator: "1111" },
+          { id: "bot_other_live", name: "OtherLive", discriminator: "2222" },
+        ],
+      })
+
+      // 1. P2-4: After empty bot.runtime_snapshot (botRuntimeHydrated === true), missing owned bot
+      // resolves offline/idle across ALL surfaces while non-owned bot remains online/working.
+      runtime.ws.actions.applyBotRuntimeSnapshot([])
+
+      const hooks = renderHook(() => ({
+        dms: useDmProjection(),
+        allProfiles: useCanonicalProfilesByUserId(),
+        scopedProfiles: useCanonicalProfilesByUserId(["bot_owned_stale", "bot_other_live"]),
+        singleOwned: useCanonicalCommunityProfile("bot_owned_stale"),
+        badgeOwned: useBotWorkingBadgeState("bot_owned_stale"),
+        runningOwned: useRunningOwnedBots(),
+        following: useServerFollowingBots("srv_p24"),
+      }), { wrapper })
+      try {
+        await waitFor(() => {
+          expect(hooks.result.current.dms?.find((d) => d.id === "dm_owned_stale")?.status).toBe("offline")
+        })
+        expect(hooks.result.current.allProfiles.get("bot_owned_stale")).toMatchObject({
+          presence: "offline",
+          statusEmoji: null,
+          statusText: null,
+        })
+        expect(hooks.result.current.scopedProfiles.get("bot_owned_stale")).toMatchObject({
+          presence: "offline",
+          statusEmoji: null,
+          statusText: null,
+        })
+        expect(hooks.result.current.singleOwned).toMatchObject({
+          presence: "offline",
+          statusEmoji: null,
+          statusText: null,
+        })
+        expect(hooks.result.current.badgeOwned.isWorking).toBe(false)
+        expect(hooks.result.current.runningOwned.runningBots).toEqual([])
+        expect(
+          hooks.result.current.following.ch_p24?.find((b) => b.id === "bot_owned_stale")?.running,
+        ).toBe(false)
+        expect(
+          hooks.result.current.following.ch_p24?.find((b) => b.id === "bot_other_live")?.running,
+        ).toBe(true)
+
+        // 2. P1-6: botRuntimeById overrides conflicting presenceByUserId & botActivityById across all projections.
+        act(() => {
+          runtime.ws.actions.setPresence("bot_owned_stale", "offline")
+          runtime.ws.actions.setBotActivity("bot_owned_stale", "⚡", "Working on it")
+          runtime.ws.actions.applyBotRuntimeUpdate([
+            { botId: "bot_owned_stale", machineId: "m_1", online: true, state: "idle", clones: [] },
+          ])
+        })
+        await waitFor(() => {
+          expect(hooks.result.current.dms?.find((d) => d.id === "dm_owned_stale")?.status).toBe("online")
+          expect(hooks.result.current.singleOwned).toMatchObject({
+            presence: "online",
+            statusEmoji: null,
+            statusText: null,
+          })
+          expect(hooks.result.current.scopedProfiles.get("bot_owned_stale")).toMatchObject({
+            presence: "online",
+            statusEmoji: null,
+            statusText: null,
+          })
+        })
+      } finally {
+        hooks.unmount()
+      }
+    } finally {
+      qc.clear()
+    }
+  })
+
+  it(
+    "P1-8: resolves sidechat titles across collapsed DM events and cold-start deduplicated hydration",
+    async () => {
+    const { qc, registry, runtime, wrapper } = await createBotRuntimeFixture()
+    const channelGetSpy = vi.spyOn(webSdk.channels, "get").mockImplementation(async (id: string) => {
+      if (id === "ch_cold_fail") throw new Error("not found")
+      return { id, name: `Hydrated ${id}` } as never
+    })
+    try {
+      await writeCommunityProfilePatches([
+        makeProfilePatch("bot_side", {
+          name: "SideBot",
+          discriminator: "7070",
+          kind: "bot",
+          ownerUserId: "u_me",
+        }),
+      ], registry)
+      qc.setQueryData(communityKeys.bots(), {
+        bots: [{ id: "bot_side", machineId: "m_1", runtime: "codex-cli", isActive: true }],
+      })
+
+      // 1. Collapsed DM folder: parent DM is NOT in collections.channels, yet child_create/child_update
+      // populate channelTitleById, and channel.delete clears it.
+      projectCommunityWsEventToDb(qc, {
+        type: "community:channel.child_create",
+        parentChannelId: "dm_collapsed",
+        channel: {
+          id: "ch_collapsed",
+          type: "thread",
+          serverId: null,
+          categoryId: null,
+          name: "Initial Topic",
+          topic: "",
+          parentChannelId: "dm_collapsed",
+          parentMessageId: null,
+          creatorId: "u_me",
+          position: 0,
+          archived: false,
+          createdAt: "2026-12-28T00:00:00.000Z",
+          lastMessageAt: "2026-12-28T00:00:00.000Z",
+          messageCount: 1,
+        },
+      })
+      expect(runtime.ws.get().channelTitleById.get("ch_collapsed")).toBe("Initial Topic")
+
+      projectCommunityWsEventToDb(qc, {
+        type: "community:channel.child_update",
+        parentChannelId: "dm_collapsed",
+        channelId: "ch_collapsed",
+        changes: { name: "Renamed Collapsed Topic" },
+      })
+      expect(runtime.ws.get().channelTitleById.get("ch_collapsed")).toBe("Renamed Collapsed Topic")
+
+      // 2. Active working clones include one from channelTitleById, one missing (cold start), and one failing (404).
+      runtime.ws.actions.applyBotRuntimeSnapshot([
+        {
+          botId: "bot_side",
+          machineId: "m_1",
+          online: true,
+          state: "idle",
+          clones: [
+            { id: "ch_collapsed", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:01.000Z" },
+            { id: "ch_cold_1", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:02.000Z" },
+            { id: "ch_cold_fail", purpose: "New chat", status: "working", createdAt: "2026-12-28T00:00:03.000Z" },
+          ],
+        },
+      ])
+
+      // Mount BOTH useActiveSessions and useBotWorkingBadgeState simultaneously to verify deduplication.
+      const hooks = renderHook(() => ({
+        sessions: useActiveSessions({ enabled: true }),
+        badge: useBotWorkingBadgeState("bot_side"),
+      }), { wrapper })
+      try {
+        await waitFor(() => {
+          const purposes = hooks.result.current.badge.tasks.map((t) => t.purpose)
+          expect(purposes).toEqual([
+            "Renamed Collapsed Topic",
+            "Hydrated ch_cold_1",
+            "New chat",
+          ])
+        })
+        const sessionPurposes = hooks.result.current.sessions.botGroups[0]?.tasks.map((t) => t.purpose)
+        expect(sessionPurposes).toEqual([
+          "Renamed Collapsed Topic",
+          "Hydrated ch_cold_1",
+          "New chat",
+        ])
+
+        // Deduplicated: ch_cold_1 and ch_cold_fail fetched ONCE total across both hooks, ch_collapsed fetched 0 times.
+        const fetchedIds = channelGetSpy.mock.calls.map(([id]) => id)
+        expect(fetchedIds.filter((id) => id === "ch_cold_1")).toHaveLength(1)
+        expect(fetchedIds.filter((id) => id === "ch_cold_fail")).toHaveLength(1)
+        expect(fetchedIds).not.toContain("ch_collapsed")
+
+        // channel.update also keeps tracked channelTitleById entries fresh.
+        act(() => {
+          projectCommunityWsEventToDb(qc, {
+            type: "community:channel.update",
+            serverId: null,
+            channelId: "ch_collapsed",
+            changes: { name: "Updated Via Channel Update" },
+          })
+        })
+        expect(runtime.ws.get().channelTitleById.get("ch_collapsed")).toBe("Updated Via Channel Update")
+
+        // Delete event removes cached title cleanly.
+        act(() => {
+          projectCommunityWsEventToDb(qc, {
+            type: "community:channel.delete",
+            serverId: null,
+            channelId: "ch_collapsed",
+            parentChannelId: "dm_collapsed",
+          })
+        })
+        expect(runtime.ws.get().channelTitleById.has("ch_collapsed")).toBe(false)
+
+        // Account switch while a cold title fetch is in flight drops the stale write and resets tracker.
+        let resolveStale!: (value: { id: string; name: string }) => void
+        channelGetSpy.mockImplementationOnce(() => (
+          new Promise((resolve) => {
+            resolveStale = resolve as (value: { id: string; name: string }) => void
+          }) as never
+        ))
+        act(() => {
+          runtime.ws.actions.applyBotRuntimeUpdate([
+            {
+              botId: "bot_side",
+              machineId: "m_1",
+              online: true,
+              state: "idle",
+              clones: [
+                {
+                  id: "ch_stale_inflight",
+                  purpose: "New chat",
+                  status: "working",
+                  createdAt: "2026-12-28T00:00:04.000Z",
+                },
+              ],
+            },
+          ])
+        })
+        await waitFor(() => expect(resolveStale).toBeDefined())
+        act(() => {
+          runtime.ws.actions.activateProfileAccount("u_other_account")
+        })
+        await act(async () => {
+          resolveStale({ id: "ch_stale_inflight", name: "Stale Account Title" })
+          await Promise.resolve()
+        })
+        expect(runtime.ws.get().channelTitleById.has("ch_stale_inflight")).toBe(false)
+      } finally {
+        hooks.unmount()
+      }
+    } finally {
+      channelGetSpy.mockRestore()
+      qc.clear()
+    }
   })
 })

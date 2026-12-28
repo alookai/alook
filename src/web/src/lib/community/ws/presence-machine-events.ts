@@ -14,6 +14,7 @@ import {
 } from "@/lib/community/bots/machines"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import {
+  type OwnedBotRuntimeEntry,
   type RuntimeModelDiscoveryResult,
   type CommunityBotAuditEvent,
   type CommunityBotContextUsage,
@@ -121,30 +122,116 @@ export function handleBotModelChanged(
   return queryClient.invalidateQueries({ ...filter, refetchType: "active" })
 }
 
-export function handleBotAuditEvent(event: CommunityBotAuditEvent, { queryClient }: PresenceMachineEventContext) {
+function syncOwnedBotRuntimeSideEffects(
+  queryClient: PresenceMachineEventContext["queryClient"],
+  bots: readonly OwnedBotRuntimeEntry[],
+  removedBotIds: readonly string[],
+) {
+  const wsActions = getCommunityRuntime(queryClient).ws.actions
+  const presencePatches: Array<[string, "online" | "offline"]> = []
+  const clearActivityIds: string[] = []
+  for (const entry of bots) {
+    const isOnline = entry.online && entry.state !== "offline"
+    presencePatches.push([entry.botId, isOnline ? "online" : "offline"])
+    if (!isOnline) {
+      clearActivityIds.push(entry.botId)
+      clearTypingIndicatorForUser(queryClient, entry.botId)
+    } else if (
+      entry.state === "idle"
+      && !entry.clones?.some((clone) => clone.status === "working")
+    ) {
+      clearActivityIds.push(entry.botId)
+    }
+  }
+  for (const botId of removedBotIds) {
+    presencePatches.push([botId, "offline"])
+    clearActivityIds.push(botId)
+    clearTypingIndicatorForUser(queryClient, botId)
+  }
+  if (presencePatches.length > 0) wsActions.setPresenceBatch(presencePatches)
+  if (clearActivityIds.length > 0) wsActions.applyBotActivitySnapshot(clearActivityIds, [])
+
+  const cachedBots = queryClient.getQueryData<BotsResourceResponse>(communityKeys.bots())?.bots
+  const hasUnknownOrReactivated = cachedBots !== undefined && bots.some((entry) => {
+    const cached = cachedBots.find((bot) => bot.id === entry.botId)
+    return !cached || (cached.isActive === false && entry.online === true)
+  })
+  if (hasUnknownOrReactivated || removedBotIds.length > 0) {
+    void queryClient.invalidateQueries({
+      queryKey: communityKeys.bots(),
+      exact: true,
+      refetchType: "active",
+    })
+  }
+}
+
+export function handleBotAuditEvent(
+  event: CommunityBotAuditEvent,
+  { queryClient }: PresenceMachineEventContext,
+) {
   const row: AuditEvent = {
     id: event.id, kind: event.kind, payload: event.payload,
     sessionId: event.sessionId ?? null, launchId: event.launchId ?? null, createdAt: event.createdAt,
   }
   appendBotAuditEvent(queryClient, event.botId, row)
+  if (event.kind === "session_reset" || event.kind === "nap") {
+    queryClient.setQueryData<BotsResourceResponse>(communityKeys.bots(), (current) => {
+      if (!current) return current
+      let changed = false
+      const bots = current.bots.map((bot) => {
+        if (bot.id !== event.botId) return bot
+        if (bot.lastRefreshContextAt && bot.lastRefreshContextAt >= event.createdAt) return bot
+        changed = true
+        return { ...bot, lastRefreshContextAt: event.createdAt }
+      })
+      return changed ? { ...current, bots } : current
+    })
+  }
   if (event.kind === "error") {
     handleDesktopOnboardingBotAuditError(event.botId, event.payload)
   }
 }
 
-export function handleBotRuntimeSnapshot(event: CommunityBotRuntimeSnapshot, { queryClient }: PresenceMachineEventContext) {
-  getCommunityRuntime(queryClient).ws.actions.applyBotRuntimeSnapshot(event.bots)
+export function handleBotRuntimeSnapshot(
+  event: CommunityBotRuntimeSnapshot,
+  { queryClient }: PresenceMachineEventContext,
+) {
+  const ws = getCommunityRuntime(queryClient).ws
+  const incomingIds = new Set(event.bots.map((entry) => entry.botId))
+  const droppedBotIds = [...ws.get().botRuntimeById.keys()].filter((id) => !incomingIds.has(id))
+  ws.actions.applyBotRuntimeSnapshot(event.bots)
+  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, droppedBotIds)
 }
 
-export function handleBotRuntimeUpdate(event: CommunityBotRuntimeUpdate, { queryClient }: PresenceMachineEventContext) {
+export function handleBotRuntimeUpdate(
+  event: CommunityBotRuntimeUpdate,
+  { queryClient }: PresenceMachineEventContext,
+) {
   const wsActions = getCommunityRuntime(queryClient).ws.actions
+  const removedBotIds = event.removedBotIds ?? []
   wsActions.applyBotRuntimeUpdate(event.bots, event.removedBotIds)
-  if (event.removedBotIds?.length) {
-    for (const botId of event.removedBotIds) {
-      wsActions.forgetPresence(botId)
+  syncOwnedBotRuntimeSideEffects(queryClient, event.bots, removedBotIds)
+  if (removedBotIds.length > 0) {
+    void queryClient.invalidateQueries({
+      queryKey: communityKeys.botTasks(),
+      exact: true,
+      refetchType: "active",
+    })
+    void queryClient.invalidateQueries({
+      queryKey: communityKeys.friends(),
+      refetchType: "active",
+    })
+    void queryClient.invalidateQueries({
+      queryKey: communityKeys.dms(),
+      exact: true,
+      refetchType: "active",
+    })
+    for (const botId of removedBotIds) {
+      void queryClient.invalidateQueries({
+        queryKey: communityKeys.profile(botId),
+        refetchType: "active",
+      })
     }
-    void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true, refetchType: "active" })
-    void queryClient.invalidateQueries({ queryKey: communityKeys.botTasks(), exact: true, refetchType: "active" })
   }
 }
 

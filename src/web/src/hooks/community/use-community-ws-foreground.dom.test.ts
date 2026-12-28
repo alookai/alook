@@ -910,5 +910,22 @@ describe("community foreground message reconciliation", () => {
 
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
     expect(machineFetches).toBe(4)
+
+    // P2-6: window "online" live validation without prior "offline" triggers bot.runtime_resync.
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+    expect(send).toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
+
+    // After disconnect (unauthenticated), onValidated must not send bot.runtime_resync.
+    await act(async () => { await capturedUseUserWsOptions!.onDisconnect!() })
+    send.mockClear()
+    await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+    expect(send).not.toHaveBeenCalledWith({
+      type: COMMUNITY_BOT_RUNTIME_RESYNC_EVENT,
+      schemaVersion: COMMUNITY_CONTRACT_VERSION,
+    })
   })
 })

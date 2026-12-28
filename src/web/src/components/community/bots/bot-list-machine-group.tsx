@@ -114,6 +114,7 @@ export function renderBotMachineGroup(
             bot,
             controller.profilesByUserId.get(bot.id)?.presence,
             controller.botRuntimeById?.get(bot.id),
+            controller.botRuntimeHydrated,
           )
           const activePending = controller.pendingActiveBotIds.has(bot.id)
           return (

@@ -11,9 +11,9 @@ import {
 } from "@alook/shared"
 import {
   useCanonicalCommunityProfile,
-  useChannelsByIds,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
+import { useResolvedChannelTitles } from "./use-channel-title-hydration"
 import { deriveBotRuntimeState, isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
 import {
@@ -30,12 +30,14 @@ const EMPTY_BOT_CLONES: readonly BotCloneSummary[] = Object.freeze([])
 const absentRuntimeStore = createStore({
   botRuntimeById: new Map<string, OwnedBotRuntimeEntry>(),
   channelAccessScopes: new Map<string, { revoked?: boolean }>(),
+  botRuntimeHydrated: false,
 })
 
 const EMPTY_OWNED_RUNTIME_SELECTION: {
   entry: OwnedBotRuntimeEntry | undefined
   clones: readonly BotCloneSummary[]
-} = Object.freeze({ entry: undefined, clones: EMPTY_BOT_CLONES })
+  hydrated: boolean
+} = Object.freeze({ entry: undefined, clones: EMPTY_BOT_CLONES, hydrated: false })
 
 export { isSyntheticCloneId }
 
@@ -44,15 +46,16 @@ function sameCloneList(a: readonly BotCloneSummary[], b: readonly BotCloneSummar
 }
 
 function sameOwnedRuntimeSelection(
-  a: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[] },
-  b: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[] },
+  a: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[]; hydrated: boolean },
+  b: { entry: OwnedBotRuntimeEntry | undefined; clones: readonly BotCloneSummary[]; hydrated: boolean },
 ): boolean {
-  return a.entry === b.entry && sameCloneList(a.clones, b.clones)
+  return a.entry === b.entry && a.hydrated === b.hydrated && sameCloneList(a.clones, b.clones)
 }
 
 function useCanonicalOwnedBotRuntime(botId: string | null | undefined): {
   entry: OwnedBotRuntimeEntry | undefined
   clones: readonly BotCloneSummary[]
+  hydrated: boolean
 } {
   const registry = useOptionalCommunityDbRegistry()
   const selection = useSelector(
@@ -60,11 +63,15 @@ function useCanonicalOwnedBotRuntime(botId: string | null | undefined): {
     (state) => {
       if (!botId) return EMPTY_OWNED_RUNTIME_SELECTION
       const entry = state.botRuntimeById.get(botId)
-      if (!entry) return EMPTY_OWNED_RUNTIME_SELECTION
+      if (!entry) {
+        return state.botRuntimeHydrated
+          ? { entry: undefined, clones: EMPTY_BOT_CLONES, hydrated: true }
+          : EMPTY_OWNED_RUNTIME_SELECTION
+      }
       const clones = entry.clones.length
         ? filterLiveBotClones(entry.clones, state.channelAccessScopes)
         : EMPTY_BOT_CLONES
-      return { entry, clones }
+      return { entry, clones, hydrated: state.botRuntimeHydrated }
     },
     { compare: sameOwnedRuntimeSelection },
   )
@@ -73,7 +80,7 @@ function useCanonicalOwnedBotRuntime(botId: string | null | undefined): {
     () => rawClones.filter((task) => !isSyntheticCloneId(task.id)).map((task) => task.id).sort(),
     [rawClones],
   )
-  const channelsById = useChannelsByIds(channelIds, Boolean(botId) && channelIds.length > 0)
+  const channelsById = useResolvedChannelTitles(channelIds, Boolean(botId) && channelIds.length > 0)
   const clones = useMemo(() => {
     if (rawClones.length === 0) return rawClones
     let changed = false
@@ -85,7 +92,10 @@ function useCanonicalOwnedBotRuntime(botId: string | null | undefined): {
     })
     return changed ? resolved : rawClones
   }, [rawClones, channelsById])
-  return useMemo(() => ({ entry: selection.entry, clones }), [selection.entry, clones])
+  return useMemo(
+    () => ({ entry: selection.entry, clones, hydrated: selection.hydrated }),
+    [selection.entry, selection.hydrated, clones],
+  )
 }
 
 export function useCanonicalBotClones(botId: string | null | undefined): readonly BotCloneSummary[] {
@@ -115,7 +125,7 @@ export function useBotWorkingBadgeState(
   )
   const viewerId = viewerUserIdOverride ?? registry?.accountId ?? null
   const ownedByViewer = isBot && isViewerOwnedBotProfile(profile, viewerId)
-  const { entry: ownedRuntime, clones: tasks } = useCanonicalOwnedBotRuntime(
+  const { entry: ownedRuntime, clones: tasks, hydrated: ownedRuntimeHydrated } = useCanonicalOwnedBotRuntime(
     ownedByViewer ? userId : null,
   )
 
@@ -132,7 +142,12 @@ export function useBotWorkingBadgeState(
     }
   }
 
-  const runtimeState = deriveBotRuntimeState(profile, profile?.presence, ownedRuntime)
+  const runtimeState = deriveBotRuntimeState(
+    profile,
+    profile?.presence,
+    ownedRuntime,
+    ownedByViewer && ownedRuntimeHydrated,
+  )
   const activeTaskCount = ownedByViewer
     ? tasks.reduce((count, task) => (task.status === "working" ? count + 1 : count), 0)
     : 0

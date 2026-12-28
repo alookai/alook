@@ -23,7 +23,11 @@ import { isPromiseLike } from "./stream-frame"
 
 export type AlookStateServer = AlookServerRecord
 export type AlookStateServerMember = CommunityServerMembersRead["members"][number]
-export type AlookStateBot = CommunityBotsProfileRead["bots"][number] & { readonly runtimeConfigRevision?: number }
+export type AlookStateBot = CommunityBotsProfileRead["bots"][number] & {
+  readonly runtimeConfigRevision?: number
+  readonly machineId?: string
+  readonly isActive?: boolean
+}
 export type AlookStateScheduleOption = boolean | { from: string; to: string }
 export type AlookStateListener = (snapshot: AlookStateSnapshot) => void | Promise<void>
 export type AlookStateErrorContext = {
@@ -201,6 +205,11 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       const dms = await client.me.getDms<CommunityDmsRead>({ signal })
       const channels = { ...snapshot.channels, ...Object.fromEntries(dms.conversations.map((d) => [d.id, d.channel])) }
       return commit(g, { ...snapshot, dms: dms.conversations, channels })
+    }
+    if (hint === "bots") {
+      if (!includeBots) return
+      const res = await client.bots.list<{ bots: AlookStateBot[] }>({ signal })
+      return commit(g, { ...snapshot, bots: byId(res.bots) })
     }
     if (hint === "schedules") {
       const win = scheduleWindow(includeSchedules)

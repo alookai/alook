@@ -3408,4 +3408,27 @@ describe("useUserWs", () => {
       else navRecord.connection = prevConnection
     }
   })
+
+  it("P2-6: fires onValidated when window online verifies live WS without a prior offline event", async () => {
+    const onValidated = vi.fn()
+    const onForeground = vi.fn()
+    const { ws } = await mountAuthenticated({ onValidated, onForeground })
+
+    // 1. Bare window "online" without preceding "offline" validates WS and invokes onValidated on pong.
+    goOnline()
+    const onlinePings = connectionPings(ws)
+    expect(onlinePings).toHaveLength(1)
+    expect(onForeground).not.toHaveBeenCalled()
+    ws.pong(onlinePings[0]!.nonce)
+    expect(onValidated).toHaveBeenCalledTimes(1)
+
+    // 2. Normal foreground visibility validation uses onForeground and does NOT double-fire onValidated.
+    setVisibility("hidden")
+    setVisibility("visible")
+    expect(onForeground).toHaveBeenCalledTimes(1)
+    const fgPings = connectionPings(ws)
+    expect(fgPings).toHaveLength(2)
+    ws.pong(fgPings[1]!.nonce)
+    expect(onValidated).toHaveBeenCalledTimes(1)
+  })
 })
