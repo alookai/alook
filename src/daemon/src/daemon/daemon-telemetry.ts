@@ -342,6 +342,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const contextUsageByAgent = new Map<string, BotContextUsage>();
   const reportedContextUsageAgents = new Set<string>();
   const activeReportGuards = new Map<string, { cancelled: boolean; queuedUsageSync: boolean }>();
+  const isBotRemoved = (agentId: string): boolean => Boolean(deps.hasBot && !deps.hasBot(agentId));
   const getReportGuard = (agentId: string): { cancelled: boolean; queuedUsageSync: boolean } => {
     let guard = activeReportGuards.get(agentId);
     if (!guard) {
@@ -515,7 +516,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     mode: { kind: "idle"; gen: number } | { kind: "usage_only" },
   ): void => {
     const channel = deps.getChannel();
-    if (!channel || deps.isStopping()) return;
+    if (!channel || deps.isStopping() || isBotRemoved(agentId)) return;
     const guard = getReportGuard(agentId);
     if (mode.kind === "usage_only" && guard.queuedUsageSync) return;
     guard.queuedUsageSync = true;
@@ -533,7 +534,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         } else if ((pendingIdleReports.get(agentId) ?? 0) > 0) {
           return;
         }
-        if (deps.isStopping() || guard.cancelled) return;
+        if (deps.isStopping() || guard.cancelled || isBotRemoved(agentId)) return;
         const requestedState = mode.kind === "idle"
           ? "idle"
           : (effectiveActivity(agentId) ?? "idle");
@@ -545,7 +546,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           },
           { includeUsage: true },
         );
-        if (deps.isStopping() || guard.cancelled) return;
+        if (deps.isStopping() || guard.cancelled || isBotRemoved(agentId)) return;
         const stillCurrentIdle = mode.kind === "idle" && activityReportGenerations.get(agentId) === mode.gen;
         if (stillCurrentIdle) {
           await sendActivityPayload(channel, payload);
@@ -673,7 +674,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
 
   const reportTelemetryForIdleAgent = (agentId: string): void => {
-    if (deps.isStopping() || (deps.hasBot && !deps.hasBot(agentId))) return;
+    if (deps.isStopping() || isBotRemoved(agentId)) return;
     if (effectiveActivity(agentId) === "idle") {
       reportAgentActivity({ agentId, state: "idle" });
     }
@@ -870,7 +871,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       return trackTelemetry((async () => {
         const byAgent = new Map<string, { state: HostAgentActivity["state"]; mainState: HostAgentActivity["state"] }>();
         const addAgent = (agentId: string, state: HostAgentActivity["state"]) => {
-          if (deps.hasBot && !deps.hasBot(agentId)) return;
+          if (isBotRemoved(agentId)) return;
           byAgent.set(agentId, { state, mainState: mainActivity(agentId) });
         };
         for (const info of manager.liveAgentActivities()) addAgent(info.agentId, info.state);
@@ -922,7 +923,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
               telemetry: UsageAndQuotaFields;
             }>
           ).value;
-          if (deps.hasBot && !deps.hasBot(agentId)) continue;
+          if (isBotRemoved(agentId)) continue;
           const liveState = effectiveActivity(agentId) ?? "idle";
           const liveMainState = mainActivity(agentId);
           if (liveState !== initial.state || liveMainState !== initial.mainState) continue;

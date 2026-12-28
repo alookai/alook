@@ -1416,6 +1416,29 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       expect(sent.some((p) => p.agentId === "bot-race" && p.dailyUsage !== undefined)).toBe(true);
     });
     syncSpy.mockRestore();
+
+    // 4. recordTokenUsage resolving after bot:removed + clearAgent emits 0 phantom agent_activity frames.
+    const origRecord = telemetry.dailyTokenUsage.record.bind(telemetry.dailyTokenUsage);
+    let releaseRecord!: () => void;
+    const recordGate = new Promise<void>((resolve) => {
+      releaseRecord = resolve;
+    });
+    const recordSpy = vi.spyOn(telemetry.dailyTokenUsage, "record").mockImplementation(async (...args) => {
+      await recordGate;
+      return origRecord(...args);
+    });
+    const sentBeforeLateRecord = sent.length;
+    telemetry.recordTokenUsage({
+      agentId: "bot-race",
+      backendId: "claude",
+      usage: { input: 20, output: 10, cache: 0 },
+    });
+    activeBots.delete("bot-race");
+    telemetry.clearAgent("bot-race");
+    releaseRecord();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent.length).toBe(sentBeforeLateRecord);
+    recordSpy.mockRestore();
     await telemetry.sealAndDrain();
   });
 });
