@@ -27,6 +27,7 @@ vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 
 import { DiscordAlternativePage } from "./discord-alternative-page"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import { DISCORD_ALTERNATIVE_FAQS, DISCORD_ALTERNATIVE_HERO, DISCORD_ALTERNATIVE_VALUES } from "./discord-alternative-content"
 import { LANDING_HERO } from "./landing-content"
 
@@ -34,7 +35,7 @@ describe("DiscordAlternativePage render", () => {
   it.each([false, true])("reuses LandingPage layout with Discord-alternative content (loggedIn=%s)", (isLoggedIn) => {
     sessionState.isLoggedIn = isLoggedIn
     withRenderedLandingDocument(
-      createElement(DiscordAlternativePage),
+      createElement(DiscordAlternativePage, { releasePreview: LANDING_RELEASE_PREVIEW }),
       "https://alook.ai/discord-alternative",
       (doc) => {
         const hero = doc.querySelector('[data-testid="landing-hero"]')

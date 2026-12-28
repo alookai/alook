@@ -2,6 +2,7 @@
 
 import { HandAccent } from "@/components/brand/hand-accent"
 import { useSession } from "@/lib/auth-client"
+import type { LandingReleasePreview } from "@/lib/changelog-summary"
 import { LandingHeroBackendBadge } from "./landing-hero-backend-badge"
 import { LandingPageShell } from "./landing-page"
 import { LANDING_HERO } from "./landing-content"
@@ -12,12 +13,17 @@ import {
 } from "./discord-alternative-content"
 import styles from "./landing-page.module.css"
 
-export function DiscordAlternativePage() {
+export function DiscordAlternativePage({
+  releasePreview,
+}: {
+  releasePreview?: LandingReleasePreview
+}) {
   const session = useSession()
 
   return (
     <LandingPageShell
       isLoggedIn={Boolean(session.data?.user)}
+      releasePreview={releasePreview}
       hero={{
         headline: (
           <>

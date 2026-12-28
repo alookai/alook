@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({ headers: vi.fn() }))
 vi.mock("next/headers", () => ({ headers: mocks.headers }))
 vi.mock("@/components/home/discord-alternative-page", () => ({ DiscordAlternativePage: () => null }))
 import Page, { metadata } from "./page"
+import { DiscordAlternativePage } from "@/components/home/discord-alternative-page"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import {
   DISCORD_ALTERNATIVE_META_DESCRIPTION,
   DISCORD_ALTERNATIVE_META_TITLE,
@@ -11,7 +13,11 @@ import {
 
 describe("discord-alternative landing page", () => {
   it("renders WebPage and BreadcrumbList JSON-LD without reading request credentials", () => {
-    const html = renderToStaticMarkup(Page())
+    const page = Page()
+    const children = Array.isArray(page.props.children) ? page.props.children : [page.props.children]
+    const clientChild = children.find((child: { type?: unknown }) => child?.type === DiscordAlternativePage)
+    expect(clientChild?.props.releasePreview).toBe(LANDING_RELEASE_PREVIEW)
+    const html = renderToStaticMarkup(page)
     expect(mocks.headers).not.toHaveBeenCalled()
     expect(html).toContain('"@type":"WebPage"')
     expect(html).toContain('"@type":"BreadcrumbList"')

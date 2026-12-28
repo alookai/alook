@@ -3,6 +3,7 @@ import {
   DISCORD_ALTERNATIVE_META_TITLE,
 } from "@/components/home/discord-alternative-content"
 import { DiscordAlternativePage } from "@/components/home/discord-alternative-page"
+import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import { buildRootPillarSchema } from "@/lib/seo/json-ld"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 
@@ -25,7 +26,7 @@ export default function Page() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: pageSchemaJson }} />
-      <DiscordAlternativePage />
+      <DiscordAlternativePage releasePreview={LANDING_RELEASE_PREVIEW} />
     </>
   )
 }
