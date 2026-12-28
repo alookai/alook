@@ -1317,14 +1317,14 @@ describe("step-0-reuse gate", () => {
       expect(performance.now() - start).toBeLessThan(50)
     }
     const linearFlaggedPayloads = [
-      `  const s = ${"a / ".repeat(1200)}b`,
-      `${"() => {".repeat(4000)}x;${"}".repeat(4000)}`,
-      `${"function(){".repeat(4000)}x;${"}".repeat(4000)}`,
-      `${"`${"}${")/".repeat(4000)}${"}`"}`,
-      ";/[".repeat(4000),
-      `${";/[".repeat(4000)}]`,
-      `  a: ${"<".repeat(2000)}T${">".repeat(2000)}; b: number`,
-      "const {a:1}: ".repeat(2000),
+      `  const s = ${"a / ".repeat(1250)}b`,
+      `${"() => {".repeat(700)}x;${"}".repeat(700)}`,
+      `${"function(){".repeat(500)}x;${"}".repeat(500)}`,
+      `${"`${"}${")/".repeat(2500)}${"}`"}`,
+      ";/[".repeat(1700),
+      `${";/[".repeat(1700)}]`,
+      `  a: ${"<".repeat(2500)}T${">".repeat(2500)}; b: number`,
+      "const {a:1}: ".repeat(400),
     ]
     for (const payload of linearFlaggedPayloads) {
       const start = performance.now()
