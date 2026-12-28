@@ -37,7 +37,11 @@
         "kind": "neutral",
         "opacity": 0.35
       },
-      "specular": true
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.0
+      }
     },
     {
       "name": "Backdrop",
