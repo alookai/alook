@@ -4,22 +4,21 @@ import { useMemo, useState } from "react"
 import { MessagesSquare, Pin, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
-import { PinnedMessagesBody } from "@/components/community/channels/channel-pinned-bar"
+import { PinnedMessagesBody, type PinnedFeedProps } from "@/components/community/channels/channel-pinned-bar"
 import { MemberList } from "@/components/community/members/member-list"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import type { MemberManageContext } from "@/components/community/members/member-management-types"
-import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
-import type { Msg, Thread } from "@/lib/community/models/message"
+import type { Thread } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { ThreadsPanelList } from "./threads-panel-list"
 
-export type CommunityPanelProps = {
+export type CommunityPanelProps = PinnedFeedProps & {
   open: boolean
   onOpenChange: (open: boolean) => void
   kind: RightPanel
@@ -38,24 +37,17 @@ export type CommunityPanelProps = {
   onAddMember?: () => void
   manageContext?: MemberManageContext
   readOnlyPosters?: ReadOnlyPostersConfig
-  pinned: Msg[]
-  pinnedLoading?: boolean
-  pinnedKnown?: boolean
-  pinnedError?: boolean
-  onRetryPinned?: () => unknown
   threads: Thread[]
   threadsLoading?: boolean
   threadsKnown?: boolean
   threadsError?: boolean
   onRetryThreads?: () => unknown
   onOpenThread: (id: string) => void
-  onOpenProfile?: OpenProfile
   onSetRole?: (memberId: string, role: Role) => void
   onKickMember?: (memberId: string) => Promise<unknown> | void
   myRole?: Role
   currentUserId?: string
   hiddenBotIds?: ReadonlySet<string>
-  onJumpToMessage?: (seq: number) => void
 }
 
 const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
@@ -112,42 +104,43 @@ function CommunityPanelSheet({
   )
 }
 
-function renderCommunityPanelBody({
-  kind,
-  members,
-  memberScopeId,
-  membersLoading,
-  membersKnown,
-  memberActionsEnabled,
-  membersFailed,
-  membersRefreshing,
-  onRetryMembers,
-  membersLoadingMore,
-  membersHasMore,
-  onLoadMoreMembers,
-  onSearchMembers,
-  onAddMember,
-  manageContext,
-  readOnlyPosters,
-  pinned,
-  pinnedLoading,
-  pinnedKnown = true,
-  pinnedError,
-  onRetryPinned,
-  threads,
-  threadsLoading,
-  threadsKnown = true,
-  threadsError,
-  onRetryThreads,
-  onOpenThread,
-  onOpenProfile,
-  onSetRole,
-  onKickMember,
-  myRole,
-  currentUserId,
-  hiddenBotIds,
-  onJumpToMessage,
-}: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
+function renderCommunityPanelBody(
+  props: CommunityPanelProps,
+  profilesByUserId: ReadonlyMap<string, CommunityProfile>,
+) {
+  if (props.kind === "pinned") {
+    return <PinnedMessagesBody {...props} profilesByUserId={profilesByUserId} />
+  }
+  const {
+    kind,
+    members,
+    memberScopeId,
+    membersLoading,
+    membersKnown,
+    memberActionsEnabled,
+    membersFailed,
+    membersRefreshing,
+    onRetryMembers,
+    membersLoadingMore,
+    membersHasMore,
+    onLoadMoreMembers,
+    onSearchMembers,
+    onAddMember,
+    manageContext,
+    readOnlyPosters,
+    threads,
+    threadsLoading,
+    threadsKnown = true,
+    threadsError,
+    onRetryThreads,
+    onOpenThread,
+    onOpenProfile,
+    onSetRole,
+    onKickMember,
+    myRole,
+    currentUserId,
+    hiddenBotIds,
+  } = props
   if (kind === "members") {
     return (
       <MemberList
@@ -176,36 +169,12 @@ function renderCommunityPanelBody({
     )
   }
 
-  if (kind === "pinned") {
-    return (
-      <PinnedMessagesBody
-        pinned={pinned}
-        pinnedLoading={pinnedLoading}
-        pinnedKnown={pinnedKnown}
-        pinnedError={pinnedError}
-        onRetryPinned={onRetryPinned}
-        profilesByUserId={profilesByUserId}
-        onJumpToMessage={onJumpToMessage}
-        onOpenProfile={onOpenProfile}
-      />
-    )
-  }
-
-  const known = threadsKnown
-  const failed = threadsError
-  const retry = onRetryThreads
-  const failure = failed ? (
+  const failure = threadsError ? (
     <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-      <span>Could not {known ? "refresh" : "load"} threads.</span>
+      <span>Could not {threadsKnown ? "refresh" : "load"} threads.</span>
       <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label="Retry threads"
-        disabled={!retry}
-        onClick={() => {
-          void retry?.()
-        }}
+        type="button" variant="ghost" size="sm" aria-label="Retry threads"
+        disabled={!onRetryThreads} onClick={() => { void onRetryThreads?.() }}
       >
         Retry
       </Button>

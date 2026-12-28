@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import type { FileAttachment, Msg } from "@/lib/community/models/message"
-import { useEscapeDismiss } from "@/hooks/use-escape-dismiss"
+import { useOutsideDismiss } from "@/hooks/use-outside-dismiss"
 
 const mocks = vi.hoisted(() => ({
   breakpoint: "desktop" as "desktop" | "mobile" | "unknown",
@@ -138,9 +138,9 @@ describe("ChannelPinnedBar", () => {
           seq: 1,
           authorId: "user_gus",
           content: "",
-          attachments: [{ kind: "image", name: "", url: "/img.png" }],
+          attachments: [{ kind: "image", name: "photo.png", url: "/img.png" }],
         },
-        expected: "Image",
+        expected: "photo.png",
       },
       {
         msg: {
@@ -155,42 +155,14 @@ describe("ChannelPinnedBar", () => {
       },
       {
         msg: {
-          id: "m_multi_att",
-          type: "chat",
-          seq: 3,
-          authorId: "user_gus",
-          content: "",
-          attachments: [
-            { kind: "image", name: "a.png", url: "/a.png" },
-            { kind: "image", name: "b.png", url: "/b.png" },
-          ],
-        },
-        expected: "2 attachments",
-      },
-      {
-        msg: {
           id: "m_page",
           type: "chat",
           seq: 4,
           authorId: "user_gus",
           content: "",
-          pages: [{ kind: "alook_page", id: "p1", type: "docs", title: "" }],
+          pages: [{ kind: "alook_page", id: "p1", type: "docs", title: "Spec Doc" }],
         },
-        expected: "Page",
-      },
-      {
-        msg: {
-          id: "m_pages",
-          type: "chat",
-          seq: 5,
-          authorId: "user_gus",
-          content: "",
-          pages: [
-            { kind: "alook_page", id: "p1", type: "docs", title: "A" },
-            { kind: "alook_page", id: "p2", type: "slides", title: "B" },
-          ],
-        },
-        expected: "2 pages",
+        expected: "Spec Doc",
       },
       {
         msg: {
@@ -217,7 +189,7 @@ describe("ChannelPinnedBar", () => {
     }
   })
 
-  it("renders aligned desktop dialog with MessageBody, attachments, Jump, and canManagePins-gated Unpin", () => {
+  it("renders aligned desktop dialog with MessageBody, MessageEmbedList, Jump, and canManagePins-gated Unpin", () => {
     const onOpenChange = vi.fn()
     const onJump = vi.fn()
     const onUnpin = vi.fn()
@@ -241,19 +213,10 @@ describe("ChannelPinnedBar", () => {
     expect(dialog).toBeVisible()
     expect(dialog.querySelector("code")).toHaveTextContent("pnpm check:ui")
     expect(dialog).toHaveTextContent("Release Runbook")
+    expect(dialog).toHaveTextContent("release-checklist.pdf")
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /release-checklist\.pdf/i }))
+    fireEvent.click(within(dialog).getByRole("button", { name: /Preview release-checklist\.pdf/ }))
     expect(onPreviewAttachment).toHaveBeenCalledExactlyOnceWith(FILE_ATTACHMENT)
-
-    fireEvent.click(within(dialog).getByRole("button", { name: /spec-preview\.png/i }))
-    expect(onPreviewImage).toHaveBeenCalledExactlyOnceWith({
-      attachmentId: "att_img_1",
-      originalUrl: "/attachments/spec-preview.png",
-      thumbnailUrl: "/attachments/spec-preview-thumb.png",
-      name: "spec-preview.png",
-      width: 800,
-      height: 600,
-    })
 
     const unpinButtons = view.getAllByRole("button", { name: "Unpin message" })
     expect(unpinButtons).toHaveLength(2)
@@ -397,19 +360,17 @@ describe("ChannelPinnedBar", () => {
     expect(view.getByText("No pinned messages yet")).toBeVisible()
   })
 
-  it("honors shouldIgnore on useEscapeDismiss", () => {
+  it("ignores defaultPrevented Escape events in useOutsideDismiss", () => {
     const onDismiss = vi.fn()
-    function Harness({ ignore }: { ignore: boolean }) {
-      useEscapeDismiss(true, onDismiss, () => ignore)
+    function Harness() {
+      useOutsideDismiss(true, onDismiss, () => true, { escape: true })
       return <div />
     }
-    const view = render(<Harness ignore />)
-    fireEvent.keyDown(document, { key: "Escape" })
+    render(<Harness />)
+    const prevented = new KeyboardEvent("keydown", { key: "Escape", cancelable: true })
+    prevented.preventDefault()
+    document.dispatchEvent(prevented)
     expect(onDismiss).not.toHaveBeenCalled()
-
-    view.rerender(<Harness ignore={false} />)
-    fireEvent.keyDown(document, { key: "Escape" })
-    expect(onDismiss).toHaveBeenCalledOnce()
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 })

@@ -244,11 +244,9 @@ export function ChannelMessageSurfaceShell({
                   pinnedError={activeFeed.pinnedError}
                   onRetryPinned={activeFeed.retryPinned}
                   open={rightPanel === "pinned"}
-                  onOpenChange={(nextOpen) => {
-                    setRightPanel((current) => (
-                      nextOpen ? "pinned" : current === "pinned" ? null : current
-                    ))
-                  }}
+                  onOpenChange={(nextOpen) => setRightPanel((cur) => (
+                    nextOpen ? "pinned" : cur === "pinned" ? null : cur
+                  ))}
                   canManagePins={canManagePins}
                   onJumpToMessage={controller.jumpToSeq}
                   onUnpinMessage={canManagePins ? actions.onPin : undefined}
@@ -336,11 +334,7 @@ export function ChannelMessageSurfaceShell({
                   onOpenChange={(open) => { if (!open) setRightPanel(null) }}
                   kind={rightPanel === "pinned" ? null : rightPanel}
                   {...memberPanelProps}
-                  pinned={pinned}
-                  pinnedLoading={activeFeed.pinnedLoading}
-                  pinnedKnown={activeFeed.pinnedKnown}
-                  pinnedError={activeFeed.pinnedError}
-                  onRetryPinned={activeFeed.retryPinned}
+                  pinned={EMPTY_PINNED}
                   threads={activeFeed.threads}
                   threadsLoading={activeFeed.threadsLoading}
                   threadsKnown={activeFeed.threadsKnown}

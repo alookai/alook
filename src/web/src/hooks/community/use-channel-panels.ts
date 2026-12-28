@@ -205,6 +205,21 @@ export function pinsQueryOptions(channelId: string, queryClient: QueryClient) {
   }
 }
 
+function applyPendingPins(
+  base: readonly string[] | undefined,
+  pending: ReadonlyArray<{ channelId: string; messageId: string; pinned: boolean }>,
+  channelId: string | null,
+): readonly string[] {
+  let next = base ? [...base] : []
+  for (const command of pending) {
+    if (command.channelId !== channelId) continue
+    next = command.pinned
+      ? [command.messageId, ...next.filter((id) => id !== command.messageId)]
+      : next.filter((id) => id !== command.messageId)
+  }
+  return next.length === 0 ? EMPTY_PIN_IDS : next
+}
+
 export function usePins(channelId: string | null, requested = true): UseQueryResult<PinsWindowResponse> & {
   pins: Msg[]
   pinnedIds: readonly string[]
@@ -232,33 +247,14 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
     staleTime: Infinity,
   })
   const pending = useMutationState({ filters: { mutationKey: ["community", "pin-command"], status: "pending" }, select: (mutation) => ({ channelId: (mutation.state.variables as { channelId: string }).channelId, messageId: (mutation.state.variables as { messageId: string }).messageId, pinned: mutation.options.mutationKey?.[2] === "pin" }) })
-  const ids = useMemo(() => {
-    const rawPins = query.data?.pins
-    const hasPendingForChannel = pending.some((command) => command.channelId === channelId)
-    if ((!rawPins || rawPins.length === 0) && !hasPendingForChannel) return EMPTY_PIN_IDS
-    let next = rawPins?.map((row) => row.id) ?? []
-    for (const command of pending) {
-      if (command.channelId !== channelId) continue
-      next = command.pinned
-        ? [command.messageId, ...next.filter((id) => id !== command.messageId)]
-        : next.filter((id) => id !== command.messageId)
-    }
-    return next.length === 0 ? EMPTY_PIN_IDS : next
-  }, [query.data?.pins, pending, channelId])
-  const pinnedIds = useMemo(() => {
-    if (query.data !== undefined) return ids
-    const seeded = seededIdsQuery.data
-    const hasPendingForChannel = pending.some((command) => command.channelId === channelId)
-    if ((!seeded || seeded.length === 0) && !hasPendingForChannel) return EMPTY_PIN_IDS
-    let next = seeded ? [...seeded] : []
-    for (const command of pending) {
-      if (command.channelId !== channelId) continue
-      next = command.pinned
-        ? [command.messageId, ...next.filter((id) => id !== command.messageId)]
-        : next.filter((id) => id !== command.messageId)
-    }
-    return next.length === 0 ? EMPTY_PIN_IDS : next
-  }, [query.data, ids, seededIdsQuery.data, pending, channelId])
+  const ids = useMemo(
+    () => applyPendingPins(query.data?.pins.map((row) => row.id), pending, channelId),
+    [query.data?.pins, pending, channelId],
+  )
+  const pinnedIds = useMemo(
+    () => (query.data !== undefined ? ids : applyPendingPins(seededIdsQuery.data, pending, channelId)),
+    [query.data, ids, seededIdsQuery.data, pending, channelId],
+  )
   const canonicalMessages = useCanonicalMessagesById(ids)
   const pins = useMemo(
     () => (ids.length === 0 ? EMPTY_PINS : materializeCanonicalMessages(ids.map((id) => ({ id })), canonicalMessages)),

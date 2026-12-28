@@ -3131,10 +3131,7 @@
       "application": "Web",
       "candidates": [
         "ChannelPinnedBar",
-        "PinnedAttachmentPill",
-        "PinnedMessageCard",
-        "PinnedMessagesBody",
-        "PinnedMessagesSkeleton"
+        "PinnedMessagesBody"
       ],
       "kind": "direct",
       "examples": [
