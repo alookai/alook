@@ -72,15 +72,18 @@ export function syncRootThemeMode(
 ): void {
   if (typeof document === "undefined") return
   const root = document.documentElement
-  root.classList.remove("light", "dark")
-  root.classList.add(mode)
-  root.setAttribute(THEME_MODE_ATTR, mode)
-  root.setAttribute("data-tn-mode", mode)
-  root.style.colorScheme = mode
+  const opposite: ThemeMode = mode === "dark" ? "light" : "dark"
+  if (root.classList.contains(opposite)) root.classList.remove(opposite)
+  if (!root.classList.contains(mode)) root.classList.add(mode)
+  if (root.getAttribute(THEME_MODE_ATTR) !== mode) root.setAttribute(THEME_MODE_ATTR, mode)
+  if (root.getAttribute("data-tn-mode") !== mode) root.setAttribute("data-tn-mode", mode)
+  if (root.style.colorScheme !== mode) root.style.colorScheme = mode
   // Clear stale inline backgroundColor and edge-fade paint so CSS variables
   // paint the new mode immediately inside the new snapshot.
-  root.style.backgroundColor = ""
-  document.body?.style.removeProperty("--app-edge-fade-color")
+  if (root.style.backgroundColor) root.style.backgroundColor = ""
+  if (document.body?.style.getPropertyValue("--app-edge-fade-color")) {
+    document.body.style.removeProperty("--app-edge-fade-color")
+  }
   if (options?.viewTransitionSeq !== undefined) {
     holdThemeSwitchGuardForTransition(options.viewTransitionSeq)
   } else {

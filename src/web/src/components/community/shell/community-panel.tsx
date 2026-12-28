@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import { MessagesSquare, Users } from "@/components/icons/lucide"
 import type { CommunityRole as Role } from "@alook/shared"
 
-import { MemberList } from "@/components/community/members/member-list"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
@@ -55,6 +55,12 @@ export type CommunityPanelProps = {
 }
 
 const EMPTY_PROFILES: ReadonlyMap<string, CommunityProfile> = new Map()
+
+const LazyMemberList = createPreloadableLazy(
+  () => import("./shell-overlays-bundle").then((m) => m.MemberList),
+  undefined,
+  { label: "member list" },
+).Component
 
 export function CommunityPanel(props: CommunityPanelProps) {
   const { kind } = props
@@ -139,7 +145,8 @@ function renderCommunityPanelBody({
 }: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
   if (kind === "members") {
     return (
-      <MemberList
+      <LazyMemberList
+        loadControl={{ active: true, fallback: <ThreadListSkeleton /> }}
         scopeId={memberScopeId}
         members={members}
         loading={membersLoading}

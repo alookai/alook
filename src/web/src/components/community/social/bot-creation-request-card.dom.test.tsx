@@ -13,13 +13,13 @@ vi.mock("@/lib/community-db/projections", async (original) => ({ ...await origin
 beforeEach(() => { profiles.clear(); command.mutate.mockReset(); command.isPending = false; command.error = null; command.variables = undefined })
 
 describe("bot creation request gallery", () => {
-  it("refreshes a memoized message when only its request resolution changes", () => {
+  it("refreshes a memoized message when only its request resolution changes", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const request = botCreationFixture()
     const openThread = () => undefined
     const message = { id: "message-1", type: "chat" as const, grouped: false, content: "", botCreation: request }
     const view = render(<QueryClientProvider client={client}><Message m={message} viewerUserId="viewer" onOpenThread={openThread} /></QueryClientProvider>)
-    expect(view.getByRole("button", { name: "Create bot" })).toBeVisible()
+    expect(await view.findByRole("button", { name: "Create bot" })).toBeVisible()
     view.rerender(<QueryClientProvider client={client}><Message m={{ ...message, botCreation: { ...request, status: "declined" } }} viewerUserId="viewer" onOpenThread={openThread} /></QueryClientProvider>)
     expect(view.queryByTestId(tid.botCreationApprove)).toBeNull()
     expect(view.getByRole("img", { name: "Declined" })).toHaveTextContent("DECLINED")
@@ -28,7 +28,7 @@ describe("bot creation request gallery", () => {
     client.clear()
   })
 
-  it("leaves gallery touch panning native while normal messages still swipe to reply", () => {
+  it("leaves gallery touch panning native while normal messages still swipe to reply", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const request = botCreationFixture()
     const onReply = vi.fn()
@@ -47,7 +47,7 @@ describe("bot creation request gallery", () => {
       return move
     }
     const view = render(tree(request))
-    expect(swipe(view.getByText(request.bots[0]!.reason)).defaultPrevented).toBe(false)
+    expect(swipe(await view.findByText(request.bots[0]!.reason)).defaultPrevented).toBe(false)
     expect(onReply).not.toHaveBeenCalled()
     view.rerender(tree())
     expect(swipe(view.getByText("Plain message")).defaultPrevented).toBe(true)

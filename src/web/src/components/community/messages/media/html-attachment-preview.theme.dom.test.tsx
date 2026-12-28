@@ -194,3 +194,100 @@ it("reveals legacy cached frames after the fallback timer when alook-html-theme-
     if (originalStyle === null) root.removeAttribute("style"); else root.setAttribute("style", originalStyle)
   }
 })
+
+it("defers THEME_PACK_CHANGE_EVENT postTheme reads to rAF during an active ViewTransition", async () => {
+  const { THEME_PACK_CHANGE_EVENT } = await import("@/lib/theme/registry-core")
+  const {
+    holdThemeSwitchGuardForTransition,
+    releaseThemeSwitchGuardForTransition,
+    resetThemeSwitchGuardForTest,
+  } = await import("@/lib/theme/theme-switch-guard")
+  const rafQueue: FrameRequestCallback[] = []
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+    rafQueue.push(cb)
+    return rafQueue.length
+  })
+  const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+  let intersect: IntersectionObserverCallback | undefined
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { intersect = callback }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  const owner = createApplicationOwner("vt-defer-viewer")
+  owners.push(owner)
+  seedToken(owner, "vt-html", "/api/community/channels/c1/attachments/vt-html")
+  const post = vi.fn()
+  try {
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey={storageKey}>
+          <ThemeControls />
+          <HtmlAttachmentPreview
+            attachment={{
+              id: "vt-html",
+              kind: "file",
+              name: "vt.html",
+              url: "/api/community/channels/c1/attachments/vt-html",
+              contentType: "text/html",
+              size: "100 B",
+            }}
+          />
+        </ThemeProvider>
+      </ApplicationOwnerProvider>,
+    )
+    const preview = view.getByTestId(tid.htmlPreview("vt-html"))
+    act(() => {
+      intersect!(
+        [{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      )
+    })
+    const frame = view.getByTestId(tid.htmlPreviewFrame("vt-html")) as HTMLIFrameElement
+    Object.defineProperty(frame, "contentWindow", { configurable: true, value: { postMessage: post } })
+    fireEvent.load(frame)
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "alook-html-theme-applied", colorScheme: "light" },
+        source: frame.contentWindow,
+        origin: "null",
+      }))
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "alook-html-ready" },
+        source: frame.contentWindow,
+        origin: "null",
+      }))
+    })
+    act(() => {
+      for (const cb of rafQueue.splice(0)) cb(16)
+    })
+    post.mockClear()
+
+    // While a ViewTransition is active, toggling theme and firing THEME_PACK_CHANGE_EVENT must defer
+    // postTheme to a single coalesced rAF instead of calling getComputedStyle synchronously.
+    holdThemeSwitchGuardForTransition(42)
+    fireEvent.click(view.getByRole("button", { name: "Dark" }))
+    act(() => {
+      const eventDetail = { detail: { packId: "technostalgia", mode: "dark" } }
+      window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, eventDetail))
+      window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, eventDetail))
+    })
+    expect(post).not.toHaveBeenCalled()
+    expect(rafQueue).toHaveLength(1)
+
+    act(() => {
+      for (const cb of rafQueue.splice(0)) cb(32)
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-theme" }), "*")
+
+    releaseThemeSwitchGuardForTransition(42)
+    view.unmount()
+  } finally {
+    resetThemeSwitchGuardForTest()
+    rafSpy.mockRestore()
+    cancelSpy.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})

@@ -541,4 +541,71 @@ describe("QuickSwitcherDialog integration", () => {
       cancelSpy.mockRestore()
     }
   })
+
+  it("uses DialogContent initialFocus instead of raw autoFocus and keeps top-K ranking exact on large lists", () => {
+    const largeList: QuickSwitcherItem[] = Array.from({ length: 40 }, (_, i) => ({
+      id: `ch:${String(i).padStart(2, "0")}`,
+      kind: i % 3 === 0 ? "dm" : "channel",
+      label: i === 25 ? "Alpha Release" : `channel-${String(40 - i).padStart(2, "0")}`,
+      subtitle: i === 25 ? "Core" : "Workspace",
+      parentChannelName: i === 25 ? "Launch" : undefined,
+      keywords: i === 25 ? "alpha#1234" : `server#${String(1000 + i)}`,
+      href: `/c/channels/s1/c${i}`,
+      recentAt: (i + 1) * 1000,
+      visitedRank: i < 12 ? 11 - i : undefined,
+    }))
+
+    // Empty query returns top 10 footprint items by ascending visitedRank + top 2 unvisited by recency.
+    const emptyRes = filterQuickSwitcherItems(largeList, "")
+    expect(emptyRes).toHaveLength(12)
+    expect(emptyRes.slice(0, 10).map((it) => it.visitedRank)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(emptyRes[10]?.id).toBe("ch:39")
+    expect(emptyRes[11]?.id).toBe("ch:38")
+
+    // Numeric handle and fuzzy queries reuse cached lowercased fields and cap at 24 sorted results.
+    expect(filterQuickSwitcherItems(largeList, "#1234")[0]?.id).toBe("ch:25")
+    expect(filterQuickSwitcherItems(largeList, "al rel")[0]?.id).toBe("ch:25")
+    expect(filterQuickSwitcherItems(largeList, "channel")).toHaveLength(24)
+
+    const view = render(<QuickSwitcherPalette items={largeList} onSelect={vi.fn()} onClose={vi.fn()} />)
+    const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    expect(input.hasAttribute("autofocus")).toBe(false)
+    view.unmount()
+  })
+
+  it("repositions the sliding indicator when middle items change with same endpoints and active ID", async () => {
+    const makeItems = (secondId: string): QuickSwitcherItem[] => [
+      { id: "ch:first", kind: "channel", label: "first", href: "/c/channels/s1/first", visitedRank: 0 },
+      { id: secondId, kind: "channel", label: secondId, href: `/c/channels/s1/${secondId}`, visitedRank: 1 },
+      { id: "ch:mid-b", kind: "channel", label: "mid-b", href: "/c/channels/s1/mid-b", visitedRank: 2 },
+      { id: "ch:last", kind: "channel", label: "last", href: "/c/channels/s1/last", visitedRank: 3 },
+    ]
+    let activeTop = 84
+    const view = render(
+      <QuickSwitcherPalette items={makeItems("ch:mid-a")} onSelect={vi.fn()} onClose={vi.fn()} />,
+    )
+    const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
+    const indicator = listbox.firstElementChild as HTMLElement
+    const activeOption = document.getElementById("quick-switcher-opt-ch:mid-b")!
+    Object.defineProperty(activeOption, "offsetTop", { configurable: true, get: () => activeTop })
+    Object.defineProperty(activeOption, "offsetHeight", { configurable: true, get: () => 36 })
+
+    fireEvent.keyDown(input, { key: "ArrowDown" })
+    fireEvent.keyDown(input, { key: "ArrowDown" })
+    expect(input).toHaveAttribute("aria-activedescendant", "quick-switcher-opt-ch:mid-b")
+    await waitFor(() => {
+      expect(indicator.style.transform).toBe("translate3d(0, 84px, 0)")
+    })
+
+    // Replace middle item while length (4), endpoints, and active ID (ch:mid-b) stay unchanged.
+    activeTop = 104
+    view.rerender(
+      <QuickSwitcherPalette items={makeItems("ch:mid-x")} onSelect={vi.fn()} onClose={vi.fn()} />,
+    )
+    await waitFor(() => {
+      expect(indicator.style.transform).toBe("translate3d(0, 104px, 0)")
+    })
+    view.unmount()
+  })
 })

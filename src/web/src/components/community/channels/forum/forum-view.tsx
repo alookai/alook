@@ -248,13 +248,17 @@ export function ForumView({
     ).catch(() => undefined)
   }, [onEditPostTags])
   const newPostTriggerRef = useRef<HTMLButtonElement>(null)
-  const filterTags = [...new Set(availableTags)]
-  const hasArchivedPosts = filterTags.includes(FORUM_ARCHIVE_TAG)
-  const displayFilterTags = [
-    ...filterTags.filter((candidate) => candidate !== FORUM_ARCHIVE_TAG),
-    ...(hasArchivedPosts ? [FORUM_ARCHIVE_TAG] : []),
-  ]
-  const filterTagKey = filterTags.join("\0")
+  const { displayFilterTags, filterTagKey } = useMemo(() => {
+    const uniqueTags = [...new Set(availableTags)]
+    const hasArchived = uniqueTags.includes(FORUM_ARCHIVE_TAG)
+    return {
+      displayFilterTags: [
+        ...uniqueTags.filter((candidate) => candidate !== FORUM_ARCHIVE_TAG),
+        ...(hasArchived ? [FORUM_ARCHIVE_TAG] : []),
+      ],
+      filterTagKey: uniqueTags.join("\0"),
+    }
+  }, [availableTags])
   const {
     onKeyDown: onTagRailKeyDown,
     scrollerRef: tagScrollerRef,

@@ -473,3 +473,28 @@ it("keeps FieldSet block-laid-out with legend as direct first child to avoid Web
   }
   view.unmount()
 })
+
+it("isolates Theme mode re-renders from Text size and Style Tabs to avoid TabsIndicator layout thrash", () => {
+  state.theme = "light"
+  state.resolvedTheme = "light"
+  const view = render(<AppearanceSettings />)
+  const textSizeList = screen.getByRole("tablist", { name: "Text size" })
+  const styleList = screen.getByRole("tablist", { name: "Style" })
+  const computedSpy = vi.spyOn(window, "getComputedStyle")
+  computedSpy.mockClear()
+
+  try {
+    state.theme = "dark"
+    state.resolvedTheme = "dark"
+    view.rerender(<AppearanceSettings />)
+
+    expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true")
+    const tabReads = computedSpy.mock.calls.filter(([el]) => (
+      el instanceof Element && (textSizeList.contains(el) || styleList.contains(el))
+    ))
+    expect(tabReads).toHaveLength(0)
+  } finally {
+    computedSpy.mockRestore()
+    view.unmount()
+  }
+})

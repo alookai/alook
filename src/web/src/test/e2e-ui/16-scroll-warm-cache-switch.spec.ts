@@ -189,20 +189,23 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
   await expect(scroller).toBeVisible({ timeout: 20_000 })
   dropWarmChannelWs = true
 
-  // Seed 40 new messages while Alice's cached warmChannelId stays stale at seq 25.
-  const newerProfile = await seedProfile(actors, warmChannelId, 40)
-  const latestId = newerProfile.ids.at(-1)!
-
   // Hold ?entry=1 so the stale warm cache paints & settles first, then deliver +40 with a tail cursor inversion.
+  // Also block background non-entry prefetches (e.g. idle inbox warmup) while dropWarmChannelWs is active
+  // so Alice's cached warmChannelId stays deterministically stale at seq 25 until the switch.
   let releaseEntry!: () => void
   const entryGate = new Promise<void>((resolve) => { releaseEntry = resolve })
   let entryMatched!: () => void
   const matchedEntry = new Promise<void>((resolve) => { entryMatched = resolve })
   let intercepted = false
+  let allowEntryIntercept = false
   const routePattern = `**/api/community/channels/${warmChannelId}/messages**`
   const routeHandler = async (route: import("@playwright/test").Route) => {
     const url = new URL(route.request().url())
-    if (!intercepted && url.searchParams.get("entry") === "1") {
+    if (dropWarmChannelWs && url.searchParams.get("entry") !== "1") {
+      await route.abort()
+      return
+    }
+    if (allowEntryIntercept && !intercepted && url.searchParams.get("entry") === "1") {
       intercepted = true
       entryMatched()
       await entryGate
@@ -229,6 +232,11 @@ test("warm-cached stale tail with delayed +40 entry, cursor inversion, and shrin
     releaseEntry()
     if (!alice.page.isClosed()) await alice.page.unroute(routePattern, routeHandler)
   })
+
+  // Seed 40 new messages while Alice's cached warmChannelId stays stale at seq 25.
+  const newerProfile = await seedProfile(actors, warmChannelId, 40)
+  const latestId = newerProfile.ids.at(-1)!
+  allowEntryIntercept = true
 
   await alice.page.getByTestId(tid.channelRow(warmChannelId)).click()
   await alice.page.waitForURL(new RegExp(warmChannelId), { waitUntil: "commit" })

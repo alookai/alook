@@ -6,6 +6,17 @@ vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }))
 vi.mock("next/navigation", () => ({ usePathname: () => location.pathname }));
 
 import { ThemeColorSync, syncThemeColorToVisibleBackground } from "./theme-color-sync";
+import {
+  THEME_MODE_ATTR,
+  THEME_PACK_ATTR,
+  THEME_PACK_CHANGE_EVENT,
+  invalidateThemeColorCache,
+} from "@/lib/theme/registry-core";
+import {
+  holdThemeSwitchGuardForTransition,
+  releaseThemeSwitchGuardForTransition,
+  resetThemeSwitchGuardForTest,
+} from "@/lib/theme/theme-switch-guard";
 
 const publicationListeners: EventListener[] = [];
 
@@ -273,5 +284,78 @@ it("breaks the self-referential body edge-var loop on community shell fallback a
     expect(edgeColor()).toBe("rgb(13, 13, 13)");
   } finally {
     document.documentElement.removeAttribute("data-community-shell-active");
+  }
+});
+
+it("caches community frame paint during active ViewTransition and invalidates on head stylesheet changes", async () => {
+  history.replaceState(null, "", "/c/channels/s1/c1");
+  document.documentElement.classList.add("light");
+  document.documentElement.setAttribute(THEME_PACK_ATTR, "technostalgia");
+  document.documentElement.setAttribute(THEME_MODE_ATTR, "light");
+
+  const view = render(
+    <div data-slot="community-shell-root">
+      <div data-slot="community-frame-paint" />
+      <ThemeColorSync />
+    </div>,
+  );
+  const framePaint = view.container.querySelector<HTMLElement>('[data-slot="community-frame-paint"]')!;
+  const origGetComputedStyle = window.getComputedStyle;
+  let computedBg = "rgb(224, 213, 192)";
+  const spy = vi.spyOn(window, "getComputedStyle").mockImplementation((el: Element) => {
+    if (el === framePaint) return { backgroundColor: computedBg } as CSSStyleDeclaration;
+    return origGetComputedStyle(el);
+  });
+
+  try {
+    // Warm light mode cache via normal sync
+    syncThemeColorToVisibleBackground();
+    expect(color()).toBe("rgb(224, 213, 192)");
+    expect(edgeColor()).toBe("rgb(224, 213, 192)");
+
+    // Warm dark mode cache too
+    document.documentElement.classList.remove("light");
+    document.documentElement.classList.add("dark");
+    document.documentElement.setAttribute(THEME_MODE_ATTR, "dark");
+    computedBg = "rgb(5, 5, 5)";
+    syncThemeColorToVisibleBackground();
+    expect(color()).toBe("rgb(5, 5, 5)");
+
+    // Now simulate an active ViewTransition switching back to cached light mode:
+    // syncThemeColorToVisibleBackground must resolve from cache with 0 getComputedStyle calls,
+    // and ThemeColorSync must defer its MutationObserver/event sync until transition settles.
+    spy.mockClear();
+    holdThemeSwitchGuardForTransition(1);
+    document.documentElement.classList.remove("dark");
+    document.documentElement.classList.add("light");
+    document.documentElement.setAttribute(THEME_MODE_ATTR, "light");
+    computedBg = "rgb(224, 213, 192)";
+    syncThemeColorToVisibleBackground();
+    expect(color()).toBe("rgb(224, 213, 192)");
+    expect(edgeColor()).toBe("rgb(224, 213, 192)");
+    expect(spy).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event(THEME_PACK_CHANGE_EVENT));
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+    expect(spy).not.toHaveBeenCalled();
+
+    // Settling the ViewTransition flushes the deferred ThemeColorSync verification pass.
+    releaseThemeSwitchGuardForTransition(1);
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+
+    // Injecting a stylesheet into <head> invalidates cached frame paint colors.
+    spy.mockClear();
+    computedBg = "rgb(240, 236, 228)";
+    const styleEl = document.createElement("style");
+    document.head.appendChild(styleEl);
+    await waitFor(() => expect(color()).toBe("rgb(240, 236, 228)"));
+    styleEl.remove();
+  } finally {
+    resetThemeSwitchGuardForTest();
+    invalidateThemeColorCache();
+    document.documentElement.classList.remove("light", "dark");
+    document.documentElement.removeAttribute(THEME_PACK_ATTR);
+    document.documentElement.removeAttribute(THEME_MODE_ATTR);
+    view.unmount();
   }
 });

@@ -66,7 +66,10 @@ function ForumSurfaceContent({
   const proof = readState.scope?.proof
   const positionScope = useMemo<ConversationListScope | undefined>(() => readState.canRead && proof
     ? { proof, tag: selectedTag } : undefined, [readState.canRead, proof, selectedTag])
-  const [scrollRootEl, setScrollRootEl] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
+  const scrollRootAtom = useCreateAtom<HTMLDivElement | null>(null)
+  const setScrollRootEl = useCallback((node: HTMLDivElement | null) => {
+    scrollRootAtom.set(node)
+  }, [scrollRootAtom])
   const retryScope = JSON.stringify([forumChannelId, feed.tag])
   const [retryAttempt, setRetryAttempt] = useAtom(useCreateAtom<{ scope: string } | null>(null))
   const retryRef = useRef<{ scope: string } | null>(null)
@@ -106,7 +109,7 @@ function ForumSurfaceContent({
   useTimelineReadObserver({
     channelId: active ? forumChannelId : null,
     messages: readMessages,
-    scrollRootEl,
+    scrollRootEl: scrollRootAtom,
     snapshotStatus: isConversationAccessError(readState.error)
       ? "error"
       : !readState.snapshot || (readState.isFetching && !readState.resource)

@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  memo,
   useCallback,
   useContext,
   useMemo,
@@ -164,8 +165,13 @@ function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
   return <span className="truncate text-xs text-muted-foreground">{item.subtitle ?? "Home"}</span>
 }
 
-function HighlightMatch({ text, query }: { text: string; query: string }) {
-  const { tokens } = parseQuickSwitcherQuery(query)
+const HighlightMatch = memo(function HighlightMatch({
+  text,
+  tokens,
+}: {
+  text: string
+  tokens: readonly string[]
+}) {
   if (tokens.length === 0) return <>{text}</>
 
   const matched = new Set<number>()
@@ -199,7 +205,74 @@ function HighlightMatch({ text, query }: { text: string; query: string }) {
       )}
     </>
   )
-}
+})
+
+const QuickSwitcherOptionRow = memo(function QuickSwitcherOptionRow({
+  item,
+  index,
+  active,
+  tokens,
+  registerNode,
+  onPointerMoveItem,
+  onSelectItem,
+}: {
+  item: QuickSwitcherItem
+  index: number
+  active: boolean
+  tokens: readonly string[]
+  registerNode: (id: string, node: HTMLElement | null) => void
+  onPointerMoveItem: (index: number, clientX: number, clientY: number) => void
+  onSelectItem: (item: QuickSwitcherItem) => void
+}) {
+  const bindNode = useCallback(
+    (node: HTMLDivElement | null) => registerNode(item.id, node),
+    [item.id, registerNode],
+  )
+  return (
+    <div
+      ref={bindNode}
+      id={`quick-switcher-opt-${item.id}`}
+      role="option"
+      aria-selected={active}
+      className="w-full min-w-0"
+    >
+      <button
+        type="button"
+        onPointerMove={(event) => {
+          if (event.pointerType === "touch") return
+          onPointerMoveItem(index, event.clientX, event.clientY)
+        }}
+        onClick={() => onSelectItem(item)}
+        className={cn(
+          styles.rowButton,
+          "flex min-h-13 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none sm:min-h-12",
+          active ? "text-foreground" : "text-foreground/85",
+        )}
+      >
+        <QuickSwitcherLeading item={item} active={active} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="min-w-0 truncate text-sm font-medium leading-snug">
+              <HighlightMatch text={item.label} tokens={tokens} />
+            </span>
+            {item.discriminator && (
+              <span className="shrink-0 font-mono text-xs text-muted-foreground/80">
+                #<HighlightMatch text={item.discriminator} tokens={tokens} />
+              </span>
+            )}
+          </span>
+          <QuickSwitcherRowMeta item={item} />
+        </span>
+        <span
+          data-slot="quick-switcher-kind-tag"
+          className={cn(styles.kindTag, "shrink-0")}
+        >
+          {KIND_LABELS[item.kind]}
+        </span>
+      </button>
+    </div>
+  )
+})
 
 // Mount the visible rows synchronously, then hydrate up to the viewport cap
 // (7-8 rows fit in the 24rem list) in small animation-frame chunks so open,
@@ -221,11 +294,13 @@ type QuickSwitcherAsyncStatus = {
 function QuickSwitcherPaletteBody({
   items,
   asyncStatus,
+  inputRef: externalInputRef,
   onSelect,
   onClose,
 }: {
   items: readonly QuickSwitcherItem[]
   asyncStatus?: QuickSwitcherAsyncStatus
+  inputRef?: RefObject<HTMLInputElement | null>
   onSelect: (item: QuickSwitcherItem) => void
   onClose: () => void
 }) {
@@ -233,18 +308,20 @@ function QuickSwitcherPaletteBody({
   const [activeIndex, setActiveIndex] = useState(0)
   const [inputFocused, setInputFocused] = useState(true)
   const [navigatingList, setNavigatingList] = useState(false)
-  const inputRef = useRef<HTMLInputElement>(null)
+  const localInputRef = useRef<HTMLInputElement>(null)
+  const inputRef = externalInputRef ?? localInputRef
   const listboxRef = useRef<HTMLDivElement>(null)
   const indicatorRef = useRef<HTMLDivElement>(null)
   const optionNodesRef = useRef(new Map<string, HTMLElement>())
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null)
   const touchScrollStartYRef = useRef<number | null>(null)
 
+  const parsedQuery = useMemo(() => parseQuickSwitcherQuery(query), [query])
   const flatResults = useMemo(() => filterQuickSwitcherItems(items, query), [items, query])
 
   const clampedIndex = flatResults.length === 0 ? 0 : Math.min(activeIndex, flatResults.length - 1)
   const activeItem = flatResults[clampedIndex]
-  const isFilteredQuery = query.trim().length > 0
+  const isFilteredQuery = parsedQuery.raw.length > 0
   const { effectiveLimit: effectiveRenderLimit, expandBy: expandRenderLimit } = useProgressiveRenderLimit(
     query,
     flatResults.length,
@@ -257,8 +334,17 @@ function QuickSwitcherPaletteBody({
     () => (effectiveRenderLimit >= flatResults.length ? flatResults : flatResults.slice(0, effectiveRenderLimit)),
     [effectiveRenderLimit, flatResults],
   )
+  const visibleResultsKey = useMemo(
+    () => visibleResults.map((item) => item.id).join("\0"),
+    [visibleResults],
+  )
 
-  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResults)
+  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResultsKey)
+
+  const registerOptionNode = useCallback((id: string, node: HTMLElement | null) => {
+    if (node) optionNodesRef.current.set(id, node)
+    else optionNodesRef.current.delete(id)
+  }, [])
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
     onSelect(item)
@@ -288,7 +374,7 @@ function QuickSwitcherPaletteBody({
     setNavigatingList(false)
     setInputFocused(true)
     inputRef.current?.focus()
-  }, [])
+  }, [inputRef])
 
   return (
     <>
@@ -309,7 +395,6 @@ function QuickSwitcherPaletteBody({
           <input
             ref={inputRef}
             type="text"
-            autoFocus
             role="combobox"
             aria-label="Jump to server, channel, or conversation"
             aria-expanded="true"
@@ -464,57 +549,18 @@ function QuickSwitcherPaletteBody({
                   aria-hidden="true"
                   className={styles.activeIndicator}
                 />
-                {visibleResults.map((item, index) => {
-                  const active = index === clampedIndex
-                  return (
-                    <div
-                      key={item.id}
-                      ref={(node) => {
-                        if (node) optionNodesRef.current.set(item.id, node)
-                        else optionNodesRef.current.delete(item.id)
-                      }}
-                      id={`quick-switcher-opt-${item.id}`}
-                      role="option"
-                      aria-selected={active}
-                      className="w-full min-w-0"
-                    >
-                      <button
-                        type="button"
-                        onPointerMove={(event) => {
-                          if (event.pointerType === "touch") return
-                          handleOptionPointerMove(index, event.clientX, event.clientY)
-                        }}
-                        onClick={() => handleSelect(item)}
-                        className={cn(
-                          styles.rowButton,
-                          "flex min-h-13 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none sm:min-h-12",
-                          active ? "text-foreground" : "text-foreground/85",
-                        )}
-                      >
-                        <QuickSwitcherLeading item={item} active={active} />
-                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="min-w-0 truncate text-sm font-medium leading-snug">
-                              <HighlightMatch text={item.label} query={query} />
-                            </span>
-                            {item.discriminator && (
-                              <span className="shrink-0 font-mono text-xs text-muted-foreground/80">
-                                #<HighlightMatch text={item.discriminator} query={query} />
-                              </span>
-                            )}
-                          </span>
-                          <QuickSwitcherRowMeta item={item} />
-                        </span>
-                        <span
-                          data-slot="quick-switcher-kind-tag"
-                          className={cn(styles.kindTag, "shrink-0")}
-                        >
-                          {KIND_LABELS[item.kind]}
-                        </span>
-                      </button>
-                    </div>
-                  )
-                })}
+                {visibleResults.map((item, index) => (
+                  <QuickSwitcherOptionRow
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    active={index === clampedIndex}
+                    tokens={parsedQuery.tokens}
+                    registerNode={registerOptionNode}
+                    onPointerMoveItem={handleOptionPointerMove}
+                    onSelectItem={handleSelect}
+                  />
+                ))}
               </div>
             )}
             {flatResults.length > 0 && asyncStatus?.error && asyncStatus.onRetry && (
@@ -581,6 +627,7 @@ export function QuickSwitcherPalette({
   onSelect: (item: QuickSwitcherItem) => void
   onClose: () => void
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
   return (
     <Dialog open={open} swipeEnabled={false} onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent
@@ -588,6 +635,7 @@ export function QuickSwitcherPalette({
         data-alook="quick-switcher-dialog"
         showCloseButton={false}
         disableContentAnimation
+        initialFocus={inputRef}
         overlayClassName={cn("backdrop-blur-none", styles.backdrop)}
         className={cn(
           styles.surface,
@@ -596,6 +644,7 @@ export function QuickSwitcherPalette({
       >
         <QuickSwitcherPaletteBody
           items={items}
+          inputRef={inputRef}
           onSelect={onSelect}
           onClose={onClose}
         />
@@ -606,9 +655,11 @@ export function QuickSwitcherPalette({
 
 function ConnectedQuickSwitcherBody({
   openInNewTab = false,
+  inputRef,
   onClose,
 }: {
   openInNewTab?: boolean
+  inputRef?: RefObject<HTMLInputElement | null>
   onClose: () => void
 }) {
   const router = useRouter()
@@ -783,6 +834,7 @@ function ConnectedQuickSwitcherBody({
     <QuickSwitcherPaletteBody
       items={navItems}
       asyncStatus={asyncStatus}
+      inputRef={inputRef}
       onSelect={handleSelect}
       onClose={onClose}
     />
@@ -804,10 +856,15 @@ export function QuickSwitcherDialogContent({
   onOpenChangeComplete: (nextOpen: boolean) => void
   openInNewTab?: boolean
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
   const existingQueryClient = useContext(QueryClientContext)
   const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
   const body = (
-    <ConnectedQuickSwitcherBody openInNewTab={openInNewTab} onClose={() => onOpenChange(false)} />
+    <ConnectedQuickSwitcherBody
+      openInNewTab={openInNewTab}
+      inputRef={inputRef}
+      onClose={() => onOpenChange(false)}
+    />
   )
   const wrappedBody = existingQueryClient ? body : <QueryClientProvider client={fallbackQueryClient!}>{body}</QueryClientProvider>
 
@@ -824,6 +881,7 @@ export function QuickSwitcherDialogContent({
         data-new-tab={openInNewTab ? "true" : undefined}
         showCloseButton={false}
         disableContentAnimation
+        initialFocus={inputRef}
         finalFocus={(closeType) => (
           closeType === "keyboard" && returnFocusRef.current?.isConnected
             ? returnFocusRef.current

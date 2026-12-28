@@ -140,7 +140,9 @@ export function ThemePackProvider({
     const targetClass = scopedHostActive || (isAppRoute && style === "clean-warm") ? "" : activePackBodyClass
     const prevPackAttr = root.getAttribute(THEME_PACK_ATTR)
 
-    root.setAttribute(THEME_PACK_ATTR, activePackId)
+    if (prevPackAttr !== activePackId) {
+      root.setAttribute(THEME_PACK_ATTR, activePackId)
+    }
     if (!isAppRoute && style) {
       root.removeAttribute(PERSONAL_STYLE_ATTR)
       root.removeAttribute("data-alook-preset")
@@ -183,7 +185,9 @@ export function ThemePackProvider({
       isAppRoute && style && prevStartupBg && (prevMode === effectiveMode || prevStartupBg !== prevModeFallbackBg)
         ? prevStartupBg
         : modeFallbackBg
-    root.style.setProperty("--app-startup-background", nextStartupBg)
+    if (prevStartupBg !== nextStartupBg) {
+      root.style.setProperty("--app-startup-background", nextStartupBg)
+    }
 
     if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, { detail: { packId: activePackId, mode: effectiveMode } }))

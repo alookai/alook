@@ -7,15 +7,30 @@ import { tid } from "@/lib/community/testids"
 const scrollToIndex = vi.fn()
 let requestOlder: (() => void) | undefined
 let sentinelEdge: string | undefined
+let lastVirtualizerOptions: { overscan?: number; observeElementRect?: unknown; scrollToFn?: unknown } | undefined
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, getItemKey }: { count: number; getItemKey: (index: number) => string | number }) => ({
-    options: { scrollMargin: 0, count, getItemKey },
-    scrollToIndex,
-    containerRef: vi.fn(),
-    getTotalSize: () => count * 160,
-    getVirtualItems: () => Array.from({ length: count }, (_, index) => ({ key: getItemKey(index), index, start: index * 160 })),
-    measureElement: () => {},
-  }),
+  useVirtualizer: (opts: {
+    count: number
+    getItemKey: (index: number) => string | number
+    overscan?: number
+    observeElementRect?: unknown
+    scrollToFn?: unknown
+  }) => {
+    lastVirtualizerOptions = opts
+    const { count, getItemKey } = opts
+    return {
+      options: { scrollMargin: 0, count, getItemKey },
+      scrollToIndex,
+      containerRef: vi.fn(),
+      getTotalSize: () => count * 160,
+      getVirtualItems: () => Array.from({ length: count }, (_, index) => ({
+        key: getItemKey(index),
+        index,
+        start: index * 160,
+      })),
+      measureElement: () => {},
+    }
+  },
 }))
 vi.mock("@/hooks/community/use-virtual-cursor-pagination", () => ({
   useVirtualCursorPagination: ({ onLoad, edge }: { onLoad?: () => void; edge: string }) => {
@@ -161,5 +176,21 @@ describe("ForumView scroll anchoring", () => {
     expect(view.queryByTestId(tid.forumThreadSeq("p1"))).toBeNull()
     expect(heading.textContent).toBe(name)
     expect(heading.getAttribute("aria-label")).toBe(name)
+  })
+
+  it("uses guarded rect observer, no-op initial scrollToFn, and skips scrollToIndex at offset 0", () => {
+    root.scrollTop = 0
+    scrollToIndex.mockClear()
+    const manyPosts = Array.from({ length: 20 }, (_, i) => post(`p${i + 1}`))
+    const view = render(createElement(ForumView, props(manyPosts)))
+    expect((lastVirtualizerOptions?.observeElementRect as { name?: string })?.name).toBe(
+      "observeCommunityVirtualizerRect",
+    )
+    expect((lastVirtualizerOptions?.scrollToFn as { name?: string })?.name).toBe(
+      "scrollCommunityVirtualizerElement",
+    )
+    expect(lastVirtualizerOptions?.overscan).toBe(8)
+    expect(scrollToIndex).not.toHaveBeenCalled()
+    view.unmount()
   })
 })

@@ -15,6 +15,9 @@ vi.mock("./community-sheet", () => ({
     return <div>{children}</div>
   },
 }))
+vi.mock("./shell-overlays-bundle", () => ({
+  MemberList: () => <div data-testid="mock-member-list" />,
+}))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => {
   const canonical = new Map([
     ["user_1", { id: "user_1", name: "Canonical long author name", avatar: "A" }],

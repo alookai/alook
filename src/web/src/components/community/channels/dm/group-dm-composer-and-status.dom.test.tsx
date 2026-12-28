@@ -28,6 +28,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: mocks.toastApiError }))
+vi.mock("../../shell/shell-overlays-bundle", async () => ({
+  MemberList: (await import("../../members/member-list")).MemberList,
+}))
 vi.mock("sonner", () => ({ toast: mocks.toast }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop", useIsMobile: () => false }))
 vi.mock("@/contexts/community/current-user", () => ({
@@ -542,8 +545,11 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
       { wrapper },
     )
 
-    const ownBadge = document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_own_bot")}"]`)
-    expect(ownBadge).not.toBeNull()
+    const ownBadge = await waitFor(() => {
+      const badge = document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_own_bot")}"]`)
+      expect(badge).not.toBeNull()
+      return badge!
+    })
     expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_friend_bot")}"]`)).toBeNull()
     expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_alice")}"]`)).toBeNull()
     expect(document.body.querySelector(`[data-testid="${tid.hiddenBotBadge("u_me")}"]`)).toBeNull()

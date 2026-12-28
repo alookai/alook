@@ -2,16 +2,20 @@
 
 import { overlayLoad } from "@/lib/overlay-load"
 import { useCallback, useId, useState, type ReactNode } from "react"
+import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useMobileShareInGate } from "@/hooks/community/use-mobile-share-in-gate"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useDesktopOnboardingCompleted } from "@/lib/community/desktop-onboarding"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { SettingsDialogSkeleton } from "../settings/settings-dialog-skeleton"
+import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
-import { DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
 import { WebDesktopDownloadPrompt } from "./web-desktop-download-dialog"
 import { LazyOpenArtifactSheet as OpenArtifactSheet } from "../messages/media/open-artifact-lazy"
 import { LazyProfileCard as ProfileCard } from "../social/profile-card-lazy"
@@ -34,6 +38,40 @@ const ImageCropDialog = createPreloadableLazy(
 const ShareInTargetPickerDialog = createPreloadableLazy(
   () => import("./shell-overlays-bundle").then((m) => m.ShareInTargetPickerDialog),
 ).Component
+const LazyDesktopOnboardingPrompt = createPreloadableLazy(
+  () => import("./shell-overlays-bundle").then((m) => m.DesktopOnboardingPrompt),
+  undefined,
+  { label: "desktop setup", silent: true },
+).Component
+
+function LazyDesktopOnboardingGate({
+  accountId,
+  hasActiveShellOverlay,
+}: {
+  accountId: string
+  hasActiveShellOverlay: boolean
+}) {
+  const hydratedClient = useHydratedClient()
+  const isPreview = useCommunityPreviewNavigation()
+  const registry = useOptionalCommunityDbRegistry()
+  const desktopCompleted = useDesktopOnboardingCompleted(accountId)
+  const [desktopActivatedFor, setDesktopActivatedFor] = useState<string | null>(null)
+
+  if (!hydratedClient || isPreview || !registry) return null
+
+  const showDesktop = isTauri() && isDesktop() && (!desktopCompleted || desktopActivatedFor === accountId)
+  if (showDesktop && desktopActivatedFor !== accountId) setDesktopActivatedFor(accountId)
+  else if (!showDesktop && desktopActivatedFor !== null) setDesktopActivatedFor(null)
+
+  if (!showDesktop) return null
+  return (
+    <LazyDesktopOnboardingPrompt
+      loadControl={{ active: true }}
+      accountId={accountId}
+      hasActiveShellOverlay={hasActiveShellOverlay}
+    />
+  )
+}
 
 type ProfileController = ReturnType<typeof useShellProfileController>
 
@@ -195,7 +233,7 @@ export function ShellFrameOverlays({
         breakpoint={breakpoint}
         hasActiveShellOverlay={hasActiveShellOverlay}
       />
-      <DesktopOnboardingPrompt
+      <LazyDesktopOnboardingGate
         accountId={currentUser.id}
         hasActiveShellOverlay={hasActiveShellOverlay}
       />

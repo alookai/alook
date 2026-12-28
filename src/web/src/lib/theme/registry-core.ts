@@ -183,9 +183,21 @@ export function buildCleanWarmBodyClassBootstrapScript(bodyClass = "alook-tn"): 
 }
 
 const TRANSPARENT_COLORS = new Set(["transparent", "rgba(0, 0, 0, 0)"])
+const MAX_VERIFIED_FRAME_PAINT_CACHE_SIZE = 32
 let edgeFadePropertyRegistered = false
 let activeViewTransitionToken: number | null = null
 const transitionSettledListeners = new Set<() => void>()
+const verifiedFramePaintColors = new Map<string, string>()
+let themeColorCacheEpoch = 0
+
+export function getThemeColorCacheEpoch(): number {
+  return themeColorCacheEpoch
+}
+
+export function invalidateThemeColorCache(): void {
+  themeColorCacheEpoch += 1
+  verifiedFramePaintColors.clear()
+}
 
 export function isThemeViewTransitionActive(): boolean {
   return activeViewTransitionToken !== null
@@ -217,6 +229,38 @@ export function notifyThemeViewTransitionSettled(): void {
 export function clearThemeViewTransitionState(): void {
   activeViewTransitionToken = null
   transitionSettledListeners.clear()
+  invalidateThemeColorCache()
+}
+
+function readConcreteInlineBackground(el: HTMLElement): string {
+  const inline = el.style?.backgroundColor?.trim() ?? ""
+  if (!inline || inline.includes("var(") || TRANSPARENT_COLORS.has(inline)) return ""
+  return inline
+}
+
+function resolveFramePaintCacheKey(doc: Document, surface: HTMLElement): string | null {
+  if (surface.getAttribute("data-slot") !== "community-frame-paint") return null
+  if (typeof surface.closest === "function" && surface.closest("[data-community-startup-frame]")) {
+    return null
+  }
+  const root = doc.documentElement
+  const rootMode = root.classList.contains("dark")
+    ? "dark"
+    : root.classList.contains("light")
+      ? "light"
+      : (root.getAttribute(THEME_MODE_ATTR) ?? "")
+  const inlineFrameVar = surface.style?.getPropertyValue("--app-frame")?.trim() ?? ""
+  return [
+    root.getAttribute(THEME_PACK_ATTR) ?? "",
+    root.getAttribute(PERSONAL_STYLE_ATTR) ?? "",
+    root.getAttribute(PERSONAL_PRESET_ATTR) ?? "",
+    rootMode,
+    surface.getAttribute(THEME_PACK_ATTR) ?? "",
+    surface.getAttribute(PERSONAL_STYLE_ATTR) ?? "",
+    surface.getAttribute(PERSONAL_PRESET_ATTR) ?? "",
+    surface.getAttribute(THEME_MODE_ATTR) ?? "",
+    inlineFrameVar,
+  ].join("|")
 }
 
 function registerNonInheritedEdgeFadeProperty(): void {
@@ -239,16 +283,35 @@ export function syncThemeColorToVisibleBackground(
   readStyle: typeof getComputedStyle = getComputedStyle,
 ): void {
   const pathname = doc.location?.pathname
-  let surface = pathname === "/c" || pathname?.startsWith("/c/")
+  const initialSurface = pathname === "/c" || pathname?.startsWith("/c/")
     ? doc.querySelector<HTMLElement>('[data-community-startup-frame] [data-slot="community-frame-paint"]')
       ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-community-mobile-surface]')
       ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-slot="community-frame-paint"]')
     : null
+  const useDefaultReader = typeof getComputedStyle === "function" && readStyle === getComputedStyle
+  const cacheKey = useDefaultReader && initialSurface
+    ? resolveFramePaintCacheKey(doc, initialSurface)
+    : null
+  let surface = initialSurface
   let backgroundColor = ""
-  while (surface) {
-    backgroundColor = readStyle(surface).backgroundColor.trim()
-    if (backgroundColor && !TRANSPARENT_COLORS.has(backgroundColor)) break
-    surface = surface.parentElement
+  if (useDefaultReader && initialSurface) {
+    backgroundColor = readConcreteInlineBackground(initialSurface)
+    if (!backgroundColor && cacheKey && isThemeViewTransitionActive()) {
+      backgroundColor = verifiedFramePaintColors.get(cacheKey) ?? ""
+    }
+  }
+  if (!backgroundColor) {
+    while (surface) {
+      backgroundColor = readStyle(surface).backgroundColor.trim()
+      if (backgroundColor && !TRANSPARENT_COLORS.has(backgroundColor)) break
+      surface = surface.parentElement
+    }
+    if (cacheKey && surface === initialSurface && backgroundColor && !TRANSPARENT_COLORS.has(backgroundColor)) {
+      if (verifiedFramePaintColors.size >= MAX_VERIFIED_FRAME_PAINT_CACHE_SIZE) {
+        verifiedFramePaintColors.clear()
+      }
+      verifiedFramePaintColors.set(cacheKey, backgroundColor)
+    }
   }
 
   const previousEdgeColor = doc.body.style.getPropertyValue("--app-edge-fade-color")

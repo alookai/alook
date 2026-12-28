@@ -16,12 +16,12 @@ import { MessageBody } from "./markdown/message-body"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./markdown/message-external-link"
-import { BotApprovalCard } from "../social/bot-approval-card"
-import { BotCreationRequestCard } from "../social/bot-creation-request-card"
-import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import {
+  LazyBotApprovalCard as BotApprovalCard,
+  LazyBotCreationRequestCard as BotCreationRequestCard,
   LazyBotTriggerRequestCard as BotTriggerRequestCard,
   LazyEmailSendApprovalCard as EmailSendApprovalCard,
+  LazyServerSetupRequestCard as ServerSetupRequestCard,
 } from "./message-rich-blocks-lazy"
 import { BotErrorCard } from "./bot-error-card"
 import { ForwardedMessageCard } from "./forwarded-message-card"

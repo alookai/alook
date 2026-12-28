@@ -4,6 +4,24 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
 const loadMessageRichBlocksBundle = () => import("./message-rich-blocks-bundle")
 
+const botApprovalCardLazy = createPreloadableLazy(
+  () => loadMessageRichBlocksBundle().then((m) => m.BotApprovalCard),
+  undefined,
+  { label: "approval card" },
+)
+
+const botCreationRequestCardLazy = createPreloadableLazy(
+  () => loadMessageRichBlocksBundle().then((m) => m.BotCreationRequestCard),
+  undefined,
+  { label: "bot request" },
+)
+
+const serverSetupRequestCardLazy = createPreloadableLazy(
+  () => loadMessageRichBlocksBundle().then((m) => m.ServerSetupRequestCard),
+  undefined,
+  { label: "server setup request" },
+)
+
 const botTriggerRequestCardLazy = createPreloadableLazy(
   () => loadMessageRichBlocksBundle().then((m) => m.BotTriggerRequestCard),
   undefined,
@@ -16,11 +34,17 @@ const emailSendApprovalCardLazy = createPreloadableLazy(
   { label: "email approval" },
 )
 
+export const LazyBotApprovalCard = botApprovalCardLazy.Component
+export const LazyBotCreationRequestCard = botCreationRequestCardLazy.Component
+export const LazyServerSetupRequestCard = serverSetupRequestCardLazy.Component
 export const LazyBotTriggerRequestCard = botTriggerRequestCardLazy.Component
 export const LazyEmailSendApprovalCard = emailSendApprovalCardLazy.Component
 
 export function preloadMessageRichBlocks(): Promise<void> {
   return Promise.all([
+    botApprovalCardLazy.preload(),
+    botCreationRequestCardLazy.preload(),
+    serverSetupRequestCardLazy.preload(),
     botTriggerRequestCardLazy.preload(),
     emailSendApprovalCardLazy.preload(),
   ]).then(() => undefined, () => undefined)

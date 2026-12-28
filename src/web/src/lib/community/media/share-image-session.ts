@@ -87,19 +87,13 @@ const FROZEN_PROPERTIES = [
   "text-shadow",
 ] as const
 
-export type ShareImageSessionStage = "source" | "assets" | "fonts" | "freeze" | "rasterize"
+import {
+  ShareImageSessionBudgetError,
+  ShareImageSessionError,
+  type ShareImageSessionStage,
+} from "./share-image-errors"
 
-export class ShareImageSessionError extends Error {
-  constructor(
-    readonly stage: ShareImageSessionStage,
-    readonly timedOut = false,
-    cause?: unknown,
-  ) {
-    super(`Share image ${timedOut ? "timed out" : "failed"} during ${stage}`)
-    this.name = "ShareImageSessionError"
-    this.cause = cause
-  }
-}
+export { ShareImageSessionError }
 
 export type PreparedShareImageSession = Readonly<{
   markup: string
@@ -148,13 +142,6 @@ type ShareImageAssetBudget = {
   usedBytes: number
   decodedPixels: number
   staticBytes: number
-}
-
-export class ShareImageSessionBudgetError extends Error {
-  constructor(readonly limit: string) {
-    super(`Share image assets exceed the ${limit} limit`)
-    this.name = "ShareImageSessionBudgetError"
-  }
 }
 
 function abortError(): DOMException {

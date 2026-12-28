@@ -7,7 +7,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
-import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
+import { useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 import { Bot, BotOff, Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
@@ -36,6 +36,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { toastApiError } from "@/lib/api/client"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  scrollCommunityVirtualizerElement,
   useDeferredVirtualizerScrollElement,
 } from "@/hooks/community/virtualizer-react-options"
 import { hasStatus } from "../social/status-presets"
@@ -115,20 +116,6 @@ export function measureMemberListElement<TScrollElement extends Element, TItemEl
   // style/layout flush; ResizeObserver reconciles exact heights after paint.
   const index = Number(element.getAttribute(instance.options.indexAttribute))
   return Number.isFinite(index) ? instance.options.estimateSize(index) : ROW_HEIGHT
-}
-
-export function scrollMemberListElement<TScrollElement extends Element, TItemElement extends Element>(
-  offset: number,
-  options: { adjustments?: number; behavior?: ScrollBehavior },
-  instance: Virtualizer<TScrollElement, TItemElement>,
-): void {
-  // On initial mount, Virtualizer._willUpdate calls _scrollToOffset(0) on a fresh
-  // scroll container already at top (scrollOffset null/0). Skip that no-op scrollTo(0)
-  // to avoid an ~18ms forced UpdateLayoutTree while the enclosing Sheet opens.
-  if (offset === 0 && !options.adjustments && (instance.scrollOffset === null || instance.scrollOffset === 0)) {
-    return
-  }
-  elementScroll(offset, options, instance)
 }
 
 type MemberListFlatItem =
@@ -382,7 +369,7 @@ export function MemberList({
     initialRect: MEMBER_LIST_INITIAL_RECT,
     observeElementRect: observeMemberListRect,
     measureElement: measureMemberListElement,
-    scrollToFn: scrollMemberListElement,
+    scrollToFn: scrollCommunityVirtualizerElement,
     paddingStart: 16,
     paddingEnd: 16,
     overscan: 8,

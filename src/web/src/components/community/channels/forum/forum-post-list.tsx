@@ -4,7 +4,11 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { ListChevronsUpDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
+import {
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  observeCommunityVirtualizerRect,
+  scrollCommunityVirtualizerElement,
+} from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
 import { MESSAGE_ROWS_ATTR } from "@/lib/community/navigation/conversation-dom-contract"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
@@ -143,7 +147,9 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     if (initialized.current || !current.length || native.options.count !== current.length
       || current.some((post, index) => native.options.getItemKey(index) !== post.id)) return
     initialized.current = true
-    native.scrollToIndex(0, { align: "start" })
+    if ((native.scrollOffset ?? 0) !== 0 || (scrollRef.current?.scrollTop ?? 0) !== 0) {
+      native.scrollToIndex(0, { align: "start" })
+    }
   }, [])
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
@@ -151,6 +157,8 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     directDomUpdatesMode: "position",
     count: posts.length,
     getScrollElement: () => scrollRef.current,
+    observeElementRect: observeCommunityVirtualizerRect,
+    scrollToFn: scrollCommunityVirtualizerElement,
     estimateSize: () => 128,
     measureElement: (element, entry, instance) => {
       const index = instance.indexFromElement(element)

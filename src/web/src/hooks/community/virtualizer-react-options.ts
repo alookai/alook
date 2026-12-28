@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
-import { measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
+import { elementScroll, measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
   useFlushSync: false,
@@ -142,6 +142,27 @@ export function useDeferredVirtualizerScrollElement<T extends Element>(
     return () => cancelAnimationFrame(id)
   }, [ready])
   return useCallback(() => (ready ? scrollRef.current : null), [ready, scrollRef])
+}
+
+/**
+ * On initial mount, Virtualizer._willUpdate calls _scrollToOffset(0) on a fresh
+ * scroll container already at top (scrollOffset null/0). Skip that no-op scrollTo(0)
+ * to avoid a ~16-20ms forced UpdateLayoutTree + Layout during channel/sheet open.
+ */
+export function scrollCommunityVirtualizerElement<TScrollElement extends Element, TItemElement extends Element>(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): void {
+  if (
+    offset === 0
+    && !options.adjustments
+    && (instance.scrollOffset === null || instance.scrollOffset === 0)
+    && (instance.scrollElement?.scrollTop ?? 0) === 0
+  ) {
+    return
+  }
+  elementScroll(offset, options, instance)
 }
 
 /**

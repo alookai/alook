@@ -2,8 +2,33 @@ import staticContractInput0 from "./shell-frame-overlays.tsx?raw"
 import { createElement } from "react"
 import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, waitFor } from "@/test/react-dom-harness"
+import { act, render, waitFor } from "@/test/react-dom-harness"
+import { desktopOnboardingCompletedKey } from "@/lib/community/desktop-onboarding"
+import { writeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
+
+const gateEnv = vi.hoisted(() => ({
+  registry: null as Record<string, unknown> | null,
+  tauri: false,
+  desktop: false,
+}))
+
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@alook/shared/mode")>()),
+  isTauri: () => gateEnv.tauri,
+  isDesktop: () => gateEnv.desktop,
+}))
+vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community-db/projections")>()),
+  useOptionalCommunityDbRegistry: () => gateEnv.registry,
+}))
+vi.mock("./shell-overlays-bundle", () => ({
+  ShareInTargetPickerDialog: host("share-in-dialog"),
+  DesktopOnboardingPrompt: host("desktop-onboarding-prompt"),
+}))
+vi.mock("./web-desktop-download-dialog", () => ({
+  WebDesktopDownloadPrompt: host("web-desktop-download-prompt"),
+}))
 
 const hostProps = new Map<string, Record<string, unknown>>()
 function host(name: string) {
@@ -94,6 +119,9 @@ const controller = makeController()
 
 describe("ShellFrameOverlays", () => {
   beforeEach(() => {
+    gateEnv.registry = null
+    gateEnv.tauri = false
+    gateEnv.desktop = false
     hostProps.clear()
     for (const value of Object.values(controllerData)) {
       if (typeof value === "function" && "mockClear" in value) {
@@ -286,5 +314,93 @@ describe("ShellFrameOverlays", () => {
     ]) {
       expect(source).not.toContain(forbidden)
     }
+  })
+
+  it("lazily gates DesktopOnboardingPrompt on desktop eligibility without touching web boot bundle", async () => {
+    gateEnv.registry = {
+      accountId: "u-gate",
+      isOnlineAccount: () => true,
+      authenticationBindings: { subscribe: () => ({ unsubscribe: () => {} }) },
+    }
+    const gateController = makeController({ currentUser: { id: "u-gate", name: "Gate", avatar: "G" } })
+
+    // Web -> never mounts lazy DesktopOnboardingPrompt chunk
+    const webView = render(createElement(ShellFrameOverlays, {
+      controller: gateController,
+      breakpoint: "desktop",
+    }))
+    expect(webView.container.querySelectorAll("web-desktop-download-prompt")).toHaveLength(1)
+    expect(webView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+    webView.unmount()
+
+    // Tauri desktop completed -> skips DesktopOnboardingPrompt; uncompleted -> mounts it lazily
+    gateEnv.tauri = true
+    gateEnv.desktop = true
+    writeNavigationMemory(desktopOnboardingCompletedKey("u-desk-done"), "1")
+    const doneDeskView = render(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-done", name: "Done", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    expect(doneDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+    doneDeskView.unmount()
+
+    const newDeskView = render(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-new", name: "Desk", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    await waitFor(() => {
+      expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(1)
+    })
+
+    // Switching A -> B (completed) -> A (now completed) clears desktopActivatedFor cleanly
+    newDeskView.rerender(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-done", name: "Done", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+
+    writeNavigationMemory(desktopOnboardingCompletedKey("u-desk-new"), "1")
+    newDeskView.rerender(createElement(ShellFrameOverlays, {
+      controller: makeController({ currentUser: { id: "u-desk-new", name: "Desk", avatar: "D" } }),
+      breakpoint: "desktop",
+    }))
+    expect(newDeskView.container.querySelectorAll("desktop-onboarding-prompt")).toHaveLength(0)
+    newDeskView.unmount()
+  })
+
+  it("silently suppresses inline fallback UI when DesktopOnboardingPrompt chunk load fails", async () => {
+    vi.resetModules()
+    vi.doMock("./shell-overlays-bundle", () => Promise.reject(new Error("chunk failed")))
+    gateEnv.registry = {
+      accountId: "u-desk-fail",
+      isOnlineAccount: () => true,
+      authenticationBindings: { subscribe: () => ({ unsubscribe: () => {} }) },
+    }
+    gateEnv.tauri = true
+    gateEnv.desktop = true
+
+    const { ShellFrameOverlays: FailingShellFrameOverlays } = await import("./shell-frame-overlays")
+    const view = render(createElement(FailingShellFrameOverlays, {
+      controller: makeController({
+        currentUser: { id: "u-desk-fail", name: "Fail", avatar: "F" },
+        profile: null,
+        preview: null,
+        attachmentPreview: null,
+        forwardedPreview: null,
+        activePage: null,
+        editingProfile: false,
+        pendingAvatarCrop: null,
+      }),
+      breakpoint: "desktop",
+    }))
+
+    await act(async () => {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 20))
+    })
+    expect(view.container.querySelector('[role="alert"]')).toBeNull()
+    expect(view.container.querySelector("button")).toBeNull()
+    expect(view.container.textContent).toBe("")
+    view.unmount()
+    vi.doUnmock("./shell-overlays-bundle")
   })
 })

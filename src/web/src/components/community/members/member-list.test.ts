@@ -9,7 +9,6 @@ import {
   hasMemberMenu,
   measureMemberListElement,
   observeMemberListRect,
-  scrollMemberListElement,
 } from "./member-list"
 import type { Member } from "@/lib/community/models/people"
 
@@ -186,23 +185,6 @@ describe("MemberList mount-time forced-reflow avoidance", () => {
     } finally {
       globalThis.ResizeObserver = OriginalResizeObserver
     }
-  })
-
-  it("scrollMemberListElement skips no-op mount scrollTo(0) while delegating real scrolls", () => {
-    const scrollTo = vi.fn()
-    const scrollElement = { scrollTo } as unknown as Element
-    const mkInstance = (scrollOffset: number | null) =>
-      ({ scrollElement, scrollOffset, options: { horizontal: false } }) as unknown as Parameters<typeof scrollMemberListElement>[2]
-
-    scrollMemberListElement(0, {}, mkInstance(null))
-    scrollMemberListElement(0, {}, mkInstance(0))
-    expect(scrollTo).not.toHaveBeenCalled()
-
-    scrollMemberListElement(0, {}, mkInstance(240))
-    expect(scrollTo).toHaveBeenCalledTimes(1)
-
-    scrollMemberListElement(120, {}, mkInstance(0))
-    expect(scrollTo).toHaveBeenCalledTimes(2)
   })
 
   it("estimateMemberListItemSize avoids Frame-1 overlap for single-line and secondary-text member rows", () => {
