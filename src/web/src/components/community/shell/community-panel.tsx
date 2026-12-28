@@ -30,6 +30,7 @@ export type CommunityPanelProps = {
   membersKnown?: boolean
   memberActionsEnabled?: boolean
   membersFailed?: boolean
+  membersError?: unknown
   membersRefreshing?: boolean
   onRetryMembers?: () => void
   membersLoadingMore?: boolean
@@ -120,6 +121,7 @@ function renderCommunityPanelBody({
   membersKnown,
   memberActionsEnabled,
   membersFailed,
+  membersError,
   membersRefreshing,
   onRetryMembers,
   membersLoadingMore,
@@ -153,6 +155,7 @@ function renderCommunityPanelBody({
         known={membersKnown}
         actionsEnabled={memberActionsEnabled}
         failed={membersFailed}
+        error={membersError}
         retrying={membersRefreshing}
         onRetry={onRetryMembers}
         hasMore={membersHasMore}

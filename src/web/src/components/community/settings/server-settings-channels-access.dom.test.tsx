@@ -4,19 +4,42 @@ import { CommunityTestProvider as QueryClientProvider } from "@/test/community-o
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import { ApiError } from "@/lib/errors"
 
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
 const apiFetchMock = vi.hoisted(() => vi.fn())
-const invitesState = vi.hoisted(() => ({ invites: [], isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }))
-vi.mock("@/lib/api/client", () => ({ apiFetch: apiFetchMock, toastApiError: vi.fn() }))
+type MockInvite = {
+  code: string
+  creatorName: string
+  uses: number
+  maxUses: number | null
+  expiresAt: string | null
+  createdAt: string
+}
+const invitesState = vi.hoisted(() => ({
+  invites: [] as MockInvite[],
+  isLoading: false,
+  isError: false,
+  refreshFailed: false,
+  error: undefined as unknown,
+  isFetching: false,
+  refetch: vi.fn(),
+}))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: apiFetchMock,
+  toastApiError: vi.fn(),
+}))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, useBreakpoint: () => "desktop" }))
 vi.mock("@/hooks/community/use-server-panels", () => ({
   useInvites: () => ({
     ...invitesState,
-    data: invitesState.isError ? undefined : { invites: [], observed: true },
+    data: invitesState.isError && invitesState.invites.length === 0
+      ? undefined
+      : { invites: invitesState.invites, observed: true },
     loading: invitesState.isLoading,
     failed: invitesState.isError,
-    refreshFailed: false,
+    refreshFailed: invitesState.refreshFailed,
     observed: !invitesState.isError,
     isCurrentRead: () => !invitesState.isError,
   }),
@@ -112,6 +135,30 @@ it("shows failed invite reads with retry instead of an empty list", async () => 
   invitesState.isFetching = false
   rendered.rerender(createElement(Settings, { ...props, isAdmin: true, section: "invites" }))
   expect(screen.getByText(/No active invites/)).toBeInTheDocument()
+
+  invitesState.invites = [{
+    code: "abc123",
+    creatorName: "Alice",
+    uses: 0,
+    maxUses: null,
+    expiresAt: null,
+    createdAt: "2026-10-01T00:00:00Z",
+  }]
+  invitesState.refreshFailed = true
+  invitesState.error = new ApiError(
+    "Couldn't connect. Try another network.",
+    403,
+    undefined,
+    "/api/community/servers/server-1/invites",
+    { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+  )
+  rendered.rerender(createElement(Settings, { ...props, isAdmin: true, section: "invites" }))
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
+  await setupUser().click(screen.getByRole("button", { name: "Retry" }))
+  expect(invitesState.refetch).toHaveBeenCalledTimes(2)
+  invitesState.invites = []
+  invitesState.refreshFailed = false
+  invitesState.error = undefined
   rendered.unmount()
   client.clear()
 })

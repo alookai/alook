@@ -3,17 +3,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser, waitFor, within } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { CHANNEL_DEFAULT_NOTIFICATION_INHERIT } from "@/lib/community/channels/default-notification-options"
+import { ApiError } from "@/lib/errors"
 import { ServerSettingsChannels, ServerSettingsChannelsView } from "./server-settings-channels"
 
-const query = vi.hoisted(() => ({ channels: undefined as unknown, isError: false, isFetching: false, forbidden: false, refetch: vi.fn() }))
+const query = vi.hoisted(() => ({
+  channels: undefined as unknown,
+  isError: false,
+  error: undefined as unknown,
+  isFetching: false,
+  forbidden: false,
+  refetch: vi.fn(),
+}))
 const renameMutateAsync = vi.hoisted(() => vi.fn())
 const toastApiErrorMock = vi.hoisted(() => vi.fn())
 vi.mock("@/hooks/community/use-server-admin-channels", () => ({ useServerAdminChannels: () => query }))
 vi.mock("@/hooks/community/mutations", () => ({ useRenameChannel: () => ({ mutateAsync: renameMutateAsync, isPending: false }) }))
-vi.mock("@/lib/api/client", () => ({ toastApiError: toastApiErrorMock }))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  toastApiError: toastApiErrorMock,
+}))
 
 beforeEach(() => {
-  Object.assign(query, { channels: undefined, isError: false, isFetching: false, forbidden: false })
+  Object.assign(query, { channels: undefined, isError: false, error: undefined, isFetching: false, forbidden: false })
   query.refetch.mockReset()
   renameMutateAsync.mockReset().mockResolvedValue({ id: "public", name: "general", defaultNotificationLevel: null })
   toastApiErrorMock.mockReset()
@@ -82,6 +93,11 @@ describe("read-only channel metadata", () => {
     expect(screen.getByTestId(tid.settingsChannel("public"))).toBeVisible()
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn’t refresh channels.")
     expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled()
+    query.error = new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/channels", {
+      kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+    })
+    rendered.rerender(createElement(ServerSettingsChannels, { serverId: "server-1" }))
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
   })
 
   it("renders no cached metadata after an authorization failure", () => {

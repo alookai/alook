@@ -5,7 +5,8 @@ import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { FounderPlanChangeDialog } from "./founder-plan-change-dialog"
-import { ExternalLink, RefreshCw } from "@/components/icons/lucide";
+import { CircleAlert, ExternalLink, RefreshCw } from "@/components/icons/lucide"
+import { getErrorMessage } from "@/lib/api/client"
 import type { BillingSummary } from "@alook/shared"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { buildCapacityLimitCopy, CapacityLimitFooterActions, PlanUpgradeTierList, type CapacityLimitDialogProps } from "./plan-upgrade-prompts"
@@ -43,6 +44,8 @@ export function BillingContent({ billing }: { billing: BillingController }) {
   const subscription = summary?.isFounder ? null : summary?.subscription
   const currentOffer = summary?.offers.find((offer) => offer.plan.id === summary.plan.id)
   const checkoutPending = billing.returnFrom === "checkout" && (summary?.isFounder || !subscription || subscription.plan.id !== summary?.plan.id)
+  const errorMessage = billing.actionError
+    ?? (billing.isError ? getErrorMessage(billing.error, "Couldn't refresh your plan.") : null)
   const chooseOffer = (offer: BillingSummary["offers"][number]) => {
     if (!summary || !billing.isCurrentRead()) return
     const planId = toAnalyticsPlanId(offer.plan.id)
@@ -92,7 +95,22 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       </>}
       <p className="mt-4 text-sm text-muted-foreground">Questions about your plan? <a href="/contact" target="_blank" rel="noopener noreferrer" aria-label="Contact us (opens in a new tab)" onClick={(event) => { void handleMessageExternalLinkClick(event, event.currentTarget.href) }} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">Contact us<ExternalLink className="size-3.5" aria-hidden="true" /></a></p>
     </section>
-    {billing.isError && <p role="alert" className="text-sm text-destructive">Couldn&apos;t refresh your plan. Check your connection and refresh status.</p>}
+    {errorMessage && (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3 text-sm"
+      >
+        <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+          <span className="min-w-0">{errorMessage}</span>
+        </div>
+        {billing.isError && (
+          <Button variant="outline" size="sm" onClick={billing.refresh} disabled={billing.isFetching}>
+            <span>Try again</span>
+          </Button>
+        )}
+      </div>
+    )}
     {billing.returnFrom && <p role="status" className="text-sm text-muted-foreground">
       {billing.returnFrom === "cancel" ? "Checkout closed. Your current plan is shown above." : checkoutPending ? billing.polling ? "Waiting for payment confirmation. Your current access stays in place." : "Payment confirmation hasn't arrived yet. Refresh status to check again." : billing.polling ? "Refreshing your plan and billing status…" : "Your current plan is shown above. Refresh status to check for further changes."}
     </p>}
@@ -124,7 +142,6 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       <p className="text-xs text-muted-foreground">{subscription ? "Review changes and any payment on Stripe." : "Continue to Stripe to review and pay."}</p>
     </section>}
     <FounderPlanChangeDialog offer={founderOffer} busy={billing.isBusy} confirmDisabled={!currentRead} onCancel={() => setFounderOffer(null)} onConfirm={() => { if (!founderOffer || !billing.isCurrentRead()) return; const priceId = founderOffer.priceId; setFounderOffer(null); void billing.checkout(priceId, true, "billing_sheet") }} />
-    {billing.actionError && <p role="alert" className="text-sm text-destructive">{billing.actionError}</p>}
   </div>
 }
 

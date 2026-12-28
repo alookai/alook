@@ -11,7 +11,11 @@ const toast = vi.hoisted(() => vi.fn())
 const ownedBots = vi.hoisted(() => ({
   current: [{ id: "bot-a", name: "Bot A" }, { id: "bot-b", name: "Bot B" }] as Array<{ id: string; name: string }>,
 }))
-vi.mock("@/lib/api/client", () => ({ apiFetch: api, toastApiError: toast }))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: api,
+  toastApiError: toast,
+}))
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: ownedBots.current }) }))
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
 
@@ -176,13 +180,13 @@ describe("Bot notification display and actual mutation admission", () => {
       if (path.endsWith("/my-preferences")) {
         attempts += 1
         return attempts === 1
-          ? Promise.reject(new ApiError("offline", 503))
+          ? Promise.reject(new ApiError("Something went wrong.", 503))
           : Promise.resolve(myPreferencesResponse(["bot-a"]))
       }
       return Promise.resolve({ level: "mentions" })
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" level="All Messages" onSetLevel={onSetLevel} />, { wrapper })
-    expect(await view.findByText("Could not load your bots for this server.")).toBeInTheDocument()
+    expect(await view.findByRole("alert")).toHaveTextContent("Something went wrong.")
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
     await user.click(view.getByRole("button", { name: "Retry" }))
@@ -283,6 +287,23 @@ describe("SettingsMembers removal confirmation", () => {
       await user.click(view.getByRole("button", { name: "Remove member" }))
       await user.click(view.getByRole("button", { name: "Remove" }))
       expect(onKickMember).toHaveBeenCalledExactlyOnceWith("m_alice")
+
+      view.rerender(
+        <SettingsMembers
+          known
+          failed
+          error={new ApiError(
+            "Couldn't connect. Try another network.",
+            403,
+            undefined,
+            "/api/community/servers/s/members",
+            { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+          )}
+          members={[]}
+          onRetry={vi.fn()}
+        />,
+      )
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
     } finally {
       globalThis.ResizeObserver = origRO
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight)

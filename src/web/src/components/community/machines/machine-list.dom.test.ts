@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor, within } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { resetDesktopLocalDaemonForTest } from "@/lib/community/desktop-local-daemon"
+import { ApiError } from "@/lib/errors"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   machinesObserved: { current: undefined as boolean | undefined },
   capacityPending: { current: false },
   machinesError: { current: false },
+  machinesErrorCause: { current: undefined as unknown },
   retryMachines: vi.fn(),
   capacity: { current: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } },
   machines: { current: [] as unknown[] },
@@ -49,10 +51,9 @@ vi.mock("sonner", () => ({
   },
 }))
 
-vi.mock("@/lib/api/client", () => ({
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
   apiFetch: mocks.apiFetch,
-  getErrorMessage: (error: unknown, fallback: string) =>
-    error instanceof Error && error.message ? error.message : fallback,
 }))
 
 const alertDialogCloseContext = vi.hoisted(() => ({ current: null as ((open: boolean) => void) | null }))
@@ -175,6 +176,7 @@ vi.mock("@/hooks/community/use-machines", async (importOriginal) => ({ ...await 
     isLoading: mocks.machinesLoading.current,
     isPending: mocks.machinesLoading.current,
     isError: mocks.machinesError.current,
+    error: mocks.machinesErrorCause.current,
     isFetching: false,
     capacityPending: mocks.capacityPending.current,
     refetch: mocks.retryMachines,
@@ -248,6 +250,7 @@ function resetMachineMocks(latestVersion = "0.1.8") {
   mocks.machinesComplete.current = undefined
   mocks.machinesObserved.current = undefined
   mocks.machinesError.current = false
+  mocks.machinesErrorCause.current = undefined
   mocks.machines.current = []
   mocks.bots.current = []
   mocks.botsLoading.current = false
@@ -388,7 +391,7 @@ describe("machine daemon update UI", () => {
 
   it.each(["update this daemon before remote Stop is available", "could not deliver the daemon stop command"])("keeps machine state and permits retry after %s", async message => {
     mocks.machines.current = [machine()]
-    mocks.apiFetch.mockRejectedValueOnce(new Error(message)).mockResolvedValueOnce({ dispatched: true })
+    mocks.apiFetch.mockRejectedValueOnce(new ApiError(message, 400)).mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
     confirmMachineStop(view)
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
@@ -429,7 +432,9 @@ describe("machine daemon update UI", () => {
 
   it("allows Refresh retry after delivery failure without claiming a restart", async () => {
     mocks.machines.current = [machine()]
-    mocks.apiFetch.mockRejectedValueOnce(new Error("could not deliver the daemon refresh command")).mockResolvedValueOnce({ dispatched: true })
+    mocks.apiFetch
+      .mockRejectedValueOnce(new ApiError("could not deliver the daemon refresh command", 400))
+      .mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
     confirmMachineRefresh(view)
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("could not deliver the daemon refresh command"))
@@ -518,12 +523,31 @@ describe("machine daemon update UI", () => {
   it("keeps a failed allowance refresh out of the limit dialog", async () => {
     mocks.machines.current = [machine()]
     mocks.capacity.current = { plan: { id: "house", displayName: "House" }, isFounder: false, limit: 2, ownedCount: 1, onlineCount: 1 }
-    mocks.query.mockRejectedValue(new Error("unavailable"))
+    mocks.query.mockRejectedValueOnce(new Error("unavailable"))
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn’t refresh your machine allowance. Refresh and try again."))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't refresh your machine allowance."))
     expect(view.queryByTestId("machine-limit-modal")).not.toBeInTheDocument()
+
+    mocks.toastError.mockClear()
+    mocks.query.mockRejectedValueOnce(
+      new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/machines", {
+        kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+      }),
+    )
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    fireEvent.click(view.getByText("Simulate server limit"))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't connect. Try another network."))
+
+    mocks.toastError.mockClear()
+    mocks.capacity.current = null as unknown as typeof mocks.capacity.current
+    mocks.machinesErrorCause.current = new ApiError("Request timed out.", 0, undefined, "/api/community/machines", {
+      kind: "timeout", code: "timeout", retryable: true, isJson: false,
+    })
+    view.rerender(React.createElement(MachineList))
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
+    expect(mocks.toastError).toHaveBeenCalledWith("Request timed out.")
   })
 
   it("renders the minimal empty state on Web with Connect a machine and Download Desktop app when no machines exist", () => {
@@ -740,7 +764,10 @@ describe("machine daemon update UI", () => {
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/update", expect.objectContaining({ method: "POST" }))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     if (outcome === "retired") view.unmount()
-    await act(async () => { if (outcome === "error") fail(new Error("Machine is offline")); else finish({ dispatched: true }) })
+    await act(async () => {
+      if (outcome === "error") fail(new ApiError("Machine is offline", 409))
+      else finish({ dispatched: true })
+    })
     if (outcome === "success") {
       await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Update requested — the machine will restart and reconnect"))
       expect(mocks.toastError).not.toHaveBeenCalled()

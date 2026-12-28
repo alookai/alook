@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createMatchMediaMock, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
+import { ApiError } from "@/lib/errors"
 
+const leaveMock = vi.hoisted(() => vi.fn())
 vi.mock("@/hooks/community/use-bot-memberships", () => ({
   useBotMemberships: () => ({
     pending: false,
@@ -21,7 +23,7 @@ vi.mock("@/hooks/community/use-bot-memberships", () => ({
       ],
     },
     capture: () => () => {},
-    leave: vi.fn(),
+    leave: leaveMock,
   }),
 }))
 vi.mock("../shell/community-sheet", () => ({
@@ -83,5 +85,28 @@ describe("bot membership owner restrictions", () => {
     await waitFor(() => {
       expect(result.getByTestId(tid.botMembershipsConfirm)).toHaveTextContent("Leave group chat")
     })
+  })
+
+  it("hides raw internal errors behind fallback and surfaces classified ApiError copy on leave", async () => {
+    leaveMock
+      .mockRejectedValueOnce(new Error("SQLITE_BUSY internal detail"))
+      .mockRejectedValueOnce(
+        new ApiError("Couldn't connect. Try another network.", 403, undefined, "/api/community/bots/bot/leave", {
+          kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false,
+        }),
+      )
+    const result = render(
+      <TooltipProvider delay={0}>
+        <BotMembershipsSheet bot={{ id: "bot", name: "Bot" }} open onOpenChange={() => {}} />
+      </TooltipProvider>,
+    )
+    fireEvent.click(result.getByTestId(tid.botMembershipsLeave("/.group/ab12cd34")))
+    const confirmBtn = await result.findByTestId(tid.botMembershipsConfirm)
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(result.getByRole("alert")).toHaveTextContent("Couldn't leave. Try again."))
+    expect(result.getByRole("alert")).not.toHaveTextContent("SQLITE_BUSY")
+
+    fireEvent.click(confirmBtn)
+    await waitFor(() => expect(result.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network."))
   })
 })

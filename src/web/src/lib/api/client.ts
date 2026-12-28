@@ -5,11 +5,10 @@ import {
   assertCommunityContractHeader as assertSdkCommunityContractHeader, cookieAuth, createAlookTransport,
   type AlookCommunityReadDecoder, type AlookRequestOptions, type AlookTransportHooks,
 } from "@alook/sdk/transport"
-import { isSchemaMismatchError } from "@alook/sdk/errors"
 import { discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
 import {
-  ApiError, CommunityResourceError, isAbortError, UnauthorizedError, type FormattedApiError,
+  ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError, type FormattedApiError,
 } from "@/lib/errors"
 
 export type CommunityReadResponseDecoder = AlookCommunityReadDecoder
@@ -256,26 +255,7 @@ export const assertCommunityContractHeader = (response: Response, path?: string)
 export const apiFetch = <T>(path: string, options?: ApiRequestOptions): Promise<T> =>
   webTransport.request<T>(path, options)
 
-export type { FormattedApiError }
-
-export function formatApiError(err: unknown, fallback: string): FormattedApiError {
-  if (err instanceof ApiError) {
-    return {
-      message: err.message || fallback,
-      retryable: err.retryable,
-      kind: err.kind,
-      code: err.code,
-      ...(err.traceId ? { traceId: err.traceId } : {}),
-    }
-  }
-  if (err instanceof CommunityResourceError || (isSchemaMismatchError(err) && err instanceof Error)) {
-    return { message: err.message || fallback, retryable: true, kind: "unknown", code: "resource_error" }
-  }
-  return { message: fallback, retryable: true, kind: "unknown", code: "unknown" }
-}
-
-export const getErrorMessage = (err: unknown, fallback: string): string =>
-  formatApiError(err, fallback).message
+export { formatApiError, getErrorMessage, type FormattedApiError }
 
 export function toastApiError(err: unknown, fallback: string, assertActive?: () => void): void {
   if (isAbortError(err)) return

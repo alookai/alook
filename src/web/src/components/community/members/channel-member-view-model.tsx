@@ -57,6 +57,7 @@ export type ChannelMemberPanelProps = Pick<
   | "membersKnown"
   | "memberActionsEnabled"
   | "membersFailed"
+  | "membersError"
   | "membersRefreshing"
   | "onRetryMembers"
   | "membersLoadingMore"
@@ -542,6 +543,7 @@ export function useChannelMemberViewModel({
     membersKnown: panelWaitingForServer ? false : scopedDrawer ? channelMembersHook.data !== undefined : panelMembersHook.displayReady,
     memberActionsEnabled: scopedDrawer ? channelMembersHook.observed : panelMembersHook.observed,
     membersFailed: panelWaitingForServer ? serverError : scopedDrawer ? channelMembersHook.failed || channelMembersHook.isError : panelMembersHook.failed || panelMembersHook.refreshFailed,
+    membersError: panelWaitingForServer ? undefined : scopedDrawer ? channelMembersHook.error : panelMembersHook.error,
     membersRefreshing: panelWaitingForServer ? retryingServer : scopedDrawer ? channelMembersHook.isFetching : panelMembersHook.refreshing,
     onRetryMembers: panelWaitingForServer ? onRetryServer : scopedDrawer ? retryScopedMembers : panelMembersHook.refresh,
     membersLoadingMore: scopedDrawer ? Boolean(channelMembersHook.loadingMore) : panelMembersHook.loadingMore,
@@ -559,6 +561,7 @@ export function useChannelMemberViewModel({
   }), [
     channelId,
     channelMembersHook.data,
+    channelMembersHook.error,
     channelMembersHook.failed,
     channelMembersHook.hasMore,
     channelMembersHook.isError,
@@ -569,6 +572,7 @@ export function useChannelMemberViewModel({
     channelMembersHook.observed,
     manageContext,
     panelMembersHook.displayReady,
+    panelMembersHook.error,
     panelMembersHook.failed,
     panelMembersHook.hasMore,
     panelMembersHook.loadMore,
@@ -632,6 +636,7 @@ export function useChannelMemberViewModel({
             actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
             loading: participantCandidatesLoading,
             error: participantCandidatesError,
+            errorCause: channelMembersHook.error ?? parentChannelMembersHook.error,
             retrying: participantCandidatesRetrying,
             retry: retryParticipantCandidates,
           }}
@@ -692,6 +697,7 @@ export function useChannelMemberViewModel({
             actionable: addableChannelMembers.observed,
             loading: addableMembersLoading,
             error: addableMembersError || Boolean(addableChannelMembers.failed),
+            errorCause: addableChannelMembers.error,
             retrying: addableMembersFetching,
             retry: () => { void refetchAddableMembers() },
           }}

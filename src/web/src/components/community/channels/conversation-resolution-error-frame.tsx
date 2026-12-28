@@ -1,6 +1,7 @@
 "use client"
 
-import { AlertCircle } from "@/components/icons/lucide";
+import { AlertCircle } from "@/components/icons/lucide"
+import { getErrorMessage } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import { Button } from "@/components/ui/button"
 import {
@@ -40,12 +41,13 @@ export function ConversationResolutionErrorFrame({
     })
     onRetry()
   }
+  const subtitle = getErrorMessage(error, "Something went wrong.")
   return (
     <Element data-testid={tid.conversationLoadError} data-slot="conversation-load-error" className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-4 p-4 text-center">
       <div role="alert" className="flex w-full max-w-sm flex-col items-center gap-2">
         <div data-slot="empty-state-icon" className="mb-1 grid size-14 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><AlertCircle className="size-7" aria-hidden /></div>
         <p className="text-sm leading-snug font-medium">{title}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">Check your connection and try again.</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{subtitle}</p>
       </div>
       <Button data-testid={tid.conversationLoadRetry} variant="outline" size="lg" className="min-w-24 px-4" onClick={handleRetry} disabled={retrying}>
         {retrying ? "Retrying…" : "Retry"}

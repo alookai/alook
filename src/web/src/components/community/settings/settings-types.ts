@@ -50,6 +50,7 @@ export interface ServerSettingsProps {
   membersLoading?: boolean
   membersKnown?: boolean
   membersFailed?: boolean
+  membersError?: unknown
   membersRefreshing?: boolean
   onRetryMembers?: () => void
   membersLoadingMore?: boolean

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { getErrorMessage } from "@/lib/api/client"
 import {
   defaultComputerPermissionsController,
   type ComputerPermissionKey,
@@ -106,7 +107,7 @@ export function useComputerPermissions({
       }
     } catch (err) {
       if (!mountedRef.current || requestSeqRef.current !== seq) return
-      setError(err instanceof Error ? err.message : "Could not check macOS permissions right now.")
+      setError(getErrorMessage(err, "Couldn't check macOS permissions."))
     } finally {
       inFlightRef.current = false
       if (mountedRef.current && requestSeqRef.current === seq) {
@@ -171,7 +172,7 @@ export function useComputerPermissions({
       startPostOpenPoll()
     } catch (err) {
       if (!mountedRef.current || resettingRef.current || openSeqRef.current !== seq) return
-      setError(err instanceof Error ? err.message : "Could not open System Settings.")
+      setError(getErrorMessage(err, "Couldn't open System Settings."))
     } finally {
       if (openSeqRef.current === seq) {
         openingRef.current = false
@@ -202,7 +203,7 @@ export function useComputerPermissions({
       setNotice("Permissions were reset. Open System Settings above to grant them again.")
     } catch (err) {
       if (!mountedRef.current) return
-      setError(err instanceof Error ? err.message : "Could not reset macOS permissions.")
+      setError(getErrorMessage(err, "Couldn't reset macOS permissions."))
       setResetOpen(false)
     } finally {
       resettingRef.current = false

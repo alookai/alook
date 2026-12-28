@@ -230,6 +230,7 @@ export type UseServerMembersBase = {
   hasMore: boolean
   total: number
   failed: boolean
+  error?: unknown
   observed: boolean
   refreshing: boolean
   refreshFailed: boolean
@@ -369,6 +370,7 @@ export function useServerMemberBase(serverId: string | null): UseServerMembersBa
     hasMore: infinite.hasNextPage,
     total: Math.max(0, (infinite.data?.pages.at(-1)?.total ?? 0) - pendingKicks.reduce<number>((sum, value) => sum + value, 0)),
     failed: projected.readState.failed,
+    error: infinite.error,
     loadMore,
     refresh,
   }
@@ -458,6 +460,7 @@ export function useServerMemberSearch(serverId: string | null, base: UseServerMe
     searchQuery: searchIntent.query,
     searchStatus: !searchReady ? "loading" : search.isFetchingNextPage ? "loading-more" : search.isFetching ? "loading" : searchFailed || search.isError ? "error" : searchLoading ? "loading" : projectedSearch.members.length ? "ready" : "empty",
     failed: searchFailed,
+    error: search.error,
     loadMore: loadMoreSearch,
     reset,
     refresh: base.refresh,
