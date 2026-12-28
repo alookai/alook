@@ -456,14 +456,15 @@ describe("selectTimelineTailReplies & preview formatting", () => {
       participants: [],
     })
 
-    // cjk-fixture: CJK characters weigh 2 units each so wrapping triggers sooner than ASCII
     const cjkMsgs: Msg[] = [
+      // cjk-fixture: CJK characters weigh 2 units each so wrapping triggers sooner than ASCII
       makeMsg("c0", { authorId: "u-a", authorName: "Maya", content: "开头消息内容测试第一行\n第二行\n第三行" }),
       ...Array.from({ length: 6 }, (_, i) =>
         makeMsg(`c${i + 1}`, {
           seq: i + 2,
           authorId: "u-b",
           authorName: "Alex",
+          // cjk-fixture: wide CJK reply verifying double-width budget trimming
           content: `第${i + 1}条回复内容非常长用于验证中文双宽折行估算高度预算是否正确触发隐藏旧消息`,
           replyTo: { id: i === 0 ? "c0" : `c${i}`, authorId: "u-a", authorName: "Maya", text: "root" },
         }),
