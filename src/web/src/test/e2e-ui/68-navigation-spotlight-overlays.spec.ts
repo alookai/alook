@@ -360,20 +360,42 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     ])
     expect(downloadEvent.suggestedFilename()).toBe("frame-one.png")
 
-    // Zoom in, verify continuous real-touch pan on zoomed <img> (surviving child lostpointercapture), then reset
-    await page.getByRole("button", { name: "Zoom in" }).click()
-    await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)
+    // Mobile toolbar hides desktop-only zoom buttons; zoom via 2-finger pinch, pan with touch, and reset
+    await expect(page.getByRole("button", { name: "Zoom in" })).toBeHidden()
+    await expect(page.getByRole("button", { name: "Fit image" })).toBeHidden()
     const imgBox = await originalImg.boundingBox()
     expect(imgBox).not.toBeNull()
     const cdp = await page.context().newCDPSession(page)
     try {
       const startX = imgBox!.x + imgBox!.width / 2
       const startY = imgBox!.y + imgBox!.height / 2
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: startX, y: startY, id: 1 }] })
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [
+          { x: startX - 30, y: startY, id: 1 },
+          { x: startX + 30, y: startY, id: 2 },
+        ],
+      })
+      for (let step = 1; step <= 4; step += 1) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: startX - 30 - step * 15, y: startY, id: 1 },
+            { x: startX + 30 + step * 15, y: startY, id: 2 },
+          ],
+        })
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)
+
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y: startY, id: 3 }],
+      })
       for (let step = 1; step <= 8; step += 1) {
         await cdp.send("Input.dispatchTouchEvent", {
           type: "touchMove",
-          touchPoints: [{ x: startX + step * 12, y: startY + step * 6, id: 1 }],
+          touchPoints: [{ x: startX + step * 12, y: startY + step * 6, id: 3 }],
         })
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
@@ -385,7 +407,8 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     expect(translateMatch).not.toBeNull()
     expect(Number(translateMatch![1])).toBeGreaterThan(60)
     expect(Number(translateMatch![2])).toBeGreaterThan(30)
-    await page.getByRole("button", { name: "Fit image" }).click()
+    await lightbox.focus()
+    await page.keyboard.press("0")
     await expect(lightbox).toHaveAttribute("data-zoom-scale", "1")
 
     // Touch swipe left -> navigates to Image 2 of 2 (#1790)
@@ -402,9 +425,15 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     }, cy)
     await expect(page.getByRole("status", { name: "Image 2 of 2" })).toBeVisible({ timeout: 10_000 })
 
-    // Navigate back via Previous image button, then close with Escape
+    // Navigate back via Previous image button, verify desktop zoom buttons, then close with Escape
     await page.getByRole("button", { name: "Previous image" }).click()
     await expect(page.getByRole("status", { name: "Image 1 of 2" })).toBeVisible()
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await page.getByRole("button", { name: "Zoom in" }).click()
+    await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)
+    await page.getByRole("button", { name: "Fit image" }).click()
+    await expect(lightbox).toHaveAttribute("data-zoom-scale", "1")
+    await page.setViewportSize(MOBILE_VIEWPORT)
     await page.keyboard.press("Escape")
     await expect(lightbox).toBeHidden({ timeout: 10_000 })
   })

@@ -30,6 +30,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { isAbortError } from "@/lib/errors"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -307,7 +308,17 @@ export function InviteDialog({
     mutationFn: async ({ token, assert }: { token: string; assert: ReturnType<typeof view.capture> }) => {
       assert()
       if (!invitesQuery.isCurrentRead()) throw new DOMException("Invite changed", "AbortError")
-      await copyInviteLink(inviteUrl(token), (value) => { assert(); return navigator.clipboard.writeText(value) }, () => { assert(); void captureProductAnalytics({ event: "human_invitation_copied" }, assert) })
+      await copyInviteLink(
+        inviteUrl(token),
+        (value) => {
+          assert()
+          return copyTextToClipboard(value)
+        },
+        () => {
+          assert()
+          void captureProductAnalytics({ event: "human_invitation_copied" }, assert)
+        },
+      )
       assert()
       toast("Invite link copied")
     },

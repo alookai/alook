@@ -197,9 +197,11 @@ describe("createMessageActions", () => {
     expect(mocks.toastApiError).toHaveBeenCalledWith(threadFailure, "Failed to create thread", expect.any(Function))
     expect(latestOpenThread).toHaveBeenCalledOnce()
 
-    await harness.actions.onCopy("m1")
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("hello")
-    expect(mocks.toast).toHaveBeenCalledWith("Copied to clipboard")
+    harness.actions.onCopy("m1")
+    await vi.waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith("hello")
+      expect(mocks.toast).toHaveBeenCalledWith("Copied to clipboard")
+    })
     const copyCount = vi.mocked(navigator.clipboard.writeText).mock.calls.length
     await harness.actions.onCopy("missing")
     harness.messages.setState(() => [{
@@ -231,11 +233,17 @@ describe("createMessageActions", () => {
     const failure = new DOMException("Clipboard access denied", "NotAllowedError")
     vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(failure)
 
-    await harness.actions.onCopy("m1")
+    harness.actions.onCopy("m1")
 
-    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("hello")
-    expect(mocks.toast).not.toHaveBeenCalled()
-    expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(failure, "Failed to copy message", expect.any(Function))
+    await vi.waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith("hello")
+      expect(mocks.toast).not.toHaveBeenCalled()
+      expect(mocks.toastApiError).toHaveBeenCalledExactlyOnceWith(
+        failure,
+        "Failed to copy message",
+        expect.any(Function),
+      )
+    })
     const original = mocks.toastApiError.mock.calls[0][2] as (() => void) & { signal: AbortSignal }
     expect(original.signal.aborted).toBe(false)
     expect(() => original()).not.toThrow()

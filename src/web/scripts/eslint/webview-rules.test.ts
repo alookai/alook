@@ -1,6 +1,6 @@
 import { afterAll, describe, it } from "vitest"
 import { RuleTester } from "eslint"
-import { webviewEditableSize, webviewPlatformApi } from "./webview-rules.mjs"
+import { noRawClipboardOrShare, webviewEditableSize, webviewPlatformApi } from "./webview-rules.mjs"
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -100,4 +100,39 @@ describe("ESLint WebView rules", () => {
         },
       ],
     })
+
+  ruleTester.run("no-raw-clipboard-or-share", noRawClipboardOrShare as never, {
+    valid: [
+      `import { copyTextToClipboard, copyRichTextToClipboard } from "@/lib/clipboard";
+       async function f() {
+         await copyTextToClipboard("hi")
+         await copyRichTextToClipboard({ html: "<b/>", plainText: "hi" })
+       }`,
+      `import { shareOutText } from "@/lib/transfer"; async function f() { await shareOutText({ text: "hi" }) }`,
+      `function f(navigator) { return navigator.clipboard }`,
+      `function f(navigator) { return navigator.share({ text: "hi" }) }`,
+    ],
+    invalid: [
+      {
+        code: `async function f() { await navigator.clipboard.writeText("hi") }`,
+        errors: [{ message: /Do not access navigator\.clipboard directly/ }],
+      },
+      {
+        code: `async function f() { await navigator.clipboard.write([]) }`,
+        errors: [{ message: /Do not access navigator\.clipboard directly/ }],
+      },
+      {
+        code: `async function f() { await window.navigator.clipboard.readText() }`,
+        errors: [{ message: /Do not access navigator\.clipboard directly/ }],
+      },
+      {
+        code: `async function f() { await navigator.share({ url: "https://alook.ai" }) }`,
+        errors: [{ message: /Do not access navigator\.share directly/ }],
+      },
+      {
+        code: `function f() { return typeof globalThis.navigator.share === "function" }`,
+        errors: [{ message: /Do not access navigator\.share directly/ }],
+      },
+    ],
+  })
 })

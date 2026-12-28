@@ -1,4 +1,5 @@
 import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { canWriteWebClipboardImage, writePngBlobToWebClipboard } from "@/lib/clipboard"
 import { ShareImageSessionBudgetError, ShareImageSessionError } from "@/lib/community/media/share-image-session"
 
 export const DESKTOP_CLIPBOARD_MAX_BYTES = 10 * 1024 * 1024
@@ -50,21 +51,11 @@ function shareImageExportErrorCode(error: unknown): string | null {
   return null
 }
 
-function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
-  return typeof value === "object" && value !== null && "then" in value && typeof value.then === "function"
-}
-
 function isNonRecoverableDesktopClipboardError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const value = error as { name?: unknown; code?: unknown }
   if (value.name === "AbortError") return true
   return value.code === "image_too_large" || value.code === "untrusted_caller"
-}
-
-function canUseWebClipboard(): boolean {
-  return typeof navigator !== "undefined"
-    && typeof navigator.clipboard?.write === "function"
-    && typeof ClipboardItem !== "undefined"
 }
 
 function normalizeDesktopClipboardError(nativeError: unknown, fallbackError?: unknown): unknown {
@@ -98,11 +89,9 @@ export async function writeShareCardToClipboard(
       return
     } catch (error) {
       assertActive?.()
-      if (!isNonRecoverableDesktopClipboardError(error) && canUseWebClipboard()) {
+      if (!isNonRecoverableDesktopClipboardError(error) && canWriteWebClipboardImage()) {
         try {
-          await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": blob }),
-          ])
+          await writePngBlobToWebClipboard(blob, assertActive)
           return
         } catch (fallbackError) {
           throw normalizeDesktopClipboardError(error, fallbackError)
@@ -112,42 +101,7 @@ export async function writeShareCardToClipboard(
     }
   }
 
-  if (isPromiseLike(blobOrPromise)) {
-    let captureError: unknown = null
-    const trackedPromise = blobOrPromise.then(
-      (blob) => {
-        assertActive?.()
-        return blob
-      },
-      (error) => {
-        captureError = error
-        throw error
-      },
-    )
-    let item: ClipboardItem
-    try {
-      item = new ClipboardItem({ "image/png": trackedPromise })
-    } catch {
-      const blob = await trackedPromise
-      assertActive?.()
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])
-      return
-    }
-    try {
-      await Promise.all([
-        trackedPromise,
-        navigator.clipboard.write([item]),
-      ])
-    } catch (error) {
-      if (captureError !== null) throw captureError
-      throw error
-    }
-    return
-  }
-
-  await navigator.clipboard.write([
-    new ClipboardItem({ "image/png": blobOrPromise }),
-  ])
+  await writePngBlobToWebClipboard(blobOrPromise, assertActive)
 }
 
 export function shareCardRenderErrorMessage(error: unknown): string | null {
@@ -192,14 +146,14 @@ export function shareImageErrorMessage(
       : "Update Alook Desktop to the latest version to copy images"
   }
   if (action === "download" && code === "permission_denied") {
-    return "Couldn't save image — allow Photos access in Settings"
+    return "Couldn’t save — allow Photos access in Settings"
   }
   const renderMessage = shareCardRenderErrorMessage(error)
   if (renderMessage) return renderMessage
   if (action === "copy") {
     return mobileNative
-      ? "Couldn't copy image — try Save image instead"
-      : "Couldn't copy image — try Download instead"
+      ? "Couldn’t copy — try Save instead"
+      : "Couldn’t copy — try Download instead"
   }
-  return mobileNative ? "Couldn't save image" : "Couldn't generate image"
+  return mobileNative ? "Couldn’t save" : "Couldn’t generate image"
 }

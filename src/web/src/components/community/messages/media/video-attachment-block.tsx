@@ -7,13 +7,17 @@ import { useQueryClient } from "@tanstack/react-query"
 import { createPortal } from "react-dom"
 import { Container, Controls, Menu, MuteButton, PlayButton, PlaybackRateRadioGroup, Time, TimeSlider, VolumePopover, VolumeSlider } from "@videojs/react"
 import { Video, VideoPlayer, usePlayer } from "@videojs/react/video"
-import { Check, ChevronLeft, ChevronRight, Download, Gauge, Maximize, Minimize, MoreHorizontal, Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from "@/components/icons/lucide";
+import {
+  Check, ChevronLeft, ChevronRight, Download, Gauge, ImageDown,
+  Maximize, Minimize, MoreHorizontal, Pause, Play, RotateCcw, Share2, Volume1, Volume2, VolumeX,
+} from "@/components/icons/lucide";
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { analyticsNowMs } from "@/lib/analytics-foundation"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
+import { useMediaTransfer } from "@/hooks/use-media-transfer"
 import { tid } from "@/lib/community/testids"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { renderCommunityThumbnail } from "@/lib/community-image-thumbnail"
@@ -34,8 +38,12 @@ import { AttachmentContextMenu } from "./attachment-context-menu"
 import "@videojs/react/video/neutral-skin.css"
 import "./video-attachment.css"
 
-function VideoControls({ attachment, download, expanded, onExpand }: {
-  attachment: FileAttachment; download: ReturnType<typeof useFileDownload>; expanded: boolean; onExpand: () => void
+function VideoControls({ attachment, download, transfer, expanded, onExpand }: {
+  attachment: FileAttachment
+  download: ReturnType<typeof useFileDownload>
+  transfer: ReturnType<typeof useMediaTransfer>
+  expanded: boolean
+  onExpand: () => void
 }) {
   const requestControlsLock = usePlayer(state => state.requestControlsLock)
   const hoverCapable = useHoverCapable()
@@ -108,13 +116,41 @@ function VideoControls({ attachment, download, expanded, onExpand }: {
             <Menu.Popup className="media-popup media-menu-popup media-popup-surface media-menu-resizable-popup"
               onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}>
               <Menu.Content className="media-menu-content scrollbar-none" aria-label="More">
+                {transfer.canSaveToPhotos && (
+                  <Menu.Item
+                    className="media-menu-trigger-item"
+                    disabled={transfer.busyAction !== null}
+                    onSelect={() => { void transfer.saveToPhotos() }}
+                  >
+                    <ImageDown className="media-menu-trigger-item-icon" />
+                    <span>{transfer.busyAction === "photos" ? "Saving…" : "Save video"}</span>
+                  </Menu.Item>
+                )}
                 <Menu.Item className="media-menu-trigger-item" data-testid={tid.mediaDownload(attachment.name)} onSelect={() => {
                   if (download.state.status === "downloading") download.cancel()
                   else void download.start()
                 }}>
                   <Download className="media-menu-trigger-item-icon" />
-                  <span>{download.state.status === "downloading" ? "Cancel download" : download.state.status === "error" ? "Retry download" : "Download"}</span>
+                  <span>
+                    {download.state.status === "downloading"
+                      ? "Cancel"
+                      : download.state.status === "error"
+                        ? "Retry download"
+                        : transfer.preferSaveToFilesLabel
+                          ? "Save file"
+                          : "Download"}
+                  </span>
                 </Menu.Item>
+                {transfer.canShare && (
+                  <Menu.Item
+                    className="media-menu-trigger-item"
+                    disabled={transfer.busyAction !== null}
+                    onSelect={() => { void transfer.share() }}
+                  >
+                    <Share2 className="media-menu-trigger-item-icon" />
+                    <span>{transfer.busyAction === "share" ? "Sharing…" : "Share"}</span>
+                  </Menu.Item>
+                )}
                 <Menu.Root>
                   <PlaybackRateRadioGroup.Root>
                     <Menu.Trigger className="media-menu-trigger-item">
@@ -202,6 +238,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
   const probeAllowed = useVideoProbeGate(cardElement, needProbe)
   const download = useFileDownload(attachment)
+  const transfer = useMediaTransfer({
+    url: attachment.url,
+    name: attachment.name,
+    contentType: attachment.contentType,
+    kind: "video",
+  })
   const activatedRef = useRef(autoPlay)
   const expandedRef = useRef(initialExpanded)
   const previewSeeked = useRef(false)
@@ -515,7 +557,15 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       {!ready && !error && <span className="sr-only" role="status">Loading media…</span>}
       {error && <div className="alook-video-error"><p role="alert">{error}</p><button type="button" onClick={error.startsWith("Playback was blocked") ? play : retry} data-testid={tid.mediaRetry(attachment.name)}>{error.startsWith("Playback was blocked") ? "Try playing" : "Retry"} {attachment.name}</button></div>}
       </div>
-      {(activated || expanded) && <VideoControls attachment={attachment} download={download} expanded={expanded} onExpand={() => setExpanded(value => !value)} />}
+      {(activated || expanded) && (
+        <VideoControls
+          attachment={attachment}
+          download={download}
+          transfer={transfer}
+          expanded={expanded}
+          onExpand={() => setExpanded(value => !value)}
+        />
+      )}
       {expanded && downloadError}
     </Container>
   </VideoPlayer>
@@ -541,6 +591,12 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
       }}
       onDownload={() => { void download.start() }}
       downloading={download.state.status === "downloading"}
+      downloadLabel={transfer.preferSaveToFilesLabel ? "Save file" : "Download"}
+      onSaveToPhotos={transfer.canSaveToPhotos ? () => { void transfer.saveToPhotos() } : undefined}
+      savingToPhotos={transfer.busyAction === "photos"}
+      saveToPhotosLabel="Save video"
+      onShare={transfer.canShare ? () => { void transfer.share() } : undefined}
+      sharing={transfer.busyAction === "share"}
     />
     {!expanded && downloadError}
     <Dialog open={expanded} onOpenChange={(next, details) => {

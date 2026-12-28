@@ -1,5 +1,6 @@
 "use client"
 
+import { isMobile, isTauri } from "@alook/shared"
 import { canonicalMediaAttachmentUrl } from "@alook/shared/constants/community"
 import { useCallback } from "react"
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
@@ -7,6 +8,7 @@ import { QueryObserver, queryOptions, useQuery, CancelledError, type QueryKey } 
 import { applicationKey, captureApplicationOwner, assertApplicationOwner, invalidateApplicationAuthentication, type ApplicationOwner } from "./application-owner"
 import { downloadUrl, fileSaveMessage, type FileSaveResult } from "./file-save"
 import { isAbortError, UnauthorizedError } from "./errors"
+import { probeMobileTransferCapabilities } from "./transfer/capabilities"
 
 type FileDownloadTarget = { name: string; url: string }
 export type FileDownloadState = { status: "idle" } | { status: "downloading" } | FileSaveResult
@@ -35,11 +37,16 @@ function downloadOptions(owner: ApplicationOwner, target: FileDownloadTarget) {
       const assertActive = () => assertApplicationOwner(token, signal)
       assertActive()
       try {
+        const mobileAction = isTauri() && isMobile() && (await probeMobileTransferCapabilities()).nativeMobileTransfer
+          ? ("save_to_files" as const)
+          : undefined
+        assertActive()
         const receipt = await downloadUrl(url, target.name, {
           signal,
           assertActive,
           authenticationAccount: owner.userId,
           onUnauthorized: () => invalidateApplicationAuthentication(token, signal),
+          ...(mobileAction ? { mobileAction } : {}),
         })
         assertActive()
         return receipt

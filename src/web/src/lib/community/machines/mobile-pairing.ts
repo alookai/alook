@@ -2,6 +2,7 @@ import { getClientPlatform, isDesktop, isMobile, isTauri } from "@alook/shared/m
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import type { DownloadPlatform } from "@/lib/download-platforms"
+import { getTransferCapabilities, shareOutText } from "@/lib/transfer"
 
 const DESKTOP_DOWNLOAD_SHARE_URL = "https://alook.ai/download"
 
@@ -45,24 +46,19 @@ export function isMobileMachinePairingContext({
 }
 
 export function canNativeShareDesktopLink(): boolean {
-  return typeof navigator !== "undefined" && typeof navigator.share === "function"
+  return getTransferCapabilities().shareText
 }
 
 export async function shareOrCopyDesktopDownloadLink(): Promise<DesktopLinkShareOutcome> {
   if (canNativeShareDesktopLink()) {
-    try {
-      await navigator.share({
-        title: "Alook Desktop",
-        text: "Download Alook on your computer to run local coding agents:",
-        url: DESKTOP_DOWNLOAD_SHARE_URL,
-      })
-      return "shared"
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return "cancelled"
-      }
-      // Fall back to clipboard copy on non-abort share failures.
-    }
+    const shareResult = await shareOutText({
+      title: "Alook Desktop",
+      text: "Download Alook on your computer to run local coding agents:",
+      url: DESKTOP_DOWNLOAD_SHARE_URL,
+    })
+    if (shareResult.status === "ok") return "shared"
+    if (shareResult.status === "cancelled") return "cancelled"
+    // Fall back to clipboard copy on non-abort share failures.
   }
   try {
     await copyTextToClipboard(DESKTOP_DOWNLOAD_SHARE_URL)

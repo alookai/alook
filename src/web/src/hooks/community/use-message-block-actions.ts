@@ -13,6 +13,7 @@ import {
 } from "react"
 import type { DiagramPlugin } from "streamdown/core"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
+import { copyRichTextToClipboard, copyTextToClipboard } from "@/lib/clipboard"
 import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
 import {
   MERMAID_SECURITY_CONFIG,
@@ -204,9 +205,8 @@ export function useCopyFeedback(timeoutMs = COPY_FEEDBACK_MS) {
   }, [timeoutMs])
 
   const copyText = useCallback(async (text: string): Promise<boolean> => {
-    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false
     try {
-      await navigator.clipboard.writeText(text)
+      await copyTextToClipboard(text)
       armCopied()
       return true
     } catch {
@@ -215,23 +215,10 @@ export function useCopyFeedback(timeoutMs = COPY_FEEDBACK_MS) {
   }, [armCopied])
 
   const copyTable = useCallback(async (html: string, markdown: string): Promise<boolean> => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return false
     try {
-      if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
-        const item = new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([markdown], { type: "text/plain" }),
-        })
-        await navigator.clipboard.write([item])
-        armCopied()
-        return true
-      }
-      if (typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(markdown)
-        armCopied()
-        return true
-      }
-      return false
+      await copyRichTextToClipboard({ html, plainText: markdown })
+      armCopied()
+      return true
     } catch {
       return false
     }

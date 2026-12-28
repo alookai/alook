@@ -8,8 +8,9 @@ import { saveFile, fileSaveMessage } from "@/lib/file-save"
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 import { domToBlob } from "modern-screenshot"
 import { toast } from "sonner"
-import { Check, Copy, Download, Highlighter, Loader2 } from "@/components/icons/lucide"
+import { Check, Copy, Download, Highlighter, ImageDown, Loader2, Share2 } from "@/components/icons/lucide"
 import { isMobile, isTauri } from "@alook/shared"
+import { shareOutMedia, useTransferCapabilities } from "@/lib/transfer"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -59,6 +60,7 @@ export function MessageShareDialog({ m, open, onClose }: {
   }
   const messages = useMemo(() => (Array.isArray(m) ? m : [m]), [m])
   const mobileNative = isTauri() && isMobile()
+  const transferCaps = useTransferCapabilities()
   const runtime = useCommunityRuntime(), client = useQueryClient()
   const messageIdentity = messages.map((message) => message.id).join(":")
   const scopeId = useMemo(() => ({ runtime, messageIdentity, open, id: crypto.randomUUID() }), [runtime, messageIdentity, open]).id
@@ -157,7 +159,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       original,
       webCopyPromise,
     }: {
-      action: "copy" | "download"
+      action: "copy" | "download" | "share"
       original: ReturnType<typeof source.capture>
       webCopyPromise?: Promise<void>
     }) => {
@@ -182,6 +184,15 @@ export function MessageShareDialog({ m, open, onClose }: {
         original()
         return { action, destination: null }
       }
+      if (action === "share") {
+        const result = await shareOutMedia(
+          { kind: "blob", blob, name: prepared.filename, contentType: "image/png" },
+          { signal: original.signal, assertActive: original },
+        )
+        original()
+        if (result.status === "error") toast.error(result.message)
+        return { action, destination: null }
+      }
       if (mobileNative) {
         const { saveMobileShareImage } = await import("@/lib/community/media/mobile-share-image")
         original()
@@ -199,19 +210,26 @@ export function MessageShareDialog({ m, open, onClose }: {
       try { intent.original() } catch { return }
       if (result.action === "copy") {
         setCopied(true)
-        toast.success("Image copied to clipboard")
+        toast.success("Copied")
         copiedTimerRef.current = window.setTimeout(() => {
           try { intent.original() } catch { return }
           copiedTimerRef.current = null
           setCopied(false)
         }, 1600)
-      } else if (result.destination === "photos") toast.success("Saved to Photos")
-      else if (result.destination === "pictures") toast.success("Saved to Pictures/Alook")
-      else if (result.destination === "document") toast.success("Image saved")
+      } else if (result.action === "download") {
+        if (result.destination === "photos") toast.success("Saved to Photos")
+        else if (result.destination === "pictures") toast.success("Saved to Pictures/Alook")
+        else if (result.destination === "document") toast.success("Saved")
+      }
     },
     onError: (error, intent) => {
       try { intent.original() } catch { return }
       console.error("[share-image] export failed", intent.action, error)
+      if (intent.action === "share") {
+        const renderMsg = shareCardRenderErrorMessage(error)
+        toast.error(renderMsg ?? "Couldn’t share")
+        return
+      }
       const message = shareImageErrorMessage(error, intent.action, mobileNative)
       if (message) toast.error(message)
     },
@@ -255,7 +273,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       }
     }
   }, [scopeId, setCopied, setHighlighted])
-  const startExport = async (action: "copy" | "download") => {
+  const startExport = async (action: "copy" | "download" | "share") => {
     const original = source.capture()
     original()
     if (session.status !== "ready" || client.getMutationCache().findAll({ mutationKey: exportKey, status: "pending" }).length) return
@@ -279,6 +297,7 @@ export function MessageShareDialog({ m, open, onClose }: {
   const close = () => { source.retire(); setVisible(false) }
   const copy = () => { void startExport("copy") }
   const download = () => { void startExport("download") }
+  const share = () => { void startExport("share") }
 
   return (
     <Dialog open={visible} onOpenChange={(o) => !o && close()} onOpenChangeComplete={(next) => { if (!next) onClose() }}>
@@ -365,35 +384,60 @@ export function MessageShareDialog({ m, open, onClose }: {
           )}
         </ScrollArea>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-3 pb-5">
-          <div>
-            {highlighted && (
-              <Button variant="ghost" size="sm" onClick={resetHighlights} disabled={busy !== null}>
-                <Highlighter />
-                Reset highlight
-              </Button>
-            )}
-          </div>
-          <div className="flex gap-2">
+        <div className="flex shrink-0 flex-col gap-2 px-5 pt-3 pb-5 sm:flex-row sm:items-center sm:justify-between">
+          {highlighted ? (
             <Button
               variant="ghost"
               size="sm"
+              className="self-start"
+              onClick={resetHighlights}
+              disabled={busy !== null}
+            >
+              <Highlighter />
+              <span>Reset highlight</span>
+            </Button>
+          ) : (
+            <div className="hidden sm:block" />
+          )}
+          <div className="flex w-full flex-nowrap items-center justify-end gap-2 sm:w-auto">
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-w-0 flex-1 sm:flex-none"
               data-testid={mobileNative ? tid.messageShareSave : undefined}
               onClick={download}
               disabled={busy !== null || session.status !== "ready"}
             >
-              {busy === "download" ? <Loader2 className="animate-spin" /> : <Download />}
-              <span>{mobileNative ? "Save image" : "Download"}</span>
+              {busy === "download"
+                ? <Loader2 className="animate-spin" />
+                : transferCaps.saveImageToPhotos ? <ImageDown /> : <Download />}
+              <span>{transferCaps.saveImageToPhotos ? "Save" : "Download"}</span>
             </Button>
-            <Button
-              size="sm"
-              data-testid={tid.messageShareCopy}
-              onClick={copy}
-              disabled={busy !== null || session.status !== "ready"}
-            >
-              {busy === "copy" ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <Copy />}
-              <span>{copied ? "Copied" : "Copy image"}</span>
-            </Button>
+            {transferCaps.shareFile && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-w-0 flex-1 sm:flex-none"
+                data-testid={tid.messageShareOut}
+                onClick={share}
+                disabled={busy !== null || session.status !== "ready"}
+              >
+                {busy === "share" ? <Loader2 className="animate-spin" /> : <Share2 />}
+                <span>Share</span>
+              </Button>
+            )}
+            {transferCaps.copyImage && (
+              <Button
+                size="sm"
+                className="min-w-0 flex-1 sm:flex-none"
+                data-testid={tid.messageShareCopy}
+                onClick={copy}
+                disabled={busy !== null || session.status !== "ready"}
+              >
+                {busy === "copy" ? <Loader2 className="animate-spin" /> : copied ? <Check /> : <Copy />}
+                <span>{copied ? "Copied" : "Copy"}</span>
+              </Button>
+            )}
           </div>
         </div>
       </DialogContent>
