@@ -550,11 +550,19 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     await mountHook({ viewerUserId: "u_me" })
 
     // 1. Peer blocks viewer -> DM revoked; peer unblocks viewer -> DM un-revoked.
+    const gdmKey = communityKeys.channelMembers("gdm_block_test")
+    capturedQueryClient.setQueryData(gdmKey, {
+      serverId: null,
+      members: [{ userId: "u_a", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:friend.block",
       userId: "u_a",
     }))
     expect(getCapturedRuntime().ws.actions.isChannelAccessRevoked("dm_u_a", null)).toBe(true)
+    expect(
+      (capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "u_a", isBot: false, statusEmoji: undefined, statusText: undefined })
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:friend.unblock",
       userId: "u_a",

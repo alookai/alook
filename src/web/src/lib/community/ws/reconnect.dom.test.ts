@@ -5,7 +5,7 @@ import { ingestMessages, ingestServerDetail } from "@/lib/community-db/sync"
 import { ApiError, CommunityApiError, CommunityResourceError } from "@/lib/errors"
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { createCommunityDbRegistry, getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -1010,6 +1010,11 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       },
       proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(capturedQueryClient), signal: undefined },
     })
+    getCommunityDbRegistry(capturedQueryClient)!.collections.friendships.utils.writeUpsert({
+      id: "fr_dm_peer",
+      userId: "dm_peer",
+      kind: "accepted",
+    })
 
     capturedQueryClient.setQueryData(communityKeys.server("srv_a"), { id: "srv_a" })
     capturedQueryClient.setQueryData(communityKeys.server("srv_b"), { id: "srv_b" })
@@ -1431,4 +1436,67 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       }
     },
   )
+
+  it(
+    "R6 B-P1-2: status-overlay skips unscoped DM peer /profile for non-friend or blocked peer, allows own bot",
+    async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const {
+      publishCommunityLiveSnapshot,
+      captureCommunityLiveSnapshotToken,
+    } = await import("@/lib/community-db/sync")
+    const apiFetch = getCommunityApiFetchMock()
+    apiFetch.mockImplementation(async (url: unknown) => ({
+      id: String(url).split("/").at(-2) ?? "peer",
+      name: "Peer",
+      discriminator: "0001",
+      image: null,
+      avatarVersion: 0,
+      aboutMe: "",
+      bannerColor: null,
+      mutualServers: 0,
+      statusEmoji: null,
+      statusText: null,
+      kind: "bot",
+    }))
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await publishCommunityLiveSnapshot(capturedQueryClient, {
+      snapshot: {
+        kind: "dms",
+        data: {
+          conversations: [
+            dmListRowFixture({ id: "dm_stranger", userId: "u_stranger", name: "Stranger" }, "u_me"),
+            dmListRowFixture({ id: "dm_blocked", userId: "u_blocked", name: "Blocked" }, "u_me"),
+            dmListRowFixture({ id: "dm_own_bot", userId: "b_own", name: "OwnBot" }, "u_me"),
+          ],
+        },
+      },
+      proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(capturedQueryClient), signal: undefined },
+    })
+    registry.collections.friendships.utils.writeUpsert({ id: "fr_blk", userId: "u_blocked", kind: "accepted" })
+    registry.collections.friendships.utils.writeUpsert({
+      id: "blocked:u_blocked", userId: "u_blocked", kind: "blocked",
+    })
+    registry.collections.profiles.utils.writeUpsert({
+      id: "b_own", name: "OwnBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+      aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_me",
+    })
+    const onlyStatusOverlay = communityWsReconnectPolicies.filter((p) => p !== "status-overlay")
+
+    // 1. Non-friend non-owner DM peer: must NOT call unscoped /users/u_stranger/profile.
+    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_stranger" })
+    await reconcileCommunityWsReconnect(capturedQueryClient, 0, { excludePolicies: onlyStatusOverlay })
+    expect(apiFetch).not.toHaveBeenCalledWith("/api/community/users/u_stranger/profile", expect.anything())
+
+    // 2. Blocked peer (even with stale accepted row): must NOT call /users/u_blocked/profile.
+    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_blocked" })
+    await reconcileCommunityWsReconnect(capturedQueryClient, 0, { excludePolicies: onlyStatusOverlay })
+    expect(apiFetch).not.toHaveBeenCalledWith("/api/community/users/u_blocked/profile", expect.anything())
+
+    // 3. Viewer-owned bot peer (without friendship): DOES call /users/b_own/profile.
+    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_own_bot" })
+    await reconcileCommunityWsReconnect(capturedQueryClient, 0, { excludePolicies: onlyStatusOverlay })
+    expect(apiFetch).toHaveBeenCalledWith("/api/community/users/b_own/profile", expect.anything())
+  })
 })

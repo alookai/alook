@@ -219,12 +219,16 @@ export function writeCommunityProfilePatches(
             ownerHandle: null,
             ownedByViewer: false,
             botRuntime: null,
-            aboutMe: "",
-            ...(status === undefined
-              && (known.kind === "bot"
-                || (current === undefined && known.statusEmoji === undefined && known.statusText === undefined)
-                || isBotActivityActive(known.statusEmoji, known.statusText))
-              ? { statusEmoji: null, statusText: null }
+            ...(known.kind !== "human"
+              ? {
+                  aboutMe: "",
+                  ...(status === undefined
+                    && (known.kind === "bot"
+                      || (current === undefined && known.statusEmoji === undefined && known.statusText === undefined)
+                      || isBotActivityActive(known.statusEmoji, known.statusText))
+                    ? { statusEmoji: null, statusText: null }
+                    : {}),
+                }
               : {}),
           }
         : {}),

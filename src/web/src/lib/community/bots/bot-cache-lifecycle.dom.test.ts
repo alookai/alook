@@ -17,9 +17,11 @@ import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import { communityKeys } from "@/lib/query-keys"
 import {
   applyBotVisibilityTransition,
+  hasVisibleBotServerCache,
   pruneBotMarksQueries,
   pruneBotTasksForRemovedBots,
   pruneSidebarFollowingBots,
+  reconcileNonServerFriendBotVisibility,
   retireBotCaches,
 } from "./bot-cache-lifecycle"
 
@@ -788,4 +790,112 @@ describe("bot-cache-lifecycle SSOT", () => {
       }
     })
   })
+
+  it(
+    "R6 B-P0-2, B-P1-3 & B-P1-4: reconciles friend Group DM visibility, unhide bans/perms/posters, and server cache",
+    async () => {
+      const owner = await createCommunityQueryOwner("u_viewer")
+      const { client, registry } = owner
+      const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+      await writeCommunityCollectionChanges(registry, "channels", [
+        canonicalChannelRow(channelResourceFixture({ id: "ch_s1", serverId: "srv_1", name: "a", type: "text" })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_s2", serverId: "srv_2", name: "b", type: "text" })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_gdm", serverId: null, name: "g", type: "group_dm" })),
+      ])
+      await writeCommunityCollectionChanges(registry, "channelMemberships", [
+        canonicalChannelMembershipRow("ch_gdm", "bot_x", "access", { source: "explicit" }),
+      ])
+      await writeCommunityCollectionChanges(registry, "serverMemberships", [
+        {
+          id: serverMembershipKey("srv_2", "bot_x"),
+          serverId: "srv_2", userId: "bot_x", memberId: "m_s2", role: "member", viewer: false,
+        },
+      ])
+
+      const gdmMembersKey = communityKeys.channelMembers("ch_gdm")
+      const gdmAddableKey = communityKeys.channelAddableMembers("ch_gdm")
+      const srvMembersKey = communityKeys.channelMembers("ch_s1")
+      const unscopedProfileKey = communityKeys.profile("bot_x")
+      client.setQueryData(gdmMembersKey, {
+        serverId: null,
+        members: [{
+          userId: "bot_x", isBot: true, statusEmoji: "⚡", statusText: "Working",
+          addRestrictedReason: "owner_not_in_channel",
+        }],
+      })
+      client.setQueryData(gdmAddableKey, {
+        serverId: null,
+        members: [{ userId: "bot_x", isBot: true, addRestrictedReason: "owner_not_in_channel" }],
+      })
+      client.setQueryData(srvMembersKey, {
+        serverId: "srv_1",
+        members: [{ userId: "bot_x", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+      })
+      client.setQueryData(unscopedProfileKey, { id: "bot_x", kind: "bot" })
+
+      // B-P0-2 hide: scrubs serverId===null members + addable-members, retires disk, removes inactive unscoped profile,
+      // and leaves server channel members untouched.
+      const invSpy = vi.spyOn(client, "invalidateQueries")
+      reconcileNonServerFriendBotVisibility(registry, "bot_x", "hide")
+      expect(
+        (client.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmMembersKey))?.members[0],
+      ).toEqual({ userId: "bot_x", isBot: false, statusEmoji: undefined, statusText: undefined })
+      expect(
+        (client.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmAddableKey))?.members[0],
+      ).toEqual({ userId: "bot_x", isBot: false, statusEmoji: undefined, statusText: undefined })
+      expect(
+        (client.getQueryData<{ members: Array<Record<string, unknown>> }>(srvMembersKey))?.members[0],
+      ).toMatchObject({ userId: "bot_x", isBot: true, statusEmoji: "⚡" })
+      expect(client.getQueryState(unscopedProfileKey)).toBeUndefined()
+      expect(retireSpy).toHaveBeenCalledWith([
+        { kind: "user-visibility", id: "bot_x" },
+        { kind: "channel-member", channelId: "ch_gdm", userId: "bot_x", relation: "access" },
+      ])
+
+      // B-P0-2 restore: invalidates serverId===null channel members & profile without cancelling refetches.
+      invSpy.mockClear()
+      reconcileNonServerFriendBotVisibility(registry, "bot_x", "restore")
+      expect(invSpy).toHaveBeenCalledWith({ queryKey: gdmMembersKey, exact: true }, { cancelRefetch: false })
+      expect(invSpy).toHaveBeenCalledWith({ queryKey: unscopedProfileKey }, { cancelRefetch: false })
+
+      // B-P0-2 own bot guard: never scrubs viewer-owned bot on hide.
+      await writeCommunityCollectionChanges(registry, "profiles", [{
+        id: "bot_own", name: "Own", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_viewer",
+      }])
+      retireSpy.mockClear()
+      reconcileNonServerFriendBotVisibility(registry, "bot_own", "hide")
+      expect(retireSpy).not.toHaveBeenCalled()
+
+      // B-P1-3 helper: checks remaining servers with cached isBot: true.
+      expect(hasVisibleBotServerCache(registry, "bot_x")).toBe(false)
+      client.setQueryData(communityKeys.members("srv_2"), {
+        pages: [{ members: [{ userId: "bot_x", isBot: true }] }],
+      })
+      expect(hasVisibleBotServerCache(registry, "bot_x")).toBe(true)
+
+      // B-P1-4 unhide (hide_my_bots 1 -> 0): invalidates bans, channelPermissions, channelPosters in srv_1 only.
+      const s1Bans = communityKeys.bans("srv_1")
+      const s2Bans = communityKeys.bans("srv_2")
+      const s1Perms = communityKeys.channelPermissions("ch_s1")
+      const s2Perms = communityKeys.channelPermissions("ch_s2")
+      const s1Posters = communityKeys.channelPosters("ch_s1")
+      client.setQueryData(s1Bans, { bans: [] })
+      client.setQueryData(s2Bans, { bans: [] })
+      client.setQueryData(s1Perms, { channelId: "ch_s1", overrides: [] })
+      client.setQueryData(s2Perms, { channelId: "ch_s2", overrides: [] })
+      client.setQueryData(s1Posters, { posters: [] })
+      invSpy.mockClear()
+      applyBotVisibilityTransition(registry, {
+        userId: "bot_x", nextKind: "bot", prevKind: "human", serverId: "srv_1",
+      })
+      expect(invSpy).toHaveBeenCalledWith({ queryKey: s1Bans, exact: true }, { cancelRefetch: false })
+      expect(invSpy).toHaveBeenCalledWith({ queryKey: s1Perms, exact: true }, { cancelRefetch: false })
+      expect(invSpy).toHaveBeenCalledWith({ queryKey: s1Posters, exact: true }, { cancelRefetch: false })
+      expect(invSpy).not.toHaveBeenCalledWith({ queryKey: s2Bans, exact: true }, expect.anything())
+      expect(invSpy).not.toHaveBeenCalledWith({ queryKey: s2Perms, exact: true }, expect.anything())
+      invSpy.mockRestore()
+      client.clear()
+    },
+  )
 })

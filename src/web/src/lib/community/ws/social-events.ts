@@ -22,6 +22,7 @@ import {
   reconcileAccountReadState,
 } from "./read-state-reconciliation"
 import { removeDmReactionDetails } from "./reaction-details-invalidation"
+import { reconcileNonServerFriendBotVisibility } from "@/lib/community/bots/bot-cache-lifecycle"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -219,7 +220,10 @@ export function handleFriendEvent(
   }
   if (event.type === "community:friend.block") {
     const registry = getCommunityDbRegistry(queryClient)
-    if (registry) applyCommunityDmBlockAccess(registry, event.userId, true)
+    if (registry) {
+      applyCommunityDmBlockAccess(registry, event.userId, true)
+      reconcileNonServerFriendBotVisibility(registry, event.userId, "hide")
+    }
     removeDmReactionDetails(queryClient)
   } else if (event.type === "community:friend.unblock") {
     const registry = getCommunityDbRegistry(queryClient)

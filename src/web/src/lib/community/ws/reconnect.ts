@@ -20,6 +20,7 @@ import { reconcileForumSidebarNotifyMemberships } from "@/hooks/community/use-fo
 import { clearAllTypingIndicators } from "@/lib/community/messages/typing"
 import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { userProfileQueryFn } from "@/hooks/community/use-user-profile"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 import { recoverActiveConversationEntries } from "@/lib/community/navigation/conversation-entry"
 import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/conversation-read"
@@ -524,6 +525,19 @@ export async function reconcileCommunityForeground(
   if (focusedResult.status === "rejected") throw focusedResult.reason
 }
 
+function canFetchUnscopedDmPeerProfile(queryClient: QueryClient, peerUserId: string): boolean {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return false
+  if (isViewerOwnedBotProfile(registry.collections.profiles.get(peerUserId), registry.accountId)) return true
+  let accepted = false
+  for (const row of registry.collections.friendships.values()) {
+    if (row.userId !== peerUserId) continue
+    if (row.kind === "blocked") return false
+    if (row.kind === "accepted") accepted = true
+  }
+  return accepted
+}
+
 function resolveFocusedDmPeerId(
   queryClient: QueryClient,
   dmConversationId?: string | null,
@@ -743,14 +757,19 @@ function policyExecutors(
     "friends": () => invalidateQueryKey(queryClient, communityKeys.friends(), "active"),
     "status-overlay": () => {
       const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
+      const canFetchFocusedDmPeer = Boolean(
+        focusedDmPeerId
+        && focusedDmPeerId !== viewerUserId
+        && canFetchUnscopedDmPeerProfile(queryClient, focusedDmPeerId),
+      )
       const isStatusSurfaceQuery = (query: Query) => (
         (query.queryKey[0] === "community" && query.queryKey[1] === "self-profile")
         || (isProfileCardKey(query.queryKey)
           && (!viewerUserId || query.queryKey[2] !== viewerUserId)
-          && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId))
+          && (!canFetchFocusedDmPeer || query.queryKey[2] !== focusedDmPeerId))
       )
       const tasks: Promise<unknown>[] = []
-      if (focusedDmPeerId && focusedDmPeerId !== viewerUserId) {
+      if (canFetchFocusedDmPeer && focusedDmPeerId) {
         tasks.push(
           queryClient.query({
             queryKey: communityKeys.profile(focusedDmPeerId),

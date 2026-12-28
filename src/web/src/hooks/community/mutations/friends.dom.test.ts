@@ -205,4 +205,40 @@ describe("native friendship commands", () => {
     expect(ids("incoming")).toEqual(["a", "b"])
     expect(success).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled(); expect(api).toHaveBeenCalledOnce()
   })
+
+  it("R6 B-P0-2: remove/block/accept mutations reconcile non-server Group DM bot visibility", async () => {
+    const gdmKey = communityKeys.channelMembers("gdm_1")
+    const retireSpy = vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+    await seed([
+      { id: "fr_bot", userId: "bot_1", kind: "accepted" },
+      { id: "fr_inc", userId: "bot_1", kind: "incoming" },
+    ])
+    client.setQueryData(gdmKey, {
+      serverId: null,
+      members: [{ userId: "bot_1", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    const removeHook = mount(commands.useRemoveFriend)
+    await act(async () => { await removeHook.result.current.command.mutateAsync({ friendshipId: "fr_bot" }) })
+    expect(
+      (client.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "bot_1", isBot: false, statusEmoji: undefined, statusText: undefined })
+    expect(retireSpy).toHaveBeenCalledWith([{ kind: "user-visibility", id: "bot_1" }])
+
+    const invSpy = vi.spyOn(client, "invalidateQueries")
+    const acceptHook = mount(commands.useAcceptFriendRequest)
+    await act(async () => { await acceptHook.result.current.command.mutateAsync({ friendshipId: "fr_inc" }) })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: gdmKey, exact: true }, { cancelRefetch: false })
+
+    client.setQueryData(gdmKey, {
+      serverId: null,
+      members: [{ userId: "bot_1", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    const blockHook = mount(commands.useBlockUser)
+    await act(async () => { await blockHook.result.current.command.mutateAsync({ userId: "bot_1" }) })
+    expect(
+      (client.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "bot_1", isBot: false, statusEmoji: undefined, statusText: undefined })
+    invSpy.mockRestore()
+    retireSpy.mockRestore()
+  })
 })

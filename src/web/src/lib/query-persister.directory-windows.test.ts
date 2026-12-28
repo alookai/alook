@@ -325,4 +325,20 @@ describe("optional persistence read qualification", () => {
     finally { fault.mockRestore() }
     expect(api).toHaveBeenCalledTimes(2)
   })
+
+  it(
+    "R6 B-P0-3: retires persisted directory windows on user-visibility scope so hidden bots do not resurrect",
+    async () => {
+    const source = await seed(false)
+    const writer = await bindWriter(source)
+    const old = snapshot(source, Date.now())
+    await writer.persistClient(old)
+    expect(await savedRoster(source.account)).toBeDefined()
+    await writer.retireAuxiliaryScopes([{ kind: "user-visibility", id: "peer" }])
+    await writer.persistClient({ ...old, timestamp: Date.now() + 1 })
+    expect(await savedRoster(source.account)).toBeUndefined()
+    writer.stopPersisting()
+    const restored = await restoreSavedOwner(source)
+    expect(restored.client.getQueryData(rosterKey)).toBeUndefined()
+  })
 })

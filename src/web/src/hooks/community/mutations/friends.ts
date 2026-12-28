@@ -8,6 +8,7 @@ import { reconcileAccountAttention } from "../use-account-attention"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
 import { applyCommunityDmBlockAccess, publishCommunityFriendBlock, publishCommunityFriendDecision, removeSettledCommunityFriendCommands } from "@/lib/community-db/sync"
+import { reconcileNonServerFriendBotVisibility } from "@/lib/community/bots/bot-cache-lifecycle"
 import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
@@ -50,6 +51,8 @@ function useFriendCommand<Args extends object>(action: string, build: (args: Arg
         if (command.friendshipId && command.decision) await completeCommunityPublication(queryClient, () => publishCommunityFriendDecision(queryClient, command.friendshipId!, command.decision!, { token }))
         if (command.userId && command.blocked !== undefined) await completeCommunityPublication(queryClient, () => publishCommunityFriendBlock(queryClient, command.userId!, command.blocked!, { token }))
       }
+      const targetUserId = command.userId
+        ?? (command.friendshipId ? registry!.collections.friendships.get(command.friendshipId)?.userId : undefined)
       const transaction = registry!.dbClient.createTransaction({ autoCommit: false, mutationFn: persist })
       transaction.mutate(() => {
         const removeIds = Array.from(registry!.collections.friendships.values()).filter((row) => command.userId ? row.userId === command.userId && (command.blocked === true || row.kind === "blocked") : command.removeOptimistically && row.id === command.friendshipId).map((row) => row.id)
@@ -59,6 +62,13 @@ function useFriendCommand<Args extends object>(action: string, build: (args: Arg
       })
       try { if (transaction.mutations.length) await transaction.commit(); else await persist() } catch (error) { origin.assert(original); throw error }
       origin.assert(original)
+      if (targetUserId) {
+        if (command.decision === "remove" || command.blocked === true) {
+          reconcileNonServerFriendBotVisibility(registry!, targetUserId, "hide")
+        } else if (command.decision === "accept") {
+          reconcileNonServerFriendBotVisibility(registry!, targetUserId, "restore")
+        }
+      }
     },
     onSuccess: (_data, args) => {
       if (action === "accept" || action === "reject") void reconcileAccountAttention(origin.registry!).catch(() => undefined)

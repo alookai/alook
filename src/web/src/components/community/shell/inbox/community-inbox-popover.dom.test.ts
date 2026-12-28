@@ -2320,5 +2320,37 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(mk).toHaveTextContent("Alli · OAuth fix")
     expect(mk.textContent).not.toContain("#6011")
     expect(mk.querySelector('[data-slot="group-dm-avatar"]')).toBeNull()
+    cardView.unmount()
+  })
+
+  it("R6 B-P1-1: forwards todo.serverId ?? null as scopeServerId when opening a profile from Inbox", () => {
+    const onOpenProfile = vi.fn()
+    const assignees = [{ userId: "bot-1", handle: "Helper#1234" }]
+    const dmTodo = makeInboxTodo({
+      messageId: "m-todo-dm", channelId: "dm-1", serverId: null,
+      channel: "Direct Messages", server: "Alli", summary: "Confirm?",
+      m: { seq: 1, authorId: "bot-1", authorName: "Alli" },
+      decisionCard: makeYesNoCard("Confirm?", { id: "c1", assignees }),
+    })
+    const srvTodo = makeInboxTodo({
+      messageId: "m-todo-srv", channelId: "ch-1", serverId: "srv-inbox",
+      channel: "general", server: "HQ", summary: "Confirm?",
+      m: { seq: 2, authorId: "bot-1", authorName: "Alli" },
+      decisionCard: makeYesNoCard("Confirm?", { id: "c2", assignees }),
+    })
+    const dmView = renderQueryUnreads({ todos: [dmTodo], onOpenProfile })
+    const dmBtn = [...dmView.container.querySelectorAll("button")].find((b) => b.textContent?.includes("@Helper"))
+    expect(dmBtn).toBeDefined()
+    fireEvent.click(dmBtn!)
+    dmView.unmount()
+
+    const srvView = renderQueryUnreads({ todos: [srvTodo], onOpenProfile })
+    const srvBtn = [...srvView.container.querySelectorAll("button")].find((b) => b.textContent?.includes("@Helper"))
+    expect(srvBtn).toBeDefined()
+    fireEvent.click(srvBtn!)
+    srvView.unmount()
+
+    expect(onOpenProfile).toHaveBeenNthCalledWith(1, "Helper", expect.anything(), "1234", "bot-1", null)
+    expect(onOpenProfile).toHaveBeenNthCalledWith(2, "Helper", expect.anything(), "1234", "bot-1", "srv-inbox")
   })
 })

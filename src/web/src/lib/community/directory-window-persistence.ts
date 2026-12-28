@@ -80,6 +80,7 @@ export function directoryWindowScopeKeys(window: DirectoryWindow, rows: Pick<Row
   const members = window.kind === "members" ? window.data.pages.flatMap(page => page.members)
     : window.kind === "channel-members" || window.kind === "addable" ? window.data.members : []
   for (const member of members) {
+    scopes.add(auxiliaryWindowScopeKey({ kind: "user-visibility", id: member.userId }))
     if (serverId) scopes.add(auxiliaryWindowScopeKey({ kind: "server-member", serverId, memberId: member.id }))
     if (window.kind === "channel-members") scopes.add(auxiliaryWindowScopeKey({ kind: "channel-member", channelId: window.channelId, userId: member.userId, relation: window.data.relation }))
   }
@@ -255,6 +256,8 @@ export function directoryWindowComplete(window: DirectoryWindow, rows: Rows, vie
   const channels = new Map(rows.channels?.map(row => [row.id, row]))
   const channelMembers = new Map(rows.channelMemberships?.map(row => [row.id, row]))
   const memberAvailable = (serverId: string, memberId: string) => !retired.has(auxiliaryWindowScopeKey({ kind: "server-member", serverId, memberId }))
+  const userVisible = (userId: string) =>
+    !retired.has(auxiliaryWindowScopeKey({ kind: "user-visibility", id: userId }))
   const serverAvailable = (serverId: string) => !retired.has(auxiliaryWindowScopeKey({ kind: "server", id: serverId })) && servers.has(serverId)
     && rows.serverMemberships?.some(row => row.serverId === serverId && row.viewer && row.userId === viewer && memberAvailable(serverId, row.memberId)) === true
   const channelAvailable = (channelId: string, serverId: string | null) => {
@@ -266,13 +269,41 @@ export function directoryWindowComplete(window: DirectoryWindow, rows: Rows, vie
       && (!channel.parentChannelId || !!parent && !parent.pending && parent.serverId === serverId && !retired.has(parent.id)
         && channelMembers.has(`${parent.id}:${viewer}:access`))
   }
-  if (window.kind === "members") return serverAvailable(window.serverId) && window.data.pages.every(page => page.members.every(member => memberAvailable(window.serverId, member.id) && serverMembers.get(`${window.serverId}:${member.userId}`)?.memberId === member.id))
-  if (window.kind === "channel-members") return channelAvailable(window.channelId, window.data.serverId)
-    && window.data.members.every(member => !retired.has(auxiliaryWindowScopeKey({ kind: "channel-member", channelId: window.channelId, userId: member.userId, relation: window.data.relation }))
-      && channelMembers.has(`${window.channelId}:${member.userId}:${window.data.relation}`)
-      && (window.data.serverId === null ? member.id === member.userId : memberAvailable(window.data.serverId, member.id) && serverMembers.get(`${window.data.serverId}:${member.userId}`)?.memberId === member.id))
-  if (window.kind === "addable") return channelAvailable(window.channelId, window.data.serverId)
-    && window.data.members.every(member => memberAvailable(window.data.serverId, member.id) && serverMembers.get(`${window.data.serverId}:${member.userId}`)?.memberId === member.id)
+  if (window.kind === "members") {
+    return serverAvailable(window.serverId)
+      && window.data.pages.every((page) =>
+        page.members.every(
+          (member) =>
+            userVisible(member.userId)
+            && memberAvailable(window.serverId, member.id)
+            && serverMembers.get(`${window.serverId}:${member.userId}`)?.memberId === member.id,
+        ),
+      )
+  }
+  if (window.kind === "channel-members") {
+    return channelAvailable(window.channelId, window.data.serverId)
+      && window.data.members.every(
+        (member) =>
+          userVisible(member.userId)
+          && !retired.has(auxiliaryWindowScopeKey({
+            kind: "channel-member", channelId: window.channelId, userId: member.userId, relation: window.data.relation,
+          }))
+          && channelMembers.has(`${window.channelId}:${member.userId}:${window.data.relation}`)
+          && (window.data.serverId === null
+            ? member.id === member.userId
+            : memberAvailable(window.data.serverId, member.id)
+              && serverMembers.get(`${window.data.serverId}:${member.userId}`)?.memberId === member.id),
+      )
+  }
+  if (window.kind === "addable") {
+    return channelAvailable(window.channelId, window.data.serverId)
+      && window.data.members.every(
+        (member) =>
+          userVisible(member.userId)
+          && memberAvailable(window.data.serverId, member.id)
+          && serverMembers.get(`${window.data.serverId}:${member.userId}`)?.memberId === member.id,
+      )
+  }
   if (window.kind === "invitable") {
     const friends = new Map(rows.friendships?.map(row => [row.id, row]))
     return serverAvailable(window.serverId) && window.data.friendIds.every(id => !retired.has(auxiliaryWindowScopeKey({ kind: "friendship", id })) && friends.get(id)?.kind === "accepted")

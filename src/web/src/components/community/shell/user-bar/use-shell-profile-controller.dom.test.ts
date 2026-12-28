@@ -1431,4 +1431,74 @@ describe("useShellProfileController", () => {
       }
     },
   )
+
+  it(
+    "R6 B-P1-1: enforces hideNonServerProfile on /c/me/friends and respects explicit scopeServerId override",
+    async () => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.pathname = "/c/me/friends"
+      mocks.friendsLoaded = true
+      mocks.friendsList = []
+      const hook = await renderController({ view: "dm", activeServerId: undefined })
+      await act(async () => {
+        writeCommunityProfilePatches([{
+          id: "bot_nonfriend",
+          identityAbout: {
+            name: "ExtBot", discriminator: "1111", aboutMe: "secret", kind: "bot", ownerUserId: "u_other",
+          },
+          avatar: { avatar: null, avatarVersion: 0 },
+          status: { statusEmoji: "⚡", statusText: "Working" },
+        }], hook.registry)
+      })
+
+      // 1. On /c/me/friends (activeDmId undefined, !profileServerId), non-friend non-owner bot stays fail-closed.
+      await act(async () =>
+        hook.current.openProfile("ExtBot", { clientX: 1, clientY: 1 } as never, "1111", "bot_nonfriend"),
+      )
+      expect(hook.current.profile?.data).toMatchObject({
+        userId: "bot_nonfriend",
+        scoped: true,
+        about: "",
+        statusEmoji: null,
+        statusText: null,
+        identity: { kind: "human" },
+      })
+      expect(mocks.query.mock.calls.some(([p]) => String(p).includes("/bot_nonfriend/profile"))).toBe(false)
+      hook.renderer.unmount()
+
+      // 2. On server route (activeServerId: "s1"), opening an Inbox DM profile with scopeServerId: null
+      // MUST NOT borrow activeServerId="s1" and enforces hideNonServerProfile; scopeServerId: "s2" scopes to s2.
+      mocks.pathname = "/c/channels/s1/c1"
+      mocks.query.mockClear()
+      mocks.query.mockResolvedValue({ id: "bot_nonfriend", name: "ExtBot", discriminator: "1111", kind: "bot" })
+      const srvHook = await renderController({ view: "server", activeServerId: "s1" })
+      await act(async () => {
+        writeCommunityProfilePatches([{
+          id: "bot_nonfriend",
+          identityAbout: {
+            name: "ExtBot", discriminator: "1111", aboutMe: "secret", kind: "bot", ownerUserId: "u_other",
+          },
+          avatar: { avatar: null, avatarVersion: 0 },
+          status: { statusEmoji: "⚡", statusText: "Working" },
+        }], srvHook.registry)
+      })
+      await act(async () =>
+        srvHook.current.openProfile("ExtBot", { clientX: 2, clientY: 2 } as never, "1111", "bot_nonfriend", null),
+      )
+      expect(srvHook.current.profile?.data).toMatchObject({
+        userId: "bot_nonfriend", scoped: true, about: "", statusEmoji: null, identity: { kind: "human" },
+      })
+      expect(mocks.query.mock.calls.some(([p]) => String(p).includes("serverId=s1"))).toBe(false)
+
+      await act(async () =>
+        srvHook.current.openProfile("ExtBot", { clientX: 3, clientY: 3 } as never, "1111", "bot_nonfriend", "s2"),
+      )
+      await waitFor(() =>
+        expect(
+          mocks.query.mock.calls.some(([p]) => String(p).includes("/bot_nonfriend/profile?serverId=s2")),
+        ).toBe(true),
+      )
+      srvHook.renderer.unmount()
+    },
+  )
 })

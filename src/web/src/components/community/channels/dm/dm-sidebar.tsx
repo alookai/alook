@@ -204,7 +204,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
   const handleTogglePin = useCallback(() => onTogglePinDm?.(dm), [dm, onTogglePinDm])
   const previewText = dm.preview || ""
-  const botPeerUserId = !isGroup && !isBlocked && dm.peerKind !== "human" ? dm.userId : null
+  const botPeerUserId = !isGroup && !isBlocked && dm.peerKind === "bot" ? dm.userId : null
   const botBadgeState = useBotWorkingBadgeState(botPeerUserId)
   const showBotWorkingBadge = Boolean(botPeerUserId) && botBadgeState.isWorking
   const isOwnedBot = Boolean(botPeerUserId) && botBadgeState.ownedByViewer

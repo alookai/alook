@@ -14,6 +14,7 @@ import {
 } from "@/lib/query-keys"
 import type { AuxiliaryWindowScope } from "../auxiliary-window-contract"
 import { clearTypingIndicator, clearTypingIndicatorForUser } from "../messages/typing"
+import { isViewerOwnedBotProfile } from "../social/bot-ownership"
 import type { BotTask, BotTasksResponse } from "../models/bot-task"
 import { cancelBotTaskDetailRefresh } from "../ws/bot-task-detail-refresh"
 import { isBotDirectoryWindowKey } from "./bot-directory-window"
@@ -58,9 +59,11 @@ export type BotCacheRetirementTarget =
   | { kind: "server"; serverId: string }
   | { kind: "channel"; channelId: string }
 
-const resolveChannelServerId = (registry: CommunityDbRegistry, channelId: string) =>
-  registry.collections.channels.get(channelId)?.serverId
-  ?? registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
+const resolveChannelServerId = (registry: CommunityDbRegistry, channelId: string) => {
+  const channel = registry.collections.channels.get(channelId)
+  if (channel) return channel.serverId
+  return registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
+}
 
 function pruneBotMarksQuery(qc: QueryClient, query: Query, shouldRemove: (mark: BotMarkEntry) => boolean): void {
   const data = query.state.data as { marked?: BotMarkEntry[] } | undefined
@@ -369,7 +372,7 @@ export function applyBotVisibilityTransition(
       const cardKind = (data as CommunityUserCardRead | undefined)?.kind
       if (cardKind === "bot") hasBotState = true
       else if (cardKind === "human") hasMaskedCard = true
-    } else if (scrubFullHide) {
+    } else {
       const surfaceKind: SurfaceKind | null = isServerScopedKey(key, "bans", { serverId })
         ? "bans"
         : (isChannelScopedKey(key, "permissions") || isChannelScopedKey(key, "posters"))
@@ -377,7 +380,7 @@ export function applyBotVisibilityTransition(
           ? (key[3] === "permissions" ? "permissions" : "posters")
           : null
       if (surfaceKind) {
-        const scrubbed = scrubSurfaceData(surfaceKind, data, userId)
+        const scrubbed = scrubFullHide ? scrubSurfaceData(surfaceKind, data, userId) : null
         if (scrubbed !== null) hasBotState = true
         surfaceEntries.push({ key, scrubbed })
       }
@@ -418,9 +421,13 @@ export function applyBotVisibilityTransition(
     void qc.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: maskToHuman })
   }
   for (const { key, scrubbed } of surfaceEntries) {
-    qc.removeQueries({ queryKey: key, exact: true, type: "inactive" })
-    if (scrubbed !== null) qc.setQueryData(key, (prev) => (prev === undefined ? undefined : scrubbed))
-    void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: true })
+    if (scrubFullHide) {
+      qc.removeQueries({ queryKey: key, exact: true, type: "inactive" })
+      if (scrubbed !== null) qc.setQueryData(key, (prev) => (prev === undefined ? undefined : scrubbed))
+      void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "active" }, { cancelRefetch: true })
+    } else {
+      void qc.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
+    }
   }
 
   if (maskToHuman) {
@@ -465,4 +472,70 @@ export function applyBotVisibilityTransition(
     }
   }
   void qc.invalidateQueries({ queryKey, exact, refetchType: "active" }, { cancelRefetch: true })
+}
+
+export function reconcileNonServerFriendBotVisibility(
+  registry: CommunityDbRegistry,
+  userId: string,
+  mode: "hide" | "restore",
+): void {
+  if (!userId || userId === registry.accountId) return
+  if (mode === "hide" && isViewerOwnedBotProfile(registry.collections.profiles.get(userId), registry.accountId)) {
+    return
+  }
+  const qc = registry.queryClient
+  const maskList = (list?: CachedMember[]) => list?.map((m) => {
+    if (m.userId !== userId) return m
+    const { addRestrictedReason: _stripped, ...rest } = m
+    return { ...rest, isBot: false, statusEmoji: undefined, statusText: undefined }
+  })
+  const matchedKeys: Array<readonly unknown[]> = []
+  for (const { queryKey: key, state: { data } } of qc.getQueryCache().findAll({ queryKey: communityKeys.all })) {
+    if (!isChannelScopedKey(key, "members", true) && !isChannelScopedKey(key, "addable-members", true)) continue
+    const win = data as ChannelMembersData | undefined
+    const channelServerId = win?.serverId !== undefined ? win.serverId : resolveChannelServerId(registry, key[2])
+    if (channelServerId !== null) continue
+    if (win?.members?.some((m) => m.userId === userId)) matchedKeys.push(key)
+  }
+  for (const key of matchedKeys) {
+    if (mode === "hide") {
+      qc.setQueryData<ChannelMembersData>(key, (prev) => prev && { ...prev, members: maskList(prev.members) })
+    }
+    void qc.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: mode === "hide" })
+  }
+  if (mode === "hide") {
+    const profileKey = communityKeys.profile(userId)
+    qc.removeQueries({ queryKey: profileKey, exact: true, type: "inactive" })
+    void qc.invalidateQueries({ queryKey: profileKey, exact: true, refetchType: "active" }, { cancelRefetch: true })
+    const retired: AuxiliaryWindowScope[] = [{ kind: "user-visibility", id: userId }]
+    for (const r of readCommunityCollectionRows(registry, "channelMemberships")) {
+      if (r.userId === userId && resolveChannelServerId(registry, r.channelId) === null) {
+        retired.push({ kind: "channel-member", channelId: r.channelId, userId: r.userId, relation: r.relation })
+      }
+    }
+    void registry.retireAuxiliaryDisk(retired).catch((error: unknown) => {
+      console.error("Directory cache retirement failed", error)
+    })
+  } else {
+    void qc.invalidateQueries({ queryKey: communityKeys.profile(userId) }, { cancelRefetch: false })
+  }
+}
+
+export function hasVisibleBotServerCache(registry: CommunityDbRegistry, userId: string): boolean {
+  const remainingServers = new Set(
+    readCommunityCollectionRows(registry, "serverMemberships")
+      .filter((r) => r.userId === userId)
+      .map((r) => r.serverId),
+  )
+  if (remainingServers.size === 0) return false
+  for (const { queryKey: key, state: { data } } of registry.queryClient.getQueryCache().findAll({
+    queryKey: communityKeys.all,
+  })) {
+    if (!isServerScopedKey(key, "members", { allowExtra: true })) continue
+    const sid = typeof key[2] === "string" ? key[2] : null
+    if (!sid || !remainingServers.has(sid)) continue
+    const pages = (data as PagedMembersData | undefined)?.pages
+    if (pages?.some((p) => p.members?.some((m) => m.userId === userId && m.isBot === true))) return true
+  }
+  return false
 }

@@ -1799,4 +1799,76 @@ describe("community DB projections", () => {
       expect(view.result.current.map((s) => s.scopeId).sort()).toEqual(["dm-warm-1", "srv-ch-1"])
     })
   })
+
+  it(
+    "R6 B-P0-1: useDmProjection gates DM peerKind and Group DM preview kind on ownership or accepted friendship",
+    async () => {
+    const h = await createProjectionHarness({ accountId: "viewer" })
+    await writeCommunityCollectionRows(
+      h.registry,
+      "channels",
+      [
+        canonicalChannelRow(channelResourceFixture({ id: "dm_stranger", serverId: null, type: "dm", name: "DM" })),
+        canonicalChannelRow(channelResourceFixture({ id: "dm_friend", serverId: null, type: "dm", name: "DM" })),
+        canonicalChannelRow(channelResourceFixture({ id: "dm_own", serverId: null, type: "dm", name: "DM" })),
+        {
+          ...canonicalChannelRow(channelResourceFixture({
+            id: "gdm_mix", serverId: null, type: "group_dm", name: "Group",
+          })),
+          memberPreviewIds: ["bot_stranger", "bot_friend", "bot_own"],
+        },
+      ],
+      (r) => r.id,
+    )
+    await writeCommunityCollectionRows(
+      h.registry,
+      "channelMemberships",
+      [
+        canonicalChannelMembershipRow("dm_stranger", "viewer", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_stranger", "bot_stranger", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_friend", "viewer", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_friend", "bot_friend", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_own", "viewer", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("dm_own", "bot_own", "access", { source: "explicit" }),
+        canonicalChannelMembershipRow("gdm_mix", "viewer", "access", { source: "explicit" }),
+      ],
+      (r) => r.id,
+    )
+    await writeCommunityCollectionRows(
+      h.registry,
+      "profiles",
+      [
+        {
+          id: "bot_stranger", name: "StrangerBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+          aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_other",
+        },
+        {
+          id: "bot_friend", name: "FriendBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+          aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_other",
+        },
+        {
+          id: "bot_own", name: "OwnBot", discriminator: "0003", avatar: null, avatarVersion: 0,
+          aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "viewer",
+        },
+      ],
+      (r) => r.id,
+    )
+    await writeCommunityCollectionRows(
+      h.registry,
+      "friendships",
+      [{ id: "fr_bot_friend", userId: "bot_friend", kind: "accepted" }],
+      (r) => r.id,
+    )
+    const view = h.renderHook(() => useDmProjection())
+    await waitFor(() => expect(view.result.current?.length).toBe(4))
+    const byId = new Map((view.result.current ?? []).map((dm) => [dm.id, dm]))
+    expect(byId.get("dm_stranger")?.peerKind).toBe("human")
+    expect(byId.get("dm_friend")?.peerKind).toBe("bot")
+    expect(byId.get("dm_own")?.peerKind).toBe("bot")
+    expect(byId.get("gdm_mix")?.memberPreviews?.map((p) => [p.id, p.kind])).toEqual([
+      ["bot_stranger", "human"],
+      ["bot_friend", "bot"],
+      ["bot_own", "bot"],
+    ])
+  })
 })
