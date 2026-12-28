@@ -492,4 +492,15 @@ describe("PlanTokenCapacityCard", () => {
     expect(readoutText).toContain("Codex")
     expect(readoutText).not.toContain("·")
   })
+
+  it("notes partial model price data on a single-agent estimate", () => {
+    const partial: PlanTokenCapacityEstimate = {
+      ...SAMPLE_MULTI_ESTIMATES[0]!,
+      costCoverage: "partial",
+    }
+    const { getByTestId } = render(<PlanTokenCapacityCard estimates={[partial]} />)
+    expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain(
+      "Some models have no price data",
+    )
+  })
 })

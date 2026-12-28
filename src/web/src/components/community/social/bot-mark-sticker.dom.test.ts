@@ -354,4 +354,13 @@ describe("BotMarkSticker", () => {
     expect(sourceLocRule).toContain("min-width: 0;")
     expect(sourceLocRule).toContain("flex-shrink: 1;")
   })
+
+  it("shows active empty-marks copy when the bot is working without a marked message", () => {
+    Object.assign(mocks.result, { marks: [], hasData: true, isLoading: false, isError: false })
+    const { renderer } = render({ active: true })
+    fireEvent.click(renderer.getByTestId("community-bot-mark-sticker-tab-marks"))
+    expect(renderer.container).toHaveTextContent(
+      "Working without a marked message. Messages this bot marks appear here.",
+    )
+  })
 })

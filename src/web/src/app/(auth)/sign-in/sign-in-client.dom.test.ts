@@ -1689,4 +1689,24 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expect(mocks.devSignUp).not.toHaveBeenCalled()
     expect(screen.getByText("Invalid email or password")).toBeVisible()
   })
+
+  it("shows plain-language fallbacks on 429 without Retry-After and OTP verify network throws", async () => {
+    mocks.send.mockResolvedValueOnce({ error: { status: 429 } })
+    const user = setupUser()
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+
+    await submitEmailStep(user, "alice@example.com")
+    expect(screen.getByText("Too many requests. Wait a moment and try again.")).toBeVisible()
+
+    mocks.send.mockResolvedValueOnce({ error: null })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    mocks.verify.mockRejectedValueOnce(new Error("network down"))
+    await act(async () => {
+      await mocks.verifyInput?.("123456")
+    })
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute(
+      "data-error",
+      "That code didn't work. Check the 6-digit code or request a new one.",
+    )
+  })
 })

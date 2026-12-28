@@ -450,6 +450,23 @@ describe("EditBotSheet — reasoning effort", () => {
     expect(renderer.queryAllByTestId("provider-confirm")).toHaveLength(0)
     expect(toastSuccess).toHaveBeenCalledWith("Thinking effort saved — applies on the next reply.")
   })
+
+  it("reports offline application when saving thinking effort while bot is offline", async () => {
+    updateMutateAsync.mockResolvedValue({
+      bot: { ...BOT, reasoningEffort: "xhigh", runtimeConfigRevision: 2 },
+      application: "saved_not_applied",
+    })
+    const renderer = renderSheet()
+    fireEvent.click(renderer.getByTestId("set-reasoning-effort"))
+    act(() => {
+      fireEvent.click(saveButton(renderer))
+    })
+    await flush()
+
+    expect(toastSuccess).toHaveBeenCalledWith(
+      "Thinking effort saved — applies when the bot comes online.",
+    )
+  })
 })
 
 describe("EditBotSheet — provider switch AlertDialog + toast", () => {

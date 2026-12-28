@@ -559,4 +559,42 @@ describe("BotTokenUsagePanel", () => {
       expect(renderer.getByRole("tab", { name: label })).toHaveClass("shrink-0", "whitespace-nowrap")
     }
   })
+
+  it("shows fallback pricing note in model detail dialog when model has no pay-as-you-go rate", () => {
+    const unpricedBot = {
+      id: "b_unpriced",
+      name: "CustomBot",
+      image: null,
+      usage: {
+        capability: "supported" as const,
+        days: thirtyDays({
+          30: { input: 500_000, output: 100_000, cache: 0 },
+        }).map((d, idx) =>
+          idx === 29
+            ? {
+                ...d,
+                breakdowns: [
+                  {
+                    backendId: "opencode",
+                    model: "custom-unpriced-local-v1",
+                    metrics: { input: 500_000, output: 100_000, cache: 0 },
+                  },
+                ],
+              }
+            : d,
+        ),
+      },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [unpricedBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By model/ }))
+    fireEvent.click(renderer.getByRole("button", { name: /custom-unpriced-local-v1/i }))
+    expect(renderer.getByText("No pay-as-you-go price available for this model")).toBeTruthy()
+  })
 })

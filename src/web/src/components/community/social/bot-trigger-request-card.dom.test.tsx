@@ -959,4 +959,52 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText("Update key")).toBeInTheDocument()
     expect(screen.queryByText("Update key (you'll enter it below)")).toBeNull()
   })
+
+  it("renders approved delete/update summaries, requireSecret label, and schema validation error", () => {
+    const approvedDelete = requestFixture({
+      requestId: "req-del-ok",
+      action: "delete",
+      status: "approved",
+      targetTriggerId: "wh-del-1",
+      targetName: "Old hook",
+      create: undefined,
+    })
+    const { rerender } = renderCard(approvedDelete, "msg-del-ok", "owner-1")
+    expect(screen.getByText("Connection removed.")).toBeInTheDocument()
+
+    const approvedUpdate = requestFixture({
+      requestId: "req-upd-ok",
+      action: "update",
+      status: "approved",
+      targetTriggerId: "wh-upd-1",
+      targetName: "Webhook",
+      create: undefined,
+      update: { requireSecret: true },
+    })
+    rerender(
+      <BotTriggerRequestCard request={approvedUpdate} messageId="msg-upd-ok" viewerUserId="owner-1" />,
+    )
+    expect(screen.getByText("Changes applied.")).toBeInTheDocument()
+    expect(screen.getByText("Security key")).toBeInTheDocument()
+    expect(screen.getByText("Enable")).toBeInTheDocument()
+
+    const invalidCreate = requestFixture({
+      requestId: "req-bad-secret",
+      provider: "slack",
+      category: "im",
+      targetName: "Slack Ops",
+      create: { name: "Slack Ops", instruction: "Respond in Slack." },
+    })
+    rerender(
+      <BotTriggerRequestCard request={invalidCreate} messageId="msg-bad-sec" viewerUserId="owner-1" />,
+    )
+    fireEvent.change(screen.getByPlaceholderText("Paste Slack Signing Secret"), {
+      target: { value: "x".repeat(600) },
+    })
+    fireEvent.change(screen.getByTestId(tid.botTriggerBotTokenInput), {
+      target: { value: "xoxb-valid-token" },
+    })
+    fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
+    expect(screen.getByText("Check the details you entered and try again.")).toBeInTheDocument()
+  })
 })
