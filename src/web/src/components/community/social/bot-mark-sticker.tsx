@@ -187,30 +187,16 @@ export function BotMarkStickerView({
                     className={styles.entry}
                   >
                     <div data-slot={noteText ? "bot-mark-note" : "bot-mark-note-empty"}>
-                      <div className={styles.entryMeta}>
-                        {mark.noteUpdatedAt && noteText ? (
+                      {mark.noteUpdatedAt && noteText ? (
+                        <div className={styles.entryMeta}>
                           <time
                             dateTime={mark.noteUpdatedAt}
                             className={styles.noteTime}
                           >
                             {formatRelativeTime(mark.noteUpdatedAt)}
                           </time>
-                        ) : <span />}
-                        <div
-                          title={location}
-                          className={styles.sourceLocation}
-                        >
-                          <span className={mark.serverId ? "min-w-0 truncate leading-normal" : "shrink-0 leading-normal"}>
-                            {locationPrefix}
-                          </span>
-                          {locationChannel && (
-                            <>
-                              <span className="shrink-0" aria-hidden>·</span>
-                              <span className="min-w-0 truncate leading-normal">{locationChannel}</span>
-                            </>
-                          )}
                         </div>
-                      </div>
+                      ) : null}
                       {noteText ? (
                         <>
                           <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
@@ -248,6 +234,26 @@ export function BotMarkStickerView({
                             variant="note"
                             authorName={mark.m.authorName || "Deleted user"}
                           />
+                        </div>
+                        <div
+                          title={location}
+                          className={styles.sourceLocation}
+                        >
+                          <span
+                            className={
+                              mark.serverId
+                                ? "min-w-0 truncate leading-normal"
+                                : "shrink-0 leading-normal"
+                            }
+                          >
+                            {locationPrefix}
+                          </span>
+                          {locationChannel && (
+                            <>
+                              <span className="shrink-0" aria-hidden>·</span>
+                              <span className="min-w-0 truncate leading-normal">{locationChannel}</span>
+                            </>
+                          )}
                         </div>
                       </div>
                       <div className={styles.markedBody}>

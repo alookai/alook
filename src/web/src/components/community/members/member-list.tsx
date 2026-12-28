@@ -71,7 +71,8 @@ const SETTABLE_ROLES: Role[] = ["admin", "member"]
 // with a secondary status/sub line. Group headers are shorter than rows.
 const ROW_HEIGHT = 48
 const ROW_HEIGHT_WITH_SECONDARY = 52
-const HEADER_HEIGHT = 32
+const FIRST_HEADER_HEIGHT = 28
+const HEADER_HEIGHT = 44
 const MEMBER_LIST_INITIAL_RECT: Rect = { width: 380, height: 720 }
 
 export function observeMemberListRect<TScrollElement extends Element, TItemElement extends Element>(
@@ -131,12 +132,12 @@ export function scrollMemberListElement<TScrollElement extends Element, TItemEle
 }
 
 type MemberListFlatItem =
-  | { kind: "header"; label: string; count: number; key: string }
+  | { kind: "header"; label: string; count: number; key: string; first: boolean }
   | { kind: "row"; member: Member; key: string }
 
 export function estimateMemberListItemSize(item: MemberListFlatItem | undefined): number {
   if (!item) return ROW_HEIGHT
-  if (item.kind === "header") return HEADER_HEIGHT
+  if (item.kind === "header") return item.first ? FIRST_HEADER_HEIGHT : HEADER_HEIGHT
   const { member } = item
   return hasStatus(member.statusEmoji, member.statusText) || Boolean(member.sub)
     ? ROW_HEIGHT_WITH_SECONDARY
@@ -185,6 +186,7 @@ function flattenGroups(members: Member[]): MemberListFlatItem[] {
       label: group.label,
       count: group.list.length,
       key: `header:${group.label}`,
+      first: items.length === 0,
     })
     for (const m of group.list) {
       items.push({ kind: "row", member: m, key: `row:${m.id}` })
@@ -606,7 +608,13 @@ export function MemberList({
               virtualizer={rowVirtualizer}
               rowRole="listitem"
               renderItem={(item) => item.kind === "header" ? (
-                <h3 className="mb-2 px-1 text-xs font-medium tabular-nums text-muted-foreground">
+                <h3
+                  data-slot="member-list-group-header"
+                  className={cn(
+                    "px-1 pb-0.5 text-xs font-medium tabular-nums text-muted-foreground",
+                    !item.first && "pt-4",
+                  )}
+                >
                   {item.label} — {item.count}
                 </h3>
               ) : (

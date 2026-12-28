@@ -249,7 +249,7 @@ function MobileDayPane({
       <EmptyState icon={CalendarDays} label="No scheduled tasks for this day." />
     </div>
   ) : (
-    <div className="flex flex-col gap-3 px-2 pt-2 pb-6">
+    <div className="flex flex-col gap-5 px-2 pt-2 pb-6">
       {items.map((occurrence) => {
         const { event } = occurrence
         const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
@@ -269,7 +269,9 @@ function MobileDayPane({
             } : undefined}
             className={cn(
               styles.ledgerRow,
-              "flex min-h-11 w-full cursor-pointer flex-col gap-2 rounded-xl px-3 py-3 text-left hover:bg-muted/45 active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+              "flex min-h-11 w-full cursor-pointer flex-col gap-2.5 rounded-xl px-3 py-3 text-left hover:bg-muted/45",
+              "active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "focus-visible:ring-inset",
               degraded && "bg-warning/6 hover:bg-warning/10",
               interactive && selectedOccurrenceKey === occurrence.occurrenceKey && "bg-muted/60",
             )}

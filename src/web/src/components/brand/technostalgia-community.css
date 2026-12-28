@@ -1341,8 +1341,14 @@ body[data-tn-page-mode="dark"] {
 }
 
 /* Category & member section headers */
-.alook-tn :is([data-testid^="community-category-header-"], [data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], [data-slot="forward-category-header"]),
-.alook-tn h3[class~="mb-2"][class~="px-1"][class~="text-xs"] {
+.alook-tn
+  :is(
+    [data-testid^="community-category-header-"],
+    [data-slot="channel-category-header"],
+    [data-slot="dm-sidebar-contacts-header"],
+    [data-slot="forward-category-header"],
+    [data-slot="member-list-group-header"]
+  ) {
   color: var(--tn-blue) !important;
   font-family: var(--font-caveat), cursive;
   font-size: 1.0625rem !important;
@@ -2339,7 +2345,14 @@ html[data-community-shell-active] .alook-tn[data-tn-mode="dark"] {
   --destructive: var(--tn-rose);
 }
 
-html[data-community-shell-active] .alook-tn :is([data-testid^="community-category-header-"], [data-slot="channel-category-header"], [data-slot="dm-sidebar-contacts-header"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
+html[data-community-shell-active]
+  .alook-tn
+  :is(
+    [data-testid^="community-category-header-"],
+    [data-slot="channel-category-header"],
+    [data-slot="dm-sidebar-contacts-header"],
+    [data-slot="member-list-group-header"]
+  ) {
   color: var(--primary) !important;
 }
 

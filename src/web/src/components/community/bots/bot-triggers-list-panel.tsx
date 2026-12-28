@@ -252,7 +252,7 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
               : "No triggers yet. Click Send test to verify it works."}
         </p>
       ) : (
-        <ul className="divide-y divide-border/70">
+        <ul className="flex flex-col gap-4">
           {deliveries.map((delivery) => {
             const stateNote = triggerStateNote(delivery, webhook.category)
             const errorDetail = formatDeliveryError(delivery.lastError ?? null)
@@ -261,34 +261,73 @@ export function BotTriggerHistoryList<T extends BotTriggerDisplayItem = BotWebho
             const alreadyAllowed = isBlockedSender && webhook.allowedSenders.includes(senderId!)
             const allowingThis = senderId ? allowingSenderKey === `${webhook.id}:${senderId}` : false
             const actorHeader = [delivery.chatLabel, delivery.senderLabel].filter(Boolean).join(" · ")
+            const showStatusRow = Boolean(stateNote || errorDetail || isBlockedSender || alreadyAllowed)
+            const relativeTime = formatRelativeTime(delivery.createdAt)
             return (
-              <li key={delivery.id} data-testid={tid.botWebhookDeliveryRow(delivery.id)} className="space-y-1 py-2 first:pt-0 last:pb-0">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className={cn("inline-block size-1.5 shrink-0 rounded-full", triggerDotClass(delivery))} />
-                    <span className="shrink-0 font-medium text-foreground">{formatRelativeTime(delivery.createdAt)}</span>
-                    {stateNote ? <span className="truncate text-muted-foreground">{stateNote}</span> : null}
+              <li
+                key={delivery.id}
+                data-testid={tid.botWebhookDeliveryRow(delivery.id)}
+                className="flex flex-col gap-1.5"
+              >
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {!stateNote ? (
+                        <span
+                          aria-hidden="true"
+                          className={cn("inline-block size-1.5 shrink-0 rounded-full", triggerDotClass(delivery))}
+                        />
+                      ) : null}
+                      <span className="truncate font-medium text-foreground">
+                        {actorHeader || relativeTime}
+                      </span>
+                    </div>
+                    {actorHeader ? (
+                      <time
+                        dateTime={delivery.createdAt}
+                        className="shrink-0 text-xs tabular-nums text-muted-foreground"
+                      >
+                        {relativeTime}
+                      </time>
+                    ) : null}
                   </div>
-                  {isBlockedSender && !alreadyAllowed && senderId ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 shrink-0 gap-1 px-2 text-xs text-foreground"
-                      data-testid={tid.botImAllowSender(delivery.id)}
-                      disabled={allowingThis}
-                      onClick={() => { void onAllowSender?.(webhook, senderId) }}
-                    >
-                      <UserPlus className="size-3.5" aria-hidden />
-                      {allowingThis ? "Allowing…" : "Allow"}
-                    </Button>
-                  ) : alreadyAllowed ? (
-                    <span className="shrink-0 text-xs text-status-online">Allowed</span>
-                  ) : null}
+                  <p className="wrap-break-word text-xs leading-5 text-muted-foreground">{delivery.summary}</p>
                 </div>
-                {actorHeader ? <p className="truncate text-xs font-medium text-foreground/85">{actorHeader}</p> : null}
-                <p className="wrap-break-word text-xs leading-5 text-muted-foreground">{delivery.summary}</p>
-                {errorDetail ? <p className="text-xs text-muted-foreground">{errorDetail}</p> : null}
+
+                {showStatusRow ? (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      {stateNote ? (
+                        <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                          <span
+                            aria-hidden="true"
+                            className={cn("inline-block size-1.5 shrink-0 rounded-full", triggerDotClass(delivery))}
+                          />
+                          <span className="truncate font-medium text-foreground/85">{stateNote}</span>
+                        </span>
+                      ) : null}
+                      {errorDetail ? (
+                        <p className="text-xs leading-5 text-muted-foreground">{errorDetail}</p>
+                      ) : null}
+                    </div>
+                    {isBlockedSender && !alreadyAllowed && senderId ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 gap-1 px-2 text-xs text-foreground"
+                        data-testid={tid.botImAllowSender(delivery.id)}
+                        disabled={allowingThis}
+                        onClick={() => { void onAllowSender?.(webhook, senderId) }}
+                      >
+                        <UserPlus className="size-3.5" aria-hidden />
+                        {allowingThis ? "Allowing…" : "Allow"}
+                      </Button>
+                    ) : alreadyAllowed ? (
+                      <span className="shrink-0 text-xs text-status-online">Allowed</span>
+                    ) : null}
+                  </div>
+                ) : null}
               </li>
             )
           })}
@@ -465,19 +504,17 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
               return (
                 <li key={webhook.id} data-testid={tid.botWebhookCard(webhook.id)} className="space-y-3 py-4 first:pt-0">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <WebhookProviderIcon provider={webhook.provider} className="mt-0.5 size-4 shrink-0" />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="min-w-0 wrap-break-word text-sm font-medium text-foreground">{webhook.name}</h3>
-                          <TriggerStatusBadge webhook={webhook} />
-                        </div>
-                        <p className="text-xs leading-5 text-muted-foreground">{triggerSubtitle(webhook)}</p>
-                        {renderFilterBadges?.(webhook)}
-                        {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
-                          <p className="text-xs leading-5 text-destructive">{webhook.daemonLastError}</p>
-                        ) : null}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <WebhookProviderIcon provider={webhook.provider} className="size-4 shrink-0" />
+                        <h3 className="min-w-0 wrap-break-word text-sm font-medium text-foreground">{webhook.name}</h3>
+                        <TriggerStatusBadge webhook={webhook} />
                       </div>
+                      <p className="text-xs leading-5 text-muted-foreground">{triggerSubtitle(webhook)}</p>
+                      {renderFilterBadges?.(webhook)}
+                      {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
+                        <p className="text-xs leading-5 text-destructive">{webhook.daemonLastError}</p>
+                      ) : null}
                     </div>
                     <Switch
                       data-testid={tid.botWebhookToggle(webhook.id)}

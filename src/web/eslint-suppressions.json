@@ -181,7 +181,7 @@
   },
   "src/components/community/social/bot-creation-request-card.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 4
+      "count": 3
     }
   },
   "src/components/community/social/invite-dialog.tsx": {
