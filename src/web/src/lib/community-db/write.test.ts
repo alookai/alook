@@ -411,4 +411,63 @@ describe("canonical collection publication", () => {
     expect(getQueryDataSpyB).not.toHaveBeenCalled()
     expect(defaultOptionsSpyB).not.toHaveBeenCalled()
   })
+
+  it("skips republishing deep-equal nested arrays and detects nested array/object edits", async () => {
+    const registry = owner()
+    await registry.preload()
+    const key = communityKeys.communityDbCollection(registry.scopeId, "messages")
+    const query = registry.queryClient.getQueryCache().find({ queryKey: key, exact: true })
+    expect(query).toBeDefined()
+    const attachments = [{
+      id: "att-1",
+      name: "doc.txt",
+      url: "/doc.txt",
+      thumbnailUrl: null,
+      contentType: "text/plain",
+      sizeBytes: 128,
+      width: null,
+      height: null,
+    }]
+    const embeds = [{ title: "Doc", description: "Initial" }]
+    const message = messageResourceFixture({
+      id: "m-nested",
+      channelId: "ch-1",
+      seq: 1,
+      authorId: "peer",
+      authorName: "Peer",
+      authorAvatar: null,
+      authorAvatarVersion: 0,
+      content: "hello",
+      createdAt: "2026-08-07T10:00:00.000Z",
+      attachments,
+      embeds,
+    })
+    await writeCommunityCollectionChanges(registry, "messages", [message])
+    const publish = vi.fn()
+    const unsubscribe = registry.queryClient.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.query === query) publish()
+    })
+    try {
+      await writeCommunityCollectionChanges(registry, "messages", [{
+        ...message,
+        attachments: attachments.map((item) => ({ ...item })),
+        embeds: embeds.map((item) => ({ ...item })),
+      }])
+      expect(publish).not.toHaveBeenCalled()
+
+      await writeCommunityCollectionChanges(registry, "messages", [{
+        ...message,
+        embeds: [{ title: "Doc", description: "Updated" }],
+      }])
+      expect(publish).toHaveBeenCalledTimes(1)
+
+      await writeCommunityCollectionChanges(registry, "messages", [{
+        ...message,
+        embeds: [{ title: "Doc", description: "Updated" }, { title: "Second" }],
+      }])
+      expect(publish).toHaveBeenCalledTimes(2)
+    } finally {
+      unsubscribe()
+    }
+  })
 })

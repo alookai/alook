@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
+import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -229,6 +230,7 @@ export function RailMeterPopover({
   popoverSuppressed = false,
   closeSignal = 0,
   onOpen,
+  openTimer,
   onPreload,
   popoverTestId,
   popoverSlot,
@@ -241,6 +243,7 @@ export function RailMeterPopover({
   popoverSuppressed?: boolean
   closeSignal?: number
   onOpen?: () => void
+  openTimer?: { key: string; surface: string; target: "warm" | "cold" }
   onPreload: () => void
   popoverTestId: string
   popoverSlot: string
@@ -254,6 +257,7 @@ export function RailMeterPopover({
     total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen, closeSignal, onOpen,
   })
   const effectiveOpen = open && !popoverSuppressed
+  useAnalyticsOpenTimer(openTimer?.key ?? "", effectiveOpen, openTimer, Boolean(openTimer))
 
   const handlePopoverOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
     if (popoverSuppressed && nextOpen) {

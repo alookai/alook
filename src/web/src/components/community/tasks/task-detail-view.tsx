@@ -11,6 +11,7 @@ import {
 } from "@/components/community/messages/composer/composer"
 import type { MentionCandidateSource } from "@/components/community/messages/composer/composer-types"
 import type { ReplyTarget } from "@/components/community/messages/list/message-channel-controller-types"
+import { VirtualRows } from "@/components/community/messages/list/virtual-cursor-list"
 import { ChannelPill, InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { Message } from "@/components/community/messages/message"
@@ -24,7 +25,7 @@ import {
   ScrollBar,
 } from "@/components/ui/scroll-area"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { useTaskTimelineScrollAnchor } from "@/hooks/community/use-bot-tasks"
+import { useTaskTimelineVirtualizer } from "@/hooks/community/use-bot-task-detail"
 import {
   useCanonicalServersById,
   useOptionalCommunityDbRegistry,
@@ -165,6 +166,99 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
   )
 })
 
+type TaskDetailEventItemProps = {
+  event: BotTaskEvent
+  actionLabel: string
+  glyph?: BotTaskStatus
+  viewerUserId?: string
+  onOpenProfile?: OpenProfile
+}
+
+const TaskDetailEventItem = memo(function TaskDetailEventItem({
+  event,
+  actionLabel,
+  glyph,
+  viewerUserId,
+  onOpenProfile,
+}: TaskDetailEventItemProps) {
+  const rawEventNote = event.note?.trim() || null
+  const hasEventBlockers = event.kind === "blocked" && Boolean(event.blockedBy?.length)
+  const hasEventHolders = event.kind === "hold" && Boolean(event.holdBy?.length)
+  return (
+    <div
+      data-slot="task-progress-event"
+      data-testid={`task-event-${event.id}`}
+      className="flex min-w-0 flex-col px-4 py-2"
+    >
+      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+        <span className="inline-flex size-8 shrink-0 items-center justify-center">
+          {glyph ? (
+            <TaskStatusGlyph status={glyph} size="sm" />
+          ) : (
+            <Avatar
+              label={event.botAvatar || avatarInitial(event.botName)}
+              seed={event.botId}
+              size={18}
+            />
+          )}
+        </span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+          <span className="font-medium text-foreground/85">{event.botName}</span>
+          <span>{actionLabel}</span>
+          {hasEventBlockers && (
+            <>
+              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <TaskWaitingOn
+                blockers={event.blockedBy}
+                dataSlot="task-event-waiting-on"
+                prefix="waiting on"
+                avatarSize={14}
+                className="gap-1"
+                nameClassName="text-foreground/85"
+              />
+            </>
+          )}
+          {hasEventHolders && (
+            <>
+              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <TaskWaitingOn
+                blockers={event.holdBy}
+                dataSlot="task-event-held-by"
+                prefix="held by"
+                avatarSize={14}
+                className="gap-1"
+                nameClassName="text-foreground/85"
+              />
+            </>
+          )}
+          <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+          <time
+            dateTime={event.createdAt}
+            className="font-mono text-xs tabular-nums text-muted-foreground/80"
+            suppressHydrationWarning
+          >
+            {formatRelativeTime(event.createdAt)}
+          </time>
+        </div>
+      </div>
+      {rawEventNote && (
+        <div
+          data-slot="task-event-note"
+          className="ml-10 mt-1 rounded-lg bg-muted/45 px-3 py-2"
+        >
+          <MessageBody
+            text={rawEventNote}
+            authorId={event.botId}
+            viewerUserId={viewerUserId}
+            onOpenProfile={onOpenProfile}
+            className="text-xs leading-relaxed text-foreground/85"
+          />
+        </div>
+      )}
+    </div>
+  )
+})
+
 type TaskDetailViewProps = {
   task: BotTask
   sourceMessage?: TaskDetailMsg | null
@@ -255,11 +349,10 @@ export function TaskDetailView({
     onScroll: handleViewportScroll,
     scrollToBottom,
     handleImageLoad,
-  } = useTaskTimelineScrollAnchor({
+    virtualizer: timelineVirtualizer,
+  } = useTaskTimelineVirtualizer({
     taskId: task.messageId,
-    firstTimelineId: timeline[0]?.id ?? null,
-    lastTimelineId: timeline[timeline.length - 1]?.id ?? null,
-    timelineLength: timeline.length,
+    timeline,
     hasMoreOlder,
     isLoadingOlder,
     onLoadOlder,
@@ -328,10 +421,18 @@ export function TaskDetailView({
     (replyToId: string) => {
       const selector = `[data-task-message-id="${CSS.escape(replyToId)}"]`
       const target = viewportRef.current?.querySelector<HTMLElement>(selector)
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "center" })
-      else onJumpToMessage?.(task)
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" })
+        return
+      }
+      const idx = timeline.findIndex((item) => item.kind === "message" && item.message.id === replyToId)
+      if (idx >= 0) {
+        timelineVirtualizer.scrollToIndex(idx, { align: "center", behavior: "smooth" })
+        return
+      }
+      onJumpToMessage?.(task)
     },
-    [onJumpToMessage, task, viewportRef],
+    [onJumpToMessage, task, timeline, timelineVirtualizer, viewportRef],
   )
 
   const resolveDefaultReplyTo = useCallback((): TaskSelectedReply | null => {
@@ -519,117 +620,51 @@ export function TaskDetailView({
                   </Button>
                 </div>
               )}
-              {timeline.map((item) => {
-                if (item.kind === "message") {
-                  const itemCanReply = Boolean(
-                    canReply && onAcceptSend && isRepliableChannel(item.message.channelId),
-                  )
+              <VirtualRows
+                items={timeline}
+                virtualizer={timelineVirtualizer}
+                containerAttributes={{ "data-slot": "task-timeline-list" }}
+                renderItem={(item) => {
+                  if (item.kind === "message") {
+                    const itemCanReply = Boolean(
+                      canReply && onAcceptSend && isRepliableChannel(item.message.channelId),
+                    )
+                    return (
+                      <TaskDetailMessageItem
+                        message={item.message}
+                        isSource={item.isSource}
+                        viewerUserId={viewerUserId ?? undefined}
+                        canReply={itemCanReply}
+                        onSelectReply={itemCanReply ? handleSelectReply : undefined}
+                        onCopy={handleCopyMessage}
+                        onRetry={onRetryMessage}
+                        onDismiss={onDismissMessage}
+                        onJumpReply={handleJumpReply}
+                        onPreviewImage={onPreviewImage}
+                        onPreviewAttachment={onPreviewAttachment}
+                        onOpenPage={onOpenPage}
+                        onOpenProfile={handleOpenProfile}
+                        onImageLoad={handleImageLoad}
+                      />
+                    )
+                  }
+                  const isLatestForBot = latestEventIdByBot.get(item.event.botId) === item.event.id
+                  const currentBotStatus = participantStatusByBot.get(item.event.botId)
+                  const rawGlyph = EVENT_GLYPH[item.event.kind]
+                  const suppressStaleRunning = rawGlyph === "running"
+                    && (currentBotStatus ? currentBotStatus !== "running" : task.status !== "running")
+                  const glyph = isLatestForBot && rawGlyph && !suppressStaleRunning ? rawGlyph : undefined
                   return (
-                    <TaskDetailMessageItem
-                      key={item.id}
-                      message={item.message}
-                      isSource={item.isSource}
+                    <TaskDetailEventItem
+                      event={item.event}
+                      actionLabel={item.actionLabel}
+                      glyph={glyph}
                       viewerUserId={viewerUserId ?? undefined}
-                      canReply={itemCanReply}
-                      onSelectReply={itemCanReply ? handleSelectReply : undefined}
-                      onCopy={handleCopyMessage}
-                      onRetry={onRetryMessage}
-                      onDismiss={onDismissMessage}
-                      onJumpReply={handleJumpReply}
-                      onPreviewImage={onPreviewImage}
-                      onPreviewAttachment={onPreviewAttachment}
-                      onOpenPage={onOpenPage}
                       onOpenProfile={handleOpenProfile}
-                      onImageLoad={handleImageLoad}
                     />
                   )
-                }
-                const isLatestForBot = latestEventIdByBot.get(item.event.botId) === item.event.id
-                const currentBotStatus = participantStatusByBot.get(item.event.botId)
-                const rawGlyph = EVENT_GLYPH[item.event.kind]
-                const suppressStaleRunning = rawGlyph === "running"
-                  && (currentBotStatus ? currentBotStatus !== "running" : task.status !== "running")
-                const glyph = isLatestForBot && rawGlyph && !suppressStaleRunning ? rawGlyph : undefined
-                const rawEventNote = item.event.note?.trim() || null
-                const hasEventBlockers =
-                  item.event.kind === "blocked" && Boolean(item.event.blockedBy?.length)
-                const hasEventHolders =
-                  item.event.kind === "hold" && Boolean(item.event.holdBy?.length)
-                return (
-                  <div
-                    key={item.id}
-                    data-slot="task-progress-event"
-                    data-testid={`task-event-${item.event.id}`}
-                    className="flex min-w-0 flex-col px-4 py-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                      <span className="inline-flex size-8 shrink-0 items-center justify-center">
-                        {glyph ? (
-                          <TaskStatusGlyph status={glyph} size="sm" />
-                        ) : (
-                          <Avatar
-                            label={item.event.botAvatar || avatarInitial(item.event.botName)}
-                            seed={item.event.botId}
-                            size={18}
-                          />
-                        )}
-                      </span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
-                        <span className="font-medium text-foreground/85">{item.event.botName}</span>
-                        <span>{item.actionLabel}</span>
-                        {hasEventBlockers && (
-                          <>
-                            <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-                            <TaskWaitingOn
-                              blockers={item.event.blockedBy}
-                              dataSlot="task-event-waiting-on"
-                              prefix="waiting on"
-                              avatarSize={14}
-                              className="gap-1"
-                              nameClassName="text-foreground/85"
-                            />
-                          </>
-                        )}
-                        {hasEventHolders && (
-                          <>
-                            <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-                            <TaskWaitingOn
-                              blockers={item.event.holdBy}
-                              dataSlot="task-event-held-by"
-                              prefix="held by"
-                              avatarSize={14}
-                              className="gap-1"
-                              nameClassName="text-foreground/85"
-                            />
-                          </>
-                        )}
-                        <span aria-hidden="true" className="text-muted-foreground/50">·</span>
-                        <time
-                          dateTime={item.event.createdAt}
-                          className="font-mono text-xs tabular-nums text-muted-foreground/80"
-                          suppressHydrationWarning
-                        >
-                          {formatRelativeTime(item.event.createdAt)}
-                        </time>
-                      </div>
-                    </div>
-                    {rawEventNote && (
-                      <div
-                        data-slot="task-event-note"
-                        className="ml-10 mt-1 rounded-lg bg-muted/45 px-3 py-2"
-                      >
-                        <MessageBody
-                          text={rawEventNote}
-                          authorId={item.event.botId}
-                          viewerUserId={viewerUserId ?? undefined}
-                          onOpenProfile={handleOpenProfile}
-                          className="text-xs leading-relaxed text-foreground/85"
-                        />
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
+                }}
+              />
             </ScrollAreaContent>
           </MessageOverlayHostProvider>
         </ScrollAreaViewport>

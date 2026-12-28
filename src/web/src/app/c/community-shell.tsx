@@ -96,7 +96,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const onlineAccount = useCommunityOnlineAccount()
 
   useNotificationSettings()
-  const attentionQuery = useAccountAttention({ enabled: onlineAccount, includeReadState: true })
+  const attentionQuery = useAccountAttention({
+    enabled: onlineAccount,
+    includeReadState: true,
+    observeProjection: false,
+  })
   const needsReadStateFallback = onlineAccount && (
     attentionQuery.isError
     || (attentionQuery.isSuccess && !attentionQuery.hasEmbeddedReadState)
@@ -154,7 +158,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
           }], registry, timeoutController.signal,
         )
         const profile = measureBoot
-          ? await measureAnalyticsOperation("app.boot", loadProfile, { surface: "community" })
+          ? await measureAnalyticsOperation("app.boot", loadProfile, {
+              surface: "community",
+              target: hasCanonicalSelf ? "warm" : "cold",
+            })
           : await loadProfile()
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")

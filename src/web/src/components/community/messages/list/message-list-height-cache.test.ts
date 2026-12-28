@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import type { FlatItem, MessageChainFoldAttachment } from "@/lib/community/messages/message-list-items"
 import {
   isFlatItemLayoutEquivalent,
@@ -215,6 +215,75 @@ describe("message-list-height-cache", () => {
 
     clearMessageListHeightCache()
     expect(getInitialObservedScrollRect("chan-a")).toBeNull()
+  })
+
+  it("caches window.innerWidth until resize/orientationchange and rebinds cleanly across window swaps", () => {
+    clearMessageListHeightCache()
+    const makeFakeWindow = (initialWidth: number) => {
+      let width = initialWidth
+      let reads = 0
+      const listeners = new Map<string, Set<() => void>>()
+      const win = {
+        get innerWidth() {
+          reads += 1
+          return width
+        },
+        setWidth(next: number) { width = next },
+        getReads: () => reads,
+        addEventListener(event: string, listener: () => void) {
+          let set = listeners.get(event)
+          if (!set) {
+            set = new Set()
+            listeners.set(event, set)
+          }
+          set.add(listener)
+        },
+        removeEventListener(event: string, listener: () => void) {
+          listeners.get(event)?.delete(listener)
+        },
+        fire(event: string) {
+          for (const listener of listeners.get(event) ?? []) listener()
+        },
+        listenerCount: (event: string) => listeners.get(event)?.size ?? 0,
+      }
+      return win
+    }
+    const winA = makeFakeWindow(390)
+    vi.stubGlobal("window", winA)
+    try {
+      recordObservedScrollRect("chan-mobile", 390, 740)
+      expect(winA.getReads()).toBe(1)
+      expect(getInitialObservedScrollRect("chan-mobile")).toMatchObject({ width: 390, height: 740, exact: true })
+      expect(getInitialObservedScrollRect("chan-mobile")).toMatchObject({ width: 390, height: 740, exact: true })
+      expect(winA.getReads()).toBe(1)
+
+      winA.setWidth(1280)
+      winA.fire("resize")
+      expect(getInitialObservedScrollRect("chan-mobile")).toBeNull()
+      expect(winA.getReads()).toBe(2)
+
+      recordObservedScrollRect("chan-rot", 1280, 740)
+      winA.setWidth(844)
+      winA.fire("orientationchange")
+      expect(getInitialObservedScrollRect("chan-rot")).toBeNull()
+      expect(winA.getReads()).toBe(3)
+
+      // Swapping global window unbinds winA and binds winB cleanly.
+      const winB = makeFakeWindow(1024)
+      vi.stubGlobal("window", winB)
+      recordObservedScrollRect("chan-b", 1024, 700)
+      expect(winA.listenerCount("resize")).toBe(0)
+      expect(winA.listenerCount("orientationchange")).toBe(0)
+      expect(winB.listenerCount("resize")).toBe(1)
+      expect(winB.listenerCount("orientationchange")).toBe(1)
+
+      clearMessageListHeightCache()
+      expect(winB.listenerCount("resize")).toBe(0)
+      expect(winB.listenerCount("orientationchange")).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+      clearMessageListHeightCache()
+    }
   })
 
   it("invalidates cached heights when fontScale changes and scales text estimates proportionally", () => {

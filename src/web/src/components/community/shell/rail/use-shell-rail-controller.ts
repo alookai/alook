@@ -8,7 +8,7 @@ import { toastApiError } from "@/lib/api/client"
 import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import {
   consumeVoluntaryLeave,
@@ -121,10 +121,10 @@ export function useShellRailController({
     const plan = resolveCommunityModulePlan(dest)
     const matchId = plan.main.kind === "server-conversation" ? plan.main.leafId : undefined
     if (matchId && breakpoint === "desktop" && (active ? active.split("?")[0] !== dest.split("?")[0] : id !== projectedActiveServerId)) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: "server", matchId })
+      startChannelSwitchTimer(queryClient, "server", matchId, { registry: communityDb })
     }
     nav.push(dest)
-  }, [breakpoint, projectedActiveServerId, serverDestination, viewOwner])
+  }, [breakpoint, communityDb, projectedActiveServerId, queryClient, serverDestination, viewOwner])
   const homeDestination = useCallback(
     () => resolveCommunityLandingHref({ serverId: null, last: getLastMeLeaf(), breakpoint }),
     [breakpoint],
@@ -233,10 +233,10 @@ export function useShellRailController({
     const plan = resolveCommunityModulePlan(dest)
     const matchId = channelId ?? (plan.main.kind === "server-conversation" ? plan.main.leafId : undefined)
     if (matchId && (channelId || breakpoint === "desktop") && (!active || active !== dest)) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: channelId ? "channel" : "server", matchId })
+      startChannelSwitchTimer(queryClient, channelId ? "channel" : "server", matchId, { registry: communityDb })
     }
     nav.push(dest)
-  }, [breakpoint, serverDestination, viewOwner])
+  }, [breakpoint, communityDb, queryClient, serverDestination, viewOwner])
 
   const { refetch: refetchServers } = serversQuery
   const serversLoading = serversQuery.isPending && servers.length === 0

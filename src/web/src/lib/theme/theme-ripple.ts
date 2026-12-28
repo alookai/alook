@@ -2,6 +2,12 @@
 
 import { flushSync } from "react-dom"
 import {
+  cancelAnalyticsTimer,
+  failAnalyticsTimer,
+  finishAnalyticsTimer,
+  startAnalyticsTimer,
+} from "@/lib/analytics-foundation"
+import {
   THEME_MODE_ATTR,
   syncThemeColorToVisibleBackground,
   type ThemeMode,
@@ -166,6 +172,11 @@ export function runThemeRippleTransition({
     return
   }
 
+  const telemetryToken = startAnalyticsTimer("theme.switch", "theme.switch", {
+    surface: "appearance",
+    target: nextMode,
+  })
+
   const reduced =
     typeof window !== "undefined"
     && typeof window.matchMedia === "function"
@@ -182,6 +193,7 @@ export function runThemeRippleTransition({
     syncRootThemeMode(nextMode)
     flushSync(apply)
     syncEdgeFadeSynchronously()
+    if (telemetryToken) finishAnalyticsTimer("theme.switch")
     return
   }
 
@@ -214,6 +226,7 @@ export function runThemeRippleTransition({
       syncEdgeFadeSynchronously()
     })
   } catch (error) {
+    if (telemetryToken) failAnalyticsTimer("theme.switch", error, telemetryToken)
     releaseThemeSwitchGuardForTransition(seq)
     throw error
   }
@@ -247,6 +260,9 @@ export function runThemeRippleTransition({
       if (activeThemeViewTransitionSeq === seq) {
         activeThemeViewTransition = null
         releaseThemeSwitchGuardForTransition(seq)
+        if (telemetryToken) finishAnalyticsTimer("theme.switch")
+      } else if (telemetryToken) {
+        cancelAnalyticsTimer("theme.switch", telemetryToken)
       }
     })
 }

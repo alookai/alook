@@ -323,24 +323,26 @@ export const alookConfig = defineUiPerfCheckConfig({
     forcedReflowLoopMinCount: 6,
     forcedLayoutTotalMaxMs: 42,
     // Calibrated above real GH runner baselines:
-    // - mobile_viewport_navigation (4x CPU): forced=305ms, loaf-forced=70.1ms, loaf-inp=393-476ms
+    // - mobile_viewport_navigation (4x CPU): forced=99.5-247ms (down from 149-305ms),
+    //   loaf-forced=17.0-35.6ms (down from 70.1ms), loaf-inp=255.8-412.7ms (down from 393-476ms)
+    //   after eliminating SwipeViewport/scroll-detach/width-cache forced reflows.
     // - cold_channel_switch (cold 50-msg mount): forced=24.6-29.8ms, loaf-inp=139.5-149.3ms, click-to-paint=516-648ms
     // - theme_switch (2 full-tree Light<->Dark ViewTransitions): forced=146.7ms, loaf-forced=44.4ms,
     //   loaf-inp=139.3ms after eliminating sync TabsIndicator, sidebar-seam, HTML-preview, and edge-fade thrash.
     // All other 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
     forcedLayoutTotalBudgets: {
-      mobile_viewport_navigation: 340,
+      mobile_viewport_navigation: 280,
       mobile_inbox_drawer_open: 140,
       cold_channel_switch: 45,
       theme_switch: 200,
     },
     loafForcedLayoutBudgets: {
-      mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
+      mobile_viewport_navigation: { warnMs: 50, errorMs: 60 },
       mobile_inbox_drawer_open: { warnMs: 65, errorMs: 75 },
       theme_switch: { warnMs: 65, errorMs: 80 },
     },
     loafInpBudgets: {
-      mobile_viewport_navigation: { warnMs: 430, errorMs: 520 },
+      mobile_viewport_navigation: { warnMs: 420, errorMs: 490 },
       mobile_inbox_drawer_open: { warnMs: 360, errorMs: 440 },
       theme_switch: { warnMs: 185, errorMs: 210 },
     },

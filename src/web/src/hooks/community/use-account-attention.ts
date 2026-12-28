@@ -1,6 +1,7 @@
 "use client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
+import { useMemo } from "react"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import {
   AccountAttentionSnapshotSchema,
@@ -21,6 +22,7 @@ import {
   captureCommunityLiveSnapshotToken,
   assertCommunityLiveSnapshotOwnerCurrent,
   assertCommunityLiveSnapshotTokenCurrent,
+  projectConfirmedAttention,
   publishAccountAttentionSnapshot,
   publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
@@ -129,8 +131,12 @@ export function advanceAccountAttentionReadRevisionIfContiguous(
   return true
 }
 
-const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = false) => {
-  const token = getCommunityDbRegistry(queryClient) ? captureCommunityLiveSnapshotToken(queryClient) : null
+const accountAttentionQueryFn = (
+  queryClient: QueryClient,
+  includeReadState = false,
+  registry: CommunityDbRegistry | null = getCommunityDbRegistry(queryClient),
+) => {
+  const token = registry ? captureCommunityLiveSnapshotToken(queryClient) : null
   return async ({ signal, meta }: { signal?: AbortSignal; meta?: Record<string, unknown> } = {}) => {
     if (!token) throw new DOMException("Attention owner retired", "AbortError")
     assertCommunityLiveSnapshotOwnerCurrent(queryClient, token, signal)
@@ -156,15 +162,30 @@ const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = fa
     let effectiveRevision = readRevision
     if (readState) {
       if (readState.revision < currentRevision) throw new StaleAttentionReadError("revision")
+      const normalizedReadStates = readState.readStates.every((row) => row.lastReadAt != null)
+        ? (readState.readStates as Array<typeof readState.readStates[number] & { lastReadAt: string }>)
+        : readState.readStates.map((row) =>
+            row.lastReadAt == null
+              ? { ...row, lastReadAt: "" }
+              : (row as typeof row & { lastReadAt: string }),
+          )
       const readStatePublication = await publishCommunityLiveSnapshot(queryClient, {
         snapshot: {
           kind: "read-state",
           data: {
             ...readState,
-            readStates: readState.readStates.map((row) => ({ ...row, lastReadAt: row.lastReadAt ?? "" })),
+            readStates: normalizedReadStates,
           },
         },
-        proof: { kind: "read-state", token: requestToken, signal, requestGeneration: 0, currentRequestGeneration: 0, targetRevision: null },
+        proof: {
+          kind: "read-state",
+          token: requestToken,
+          signal,
+          requestGeneration: 0,
+          currentRequestGeneration: 0,
+          targetRevision: null,
+          skipAttentionProjection: true,
+        },
       })
       if (readStatePublication === "superseded") throw new StaleAttentionReadError("revision")
       projectReadCoordinatorSnapshot(queryClient, { readStates: [...token.registry!.collections.readStates.values()] })
@@ -177,7 +198,21 @@ const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = fa
       meta.attentionTruncated = Boolean(snapshot.truncated)
       if (requestReadState) meta.embeddedReadState = Boolean(readState)
     }
-    await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal }, alreadyValidated: true })
+    try {
+      await publishAccountAttentionSnapshot(queryClient, {
+        snapshot,
+        proof: { token: requestToken, signal },
+        alreadyValidated: true,
+      })
+    } catch (error) {
+      if (readState && token.registry?.runtime.lifecycle.get().active) {
+        projectConfirmedAttention(
+          token.registry,
+          new Set(readState.readStates.map((row) => row.channelId)),
+        )
+      }
+      throw error
+    }
     return {
       loaded: true,
       readRevision: effectiveRevision,
@@ -186,25 +221,50 @@ const accountAttentionQueryFn = (queryClient: QueryClient, includeReadState = fa
   }
 }
 
-function accountAttentionOptions(queryClient: QueryClient, includeReadState = false) {
-  const meta = queryClient.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })?.meta ?? {}
+function accountAttentionOptions(
+  queryClient: QueryClient,
+  includeReadState = false,
+  overrides?: {
+    queryFn?: ReturnType<typeof accountAttentionQueryFn>
+    retry?: ReturnType<typeof attentionReadRetryPolicy>
+  },
+) {
+  const meta = queryClient.getQueryCache().find({
+    queryKey: communityKeys.accountAttention(),
+    exact: true,
+  })?.meta ?? {}
   return {
     queryKey: communityKeys.accountAttention(),
-    queryFn: accountAttentionQueryFn(queryClient, includeReadState),
+    queryFn: overrides?.queryFn ?? accountAttentionQueryFn(queryClient, includeReadState),
     meta,
-    retry: attentionReadRetryPolicy(queryClient),
+    retry: overrides?.retry ?? attentionReadRetryPolicy(queryClient),
     retryDelay: attentionReadRetryDelay,
     staleTime: 0,
   }
 }
 
-export function useAccountAttention(options?: { enabled?: boolean; includeReadState?: boolean }) {
+function useMemoizedAccountAttentionOptions(queryClient: QueryClient, includeReadState = false) {
+  const registry = getCommunityDbRegistry(queryClient)
+  const queryFn = useMemo(
+    () => accountAttentionQueryFn(queryClient, includeReadState, registry),
+    [includeReadState, queryClient, registry],
+  )
+  const retry = useMemo(() => attentionReadRetryPolicy(queryClient), [queryClient])
+  return accountAttentionOptions(queryClient, includeReadState, { queryFn, retry })
+}
+
+export function useAccountAttention(options?: {
+  enabled?: boolean
+  includeReadState?: boolean
+  observeProjection?: boolean
+}) {
   const queryClient = useQueryClient()
   const onlineAccount = useCommunityOnlineAccount()
-  const scopes = useAttentionScopes()
-  const items = useAttentionItems()
+  const observeProjection = options?.observeProjection ?? true
+  const scopes = useAttentionScopes(observeProjection)
+  const items = useAttentionItems(observeProjection)
   const query = useQuery({
-    ...accountAttentionOptions(queryClient, options?.includeReadState ?? false),
+    ...useMemoizedAccountAttentionOptions(queryClient, options?.includeReadState ?? false),
     staleTime: () => {
       const registry = getCommunityDbRegistry(queryClient)
       return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0
@@ -232,7 +292,7 @@ export function useAccountAttentionProjection() {
   const scopes = useAttentionScopes()
   const items = useAttentionItems()
   const query = useQuery({
-    ...accountAttentionOptions(queryClient),
+    ...useMemoizedAccountAttentionOptions(queryClient),
     enabled: false,
   })
   return { ...query, scopes, items }

@@ -16,6 +16,7 @@ import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -386,7 +387,7 @@ function ServerSidebar({
     const href = channelHref(serverId, id)
     const ui = getCommunityRuntime(queryClient).ui.get()
     if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
-      startAnalyticsTimer("nav", "channel.switch", { surface: communityDb?.collections.channels.get(id)?.type === "forum" ? "forum" : "channel", matchId: id })
+      startChannelSwitchTimer(queryClient, "channel", id, { registry: communityDb })
     }
     cancelPendingNavigation()
     ui.uiHandlers.navigatePath?.(href)

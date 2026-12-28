@@ -509,13 +509,21 @@ it("skips boot /me/read-state when /me/attention embeds readState and gates both
   fixtures.attention.mockReturnValue({ isError: false, isSuccess: true, hasEmbeddedReadState: true })
   const view = render(tree())
   try {
-    expect(fixtures.attention).toHaveBeenLastCalledWith({ enabled: false, includeReadState: true })
+    expect(fixtures.attention).toHaveBeenLastCalledWith({
+      enabled: false,
+      includeReadState: true,
+      observeProjection: false,
+    })
     expect(fixtures.fetch.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)
 
     fixtures.pending = false
     view.rerender(tree())
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
-    expect(fixtures.attention).toHaveBeenLastCalledWith({ enabled: true, includeReadState: true })
+    expect(fixtures.attention).toHaveBeenLastCalledWith({
+      enabled: true,
+      includeReadState: true,
+      observeProjection: false,
+    })
     expect(fixtures.fetch.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(0)
   } finally {
     view.unmount()
@@ -592,7 +600,13 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
     flushAnalyticsEvents()
     expect(sendBeacon).toHaveBeenCalledTimes(1)
     const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
-    expect(payload.events).toContainEqual(expect.objectContaining({ kind: "operation", name: "app.boot", surface: "community", outcome: "ok" }))
+    expect(payload.events).toContainEqual(expect.objectContaining({
+      kind: "operation",
+      name: "app.boot",
+      surface: "community",
+      target: "cold",
+      outcome: "ok",
+    }))
   } finally {
     view.unmount()
     resetAnalyticsFoundationForTests()

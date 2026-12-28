@@ -182,6 +182,11 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     }}
     onTouchStart={(event) => {
       const touch = event.touches[0]
+      if (sequence.current.started && !sequence.current.owned) {
+        sequence.current.touch = true
+        isolate(event)
+        return
+      }
       const blockedByOverlay = kind === "page" && hasNativeBackOwner(event.currentTarget.ownerDocument)
       const admitted = !blockedByOverlay && !!touch && canStartSwipe({ target: event.target, x: touch.clientX, y: touch.clientY, root: event.currentTarget,
         enabled, kind, swipeDirection, pointerType: "touch", touches: event.touches.length })

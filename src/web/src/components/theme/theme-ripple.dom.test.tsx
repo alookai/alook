@@ -714,6 +714,73 @@ describe("theme ripple core helper", () => {
     expect(document.documentElement.classList.contains("light")).toBe(true)
     expect(document.documentElement.hasAttribute(THEME_SWITCHING_ATTR)).toBe(false)
   })
+
+  it("emits theme.switch WAE telemetry across ViewTransition, fallback, error, and supersede", async () => {
+    const { captureAnalyticsBeaconEvents } = await import("@/test/analytics-test-helpers")
+    const analytics = captureAnalyticsBeaconEvents()
+    try {
+      // Fallback (reduced motion) path emits theme.switch after paint
+      setReducedMotionMatchMedia(true)
+      document.documentElement.classList.add("light")
+      runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      let events = (await analytics.flushAndRead()).filter((e) => e.name === "theme.switch")
+      expect(events).toEqual([expect.objectContaining({
+        kind: "operation",
+        name: "theme.switch",
+        surface: "appearance",
+        target: "dark",
+        outcome: "ok",
+      })])
+
+      // ViewTransition path emits on transition.finished and cancels superseded transitions
+      setReducedMotionMatchMedia(false)
+      let finishFirst!: () => void
+      let finishSecond!: () => void
+      let call = 0
+      installVtMocks((cb) => {
+        call += 1
+        cb()
+        if (call === 1) {
+          return makeViewTransition({
+            finished: new Promise<void>((resolve) => { finishFirst = resolve }),
+          })
+        }
+        return makeViewTransition({
+          finished: new Promise<void>((resolve) => { finishSecond = resolve }),
+        })
+      })
+      runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() })
+      runThemeRippleTransition({ nextMode: "dark", currentMode: "light", apply: vi.fn() })
+      finishFirst()
+      finishSecond()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      events = (await analytics.flushAndRead()).filter((e) => e.name === "theme.switch")
+      expect(events).toEqual([expect.objectContaining({
+        kind: "operation",
+        name: "theme.switch",
+        surface: "appearance",
+        target: "dark",
+        outcome: "ok",
+      })])
+
+      // Throwing startViewTransition records error outcome
+      installVtMocks(() => { throw new Error("vt boom") })
+      expect(() =>
+        runThemeRippleTransition({ nextMode: "light", currentMode: "dark", apply: vi.fn() }),
+      ).toThrow("vt boom")
+      events = (await analytics.flushAndRead()).filter((e) => e.name === "theme.switch")
+      expect(events).toEqual([expect.objectContaining({
+        kind: "operation",
+        name: "theme.switch",
+        surface: "appearance",
+        target: "light",
+        outcome: "error",
+      })])
+    } finally {
+      analytics.restore()
+    }
+  })
 })
 
 describe("ThemeToggle, Logo, and ThemeProvider OS auto-switch integration", () => {

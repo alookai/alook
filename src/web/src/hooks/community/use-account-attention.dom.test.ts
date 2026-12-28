@@ -69,7 +69,11 @@ describe("closed-Inbox account attention message hydration", () => {
     const owner = await createCommunityQueryOwner()
     apiFetchMock.mockResolvedValueOnce({ ...snapshot(), stale: true }).mockResolvedValue(snapshot())
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     vi.useFakeTimers()
     const hook = renderHook(useAccountAttention, { wrapper: Wrapper })
@@ -94,7 +98,11 @@ describe("closed-Inbox account attention message hydration", () => {
     const owner = await createCommunityQueryOwner()
     apiFetchMock.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(snapshot())
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     const hook = renderHook(useAccountAttention, { wrapper: Wrapper })
     try {
@@ -129,7 +137,11 @@ describe("closed-Inbox account attention message hydration", () => {
     })
     await reconcileAccountReadState(owner.client, { reconcileAttention: false })
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     const hook = renderHook(() => ({ shell: useAccountAttention(), consumer: useAccountAttentionProjection() }), { wrapper: Wrapper })
     let settled: Promise<unknown> | undefined
@@ -168,7 +180,11 @@ describe("closed-Inbox account attention message hydration", () => {
     })
     await reconcileAccountReadState(owner.client, { reconcileAttention: false })
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     const hook = renderHook(() => ({ shell: useAccountAttention(), consumer: useAccountAttentionProjection() }), { wrapper: Wrapper })
     try {
@@ -289,7 +305,11 @@ describe("closed-Inbox account attention message hydration", () => {
       throw new Error(`Unexpected path ${path}`)
     })
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     const hook = renderHook(() => {
       const readState = useAccountReadState()
@@ -337,7 +357,11 @@ describe("closed-Inbox account attention message hydration", () => {
       throw new Error(`Unexpected path ${path}`)
     })
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     const hook = renderHook(() => {
       const readState = useAccountReadState()
@@ -386,7 +410,11 @@ describe("closed-Inbox account attention message hydration", () => {
       throw new Error(`Unexpected path ${path}`)
     })
     function Wrapper({ children }: PropsWithChildren) {
-      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
     }
     vi.useFakeTimers()
     const hook = renderHook(() => useAccountAttention({ includeReadState: true }), { wrapper: Wrapper })
@@ -453,6 +481,110 @@ describe("closed-Inbox account attention message hydration", () => {
       await owner.registry.cleanup()
       owner.client.clear()
       analytics.restore()
+    }
+  })
+
+  it("skips attention subscriptions when observeProjection is false and normalizes embedded readState", async () => {
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock.mockResolvedValueOnce({
+      ...snapshot(4),
+      readState: {
+        revision: 2,
+        mode: "full",
+        readStates: [
+          { channelId: "channel", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 1 },
+          { channelId: "channel-2", lastReadMessageId: "m-9", lastReadAt: "2026-10-24T00:00:01Z", lastReadSeq: 9 },
+        ],
+      },
+    })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    }
+    let renders = 0
+    const hook = renderHook(() => {
+      renders += 1
+      return useAccountAttention({ includeReadState: true, observeProjection: false })
+    }, { wrapper: Wrapper })
+    try {
+      await waitFor(() => expect(hook.result.current.isSuccess).toBe(true))
+      expect(hook.result.current.scopes).toEqual([])
+      expect(hook.result.current.items).toEqual([])
+      expect(owner.registry.collections.readStates.get("channel")).toMatchObject({ lastReadAt: "", lastReadSeq: 1 })
+      expect(owner.registry.collections.readStates.get("channel-2")).toMatchObject({
+        lastReadAt: "2026-10-24T00:00:01Z",
+        lastReadSeq: 9,
+      })
+      const rendersAfterSettle = renders
+      act(() => {
+        ingestReadStateSnapshot(owner.registry, {
+          revision: 3,
+          readStates: [{
+            channelId: "channel",
+            lastReadMessageId: "m-4",
+            lastReadAt: "2026-10-24T00:00:02Z",
+            lastReadSeq: 4,
+          }],
+        })
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(renders).toBe(rendersAfterSettle)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("re-projects confirmed attention if snapshot publication fails after embedded readState commit", async () => {
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock.mockResolvedValueOnce(snapshot(4))
+    await reconcileAccountAttention(owner.registry)
+    expect(owner.registry.collections.attentionScopes.get("channel")?.ordinaryUnread).toBe(true)
+
+    const syncMod = await import("@/lib/community-db/sync")
+    const publishSpy = vi.spyOn(syncMod, "publishAccountAttentionSnapshot")
+      .mockRejectedValueOnce(new Error("publish boom"))
+    apiFetchMock.mockResolvedValueOnce({
+      ...snapshot(4),
+      readState: {
+        revision: 5,
+        mode: "full",
+        readStates: [{
+          channelId: "channel",
+          lastReadMessageId: "m-4",
+          lastReadAt: "2026-10-24T00:00:05Z",
+          lastReadSeq: 4,
+        }],
+      },
+    })
+    await owner.client.invalidateQueries({ queryKey: communityKeys.accountAttention(), exact: true })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+    }
+    const hook = renderHook(
+      () => useAccountAttention({ includeReadState: true, observeProjection: false }),
+      { wrapper: Wrapper },
+    )
+    try {
+      await waitFor(() => expect(publishSpy).toHaveBeenCalledTimes(1))
+      await waitFor(() => {
+        expect(owner.registry.collections.attentionScopes.get("channel")).toBeUndefined()
+      })
+    } finally {
+      publishSpy.mockRestore()
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
     }
   })
 })

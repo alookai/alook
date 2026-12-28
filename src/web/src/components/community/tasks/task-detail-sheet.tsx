@@ -13,7 +13,7 @@ import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useFocusedMessageNavigation } from "@/contexts/community/desktop-tabs"
 import { useSendMessage } from "@/hooks/community/mutations/messages"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
-import { useBotTaskDetail } from "@/hooks/community/use-bot-tasks"
+import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
@@ -374,6 +374,7 @@ export function TaskDetailSheet({
         </div>
       ) : task ? (
         <TaskDetailView
+          key={task.messageId}
           task={task}
           sourceMessage={resolved?.sourceMessage ?? null}
           replies={mergedReplies}

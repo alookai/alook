@@ -2,6 +2,7 @@
 
 import { LoadingOverlay } from "@/lib/overlay-load"
 import { useCallback, useRef, useState } from "react"
+import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { useQuickSwitcherShortcut, type QuickSwitcherOpenOptions } from "@/hooks/community/use-quick-switcher-shortcut"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
@@ -44,14 +45,19 @@ function QuickSwitcherDialogLive({
       : null
   }, [])
 
+  useAnalyticsOpenTimer("quick_switcher.open", open, {
+    surface: openInNewTab ? "new_tab" : "palette",
+    target: quickSwitcherContentLazy.isLoaded() ? "warm" : "cold",
+  })
+
   const applyOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) {
       captureFocusOrigin()
       setRendered(true)
-    } else if (!quickSwitcherContentLazy.isLoaded()) {
-      setRendered(false)
+    } else {
+      if (!quickSwitcherContentLazy.isLoaded()) setRendered(false)
+      setOpenInNewTab(false)
     }
-    if (!nextOpen) setOpenInNewTab(false)
     if (!isControlled) setUncontrolledOpen(nextOpen)
     onOpenChange?.(nextOpen)
   }, [captureFocusOrigin, isControlled, onOpenChange])

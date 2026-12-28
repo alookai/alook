@@ -13,6 +13,7 @@ import { readCommunityCollectionRow } from "./write"
 export function ingestReadStateSnapshot(
   registry: CommunityDbRegistry,
   snapshot: AccountReadStateSnapshot,
+  options?: { skipAttentionProjection?: boolean },
 ) {
   const existingRows = collectionRows(registry, "readStates")
   const previousReads = new Map(existingRows.map(row => [row.channelId, row.lastReadSeq]))
@@ -35,7 +36,9 @@ export function ingestReadStateSnapshot(
     notifyManager.batch(() => {
       if (upserts.length > 0) upsertRows(registry, "readStates", upserts)
       replaceRows(registry, "readStateClock", [clock], () => true)
-      void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+      if (!options?.skipAttentionProjection) {
+        void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+      }
     })
     return
   }
@@ -50,7 +53,9 @@ export function ingestReadStateSnapshot(
   notifyManager.batch(() => {
     replaceRows(registry, "readStates", readStates, () => true)
     replaceRows(registry, "readStateClock", [clock], () => true)
-    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+    if (!options?.skipAttentionProjection) {
+      void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+    }
   })
 }
 
@@ -307,6 +312,20 @@ function confirmedAttentionProjection(
   return { scopes: nextScopes, items: nextItems }
 }
 
+function attentionScopeEqual(left: AttentionScopeRow, right: AttentionScopeRow | undefined): boolean {
+  return right !== undefined
+    && left.scopeId === right.scopeId
+    && left.channelId === right.channelId
+    && left.serverId === right.serverId
+    && left.parentChannelId === right.parentChannelId
+    && left.ordinaryUnread === right.ordinaryUnread
+    && left.passiveUnread === right.passiveUnread
+    && left.lastUnreadSeq === right.lastUnreadSeq
+    && left.unreadCount === right.unreadCount
+    && left.lastAttentionSeq === right.lastAttentionSeq
+    && left.attentionCount === right.attentionCount
+}
+
 function writeAttentionProjection(registry: CommunityDbRegistry, scopes: AttentionScopeRow[], items: AttentionItemRow[], projected: ReturnType<typeof confirmedAttentionProjection>) {
   const nextScopes = new Map(projected.scopes.map((scope) => [scope.scopeId, scope]))
   const previousScopes = new Map(scopes.map((scope) => [scope.scopeId, scope]))
@@ -315,13 +334,19 @@ function writeAttentionProjection(registry: CommunityDbRegistry, scopes: Attenti
   const removedItems = new Set(items.filter((item) => !nextItems.has(item.id)).map((item) => item.id))
   withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
     if (removedScopes.size) deleteRows(registry, "attentionScopes", (row) => removedScopes.has(row.scopeId))
-    upsertRows(registry, "attentionScopes", projected.scopes.filter((scope) => JSON.stringify(scope) !== JSON.stringify(previousScopes.get(scope.scopeId))))
+    const changedScopes = projected.scopes.filter(
+      (scope) => !attentionScopeEqual(scope, previousScopes.get(scope.scopeId)),
+    )
+    if (changedScopes.length) upsertRows(registry, "attentionScopes", changedScopes)
     if (removedItems.size) deleteRows(registry, "attentionItems", (row) => removedItems.has(row.id))
   })
   return { nextScopes, previousScopes }
 }
 
-function projectConfirmedAttention(registry: CommunityDbRegistry, changedReads: ReadonlySet<string> = new Set()) {
+export function projectConfirmedAttention(
+  registry: CommunityDbRegistry,
+  changedReads: ReadonlySet<string> = new Set(),
+) {
   notifyManager.batch(() => {
     const scopes = collectionRows(registry, "attentionScopes")
     const items = collectionRows(registry, "attentionItems")
@@ -617,16 +642,26 @@ export function ingestAttentionSnapshot(
 ) {
   const included = options?.alreadyValidated ? snapshot.included : AttentionIncludedSchema.parse(snapshot.included)
   const resources = options?.alreadyValidated ? snapshot.resources : CommunityResourceBundleSchema.parse(snapshot.resources)
-  const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
-  const profileIds = new Set(resources.profiles.map(profile => profile.id))
   const includedGroupDms = included.groupDms ?? []
-  if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !profileIds.has(dm.userId))
-    || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !profileIds.has(memberId)))
-    || included.channels.some(summary => {
+  if (!options?.alreadyValidated) {
+    const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
+    const profileIds = new Set(resources.profiles.map(profile => profile.id))
+    const invalidDm = included.dms.some(
+      (dm) => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !profileIds.has(dm.userId),
+    )
+    const invalidGroupDm = includedGroupDms.some(
+      (group) => channels.get(group.id)?.type !== "group_dm"
+        || group.memberPreviewIds.some((memberId) => !profileIds.has(memberId)),
+    )
+    const invalidChannel = included.channels.some((summary) => {
       const channel = channels.get(summary.id)
       return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type
         || channel.parentChannelId !== summary.parentChannelId || channel.parentMessageId !== summary.parentMessageId
-    })) throw new Error("Attention presentation resource mismatch")
+    })
+    if (invalidDm || invalidGroupDm || invalidChannel) {
+      throw new Error("Attention presentation resource mismatch")
+    }
+  }
   const openerHints = new Map(included.channels.flatMap(channel => channel.openerSeq === undefined && channel.openerUnread === undefined ? [] : [[channel.id, {
     ...(channel.openerSeq === undefined ? {} : { openerSeq: channel.openerSeq }),
     ...(channel.openerUnread === undefined ? {} : { openerUnread: channel.openerUnread }),
@@ -830,7 +865,9 @@ export function publishCommunityLiveSnapshot(
         ingestDms(registry, snapshot.data)
         break
       case "read-state":
-        ingestReadStateSnapshot(registry, snapshot.data)
+        ingestReadStateSnapshot(registry, snapshot.data, {
+          skipAttentionProjection: proof.kind === "read-state" && Boolean(proof.skipAttentionProjection),
+        })
         break
       case "notification-settings":
         ingestNotificationSettings(registry, snapshot.data)

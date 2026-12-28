@@ -11,7 +11,8 @@ import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { DesktopPaneContext, DesktopPaneItemContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
 import { TasksRailTriggerView } from "@/components/community/shell/rail/tasks-rail-trigger"
-import { useBotTaskDetail, useBotTasks, useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
+import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
+import { useBotTasks, useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
@@ -2545,5 +2546,168 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(updatedExecution.querySelector('[data-slot="task-detail-held-by"]')).not.toBeNull()
     expect(updatedExecution.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
     view.unmount()
+  })
+
+  it("virtualizes long TaskDetailView timelines, resets on task switch, and handles bottom anchor", () => {
+    const { wrapper } = createTaskEnv()
+    const onJump = vi.fn()
+    const sourceMsg = {
+      id: "m_source",
+      channelId: "ch1",
+      type: "chat" as const,
+      seq: 1,
+      authorId: "u1",
+      authorName: "Gus",
+      content: "Original task prompt",
+      createdAt: "2026-12-22T00:00:00.000Z",
+    }
+    const replies = Array.from({ length: 120 }, (_, i) => ({
+      id: `r_${i}`,
+      channelId: "ch1",
+      type: "chat" as const,
+      seq: i + 2,
+      authorId: i % 2 === 0 ? "b1" : "u1",
+      authorName: i % 2 === 0 ? "Alli" : "Gus",
+      content: `Update message #${i}`,
+      ...(i === 119 ? { replyTo: { id: "m_source", authorName: "Gus", text: "Original task prompt" } } : {}),
+      ...(i === 118 ? { attachments: [{ kind: "image" as const, name: "pic.png", url: "/pic.png" }] } : {}),
+      createdAt: new Date(Date.UTC(2026, 11, 22, 0, 1 + i)).toISOString(),
+    }))
+    const events: BotTaskEvent[] = Array.from({ length: 80 }, (_, i) => ({
+      id: `ev_${i}`,
+      botId: "b1",
+      botName: "Alli",
+      kind: "progress",
+      note: i % 2 === 0 ? `Step ${i}` : null,
+      createdAt: new Date(Date.UTC(2026, 11, 22, 0, 1 + i, 30)).toISOString(),
+    }))
+
+    // Render TaskDetailSheet starting on short task A, then switch to long 120-reply task B.
+    const shortTask = MULTI_BOT_TASKS[1]!
+    const longTask = MULTI_BOT_TASKS[0]!
+    const shortReply = { ...sourceMsg, id: "short_r_1", seq: 2, content: "Short task reply" }
+    const sheetView = render(
+      <TaskDetailSheet
+        open
+        messageId={shortTask.messageId}
+        onOpenChange={vi.fn()}
+        previewData={{
+          task: shortTask,
+          sourceMessage: { ...sourceMsg, id: shortTask.messageId, content: "Short task root" },
+          replies: [shortReply],
+          events: [],
+          canReply: false,
+        }}
+      />,
+      { wrapper },
+    )
+    expect(sheetView.baseElement.querySelector('[data-task-message-id="short_r_1"]')).not.toBeNull()
+
+    sheetView.rerender(
+      <TaskDetailSheet
+        open
+        messageId={longTask.messageId}
+        onOpenChange={vi.fn()}
+        previewData={{
+          task: longTask,
+          sourceMessage: sourceMsg,
+          replies,
+          events,
+          canReply: false,
+        }}
+      />,
+    )
+    const sheetList = sheetView.baseElement.querySelector('[data-slot="task-timeline-list"]')!
+    expect(sheetList.querySelectorAll("[data-index]").length).toBeLessThan(35)
+    // Switching from short task A to long task B mounts fresh virtualizer anchored at the newest item.
+    expect(sheetView.baseElement.querySelector('[data-task-message-id="r_119"]')).not.toBeNull()
+    expect(sheetView.baseElement.querySelector('[data-task-message-id="m_source"]')).toBeNull()
+    sheetView.unmount()
+
+    const view = render(
+      <TaskDetailView
+        task={longTask}
+        sourceMessage={sourceMsg}
+        replies={replies}
+        events={events}
+        onJumpToMessage={onJump}
+      />,
+      { wrapper },
+    )
+    const list = view.container.querySelector('[data-slot="task-timeline-list"]')
+    expect(list).not.toBeNull()
+    const renderedRows = list!.querySelectorAll("[data-index]")
+    expect(renderedRows.length).toBeGreaterThan(0)
+    expect(renderedRows.length).toBeLessThan(35)
+    expect(view.container.querySelector('[data-task-message-id="r_119"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-task-message-id="m_source"]')).toBeNull()
+
+    // Image load inside timeline viewport re-anchors to bottom when near bottom.
+    const img = view.container.querySelector("img")
+    if (img) fireEvent.load(img)
+
+    // Clicking reply preview for off-window m_source scrolls via virtualizer, not onJumpToMessage.
+    const replyPreviewBtn = view.getByText("Original task prompt", { selector: "span" }).closest("button")!
+    fireEvent.click(replyPreviewBtn)
+    expect(onJump).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("emits tasks_overview.open telemetry on open and cancels if dismissed or unmounted before paint", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const view = render(
+      <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />,
+    )
+    try {
+      const trigger = view.getByTestId("community-server-rail-tasks")
+      fireEvent.click(trigger)
+      await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      flushAnalyticsEvents()
+      const events = (
+        await Promise.all(
+          sendBeacon.mock.calls.map(async ([, body]) => {
+            const parsed = JSON.parse(await (body as Blob).text()) as {
+              events: Array<Record<string, unknown>>
+            }
+            return parsed.events
+          }),
+        )
+      ).flat()
+      expect(events).toContainEqual(expect.objectContaining({
+        kind: "operation",
+        name: "tasks_overview.open",
+        surface: "tasks_card",
+        outcome: "ok",
+      }))
+      const openEvent = events.find((e) => e.name === "tasks_overview.open")
+      expect(["cold", "warm"]).toContain(openEvent?.target)
+
+      // Dismissing via popoverSuppressed before paint cancels the in-flight timer cleanly.
+      sendBeacon.mockClear()
+      fireEvent.click(trigger)
+      view.rerender(
+        <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} popoverSuppressed />,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      flushAnalyticsEvents()
+      const suppressedEvents = (
+        await Promise.all(
+          sendBeacon.mock.calls.map(async ([, body]) => {
+            const parsed = JSON.parse(await (body as Blob).text()) as {
+              events: Array<Record<string, unknown>>
+            }
+            return parsed.events
+          }),
+        )
+      ).flat().filter((e) => e.name === "tasks_overview.open")
+      expect(suppressedEvents).toEqual([])
+    } finally {
+      view.unmount()
+      resetAnalyticsFoundationForTests()
+    }
   })
 })
