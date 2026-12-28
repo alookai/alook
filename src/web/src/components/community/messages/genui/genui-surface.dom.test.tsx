@@ -167,19 +167,22 @@ describe("GenUI catalog, renderer & message integration", () => {
     fireEvent.click(view.getByText("Toast"))
     expect(toastMocks.warning).toHaveBeenCalledWith("Saved")
 
-    // Interactive sendReply strips @everyone, invokes callback once, and persists sent state
+    // Interactive sendReply strips @everyone, invokes callback once, and auto-collapses with persisted state
     fireEvent.click(view.getByText("Send"))
     await waitFor(() => expect(onSubmitReply).toHaveBeenCalledTimes(1))
     expect(onSubmitReply.mock.calls[0]![0]).toBe("msg-1")
     expect(onSubmitReply.mock.calls[0]![1]).toBe("Approved everyone team 12 Ship it")
-    expect(view.getByText("Replied: Approved everyone team 12 Ship it")).toBeInTheDocument()
+    expect(view.container.querySelector('[data-genui-surface][data-collapsed="true"]')).toBeInTheDocument()
+    expect(view.getByText("Approved everyone team 12 Ship it")).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Send" })).toBeNull()
 
-    // Second click is blocked by persisted reply guard
-    fireEvent.click(view.getByText("Send"))
-    expect(onSubmitReply).toHaveBeenCalledTimes(1)
-    expect(toastMocks.info).toHaveBeenCalledWith("Already replied to this card")
+    // Expanding review view hides the submit button while keeping non-submit controls available
+    fireEvent.click(view.container.querySelector("[data-genui-toggle]")!)
+    expect(view.container.querySelector("[data-genui-review-bar]")).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Send" })).toBeNull()
+    expect(view.getByRole("button", { name: "Copy" })).toBeInTheDocument()
 
-    // Remounting restores persisted "Replied:" confirmation
+    // Remounting restores persisted collapsed state without flashing the submit button
     view.unmount()
     const remounted = render(
       <GenUiSurfaceRenderer
@@ -190,7 +193,9 @@ describe("GenUI catalog, renderer & message integration", () => {
         onSubmitReply={onSubmitReply}
       />,
     )
-    expect(remounted.getByText("Replied: Approved everyone team 12 Ship it")).toBeInTheDocument()
+    expect(remounted.container.querySelector('[data-genui-surface][data-collapsed="true"]')).toBeInTheDocument()
+    expect(remounted.getByText("Approved everyone team 12 Ship it")).toBeInTheDocument()
+    expect(remounted.queryByRole("button", { name: "Send" })).toBeNull()
   })
 
   it("memoizes AST evaluation across unrelated parent re-renders and validates sendReply caps/read-only mode", () => {
@@ -405,11 +410,13 @@ describe("GenUI catalog, renderer & message integration", () => {
     fireEvent.change(inboxView.getByLabelText("Note"), { target: { value: "Ship Friday" } })
     expect(onOpen).not.toHaveBeenCalled()
 
-    // Clicking the alook.sendReply button invokes onSubmitDecisionCard cleanly and does NOT trigger onOpen
+    // Clicking the alook.sendReply button invokes onSubmitDecisionCard, collapses the card, and never triggers onOpen
     fireEvent.click(inboxView.getByRole("button", { name: "Approve" }))
     await waitFor(() => expect(onSubmitDecisionCard).toHaveBeenCalledTimes(1))
     expect(onSubmitDecisionCard).toHaveBeenCalledWith("m-inbox-genui", "Picked scale annual: Ship Friday", expect.any(String))
-    expect(inboxView.getByText("Replied: Picked scale annual: Ship Friday")).toBeInTheDocument()
+    expect(inboxView.container.querySelector('[data-genui-surface][data-collapsed="true"]')).toBeInTheDocument()
+    expect(inboxView.getByText("Picked scale annual: Ship Friday")).toBeInTheDocument()
+    expect(inboxView.queryByRole("button", { name: "Approve" })).toBeNull()
     expect(onOpen).not.toHaveBeenCalled()
 
     // Clicking plain message prose outside the GenUI card still triggers onOpen
@@ -516,9 +523,12 @@ describe("GenUI catalog, renderer & message integration", () => {
     await waitFor(() => expect(retryView.getByText(/Could not link your reply/)).toBeInTheDocument())
     // Retried failure reused identical nonce
     expect(retrySubmit.mock.calls[1]![2]).toBe(retrySubmit.mock.calls[0]![2])
-    // Unlinked receipt did NOT persist "sent", so third click succeeds with a fresh nonce
+    // Unlinked receipt did NOT persist "sent", so third click succeeds with a fresh nonce and collapses
     fireEvent.click(retryView.getByText("RetryBtn"))
-    await waitFor(() => expect(retryView.getByText("Replied: Confirm deploy")).toBeInTheDocument())
+    await waitFor(() => {
+      expect(retryView.container.querySelector('[data-genui-surface][data-collapsed="true"]')).toBeInTheDocument()
+    })
+    expect(retryView.getByText("Confirm deploy")).toBeInTheDocument()
     expect(retrySubmit).toHaveBeenCalledTimes(3)
   })
 

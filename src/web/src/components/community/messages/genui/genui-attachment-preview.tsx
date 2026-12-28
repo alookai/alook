@@ -1,5 +1,6 @@
 "use client"
 
+import { useCallback, useRef, useState } from "react"
 import { LayoutGrid } from "lucide-react"
 import { useQuery } from "@tanstack/react-query"
 import { MAX_GENUI_BYTES } from "@alook/shared/genui-preview"
@@ -17,6 +18,12 @@ import {
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import type { FileAttachment } from "@/lib/community/models/message"
 import type { DecisionCardSubmitHandler } from "../decision-card"
+import {
+  buildGenUiReplyKey,
+  formatGenUiFallbackTitle,
+  GenUiCollapsedCard,
+  readPersistedGenUiReply,
+} from "./genui-collapsed-card"
 
 const GENUI_SOURCE_GC_TIME_MS = 30 * 60_000
 
@@ -62,13 +69,29 @@ export function GenUiAttachmentPreview({
 }) {
   const owner = useApplicationOwner()
   const shareMode = useIsShareImage()
-  const memorySource = !shareMode && inlineSource === undefined
+  const surfaceKey = `${messageId ?? "msg"}:${attachment.id}`
+  const resolvedViewerUserId = viewerUserId?.trim()
+    || (owner.userId && owner.userId !== "public" ? owner.userId : undefined)
+  const replyKey = buildGenUiReplyKey(messageId, surfaceKey, resolvedViewerUserId)
+  const fallbackTitle = formatGenUiFallbackTitle(attachment.name)
+  const persistedReply = shareMode ? null : readPersistedGenUiReply(replyKey)
+  const [expandedForKey, setExpandedForKey] = useState<string | null>(null)
+  const pendingFocusToggleRef = useRef(false)
+  const toggleButtonRef = useCallback((el: HTMLButtonElement | null) => {
+    if (el && pendingFocusToggleRef.current) {
+      pendingFocusToggleRef.current = false
+      el.focus()
+    }
+  }, [])
+  const deferMountToCollapsed = Boolean(persistedReply) && expandedForKey !== replyKey
+
+  const memorySource = !shareMode && !deferMountToCollapsed && inlineSource === undefined
     ? readGenUiMemorySource(owner.queryClient, attachment.id)
     : undefined
 
   const query = useQuery({
     queryKey: applicationKey(owner, "genui-source", attachment.id, attachment.url),
-    enabled: !shareMode && inlineSource === undefined && Boolean(attachment.url),
+    enabled: !shareMode && !deferMountToCollapsed && inlineSource === undefined && Boolean(attachment.url),
     staleTime: Infinity,
     gcTime: GENUI_SOURCE_GC_TIME_MS,
     retry: false,
@@ -109,6 +132,28 @@ export function GenUiAttachmentPreview({
     )
   }
 
+  if (deferMountToCollapsed && persistedReply) {
+    return (
+      <div
+        data-genui-preview=""
+        data-base-ui-swipe-ignore="x"
+        data-genui-attachment-id={attachment.id}
+        className="my-2 block w-full min-w-0 max-w-full"
+      >
+        <GenUiCollapsedCard
+          title={persistedReply.title ?? fallbackTitle}
+          replyText={persistedReply.text}
+          toggleButtonRef={toggleButtonRef}
+          onExpand={() => {
+            pendingFocusToggleRef.current = true
+            void lazyGenUiRenderer.preload()
+            setExpandedForKey(replyKey)
+          }}
+        />
+      </div>
+    )
+  }
+
   if (inlineSource === undefined && query.isPending) return <GenUiLoadingFallback filename={attachment.name} />
   if (inlineSource === undefined && query.isError) {
     return (
@@ -123,13 +168,25 @@ export function GenUiAttachmentPreview({
   if (!source) return null
 
   return (
-    <div data-genui-preview="" data-base-ui-swipe-ignore="x" data-genui-attachment-id={attachment.id} className="my-2 block w-full min-w-0 max-w-full">
+    <div
+      data-genui-preview=""
+      data-base-ui-swipe-ignore="x"
+      data-genui-attachment-id={attachment.id}
+      className="my-2 block w-full min-w-0 max-w-full"
+    >
       <LazyGenUiSurfaceRenderer
-        surfaceKey={`${messageId ?? "msg"}:${attachment.id}`}
+        surfaceKey={surfaceKey}
         source={source}
         messageId={messageId}
-        viewerUserId={viewerUserId}
+        viewerUserId={resolvedViewerUserId}
         onSubmitReply={onSubmitReply}
+        fallbackTitle={fallbackTitle}
+        expanded={expandedForKey === replyKey}
+        toggleButtonRef={toggleButtonRef}
+        onExpandedChange={(next, sourceKind) => {
+          if (sourceKind === "toggle") pendingFocusToggleRef.current = true
+          setExpandedForKey(next && replyKey ? replyKey : null)
+        }}
         loadControl={{ fallback: <GenUiLoadingFallback filename={attachment.name} /> }}
       />
     </div>

@@ -326,4 +326,73 @@ describe("genui evaluator & state", () => {
     `) as GenUiElementNode
     expect(tree.children).toEqual(["undefined", "|", "undefined", "|", 42, "|", "ABC"])
   })
+
+  it("tags submit-bound Button onClick handlers and leaves non-submit buttons untouched", () => {
+    const tree = runProgram(`
+      const [count, setCount] = useState(0);
+      const api = alook;
+      const { sendReply } = alook;
+      const directAlias = alook.sendReply;
+      function outerHelper() { innerHelper(); }
+      function innerHelper() { alook.sendReply("from helper"); }
+      function cycleA() { return cycleB(); }
+      function cycleB() { return cycleA(); }
+      const actions = { submit: () => alook.sendReply("obj method"), copy: () => alook.copy("c") };
+      const ctx = { actions };
+      const nonSubmitObj = { sendReply: () => {} };
+      function SubmitChild(props) {
+        return (
+          <Column>
+            <Button onClick={() => props.onSubmit()}>PropMethod</Button>
+            <Button onClick={() => { const { onSubmit } = props; onSubmit(); }}>PropDestructured</Button>
+            <Button onClick={() => props.toString()}>ProtoSafe</Button>
+          </Column>
+        );
+      }
+      <Column>
+        <Button onClick={() => alook.sendReply("direct")}>Direct</Button>
+        <Button onClick={() => alook["sendReply"]("computed")}>Computed</Button>
+        <Button onClick={() => api.sendReply("aliased")}>Aliased</Button>
+        <Button onClick={() => sendReply("destructured")}>Destructured</Button>
+        <Button onClick={directAlias}>DirectRef</Button>
+        <Button onClick={() => outerHelper()}>Transitive</Button>
+        <Button onClick={() => actions.submit()}>ObjMethod</Button>
+        <Button onClick={() => ctx.actions.submit()}>NestedObjMethod</Button>
+        <Button onClick={() => { const localApi = alook; localApi.sendReply("local alias"); }}>LocalAlias</Button>
+        <Button onClick={() => { const { sendReply: fire } = alook; fire("local destruct"); }}>LocalDestruct</Button>
+        <Button onClick={() => actions.copy()}>ObjCopy</Button>
+        <Button onClick={() => alook.copy("copy")}>Copy</Button>
+        <Button onClick={() => setCount(count + 1)}>Increment</Button>
+        <Button onClick={() => { const x = { sendReply: 1 }; nonSubmitObj.sendReply(); return x; }}>LocalKey</Button>
+        <Button onClick={cycleA}>Cycle</Button>
+        <Button>NoHandler</Button>
+        <SubmitChild onSubmit={() => alook.sendReply("prop")} />
+      </Column>
+    `) as GenUiElementNode
+
+    const topButtons = tree.children.slice(0, -1) as GenUiElementNode[]
+    const childButtons = (tree.children[tree.children.length - 1] as GenUiElementNode).children as GenUiElementNode[]
+    const flags = [...topButtons, ...childButtons].map((b) => [String(b.children[0]), Boolean(b.sendReplyButton)])
+    expect(flags).toEqual([
+      ["Direct", true],
+      ["Computed", true],
+      ["Aliased", true],
+      ["Destructured", true],
+      ["DirectRef", true],
+      ["Transitive", true],
+      ["ObjMethod", true],
+      ["NestedObjMethod", true],
+      ["LocalAlias", true],
+      ["LocalDestruct", true],
+      ["ObjCopy", false],
+      ["Copy", false],
+      ["Increment", false],
+      ["LocalKey", false],
+      ["Cycle", false],
+      ["NoHandler", false],
+      ["PropMethod", true],
+      ["PropDestructured", true],
+      ["ProtoSafe", false],
+    ])
+  })
 })

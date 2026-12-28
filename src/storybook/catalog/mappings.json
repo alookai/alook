@@ -7629,6 +7629,24 @@
     ],
     "reason": "Lazy-loaded by GenUiAttachmentPreview to evaluate and render validated GenUI surfaces and error diagnostics."
   },
+  "src/web/src/components/community/messages/genui/genui-collapsed-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-genui-interactive-surface--submitted-beside-decision-card",
+        "region": "Collapsed answered GenUI card and expanded review bar beside DecisionCard"
+      },
+      {
+        "story": "web-business-genui-interactive-surface--mobile-submitted-beside-decision-card",
+        "region": "Mobile 390px collapsed answered GenUI card and expanded review bar"
+      },
+      {
+        "story": "web-business-genui-interactive-surface--expanded-review-in-message",
+        "region": "Expanded GenUI review view with GenUiExpandedReviewBar and omitted submit button"
+      }
+    ],
+    "reason": "Renders the DecisionCard-aligned collapsed card and review header after GenUI submission."
+  },
   "src/web/src/components/community/messages/genui/genui-catalog.tsx": {
     "kind": "composition",
     "examples": [
