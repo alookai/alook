@@ -40,8 +40,15 @@ export function resetVideoProbeQueueForTests(): void {
   probeWaiters.clear()
 }
 
-export function useVideoProbeGate(element: HTMLElement | null, needed: boolean, timeoutMs = LEGACY_PROBE_TIMEOUT_MS): boolean {
+export function useVideoProbeGate(
+  element: HTMLElement | null,
+  needed: boolean,
+  timeoutMs = LEGACY_PROBE_TIMEOUT_MS,
+  onGrant?: (grantedAtMs: number) => void,
+): boolean {
   const [granted, setGranted] = useState(false)
+  const latestOnGrant = useRef(onGrant)
+  useLayoutEffect(() => { latestOnGrant.current = onGrant }, [onGrant])
   useEffect(() => {
     if (!needed || !element) return
     let active = false
@@ -60,6 +67,7 @@ export function useVideoProbeGate(element: HTMLElement | null, needed: boolean, 
     const grant = () => {
       active = true
       activeProbes += 1
+      latestOnGrant.current?.(analyticsNowMs())
       setGranted(true)
       timer = setTimeout(() => {
         setGranted(false)
@@ -89,12 +97,114 @@ export function useVideoProbeGate(element: HTMLElement | null, needed: boolean, 
 export const videoMediaErrorCode = (media: HTMLVideoElement | null): string =>
   MEDIA_ERROR_CODES[media?.error?.code ?? 0] ?? "media_err_unknown"
 
-export function measurePosterPaint(src: string, fallbackStartMs: number): { target: "cold" | "warm"; durationMs: number } {
-  const entry = globalThis.performance?.getEntriesByName?.(src, "resource").at(-1) as PerformanceResourceTiming | undefined
-  if (entry && entry.duration > 0) {
-    return { target: entry.transferSize === 0 && entry.decodedBodySize > 0 ? "warm" : "cold", durationMs: entry.duration }
+const RESOURCE_TIMING_CLOCK_EPSILON_MS = 50
+
+export interface PosterTimingSnapshot {
+  loadStartMs: number
+  visibleAtMs: number | null
+  wasOffscreen: boolean
+}
+
+export function useLazyPosterTiming(
+  element: HTMLElement | null,
+  src: string | undefined,
+): () => PosterTimingSnapshot {
+  const [initialStart] = useState(analyticsNowMs)
+  const stateRef = useRef({
+    src,
+    loadStartMs: initialStart,
+    visibleAtMs: null as number | null,
+    wasOffscreen: false,
+    visible: false,
+  })
+
+  useLayoutEffect(() => {
+    const state = stateRef.current
+    if (state.src === src) return
+    const now = analyticsNowMs()
+    state.src = src
+    state.loadStartMs = now
+    state.visibleAtMs = state.visible ? now : null
+    state.wasOffscreen = !state.visible && state.wasOffscreen
+  }, [src])
+
+  useEffect(() => {
+    if (!element || !src || typeof IntersectionObserver === "undefined") return
+    const state = stateRef.current
+    const io = new IntersectionObserver((entries) => {
+      const nowVisible = entries.some((entry) => entry.isIntersecting)
+      state.visible = nowVisible
+      if (nowVisible) {
+        state.visibleAtMs ??= analyticsNowMs()
+      } else if (state.visibleAtMs === null) {
+        state.wasOffscreen = true
+      }
+    }, { rootMargin: "200px" })
+    io.observe(element)
+    return () => io.disconnect()
+  }, [element, src])
+
+  return () => ({
+    loadStartMs: stateRef.current.loadStartMs,
+    visibleAtMs: stateRef.current.visibleAtMs,
+    wasOffscreen: stateRef.current.wasOffscreen,
+  })
+}
+
+export function resolvePosterStartMs(
+  fallbackStartMs: number,
+  opts?: { visibleAtMs?: number | null; wasOffscreen?: boolean },
+): number | undefined {
+  if (opts?.visibleAtMs != null) return Math.max(fallbackStartMs, opts.visibleAtMs)
+  return opts?.wasOffscreen ? undefined : fallbackStartMs
+}
+
+function findPosterResourceEntries(src: string): PerformanceResourceTiming[] {
+  const getByName = globalThis.performance?.getEntriesByName
+  if (typeof getByName !== "function" || !src) return []
+  const direct = getByName.call(globalThis.performance, src, "resource") as PerformanceResourceTiming[]
+  if (direct.length > 0) return direct
+  try {
+    const base = globalThis.document?.baseURI || globalThis.location?.href
+    if (base) {
+      const resolved = new URL(src, base).href
+      if (resolved !== src) {
+        return getByName.call(globalThis.performance, resolved, "resource") as PerformanceResourceTiming[]
+      }
+    }
+  } catch {}
+  return []
+}
+
+export function measurePosterPaint(
+  src: string,
+  fallbackStartMs: number,
+  opts?: { visibleAtMs?: number | null; wasOffscreen?: boolean },
+): { target: "cold" | "warm"; durationMs: number } | null {
+  const hasPerfClock = typeof globalThis.performance?.now === "function"
+  const entry = hasPerfClock ? findPosterResourceEntries(src).at(-1) : undefined
+  const hasTimingEntry = Boolean(entry && Number.isFinite(entry.duration) && entry.duration >= 0)
+  const startTime = hasTimingEntry ? entry!.startTime : Number.NaN
+  const isFreshEntry =
+    hasTimingEntry
+    && Number.isFinite(startTime)
+    && startTime >= fallbackStartMs - RESOURCE_TIMING_CLOCK_EPSILON_MS
+
+  if (isFreshEntry) {
+    const isWarm = entry!.transferSize === 0 && (entry!.decodedBodySize > 0 || entry!.duration === 0)
+    return { target: isWarm ? "warm" : "cold", durationMs: entry!.duration }
   }
-  const durationMs = Math.max(0, analyticsNowMs() - fallbackStartMs)
+
+  const effectiveStart = resolvePosterStartMs(fallbackStartMs, opts)
+  if (hasTimingEntry) {
+    return {
+      target: "warm",
+      durationMs: effectiveStart === undefined ? 0 : Math.max(0, analyticsNowMs() - effectiveStart),
+    }
+  }
+
+  if (effectiveStart === undefined) return null
+  const durationMs = Math.max(0, analyticsNowMs() - effectiveStart)
   return { target: durationMs < 25 ? "warm" : "cold", durationMs }
 }
 

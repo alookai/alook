@@ -3,7 +3,12 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
 } from "@alook/shared/constants/community";
-import { decodeRasterImage, encodeRasterJpeg, resizeRasterImage } from "./raster-image.js";
+import {
+  decodeRasterImage,
+  encodeRasterJpeg,
+  resizeRasterImage,
+  type RasterImage,
+} from "./raster-image.js";
 
 const RASTER_CONTENT_TYPES = new Set([
   "image/png",
@@ -41,6 +46,44 @@ function hasValidRasterContainerStructure(bytes: Uint8Array, contentType: string
   return contentType === "image/jpeg";
 }
 
+async function encodeBoundedJpegFromImage(image: RasterImage): Promise<Uint8Array> {
+  const { width, height } = image;
+  const fittedScale = Math.min(1, MAX_ATTACHMENT_THUMBNAIL_EDGE_PX / Math.max(width, height));
+  const fittedWidth = Math.max(1, Math.round(width * fittedScale));
+  const fittedHeight = Math.max(1, Math.round(height * fittedScale));
+
+  for (let attempt = 0; attempt < DIMENSION_ATTEMPTS; attempt++) {
+    const scale = DIMENSION_SCALE ** attempt;
+    const targetWidth = Math.max(1, Math.round(fittedWidth * scale));
+    const targetHeight = Math.max(1, Math.round(fittedHeight * scale));
+    const resized = await resizeRasterImage(image, {
+      width: targetWidth,
+      height: targetHeight,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
+    for (const quality of QUALITIES) {
+      const jpeg = await encodeRasterJpeg(resized, quality);
+      if (jpeg.byteLength <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
+        return new Uint8Array(jpeg);
+      }
+    }
+  }
+  throw new Error("no policy-compliant JPEG candidate");
+}
+
+export async function encodeBoundedJpegThumbnail(
+  bytes: Uint8Array,
+): Promise<{ thumbnail: Uint8Array; width: number; height: number } | null> {
+  try {
+    const { image } = await decodeRasterImage(bytes);
+    const thumbnail = await encodeBoundedJpegFromImage(image);
+    return { thumbnail, width: image.width, height: image.height };
+  } catch {
+    return null;
+  }
+}
+
 export async function prepareCommunityImageUpload(
   bytes: Uint8Array,
   contentType: string,
@@ -70,31 +113,8 @@ export async function prepareCommunityImageUpload(
     required = required || Math.max(width, height) > MAX_ATTACHMENT_THUMBNAIL_EDGE_PX;
     if (!required) return { width, height };
 
-    const fittedScale = Math.min(
-      1,
-      MAX_ATTACHMENT_THUMBNAIL_EDGE_PX / Math.max(width, height),
-    );
-    const fittedWidth = Math.max(1, Math.round(width * fittedScale));
-    const fittedHeight = Math.max(1, Math.round(height * fittedScale));
-
-    for (let attempt = 0; attempt < DIMENSION_ATTEMPTS; attempt++) {
-      const scale = DIMENSION_SCALE ** attempt;
-      const targetWidth = Math.max(1, Math.round(fittedWidth * scale));
-      const targetHeight = Math.max(1, Math.round(fittedHeight * scale));
-      const resized = await resizeRasterImage(image, {
-        width: targetWidth,
-        height: targetHeight,
-        fit: "inside",
-        withoutEnlargement: true,
-      });
-      for (const quality of QUALITIES) {
-        const jpeg = await encodeRasterJpeg(resized, quality);
-        if (jpeg.byteLength <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
-          return { thumbnail: new Uint8Array(jpeg), width, height };
-        }
-      }
-    }
-    throw new Error("no policy-compliant JPEG candidate");
+    const thumbnail = await encodeBoundedJpegFromImage(image);
+    return { thumbnail, width, height };
   } catch {
     if (required) {
       throw new Error("could not generate a required image preview");

@@ -236,7 +236,16 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const poster = serverPoster ?? (previewMatches ? previewState.poster : undefined)
   const previewSettled = Boolean(serverPoster) || (previewMatches ? previewState.settled : false)
   const needProbe = !serverPoster && previewSettled && !poster && !activated && !ready && !error && attempt === 0
-  const probeAllowed = useVideoProbeGate(cardElement, needProbe)
+  const [mountedAt] = useState(analyticsNowMs)
+  const metrics = useRef({
+    posterDone: Boolean(serverPoster), playStart: autoPlay ? (playStartMs ?? mountedAt) : (null as number | null),
+    probeStart: null as number | null,
+    ttffDone: false, errDone: false, plays: 0, seekStart: null as number | null,
+    stopFrame: null as (() => void) | null, capturedUrl: null as string | null,
+  })
+  const probeAllowed = useVideoProbeGate(cardElement, needProbe, undefined, (atMs) => {
+    metrics.current.probeStart = atMs
+  })
   const download = useFileDownload(attachment)
   const transfer = useMediaTransfer({
     url: attachment.url,
@@ -253,12 +262,6 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
   const capturedFrame = useRef(false)
   const frameController = useRef<AbortController | null>(null)
   const previewLease = useRef<{ active: boolean; current: () => boolean; ready: Promise<VideoPreviewOwner | null> } | null>(null)
-  const [mountedAt] = useState(analyticsNowMs)
-  const metrics = useRef({
-    posterDone: Boolean(serverPoster), playStart: autoPlay ? (playStartMs ?? mountedAt) : (null as number | null),
-    ttffDone: false, errDone: false, plays: 0, seekStart: null as number | null,
-    stopFrame: null as (() => void) | null, capturedUrl: null as string | null,
-  })
   const bindVideo = useCallback((node: HTMLVideoElement | null) => { currentVideo.current = node; setVideo(node) }, [])
 
   useEffect(() => {
@@ -512,7 +515,7 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
             m.seekStart = null
           } else if (!activatedRef.current && !m.posterDone) {
             m.posterDone = true
-            trackVideoOp("video.poster_paint", "client_probe", "cold", "ok", { startedAtMs: mountedAt })
+            trackVideoOp("video.poster_paint", "client_probe", "cold", "ok", { startedAtMs: m.probeStart ?? mountedAt })
           }
           void rememberPreview(event.currentTarget, true)
         }}
@@ -536,7 +539,9 @@ function VideoAttachmentSession(props: VideoAttachmentProps & { registry: Commun
           }
           if (!activatedRef.current && !m.posterDone) {
             m.posterDone = true
-            trackVideoOp("video.poster_paint", "client_probe", "cold", "error", { startedAtMs: mountedAt })
+            trackVideoOp("video.poster_paint", "client_probe", "cold", "error", {
+              startedAtMs: m.probeStart ?? mountedAt,
+            })
           } else if (activatedRef.current) reportPlayError(event.currentTarget)
         }}
       />

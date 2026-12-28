@@ -25,7 +25,12 @@ import {
   resolveAttachmentPresentation,
   type AttachmentCategory,
 } from "@/lib/community/media/attachment-presentation"
-import { measurePosterPaint, trackVideoOp } from "@/lib/community/media/video-telemetry"
+import {
+  measurePosterPaint,
+  resolvePosterStartMs,
+  trackVideoOp,
+  useLazyPosterTiming,
+} from "@/lib/community/media/video-telemetry"
 import {
   fileDownloadStatusText,
   useFileDownload,
@@ -66,9 +71,9 @@ const VIDEO_FRAME_CLASS =
 
 function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: FileAttachment; contextMenuDisabled?: boolean }) {
   const [intent, setIntent] = useState<{ mode: "play" | "expand"; clickedAt: number } | null>(null)
-  const [mountedAt] = useState(analyticsNowMs)
+  const [cardElement, setCardElement] = useState<HTMLElement | null>(null)
   const [posterStep, setPosterStep] = useState<{ raw: string; step: "fallback" | "failed" } | null>(null)
-  const reportedRef = useRef(false)
+  const reportedRawUrlRef = useRef<string | null>(null)
   const hoverCapable = useHoverCapable()
   const canonicalUrl = canonicalMediaAttachmentUrl(attachment.url)
   const download = useFileDownload(attachment)
@@ -83,9 +88,11 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
   const step = rawPosterUrl && posterStep?.raw === rawPosterUrl ? posterStep.step : null
   const posterUrl = step === "fallback" && fallbackPosterUrl ? fallbackPosterUrl : rawPosterUrl
   const posterFailed = step === "failed"
+  const readPosterTiming = useLazyPosterTiming(cardElement, intent === null && !posterFailed ? posterUrl : undefined)
   const preload = () => { if (!isDataSaverEnabled()) void videoAttachmentLazy.preload().catch(() => undefined) }
   const renderFrame = (body: ReactNode, extra?: string, posterCard?: boolean) => (
     <article
+      ref={posterCard ? setCardElement : undefined}
       data-testid={tid.mediaBlock(attachment.name)} data-media-kind="video"
       data-video-poster-card={posterCard ? "" : undefined}
       className={cn(VIDEO_FRAME_CLASS, extra)}
@@ -94,13 +101,22 @@ function VideoAttachmentCard({ attachment, contextMenuDisabled }: { attachment: 
     >{body}</article>
   )
 
-  if (posterUrl && intent === null) {
+  if (rawPosterUrl && posterUrl && intent === null) {
     const reportPoster = (ok: boolean, src?: string) => {
-      if (reportedRef.current) return
-      reportedRef.current = true
-      const stats = ok ? measurePosterPaint(src || posterUrl, mountedAt) : null
-      trackVideoOp("video.poster_paint", "server_thumb", stats?.target ?? "cold", ok ? "ok" : "error",
-        stats ? { durationMs: stats.durationMs } : { startedAtMs: mountedAt })
+      if (reportedRawUrlRef.current === rawPosterUrl) return
+      reportedRawUrlRef.current = rawPosterUrl
+      const timing = readPosterTiming()
+      if (ok) {
+        const stats = measurePosterPaint(src || posterUrl, timing.loadStartMs, timing)
+        if (!stats) return
+        trackVideoOp("video.poster_paint", "server_thumb", stats.target, "ok", { durationMs: stats.durationMs })
+        return
+      }
+      const errStart = resolvePosterStartMs(timing.loadStartMs, timing)
+      trackVideoOp(
+        "video.poster_paint", "server_thumb", "cold", "error",
+        errStart !== undefined ? { startedAtMs: errStart } : undefined,
+      )
     }
     const startButton = (
       <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`}
