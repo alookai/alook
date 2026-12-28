@@ -1010,6 +1010,86 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
         },
         assets: { "bg.png": { status: 200, bytes: secretPng } },
       },
+      page_slides_css_ctrl_fn: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '.alook-slide-canvas { background-image: u\u0001rl("./assets/bg.png"); }',
+          },
+        },
+        assets: { "bg.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_css_ctrl_path: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '.alook-slide-canvas { background-image: url("./as\u0001sets/bg.png"); }',
+          },
+        },
+        assets: { "bg.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_css_quoted_url: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '.a { content: "url("; } .b { background-image: url("./assets/bg.png"); }',
+          },
+        },
+        assets: { "bg.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_css_script_url: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '<script>url(</script>.b { background-image: url("./assets/bg.png"); }',
+          },
+        },
+        assets: { "bg.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_deadline_expiry: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1\n\n![1](./assets/a1.png)\n\n![2](./assets/a2.png)\n\n![3](./assets/a3.png)\n\n"
+              + "![4](./assets/a4.png)\n\n![5](./assets/a5.png)",
+          },
+        },
+        assets: {
+          "a1.png": { status: 200, bytes: CLEAN_PNG_1X1 },
+          "a2.png": { status: 200, bytes: CLEAN_PNG_1X1, delayMs: 25 },
+          "a3.png": { status: 200, bytes: CLEAN_PNG_1X1, delayMs: 25 },
+          "a4.png": { status: 200, bytes: CLEAN_PNG_1X1, delayMs: 25 },
+          "a5.png": { status: 200, bytes: CLEAN_PNG_1X1 },
+        },
+      },
+      page_slides_sibling_abort: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1\n\n![leak](./assets/leak.png)\n\n![slow](./assets/slow.png)",
+          },
+        },
+        assets: {
+          "leak.png": { status: 200, bytes: secretPng },
+          "slow.png": { status: 200, bytes: CLEAN_PNG_1X1, delayMs: 5_000 },
+        },
+      },
       page_slides_cover_401: {
         doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1" } },
         cover: { status: 401, body: { error: "unauthorized" } },
@@ -1109,12 +1189,26 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     });
     cleanups.push(() => proxy.close());
 
-    for (const id of ["page_slides_md_leak", "page_slides_css_leak", "page_slides_cover_leak", "page_cover_leak"]) {
+    for (const id of [
+      "page_slides_md_leak",
+      "page_slides_css_leak",
+      "page_slides_css_ctrl_fn",
+      "page_slides_css_ctrl_path",
+      "page_slides_css_quoted_url",
+      "page_slides_css_script_url",
+      "page_slides_cover_leak",
+      "page_cover_leak",
+    ]) {
       const res = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
       expect(res.status, id).toBe(422);
       await expect(res.json(), id).resolves.toMatchObject({ code: "PII_BLOCKED" });
     }
-    for (const id of ["page_slides_invalid_md_asset", "page_slides_invalid_css_asset", "page_slides_too_many_assets"]) {
+    const abortStartMs = Date.now();
+    const siblingRes = await postPage(proxy.url, reg.voucher, "page_slides_sibling_abort", "n_sibling");
+    expect(siblingRes.status).toBe(422);
+    await expect(siblingRes.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    expect(Date.now() - abortStartMs).toBeLessThan(1_500);
+    for (const id of ["page_slides_invalid_md_asset", "page_slides_too_many_assets"]) {
       const res = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
       expect(res.status, id).toBe(422);
       await expect(res.json(), id).resolves.toMatchObject({ code: "PII_ARCHIVE_UNSCANNABLE" });
@@ -1143,6 +1237,25 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
       (c) => c.url === "/api/community/pages/page_slides_clean_with_cover/assets/ok.png",
     ).length;
     expect(assetCallsAfter - assetCallsBefore).toBe(1);
-    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(2);
+    // Stripped non-image CSS url (bad.svg) is dropped by scopeSlideThemeCss and triggers 0 asset fetches
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_invalid_css_asset", "n_dropped_svg")).status).toBe(201);
+    expect(upstream.calls.some((c) => c.url.includes("bad.svg"))).toBe(false);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(3);
+
+    // Expired scan deadline inside scanSlidesAssets short-circuits queued fetches with 422 PII_PLUGIN_TIMEOUT
+    const realNow = Date.now;
+    const beforeExp = upstream.calls.length;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => {
+      const a1Fetched = upstream.calls.slice(beforeExp).some((c) => c.url.endsWith("/assets/a1.png"));
+      return a1Fetched ? realNow() + 60_000 : realNow();
+    });
+    try {
+      const expiredRes = await postPage(proxy.url, reg.voucher, "page_slides_deadline_expiry", "n_expired");
+      expect(expiredRes.status).toBe(422);
+      await expect(expiredRes.json()).resolves.toMatchObject({ code: "PII_PLUGIN_TIMEOUT" });
+      expect(upstream.calls.slice(beforeExp).some((c) => c.url.endsWith("/assets/a5.png"))).toBe(false);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });
