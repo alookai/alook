@@ -1350,4 +1350,35 @@ describe("BotWebhooksSheet", () => {
       view.getByText("You cannot view this security key again after leaving this screen."),
     ).toBeInTheDocument()
   })
+
+  it("expands Feishu Security keys (optional) disclosure with helper copy and inputs", () => {
+    mocks.webhooks = []
+    const view = render(
+      <BotWebhooksSheet
+        bot={{ id: "bot_1", name: "Evan", image: null }}
+        open
+        onOpenChange={() => {}}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
+    const toggle = view.getByRole("button", { name: "Security keys (optional)" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByLabelText("Verification Token")).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    expect(
+      view.getByText(
+        "Fill these in only if you turned on Verification Token or Encryption in Feishu/Lark.",
+      ),
+    ).toBeInTheDocument()
+
+    const verifyInput = view.getByLabelText("Verification Token")
+    const encryptInput = view.getByLabelText("Encrypt Key")
+    fireEvent.change(verifyInput, { target: { value: "verify-tok-123" } })
+    fireEvent.change(encryptInput, { target: { value: "encrypt-key-456" } })
+    expect(verifyInput).toHaveValue("verify-tok-123")
+    expect(encryptInput).toHaveValue("encrypt-key-456")
+  })
 })
