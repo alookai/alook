@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::RwLock;
 use std::time::Duration;
 use tauri::WebviewWindow;
@@ -11,7 +10,6 @@ use tauri::WebviewWindow;
 const PROTOCOL_VERSION: u64 = 1;
 const STATUS_TIMEOUT: Duration = Duration::from_millis(500);
 const WAKE_TIMEOUT: Duration = Duration::from_millis(1_500);
-const MAX_WAKE_OK_TELEMETRY_PER_SESSION: usize = 4;
 const MAX_WAKE_FRAMES: usize = 32;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -22,7 +20,6 @@ pub(crate) const EXPECTED_OWNER_HEADER: &str = "X-Alook-Expected-Owner";
 const WINDOWS_PIPE_PREFIX: &str = r"\\.\pipe\alook-daemon-bridge-";
 
 static ACTIVE_ACCOUNT_SESSION: RwLock<(Option<String>, u64)> = RwLock::new((None, 1));
-static WAKE_OK_TELEMETRY_SENT: AtomicUsize = AtomicUsize::new(0);
 #[cfg(test)]
 pub(crate) static ACTIVE_ACCOUNT_TEST_LOCK: tokio::sync::Mutex<()> =
     tokio::sync::Mutex::const_new(());
@@ -573,25 +570,6 @@ async fn send_ipc_http(
     send_ipc_http_bounded(endpoint, request_bytes, timeout, MAX_RESPONSE_BYTES, auth_guard).await
 }
 
-fn should_emit_wake_telemetry(telemetry: &WakeTelemetryOutcome, ok_counter: &AtomicUsize) -> bool {
-    if telemetry.outcome != "ok" {
-        return true;
-    }
-    let mut current = ok_counter.load(Ordering::Relaxed);
-    while current < MAX_WAKE_OK_TELEMETRY_PER_SESSION {
-        match ok_counter.compare_exchange_weak(
-            current,
-            current + 1,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => return true,
-            Err(observed) => current = observed,
-        }
-    }
-    false
-}
-
 fn evaluate_wake_ipc_outcome(ipc: IpcHttpOutcome) -> (LocalBridgePushResult, WakeTelemetryOutcome) {
     match ipc {
         IpcHttpOutcome::Timeout => (
@@ -763,17 +741,15 @@ pub(crate) async fn push_wakes_for_target(
     .await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let (result, telemetry) = evaluate_wake_ipc_outcome(ipc);
-    if should_emit_wake_telemetry(&telemetry, &WAKE_OK_TELEMETRY_SENT) {
-        crate::native_telemetry::report_analytics_event(
-            "operation",
-            "native.local_bridge",
-            "wake",
-            "ipc",
-            telemetry.outcome,
-            telemetry.error_code.as_deref(),
-            Some(elapsed_ms),
-        );
-    }
+    crate::native_telemetry::report_analytics_event(
+        "operation",
+        "native.local_bridge",
+        "wake",
+        "ipc",
+        telemetry.outcome,
+        telemetry.error_code.as_deref(),
+        Some(elapsed_ms),
+    );
     result
 }
 
@@ -1670,34 +1646,5 @@ mod tests {
                 error_code: Some("undelivered".to_string()),
             }
         );
-    }
-
-    #[test]
-    fn wake_ok_telemetry_is_capped_per_session_while_errors_and_timeouts_always_emit() {
-        let counter = AtomicUsize::new(0);
-        let ok = WakeTelemetryOutcome {
-            outcome: "ok",
-            error_code: None,
-        };
-        let timeout = WakeTelemetryOutcome {
-            outcome: "timeout",
-            error_code: Some("ipc_timeout".to_string()),
-        };
-        let http_err = WakeTelemetryOutcome {
-            outcome: "error",
-            error_code: Some("http_503".to_string()),
-        };
-
-        for _ in 0..MAX_WAKE_OK_TELEMETRY_PER_SESSION {
-            assert!(should_emit_wake_telemetry(&ok, &counter));
-        }
-        assert!(!should_emit_wake_telemetry(&ok, &counter));
-        assert!(!should_emit_wake_telemetry(&ok, &counter));
-        assert_eq!(counter.load(Ordering::Relaxed), MAX_WAKE_OK_TELEMETRY_PER_SESSION);
-
-        // Failure/timeout outcomes are never throttled by the happy-path ok cap.
-        assert!(should_emit_wake_telemetry(&timeout, &counter));
-        assert!(should_emit_wake_telemetry(&http_err, &counter));
-        assert_eq!(counter.load(Ordering::Relaxed), MAX_WAKE_OK_TELEMETRY_PER_SESSION);
     }
 }

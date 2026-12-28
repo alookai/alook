@@ -3237,7 +3237,8 @@ describe("useUserWs", () => {
       expect(wsTimeouts()).toHaveLength(timeoutsBeforeSleep)
       expect(MockWebSocket.instances).toHaveLength(6)
 
-      // 5. A fresh socket opened synchronously inside onForeground is not immediately retired by wakeRecovery.
+      // 5. A fresh socket opened synchronously inside onForeground is not retired by wakeRecovery,
+      // even when another socket was already awaiting auth before resumed fired.
       for (const entry of effectMemo.values()) entry.cleanup?.()
       resetMockState()
       mockSdkSession.set(sdkSession())
@@ -3259,7 +3260,16 @@ describe("useUserWs", () => {
       channels2[0]!.onmessage("resumed")
       await flushPromises()
       expect(MockWebSocket.instances).toHaveLength(2)
-      expect(MockWebSocket.instances[1]!.closed).toBe(false)
+      const awaitingWs = MockWebSocket.instances[1]!
+      expect(awaitingWs.closed).toBe(false)
+
+      // Now socket #2 is already isAwaitingAuth; resumed triggers onForeground -> reconnectNow()
+      // which synchronously opens socket #3 (higher generation) that resumed MUST NOT retire.
+      channels2[0]!.onmessage("resumed")
+      await flushPromises()
+      expect(awaitingWs.closed).toBe(true)
+      expect(MockWebSocket.instances).toHaveLength(3)
+      expect(MockWebSocket.instances[2]!.closed).toBe(false)
     } finally {
       for (const entry of effectMemo.values()) entry.cleanup?.()
       intervalSpy.mockRestore()

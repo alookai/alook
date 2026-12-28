@@ -286,7 +286,8 @@ function createUserWsController(
       return
     }
     const wakeRecovery = isLongSuspend || trigger === "sentinel" || retireAwaitingAuth
-    if (next.isAwaitingAuth && !(wakeRecovery && awaitingBeforeForeground)) return
+    const sameAwaitingSocket = awaitingBeforeForeground && next.generation === status.generation
+    if (next.isAwaitingAuth && !(wakeRecovery && sameAwaitingSocket)) return
 
     validationNeeded = false
     stream.reconnect({ resetBackoff: wakeRecovery })

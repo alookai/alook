@@ -40,6 +40,7 @@ const MAX_JSONL_QUEUE_BYTES: usize = 8 * 1024;
 
 const SESSION_MAX_NON_FATAL_EVENTS: usize = 10;
 const SESSION_MAX_ANALYTICS_EVENTS: usize = 24;
+const SESSION_MAX_OK_EVENTS_PER_KEY: usize = 4;
 const SESSION_DEDUP_WINDOW: Duration = Duration::from_secs(60);
 
 #[cfg(desktop)]
@@ -111,14 +112,44 @@ enum UploadDisposition {
 struct SessionDedup {
     sent_count: usize,
     last_sent_by_key: HashMap<String, Instant>,
+    sent_count_by_key: HashMap<String, usize>,
 }
 
 impl SessionDedup {
-    fn allow(&mut self, key: &str, now: Instant) -> bool { self.allow_with_cap(key, now, SESSION_MAX_NON_FATAL_EVENTS) }
-    fn allow_with_cap(&mut self, key: &str, now: Instant, max_events: usize) -> bool {
-        if self.sent_count >= max_events || self.last_sent_by_key.get(key).is_some_and(|p| now.duration_since(*p) < SESSION_DEDUP_WINDOW) { return false; }
+    fn allow(&mut self, key: &str, now: Instant) -> bool {
+        self.allow_with_cap(key, now, SESSION_MAX_NON_FATAL_EVENTS, None)
+    }
+
+    fn allow_analytics(&mut self, key: &str, outcome: &str, now: Instant) -> bool {
+        let max_per_key = (outcome == "ok").then_some(SESSION_MAX_OK_EVENTS_PER_KEY);
+        self.allow_with_cap(key, now, SESSION_MAX_ANALYTICS_EVENTS, max_per_key)
+    }
+
+    fn allow_with_cap(
+        &mut self,
+        key: &str,
+        now: Instant,
+        max_events: usize,
+        max_per_key: Option<usize>,
+    ) -> bool {
+        if self.sent_count >= max_events
+            || self
+                .last_sent_by_key
+                .get(key)
+                .is_some_and(|p| now.duration_since(*p) < SESSION_DEDUP_WINDOW)
+        {
+            return false;
+        }
+        if let Some(limit) = max_per_key {
+            if self.sent_count_by_key.get(key).copied().unwrap_or(0) >= limit {
+                return false;
+            }
+        }
         self.sent_count += 1;
         self.last_sent_by_key.insert(key.to_string(), now);
+        if max_per_key.is_some() {
+            *self.sent_count_by_key.entry(key.to_string()).or_insert(0) += 1;
+        }
         true
     }
 }
@@ -1026,9 +1057,15 @@ pub(crate) fn build_analytics_event(kind: &str, name: &str, surface: &str, targe
 pub fn report_analytics_event(kind: &str, name: &str, surface: &str, target: &str, outcome: &str, error_code: Option<&str>, duration_ms: Option<u64>) {
     if !telemetry_enabled() { return; }
     let Some(event) = build_analytics_event(kind, name, surface, target, outcome, error_code, duration_ms) else { return; };
-    let dedup_key = format!("{}:{}:{}:{}:{}", event.name, event.surface, event.target, event.outcome, event.error_code);
-    let allowed = ANALYTICS_DEDUP.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-        .allow_with_cap(&dedup_key, Instant::now(), SESSION_MAX_ANALYTICS_EVENTS);
+    let dedup_key = format!(
+        "{}:{}:{}:{}:{}",
+        event.name, event.surface, event.target, event.outcome, event.error_code
+    );
+    let allowed = ANALYTICS_DEDUP
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .allow_analytics(&dedup_key, &event.outcome, Instant::now());
     if !allowed { return; }
     #[cfg(desktop)]
     tauri::async_runtime::spawn(async move {
@@ -1387,9 +1424,47 @@ mod tests {
         let mut dedup = SessionDedup::default();
         let t0 = Instant::now();
         for i in 0..30 {
-            let _ = dedup.allow_with_cap(&format!("ev:{i}"), t0 + Duration::from_secs(i as u64), SESSION_MAX_ANALYTICS_EVENTS);
+            let _ = dedup.allow_with_cap(
+                &format!("ev:{i}"),
+                t0 + Duration::from_secs(i as u64),
+                SESSION_MAX_ANALYTICS_EVENTS,
+                None,
+            );
         }
         assert_eq!(dedup.sent_count, SESSION_MAX_ANALYTICS_EVENTS);
+    }
+
+    #[test]
+    fn session_dedup_caps_admitted_ok_events_per_key_without_throttling_other_keys_or_failures() {
+        let mut dedup = SessionDedup::default();
+        let t0 = Instant::now();
+        let wake_ok = "native.local_bridge:wake:ipc:ok:";
+
+        // 4 rapid ok calls within <60s admit only 1 and consume only 1 of the 4 per-key slots.
+        assert!(dedup.allow_analytics(wake_ok, "ok", t0));
+        assert!(!dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(1)));
+        assert!(!dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(15)));
+        assert!(!dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(59)));
+        assert_eq!(dedup.sent_count, 1);
+
+        // Next 3 calls spaced >60s apart all emit (slots 2, 3, 4); a 5th >60s call is capped.
+        assert!(dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(61)));
+        assert!(dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(122)));
+        assert!(dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(183)));
+        assert!(!dedup.allow_analytics(wake_ok, "ok", t0 + Duration::from_secs(244)));
+        assert_eq!(dedup.sent_count, SESSION_MAX_OK_EVENTS_PER_KEY);
+
+        // Distinct ok keys and failure/timeout outcomes continue emitting without being starved.
+        let other_ok = "native.startup:finished:cold:ok:";
+        let wake_timeout = "native.local_bridge:wake:ipc:timeout:ipc_timeout";
+        let wake_err = "native.local_bridge:wake:ipc:error:http_503";
+        assert!(dedup.allow_analytics(other_ok, "ok", t0 + Duration::from_secs(245)));
+        for step in 0..6u64 {
+            let ts = t0 + Duration::from_secs(300 + step * 61);
+            assert!(dedup.allow_analytics(wake_timeout, "timeout", ts));
+            assert!(dedup.allow_analytics(wake_err, "error", ts));
+        }
+        assert_eq!(dedup.sent_count, SESSION_MAX_OK_EVENTS_PER_KEY + 1 + 12);
     }
 
     #[test]

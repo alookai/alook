@@ -831,7 +831,7 @@ describe("createAlookStream", () => {
       expect(ctrl.isAuthenticated()).toBe(true)
       expect(finishes.at(-1)).toEqual({ generation: 2, outcome: "ok" })
 
-      // If auth.ok never arrives after onopen, it still times out at 10_000ms total and uses backoff (not immediate retry).
+      // Without auth.ok after onopen, it still times out at 10_000ms total and backs off (no immediate retry).
       ctrl.reconnect({ resetBackoff: true })
       await flush()
       const ws3 = FakeSocket.instances[2]!
@@ -867,6 +867,33 @@ describe("createAlookStream", () => {
       expect(onClear).toHaveBeenCalledTimes(1)
       expect(finishes).toHaveLength(finishCountBeforeSleep)
       expect(FakeSocket.instances).toHaveLength(6)
+
+      // If onopen fires after a 12s wall-clock stall, auth.ok gets a 4.5s floor instead of collapsing to 1ms.
+      FakeSocket.instances[5]!.emitAuthOk()
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws7 = FakeSocket.instances[6]!
+      vi.setSystemTime(Date.now() + 12_000)
+      ws7.emitOpen()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(ws7.closeCalls).toHaveLength(0)
+      expect(ctrl.getStatus().isAwaitingAuth).toBe(true)
+      ws7.emitMessage({ type: "auth.ok", communityContract: COMMUNITY_CONTRACT_VERSION })
+      expect(ctrl.isAuthenticated()).toBe(true)
+      expect(finishes.at(-1)).toEqual({ generation: 7, outcome: "ok" })
+
+      // If auth.ok never arrives after a 12s stall, the 4.5s floor expires cleanly as connect_timeout.
+      ctrl.reconnect({ resetBackoff: true })
+      await flush()
+      const ws8 = FakeSocket.instances[7]!
+      vi.setSystemTime(Date.now() + 12_000)
+      ws8.emitOpen()
+      await vi.advanceTimersByTimeAsync(4_499)
+      expect(ws8.closeCalls).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1)
+      await flush()
+      expect(ws8.closeCalls).toHaveLength(1)
+      expect(finishes.at(-1)).toEqual({ generation: 8, outcome: "timeout", errorCode: "connect_timeout" })
       ctrl.close()
     } finally {
       randomSpy.mockRestore()

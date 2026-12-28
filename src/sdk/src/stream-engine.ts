@@ -489,8 +489,10 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       if (isOffline()) return ws.close()
       const fullConnectMs = num("connectTimeoutMs")
       if (activeConnectTimeoutMs < fullConnectMs && authenticatedGeneration !== gen) {
-        const remainingMs = Math.max(1, fullConnectMs - Math.max(0, Date.now() - connectStartedAt))
-        armConnectTimer(ws, gen, remainingMs, fullConnectMs, false)
+        const elapsedMs = Math.max(0, Date.now() - connectStartedAt)
+        const authFloorMs = Math.min(fullConnectMs, num("reconnectConnectTimeoutMs"))
+        const remainingMs = Math.max(authFloorMs, fullConnectMs - elapsedMs)
+        armConnectTimer(ws, gen, remainingMs, elapsedMs + remainingMs, false)
       }
       if (creds.token) return sendAuthFrame(creds.token)
       clearT("upgradeFallback")
@@ -837,6 +839,7 @@ export function createStreamEngine(cfg: StreamEngineConfig) {
       const ws = socket
       const gen = connectionGeneration
       return {
+        generation: gen,
         isAuthenticated: authenticatedGeneration === gen && ws?.readyState === wsOpenCode && isActive() && !isOffline(),
         isValidating: Boolean(validation),
         hasPendingToken: Boolean(pendingToken),
