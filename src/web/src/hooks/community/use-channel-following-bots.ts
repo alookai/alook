@@ -220,6 +220,21 @@ export function removeFollowingBotFromCache(
   }
 }
 
+export function removeChannelFollowingBotsFromCache(
+  queryClient: QueryClient,
+  channelId: string,
+  serverId?: string | null,
+): void {
+  const sidebarKeys = resolveSidebarFollowingBotKeys(queryClient, serverId)
+  for (const key of sidebarKeys) {
+    const data = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
+    if (!data?.channels || !(channelId in data.channels)) continue
+    const nextChannels = { ...data.channels }
+    delete nextChannels[channelId]
+    queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+  }
+}
+
 export function sortFollowingBots(bots: readonly ChannelFollowingBot[]): ChannelFollowingBot[] {
   if (bots.length <= 1) return [...bots]
   return [...bots].sort((a, b) => {

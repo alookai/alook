@@ -375,4 +375,74 @@ describe("community WebSocket registry", () => {
       queryClient.clear()
     }
   })
+
+  it(
+    "R2-P1-16: allows bot_follow.update(unfollowed) and bot_task.update(done) to bypass access revocation",
+    () => {
+      const queryClient = new QueryClient()
+      const db = createCommunityDbRegistry(queryClient, "u_viewer")
+      const unregister = registerCommunityDbRegistry(db)
+      try {
+        handlers.handleBotFollowUpdate.mockClear()
+        handlers.handleBotTaskUpdate.mockClear()
+        db.runtime.ws.actions.revokeChannelAccess("srv_rev", "ch_rev")
+        expect(db.runtime.ws.actions.isChannelAccessRevoked("ch_rev", "srv_rev")).toBe(true)
+
+        const dispatch = (event: Parameters<typeof dispatchCommunityWsEvent>[0]) =>
+          dispatchCommunityWsEvent(event, {
+            queryClient,
+            viewerUserIdRef: { current: "u_viewer" },
+            wsStore: db.runtime.ws,
+            sub: {},
+            matchesFocus: () => false,
+            contract: 1,
+          } as unknown as Parameters<typeof dispatchCommunityWsEvent>[1])
+
+        // Blocked non-cleanup events on revoked channel:
+        dispatch({
+          type: "community:bot_follow.update",
+          botId: "bot_1",
+          channelId: "ch_rev",
+          serverId: "srv_rev",
+          state: "following",
+          updatedAt: "2026-12-28T00:00:00.000Z",
+        })
+        expect(handlers.handleBotFollowUpdate).not.toHaveBeenCalled()
+
+        dispatch({
+          type: "community:bot_task.update",
+          botId: "bot_1",
+          channelId: "ch_rev",
+          messageId: "msg_1",
+          state: "running",
+          updatedAt: "2026-12-28T00:00:00.000Z",
+        })
+        expect(handlers.handleBotTaskUpdate).not.toHaveBeenCalled()
+
+        // Cleanup events bypass revocation so ghost follows & tasks clear:
+        dispatch({
+          type: "community:bot_follow.update",
+          botId: "bot_1",
+          channelId: "ch_rev",
+          serverId: "srv_rev",
+          state: "unfollowed",
+          updatedAt: "2026-12-28T00:00:01.000Z",
+        })
+        expect(handlers.handleBotFollowUpdate).toHaveBeenCalledTimes(1)
+
+        dispatch({
+          type: "community:bot_task.update",
+          botId: "bot_1",
+          channelId: "ch_rev",
+          messageId: "msg_1",
+          state: "done",
+          updatedAt: "2026-12-28T00:00:01.000Z",
+        })
+        expect(handlers.handleBotTaskUpdate).toHaveBeenCalledTimes(1)
+      } finally {
+        unregister()
+        queryClient.clear()
+      }
+    },
+  )
 })

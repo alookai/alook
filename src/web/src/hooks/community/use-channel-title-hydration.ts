@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { webSdk } from "@/lib/alook-sdk"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
@@ -92,19 +92,26 @@ export function useResolvedChannelTitles(
       .map(([id]) => id)
       .join("\0")
   }, [active, channelsById, wsTitles])
+  const missingIdsKeyRef = useRef(missingIdsKey)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
+    missingIdsKeyRef.current = missingIdsKey
     if (!active || !registry || !missingIdsKey) return
     if (!registry.runtime.lifecycle?.get().active || !registry.isOnlineAccount?.()) return
     const tracker = getTracker(registry, accountEpoch)
+    const availableSlots = Math.max(0, MAX_CHANNEL_TITLE_HYDRATE_BATCH - tracker.inFlight.size)
+    if (availableSlots === 0) return
     const unsettled = missingIdsKey
       .split("\0")
       .filter((id) => id && !tracker.inFlight.has(id) && !tracker.settled.has(id))
-    const toFetch = unsettled.slice(0, MAX_CHANNEL_TITLE_HYDRATE_BATCH)
+    const toFetch = unsettled.slice(0, availableSlots)
     if (toFetch.length === 0) return
-    const hasMore = unsettled.length > toFetch.length
     let remaining = toFetch.length
-    let mounted = true
     for (const channelId of toFetch) {
       tracker.inFlight.add(channelId)
       void webSdk.channels
@@ -123,10 +130,14 @@ export function useResolvedChannelTitles(
           tracker.inFlight.delete(channelId)
           recordSettledChannelTitle(tracker.settled, channelId)
           remaining -= 1
-          if (remaining === 0 && hasMore && mounted) setBatchTick((tick) => tick + 1)
+          if (remaining === 0 && mountedRef.current) {
+            const hasMoreUnsettled = missingIdsKeyRef.current
+              .split("\0")
+              .some((id) => id && !tracker.inFlight.has(id) && !tracker.settled.has(id))
+            if (hasMoreUnsettled) setBatchTick((tick) => tick + 1)
+          }
         })
     }
-    return () => { mounted = false }
   }, [accountEpoch, active, batchTick, missingIdsKey, registry])
 
   return useMemo(() => {

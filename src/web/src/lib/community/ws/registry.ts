@@ -238,8 +238,14 @@ export function dispatchCommunityWsEvents(
               ? getCommunityRuntime(context.queryClient).ws.get().channelAccessScopes.get(parentChannelId)?.serverId
               : undefined))
           : undefined
+      const isAccessRevokedCleanupBypass =
+        event.type === "community:channel.membership.change"
+        || event.type === "community:channel.permission.change"
+        || event.type === "community:channel.delete"
+        || (event.type === "community:bot_follow.update" && event.state === "unfollowed")
+        || (event.type === "community:bot_task.update" && event.state === "done")
       if (channelId
-        && !["community:channel.membership.change", "community:channel.permission.change", "community:channel.delete"].includes(event.type)
+        && !isAccessRevokedCleanupBypass
         && wsActions.isChannelAccessRevoked(channelId, knownServerId, parentChannelId ?? undefined)) continue
       if (channelId && (knownServerId !== undefined || parentChannelId !== undefined)) {
         wsActions.observeChannelScope(knownServerId ?? null, channelId, parentChannelId)

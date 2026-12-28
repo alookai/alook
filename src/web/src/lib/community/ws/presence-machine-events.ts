@@ -1,4 +1,5 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
+import { pruneBotTasksForRemovedBots } from "@/hooks/community/use-bot-tasks"
 import { isOwnedBotRuntimeOnline } from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -162,6 +163,7 @@ function syncOwnedBotRuntimeSideEffects(
   })
   if (hasUnknownOrReactivated || removedBotIds.length > 0) invalidateActive(communityKeys.bots(), true)
   if (removedBotIds.length > 0) {
+    pruneBotTasksForRemovedBots(queryClient, removedBotIds)
     invalidateActive(communityKeys.botTasks(), true)
     invalidateActive(communityKeys.friends())
     invalidateActive(communityKeys.dms(), true)

@@ -84,13 +84,13 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
         serverId: event.serverId,
         channelId: event.channelId,
       })
-      if (!isViewer && event.serverId === null) {
-        const childIds = collectChannelScopeIds(queryClient, null, event.channelId)
+      if (!isViewer) {
+        const childIds = collectChannelScopeIds(queryClient, event.serverId, event.channelId)
         childIds.delete(event.channelId)
         for (const childId of childIds) {
           setCanonicalCommunityChannelMember(queryClient, childId, event.userId, "notify", false, { event: true })
           removeFollowingBotFromCache(queryClient, event.userId, {
-            serverId: null,
+            serverId: event.serverId,
             channelId: childId,
           })
           projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(childId, "notify") })
@@ -155,7 +155,23 @@ export function handleChannelPermissionChange(
     queryKey: communityKeys.channelPosters(event.channelId),
     exact: true,
   })
-  if (!isViewer) return
+  if (!isViewer) {
+    if (event.permission === "none") {
+      removeFollowingBotFromCache(context.queryClient, event.userId, {
+        serverId: event.serverId,
+        channelId: event.channelId,
+      })
+      const childIds = collectChannelScopeIds(context.queryClient, event.serverId, event.channelId)
+      childIds.delete(event.channelId)
+      for (const childId of childIds) {
+        removeFollowingBotFromCache(context.queryClient, event.userId, {
+          serverId: event.serverId,
+          channelId: childId,
+        })
+      }
+    }
+    return
+  }
   invalidateServersList(context.projection)
   invalidateInbox(context.projection)
   if (event.serverId) {

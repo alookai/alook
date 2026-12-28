@@ -405,13 +405,25 @@ export function useInboxMarked(enabled: boolean): UseQueryResult<MarkedWindowRes
     for (const command of pendingMarks) latestPendingMark.set(command.messageId, command.marked)
     const retiringSet = new Set(retiringServers)
     const accessState = { revokedServerIds, channelAccessScopes }
-    return source.filter(marked => latestPendingMark.get(marked.m.id) !== false
-      && communityScopeAllowsAccess(accessState, marked) && !(marked.serverId && retiringSet.has(marked.serverId)))
-  }, [enabled, query.data?.marked, revokedServerIds, channelAccessScopes, pendingMarks, retiringServers])
+    return source.filter((marked) => (
+      latestPendingMark.get(marked.m.id) !== false
+      && !canonicalMessages?.get(marked.m.id)?.deletedAt
+      && communityScopeAllowsAccess(accessState, marked)
+      && !(marked.serverId && retiringSet.has(marked.serverId))
+    ))
+  }, [
+    enabled,
+    query.data?.marked,
+    canonicalMessages,
+    revokedServerIds,
+    channelAccessScopes,
+    pendingMarks,
+    retiringServers,
+  ])
   const marked = useMemo(() => {
     return eligible.flatMap((marked) => {
       const message = materializeCanonicalMessage(marked.m, canonicalMessages)
-      return message ? [{ ...marked, m: message }] : []
+      return message && !message.deletedAt ? [{ ...marked, m: message }] : []
     })
   }, [canonicalMessages, eligible])
   const isDisplayReady = query.data !== undefined && marked.length === eligible.length

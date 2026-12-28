@@ -1261,3 +1261,64 @@ describe("useCommunityWs — server.delete resets store when focused server dies
     expect(getCapturedRuntime().ui.get().currentChannelId).toBe("ch_1")
   })
 })
+
+describe("useCommunityWs — R2-P2-9 child thread archive reconciles following bots and TaskDetailSheet", () => {
+  it("prunes archived thread from serverFollowingBots and updates open botTaskDetail.threadArchived", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const followingKey = communityKeys.serverFollowingBots("srv_1")
+    const detailKey = communityKeys.botTaskDetail("msg_task_1")
+
+    const botEntry = {
+      id: "bot_1",
+      name: "Helper",
+      discriminator: "0001",
+      avatar: null,
+      lastActivityAt: "2026-12-28T00:00:00.000Z",
+    }
+    capturedQueryClient.setQueryData(followingKey, {
+      channels: {
+        th_arch: [botEntry],
+        ch_keep: [botEntry],
+      },
+    })
+    capturedQueryClient.setQueryData(detailKey, {
+      pages: [{
+        task: { messageId: "msg_task_1", channelId: "ch_parent" },
+        threadChannelId: "th_arch",
+        replyChannelId: "th_arch",
+        threadArchived: false,
+        replies: [],
+        events: [],
+      }],
+      pageParams: [null],
+    })
+
+    emitEvent({
+      type: "community:channel.child_update",
+      parentChannelId: "ch_parent",
+      channelId: "th_arch",
+      changes: { archived: true },
+    })
+
+    const nextFollowing = capturedQueryClient.getQueryData<{ channels: Record<string, unknown[]> }>(followingKey)
+    expect(nextFollowing?.channels.th_arch).toBeUndefined()
+    expect(nextFollowing?.channels.ch_keep).toHaveLength(1)
+
+    const nextDetail = capturedQueryClient.getQueryData<{
+      pages: Array<{ threadArchived?: boolean }>
+    }>(detailKey)
+    expect(nextDetail?.pages[0]?.threadArchived).toBe(true)
+
+    // Unarchiving flips threadArchived back to false.
+    emitEvent({
+      type: "community:channel.child_update",
+      parentChannelId: "ch_parent",
+      channelId: "th_arch",
+      changes: { archived: false },
+    })
+    const unarchivedDetail = capturedQueryClient.getQueryData<{
+      pages: Array<{ threadArchived?: boolean }>
+    }>(detailKey)
+    expect(unarchivedDetail?.pages[0]?.threadArchived).toBe(false)
+  })
+})

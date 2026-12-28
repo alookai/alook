@@ -928,4 +928,94 @@ describe("community foreground message reconciliation", () => {
       schemaVersion: COMMUNITY_CONTRACT_VERSION,
     })
   })
+
+  it(
+    "R2-P2-10: short foreground resume and WS-alive validation refresh botTasks, botTaskDetail, and botMarks",
+    async () => {
+      let tasksFetches = 0
+      let detailFetches = 0
+      let marksFetches = 0
+
+      const tasksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTasks(),
+        queryFn: async () => {
+          tasksFetches += 1
+          return { tasks: [] }
+        },
+        staleTime: Infinity,
+      })
+      const detailObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTaskDetail("msg_task_fg"),
+        queryFn: async () => {
+          detailFetches += 1
+          return {
+            pages: [{ task: { messageId: "msg_task_fg" }, replies: [], events: [] }],
+            pageParams: [null],
+          }
+        },
+        staleTime: Infinity,
+      })
+      const marksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botMarks("bot_fg"),
+        queryFn: async () => {
+          marksFetches += 1
+          return { marked: [] }
+        },
+        staleTime: Infinity,
+      })
+      subscriptions.push(
+        tasksObs.subscribe(() => undefined),
+        detailObs.subscribe(() => undefined),
+        marksObs.subscribe(() => undefined),
+      )
+      await vi.waitFor(() => {
+        expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
+        expect(detailObs.getCurrentResult().isSuccess).toBe(true)
+        expect(marksObs.getCurrentResult().isSuccess).toBe(true)
+      })
+
+      await mountHook({ viewerUserId: "u_me" })
+      flushEffects()
+      getCommunityApiFetchMock().mockImplementation(async (path) => {
+        const url = String(path)
+        if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_me",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+      await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+
+      // Short foreground resume (<45s) refreshes active botTasks, botTaskDetail, and botMarks.
+      await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+      await vi.waitFor(() => {
+        expect(tasksFetches).toBe(2)
+        expect(detailFetches).toBe(2)
+        expect(marksFetches).toBe(2)
+      })
+
+      // Bare window "online" WS-alive validation refreshes active botTasks, botTaskDetail, and botMarks too.
+      await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+      await vi.waitFor(() => {
+        expect(tasksFetches).toBe(3)
+        expect(detailFetches).toBe(3)
+        expect(marksFetches).toBe(3)
+      })
+    },
+  )
 })

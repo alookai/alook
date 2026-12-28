@@ -1161,14 +1161,44 @@ describe("membership metadata and access lifetime", () => {
     const readFollowing = (key: readonly unknown[]) =>
       capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string }>> }>(key)?.channels
 
-    // Revoking channel access removes bot only from that channel.
+    // Revoking channel access removes bot from that private channel AND its child threads (R2-P2-9).
+    getCapturedRuntime().ws.actions.observeChannelScope("srv_1", "th_child_priv", "ch_priv_1")
+    capturedQueryClient.setQueryData(srv1Key, {
+      channels: {
+        ch_priv_1: [botLeaving, botStaying],
+        th_child_priv: [botLeaving, botStaying],
+        ch_priv_2: [botLeaving],
+      },
+    })
     emitChannelMembership("ch_priv_1", "bot_depart", "access", false)
     expect(readFollowing(srv1Key)).toEqual({
       ch_priv_1: [botStaying],
+      th_child_priv: [botStaying],
       ch_priv_2: [botLeaving],
     })
 
+    // Revoking bot channel permission to "none" also prunes channel & child threads from serverFollowingBots.
+    getCapturedRuntime().ws.actions.observeChannelScope("srv_1", "th_child_perm", "ch_priv_2")
+    capturedQueryClient.setQueryData(srv1Key, {
+      channels: {
+        ch_priv_1: [botStaying],
+        ch_priv_2: [botLeaving],
+        th_child_perm: [botLeaving],
+      },
+    })
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:channel.permission.change",
+      serverId: "srv_1",
+      channelId: "ch_priv_2",
+      userId: "bot_depart",
+      permission: "none",
+    }))
+    expect(readFollowing(srv1Key)).toEqual({ ch_priv_1: [botStaying] })
+
     // Leaving srv_1 removes bot from srv_1 caches but leaves srv_2 sidebar caches untouched.
+    capturedQueryClient.setQueryData(srv1Key, {
+      channels: { ch_priv_1: [botStaying], ch_priv_2: [botLeaving] },
+    })
     emitMemberLeave("srv_1", "bot_depart")
     expect(readFollowing(srv1Key)).toEqual({ ch_priv_1: [botStaying] })
     expect(readFollowing(srv2Key)).toEqual({ ch_other_srv: [botLeaving] })

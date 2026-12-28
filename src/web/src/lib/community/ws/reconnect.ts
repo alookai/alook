@@ -23,6 +23,7 @@ import { isNonRetriableCommunityReadError } from "@/lib/community/navigation/con
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
+import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
 import {
   consumeReconnectBoundaryForegroundRuns,
   findReusableForegroundRun,
@@ -467,6 +468,31 @@ async function reconcileForegroundReadState(
   })
 }
 
+export async function reconcileActiveBotTaskAndMarkQueries(queryClient: QueryClient) {
+  if (!canRunForegroundReconcile(queryClient)) return
+  const tasks: Promise<unknown>[] = []
+  if (hasActiveQuery(queryClient, communityKeys.botTasks(), true)) {
+    tasks.push(
+      joinOrStartForegroundRun(
+        queryClient,
+        "bot-tasks",
+        "bot-tasks",
+        () => invalidateQueryKey(queryClient, communityKeys.botTasks(), "active", true),
+      ),
+    )
+  }
+  for (const query of queryClient.getQueryCache().getAll()) {
+    if (query.getObserversCount() === 0) continue
+    const key = query.queryKey
+    if (key[0] === "community" && key[1] === "bot-tasks" && key.length === 3 && typeof key[2] === "string") {
+      scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
+    } else if (key[0] === "community" && key[1] === "bot" && key.length === 4 && key[3] === "marks") {
+      tasks.push(invalidateQueryKey(queryClient, key, "active", true))
+    }
+  }
+  if (tasks.length > 0) await Promise.allSettled(tasks)
+}
+
 export async function reconcileCommunityForeground(
   queryClient: QueryClient,
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
@@ -491,12 +517,14 @@ export async function reconcileCommunityForeground(
   const forumFeedsPromise = reconcileForegroundForumFeeds(queryClient, sub)
   const coreListsPromise = reconcileForegroundCoreLists(queryClient)
   const readStatePromise = reconcileForegroundReadState(queryClient, coreListsPromise)
+  const botTasksAndMarksPromise = reconcileActiveBotTaskAndMarkQueries(queryClient)
   const [focusedResult] = await Promise.allSettled([
     focusedPromise,
     followingBotsPromise,
     forumFeedsPromise,
     coreListsPromise,
     readStatePromise,
+    botTasksAndMarksPromise,
     recoverErroredActiveCommunityQueries(queryClient),
   ])
   if (focusedResult.status === "rejected") throw focusedResult.reason

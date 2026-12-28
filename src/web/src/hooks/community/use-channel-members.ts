@@ -286,23 +286,19 @@ async function fetchAddableMembersPage(
   )
   const data = parseCommunityServerMembersRead(raw, serverId, registry.accountId!, Boolean(opts?.q))
   assert()
-  const patches = data.members.map((member) =>
-    patchProfilePreservingGlobalBot(
+  const isRowBot = (member: { isBot?: boolean; kind?: "human" | "bot" }) =>
+    member.kind === "bot" || member.isBot === true
+  const patches = data.members.map((member) => {
+    const kind = isRowBot(member) ? ("bot" as const) : ("human" as const)
+    return patchProfilePreservingGlobalBot(
       registry,
       member.userId,
-      {
-        ...member,
-        kind: member.isBot ? ("bot" as const) : ("human" as const),
-      },
-      () =>
-        communityUserProfilePatch(member.userId, {
-          ...member,
-          kind: member.isBot ? ("bot" as const) : ("human" as const),
-        }),
-    ),
-  )
+      { ...member, kind },
+      () => communityUserProfilePatch(member.userId, { ...member, kind }),
+    )
+  })
   await writeCommunityProfilePatches(patches, registry, { snapshot: profileSnapshot })
-  const visibleBotPatches = patches.filter((_, index) => Boolean(data.members[index]?.isBot))
+  const visibleBotPatches = patches.filter((_, index) => isRowBot(data.members[index]!))
   if (visibleBotPatches.length > 0) seedBotActivityFromPatches(registry, overlaySnapshot, visibleBotPatches)
   await publishCommunityMembersSnapshot(client, serverId, data.members, { token: original, signal })
   assert()
@@ -310,13 +306,13 @@ async function fetchAddableMembersPage(
   return {
     serverId,
     relation: "access",
-    members: data.members.map(({ id, userId, isBot, statusEmoji, statusText, addRestrictedReason }) => ({
-      id,
-      userId,
-      ...(isBot ? { isBot: true } : {}),
-      ...(statusEmoji != null ? { statusEmoji } : {}),
-      ...(statusText ? { statusText } : {}),
-      ...(addRestrictedReason ? { addRestrictedReason } : {}),
+    members: data.members.map((member) => ({
+      id: member.id,
+      userId: member.userId,
+      ...(isRowBot(member) ? { isBot: true } : {}),
+      ...(member.statusEmoji != null ? { statusEmoji: member.statusEmoji } : {}),
+      ...(member.statusText ? { statusText: member.statusText } : {}),
+      ...(member.addRestrictedReason ? { addRestrictedReason: member.addRestrictedReason } : {}),
     })),
     ...(hasMore ? { hasMore: true, cursor: data.cursor! } : {}),
     observed: true,

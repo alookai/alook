@@ -4,7 +4,7 @@ import type {
 } from "@alook/shared"
 import {
   applyTypingIndicator,
-  clearTypingIndicator,
+  clearTypingIndicatorForChannel,
   typingScopeKey,
 } from "@/lib/community/messages/typing"
 import type { TypingEventContext } from "@/lib/community/ws/handler-context"
@@ -21,7 +21,7 @@ export function handleTypingStart(
   if (!matchesFocus(event)) return
   if (getCanonicalCommunityTypingMembership(queryClient, event.channelId, userId) === false) return
   if (event.ttlMs !== undefined && event.ttlMs <= 0) {
-    clearTypingIndicator(queryClient, typingScopeKey(event, sub), userId)
+    clearTypingIndicatorForChannel(queryClient, event.channelId, userId)
     return
   }
   applyTypingIndicator(queryClient, typingScopeKey(event, sub), userId, event.name ?? null, event.ttlMs)
@@ -29,13 +29,12 @@ export function handleTypingStart(
 
 export function handleTypingStop(
   event: CommunityTypingStop,
-  { queryClient, viewerUserIdRef, matchesFocus, sub }: TypingEventContext,
+  { queryClient, viewerUserIdRef }: TypingEventContext,
 ) {
-  // Symmetric with typing.start: only clear when focused on the same
-  // target so a stop for a different DM doesn't wipe the local pill.
   const userId = event.userId
   const viewerId = viewerUserIdRef.current
   if (viewerId && userId === viewerId) return
-  if (!matchesFocus(event)) return
-  clearTypingIndicator(queryClient, typingScopeKey(event, sub), userId)
+  // Always clear both ch: and dm: scopes regardless of current focus so leaving
+  // and returning to a conversation cannot resurrect stale 30s wake typing.
+  clearTypingIndicatorForChannel(queryClient, event.channelId, userId)
 }

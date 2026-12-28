@@ -10,8 +10,14 @@ import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/an
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { DesktopPaneContext, DesktopPaneItemContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
+import { BotTasksShellSubscription } from "@/hooks/community/focused-tab-subscriptions"
 import { TasksRailTriggerView } from "@/components/community/shell/rail/tasks-rail-trigger"
-import { useBotTaskDetail, useBotTasks, useChannelBotTasksMap } from "@/hooks/community/use-bot-tasks"
+import {
+  pruneBotTasksForRemovedBots,
+  useBotTaskDetail,
+  useBotTasks,
+  useChannelBotTasksMap,
+} from "@/hooks/community/use-bot-tasks"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import type { BotsResourceResponse } from "@/lib/community/bots/bots"
@@ -2504,5 +2510,101 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(updatedExecution.querySelector('[data-slot="task-detail-held-by"]')).not.toBeNull()
     expect(updatedExecution.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
     view.unmount()
+  })
+
+  it(
+    "R2-P1-11 & R2-P1-12: clears ghost tasks without active bots, prunes removedBotIds, and keeps shell sub live",
+    async () => {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer-1")
+    const unregister = registerCommunityDbRegistry(registry)
+    const wrapper = makeWrapper(client, registry)
+    const activeBot = { id: "bot-a", name: "Alli", isActive: true }
+    const soloTask = makeTask({
+      id: "m_solo",
+      channelId: "ch_live",
+      participants: [{
+        botId: "bot-a",
+        botName: "Alli",
+        status: "running",
+        updatedAt: "2026-12-28T00:00:00.000Z",
+        createdAt: "2026-12-28T00:00:00.000Z",
+      }],
+    })
+    const sharedTask = makeTask({
+      id: "m_shared",
+      channelId: "ch_live",
+      participants: [
+        {
+          botId: "bot-a",
+          botName: "Alli",
+          status: "running",
+          updatedAt: "2026-12-28T00:00:00.000Z",
+          createdAt: "2026-12-28T00:00:00.000Z",
+        },
+        {
+          botId: "bot-b",
+          botName: "Maia",
+          status: "running",
+          updatedAt: "2026-12-28T00:00:00.000Z",
+          createdAt: "2026-12-28T00:00:00.000Z",
+        },
+      ],
+    })
+    let listTasksCalls = 0
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/community/bots") return { bots: [] }
+      if (path === "/api/community/bots/tasks") {
+        listTasksCalls += 1
+        return { tasks: [soloTask, sharedTask] }
+      }
+      return {}
+    })
+
+    try {
+      // 1. R2-P1-12: Viewer with 0 owned active bots triggers 0 /bots/tasks boot fetches via shell subscription.
+      client.setQueryData(communityKeys.bots(), { bots: [] })
+      registry.runtime.ws.actions.applyBotRuntimeSnapshot([])
+      registry.runtime.ws.actions.setHasBotTasks(true)
+      const shellSub = render(<BotTasksShellSubscription />, { wrapper })
+      const channelProbe = renderHook(() => useChannelBotTasksMap("ch_live"), { wrapper })
+      await Promise.resolve()
+      expect(listTasksCalls).toBe(0)
+      expect(channelProbe.result.current).toBeUndefined()
+
+      // 2. R2-P1-12: With an owned active bot and NO RailStatusDock mounted (Focused Tab / hidden icon),
+      // BotTasksShellSubscription fetches tasks and feeds useChannelBotTasksMap for MessageTaskPill.
+      act(() => {
+        client.setQueryData(communityKeys.bots(), { bots: [activeBot] })
+      })
+      await waitFor(() => expect(listTasksCalls).toBe(1))
+      await waitFor(() => expect(channelProbe.result.current?.size).toBe(2))
+
+      // 3. R2-P1-11: pruneBotTasksForRemovedBots removes sole-participant task and prunes shared participant.
+      act(() => {
+        expect(pruneBotTasksForRemovedBots(client, ["bot-a"])).toBe(true)
+      })
+      expect(channelProbe.result.current?.has("m_solo")).toBe(false)
+      expect(channelProbe.result.current?.get("m_shared")?.participants.map((p) => p.botId)).toEqual(["bot-b"])
+
+      // 4. R2-P1-11: Disabling the last active bot clears cached botTasks() and returns [] (zero ghost tasks).
+      const hookProbe = renderHook(() => useBotTasks({ enabled: true }), { wrapper })
+      expect(hookProbe.result.current.tasks).toHaveLength(1)
+      act(() => {
+        client.setQueryData(communityKeys.bots(), { bots: [{ ...activeBot, isActive: false }] })
+      })
+      await waitFor(() => {
+        expect(hookProbe.result.current.tasks).toEqual([])
+        expect(channelProbe.result.current).toBeUndefined()
+      })
+      expect(client.getQueryData<{ tasks: unknown[] }>(communityKeys.botTasks())?.tasks).toEqual([])
+
+      hookProbe.unmount()
+      channelProbe.unmount()
+      shellSub.unmount()
+    } finally {
+      unregister()
+      client.clear()
+    }
   })
 })
