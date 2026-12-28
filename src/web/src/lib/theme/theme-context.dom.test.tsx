@@ -123,6 +123,32 @@ describe("ThemePackProvider", () => {
     }
   })
 
+  it("updates --app-startup-background on mode switch when data-alook-style is set without a shell scope", () => {
+    document.documentElement.setAttribute("data-alook-style", "clean-warm")
+    document.documentElement.style.setProperty("--app-startup-background", "#ffffff")
+    try {
+      const view = render(
+        <ThemePackProvider>
+          <Probe />
+        </ThemePackProvider>,
+      )
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#ffffff")
+
+      mocks.theme = "dark"
+      mocks.resolvedTheme = "dark"
+      act(() => {
+        view.rerender(
+          <ThemePackProvider>
+            <Probe />
+          </ThemePackProvider>,
+        )
+      })
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#0d0f12")
+    } finally {
+      document.documentElement.removeAttribute("data-alook-style")
+    }
+  })
+
   it("bootstrap script resolves stored dark theme, ignores stale server pack storage, and replaces media-scoped theme-color metas", async () => {
     const { buildThemePackBootstrapScript } = await import("./registry-core")
     const themePackBootstrapScript = buildThemePackBootstrapScript()

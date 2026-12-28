@@ -1,6 +1,7 @@
 "use client"
 
 import type { CSSProperties } from "react"
+import { flushSync } from "react-dom"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
 import { Card } from "@/components/ui/card"
@@ -21,6 +22,7 @@ import {
   updatePersonalAppearance,
 } from "@/lib/theme/personal-appearance-compiler"
 import type { ThemeMode, ThemePackSwatchSpec } from "@/lib/theme/registry"
+import { syncThemeColorToVisibleBackground } from "@/lib/theme/registry-core"
 import {
   readCurrentRootThemeMode,
   resolveEffectiveThemeMode,
@@ -154,7 +156,12 @@ export function AppearanceSettings() {
                 data-testid={tid.appearancePresetOption(specimen.id)}
                 onClick={() => {
                   if (selected) return
-                  updatePersonalAppearance({ preset: specimen.id })
+                  flushSync(() => {
+                    updatePersonalAppearance({ preset: specimen.id })
+                  })
+                  flushSync(() => {
+                    syncThemeColorToVisibleBackground()
+                  })
                 }}
                 style={orbVars}
                 className={cn(
@@ -205,9 +212,14 @@ export function AppearanceSettings() {
           <Label id="appearance-style-label">Style</Label>
           <Tabs
             value={activeStyle}
-            onValueChange={(nextValue) =>
-              updatePersonalAppearance({ stylePack: nextValue as PersonalStylePack })
-            }
+            onValueChange={(nextValue) => {
+              flushSync(() => {
+                updatePersonalAppearance({ stylePack: nextValue as PersonalStylePack })
+              })
+              flushSync(() => {
+                syncThemeColorToVisibleBackground()
+              })
+            }}
           >
             <TabsList size="sm" aria-labelledby="appearance-style-label">
               {STYLE_OPTIONS.map((option) => (

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation"
 import { useTheme } from "next-themes"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import {
+  CLEAN_WARM_STARTUP_BACKGROUND,
   DEFAULT_THEME_PACK_ID,
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,
@@ -87,6 +88,7 @@ export function ThemePackProvider({
     readServerScopedHostActive,
   )
   const wasForcedRef = useRef(false)
+  const prevModeRef = useRef<ThemeMode | null>(null)
 
   // Personal shell always stays on the default theme pack (Light / Dark / System);
   // server themes are scoped exclusively inside ThemeScopeProvider per server.
@@ -133,10 +135,23 @@ export function ThemePackProvider({
     }
     wasForcedRef.current = modeForced
 
+    const prevMode = prevModeRef.current
+    prevModeRef.current = effectiveMode
     const prevStartupBg = root.style.getPropertyValue("--app-startup-background")
-    const nextStartupBg = isAppRoute && style && prevStartupBg
-      ? prevStartupBg
-      : activePack.startupBackground[effectiveMode]
+    const modeFallbackBg =
+      style === "clean-warm"
+        ? CLEAN_WARM_STARTUP_BACKGROUND[effectiveMode]
+        : activePack.startupBackground[effectiveMode]
+    const prevModeFallbackBg =
+      prevMode === null
+        ? null
+        : style === "clean-warm"
+          ? CLEAN_WARM_STARTUP_BACKGROUND[prevMode]
+          : activePack.startupBackground[prevMode]
+    const nextStartupBg =
+      isAppRoute && style && prevStartupBg && (prevMode === effectiveMode || prevStartupBg !== prevModeFallbackBg)
+        ? prevStartupBg
+        : modeFallbackBg
     root.style.setProperty("--app-startup-background", nextStartupBg)
 
     if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {

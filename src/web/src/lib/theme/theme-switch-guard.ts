@@ -1,10 +1,16 @@
 "use client"
 
-import { THEME_SWITCHING_ATTR } from "./registry-core"
+import {
+  THEME_SWITCHING_ATTR,
+  clearThemeViewTransitionState,
+  isThemeViewTransitionActive,
+  notifyThemeViewTransitionSettled,
+  releaseActiveThemeViewTransitionToken,
+  setActiveThemeViewTransitionToken,
+} from "./registry-core"
 
 let switchGuardRaf1: number | null = null
 let switchGuardRaf2: number | null = null
-let activeViewTransitionToken: number | null = null
 
 function cancelPendingGuardRafs(): void {
   if (typeof window !== "undefined") {
@@ -22,7 +28,7 @@ function cancelPendingGuardRafs(): void {
 export function holdThemeSwitchGuardForTransition(token: number): void {
   if (typeof document === "undefined") return
   cancelPendingGuardRafs()
-  activeViewTransitionToken = token
+  setActiveThemeViewTransitionToken(token)
   document.documentElement.setAttribute(THEME_SWITCHING_ATTR, "true")
 }
 
@@ -31,11 +37,11 @@ export function holdThemeSwitchGuardForTransition(token: number): void {
  * and no concurrent double-rAF guard (e.g. style/palette switch) is pending.
  */
 export function releaseThemeSwitchGuardForTransition(token: number): void {
-  if (activeViewTransitionToken !== token) return
-  activeViewTransitionToken = null
+  if (!releaseActiveThemeViewTransitionToken(token)) return
   if (typeof document !== "undefined" && switchGuardRaf1 === null && switchGuardRaf2 === null) {
     document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
   }
+  notifyThemeViewTransitionSettled()
 }
 
 /**
@@ -52,7 +58,7 @@ export function triggerThemeSwitchTransitionGuard(): void {
     switchGuardRaf1 = null
     switchGuardRaf2 = window.requestAnimationFrame(() => {
       switchGuardRaf2 = null
-      if (activeViewTransitionToken === null) {
+      if (!isThemeViewTransitionActive()) {
         root.removeAttribute(THEME_SWITCHING_ATTR)
       }
     })
@@ -61,7 +67,7 @@ export function triggerThemeSwitchTransitionGuard(): void {
 
 export function resetThemeSwitchGuardForTest(): void {
   cancelPendingGuardRafs()
-  activeViewTransitionToken = null
+  clearThemeViewTransitionState()
   if (typeof document !== "undefined") {
     document.documentElement.removeAttribute(THEME_SWITCHING_ATTR)
   }

@@ -183,10 +183,14 @@ it("runs circular ripple View Transition on pointer click and button-center fall
     })
     expect(document.documentElement.getAttribute(THEME_SWITCHING_ATTR)).toBe("true")
     await Promise.resolve()
-    const expectedPointerR = Math.hypot(
-      Math.max(200, window.innerWidth - 200),
-      Math.max(150, window.innerHeight - 150),
-    )
+    const vw = Math.max(window.innerWidth, document.documentElement.clientWidth)
+    const vh = Math.max(window.innerHeight, document.documentElement.clientHeight)
+    const expectedPointerR = Math.ceil(
+      Math.hypot(
+        Math.max(200, vw - 200),
+        Math.max(150, vh - 150),
+      ),
+    ) + 1
     expect(animateMock).toHaveBeenCalledWith(
       {
         clipPath: [
@@ -197,6 +201,7 @@ it("runs circular ripple View Transition on pointer click and button-center fall
       {
         duration: 450,
         easing: "ease-in",
+        fill: "both",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -224,10 +229,12 @@ it("runs circular ripple View Transition on pointer click and button-center fall
     await Promise.resolve()
     const cx = 160
     const cy = 110
-    const expectedCenterR = Math.hypot(
-      Math.max(cx, window.innerWidth - cx),
-      Math.max(cy, window.innerHeight - cy),
-    )
+    const expectedCenterR = Math.ceil(
+      Math.hypot(
+        Math.max(cx, vw - cx),
+        Math.max(cy, vh - cy),
+      ),
+    ) + 1
     expect(animateMock).toHaveBeenCalledWith(
       {
         clipPath: [
@@ -238,6 +245,7 @@ it("runs circular ripple View Transition on pointer click and button-center fall
       {
         duration: 450,
         easing: "ease-in",
+        fill: "both",
         pseudoElement: "::view-transition-new(root)",
       },
     )
@@ -432,4 +440,22 @@ it("keeps Text size options proportional on mobile so Extra Large never overflow
     expect(tab.className).toContain("max-sm:group-data-[size=sm]/tabs-list:px-1")
   }
   view.unmount()
+})
+
+it("synchronously flushes --app-edge-fade-color on Style and Palette switches", () => {
+  document.body.style.backgroundColor = "rgb(255, 255, 255)"
+  document.body.style.removeProperty("--app-edge-fade-color")
+  const view = render(<AppearanceSettings />)
+  try {
+    fireEvent.click(screen.getByTestId(tid.appearanceStyleOption("clean-warm")))
+    expect(document.body.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(255, 255, 255)")
+
+    document.body.style.backgroundColor = "rgb(245, 240, 232)"
+    fireEvent.click(screen.getByTestId(tid.appearancePresetOption("terracotta")))
+    expect(document.body.style.getPropertyValue("--app-edge-fade-color")).toBe("rgb(245, 240, 232)")
+  } finally {
+    view.unmount()
+    document.body.style.backgroundColor = ""
+    document.body.style.removeProperty("--app-edge-fade-color")
+  }
 })

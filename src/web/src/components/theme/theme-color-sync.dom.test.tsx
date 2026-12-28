@@ -235,3 +235,43 @@ it("ignores non-theme script/preload head injections and body attribute mutation
   script.remove();
   preload.remove();
 });
+
+it("breaks the self-referential body edge-var loop on community shell fallback and preserves transparent fallback", () => {
+  document.documentElement.setAttribute("data-community-shell-active", "true");
+  document.body.style.setProperty("--app-edge-fade-color", "rgb(250, 246, 238)");
+  const meta = document.createElement("meta");
+  meta.name = "theme-color";
+  meta.content = "rgb(250, 246, 238)";
+  document.head.appendChild(meta);
+
+  const readStyle = ((el: Element) => {
+    if (el === document.body) {
+      const edge = document.body.style.getPropertyValue("--app-edge-fade-color");
+      return { backgroundColor: edge || "rgb(13, 13, 13)" } as CSSStyleDeclaration;
+    }
+    return getComputedStyle(el);
+  }) as typeof getComputedStyle;
+
+  try {
+    syncThemeColorToVisibleBackground(document, readStyle);
+    expect(edgeColor()).toBe("rgb(13, 13, 13)");
+    expect(color()).toBe("rgb(13, 13, 13)");
+
+    // Second call with unchanged computed body color re-restores inline var without re-dispatching.
+    const notified = vi.fn();
+    publicationListeners.push(notified);
+    window.addEventListener("alook:theme-color-change", notified);
+    syncThemeColorToVisibleBackground(document, readStyle);
+    expect(edgeColor()).toBe("rgb(13, 13, 13)");
+    expect(notified).not.toHaveBeenCalled();
+
+    // Transparent body restores previous edge-fade color cleanly.
+    const transparentRead = (
+      () => ({ backgroundColor: "transparent" } as CSSStyleDeclaration)
+    ) as typeof getComputedStyle;
+    syncThemeColorToVisibleBackground(document, transparentRead);
+    expect(edgeColor()).toBe("rgb(13, 13, 13)");
+  } finally {
+    document.documentElement.removeAttribute("data-community-shell-active");
+  }
+});

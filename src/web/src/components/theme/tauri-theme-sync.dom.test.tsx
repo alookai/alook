@@ -16,6 +16,11 @@ vi.mock("@alook/shared/mode", () => ({
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: mocks.theme }) }))
 
 import { readTauriWindowBackground, resetTauriSplashscreenSyncForTest, TauriThemeSync } from "./tauri-theme-sync"
+import {
+  holdThemeSwitchGuardForTransition,
+  releaseThemeSwitchGuardForTransition,
+  resetThemeSwitchGuardForTest,
+} from "@/lib/theme/theme-switch-guard"
 
 let meta: HTMLMetaElement
 let pixels: number[]
@@ -42,7 +47,9 @@ beforeEach(() => {
 
 afterEach(() => {
   meta.remove()
+  document.documentElement.classList.remove("dark", "light")
   document.body.style.removeProperty("--app-edge-fade-color")
+  resetThemeSwitchGuardForTest()
   vi.restoreAllMocks()
 })
 
@@ -115,6 +122,51 @@ describe("desktop published surface synchronization", () => {
     if (mode === "unresolved") mocks.theme = undefined
     await mount()
     await act(async () => { window.dispatchEvent(new Event("alook:theme-color-change")) })
+    expect(mocks.invoke).not.toHaveBeenCalled()
+  })
+
+  it("defers set_window_theme while a View Transition is active and flushes once on settle", async () => {
+    const view = await mount()
+    mocks.invoke.mockClear()
+
+    // Start active View Transition: rerender + color-change must emit 0 mid-ripple IPC calls.
+    holdThemeSwitchGuardForTransition(42)
+    document.documentElement.classList.remove("light")
+    document.documentElement.classList.add("dark")
+    mocks.theme = "dark"
+    document.body.style.setProperty("--app-edge-fade-color", "rgb(13, 13, 13)")
+    pixels = [13, 13, 13, 255]
+    await act(async () => {
+      view.rerender(<TauriThemeSync />)
+      window.dispatchEvent(new Event("alook:theme-color-change"))
+    })
+    expect(mocks.invoke).not.toHaveBeenCalled()
+
+    // Settling the View Transition flushes once with the final dark payload.
+    await act(async () => { releaseThemeSwitchGuardForTransition(42) })
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["set_window_theme", { dark: true, background: [13, 13, 13] }],
+    ])
+
+    // Switching back to light via classList overrides a stale dark closure on color-change.
+    mocks.invoke.mockClear()
+    holdThemeSwitchGuardForTransition(43)
+    document.documentElement.classList.remove("dark")
+    document.documentElement.classList.add("light")
+    document.body.style.setProperty("--app-edge-fade-color", "rgb(250, 246, 238)")
+    pixels = [250, 246, 238, 255]
+    await act(async () => { window.dispatchEvent(new Event("alook:theme-color-change")) })
+    expect(mocks.invoke).not.toHaveBeenCalled()
+    await act(async () => { releaseThemeSwitchGuardForTransition(43) })
+    expect(mocks.invoke.mock.calls).toEqual([
+      ["set_window_theme", { dark: false, background: [250, 246, 238] }],
+    ])
+
+    // A second deferred settle with the exact same payload is deduplicated.
+    mocks.invoke.mockClear()
+    holdThemeSwitchGuardForTransition(44)
+    await act(async () => { window.dispatchEvent(new Event("alook:theme-color-change")) })
+    await act(async () => { releaseThemeSwitchGuardForTransition(44) })
     expect(mocks.invoke).not.toHaveBeenCalled()
   })
 })
