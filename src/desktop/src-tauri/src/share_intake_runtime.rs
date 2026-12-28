@@ -16,6 +16,10 @@ pub struct ShareInState {
 }
 
 fn intake_root(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(target_os = "ios")]
+    if let Some(group_root) = tauri_plugin_file_save::ios_app_group_share_intake_dir() {
+        return Ok(group_root);
+    }
     Ok(app
         .path()
         .app_cache_dir()
@@ -36,7 +40,20 @@ pub fn setup(app: &AppHandle) {
             eprintln!("share intake listener registration unavailable");
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        use crate::share_intake::is_share_in_deep_link;
+        use tauri_plugin_deep_link::DeepLinkExt;
+
+        let handle = app.clone();
+        app.deep_link().on_open_url(move |event| {
+            if event.urls().iter().any(is_share_in_deep_link) {
+                notify_if_pending(&handle);
+            }
+        });
+        notify_if_pending(app);
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let _ = app;
 }
 

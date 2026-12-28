@@ -12,6 +12,9 @@ EXPECTED_ASSOCIATED_DOMAINS = [
     "applinks:auth.alook.ai",
     "webcredentials:auth.alook.ai",
 ]
+EXPECTED_APP_GROUPS = ["group.ai.alook.ios"]
+EXPECTED_SHARE_EXT_BUNDLE_ID = "ai.alook.ios.share-extension"
+EXPECTED_SHARE_EXT_POINT = "com.apple.share-services"
 EXPECTED_APP_BOUND_DOMAINS = ["localhost", "alook.ai", "alook.page"]
 EXPECTED_ORIENTATIONS = ["UIInterfaceOrientationPortrait"]
 EXPECTED_IPAD_ORIENTATIONS = [
@@ -70,6 +73,61 @@ def load_ipa_privacy_manifest(ipa_path: Path) -> dict:
     return data
 
 
+def load_ipa_share_ext_plist(ipa_path: Path, filename: str) -> dict:
+    suffix = f".app/PlugIns/AlookShareExtension.appex/{filename}"
+    with zipfile.ZipFile(ipa_path, "r") as archive:
+        candidates = [
+            name
+            for name in archive.namelist()
+            if name.startswith("Payload/")
+            and name.endswith(suffix)
+            and name.count("/") == 4
+        ]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Expected exactly one Payload/*{suffix} in {ipa_path}, found {candidates}"
+            )
+        data = plistlib.loads(archive.read(candidates[0]))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected plist dictionary in {ipa_path}:{candidates[0]}")
+    return data
+
+
+def verify_share_extension(
+    ext_info: dict,
+    ext_privacy: dict,
+    packaged_info: dict,
+) -> None:
+    assert ext_info["CFBundleIdentifier"] == EXPECTED_SHARE_EXT_BUNDLE_ID
+    expected_version = packaged_info.get("CFBundleShortVersionString")
+    assert isinstance(expected_version, str) and expected_version
+    assert ext_info["CFBundleShortVersionString"] == expected_version
+
+    ns_ext = ext_info["NSExtension"]
+    assert isinstance(ns_ext, dict)
+    assert ns_ext["NSExtensionPointIdentifier"] == EXPECTED_SHARE_EXT_POINT
+    attrs = ns_ext["NSExtensionAttributes"]
+    assert isinstance(attrs, dict)
+    rule = attrs["NSExtensionActivationRule"]
+    assert isinstance(rule, dict) and len(rule) > 0
+
+    assert ext_privacy.get("NSPrivacyTracking") is False
+    tracking_domains = ext_privacy.get("NSPrivacyTrackingDomains")
+    assert isinstance(tracking_domains, list) and len(tracking_domains) == 0
+    collected = ext_privacy.get("NSPrivacyCollectedDataTypes")
+    assert isinstance(collected, list) and len(collected) == 0
+    accessed_apis = ext_privacy.get("NSPrivacyAccessedAPITypes")
+    assert isinstance(accessed_apis, list) and len(accessed_apis) > 0
+    for api_entry in accessed_apis:
+        assert isinstance(api_entry, dict)
+        api_type = api_entry.get("NSPrivacyAccessedAPIType")
+        assert isinstance(api_type, str) and api_type
+        assert api_type != "NSPrivacyAccessedAPICategoryUserDefaults"
+        reasons = api_entry.get("NSPrivacyAccessedAPITypeReasons")
+        assert isinstance(reasons, list) and len(reasons) > 0
+        assert all(isinstance(reason, str) and reason for reason in reasons)
+
+
 def verify_privacy_manifest(manifest: dict) -> None:
     assert manifest.get("NSPrivacyTracking") is False
     tracking_domains = manifest.get("NSPrivacyTrackingDomains")
@@ -115,12 +173,15 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
     source_info = load_plist(source_info_path)
     packaged_info = load_ipa_info_plist(ipa_path)
     privacy_manifest = load_ipa_privacy_manifest(ipa_path)
+    share_ext_info = load_ipa_share_ext_plist(ipa_path, "Info.plist")
+    share_ext_privacy = load_ipa_share_ext_plist(ipa_path, "PrivacyInfo.xcprivacy")
 
     try:
         assert (
             entitlements["com.apple.developer.associated-domains"]
             == EXPECTED_ASSOCIATED_DOMAINS
         )
+        assert entitlements["com.apple.security.application-groups"] == EXPECTED_APP_GROUPS
         assert entitlements["aps-environment"] == "$(APS_ENVIRONMENT)"
 
         assert source_info["CFBundleIdentifier"] == "$(PRODUCT_BUNDLE_IDENTIFIER)"
@@ -142,6 +203,7 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
         ]
 
         verify_privacy_manifest(privacy_manifest)
+        verify_share_extension(share_ext_info, share_ext_privacy, packaged_info)
     except (AssertionError, KeyError):
         print(
             "Actual entitlements:",
@@ -175,6 +237,16 @@ def verify(entitlements_path: Path, source_info_path: Path, ipa_path: Path) -> N
         print(
             "Actual packaged PrivacyInfo.xcprivacy:",
             json.dumps(privacy_manifest, default=str, sort_keys=True),
+            file=sys.stderr,
+        )
+        print(
+            "Actual Share Extension Info.plist:",
+            json.dumps(share_ext_info, default=str, sort_keys=True),
+            file=sys.stderr,
+        )
+        print(
+            "Actual Share Extension PrivacyInfo.xcprivacy:",
+            json.dumps(share_ext_privacy, default=str, sort_keys=True),
             file=sys.stderr,
         )
         raise

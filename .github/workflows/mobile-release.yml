@@ -120,19 +120,15 @@ jobs:
           IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
+          IOS_SHARE_EXTENSION_MOBILE_PROVISION: ${{ secrets.IOS_SHARE_EXTENSION_MOBILE_PROVISION }}
         run: |
           set -euo pipefail
           umask 077
           certificate_path=$(mktemp "$RUNNER_TEMP/alook-ios-certificate.XXXXXX")
-          profile_source=$(mktemp "$RUNNER_TEMP/alook-ios-profile.XXXXXX")
-          profile_plist=$(mktemp "$RUNNER_TEMP/alook-ios-profile-plist.XXXXXX")
           keychain_path="$RUNNER_TEMP/alook-ios-signing.keychain-db"
           keychain_password=$(openssl rand -hex 24)
 
           printf '%s' "$IOS_CERTIFICATE" | base64 --decode > "$certificate_path"
-          printf '%s' "$IOS_MOBILE_PROVISION" | base64 --decode > "$profile_source"
-          security cms -D -i "$profile_source" > "$profile_plist"
-          profile_uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")
 
           runner_user=$(id -un)
           runner_home=$(dscl . -read "/Users/$runner_user" NFSHomeDirectory | awk '{print $2}')
@@ -142,7 +138,27 @@ jobs:
           esac
           profile_dir="$runner_home/Library/MobileDevice/Provisioning Profiles"
           mkdir -p "$profile_dir"
-          install -m 600 "$profile_source" "$profile_dir/$profile_uuid.mobileprovision"
+
+          install_profile() {
+            local encoded="$1"
+            local label="$2"
+            local profile_source
+            local profile_plist
+            local profile_uuid
+            test -n "$encoded" || { echo "Missing provisioning profile: $label" >&2; exit 1; }
+            profile_source=$(mktemp "$RUNNER_TEMP/alook-ios-${label}.XXXXXX")
+            profile_plist=$(mktemp "$RUNNER_TEMP/alook-ios-${label}-plist.XXXXXX")
+            printf '%s' "$encoded" | base64 --decode > "$profile_source"
+            security cms -D -i "$profile_source" > "$profile_plist"
+            profile_uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")
+            install -m 600 "$profile_source" "$profile_dir/$profile_uuid.mobileprovision"
+          }
+
+          install_profile "$IOS_MOBILE_PROVISION" "host"
+          install_profile "$IOS_SHARE_EXTENSION_MOBILE_PROVISION" "share-extension"
+
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" \
+            src-tauri/gen/apple/AlookShareExtension/Info.plist
 
           security create-keychain -p "$keychain_password" "$keychain_path"
           security set-keychain-settings -lut 21600 "$keychain_path"
@@ -220,6 +236,9 @@ jobs:
                   "applinks:auth.alook.ai",
                   "webcredentials:auth.alook.ai",
               ]
+              assert entitlements["com.apple.security.application-groups"] == [
+                  "group.ai.alook.ios",
+              ]
               assert entitlements["aps-environment"] == "production"
           except (AssertionError, KeyError):
               print(
@@ -243,6 +262,54 @@ jobs:
           test "$tauri_version" = "$package_version"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Info.plist")" = "$tauri_version"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app_path/Info.plist")" = "$GITHUB_RUN_NUMBER"
+
+          ext_path="$app_path/PlugIns/AlookShareExtension.appex"
+          test -d "$ext_path"
+          codesign --verify --strict --verbose=2 "$ext_path"
+          ext_entitlements_path="$extract_dir/signed-share-ext-entitlements.plist"
+          codesign -d --entitlements :- "$ext_path" > "$ext_entitlements_path"
+          python3 - "$ext_path/Info.plist" "$ext_entitlements_path" \
+            "$tauri_version" "$GITHUB_RUN_NUMBER" <<'PY'
+          import json
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as info_file:
+              ext_info = plistlib.load(info_file)
+          with open(sys.argv[2], "rb") as entitlements_file:
+              ext_entitlements = plistlib.load(entitlements_file)
+          expected_short_version = sys.argv[3]
+          expected_bundle_version = sys.argv[4]
+
+          try:
+              assert ext_info["CFBundleIdentifier"] == "ai.alook.ios.share-extension"
+              assert ext_info["CFBundleShortVersionString"] == expected_short_version
+              assert ext_info["CFBundleVersion"] == expected_bundle_version
+              ns_ext = ext_info["NSExtension"]
+              assert ns_ext["NSExtensionPointIdentifier"] == "com.apple.share-services"
+              rule = ns_ext["NSExtensionAttributes"]["NSExtensionActivationRule"]
+              assert isinstance(rule, dict) and len(rule) > 0
+              assert (
+                  ext_entitlements["application-identifier"]
+                  == "5RF24VHDQB.ai.alook.ios.share-extension"
+              )
+              assert ext_entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
+              assert ext_entitlements["com.apple.security.application-groups"] == [
+                  "group.ai.alook.ios",
+              ]
+          except (AssertionError, KeyError):
+              print(
+                  "Actual Share Extension Info.plist:",
+                  json.dumps(ext_info, default=str, sort_keys=True),
+                  file=sys.stderr,
+              )
+              print(
+                  "Actual Share Extension entitlements:",
+                  json.dumps(ext_entitlements, default=str, sort_keys=True),
+                  file=sys.stderr,
+              )
+              raise
+          PY
 
       - name: Upload signed IPA artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

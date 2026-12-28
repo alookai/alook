@@ -584,3 +584,19 @@ export function formatDryRunSummary({
     "[dry-run] No files were modified and no git write commands were run.",
   ].join("\n");
 }
+
+export function updateIosProjectShortVersion(projectYaml, version) {
+  const match = projectYaml.match(/^\s*CFBundleShortVersionString:\s*(\S+)\s*$/m);
+  if (!match) {
+    throw new Error("CFBundleShortVersionString is missing from the generated iOS project");
+  }
+  let count = 0;
+  const content = projectYaml.replace(
+    /^(\s*CFBundleShortVersionString:\s*)\S+\s*$/gm,
+    (_, prefix) => {
+      count += 1;
+      return `${prefix}${version}`;
+    },
+  );
+  return { content, previousVersion: match[1], count };
+}

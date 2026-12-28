@@ -12,6 +12,7 @@ import {
   formatChangelogJson,
   formatDryRunSummary,
   planBumpRelease,
+  updateIosProjectShortVersion,
 } from "./bump-version-lib.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -124,18 +125,12 @@ files.push(tauriConfPath);
 console.log(`  tauri.conf.json: ${oldTauriVersion} → ${version}`);
 
 const iosProjectPath = join(ROOT, "src/desktop/src-tauri/gen/apple/project.yml");
-let iosProject = readFileSync(iosProjectPath, "utf8");
-const oldIosVersionMatch = iosProject.match(/^\s*CFBundleShortVersionString:\s*(\S+)\s*$/m);
-if (!oldIosVersionMatch) {
-  throw new Error("CFBundleShortVersionString is missing from the generated iOS project");
-}
-iosProject = iosProject.replace(
-  /^(\s*CFBundleShortVersionString:\s*)\S+\s*$/m,
-  `$1${version}`,
-);
-writeFileSync(iosProjectPath, iosProject);
+const iosProjectUpdate = updateIosProjectShortVersion(readFileSync(iosProjectPath, "utf8"), version);
+writeFileSync(iosProjectPath, iosProjectUpdate.content);
 files.push(iosProjectPath);
-console.log(`  iOS CFBundleShortVersionString: ${oldIosVersionMatch[1]} → ${version}`);
+console.log(
+  `  iOS CFBundleShortVersionString: ${iosProjectUpdate.previousVersion} → ${version} (${iosProjectUpdate.count})`,
+);
 
 const cargoTomlPath = join(ROOT, "src/desktop/src-tauri/Cargo.toml");
 let cargoToml = readFileSync(cargoTomlPath, "utf8");

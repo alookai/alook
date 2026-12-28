@@ -21,10 +21,16 @@ let package = Package(
       path: "Sources",
       linkerSettings: [
         .linkedFramework("CryptoKit"),
+        .linkedFramework("ImageIO"),
         .linkedFramework("Photos"),
         .linkedFramework("UIKit"),
         .linkedFramework("UniformTypeIdentifiers"),
       ]
+    ),
+    .testTarget(
+      name: "FileSavePluginTests",
+      dependencies: [.byName(name: "tauri-plugin-file-save")],
+      path: "Tests/FileSavePluginTests"
     )
   ]
 )
