@@ -467,9 +467,15 @@ test('collectMessageListScalingSnapshot scopes DOM nodes to message scroller so 
 
 test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while desktop scenarios stay strict and WARM_SWITCH_SKELETON_SELECTOR excludes preview internals', () => {
   assert.equal(alookConfig.trace.forcedLayoutTotalMaxMs, 42)
-  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('mobile_viewport_navigation'), 340)
-  assert.deepEqual(alookConfig.trace.loafForcedLayoutBudgets.get('mobile_viewport_navigation'), { warnMs: 80, errorMs: 90 })
-  assert.deepEqual(alookConfig.trace.loafInpBudgets.get('mobile_viewport_navigation'), { warnMs: 430, errorMs: 520 })
+  assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.get('mobile_viewport_navigation'), 280)
+  assert.deepEqual(
+    alookConfig.trace.loafForcedLayoutBudgets.get('mobile_viewport_navigation'),
+    { warnMs: 50, errorMs: 60 },
+  )
+  assert.deepEqual(
+    alookConfig.trace.loafInpBudgets.get('mobile_viewport_navigation'),
+    { warnMs: 420, errorMs: 490 },
+  )
   assert.equal(alookConfig.trace.forcedLayoutTotalBudgets.has('warm_channel_switch'), false)
   assert.equal(alookConfig.trace.loafInpBudgets.has('warm_channel_switch'), false)
   assert.match(WARM_SWITCH_SKELETON_SELECTOR, /:not\(\[data-html-preview\] \[data-slot="skeleton"\]\)/)
@@ -478,7 +484,7 @@ test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while deskt
     scenario: 'mobile_viewport_navigation',
     totalDomNodes: 1200,
     options: alookConfig.trace,
-    loafEntries: [{ duration: 476, blockingDuration: 426, scripts: [] }],
+    loafEntries: [{ duration: 450, blockingDuration: 400, scripts: [] }],
   })
   assert.deepEqual(jitterWarn.hazards.map(h => [h.ruleId, h.severity]), [
     ['runtime-loaf-inp-breach', 'warning'],
@@ -488,7 +494,7 @@ test('mobile_viewport_navigation has calibrated 4x CPU trace budgets while deskt
     scenario: 'mobile_viewport_navigation',
     totalDomNodes: 1200,
     options: alookConfig.trace,
-    loafEntries: [{ duration: 525, blockingDuration: 475, scripts: [] }],
+    loafEntries: [{ duration: 495, blockingDuration: 445, scripts: [] }],
   })
   assert.deepEqual(realRegression.hazards.map(h => [h.ruleId, h.severity]), [
     ['runtime-loaf-inp-breach', 'error'],

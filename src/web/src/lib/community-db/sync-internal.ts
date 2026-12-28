@@ -689,6 +689,7 @@ export type CommunityLiveSnapshotPublication =
         requestGeneration: number
         currentRequestGeneration: number
         targetRevision: number | null
+        skipAttentionProjection?: boolean
       }
     }
 

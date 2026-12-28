@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import { openQuickSwitcher, openQuickSwitcherForNewTab, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
 import { QuickSwitcherDialog, type QuickSwitcherItem } from "./quick-switcher-dialog"
 import { QuickSwitcherPalette } from "./quick-switcher-dialog-content"
@@ -607,5 +608,70 @@ describe("QuickSwitcherDialog integration", () => {
       expect(indicator.style.transform).toBe("translate3d(0, 104px, 0)")
     })
     view.unmount()
+  })
+
+  it("emits quick_switcher.open telemetry with warm/cold target and cancels on early dismiss", async () => {
+    const analytics = captureAnalyticsBeaconEvents()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const view = render(
+      <QueryClientProvider client={client}>
+        <QuickSwitcherDialog />
+      </QueryClientProvider>,
+    )
+    try {
+      act(() => { openQuickSwitcher() })
+      await waitFor(() => {
+        expect(screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeTruthy()
+      })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      let events = (await analytics.flushAndRead()).filter((e) => e.name === "quick_switcher.open")
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        kind: "operation",
+        name: "quick_switcher.open",
+        surface: "palette",
+        outcome: "ok",
+      })
+      expect(["cold", "warm"]).toContain(events[0]?.target)
+
+      // Dismiss and reopen in new-tab mode -> surface "new_tab", target "warm" (chunk already loaded)
+      fireEvent.keyDown(window, { key: "k", metaKey: true })
+      act(() => { openQuickSwitcherForNewTab() })
+      await waitFor(() => expect(screen.getByRole("heading", { name: "New tab" })).toBeTruthy())
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      events = (await analytics.flushAndRead()).filter((e) => e.name === "quick_switcher.open")
+      expect(events).toContainEqual(expect.objectContaining({
+        kind: "operation",
+        name: "quick_switcher.open",
+        surface: "new_tab",
+        target: "warm",
+        outcome: "ok",
+      }))
+
+      // Controlled open -> close before paint cancels without emitting a bogus event
+      const controlled = render(
+        <QueryClientProvider client={client}>
+          <QuickSwitcherDialog open={false} onOpenChange={vi.fn()} />
+        </QueryClientProvider>,
+      )
+      controlled.rerender(
+        <QueryClientProvider client={client}>
+          <QuickSwitcherDialog open onOpenChange={vi.fn()} />
+        </QueryClientProvider>,
+      )
+      controlled.rerender(
+        <QueryClientProvider client={client}>
+          <QuickSwitcherDialog open={false} onOpenChange={vi.fn()} />
+        </QueryClientProvider>,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      const afterCancel = (await analytics.flushAndRead()).filter((e) => e.name === "quick_switcher.open")
+      expect(afterCancel).toHaveLength(0)
+      controlled.unmount()
+    } finally {
+      view.unmount()
+      client.clear()
+      analytics.restore()
+    }
   })
 })

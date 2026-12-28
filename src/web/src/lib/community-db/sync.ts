@@ -96,6 +96,7 @@ export type {
 
 export {
   ingestReadStateSnapshot,
+  projectConfirmedAttention,
   publishCommunityConversationReadState,
   hasAttentionScopeOptimisticFence,
   absorbPassiveUnreadBumpInMemory,

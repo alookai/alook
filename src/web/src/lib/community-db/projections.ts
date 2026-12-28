@@ -148,6 +148,7 @@ function useCollectionRows<N extends CommunityCollectionName>(
 }
 
 const EMPTY_ATTENTION_SCOPES: readonly AttentionScopeRow[] = Object.freeze([])
+const EMPTY_ATTENTION_ITEMS: readonly AttentionItemRow[] = Object.freeze([])
 const EMPTY_CHANNELS: readonly ChannelRow[] = Object.freeze([])
 function useStableIds(ids?: readonly string[]): readonly string[] | undefined {
   const key = ids === undefined ? undefined : ids.join("\0")
@@ -907,8 +908,8 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
   }, [userId, preview, profile, live, viewerId])
 }
 
-export function useAttentionScopes(): readonly AttentionScopeRow[] {
-  const { data } = useCollectionQuery("attentionScopes")
+export function useAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
+  const { data } = useCollectionQuery("attentionScopes", undefined, enabled)
   return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
@@ -922,9 +923,9 @@ export function useDmAttentionScopes(enabled = true): readonly AttentionScopeRow
   return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
 }
 
-export function useAttentionItems(): readonly AttentionItemRow[] {
-  const { data } = useCollectionQuery("attentionItems")
-  return data ?? []
+export function useAttentionItems(enabled = true): readonly AttentionItemRow[] {
+  const { data } = useCollectionQuery("attentionItems", undefined, enabled)
+  return data ?? EMPTY_ATTENTION_ITEMS
 }
 
 export function useChannelRefDirectoryProjection(): ChannelRefDirectory | undefined {

@@ -32,6 +32,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaRoot, ScrollAreaViewport, ScrollAreaContent, ScrollBar } from "@/components/ui/scroll-area"
 import { useDms } from "@/hooks/community/use-dms"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { useDeferredOptionScroll, useProgressiveRenderLimit } from "@/hooks/use-deferred-mount"
 import { useSlidingListIndicator } from "@/hooks/use-sliding-list-indicator"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
@@ -857,6 +858,7 @@ export function QuickSwitcherDialogContent({
   openInNewTab?: boolean
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
+  useFinishAnalyticsTimerOnPaint("quick_switcher.open", open && rendered, openInNewTab ? "new_tab" : "palette")
   const existingQueryClient = useContext(QueryClientContext)
   const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
   const body = (

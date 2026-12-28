@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useCallback, useContext, useMemo, useState } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
+import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { dmHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
@@ -46,6 +47,7 @@ function MeDmSidebar({
   routeDmId: string | null
   onShowMachines: () => void
 }) {
+  const queryClient = useContext(QueryClientContext)
   const communityRuntime = useCommunityRuntime()
   const {
     dms,
@@ -78,9 +80,9 @@ function MeDmSidebar({
 
   const enterDm = useCallback((id: string) => {
     const href = dmHref(id)
-    if (pathname !== href) startAnalyticsTimer("nav", "channel.switch", { surface: "dm", matchId: id })
+    if (pathname !== href) startChannelSwitchTimer(queryClient, "dm", id, { kind: "dm" })
     communityRuntime.ui.get().uiHandlers.navigatePath?.(href)
-  }, [communityRuntime.ui, pathname])
+  }, [communityRuntime.ui, pathname, queryClient])
 
   const onShowFriends = useCallback(() => {
     communityRuntime.ui.actions.setCurrentChannelId(null)

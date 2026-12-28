@@ -1,7 +1,35 @@
 "use client"
 
-import { useEffect, useRef } from "react"
-import { finishAnalyticsTimer, trackAnalyticsEvent } from "@/lib/analytics-foundation"
+import { useEffect, useLayoutEffect, useRef } from "react"
+import {
+  cancelAnalyticsTimer,
+  finishAnalyticsTimer,
+  startAnalyticsTimer,
+  trackAnalyticsEvent,
+  type AnalyticsTimerMeta,
+} from "@/lib/analytics-foundation"
+
+export function useAnalyticsOpenTimer(
+  key: string,
+  open: boolean,
+  meta?: AnalyticsTimerMeta,
+  enabled = true,
+): void {
+  const prev = useRef(false)
+  const surface = meta?.surface
+  const target = meta?.target
+  useLayoutEffect(() => {
+    if (!enabled) {
+      if (prev.current) cancelAnalyticsTimer(key)
+      prev.current = false
+      return
+    }
+    if (open && !prev.current) startAnalyticsTimer(key, key, { surface, target })
+    else if (!open && prev.current) cancelAnalyticsTimer(key)
+    prev.current = open
+  }, [enabled, key, open, surface, target])
+  useLayoutEffect(() => () => { if (enabled) cancelAnalyticsTimer(key) }, [enabled, key])
+}
 
 export function useFinishAnalyticsTimerOnPaint(key: string, ready: boolean, depKey?: string, options?: { outcome?: "ok" | "error"; errorCode?: string; matchId?: string }): void {
   const outcome = options?.outcome, errorCode = options?.errorCode, matchId = options?.matchId

@@ -513,13 +513,19 @@ describe("useDesktopTabs", () => {
       }))
 
       act(() => { result.current.selectTab(dmTab.id) })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "dm-a" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+        surface: "desktop_tab", target: "cold", matchId: "dm-a",
+      })
 
       act(() => { result.current.selectTab(channelTab.id) })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c2" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+        surface: "desktop_tab", target: "cold", matchId: "c2",
+      })
 
       act(() => { result.current.selectHome() })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c1" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+        surface: "desktop_tab", target: "cold", matchId: "c1",
+      })
 
       startSpy.mockClear()
       act(() => { result.current.selectTab(friendsTab.id) })
@@ -529,12 +535,16 @@ describe("useDesktopTabs", () => {
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }))
       })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "dm-a" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+        surface: "desktop_tab", target: "cold", matchId: "dm-a",
+      })
 
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true, bubbles: true, cancelable: true }))
       })
-      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", { surface: "desktop_tab", matchId: "c2" })
+      expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+        surface: "desktop_tab", target: "cold", matchId: "c2",
+      })
     } finally {
       startSpy.mockRestore()
       analytics.resetAnalyticsFoundationForTests()

@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement, useEffect } from "react"
 import { renderToReadableStream } from "react-dom/server.browser"
 import { hydrateRoot } from "react-dom/client"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { RemoteIdentityImage } from "@/components/remote-image/remote-image"
+import { communityKeys } from "@/lib/query-keys"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
 
 const mocks = vi.hoisted(() => ({
@@ -14,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
   navigate: vi.fn(),
+  dmSidebarProps: null as Record<string, unknown> | null,
 }))
 vi.mock("./community-route-context", () => ({
   useCommunityRouteFrame: () => ({ frame: {
@@ -53,10 +56,15 @@ vi.mock("@/hooks/community/mutations/dm", () => ({
   usePinDm: () => ({ mutate: vi.fn() }),
 }))
 vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
-  DmSidebar: ({ dms, activeDm }: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => <aside data-testid="dm-sidebar-mock" data-active-dm={activeDm ?? ""}>
-    <input aria-label="Sidebar state" defaultValue="retained" />
-    <RemoteIdentityImage src={dms[0].avatar} identityKey={dms[0].userId} alt="Peer" />
-  </aside>,
+  DmSidebar: (props: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => {
+    mocks.dmSidebarProps = props as unknown as Record<string, unknown>
+    return (
+      <aside data-testid="dm-sidebar-mock" data-active-dm={props.activeDm ?? ""}>
+        <input aria-label="Sidebar state" defaultValue="retained" />
+        <RemoteIdentityImage src={props.dms[0].avatar} identityKey={props.dms[0].userId} alt="Peer" />
+      </aside>
+    )
+  },
 }))
 vi.mock("./community-me-routes-bundle", async () => ({
   MeSidebar: (await import("./me-sidebar")).MeSidebar,
@@ -205,6 +213,64 @@ it("renders full-height DmSidebar on Home and legacy work redirect routes withou
   view.rerender(<DmSidebarSlot href="/c/me/dm-a" routeCommitted />)
   expect(view.getByTestId("dm-sidebar-mock")).toHaveAttribute("data-active-dm", "dm-a")
   expect(view.queryByRole("tab")).toBeNull()
+})
+
+it("arms warm/cold channel.switch telemetry on DM pick and wires MeSidebar navigation actions", async () => {
+  const analytics = await import("@/lib/analytics-foundation")
+  const startSpy = vi.spyOn(analytics, "startAnalyticsTimer")
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(communityKeys.dmMessages("dm-warm"), { pages: [{ messages: [] }], pageParams: [] })
+  mocks.scope = "me"
+  const view = render(
+    <QueryClientProvider client={client}>
+      <DmSidebarSlot href="/c/me/dm-a" routeCommitted />
+    </QueryClientProvider>,
+  )
+  try {
+    expect(await view.findByTestId("dm-sidebar-mock")).toBeInTheDocument()
+    const props = mocks.dmSidebarProps as {
+      onPickDm: (id: string) => void
+      onShowFriends: () => void
+      onNewFriend: () => void
+      onShowMachines: () => void
+      onShowBots: () => void
+      onShowPrivacy: () => void
+      onShowSchedule: () => void
+    }
+    props.onPickDm("dm-cold")
+    expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+      surface: "dm",
+      target: "cold",
+      matchId: "dm-cold",
+    })
+    props.onPickDm("dm-warm")
+    expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
+      surface: "dm",
+      target: "warm",
+      matchId: "dm-warm",
+    })
+    startSpy.mockClear()
+    props.onPickDm("dm-a")
+    expect(startSpy).not.toHaveBeenCalled()
+
+    props.onShowFriends()
+    props.onNewFriend()
+    props.onShowMachines()
+    props.onShowBots()
+    props.onShowPrivacy()
+    props.onShowSchedule()
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/friends")
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/friends?tab=new")
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/machines")
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/bots")
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/privacy")
+    expect(mocks.navigate).toHaveBeenCalledWith("/c/me/schedule")
+  } finally {
+    view.unmount()
+    startSpy.mockRestore()
+    analytics.resetAnalyticsFoundationForTests()
+    client.clear()
+  }
 })
 
 it("recovers a rejecting MeSidebar via Try again and via navigating away and back", async () => {

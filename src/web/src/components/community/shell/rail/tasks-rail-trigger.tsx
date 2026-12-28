@@ -5,6 +5,7 @@ import { TASK_RAIL_GLYPH_CLASS } from "@/components/community/tasks/task-status-
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
+import { useCommunityPreviewNavigation } from "../community-preview-navigation"
 import {
   countOpenBotTasks,
   isTaskBlockedByViewer,
@@ -270,8 +271,16 @@ export function TasksRailTriggerView({
   onOpen?: () => void
 }) {
   const contextViewerId = useOptionalCurrentUserId()
+  const isPreview = useCommunityPreviewNavigation()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
   const preload = useCallback(() => { void LazyBotTasksOverview.preload().catch(() => undefined) }, [])
+  const openTimer = isPreview
+    ? undefined
+    : {
+      key: "tasks_overview.open",
+      surface: "tasks_card",
+      target: (LazyBotTasksOverview.isLoaded() ? "warm" : "cold") as "warm" | "cold",
+    }
 
   const openTasksCount = countOpenBotTasks(tasks)
   if (openTasksCount <= 0) return null
@@ -293,6 +302,7 @@ export function TasksRailTriggerView({
       popoverSuppressed={popoverSuppressed}
       closeSignal={closeSignal}
       onOpen={onOpen}
+      openTimer={openTimer}
       onPreload={preload}
       popoverTestId={RAIL_DOCK_TID.tasksPopover}
       popoverSlot="community-server-rail-tasks-popover"

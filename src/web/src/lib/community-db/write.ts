@@ -1,4 +1,4 @@
-import { hashKey, replaceEqualDeep } from "@tanstack/react-query"
+import { hashKey } from "@tanstack/react-query"
 import { hasVirtualProps } from "@tanstack/react-db"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityDbRegistry } from "./collections"
@@ -218,15 +218,52 @@ export function readCommunityCollectionRow<N extends CommunityCollectionName>(re
   return validateAcceptedRow(view, name, row)
 }
 
+function isPlainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
+function isRowValueEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let i = 0; i < left.length; i += 1) {
+      if (!isRowValueEqual(left[i], right[i])) return false
+    }
+    return true
+  }
+  if (!isPlainObject(left) || !isPlainObject(right)) return false
+  const leftRec = left as Record<string, unknown>
+  const rightRec = right as Record<string, unknown>
+  for (const key in rightRec) {
+    if (!Object.prototype.hasOwnProperty.call(rightRec, key)) continue
+    const rv = rightRec[key]
+    if (rv === undefined) continue
+    if (!isRowValueEqual(leftRec[key], rv)) return false
+  }
+  for (const key in leftRec) {
+    if (!Object.prototype.hasOwnProperty.call(leftRec, key)) continue
+    if (leftRec[key] !== undefined && rightRec[key] === undefined) return false
+  }
+  return true
+}
+
 function changedRow<T extends object>(previous: unknown, next: T): T | undefined {
   if (previous === undefined) return next
   if (previous === next) return
   const previousData = communityRowData(previous)
-  const entries = previousData !== null && typeof previousData === "object" ? Object.entries(previousData) : []
-  const fields = Object.fromEntries(entries.filter(([, value]) => value !== undefined))
-  const nextFields = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined))
-  if (replaceEqualDeep(fields, nextFields) === fields) return
-  return { ...Object.fromEntries(entries.filter(([key]) => !(key in next)).map(([key]) => [key, undefined])), ...next }
+  if (previousData === null || typeof previousData !== "object") return next
+  if (isRowValueEqual(previousData, next)) return
+  const prevRec = previousData as Record<string, unknown>
+  const nextRec = next as Record<string, unknown>
+  let cleared: Record<string, unknown> | undefined
+  for (const key in prevRec) {
+    if (!Object.prototype.hasOwnProperty.call(prevRec, key) || key in nextRec) continue
+    cleared ??= {}
+    cleared[key] = undefined
+  }
+  return cleared ? ({ ...cleared, ...next } as T) : next
 }
 
 export function writeCommunityCollectionChanges<N extends CommunityCollectionName>(registry: CommunityDbRegistry, name: N, incoming: readonly unknown[], removed: readonly string[] = []) {

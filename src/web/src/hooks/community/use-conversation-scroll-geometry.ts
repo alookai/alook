@@ -610,6 +610,18 @@ export function captureAutomaticBridgeAnchor(
   }
 }
 
+export function captureDetachAnchor(
+  root: HTMLDivElement | null,
+  props: Pick<ResolvedConversationScrollProps, "items" | "viewportInsetEnd" | "virtualizerBridge">,
+  lastGeometry: ScrollGeometrySnapshot | null,
+): ReadingAnchor | null {
+  const liveGeometry = lastGeometry && root ? { ...lastGeometry, scrollTop: root.scrollTop } : lastGeometry
+  return (
+    captureAutomaticBridgeAnchor(props.items, props.viewportInsetEnd, props.virtualizerBridge, liveGeometry)
+    ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+  )
+}
+
 export function captureAutomaticBridgeBottomId(
   items: FlatItem[],
   viewportInsetEnd: number,

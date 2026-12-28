@@ -74,13 +74,42 @@ const MAX_OBSERVED_SCROLL_RECT_SCOPES = 32
 const scopeCache = new Map<string, ScopeHeightEntry>()
 const observedScrollRectByScope = new Map<string, ObservedScrollRect>()
 let lastObservedScrollRect: ObservedScrollRect | null = null
+let cachedWindowInnerWidth: number | null = null
+let boundResizeWindow: Window | null = null
+
+function handleWindowResize(): void {
+  cachedWindowInnerWidth = null
+}
+
+function unbindWindowResizeListener(): void {
+  if (!boundResizeWindow) return
+  if (typeof boundResizeWindow.removeEventListener === "function") {
+    boundResizeWindow.removeEventListener("resize", handleWindowResize)
+    boundResizeWindow.removeEventListener("orientationchange", handleWindowResize)
+  }
+  boundResizeWindow = null
+}
 
 function scopeBucketKey(scopeKey: string, widthBucket: number): string {
   return `${scopeKey}\0${widthBucket}`
 }
 
 function getCurrentWindowInnerWidth(): number {
-  return typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0
+  if (typeof window === "undefined") return 0
+  if (boundResizeWindow !== window) {
+    unbindWindowResizeListener()
+    cachedWindowInnerWidth = null
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("resize", handleWindowResize, { passive: true })
+      window.addEventListener("orientationchange", handleWindowResize, { passive: true })
+      boundResizeWindow = window
+    }
+  }
+  if (cachedWindowInnerWidth !== null) return cachedWindowInnerWidth
+  const raw = window.innerWidth
+  const width = Number.isFinite(raw) ? raw : 0
+  cachedWindowInnerWidth = width
+  return width
 }
 
 export function getInitialObservedScrollRect(scopeKey: string): ObservedScrollRect | null {
@@ -415,4 +444,6 @@ export function clearMessageListHeightCache(): void {
   scopeCache.clear()
   observedScrollRectByScope.clear()
   lastObservedScrollRect = null
+  cachedWindowInnerWidth = null
+  unbindWindowResizeListener()
 }

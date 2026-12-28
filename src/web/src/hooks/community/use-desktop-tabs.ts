@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
-import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startChannelSwitchTimer } from "@/lib/community/navigation/channel-switch-telemetry"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
@@ -198,10 +198,15 @@ export function useDesktopTabs({
     const matchId = target?.entity.type === "server-channel" ? target.entity.channelId
       : target?.entity.type === "dm" ? target.entity.dmId
       : undefined
-    if (matchId) startAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab", matchId })
+    if (matchId) {
+      startChannelSwitchTimer(registry?.queryClient, "desktop_tab", matchId, {
+        kind: target?.entity.type === "dm" ? "dm" : undefined,
+        registry,
+      })
+    }
     lastSynced.current = { href, tabId: tab.id }
     onNavigate(href, tab.id === DESKTOP_HOME_ID ? null : { accountId, tabId: tab.id })
-  }, [accountId, activeOwner, onNavigate, prepareRestore])
+  }, [accountId, activeOwner, onNavigate, prepareRestore, registry])
 
   useLayoutEffect(() => {
     if (!enabled) return

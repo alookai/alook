@@ -713,4 +713,46 @@ describe("shared Drawer interaction", () => {
       restore()
     }
   })
+
+  it("fast-rejects non-Android page touches outside 96px without layout reads or duplicate touchstart", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone")
+    const root = document.createElement("div")
+    const target = document.createElement("span")
+    root.appendChild(target)
+    document.body.appendChild(root)
+    const clientWidthSpy = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390)
+    const clientHeightSpy = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(844)
+    try {
+      expect(canStartSwipe({
+        target, root, x: 195, y: 400, enabled: true, pointerType: "touch", kind: "page",
+      })).toBe(false)
+      expect(canStartSwipe({
+        target, root, x: -4, y: 400, enabled: true, pointerType: "touch", kind: "page",
+      })).toBe(false)
+      expect(clientWidthSpy).not.toHaveBeenCalled()
+      expect(clientHeightSpy).not.toHaveBeenCalled()
+
+      const view = render(
+        <SwipeRoot kind="page" open onOpenChange={vi.fn()}>
+          <SwipePortal inline>
+            <SwipeViewport data-testid="page-fast-reject-vp">
+              <SwipePopup>
+                <div data-testid="page-fast-reject-target">content</div>
+              </SwipePopup>
+            </SwipeViewport>
+          </SwipePortal>
+        </SwipeRoot>,
+      )
+      const content = view.getByTestId("page-fast-reject-target")
+      fireEvent.pointerDown(content, { pointerType: "touch", clientX: 195, clientY: 400, isPrimary: true })
+      fireEvent.touchStart(content, { touches: [{ clientX: 195, clientY: 400 }] })
+      expect(clientWidthSpy).not.toHaveBeenCalled()
+      expect(clientHeightSpy).not.toHaveBeenCalled()
+      view.unmount()
+    } finally {
+      clientWidthSpy.mockRestore()
+      clientHeightSpy.mockRestore()
+      root.remove()
+    }
+  })
 })

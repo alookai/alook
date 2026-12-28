@@ -525,8 +525,14 @@ test.describe("Mobile WebKit real touch core stability", () => {
     const appearanceTab = shell.getByTestId(tid.settingsTab("appearance"))
     const profileTab = shell.getByTestId(tid.settingsTab("profile"))
     const advancedTab = shell.getByTestId(tid.settingsTab("advanced"))
-    await appearanceTab.tap()
-    await expect(shell.locator('fieldset[data-slot="field-set"]')).toHaveCount(2)
+    const activeFieldsets = shell.locator('[data-slot="tabs-content"]:not([hidden]) fieldset[data-slot="field-set"]')
+    const openAppearance = async () => {
+      await appearanceTab.tap()
+      await expect(appearanceTab).toHaveAttribute("aria-selected", "true")
+      await expect(activeFieldsets).toHaveCount(2)
+      await expect(activeFieldsets.first()).toBeVisible()
+    }
+    await openAppearance()
 
     const measureFieldsets = () =>
       shell.evaluate((root) => {
@@ -551,11 +557,13 @@ test.describe("Mobile WebKit real touch core stability", () => {
     expect(initial.map((m) => m.display)).toEqual(["block", "block"])
 
     await profileTab.tap()
-    await appearanceTab.tap()
+    await expect(profileTab).toHaveAttribute("aria-selected", "true")
+    await openAppearance()
     await expect.poll(measureFieldsets).toEqual(initial)
 
     await advancedTab.tap()
-    await appearanceTab.tap()
+    await expect(advancedTab).toHaveAttribute("aria-selected", "true")
+    await openAppearance()
     await expect.poll(measureFieldsets).toEqual(initial)
 
     await shell.getByRole("button", { name: "Dark" }).tap()

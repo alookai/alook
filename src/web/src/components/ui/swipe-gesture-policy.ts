@@ -78,6 +78,7 @@ export function canStartSwipe({
   const selection = document.getSelection()
   if (!view || selection && !selection.isCollapsed && selection.rangeCount > 0) return false
   if (view.visualViewport && view.visualViewport.scale !== 1) return false
+  if (kind === "page" && !isAndroidView(view) && (x < 0 || x > 96)) return false
   const width = document.documentElement.clientWidth || view.innerWidth
   const edges = systemGestureEdges(view, width)
   if (!edges || x < edges.left || x > width - edges.right) return false
@@ -108,10 +109,13 @@ export function isSystemSwipeStart(root: HTMLElement, x: number) {
   return edges !== null && (x < edges.left || x > width - edges.right)
 }
 
-function systemGestureEdges(view: Window, width: number): { left: number; right: number } | null {
+function isAndroidView(view: Window): boolean {
   const runtime = (view as Window & { __ALOOK_NATIVE_RUNTIME__?: { platform?: string } }).__ALOOK_NATIVE_RUNTIME__
-  const isAndroid = runtime?.platform ? runtime.platform === "android" : /android/i.test(view.navigator.userAgent)
-  if (!isAndroid) return { left: 0, right: 0 }
+  return runtime?.platform ? runtime.platform === "android" : /android/i.test(view.navigator.userAgent)
+}
+
+function systemGestureEdges(view: Window, width: number): { left: number; right: number } | null {
+  if (!isAndroidView(view)) return { left: 0, right: 0 }
   const native = (view as Window & { __alookNativeBridge?: { getSystemGestureRegion?: () => unknown } }).__alookNativeBridge
   if (!native?.getSystemGestureRegion) return "__TAURI__" in view ? null : { left: 0, right: 0 }
   try {

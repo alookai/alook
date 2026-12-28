@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/scroll-area"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
+import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useCanonicalServersById } from "@/lib/community-db/projections"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -225,6 +226,7 @@ export function BotTasksOverview({
   className,
 }: BotTasksOverviewProps) {
   const isPreview = useCommunityPreviewNavigation()
+  useFinishAnalyticsTimerOnPaint("tasks_overview.open", !isPreview)
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<BotTaskOverviewGroupKey>>(

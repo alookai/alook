@@ -12,7 +12,7 @@ import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-b
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
-  PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
+  PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX, captureDetachAnchor,
   buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
   computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot, distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
@@ -209,7 +209,7 @@ function createScrollEngine(
     reattachFoldRowKey = null
     epoch += 1
     scrollBookkeepingNeedsAnchor = false
-    state = { mode: "detached", reason, anchor: anchorOverride ?? captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
+    state = { mode: "detached", reason, anchor: anchorOverride ?? captureDetachAnchor(getRoot(), props, lastGeometry) }
     initialSettled = true
     entryResolved = true
     pendingInitialResizeSync = false
@@ -1071,7 +1071,7 @@ function createScrollEngine(
         }
       }
       const canUpwardTakeover = () => root.scrollHeight > root.clientHeight + 1 || props.hasMoreNewer || state.mode === "jumping"
-      const onUpward = (captureWhenDetached = true) => {
+      const onUpward = (captureWhenDetached = false) => {
         if (!props.visible || root.clientHeight <= 0 || !canUpwardTakeover()) return
         lastScrollInput = performance.now()
         reattachFoldRowKey = null
