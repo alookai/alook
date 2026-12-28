@@ -7,15 +7,22 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
-const HIDDEN_BOT_TOOLTIP_COPY = "Shown as a normal member here. Only you can see it's a bot."
+export type HiddenBotScope = "server" | "group"
+
+const HIDDEN_BOT_TOOLTIP_COPY: Record<HiddenBotScope, string> = {
+  server: "Shown as a normal member here. Only you can see it's a bot.",
+  group: "Hidden from non-friends in this group. Only you see this.",
+}
 
 type BadgeOpenMode = "closed" | "hover" | "tap"
 
 export function HiddenBotBadge({
   userId,
+  scope = "server",
   className,
 }: {
   userId: string
+  scope?: HiddenBotScope
   className?: string
 }) {
   const [openMode, setOpenMode] = useState<BadgeOpenMode>("closed")
@@ -61,7 +68,7 @@ export function HiddenBotBadge({
           <span>Hidden</span>
         </TooltipTrigger>
         <TooltipContent data-touch-allowed="true" side="top" sideOffset={6} className="text-xs">
-          {HIDDEN_BOT_TOOLTIP_COPY}
+          {HIDDEN_BOT_TOOLTIP_COPY[scope]}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>

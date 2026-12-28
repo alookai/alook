@@ -7,11 +7,21 @@ import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
+import { pickMaskedBotStatus } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useShellProfileController } from "./use-shell-profile-controller"
 
 const mocks = vi.hoisted(() => ({
+  pathname: "/c/me/bots",
   search: "",
+  serverMembers: [{
+    id: "remote",
+    userId: "remote",
+    name: "Remote",
+    discriminator: "0001",
+    avatar: "R",
+    sub: "seed",
+  }] as Array<Record<string, unknown>>,
   currentUser: {
     id: "self",
     name: "Self",
@@ -41,7 +51,10 @@ const mocks = vi.hoisted(() => ({
   disposeCoordinator: vi.fn(),
 }))
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/c/me/bots", useSearchParams: () => new URLSearchParams(mocks.search) }))
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.pathname,
+  useSearchParams: () => new URLSearchParams(mocks.search),
+}))
 vi.mock("sonner", () => ({ toast: mocks.toast }))
 vi.mock("@/lib/api/client", () => ({
   ACCOUNT_DELETED_SIGN_IN_PATH: "/sign-in?account_deleted=1",
@@ -74,7 +87,7 @@ vi.mock("@/hooks/community/use-friends", () => ({
   useFriends: () => ({ data: { ids: ["remote"] }, friends: [{ id: "remote", userId: "remote", name: "Remote", discriminator: "0001", avatar: "R", sub: "seed" }], pending: [], blocked: [] }),
 }))
 vi.mock("@/hooks/community/use-server-members", () => ({
-  useServerMembers: () => ({ members: [{ id: "remote", userId: "remote", name: "Remote", discriminator: "0001", avatar: "R", sub: "seed" }] }),
+  useServerMembers: () => ({ members: mocks.serverMembers }),
 }))
 vi.mock("@/hooks/community/mutations", async () => ({
   ...await vi.importActual<typeof import("@/hooks/community/mutations")>("@/hooks/community/mutations"),
@@ -159,7 +172,16 @@ function deferred<T>() {
 
 describe("useShellProfileController", () => {
   beforeEach(() => {
+    mocks.pathname = "/c/me/bots"
     mocks.search = ""
+    mocks.serverMembers = [{
+      id: "remote",
+      userId: "remote",
+      name: "Remote",
+      discriminator: "0001",
+      avatar: "R",
+      sub: "seed",
+    }]
     for (const mock of Object.values(mocks)) {
       if (typeof mock === "function" && "mockReset" in mock) mock.mockReset()
     }
@@ -908,5 +930,234 @@ describe("useShellProfileController", () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(1)
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:cancel")
     expect(hook.current.pendingAvatarCrop).toBeNull()
+  })
+
+  it("enables Group DM and side-thread hidden preview for own bots while excluding 1:1 DMs and Home", async () => {
+    const ownedBotProfile = {
+      id: "bot_own",
+      name: "Helper",
+      discriminator: "4242",
+      image: null,
+      avatarVersion: 0,
+      bannerColor: null,
+      aboutMe: "Own bot bio",
+      mutualServers: 1,
+      statusEmoji: "🔥",
+      statusText: "Working",
+      kind: "bot",
+      runtime: "claude",
+      ownerProfile: { id: "self", handle: "Self#0001" },
+      ownedByViewer: true,
+    }
+    const friendBotProfile = {
+      id: "bot_friend",
+      name: "Buddy",
+      discriminator: "7777",
+      image: null,
+      avatarVersion: 0,
+      bannerColor: null,
+      aboutMe: "Friend bot bio",
+      mutualServers: 1,
+      statusEmoji: "✨",
+      statusText: "Helping",
+      kind: "bot",
+      runtime: "codex",
+      ownerProfile: { id: "other_owner", handle: "Other#0002" },
+      ownedByViewer: false,
+    }
+    mocks.query.mockImplementation((path: string) => {
+      if (path.includes("/bot_own/profile")) return ownedBotProfile
+      if (path.includes("/bot_friend/profile")) return friendBotProfile
+      return {
+        id: "human_1",
+        name: "Alice",
+        discriminator: "0003",
+        image: null,
+        avatarVersion: 0,
+        bannerColor: null,
+        aboutMe: "Human",
+        mutualServers: 0,
+        statusEmoji: null,
+        statusText: null,
+        kind: "human",
+      }
+    })
+
+    mocks.pathname = "/c/me/grp_1"
+    const hook = await renderController({ view: "dm", activeServerId: undefined })
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        hook.registry,
+        "channels",
+        [
+          canonicalChannelRow(channelResourceFixture({ id: "grp_1", type: "group_dm", serverId: null, name: "Crew" })),
+          canonicalChannelRow(channelResourceFixture({
+            id: "grp_th_1",
+            type: "thread",
+            serverId: null,
+            parentChannelId: "grp_1",
+            parentMessageId: "m_1",
+            name: "Side topic",
+          })),
+          canonicalChannelRow(channelResourceFixture({ id: "dm_1", type: "dm", serverId: null, name: null })),
+          canonicalChannelRow(channelResourceFixture({
+            id: "dm_th_1",
+            type: "thread",
+            serverId: null,
+            parentChannelId: "dm_1",
+            parentMessageId: "m_2",
+            name: "1:1 sidechat",
+          })),
+        ],
+        (row) => row.id,
+      )
+    })
+
+    // 1. Main Group DM: own bot -> hiddenScope "group" + deterministic pickMaskedBotStatus, 0 /my-preferences calls
+    await act(async () => hook.current.openProfile("Helper", { clientX: 5, clientY: 6 } as never, undefined, "bot_own"))
+    await waitFor(() => expect(hook.current.profileHiddenScope).toBe("group"))
+    const expected = pickMaskedBotStatus("bot_own")
+    expect(hook.current.profileMaskedStatus).toEqual({
+      emoji: expected.statusEmoji,
+      text: expected.statusText,
+    })
+    expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/my-preferences"))).toBe(false)
+
+    // Non-owned bot, human, and self in Group DM -> null
+    await act(async () =>
+      hook.current.openProfile("Buddy", { clientX: 5, clientY: 6 } as never, undefined, "bot_friend"),
+    )
+    await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
+    expect(hook.current.profileHiddenScope).toBeNull()
+    expect(hook.current.profileMaskedStatus).toBeNull()
+
+    await act(async () => hook.current.openProfile("Self", { clientX: 5, clientY: 6 } as never, undefined, "self"))
+    expect(hook.current.profileHiddenScope).toBeNull()
+
+    // 2. Group DM side-thread: own bot -> hiddenScope "group", 0 /my-preferences calls
+    mocks.pathname = "/c/me/grp_th_1"
+    await hook.rerender()
+    await act(async () => hook.current.openProfile("Helper", { clientX: 5, clientY: 6 } as never, undefined, "bot_own"))
+    await waitFor(() => expect(hook.current.profileHiddenScope).toBe("group"))
+    expect(hook.current.profileMaskedStatus).toEqual({
+      emoji: expected.statusEmoji,
+      text: expected.statusText,
+    })
+    expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/my-preferences"))).toBe(false)
+
+    // 3. 1:1 DM: strictly excluded
+    mocks.pathname = "/c/me/dm_1"
+    await hook.rerender()
+    expect(hook.current.profileHiddenScope).toBeNull()
+    expect(hook.current.profileMaskedStatus).toBeNull()
+
+    // 4. 1:1 DM sidechat: strictly excluded
+    mocks.pathname = "/c/me/dm_th_1"
+    await hook.rerender()
+    expect(hook.current.profileHiddenScope).toBeNull()
+    expect(hook.current.profileMaskedStatus).toBeNull()
+
+    // 5. Home / Friends: strictly excluded
+    mocks.pathname = "/c/me/friends"
+    await hook.rerender()
+    expect(hook.current.profileHiddenScope).toBeNull()
+    expect(hook.current.profileMaskedStatus).toBeNull()
+
+    hook.renderer.unmount()
+  })
+
+  it("preserves server hidden preview parity with member masked status and fallback", async () => {
+    mocks.serverMembers = [{
+      id: "m_bot_own",
+      userId: "bot_own",
+      name: "Helper",
+      discriminator: "4242",
+      avatar: "H",
+      sub: "",
+      statusEmoji: "🦥",
+      statusText: "Chillin'",
+    }]
+    mocks.query.mockImplementation((path: string) => {
+      if (path.includes("/my-preferences")) {
+        return {
+          serverId: "s1",
+          allowBotInPrivateWithoutOwner: false,
+          hideMyBots: true,
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot_own"],
+        }
+      }
+      return {
+        id: "bot_own",
+        name: "Helper",
+        discriminator: "4242",
+        image: null,
+        avatarVersion: 0,
+        bannerColor: null,
+        aboutMe: "Own bot bio",
+        mutualServers: 1,
+        statusEmoji: "🔥",
+        statusText: "Working",
+        kind: "bot",
+        runtime: "claude",
+        ownerProfile: { id: "self", handle: "Self#0001" },
+        ownedByViewer: true,
+      }
+    })
+    mocks.pathname = "/c/channels/s1/c1"
+    const hook = await renderController({ view: "server", activeServerId: "s1" })
+    await act(async () => hook.current.openProfile("Helper", { clientX: 5, clientY: 6 } as never, undefined, "bot_own"))
+    await waitFor(() => expect(hook.current.profileHiddenScope).toBe("server"))
+    expect(hook.current.profileMaskedStatus).toEqual({ emoji: "🦥", text: "Chillin'" })
+
+    // Handles emoji-only and text-only masked server member statuses
+    mocks.serverMembers = [{
+      id: "m_bot_own",
+      userId: "bot_own",
+      name: "Helper",
+      discriminator: "4242",
+      avatar: "H",
+      sub: "",
+      statusEmoji: null,
+      statusText: "Busy",
+    }]
+    await hook.rerender()
+    expect(hook.current.profileMaskedStatus).toEqual({ emoji: null, text: "Busy" })
+
+    mocks.serverMembers = [{
+      id: "m_bot_own",
+      userId: "bot_own",
+      name: "Helper",
+      discriminator: "4242",
+      avatar: "H",
+      sub: "",
+      statusEmoji: "🦥",
+      statusText: null,
+    }]
+    await hook.rerender()
+    expect(hook.current.profileMaskedStatus).toEqual({ emoji: "🦥", text: null })
+
+    // Falls back to deterministic pickMaskedBotStatus when member row has no masked status
+    mocks.serverMembers = []
+    await hook.rerender()
+    const expected = pickMaskedBotStatus("bot_own")
+    expect(hook.current.profileMaskedStatus).toEqual({
+      emoji: expected.statusEmoji,
+      text: expected.statusText,
+    })
+
+    // Unhidden server disables preview
+    await act(async () => {
+      hook.queryClient.setQueryData(communityKeys.serverMyPreferences("s1"), {
+        serverId: "s1",
+        allowBotInPrivateWithoutOwner: false,
+        hideMyBots: false,
+        unattendedPrivateChannels: [],
+        memberOwnedBotIds: ["bot_own"],
+      })
+    })
+    await waitFor(() => expect(hook.current.profileHiddenScope).toBeNull())
+    expect(hook.current.profileMaskedStatus).toBeNull()
+    hook.renderer.unmount()
   })
 })

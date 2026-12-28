@@ -58,6 +58,8 @@ const controllerData = {
   canMessage: true,
   updateOwnStatus: vi.fn(),
   openOwnerProfile: vi.fn(),
+  profileHiddenScope: "group" as const,
+  profileMaskedStatus: { emoji: "🦥", text: "Chillin'" },
   preview: { url: "/image.png", alt: "image" },
   closePreview: vi.fn(),
   attachmentPreview: { id: "a1", filename: "notes.txt" },
@@ -253,6 +255,20 @@ describe("ShellFrameOverlays", () => {
     expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(1)
+  })
+
+  it("forwards profileHiddenScope and profileMaskedStatus to ProfileCard", async () => {
+    const renderer = render(createElement(ShellFrameOverlays, {
+      controller,
+      breakpoint: "desktop",
+    }))
+    await waitFor(() => {
+      expect(hostProps.get("profile-card")).toMatchObject({
+        hiddenScope: "group",
+        maskedStatus: { emoji: "🦥", text: "Chillin'" },
+      })
+    })
+    renderer.unmount()
   })
 
   it("stays a render-only boundary", () => {

@@ -114,6 +114,7 @@ function GroupDmThreadPane({
 
   const memberView = useChannelMemberViewModel({
     serverId: null,
+    isGroupDm: !isDmSidechat,
     channelId: threadId,
     channelName: resolvedName,
     currentServer: null,

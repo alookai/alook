@@ -33,7 +33,7 @@ vi.mock("@tanstack/react-virtual", async (importOriginal) => {
 
 import { HiddenBotBadge } from "./hidden-bot-badge"
 import { MemberList } from "./member-list"
-import { AddMemberRow } from "./add-members-dialog"
+import { AddMemberRow, AddMembersDialog } from "./add-members-dialog"
 import { SettingsMembers } from "../settings/server-settings"
 import { MentionRow } from "../messages/composer/composer-suggestion-popups"
 
@@ -290,5 +290,120 @@ describe("HiddenBotBadge & server member surfaces", () => {
     )
     expect(mentionView.container.querySelector('[data-testid^="community-hidden-bot-badge-"]')).toBeNull()
     mentionView.unmount()
+  })
+
+  it("uses Group DM tooltip copy on HiddenBotBadge, MemberList, and AddMembersDialog", async () => {
+    const standalone = render(<HiddenBotBadge userId="u-bot-own" scope="group" />)
+    const standaloneBadge = standalone.container.querySelector(
+      `[data-testid="${tid.hiddenBotBadge("u-bot-own")}"]`,
+    )!
+    fireEvent.pointerEnter(standaloneBadge)
+    fireEvent.mouseEnter(standaloneBadge)
+    fireEvent.focus(standaloneBadge)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden from non-friends in this group. Only you see this.")
+    })
+    standalone.unmount()
+
+    const { client, registry } = await createCommunityQueryOwner("u-gus", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onOpenProfile = vi.fn()
+    const groupMembers: Member[] = [
+      ...SAMPLE_MEMBERS.slice(0, 2),
+      {
+        id: "m-own-bot",
+        userId: "u-bot-own",
+        name: "Helper",
+        discriminator: "6011",
+        avatar: "H",
+        avatarVersion: 0,
+        role: "member",
+        status: "online",
+        sub: "",
+        kind: "bot",
+      },
+      {
+        id: "m-friend-bot",
+        userId: "u-bot-friend",
+        name: "FriendBot",
+        discriminator: "7022",
+        avatar: "F",
+        avatarVersion: 0,
+        role: "member",
+        status: "online",
+        sub: "",
+        kind: "bot",
+      },
+    ]
+
+    const listView = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="group-dm:grp_1"
+            members={groupMembers}
+            currentUserId="u-gus"
+            hiddenBotIds={new Set(["u-bot-own"])}
+            hiddenBotScope="group"
+            onOpenProfile={onOpenProfile}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+
+    const ownBadge = listView.container.querySelector(
+      `[data-testid="${tid.hiddenBotBadge("u-bot-own")}"]`,
+    )!
+    expect(ownBadge).not.toBeNull()
+    expect(listView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-bot-friend")}"]`)).toBeNull()
+    const friendRow = listView.container.querySelector(`[data-testid="${tid.memberRow("u-bot-friend")}"]`)
+    expect(friendRow?.textContent).toContain("Bot")
+    expect(listView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-maya")}"]`)).toBeNull()
+    expect(listView.container.querySelector(`[data-testid="${tid.hiddenBotBadge("u-gus")}"]`)).toBeNull()
+
+    fireEvent.pointerDown(ownBadge, { pointerType: "touch" })
+    fireEvent.pointerUp(ownBadge, { pointerType: "touch" })
+    fireEvent.click(ownBadge)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden from non-friends in this group. Only you see this.")
+      expect(tooltip?.getAttribute("data-touch-allowed")).toBe("true")
+    })
+    expect(onOpenProfile).not.toHaveBeenCalled()
+    listView.unmount()
+
+    const addDialog = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <AddMembersDialog
+          scopeId="group-dm:grp_1:notify"
+          title="Add participants"
+          subtitle="Added people are notified."
+          candidates={[{ userId: "u-bot-own", name: "Helper", avatar: "H" }]}
+          hiddenBotIds={new Set(["u-bot-own"])}
+          hiddenBotScope="group"
+          queryState={{
+            resolved: true,
+            actionable: true,
+            loading: false,
+            error: false,
+            retrying: false,
+            retry: vi.fn(),
+          }}
+          onAdd={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </CommunityTestProvider>,
+    )
+    const addBadge = document.body.querySelector(
+      `[data-testid="${tid.hiddenBotBadge("u-bot-own")}"]`,
+    )!
+    fireEvent.click(addBadge)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe("Hidden from non-friends in this group. Only you see this.")
+    })
+    addDialog.unmount()
   })
 })

@@ -3,8 +3,9 @@ import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { pickMaskedBotStatus } from "@alook/shared"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import type { HiddenBotScope } from "../members/hidden-bot-badge"
 import type { Profile } from "./profile-types"
 import { ProfileCard } from "./profile-card"
 
@@ -58,6 +59,7 @@ const OWNER_BOT_PROFILE: Profile = {
 function renderCard(props: {
   data?: Profile
   hiddenInServer?: boolean
+  hiddenScope?: HiddenBotScope | null
   maskedStatus?: { emoji: string | null; text: string | null } | null
   canMessage?: boolean
   isSelf?: boolean
@@ -77,6 +79,7 @@ function renderCard(props: {
         onMessage={vi.fn()}
         isSelf={props.isSelf}
         hiddenInServer={props.hiddenInServer}
+        hiddenScope={props.hiddenScope}
         maskedStatus={props.maskedStatus}
         data={props.data ?? OWNER_BOT_PROFILE}
       />
@@ -201,5 +204,93 @@ describe("ProfileCard hidden-server owner preview toggle", () => {
     const extensionCard = renderCard({ hiddenInServer: true, extension: true })
     expect(extensionCard.container.querySelector(`[data-testid="${tid.profileHiddenPreviewToggle}"]`)).toBeNull()
     extensionCard.unmount()
+
+    const nullScopeCard = renderCard({ hiddenScope: null })
+    expect(nullScopeCard.container.querySelector(`[data-testid="${tid.profileHiddenPreviewToggle}"]`)).toBeNull()
+    nullScopeCard.unmount()
+  })
+
+  it("uses Group DM non-friend tooltip copy and toggles in-place when hiddenScope='group'", async () => {
+    const expectedStatus = pickMaskedBotStatus("bot_alli")
+    const view = renderCard({
+      hiddenScope: "group",
+      data: { ...OWNER_BOT_PROFILE, contextLabel: undefined },
+    })
+
+    const card = view.container.querySelector(`[data-testid="${tid.profileCard}"]`)!
+    const toggle = view.container.querySelector(
+      `[data-testid="${tid.profileHiddenPreviewToggle}"]`,
+    ) as HTMLButtonElement
+    expect(toggle).not.toBeNull()
+    expect(toggle.getAttribute("aria-pressed")).toBe("false")
+    expect(toggle.textContent).toContain("Hidden")
+    expect(toggle.textContent).toContain("View as others")
+
+    fireEvent.pointerEnter(toggle)
+    fireEvent.mouseEnter(toggle)
+    fireEvent.focus(toggle)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe(
+        "Hidden from non-friends in this group. Click to preview how they see it.",
+      )
+    })
+
+    act(() => {
+      fireEvent.click(toggle)
+    })
+    expect(toggle.getAttribute("aria-pressed")).toBe("true")
+    expect(card.getAttribute("data-cloak-phase")).toBe("cloak")
+    expect(card.textContent).toContain("No bio yet.")
+    expect(card.textContent).not.toContain("THE DESIGNER")
+    expect(view.container.querySelector(`[data-testid="${tid.profileBotBadge}"]`)).toBeNull()
+    expect(view.container.querySelector(`[data-testid="${tid.profileOwnerLink}"]`)).toBeNull()
+    expect(view.container.querySelector('[data-testid="community-bot-mark-sticker"]')).toBeNull()
+    expect(card.querySelector('input[placeholder="Message @Alli"]')).toBeNull()
+    const statusText = view.container.querySelector(`[data-testid="${tid.statusPill}"]`)?.textContent ?? ""
+    expect(statusText).toContain(expectedStatus.statusEmoji)
+    expect(statusText).toContain(expectedStatus.statusText)
+
+    fireEvent.pointerEnter(toggle)
+    fireEvent.mouseEnter(toggle)
+    fireEvent.focus(toggle)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe(
+        "Previewing how non-friends see this bot. Click to go back.",
+      )
+    })
+    view.unmount()
+  })
+
+  it("keeps server tooltip copy unchanged when hiddenScope='server' or hiddenInServer is set", async () => {
+    const view = renderCard({ hiddenScope: "server" })
+    const toggle = view.container.querySelector(
+      `[data-testid="${tid.profileHiddenPreviewToggle}"]`,
+    ) as HTMLButtonElement
+
+    fireEvent.pointerEnter(toggle)
+    fireEvent.mouseEnter(toggle)
+    fireEvent.focus(toggle)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe(
+        "Shown as a normal member here. Click to preview how others see it.",
+      )
+    })
+
+    act(() => {
+      fireEvent.click(toggle)
+    })
+    fireEvent.pointerEnter(toggle)
+    fireEvent.mouseEnter(toggle)
+    fireEvent.focus(toggle)
+    await waitFor(() => {
+      const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
+      expect(tooltip?.textContent).toBe(
+        "Previewing how other members see this bot. Click to go back.",
+      )
+    })
+    view.unmount()
   })
 })

@@ -32,6 +32,7 @@ import {
   isOwnedBotRuntimeOnline,
 } from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import type { HiddenBotScope } from "../members/hidden-bot-badge"
 import { BotMarkSticker } from "./bot-mark-sticker"
 import styles from "./profile-card.module.css"
 import { useBots } from "@/hooks/community/use-bots"
@@ -110,6 +111,7 @@ type ProfileCardProps = {
   embedded?: boolean
   extension?: boolean
   hiddenInServer?: boolean
+  hiddenScope?: HiddenBotScope | null
   maskedStatus?: { emoji: string | null; text: string | null } | null
   defaultPreviewAsOthers?: boolean
 }
@@ -130,7 +132,32 @@ function OwnedBotMarkSticker(props: ComponentProps<typeof BotMarkSticker>) {
 // Profile card — popover anchored at the click point on desktop, bottom sheet on mobile.
 // Identity, about, status, and presence are read from the global profile map
 // whenever a userId is present. Static cards use their supplied display data.
-function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = false, friendAction = null, onAddFriend, onAcceptFriend, isSelf, onUpdateStatus, onOpenOwnerProfile, initialStatusEmoji, initialStatusText, activityStatusEmoji, activityStatusText, secondaryCard, embedded, extension, hiddenInServer = false, maskedStatus = null, defaultPreviewAsOthers = false }: ProfileCardProps) {
+function ProfileCardContent({
+  data,
+  x,
+  y,
+  bp,
+  onClose,
+  onMessage,
+  canMessage = false,
+  friendAction = null,
+  onAddFriend,
+  onAcceptFriend,
+  isSelf,
+  onUpdateStatus,
+  onOpenOwnerProfile,
+  initialStatusEmoji,
+  initialStatusText,
+  activityStatusEmoji,
+  activityStatusText,
+  secondaryCard,
+  embedded,
+  extension,
+  hiddenInServer = false,
+  hiddenScope = null,
+  maskedStatus = null,
+  defaultPreviewAsOthers = false,
+}: ProfileCardProps) {
   const registry = useOptionalCommunityDbRegistry()
   const [msg, setMsg] = useAtom(useCreateAtom(""))
   const [open, setOpen] = useAtom(useCreateAtom(true))
@@ -143,7 +170,11 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
   const mobile = bp === "mobile"
   const globalProfile = useCanonicalCommunityProfile(data.userId)
   const botIdentity = data.identity?.kind === "bot" ? data.identity : null
-  const canPreviewHidden = Boolean(hiddenInServer && botIdentity?.ownedByViewer && !isSelf && !extension)
+  const effectiveHiddenScope: HiddenBotScope | null =
+    hiddenScope ?? (hiddenInServer ? "server" : null)
+  const canPreviewHidden = Boolean(
+    effectiveHiddenScope && botIdentity?.ownedByViewer && !isSelf && !extension,
+  )
   const previewingAsOthers = canPreviewHidden && previewAsOthers
   const cloakPhase: "idle" | "cloak" | "uncloak" = !canPreviewHidden || cloakGeneration === 0
     ? "idle"
@@ -366,9 +397,13 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 )}
               </TooltipTrigger>
               <TooltipContent side="top" sideOffset={6} className="max-w-64 text-xs">
-                {previewingAsOthers
-                  ? "Previewing how other members see this bot. Click to go back."
-                  : "Shown as a normal member here. Click to preview how others see it."}
+                {effectiveHiddenScope === "group"
+                  ? previewingAsOthers
+                    ? "Previewing how non-friends see this bot. Click to go back."
+                    : "Hidden from non-friends in this group. Click to preview how they see it."
+                  : previewingAsOthers
+                    ? "Previewing how other members see this bot. Click to go back."
+                    : "Shown as a normal member here. Click to preview how others see it."}
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>

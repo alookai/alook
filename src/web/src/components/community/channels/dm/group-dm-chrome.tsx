@@ -108,6 +108,8 @@ export function GroupDmSidePanel({
       onOpenChange={(open) => { if (!open) group.setRightPanel(null) }}
       kind={group.rightPanel === "pinned" ? null : group.rightPanel}
       members={group.panelMembers}
+      hiddenBotIds={group.hiddenBotIds}
+      hiddenBotScope="group"
       memberScopeId={`group-dm:${dmId}`}
       membersLoading={group.membersLoading}
       membersKnown={group.membersKnown}
