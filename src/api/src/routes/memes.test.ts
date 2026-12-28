@@ -733,6 +733,34 @@ describe("community/memes routes", () => {
     expect(fallbackNotMod.headers.get("cache-control")).toBe("public, max-age=60")
     expect(fallbackNotMod.headers.get("etag")).toBe('"etag-cooking-gif"')
 
+    // Missing or mismatched ?v= on builtin meme WebP serves short non-immutable cache (never immutable)
+    mockR2Get.mockResolvedValueOnce({
+      body: new Response(webp).body,
+      httpEtag: '"etag-cooking-webp"',
+      httpMetadata: { contentType: "image/webp" },
+    })
+    const unversionedRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(unversionedRes.status).toBe(200)
+    expect(unversionedRes.headers.get("content-type")).toBe("image/webp")
+    expect(unversionedRes.headers.get("cache-control")).toBe("public, max-age=60")
+
+    mockR2Get.mockResolvedValueOnce({
+      body: new Response(webp).body,
+      httpEtag: '"etag-cooking-webp"',
+      httpMetadata: { contentType: "image/webp" },
+    })
+    const staleVersionRes = await app.request(
+      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=1",
+      { method: "GET" },
+      makeEnv(),
+    )
+    expect(staleVersionRes.status).toBe(200)
+    expect(staleVersionRes.headers.get("cache-control")).toBe("public, max-age=60")
+
     // Missing both .webp and .gif returns 404
     mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     const missingRes = await app.request(

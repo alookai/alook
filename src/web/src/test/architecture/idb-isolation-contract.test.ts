@@ -13,6 +13,10 @@ const CORE_PERSISTER_INFRA = new Set([
   "lib/community/media/preview-cache-utils.ts",
 ])
 
+const DEDICATED_MEDIA_CACHE_INFRA = new Set([
+  "lib/media-cache/index.ts",
+])
+
 const IDB_KEYVAL_WRITES = new Set(["set", "setMany", "update"])
 const IDB_KEYVAL_READS = new Set(["get", "getMany", "entries", "values", "keys"])
 const STORE_WRITE_METHODS = new Set(["put", "add"])
@@ -384,7 +388,10 @@ describe("IndexedDB account isolation contract", () => {
   it("enforces account claim, channel fence, non-empty channelId guard, and storage reset listener on every IDB cache module", () => {
     const libFiles = walkProductionTs(path.join(SRC_ROOT, "lib"))
     const idbCacheModules = libFiles.filter(
-      (fileRel) => !CORE_PERSISTER_INFRA.has(fileRel) && isIdbCacheModule(parseTs(fileRel)),
+      (fileRel) =>
+        !CORE_PERSISTER_INFRA.has(fileRel)
+        && !DEDICATED_MEDIA_CACHE_INFRA.has(fileRel)
+        && isIdbCacheModule(parseTs(fileRel)),
     )
 
     expect(idbCacheModules).toEqual(
@@ -481,5 +488,78 @@ describe("IndexedDB account isolation contract", () => {
       }
     `, "safe-cache.ts")
     expect(collectViolations("safe-cache.ts", analyzeIdbCacheModule(compliant, null))).toEqual([])
+  })
+
+  it(
+    "enforces dedicated alook-media-cache-v1 isolation from business DBs and account lifecycle auto-clear wiring",
+    () => {
+    const storeSf = parseTs("lib/media-cache/index.ts")
+    const persisterSf = parseTs("lib/query-persister.ts")
+
+    const collectImports = (sf: ts.SourceFile): string[] => {
+      const specs: string[] = []
+      const visit = (node: ts.Node): void => {
+        if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+          specs.push(node.moduleSpecifier.text)
+        } else if (
+          ts.isCallExpression(node)
+          && node.expression.kind === ts.SyntaxKind.ImportKeyword
+          && node.arguments.length === 1
+          && ts.isStringLiteral(node.arguments[0]!)
+        ) {
+          specs.push(node.arguments[0]!.text)
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+      return specs
+    }
+
+    const collectStringLiterals = (sf: ts.SourceFile): Set<string> => {
+      const strings = new Set<string>()
+      const visit = (node: ts.Node): void => {
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+          strings.add(node.text)
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+      return strings
+    }
+
+    const storeImports = collectImports(storeSf)
+    expect(storeImports).not.toContain("@/lib/query-cache-store")
+    expect(storeImports).not.toContain("idb-keyval")
+    expect(summarizeNode(storeSf).calls.has("cacheTransaction")).toBe(false)
+    expect(summarizeNode(storeSf).calls.has("deleteObjectStore")).toBe(true)
+
+    const storeStrings = collectStringLiterals(storeSf)
+    expect(storeStrings.has("alook-media-cache-v1")).toBe(true)
+    expect(storeStrings.has("keyval-store")).toBe(false)
+    expect(collectFunctionBodies(storeSf).has("entryKey")).toBe(true)
+
+    // Temporary files clearAllPersistedCaches must never wipe the dedicated media cache DB
+    expect(collectImports(persisterSf)).not.toContain("@/lib/media-cache")
+
+    // Every account sign-out, switch, deletion, and auth-retirement entry point must wire media-cache cleanup
+    const requiredLifecycleFiles = [
+      "hooks/community/use-account-sign-out.ts",
+      "components/community/settings/account-deletion-flow.tsx",
+      "lib/auth-client.ts",
+      "app/c/query-provider.tsx",
+      "lib/community/account-cache-lifecycle.ts",
+      "lib/community/account-local-storage.ts",
+      "lib/application-owner-core.tsx",
+    ]
+    for (const rel of requiredLifecycleFiles) {
+      const sf = parseTs(rel)
+      const imports = collectImports(sf)
+      const calls = summarizeNode(sf).calls
+      expect(imports, `${rel} must import @/lib/media-cache`).toContain("@/lib/media-cache")
+      expect(
+        calls.has("clearAll") || calls.has("clearAccount"),
+        `${rel} must clear mediaCache on account retirement`,
+      ).toBe(true)
+    }
   })
 })

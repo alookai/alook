@@ -155,7 +155,8 @@ describe("GET attachment download and thumbnail routes", () => {
     expect(m.r2Get).toHaveBeenCalledWith("channel/c_row/uuid/a.png")
     expect(decodeURIComponent(res.headers.get("X-Alook-Filename")!)).toBe("€€.mp4")
     expect(res.headers.get("Content-Range")).toBeNull()
-    expect(res.headers.get("Cache-Control")).toBeNull()
+    expect(res.headers.get("Cache-Control")).toBe(API_ATTACHMENT_PRIVATE_IMMUTABLE_CACHE)
+    expect(res.headers.get("Vary")).toContain("Authorization")
     expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes)
   })
 
@@ -474,6 +475,7 @@ describe("GET attachment download and thumbnail routes", () => {
       headers: { Authorization: "Bearer crk_abc" },
     })
     expect(okRes.status).toBe(200)
+    expect(okRes.headers.get("Cache-Control")).toBe("private, no-store")
     expect(await okRes.text()).toBe("safe bot report")
     expect(m.getBotAttachableAttachmentById).toHaveBeenCalledWith(expect.anything(), "att_bot_own", "bot_1", {
       ownUploadScope: "bot",
@@ -526,6 +528,24 @@ describe("GET attachment download and thumbnail routes", () => {
     await expect(humanRes.json()).resolves.toMatchObject({ code: "BOT_ACTOR_REQUIRED" })
     expect(m.getReadableAttachmentById).not.toHaveBeenCalled()
     expect(m.r2Get).toHaveBeenCalledTimes(2)
+
+    // Conditional 304 on external_send still enforces private, no-store
+    m.getBotAttachableAttachmentById.mockResolvedValueOnce(
+      persistedRow({
+        id: "att_bot_own",
+        uploaderId: "bot_1",
+        filename: "report.txt",
+        contentType: "text/plain",
+        size: botBytes.byteLength,
+        uploadScope: "bot",
+      }),
+    )
+    m.r2Get.mockResolvedValueOnce({ httpEtag: '"etag-v1"' })
+    const extNotMod = await reqAttachment("resolve/attachments/att_bot_own?purpose=external_send", {
+      headers: { Authorization: "Bearer crk_abc", "If-None-Match": '"etag-v1"' },
+    })
+    expect(extNotMod.status).toBe(304)
+    expect(extNotMod.headers.get("Cache-Control")).toBe("private, no-store")
   })
 
   it("streams attachments over API_BUFFERED_ATTACHMENT_MAX_BYTES for bots without calling obj.arrayBuffer(), while buffering small ones", async () => {

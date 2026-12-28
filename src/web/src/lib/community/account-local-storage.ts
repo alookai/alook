@@ -1,4 +1,5 @@
 import { notifyAccountStorageReset } from "@/lib/account-storage-reset"
+import { mediaCache } from "@/lib/media-cache"
 import { clearAnalyticsAccountState } from "@/lib/analytics-foundation"
 import { clearPendingComposerDrafts } from "./messages/composer-draft"
 import { lastCommunityRouteKey } from "./navigation/last-community-route"
@@ -179,6 +180,7 @@ export function bindAccountLocalStorageOwner(accountId: string | null): void {
     const previousOwner = storage.getItem(LOCAL_STORAGE_OWNER_KEY)
     if (previousOwner && previousOwner !== accountId) {
       clearAccountLocalStorage(previousOwner)
+      void mediaCache.clearAccount(previousOwner)
     }
     storage.setItem(LOCAL_STORAGE_OWNER_KEY, accountId)
   } catch {

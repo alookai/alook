@@ -20,6 +20,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityRequestOptions, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import { mediaCache } from "@/lib/media-cache"
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
 import { COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
@@ -267,7 +268,10 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
       try { source.assertActive() } catch { visible = false }
       completed.current = true
       retireCommunityAccount(source.registry)
-      await clearPersistedCache(source.registry.accountId).catch(() => undefined)
+      await Promise.all([
+        clearPersistedCache(source.registry.accountId).catch(() => undefined),
+        mediaCache.clearAll(),
+      ])
       if (!visible || !rootEligible()) {
         cancelAccountDeletionAuthTransition(lease)
         transition.current = undefined

@@ -102,7 +102,10 @@ export async function invalidateApplicationAuthentication(
   retireApplicationOwner(owner)
   const generation = owner.lifecycle.get().generation
   owner.queryClient.clear()
-  await owner.retireDisk().catch(() => undefined)
+  await Promise.all([
+    owner.retireDisk().catch(() => undefined),
+    import("@/lib/media-cache").then((mod) => mod.mediaCache.clearAccount(owner.userId)),
+  ])
   const state = owner.lifecycle.get()
   const viewer = owner.sessionViewer()
   return !state.active && state.generation === generation && (viewer === undefined || viewer === null || viewer === owner.userId)
@@ -179,6 +182,7 @@ export function createPublicQueryProvider(config: {
         const currentViewer = owner.sessionViewer()
         if (accountId !== null && currentViewer !== undefined && currentViewer !== accountId) {
           void owner.retireDisk().catch(() => undefined)
+          void import("@/lib/media-cache").then((mod) => mod.mediaCache.clearAccount(accountId))
         }
         const timer = setTimeout(() => {
           pendingDisposeTimers.delete(owner)

@@ -43,10 +43,14 @@ export interface StoredPageAsset {
   size?: number
   contentType: string
   etag: string
+  notModified?: boolean
 }
 
 export interface DocStorageBucket {
-  get(key: string): Promise<{
+  get(
+    key: string,
+    options?: { onlyIf?: Headers | { etagDoesNotMatch?: string } },
+  ): Promise<{
     text(): Promise<string>
     arrayBuffer?(): Promise<ArrayBuffer>
     body?: ReadableStream<Uint8Array>
@@ -59,6 +63,7 @@ export interface DocStorageBucket {
   head(key: string): Promise<{
     etag?: string
     httpEtag?: string
+    httpMetadata?: { contentType?: string }
     customMetadata?: Record<string, string>
   } | null>
   put(
@@ -255,15 +260,38 @@ export function pageAssetKey(pageId: string, name: string): string {
   return `pages/${pageId}/assets/${name}`
 }
 
-export async function readPageAssetFromR2(
-  env: DocStorageEnv,
-  pageId: string,
-  name: string,
+function notModifiedAsset(contentType: string | undefined, etag: string): StoredPageAsset {
+  return {
+    notModified: true,
+    arrayBuffer: async () => new ArrayBuffer(0),
+    contentType: contentType ?? "application/octet-stream",
+    etag,
+  }
+}
+
+async function readConditionalR2Blob(
+  bucket: DocStorageBucket,
+  key: string,
+  ifNoneMatch?: string | null,
 ): Promise<StoredPageAsset | null> {
-  if (!env.COMMUNITY_MEDIA || !isSafeSlideAssetName(name)) return null
-  const object = await env.COMMUNITY_MEDIA.get(pageAssetKey(pageId, name))
-  if (!object || (!object.arrayBuffer && !object.body)) return null
+  const inm = ifNoneMatch?.trim() || null
+  if (inm && typeof bucket.head === "function") {
+    const head = await bucket.head(key)
+    if (!head) return null
+    const headEtag = normalizeDocEtag(head.customMetadata?.sha256 || head.etag || head.httpEtag || "")
+    if (headEtag && matchesIfNoneMatch(inm, headEtag)) {
+      return notModifiedAsset(head.httpMetadata?.contentType, headEtag)
+    }
+  }
+  const object = inm
+    ? await bucket.get(key, { onlyIf: new Headers({ "if-none-match": inm }) }).catch(() => bucket.get(key))
+    : await bucket.get(key)
+  if (!object) return null
   const etag = normalizeDocEtag(object.customMetadata?.sha256 || object.etag || object.httpEtag || "")
+  if (inm && !object.body && !object.arrayBuffer) {
+    return notModifiedAsset(object.httpMetadata?.contentType, etag)
+  }
+  if (!object.arrayBuffer && !object.body) return null
   return {
     ...(object.body ? { body: object.body } : {}),
     arrayBuffer: () => (object.arrayBuffer ? object.arrayBuffer() : new Response(object.body).arrayBuffer()),
@@ -271,6 +299,25 @@ export async function readPageAssetFromR2(
     contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
     etag,
   }
+}
+
+export async function readPageAssetFromR2(
+  env: DocStorageEnv,
+  pageId: string,
+  name: string,
+  ifNoneMatch?: string | null,
+): Promise<StoredPageAsset | null> {
+  if (!env.COMMUNITY_MEDIA || !isSafeSlideAssetName(name)) return null
+  return readConditionalR2Blob(env.COMMUNITY_MEDIA, pageAssetKey(pageId, name), ifNoneMatch)
+}
+
+export async function readPageCoverFromR2(
+  env: DocStorageEnv,
+  coverKey: string,
+  ifNoneMatch?: string | null,
+): Promise<StoredPageAsset | null> {
+  if (!env.COMMUNITY_MEDIA) return null
+  return readConditionalR2Blob(env.COMMUNITY_MEDIA, coverKey, ifNoneMatch)
 }
 
 export async function writePageAssetToR2(
