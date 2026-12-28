@@ -11,7 +11,7 @@ import { pathToFileURL } from "node:url";
 import { cursorSdkWorker } from "./worker.js";
 
 let artifact: Awaited<ReturnType<typeof buildSdkWorkerArtifact>>;
-beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); });
+beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); }, 30_000);
 afterAll(() => artifact?.dispose());
 
 const roots: string[] = [];

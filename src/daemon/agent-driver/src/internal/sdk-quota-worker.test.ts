@@ -6,7 +6,7 @@ import { buildSdkWorkerArtifact } from "../testing/sdk-worker-artifact.spec.js";
 import type { SdkQuotaResult } from "./sdk-quota-worker.js";
 
 let artifact: Awaited<ReturnType<typeof buildSdkWorkerArtifact>>;
-beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); });
+beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); }, 30_000);
 afterAll(() => artifact?.dispose());
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });

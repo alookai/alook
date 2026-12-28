@@ -2806,7 +2806,7 @@ describe("Push-on-release manifest sync contract", () => {
     const mobileSyncJob = mobileReleaseWorkflow.slice(
       mobileReleaseWorkflow.indexOf("\n  sync-release-manifest:\n"),
     )
-    expect(mobileSyncJob).toContain("needs: build-android")
+    expect(mobileSyncJob).toContain("needs: publish-android")
     expect(mobileSyncJob).toContain(
       "if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)",
     )
@@ -2827,7 +2827,8 @@ describe.skipIf(process.platform === "win32")("Android workflow commands", () =>
   it("rejects off-main manual publication before calling gh", () => {
     const mobile = yaml.parse(mobileReleaseWorkflow)
     expect(mobile.on.workflow_dispatch.inputs.publish_release).toMatchObject({ type: "boolean", default: false })
-    const steps = mobile.jobs["build-android"].steps
+    expect(mobile.jobs["build-android"].steps.some(step => step.name === "Resolve GitHub release")).toBe(false)
+    const steps = mobile.jobs["publish-android"].steps
     const lookup = steps.find(step => step.name === "Resolve GitHub release")!
     expect(lookup).not.toHaveProperty("continue-on-error")
     expect(lookup.if).toBe("github.event_name == 'push' || inputs.publish_release == true")
@@ -3470,27 +3471,21 @@ describe("Release upgrade gate contract", () => {
     expect(desktop.publish.needs).toEqual(["verify-upgrade-gate", "build-unix", "build-windows"])
 
     const mobile = yaml.parse(mobileReleaseWorkflow).jobs
-    expect(mobile["build-ios"].permissions?.checks).toBe("read")
-    const iosSteps = mobile["build-ios"].steps ?? []
-    const iosGateIdx = iosSteps.findIndex((step) => step.run?.includes(gateCmd))
-    const iosUploadIdx = iosSteps.findIndex((step) => step.name === "Upload to App Store Connect")
-    expect(iosGateIdx).toBeGreaterThan(-1)
-    expect(iosGateIdx).toBeLessThan(iosUploadIdx)
-    expect(iosSteps[iosGateIdx].if).toBe("github.event_name == 'push' || inputs.upload == true")
-
-    expect(mobile["build-android"].permissions?.checks).toBe("read")
-    const androidSteps = mobile["build-android"].steps ?? []
-    const androidGateIdx = androidSteps.findIndex((step) => step.run?.includes(gateCmd))
-    const androidReleaseIdx = androidSteps.findIndex((step) => step.name === "Resolve GitHub release")
-    const androidPlayIdx = androidSteps.findIndex((step) => step.name === "Upload and confirm Google Play internal draft")
-    expect(androidGateIdx).toBeGreaterThan(-1)
-    expect(androidGateIdx).toBeLessThan(androidReleaseIdx)
-    expect(androidGateIdx).toBeLessThan(androidPlayIdx)
-    expect(androidSteps[androidGateIdx].if).toBe("github.event_name == 'push' || inputs.publish_release == true || inputs.play_upload == true")
+    expect(mobile["verify-upgrade-gate"].permissions).toEqual({ contents: "read", checks: "read" })
+    expect(mobile["verify-upgrade-gate"]["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+    expect(mobile["verify-upgrade-gate"].steps?.some((step) => step.run?.includes(gateCmd))).toBe(true)
+    expect(mobile["build-ios"].permissions).toEqual({ contents: "read" })
+    expect(mobile["build-android"].permissions).toEqual({ contents: "read" })
+    expect(mobile["publish-ios"].needs).toEqual(["build-ios", "verify-upgrade-gate"])
+    expect(mobile["publish-ios"].permissions).toEqual({ contents: "read" })
+    expect(mobile["publish-android"].needs).toEqual(["build-android", "verify-upgrade-gate"])
+    expect(mobile["publish-android"].permissions).toEqual({ contents: "write", "id-token": "write" })
+    for (const jobName of ["build-ios", "build-android", "publish-ios", "publish-android"]) {
+      expect(mobile[jobName].steps?.some((step) => step.run?.includes(gateCmd))).toBe(false)
+    }
 
     for (const [name, source] of [
       ["publish-app.yml", publishWorkflows[0]],
-      ["publish-daemon.yml", publishWorkflows[1]],
       ["publish-sdk.yml", publishWorkflows[2]],
     ] as const) {
       const pub = yaml.parse(source).jobs.publish
@@ -3518,18 +3513,30 @@ describe("Release upgrade gate contract", () => {
         steps?: Array<{ name?: string; run?: string; env?: Record<string, string>; if?: string }>
       }>
     }
+    const gateJob = parsedPublishDaemon.jobs["verify-upgrade-gate"]
+    const buildJob = parsedPublishDaemon.jobs.build
     const npmJob = parsedPublishDaemon.jobs.publish
     const managedJob = parsedPublishDaemon.jobs["publish-managed-release"]
     const syncJob = parsedPublishDaemon.jobs["sync-release-host"]
+    expect(gateJob.needs).toEqual(["check"])
+    expect(gateJob.if).toContain("github.ref == 'refs/heads/main'")
+    expect(gateJob.permissions).toEqual({ contents: "read", checks: "read" })
+    expect(gateJob["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+    expect(gateJob.steps?.some((step) => step.run?.includes(gateCmd) && !step.run.includes("--profile"))).toBe(true)
+    expect(buildJob.needs).toEqual(["check", "build-macos-helper"])
+    expect(buildJob.permissions).toEqual({ contents: "read" })
     expect(npmJob.environment).toBeUndefined()
-    expect(npmJob.permissions?.contents).toBe("read")
-    expect(npmJob.permissions?.["id-token"]).toBe("write")
+    expect(npmJob.needs).toEqual(["check", "build", "verify-upgrade-gate"])
+    expect(npmJob.permissions).toEqual({ contents: "read", "id-token": "write" })
+    expect(npmJob["timeout-minutes"]).toBeLessThanOrEqual(15)
     expect(managedJob.environment).toBe("daemon-release")
+    expect(managedJob.needs).toEqual(["check", "build", "verify-upgrade-gate"])
     expect(managedJob.if).toContain("github.ref == 'refs/heads/main'")
-    expect(managedJob.permissions?.contents).toBe("write")
-    expect(managedJob.permissions?.checks).toBe("read")
-    expect(managedJob.permissions?.["id-token"]).toBeUndefined()
-    expect(managedJob["timeout-minutes"]).toBeGreaterThanOrEqual(45)
+    expect(managedJob.permissions).toEqual({ contents: "write" })
+    expect(managedJob["timeout-minutes"]).toBeLessThanOrEqual(15)
+    for (const job of [buildJob, npmJob, managedJob]) {
+      expect(job.steps?.some((step) => step.run?.includes(gateCmd))).toBe(false)
+    }
 
     expect(syncJob).toBeDefined()
     expect(syncJob.environment).toBeUndefined()
@@ -3543,11 +3550,9 @@ describe("Release upgrade gate contract", () => {
     expect(syncSteps.some((step) => step.env?.DAEMON_MINISIGN_PRIVATE_KEY !== undefined)).toBe(false)
 
     const managedSteps = managedJob.steps ?? []
-    const managedGateIdx = managedSteps.findIndex((step) => step.run?.includes(gateCmd))
     const managedSignIdx = managedSteps.findIndex((step) => step.env?.DAEMON_MINISIGN_PRIVATE_KEY !== undefined)
     const managedReleaseIdx = managedSteps.findIndex((step) => step.run?.includes("gh release create"))
-    expect(managedGateIdx).toBeGreaterThan(-1)
-    expect(managedGateIdx).toBeLessThan(managedSignIdx)
+    expect(managedSignIdx).toBeGreaterThan(-1)
     expect(managedSignIdx).toBeLessThan(managedReleaseIdx)
     expect(managedSteps.some((step) => step.run?.includes("--latest=false"))).toBe(true)
     expect(managedSteps.some((step) => step.run?.includes("sha256sum -c -"))).toBe(true)
@@ -3556,7 +3561,14 @@ describe("Release upgrade gate contract", () => {
 
   it("guards mobile release signing/upload jobs to main, pins exact npm in publish workflows, and forbids static <<EOF into GITHUB_OUTPUT", () => {
     const mobileJobs = yaml.parse(mobileReleaseWorkflow).jobs as Record<string, { if?: string }>
-    for (const jobName of ["build-ios", "build-android"]) {
+    const guardedMobileJobs = [
+      "verify-upgrade-gate",
+      "build-ios",
+      "publish-ios",
+      "build-android",
+      "publish-android",
+    ]
+    for (const jobName of guardedMobileJobs) {
       expect(mobileJobs[jobName]?.if, `mobile-release.yml:${jobName}`).toContain("github.ref == 'refs/heads/main'")
     }
 
@@ -4462,7 +4474,7 @@ describe("Release external-boundary idempotent retry contract", () => {
 
     expect(verifiedOidcJobs).toEqual(
       expect.arrayContaining([
-        "mobile-release.yml:build-android",
+        "mobile-release.yml:publish-android",
         "mobile-release.yml:sync-release-manifest",
         "publish-app.yml:publish",
         "publish-daemon.yml:publish",

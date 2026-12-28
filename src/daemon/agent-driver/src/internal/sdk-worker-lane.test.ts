@@ -9,7 +9,7 @@ import type { AdapterEvent } from "./adapter.js";
 import { buildSdkWorkerArtifact } from "../testing/sdk-worker-artifact.spec.js";
 
 let artifact: Awaited<ReturnType<typeof buildSdkWorkerArtifact>>;
-beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); });
+beforeAll(async () => { artifact = await buildSdkWorkerArtifact(); }, 30_000);
 afterAll(() => artifact?.dispose());
 
 const roots: string[] = [];
