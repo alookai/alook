@@ -4686,6 +4686,27 @@
       "reason": "Renders validated GenUI element trees using native Alook UI primitives."
     },
     {
+      "source": "src/web/src/components/community/messages/genui/genui-collapsed-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "GenUiAnsweredBadge",
+        "GenUiCollapsedCard",
+        "GenUiExpandedReviewBar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-genui-interactive-surface--submitted-beside-decision-card",
+          "region": "Collapsed answered GenUI card and expanded review bar beside DecisionCard"
+        },
+        {
+          "story": "web-business-genui-interactive-surface--mobile-submitted-beside-decision-card",
+          "region": "Mobile 390px collapsed answered GenUI card and expanded review bar"
+        }
+      ],
+      "reason": "Renders the DecisionCard-aligned collapsed card and review header after GenUI submission."
+    },
+    {
       "source": "src/web/src/components/community/messages/genui/genui-surface-renderer.tsx",
       "application": "Web",
       "candidates": [
@@ -13545,6 +13566,18 @@
       "id": "web-business-genui-interactive-surface--mobile-estimator",
       "title": "Web/Business/GenUI interactive surface",
       "name": "Mobile Estimator",
+      "source": "src/storybook/stories/business/genui-surface.stories.tsx"
+    },
+    {
+      "id": "web-business-genui-interactive-surface--submitted-beside-decision-card",
+      "title": "Web/Business/GenUI interactive surface",
+      "name": "Submitted Beside Decision Card",
+      "source": "src/storybook/stories/business/genui-surface.stories.tsx"
+    },
+    {
+      "id": "web-business-genui-interactive-surface--mobile-submitted-beside-decision-card",
+      "title": "Web/Business/GenUI interactive surface",
+      "name": "Mobile Submitted Beside Decision Card",
       "source": "src/storybook/stories/business/genui-surface.stories.tsx"
     },
     {

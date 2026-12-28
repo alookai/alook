@@ -130,21 +130,32 @@ function FieldShell({ label, children }: { label: string; children: ReactNode })
   )
 }
 
+export interface GenUiRenderOptions {
+  disableSubmitButtons?: boolean
+}
+
 export function renderGenUiNode(
   node: unknown,
   svgPrefix = "",
   key?: string | number,
   budget: { count: number } = { count: 0 },
+  options?: GenUiRenderOptions,
 ): ReactNode {
   if (node === null || node === undefined || typeof node === "boolean") return null
   budget.count += 1
   if (budget.count > MAX_RENDER_NODES) return null
   if (typeof node === "string" || typeof node === "number") return node
-  if (Array.isArray(node)) return node.map((item, i) => <Fragment key={i}>{renderGenUiNode(item, svgPrefix, i, budget)}</Fragment>)
+  if (Array.isArray(node)) {
+    return node.map((item, i) => (
+      <Fragment key={i}>{renderGenUiNode(item, svgPrefix, i, budget, options)}</Fragment>
+    ))
+  }
   if (!isGenUiElement(node)) return null
 
   const { tag, props, children } = node
-  const renderKids = () => children.map((c, i) => <Fragment key={i}>{renderGenUiNode(c, svgPrefix, i, budget)}</Fragment>)
+  const renderKids = () => children.map((c, i) => (
+    <Fragment key={i}>{renderGenUiNode(c, svgPrefix, i, budget, options)}</Fragment>
+  ))
   const strHandler = (fn: unknown) => (typeof fn === "function" ? (next: unknown) => { if (typeof next === "string") (fn as (v: string) => void)(next) } : undefined)
 
   if (SAFE_SVG_TAGS.has(tag)) return createElement(tag, { key, ...sanitizeSvgProps(tag, props, svgPrefix) }, renderKids())
@@ -240,7 +251,14 @@ export function renderGenUiNode(
           {flattenElements(row.children).filter((c) => c.tag === "TableCell").map((cell, ci) => {
             const align = cell.props.align === "right" ? "right" : cell.props.align === "center" ? "center" : "left"
             const cls = cn("px-3 py-2 align-top", Boolean(cell.props.mono) && "font-mono tabular-nums", isHeader ? "text-xs font-semibold text-muted-foreground" : "text-sm text-foreground")
-            return createElement(isHeader ? "th" : "td", { key: ci, className: cls, style: { textAlign: align, border: 0 } }, cell.children.map((c, j) => <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget)}</Fragment>))
+            const cellKids = cell.children.map((c, j) => (
+              <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget, options)}</Fragment>
+            ))
+            return createElement(
+              isHeader ? "th" : "td",
+              { key: ci, className: cls, style: { textAlign: align, border: 0 } },
+              cellKids,
+            )
           })}
         </tr>
       )
@@ -283,8 +301,26 @@ export function renderGenUiNode(
     }
     case "Button": {
       const raw = asString(props.variant, "secondary")
-      const variant = raw === "primary" ? "default" : raw === "outline" || raw === "ghost" || raw === "destructive" ? raw : "secondary"
-      return <Button key={key} type="button" variant={variant} size={props.size === "sm" ? "sm" : "default"} disabled={Boolean(props.disabled)} onClick={typeof props.onClick === "function" ? (props.onClick as () => void) : undefined}>{renderKids()}</Button>
+      const variant = raw === "primary"
+        ? "default"
+        : raw === "outline" || raw === "ghost" || raw === "destructive"
+          ? raw
+          : "secondary"
+      const disabled = Boolean(props.disabled)
+        || Boolean(options?.disableSubmitButtons && node.sendReplyButton)
+      const onClick = typeof props.onClick === "function" ? (props.onClick as () => void) : undefined
+      return (
+        <Button
+          key={key}
+          type="button"
+          variant={variant}
+          size={props.size === "sm" ? "sm" : "default"}
+          disabled={disabled}
+          onClick={onClick}
+        >
+          {renderKids()}
+        </Button>
+      )
     }
     case "Slider": {
       const label = asString(props.label), min = asNumber(props.min, 0), max = asNumber(props.max, 100), step = asNumber(props.step, 1)
@@ -327,7 +363,13 @@ export function renderGenUiNode(
               {items.map((opt) => <TabsTrigger key={opt.value} value={opt.value}>{opt.label}</TabsTrigger>)}
             </TabsList>
           </div>
-          {!isSeg && items.map((tab) => <TabsContent key={tab.value} value={tab.value} className="flex min-w-0 flex-col gap-3 pt-1">{(tab.children ?? []).map((c, j) => <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget)}</Fragment>)}</TabsContent>)}
+          {!isSeg && items.map((tab) => (
+            <TabsContent key={tab.value} value={tab.value} className="flex min-w-0 flex-col gap-3 pt-1">
+              {(tab.children ?? []).map((c, j) => (
+                <Fragment key={j}>{renderGenUiNode(c, svgPrefix, j, budget, options)}</Fragment>
+              ))}
+            </TabsContent>
+          ))}
         </Tabs>
       )
     }

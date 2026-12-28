@@ -12,6 +12,9 @@ export const MAX_RENDER_NODES = 2_000
 const GENUI_ELEMENT_SYMBOL = Symbol("genui.element")
 const GENUI_SET_SYMBOL = Symbol("genui.set")
 const CHAIN_SHORT_CIRCUIT = Symbol("genui.chain.shortcircuit")
+const alookNamespaces = new WeakSet<object>()
+const sendReplyCallables = new WeakSet<(...args: unknown[]) => unknown>()
+const callableAstMap = new WeakMap<(...args: unknown[]) => unknown, { body: AstNode; env: Env }>()
 const FORBIDDEN_KEYS = new Set(["__proto__", "prototype", "constructor"])
 const SAFE_ARRAY_METHODS = new Set([
   "map", "filter", "reduce", "find", "findIndex", "some", "every",
@@ -30,6 +33,7 @@ export interface GenUiElementNode {
   readonly tag: string
   readonly props: Record<string, unknown>
   readonly children: unknown[]
+  readonly sendReplyButton?: boolean
 }
 
 export interface GenUiHostCapabilities {
@@ -359,6 +363,22 @@ function createSafeBuiltins(capabilities: GenUiHostCapabilities, budgetRef: { cu
     },
   )
 
+  const sendReplyFn = gate(
+    "sendReply",
+    (text: unknown) => capabilities.sendReply(safeToString(text ?? "", budgetRef.current)),
+    true,
+  )
+  sendReplyCallables.add(sendReplyFn)
+  const alookApi = Object.freeze({
+    sendReply: sendReplyFn,
+    copy: gate("copy", (text: unknown) => capabilities.copy(safeToString(text ?? "", budgetRef.current))),
+    toast: gate("toast", (message: unknown, tone?: unknown) => {
+      const normalizedTone = tone === "success" || tone === "warning" || tone === "error" ? tone : "info"
+      capabilities.toast(safeToString(message ?? "", budgetRef.current), normalizedTone)
+    }),
+  })
+  alookNamespaces.add(alookApi)
+
   const builtins: Record<string, unknown> = {
     undefined,
     NaN: Number.NaN,
@@ -400,13 +420,7 @@ function createSafeBuiltins(capabilities: GenUiHostCapabilities, budgetRef: { cu
       },
     }),
     parseInt, parseFloat, isNaN: Number.isNaN, isFinite: Number.isFinite,
-    alook: Object.freeze({
-      sendReply: gate("sendReply", (text: unknown) => capabilities.sendReply(safeToString(text ?? "", budgetRef.current)), true),
-      copy: gate("copy", (text: unknown) => capabilities.copy(safeToString(text ?? "", budgetRef.current))),
-      toast: gate("toast", (message: unknown, tone?: unknown) => {
-        capabilities.toast(safeToString(message ?? "", budgetRef.current), tone === "success" || tone === "warning" || tone === "error" ? tone : "info")
-      }),
-    }),
+    alook: alookApi,
   }
   for (const [k, v] of Object.entries(builtins)) root.values.set(k, v)
   return root
@@ -454,7 +468,7 @@ function bindPattern(pattern: AstNode, value: unknown, ctx: EvalCtx): void {
 function createCallable(fnNode: AstNode, closureEnv: Env, budgetRef: { current: Budget }): (...args: unknown[]) => unknown {
   const params = (fnNode.params as AstNode[]) ?? []
   const body = fnNode.body as AstNode
-  return (...args: unknown[]): unknown => {
+  const fn = (...args: unknown[]): unknown => {
     const budget = budgetRef.current
     if (budget.depth >= budget.maxDepth) throw new GenUiRuntimeError(`Maximum call depth exceeded (${budget.maxDepth})`)
     budget.depth += 1
@@ -474,6 +488,47 @@ function createCallable(fnNode: AstNode, closureEnv: Env, budgetRef: { current: 
       budget.depth -= 1
     }
   }
+  callableAstMap.set(fn, { body, env: closureEnv })
+  return fn
+}
+
+function astUsesSendReply(node: unknown, env: Env, seen: Set<(...args: unknown[]) => unknown>): boolean {
+  if (!node || typeof node !== "object") return false
+  if (Array.isArray(node)) return node.some((item) => astUsesSendReply(item, env, seen))
+  const ast = node as AstNode
+  if (ast.type === "MemberExpression") {
+    const obj = ast.object as AstNode | undefined
+    const prop = ast.property as AstNode | undefined
+    const isSendReplyProp = !ast.computed
+      ? prop?.type === "Identifier" && prop.name === "sendReply"
+      : prop?.type === "Literal" && prop.value === "sendReply"
+    if (isSendReplyProp && obj?.type === "Identifier") {
+      const target = envGet(env, String(obj.name))
+      if (target && typeof target === "object" && alookNamespaces.has(target)) return true
+    }
+    return astUsesSendReply(obj, env, seen) || (Boolean(ast.computed) && astUsesSendReply(prop, env, seen))
+  }
+  if (ast.type === "Identifier") {
+    const val = envGet(env, String(ast.name))
+    return typeof val === "function" && callableUsesSendReply(val as (...args: unknown[]) => unknown, seen)
+  }
+  for (const [k, v] of Object.entries(ast)) {
+    if (k === "loc" || k === "start" || k === "end" || k === "type") continue
+    if (ast.type === "Property" && k === "key" && !ast.computed) continue
+    if (astUsesSendReply(v, env, seen)) return true
+  }
+  return false
+}
+
+function callableUsesSendReply(
+  fn: (...args: unknown[]) => unknown,
+  seen = new Set<(...args: unknown[]) => unknown>(),
+): boolean {
+  if (sendReplyCallables.has(fn)) return true
+  if (seen.has(fn)) return false
+  seen.add(fn)
+  const meta = callableAstMap.get(fn)
+  return meta ? astUsesSendReply(meta.body, meta.env, seen) : false
 }
 
 function wrapProtoCall(proto: object, target: unknown, key: string, budget: Budget): (...args: unknown[]) => unknown {
@@ -727,7 +782,16 @@ function wrapEventHandlers(node: unknown, ctx: EvalCtx, nodes: { count: number }
         }
       : v
   }
-  return { [GENUI_ELEMENT_SYMBOL]: true, tag: node.tag, props: wrappedProps, children: node.children.map((c) => wrapEventHandlers(c, ctx, nodes, onEventError)) } satisfies GenUiElementNode
+  const sendReplyButton = node.tag === "Button"
+    && typeof node.props.onClick === "function"
+    && callableUsesSendReply(node.props.onClick as (...args: unknown[]) => unknown)
+  return {
+    [GENUI_ELEMENT_SYMBOL]: true,
+    tag: node.tag,
+    props: wrappedProps,
+    children: node.children.map((c) => wrapEventHandlers(c, ctx, nodes, onEventError)),
+    ...(sendReplyButton ? { sendReplyButton: true } : {}),
+  } satisfies GenUiElementNode
 }
 
 export function evaluateGenUiProgram(

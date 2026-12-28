@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { http, HttpResponse } from "msw"
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
 import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
@@ -231,8 +232,26 @@ const SYNTAX_ATTACHMENT: FileAttachment = {
   contentType: "text/jsx",
 }
 
-function GenUiMessageDemo({ narrow = false }: { narrow?: boolean }) {
+function GenUiMessageDemo({
+  narrow = false,
+  includeAnsweredDecisionCard = false,
+}: {
+  narrow?: boolean
+  includeAnsweredDecisionCard?: boolean
+}) {
   const [replies, setReplies] = useState<Array<{ id: string; text: string }>>([])
+  const decisionMessage: RenderMsg = {
+    id: "story-decision-answered-1",
+    type: "chat",
+    seq: 41,
+    authorId: "demo-alli",
+    authorName: "Alli",
+    authorAvatar: "A",
+    createdAt: "2026-12-23T10:12:00.000Z",
+    content: "@gus#1813 Confirm rollout timing and platforms",
+    decisionCard: ANSWERED_DECISION_CARD,
+    grouped: false,
+  }
   const message: RenderMsg = {
     id: "story-genui-msg-1",
     type: "chat",
@@ -253,6 +272,17 @@ function GenUiMessageDemo({ narrow = false }: { narrow?: boolean }) {
         className={narrow ? "mx-auto w-97.5 max-w-full bg-background px-4 py-3" : "mx-auto max-w-185 bg-background px-5 py-4"}
       >
         <div className="flex flex-col gap-3">
+          {includeAnsweredDecisionCard && (
+            <Message
+              m={decisionMessage}
+              viewerUserId="demo-gus"
+              hoverCapable={!narrow}
+              onReply={() => {}}
+              onReact={() => {}}
+              onCopy={() => {}}
+              onSubmitDecisionCard={async (messageId) => ({ replyToId: messageId })}
+            />
+          )}
           <Message
             m={message}
             viewerUserId="demo-gus"
@@ -360,12 +390,41 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const ANSWERED_DECISION_CARD = {
+  ...buildDecisionCardEmbed(
+    DecisionCardInputSchema.parse({
+      summary: "Confirm rollout timing and platforms",
+      questions: [
+        {
+          id: "timing",
+          header: "Timing",
+          question: "When should we publish the draft?",
+          options: [
+            { id: "today", label: "Today", description: "Publish in this release.", recommended: true },
+            { id: "next_week", label: "Next week", description: "Wait for the next release." },
+          ],
+        },
+      ],
+    }),
+    [{ userId: "demo-gus", handle: "gus#1813" }],
+  ),
+  respondedUserIds: ["demo-gus"],
+}
+
 export const EstimatorInMessage: Story = {
   render: () => <GenUiMessageDemo />,
 }
 
 export const MobileEstimator: Story = {
   render: () => <GenUiMessageDemo narrow />,
+}
+
+export const SubmittedBesideDecisionCard: Story = {
+  render: () => <GenUiMessageDemo includeAnsweredDecisionCard />,
+}
+
+export const MobileSubmittedBesideDecisionCard: Story = {
+  render: () => <GenUiMessageDemo narrow includeAnsweredDecisionCard />,
 }
 
 export const ErrorAndBudgetDiagnostics: Story = {
