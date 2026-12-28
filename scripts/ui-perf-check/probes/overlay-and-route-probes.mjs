@@ -797,6 +797,38 @@ export async function runMobileViewportNavigation({
       if (await shareInDialog.count()) {
         await shareInDialog.waitFor({ state: 'visible', timeout: 5000 })
       }
+
+      // Trace mobile Inbox drawer open/close from the mobile list surface (4x CPU throttled).
+      await backBtn.click()
+      await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+      await settleFramesFn(page, 2)
+      const mobileInboxBtn = page.locator('[data-testid="community-inbox-trigger"]:visible').first()
+      if (await mobileInboxBtn.count()) {
+        const mobileTabList = page.locator('[data-testid="community-inbox-tab-list"]')
+        const ensureMobileInboxClosed = async () => {
+          if (await mobileTabList.isVisible?.().catch(() => false)) {
+            await page.keyboard?.press('Escape')
+            await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+            await settleFramesFn(page, 2)
+          }
+        }
+        const { analysis: drawerAnalysis } = await withCdpTraceFn(
+          cdp,
+          page,
+          'mobile_inbox_drawer_open',
+          async () => {
+            await mobileInboxBtn.click()
+            await mobileTabList.waitFor({ state: 'visible', timeout: 8000 })
+            await settleFramesFn(page, 2)
+            await page.keyboard?.press('Escape')
+            await mobileTabList.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+            await settleFramesFn(page, 2)
+          },
+          { beforeRetry: ensureMobileInboxClosed },
+        )
+        scenarioTraces.push(drawerAnalysis)
+        await ensureMobileInboxClosed()
+      }
     }
   } finally {
     if (hasCdpSend) {

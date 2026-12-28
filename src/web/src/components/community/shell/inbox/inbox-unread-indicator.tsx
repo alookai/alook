@@ -5,6 +5,7 @@ import { useLayoutEffect, useMemo, type ComponentProps, type ReactNode, type Ref
 
 import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
+import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import {
@@ -29,6 +30,44 @@ import popoverStyles from "./community-inbox-popover.module.css"
 
 const INBOX_IDENTITY_ACTION_CLASS_NAME = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const INBOX_IDENTITY_STICKER_STYLE = { rotate: "-1deg" } as const
+const CARD_ACTION_CLASS_NAME = "size-11 shrink-0 sm:size-8"
+
+export function resolveIsPrivateChannel(directory: InboxCardDirectory, channelId: string): boolean | null {
+  const row = directory.channels.get(channelId)
+  if (!row) return null
+  return row.categoryId ? (directory.categories.get(row.categoryId)?.private ?? null) : false
+}
+
+export function InboxIconAction({ children, className, compact, ...props }:
+  Omit<ComponentProps<typeof IconButton>, "className" | "size" | "variant"> & { className?: string; compact?: boolean }
+) {
+  return (
+    <IconButton
+      {...props}
+      variant="ghost"
+      size="icon"
+      className={cn(
+        compact
+          ? "size-11 shrink-0 bg-transparent!"
+          : `${CARD_ACTION_CLASS_NAME} rounded-full max-sm:bg-transparent! hover:bg-foreground/7 dark:hover:bg-foreground/9`,
+        "focus-visible:ring-inset",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        data-slot="inbox-action-visual"
+        className={cn(
+          "pointer-events-none grid place-items-center rounded-full",
+          "transition-colors duration-150 motion-reduce:transition-none",
+          compact ? "size-7 group-hover/button:bg-accent" : "max-sm:size-7 max-sm:group-hover/button:bg-foreground/10",
+        )}
+      >
+        {children}
+      </span>
+    </IconButton>
+  )
+}
 
 export function entityIconClassName(kind?: EntityKind) {
   return kind === "forum" || kind === "thread" ? "size-3.5 shrink-0" : "h-3.5 w-auto shrink-0"
@@ -105,7 +144,14 @@ export function InboxDeckCardScrollPreview({
   children: ReactNode
 }) {
   if (isPreviewOnly) {
-    return <div data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden" />
+    return (
+      <div
+        data-slot="inbox-card-preview"
+        data-preview-frosted="true"
+        aria-hidden="true"
+        className={cn("min-h-0 flex-1 overflow-hidden", popoverStyles.deckCardFrostedBody)}
+      />
+    )
   }
   return (
     <ScrollAreaRoot data-slot="inbox-card-preview" className="min-h-0 flex-1 overflow-hidden">

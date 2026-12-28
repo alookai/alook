@@ -1,0 +1,285 @@
+import { createElement, useRef, type PropsWithChildren } from "react"
+import { QueryClientProvider } from "@tanstack/react-query"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, render, renderHook } from "@/test/react-dom-harness"
+import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { messageProfilesFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
+import { ingestReadStateSnapshot } from "@/lib/community-db/sync"
+import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
+import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
+import { useDeferredMount } from "@/hooks/use-deferred-mount"
+import type { Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import { InboxPopover } from "./community-inbox-popover"
+import { collectInboxTabChannelIds, collectInboxTabProfileIds } from "./inbox-unread-deck-entries"
+import inboxPopoverCssRaw from "./community-inbox-popover.module.css?raw"
+
+const apiFetchMock = vi.fn()
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => apiFetchMock(...args),
+}))
+
+beforeEach(() => {
+  apiFetchMock.mockReset()
+  resetAnalyticsFoundationForTests()
+})
+
+afterEach(() => {
+  resetAnalyticsFoundationForTests()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function makeUnreadDm(index: number): UnreadDm {
+  return {
+    channelId: `dm-${index}`,
+    otherUserId: `u-${index}`,
+    otherUserName: `Peer ${index}`,
+    otherUserDiscriminator: `100${index}`,
+    otherUserAvatar: "P",
+    otherUserAvatarVersion: 0,
+    unreadCount: 2,
+    lastUnreadSeq: 10,
+    lastMessageAt: "2026-12-28T10:00:00.000Z",
+  }
+}
+
+function makeMarked(index: number): Marked {
+  return {
+    id: `mk-${index}`,
+    channelId: `mk-ch-${index}`,
+    channel: `marked-${index}`,
+    serverId: "srv-1",
+    server: "Alook",
+    m: {
+      id: `mk-msg-${index}`,
+      authorId: `mk-u-${index}`,
+      authorName: `Author ${index}`,
+      content: `Marked content ${index}`,
+      seq: index + 1,
+      createdAt: "2026-12-28T10:00:00.000Z",
+    },
+  } as Marked
+}
+
+describe("Inbox open perf & rear card lazy-mount contracts", () => {
+  it("mounts message bodies ONLY for active slot 0 across Unreads and Marked decks (0 hidden rear content)", () => {
+    const renderedUnreadChannels: string[] = []
+    const unreadDms = [makeUnreadDm(1), makeUnreadDm(2), makeUnreadDm(3)]
+    const marked = [makeMarked(1), makeMarked(2), makeMarked(3)]
+
+    const view = render(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={unreadDms}
+        mentions={[]}
+        marked={marked}
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        activeTab="unreads"
+        renderUnreadMessages={(input) => {
+          renderedUnreadChannels.push(input.channelId)
+          return <div data-testid={`mounted-body-${input.channelId}`}>Body {input.channelId}</div>
+        }}
+      />,
+    )
+
+    // Only front active card (dm-1) mounts its message body; rear cards (dm-2, dm-3) stay preview-only
+    expect(renderedUnreadChannels).toEqual(["dm-1"])
+    expect(view.queryByTestId("mounted-body-dm-1")).not.toBeNull()
+    expect(view.queryByTestId("mounted-body-dm-2")).toBeNull()
+    expect(view.queryByTestId("mounted-body-dm-3")).toBeNull()
+    expect(view.container.querySelectorAll('[data-slot="inbox-deck-card"][data-preview-only="true"]').length).toBe(2)
+    expect(view.container.querySelectorAll('[data-preview-frosted="true"]').length).toBe(2)
+
+    // Marked tab also mounts ONLY active front card body (mk-1); rear cards stay preview-only
+    view.rerender(
+      <InboxPopover
+        unreads={[]}
+        unreadDms={unreadDms}
+        mentions={[]}
+        marked={marked}
+        hasProjectedUnreads
+        hasProjectedMentions={false}
+        activeTab="marked"
+      />,
+    )
+    expect(view.container.querySelectorAll('[data-slot="inbox-card-messages"]').length).toBe(1)
+    expect(view.container.querySelectorAll('[data-slot="inbox-deck-card"][data-preview-only="true"]').length).toBe(2)
+    view.unmount()
+  })
+
+  it("scopes Inbox directory channel and profile IDs strictly to the active tab", () => {
+    const unreads: UnreadServer[] = [{
+      serverId: "srv-1",
+      serverName: "Alook",
+      channels: [{
+        channelId: "ch-unread",
+        channelName: "general",
+        lastMessageAt: "2026-12-28T10:00:00.000Z",
+        mentionCount: 0,
+        children: [],
+      }],
+    }]
+    const unreadDms = [makeUnreadDm(1)]
+    const marked = [makeMarked(1)]
+
+    expect(collectInboxTabChannelIds("unreads", { unreads, unreadDms, mentions: [], todos: [], marked }))
+      .toEqual(["ch-unread", "dm-1"])
+    expect(collectInboxTabProfileIds("unreads", { friendRequests: [], unreadDms, mentions: [], todos: [], marked }))
+      .toEqual(["u-1"])
+
+    expect(collectInboxTabChannelIds("marked", { unreads, unreadDms, mentions: [], todos: [], marked }))
+      .toEqual(["mk-ch-1"])
+    expect(collectInboxTabProfileIds("marked", { friendRequests: [], unreadDms, mentions: [], todos: [], marked }))
+      .toEqual(["mk-u-1"])
+
+    expect(collectInboxTabChannelIds("pinned", { unreads, unreadDms, mentions: [], todos: [], marked }))
+      .toEqual([])
+    expect(collectInboxTabProfileIds("pinned", { friendRequests: [], unreadDms, mentions: [], todos: [], marked }))
+      .toEqual([])
+  })
+
+  it("attributes Inbox channel message loads to surface='inbox_newest' in WAE analytics", async () => {
+    const payloads: Array<{ events: Array<Record<string, unknown>> }> = []
+    Object.defineProperty(navigator, "sendBeacon", { value: vi.fn(() => false), configurable: true })
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (typeof init?.body === "string") {
+        payloads.push(JSON.parse(init.body) as { events: Array<Record<string, unknown>> })
+      }
+      return new Response(null, { status: 204 })
+    }))
+
+    const owner = await createCommunityQueryOwner("u_me")
+    owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
+    owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
+    ingestReadStateSnapshot(owner.registry, { revision: 1, readStates: [] })
+
+    const msg = messageResourceFixture({ id: "m-1", channelId: "ch-inbox", seq: 3, content: "hi" })
+    apiFetchMock.mockResolvedValueOnce({
+      messages: [msg],
+      profiles: messageProfilesFixture([msg]),
+      hasMore: false,
+    })
+
+    const Wrapper = ({ children }: PropsWithChildren) =>
+      createElement(
+        QueryClientProvider,
+        { client: owner.client },
+        createElement(CommunityDbProvider, { registry: owner.registry }, children),
+      )
+
+    const hook = renderHook(() => useInboxChannelMessages("ch-inbox", 3), { wrapper: Wrapper })
+    try {
+      await vi.waitFor(() => {
+        expect(hook.result.current.messages).toHaveLength(1)
+      })
+      flushAnalyticsEvents()
+      const loadEvents = payloads
+        .flatMap((batch) => batch.events)
+        .filter((event) => event.name === "conversation.load")
+      expect(loadEvents).toHaveLength(1)
+      expect(loadEvents[0]).toMatchObject({
+        kind: "operation",
+        name: "conversation.load",
+        surface: "inbox_newest",
+        outcome: "ok",
+      })
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("defers useDeferredMount by delayMs while allowing instant activateNow on user intent", () => {
+    vi.useFakeTimers()
+    const rafs: FrameRequestCallback[] = []
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafs.push(cb)
+      return rafs.length
+    })
+    vi.stubGlobal("cancelAnimationFrame", () => {})
+
+    const delayed = renderHook(() => useDeferredMount(true, 280))
+    expect(delayed.result.current.mounted).toBe(false)
+    act(() => { rafs.shift()?.(16) })
+    act(() => { rafs.shift()?.(32) })
+    expect(delayed.result.current.mounted).toBe(false)
+    act(() => { vi.advanceTimersByTime(200) })
+    expect(delayed.result.current.mounted).toBe(false)
+    act(() => { vi.advanceTimersByTime(80) })
+    expect(delayed.result.current.mounted).toBe(true)
+    delayed.unmount()
+
+    const immediate = renderHook(() => useDeferredMount(true, 280))
+    expect(immediate.result.current.mounted).toBe(false)
+    act(() => { immediate.result.current.activateNow(true) })
+    expect(immediate.result.current.mounted).toBe(true)
+    expect(immediate.result.current.focusRequested).toBe(true)
+    immediate.unmount()
+  })
+
+  it("runs useUserBarMorph without forcing an extra synchronous React re-render on open", () => {
+    const animateSpy = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    let renders = 0
+    function MorphHarness({ open }: { open: boolean }) {
+      renders += 1
+      const cardRef = useRef<HTMLDivElement | null>(null)
+      const anchorRef = useRef<HTMLDivElement | null>(null)
+      const bindCardRef = useUserBarMorph({ cardRef, anchorRef, open, modeKey: "inbox" })
+      return (
+        <div>
+          <div ref={anchorRef} />
+          {open && (
+            <div
+              data-testid="morph-card"
+              ref={(node) => {
+                if (node) {
+                  Object.defineProperty(node, "animate", { value: animateSpy, configurable: true })
+                  node.getBoundingClientRect = () => ({
+                    left: 16,
+                    top: 100,
+                    right: 416,
+                    bottom: 500,
+                    width: 400,
+                    height: 400,
+                    x: 16,
+                    y: 100,
+                    toJSON: () => ({}),
+                  })
+                }
+                bindCardRef(node)
+              }}
+            />
+          )}
+        </div>
+      )
+    }
+
+    const view = render(<MorphHarness open={false} />)
+    expect(renders).toBe(1)
+
+    view.rerender(<MorphHarness open={true} />)
+    expect(renders).toBe(2)
+    expect(animateSpy).toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("locks in pure-GPU dynamic sheen, 100% opaque rear cards, zero SVG turbulence, and reduced-motion rules in CSS", () => {
+    expect(inboxPopoverCssRaw).not.toContain("feTurbulence")
+    expect(inboxPopoverCssRaw).not.toMatch(/filter:\s*brightness\(/)
+    expect(inboxPopoverCssRaw).toMatch(/\.deckCardRear::after\s*\{[\s\S]*?opacity:\s*0;/)
+    expect(inboxPopoverCssRaw).toMatch(/@keyframes\s+deckCardSheenNext/)
+    expect(inboxPopoverCssRaw).toMatch(/@keyframes\s+deckCardSheenPrev/)
+    expect(inboxPopoverCssRaw).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?deckCardRear::after/)
+    expect(inboxPopoverCssRaw).toMatch(/animation:\s*alook-fade-in\s+140ms\s+ease-out\s+140ms\s+backwards/)
+  })
+})

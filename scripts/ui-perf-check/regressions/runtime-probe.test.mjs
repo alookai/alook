@@ -75,8 +75,10 @@ test('runMobileViewportNavigation completes Back -> betaCh -> Back -> largeCh wa
   })
 
   assert.equal(coveredSurfaces.has('mobile_viewport'), true)
-  assert.equal(scenarioTraces.length, 1)
-  assert.equal(scenarioTraces[0].scenario, 'mobile_viewport_navigation')
+  assert.deepEqual(
+    scenarioTraces.map(trace => trace.scenario),
+    ['mobile_viewport_navigation', 'mobile_inbox_drawer_open'],
+  )
 
   const traceStartIdx = events.indexOf('trace:start:mobile_viewport_navigation')
   const traceEndIdx = events.indexOf('trace:end:mobile_viewport_navigation')
@@ -655,6 +657,67 @@ test('popover_inbox_toggle aligns inboxFloor with the selected median attempt ac
   const regressedMedian = await runInboxToggleRetry([0, 2, 0])
   assert.equal(regressedMedian.inboxFloor.skeletonCount, 2)
   assert.deepEqual(regressedMedian.hazards.map(h => h.ruleId), ['runtime-inbox-skeleton-flash'])
+})
+
+test('runChannelInteractionProbes traces popover_inbox_cold_open before warm popover_inbox_toggle and flags cold load errors', async () => {
+  const emitter = new EventEmitter()
+  const makeLoc = selector => ({
+    first() { return this },
+    locator(child) { return makeLoc(`${selector} ${child}`) },
+    async count() {
+      if (
+        selector.includes('community-channel-row-')
+        || selector === '[data-testid="community-inbox-trigger"]'
+      ) {
+        return 1
+      }
+      return 0
+    },
+    async click() {},
+    async waitFor() {},
+    async isVisible() { return false },
+    async evaluate() { return false },
+    async boundingBox() { return null },
+  })
+  emitter.locator = makeLoc
+  emitter.keyboard = { async press() {} }
+  emitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+  emitter.waitForTimeout = async () => {}
+  emitter.evaluate = async (fn, arg) => {
+    if (arg === 'inbox-cold-error') return 1
+    if (typeof arg === 'string') {
+      if (arg.startsWith('warm-switch-iframe:')) {
+        return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
+      }
+      return 0
+    }
+    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    return fn.toString().includes('return null') ? null : []
+  }
+  const scenarioTraces = []
+  await runChannelInteractionProbes({
+    page: emitter,
+    cdp: {},
+    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+    coveredSurfaces: new Set(),
+    scenarioTraces,
+    leakProbes: [],
+    settleChannelWarmVisitFn: async () => {},
+    waitForPaintedFn: async () => {},
+    waitForRichPreviewReadyFn: async () => true,
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+    },
+  })
+  const coldIdx = scenarioTraces.findIndex(t => t.scenario === 'popover_inbox_cold_open')
+  const warmIdx = scenarioTraces.findIndex(t => t.scenario === 'popover_inbox_toggle')
+  assert.ok(coldIdx >= 0 && warmIdx > coldIdx, 'expected popover_inbox_cold_open before popover_inbox_toggle')
+  assert.deepEqual(
+    scenarioTraces[coldIdx].hazards.map(h => h.ruleId),
+    ['runtime-inbox-load-error-flash'],
+  )
 })
 
 test('runThreadFirstOpenAndCreateProbe aligns opener requests and unknown skeleton count with the selected median attempt', async () => {

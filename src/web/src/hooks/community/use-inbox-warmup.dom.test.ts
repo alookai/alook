@@ -26,16 +26,20 @@ afterEach(() => {
 })
 
 describe("useInboxWarmup", () => {
-  it("idle-preloads only the Inbox chunk without unsolicited /messages fetches, and warms unread windows on user intent", async () => {
+  it("idle-preloads the Inbox chunk and bounded top-1 unread target after cold boot, then warms remaining targets on user intent", async () => {
     const owner = await createCommunityQueryOwner("u_me")
     owner.registry.runtime.ws.actions.activateProfileAccount("u_me")
     owner.registry.runtime.ws.actions.grantServerAccess("srv-1")
     ingestReadStateSnapshot(owner.registry, { revision: 1, readStates: [] })
 
-    const msg = messageResourceFixture({ id: "m-5", channelId: "ch-1", seq: 5, content: "warmed body" })
+    const msg1 = messageResourceFixture({ id: "m-5", channelId: "ch-1", seq: 5, content: "warmed top-1 body" })
+    const msg2 = messageResourceFixture({ id: "m-9", channelId: "ch-2", seq: 9, content: "warmed second body" })
     apiFetchMock.mockImplementation(async (path: string) => {
       if (path.startsWith("/api/community/channels/ch-1/messages")) {
-        return { messages: [msg], profiles: messageProfilesFixture([msg]), hasMore: false }
+        return { messages: [msg1], profiles: messageProfilesFixture([msg1]), hasMore: false }
+      }
+      if (path.startsWith("/api/community/channels/ch-2/messages")) {
+        return { messages: [msg2], profiles: messageProfilesFixture([msg2]), hasMore: false }
       }
       throw new Error(`Unexpected fetch ${path}`)
     })
@@ -46,25 +50,41 @@ describe("useInboxWarmup", () => {
     const hook = renderHook(
       ({ targets }: { targets: Array<{ channelId: string; throughSeq: number; serverId?: string }> }) =>
         useInboxWarmup(owner.client, targets, preloadChunk),
-      { initialProps: { targets: [{ channelId: "ch-1", throughSeq: 5, serverId: "srv-1" }] }, wrapper: Wrapper },
+      {
+        initialProps: {
+          targets: [
+            { channelId: "ch-1", throughSeq: 5, serverId: "srv-1" },
+            { channelId: "ch-2", throughSeq: 9, serverId: "srv-1" },
+          ],
+        },
+        wrapper: Wrapper,
+      },
     )
     try {
       await act(async () => { await vi.advanceTimersByTimeAsync(3_500) })
       expect(preloadChunk).not.toHaveBeenCalled()
+      expect(apiFetchMock).not.toHaveBeenCalled()
 
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
-      expect(apiFetchMock).not.toHaveBeenCalled()
+      expect(apiFetchMock).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/community\/channels\/ch-1\/messages/),
+        expect.anything(),
+      )
+      expect(owner.registry.collections.messages.get("m-5")?.content).toBe("warmed top-1 body")
+      expect(owner.registry.collections.messages.get("m-9")).toBeUndefined()
 
       await act(async () => {
         hook.result.current()
         await vi.advanceTimersByTimeAsync(0)
       })
+      expect(apiFetchMock).toHaveBeenCalledTimes(2)
       expect(apiFetchMock).toHaveBeenCalledWith(
-        expect.stringMatching(/^\/api\/community\/channels\/ch-1\/messages/),
+        expect.stringMatching(/^\/api\/community\/channels\/ch-2\/messages/),
         expect.anything(),
       )
-      expect(owner.registry.collections.messages.get("m-5")?.content).toBe("warmed body")
+      expect(owner.registry.collections.messages.get("m-9")?.content).toBe("warmed second body")
     } finally {
       hook.unmount()
       await owner.client.cancelQueries()

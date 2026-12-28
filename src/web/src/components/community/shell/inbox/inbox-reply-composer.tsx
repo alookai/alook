@@ -74,10 +74,18 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
     ref,
   ) {
     const deferEditorMount = useContext(InboxDeckStaggerContext)
+    const [rosterActivated, setRosterActivated] = useState(!deferEditorMount)
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
     const registry = useOptionalCommunityDbRegistry()
+    const activateRoster = useCallback(() => {
+      setRosterActivated(true)
+    }, [])
+    const rosterEnabled = !disabled
+      && Boolean(registry)
+      && context !== "dm"
+      && (!deferEditorMount || rosterActivated || Boolean(replyingTo))
     const { members: resolvedMembers, mentionCandidates } = useScopedMentionRoster({
-      enabled: !disabled && Boolean(registry) && context !== "dm",
+      enabled: rosterEnabled,
       channelId,
       parentChannelId,
       serverId,
@@ -147,6 +155,8 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
           data-slot="inbox-reply-composer"
           data-message-controls=""
           data-swipe-ignore=""
+          onPointerDownCapture={deferEditorMount ? activateRoster : undefined}
+          onFocusCapture={deferEditorMount ? activateRoster : undefined}
           className={cn("flex min-w-0 flex-col gap-1.5", className)}
         >
           <Composer
@@ -166,6 +176,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             onAcceptSend={handleAcceptSend}
             preserveFocusOnSend={false}
             deferEditorMount={deferEditorMount}
+            deferEditorDelayMs={deferEditorMount ? 280 : undefined}
             inputTestId={inputTestId}
             sendTestId={sendTestId}
             attachTestId={attachTestId}

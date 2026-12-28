@@ -6,6 +6,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { cloneElement, useLayoutEffect, useRef, useState, type ReactElement } from "react"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup } from "@/components/ui/swipe-container"
 import { hasOpenInboxChildOverlay } from "@/hooks/community/use-inbox-outside-dismiss"
+import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "../shell-frame-geometry"
@@ -94,7 +95,11 @@ export function UserBarExtensionDrawer({
               return false
             }} finalFocus={false}
               data-slot="user-bar-swipe" data-inbox={content?.props.active === "inbox" ? "true" : undefined} className="community-user-bar-drawer" style={{ marginBottom: `max(0px, calc(var(--alook-keyboard-progress, 0px) - ${userBarHeightCss}))` }} inert={!open}>
-              {content && cloneElement(content, { interactive: open, animate: false, focusOnOpen: false })}
+              {content && (
+                <InboxDeckStaggerContext value={content.props.active === "inbox"}>
+                  {cloneElement(content, { interactive: open, animate: false, focusOnOpen: false })}
+                </InboxDeckStaggerContext>
+              )}
             </SwipePopup>
           </SwipeViewport>
         </SwipePortal>

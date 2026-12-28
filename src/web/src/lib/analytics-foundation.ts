@@ -3,6 +3,7 @@
 import {
   ANALYTICS_ANON_PREFIX,
   ANALYTICS_MAX_BATCH_EVENTS,
+  ANALYTICS_PUBLIC_MAX_VALUE,
   isPrivacyOptOutExempt,
   isValidAnalyticsSlug,
   isValidAnonymousActorId,
@@ -275,7 +276,15 @@ export function failAnalyticsTimer(key: string, error: unknown, token?: number):
 
 export function finishAnalyticsTimer(
   key: string,
-  options?: { outcome?: AnalyticsEventOutcome; errorCode?: string; surface?: string; target?: string; afterPaint?: boolean; matchId?: string },
+  options?: {
+    outcome?: AnalyticsEventOutcome
+    errorCode?: string
+    surface?: string
+    target?: string
+    value?: number
+    afterPaint?: boolean
+    matchId?: string
+  },
 ): boolean {
   try {
     const entry = pendingTimers.get(key)
@@ -284,12 +293,16 @@ export function finishAnalyticsTimer(
     pendingTimers.delete(key)
     const elapsed = analyticsNowMs() - entry.startedAt
     if (elapsed < 0 || elapsed > PENDING_TIMER_TTL_MS) return false
+    const value = typeof options?.value === "number" && Number.isFinite(options.value)
+      ? Math.min(ANALYTICS_PUBLIC_MAX_VALUE, Math.max(0, Math.round(options.value)))
+      : undefined
     const emit = () => {
       const ms = analyticsNowMs() - entry.startedAt
       if (ms < 0 || ms > PENDING_TIMER_TTL_MS) return
       trackAnalyticsEvent({
         kind: "operation", name: entry.name, outcome: options?.outcome ?? "ok", errorCode: options?.errorCode,
-        surface: entry.surface ?? options?.surface, target: options?.target ?? entry.target, entrySource: entry.entrySource, durationMs: ms,
+        surface: entry.surface ?? options?.surface, target: options?.target ?? entry.target,
+        entrySource: entry.entrySource, durationMs: ms, ...(value !== undefined ? { value } : {}),
       })
     }
     if (options?.afterPaint && typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {

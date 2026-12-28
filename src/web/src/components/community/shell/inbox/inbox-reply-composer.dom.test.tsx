@@ -1,6 +1,7 @@
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { InboxDeckStaggerContext } from "@/hooks/use-deferred-mount"
 import { isDocumentCleanForAutoUpdate, registerAutoReloadCleanlinessProbe } from "@/lib/business-schema-lifecycle"
 import { subscribeAutoReloadBlockerChanges } from "@/lib/service-worker/auto-reload-guard"
 import type { Member } from "@/lib/community/models/people"
@@ -395,5 +396,51 @@ describe("InboxReplyComposer mention roster resolution", () => {
       unsubChanges()
       unregisterProbe()
     }
+  })
+
+  it("defers mention roster queries and TipTap mount until composer intent when inside InboxDeckStaggerContext", () => {
+    const view = render(
+      <InboxDeckStaggerContext value={true}>
+        <InboxReplyComposer
+          {...baseProps()}
+          channelId="ch_pub"
+          serverId="s1"
+          isPrivateChannel={false}
+          viewerUserId="u_me"
+          channelType="text"
+          context="channel"
+        />
+      </InboxDeckStaggerContext>,
+    )
+    // Open frame: 0 member queries and TipTap deferred past 280ms open morph
+    expect(mocks.serverMembers).toHaveBeenLastCalledWith(null)
+    expect(mocks.channelMembers).toHaveBeenLastCalledWith("ch_pub", false, "s1", "access")
+    expect(mocks.composerProps?.deferEditorMount).toBe(true)
+    expect(mocks.composerProps?.deferEditorDelayMs).toBe(280)
+
+    // Pointer interaction activates mention roster immediately
+    fireEvent.pointerDown(view.getByTestId("stub-inbox-composer"))
+    expect(mocks.serverMembers).toHaveBeenLastCalledWith("s1")
+    expect(mocks.composerProps?.members).toEqual([sampleServerMembers[1]])
+    view.unmount()
+
+    // Explicit replyingTo also activates mention roster immediately
+    mocks.serverMembers.mockClear()
+    const replyView = render(
+      <InboxDeckStaggerContext value={true}>
+        <InboxReplyComposer
+          {...baseProps()}
+          channelId="ch_pub"
+          serverId="s1"
+          isPrivateChannel={false}
+          viewerUserId="u_me"
+          channelType="text"
+          context="channel"
+          replyingTo={{ id: "m_1", authorName: "Evan You", text: "Hello" }}
+        />
+      </InboxDeckStaggerContext>,
+    )
+    expect(mocks.serverMembers).toHaveBeenLastCalledWith("s1")
+    replyView.unmount()
   })
 })

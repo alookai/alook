@@ -103,9 +103,10 @@ function MarkedDeckCard({
     <article
       data-testid={tid.inboxMarkedCard(mk.id)}
       data-slot="inbox-deck-card"
+      data-preview-only={meta.isPreviewOnly ? "true" : undefined}
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
-        styles.deckCard,
+        meta.isPreviewOnly ? styles.deckCardRear : styles.deckCard,
       )}
     >
       <header
@@ -141,7 +142,10 @@ function MarkedDeckCard({
             tooltip="Unmark"
             data-testid={tid.inboxUnmark(mk.m.id)}
             className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-inset"
-            onClick={() => onUnmark(mk.m.id)}
+            onClick={(event) => {
+              event.stopPropagation()
+              onUnmark(mk.m.id)
+            }}
           >
             <X className="size-4" />
           </IconButton>
@@ -154,24 +158,30 @@ function MarkedDeckCard({
         onScroll={handleScroll}
         contentClassName="px-3.5 pt-0.5 pb-2"
       >
-        <div data-slot="inbox-card-messages" className="min-w-0">
-          <InboxMessagePreview
-            message={{ ...mk.m, grouped: false }}
-            continuation={continuation}
-            first
-            onOpen={open}
-            onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
-              ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
-              : undefined}
-            viewerUserId={viewerUserId}
-            onSubmitDecisionCard={onSubmitDecisionCard
-              ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
-              : undefined}
-            onPreviewImage={onPreviewImage}
-            onPreviewAttachment={onPreviewAttachment}
-            onOpenPage={onOpenPage}
-          />
-        </div>
+        {!meta.isPreviewOnly && (
+          <div data-slot="inbox-card-messages" className="min-w-0">
+            <InboxMessagePreview
+              message={{ ...mk.m, grouped: false }}
+              continuation={continuation}
+              first
+              onOpen={open}
+              onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
+                ? () => onOpenReplyTarget({
+                    channelId: mk.channelId,
+                    serverId: mk.serverId,
+                    messageId: mk.m.replyTo!.id,
+                  })
+                : undefined}
+              viewerUserId={viewerUserId}
+              onSubmitDecisionCard={onSubmitDecisionCard
+                ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+                : undefined}
+              onPreviewImage={onPreviewImage}
+              onPreviewAttachment={onPreviewAttachment}
+              onOpenPage={onOpenPage}
+            />
+          </div>
+        )}
       </InboxDeckCardScrollPreview>
     </article>
   )

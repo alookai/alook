@@ -367,6 +367,8 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             aria-pressed={mobile ? inboxOpen : undefined}
             aria-controls={inboxOpen && extension ? extensionId : undefined}
             onPointerEnter={onInboxPrefetch}
+            onPointerDown={onInboxPrefetch}
+            onTouchStart={onInboxPrefetch}
             onFocus={onInboxPrefetch}
             onClick={() => {
               if (!inboxOpen && !inboxOpening) onRequestExtensionFocus("inbox")

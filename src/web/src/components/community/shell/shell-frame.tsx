@@ -227,6 +227,7 @@ export function ShellFrame(props: ShellFrameProps) {
     dismissNativeConversation,
     onCloseExtension: closeInboxExtension,
     deferJumpNavigation: breakpoint !== "mobile",
+    openSurface: breakpoint === "mobile" ? "mobile" : "desktop",
     onPreviewImage: profile.previewImage,
     onPreviewAttachment: profile.previewAttachment,
     onOpenPage: profile.openPage,

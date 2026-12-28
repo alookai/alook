@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef } from "react"
 import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
+import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
@@ -145,6 +146,14 @@ export function InboxUnreadMessages({
   const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
   useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
+  useInboxMessagesOpenTelemetry({
+    accessAllowed: query.accessAllowed,
+    loading: query.loading,
+    failed: query.failed,
+    empty: query.empty,
+    messageCount: messages.length,
+    flattenedCount: flattened.length,
+  })
   const isForumSkeleton = isForumChannel
   if (!query.accessAllowed) return <p className="py-1.5 text-sm text-muted-foreground">This conversation is unavailable</p>
   return <div className="flex flex-col gap-1" data-testid={tid.inboxUnreadMessages(channelId)}>

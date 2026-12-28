@@ -140,9 +140,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       '[data-streamdown=',
     ],
     hotListLabel: 'hot virtualized message rows',
-    legacyNonCompositedKeyframes: [
-      'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::deckCardPromote',
-    ],
+    legacyNonCompositedKeyframes: [],
     legacyNonCompositedTransitions: [
       'src/web/src/app/community-preview.css::.community-composer-send-fill::box-shadow,filter',
       'src/web/src/app/community-preview.css::.community-composer-send::width',
@@ -190,11 +188,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckContainer::padding-top',
       'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckDotsRow::min-height,padding-bottom,padding-top',
       'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckViewport::height',
-      'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-1"], .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="1"]::filter',
-      'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-2"], .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="2"]::filter',
-      'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.deckViewport[data-deck-phase="settling"] .deckSlot::filter',
       'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css::.mobileInboxSlot::max-height',
-      'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css:::global([data-inbox-keyboard-transitioning="true"]) :where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"]))::filter',
       'src/web/src/components/community/shell/inbox/inbox-dock-trigger.module.css::.countSlot::grid-template-columns,margin-inline-start',
       'src/web/src/components/community/shell/inbox/inbox-dock-trigger.module.css::.label::grid-template-columns,margin-inline-start',
       'src/web/src/components/community/shell/inbox/inbox-dock-trigger.module.css::.surface::before::filter',
@@ -312,6 +306,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'message_list_scroll',
       'thread_panel_toggle',
       'thread_first_open_and_create',
+      'popover_inbox_cold_open',
       'popover_inbox_toggle',
       'settings_modal_toggle',
       'quick_switcher_spotlight',
@@ -323,6 +318,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'docs_sheet_open_50kb',
       'home_module_routes',
       'mobile_viewport_navigation',
+      'mobile_inbox_drawer_open',
     ],
     forcedReflowLoopMinCount: 6,
     forcedLayoutTotalMaxMs: 42,
@@ -335,15 +331,18 @@ export const alookConfig = defineUiPerfCheckConfig({
     // All other 1x desktop scenarios stay at strict 42/46ms, 50/55ms, and 200/220ms ceilings.
     forcedLayoutTotalBudgets: {
       mobile_viewport_navigation: 340,
+      mobile_inbox_drawer_open: 220,
       cold_channel_switch: 45,
       theme_switch: 480,
     },
     loafForcedLayoutBudgets: {
       mobile_viewport_navigation: { warnMs: 80, errorMs: 90 },
+      mobile_inbox_drawer_open: { warnMs: 75, errorMs: 85 },
       theme_switch: { warnMs: 215, errorMs: 240 },
     },
     loafInpBudgets: {
       mobile_viewport_navigation: { warnMs: 430, errorMs: 520 },
+      mobile_inbox_drawer_open: { warnMs: 360, errorMs: 440 },
       theme_switch: { warnMs: 260, errorMs: 290 },
     },
     switchLoafInpWarnMs: 136,

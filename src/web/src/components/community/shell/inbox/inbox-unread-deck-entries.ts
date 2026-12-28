@@ -214,6 +214,48 @@ export function collectInboxChannelIds({
   return [...ids]
 }
 
+const EMPTY_UNREADS: readonly UnreadServer[] = []
+const EMPTY_UNREAD_DMS: readonly UnreadDm[] = []
+const EMPTY_MENTIONS: readonly Mention[] = []
+const EMPTY_TODOS: readonly InboxTodo[] = []
+const EMPTY_MARKED: readonly Marked[] = []
+const EMPTY_FRIEND_REQUESTS: ReadonlyArray<{ row: { userId?: string | null } }> = []
+const EMPTY_STRING_ARRAY: string[] = []
+
+export function collectInboxTabChannelIds(
+  tab: "unreads" | "pinned" | "marked",
+  input: Parameters<typeof collectInboxChannelIds>[0],
+): string[] {
+  if (tab === "unreads") return collectInboxChannelIds({ ...input, marked: EMPTY_MARKED })
+  if (tab === "marked") {
+    return collectInboxChannelIds({
+      unreads: EMPTY_UNREADS,
+      unreadDms: EMPTY_UNREAD_DMS,
+      mentions: EMPTY_MENTIONS,
+      todos: EMPTY_TODOS,
+      marked: input.marked,
+    })
+  }
+  return EMPTY_STRING_ARRAY
+}
+
+export function collectInboxTabProfileIds(
+  tab: "unreads" | "pinned" | "marked",
+  input: Parameters<typeof collectInboxProfileIds>[0],
+): string[] {
+  if (tab === "unreads") return collectInboxProfileIds({ ...input, marked: EMPTY_MARKED })
+  if (tab === "marked") {
+    return collectInboxProfileIds({
+      friendRequests: EMPTY_FRIEND_REQUESTS,
+      unreadDms: EMPTY_UNREAD_DMS,
+      mentions: EMPTY_MENTIONS,
+      todos: EMPTY_TODOS,
+      marked: input.marked,
+    })
+  }
+  return EMPTY_STRING_ARRAY
+}
+
 export function collectInboxProfileIds({
   friendRequests,
   unreadDms,

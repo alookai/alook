@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react"
 import { tid } from "@/lib/community/testids"
 import { captureFlightRect, FLIGHT_EASE, type FlightRect } from "@/lib/motion/lightbox-flight"
 import { prefersReducedMotion } from "@/lib/reduced-motion"
@@ -25,7 +25,6 @@ function isPositionerHidden(element: HTMLElement): boolean {
 }
 
 function resolveInboxTransformOrigin(
-  cardElement: HTMLElement,
   panelRect: FlightRect,
   anchorElement: HTMLElement | null,
 ): string {
@@ -46,7 +45,8 @@ function resolveInboxTransformOrigin(
  *   panel's scale/position from the previous mode's dimensions to the new one.
  *
  * Returns a callback ref to attach to the popover's inner card container so
- * that Base UI's deferred portal mount still fires the open morph before first paint.
+ * that Base UI's deferred portal mount fires the open morph before first paint
+ * without forcing an extra synchronous React re-render on open.
  */
 export function useUserBarMorph({
   cardRef,
@@ -59,76 +59,81 @@ export function useUserBarMorph({
   open: boolean
   modeKey: string
 }) {
-  const [cardElement, setCardElement] = useState<HTMLDivElement | null>(null)
+  const openRef = useRef(open)
+  const modeKeyRef = useRef(modeKey)
+
   const animatedOpenRef = useRef(false)
   const prevModeRef = useRef(modeKey)
   const prevRectRef = useRef<FlightRect | null>(null)
   const activeMorphRef = useRef<TrackedMorph | null>(null)
+  const resizeObserverRef = useRef<ResizeObserver | null>(null)
+  const pendingWaitRafRef = useRef<number | null>(null)
 
-  const bindCardRef = useCallback((node: HTMLDivElement | null) => {
-    cardRef.current = node
-    setCardElement(node)
-  }, [cardRef])
-
-  useEffect(() => {
-    if (!open || !cardElement) {
-      prevRectRef.current = null
-      return
+  const clearWaitRaf = useCallback(() => {
+    if (pendingWaitRafRef.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(pendingWaitRafRef.current)
     }
-    if (typeof ResizeObserver !== "function") return
+    pendingWaitRafRef.current = null
+  }, [])
+
+  const stopActiveMorph = useCallback(() => {
+    const current = activeMorphRef.current
+    if (!current) return
+    activeMorphRef.current = null
+    current.detach()
+    for (const animation of current.animations) animation.cancel()
+  }, [])
+
+  const detachResizeObserver = useCallback(() => {
+    resizeObserverRef.current?.disconnect()
+    resizeObserverRef.current = null
+  }, [])
+
+  const attachResizeObserver = useCallback((node: HTMLDivElement | null) => {
+    detachResizeObserver()
+    if (!openRef.current || !node || typeof ResizeObserver !== "function") return
     const observer = new ResizeObserver(() => {
       if (activeMorphRef.current) return
-      const rect = captureFlightRect(cardElement)
+      const rect = captureFlightRect(node)
       if (rect) prevRectRef.current = rect
     })
-    observer.observe(cardElement)
-    return () => observer.disconnect()
-  }, [cardElement, open])
+    observer.observe(node)
+    resizeObserverRef.current = observer
+  }, [detachResizeObserver])
 
-  useLayoutEffect(() => {
-    const stopActive = () => {
-      const current = activeMorphRef.current
-      if (!current) return
-      activeMorphRef.current = null
-      current.detach()
-      for (const animation of current.animations) animation.cancel()
-    }
-
-    if (!open) {
-      stopActive()
+  const triggerMorph = useCallback((target: HTMLDivElement | null) => {
+    clearWaitRaf()
+    if (!openRef.current) {
+      stopActiveMorph()
       animatedOpenRef.current = false
       prevRectRef.current = null
       return
     }
-
-    const target = cardRef.current
     if (!target || typeof target.animate !== "function") return
 
-    let cancelled = false
-    let waitRafId: number | null = null
-
+    const currentMode = modeKeyRef.current
     const startMorph = () => {
-      if (cancelled) return
+      if (!openRef.current || cardRef.current !== target) return
       const panelRect = captureFlightRect(target)
       if (!panelRect) return
 
       const justOpened = !animatedOpenRef.current
-      const modeChanged = animatedOpenRef.current && prevModeRef.current !== modeKey
+      const modeChanged = animatedOpenRef.current && prevModeRef.current !== currentMode
       animatedOpenRef.current = true
-      prevModeRef.current = modeKey
+      prevModeRef.current = currentMode
 
       const prevRect = prevRectRef.current
       prevRectRef.current = panelRect
 
-      if (modeKey === "inbox") {
-        target.style.transformOrigin = resolveInboxTransformOrigin(target, panelRect, anchorRef.current)
+      if (currentMode === "inbox") {
+        target.style.transformOrigin = resolveInboxTransformOrigin(panelRect, anchorRef.current)
       } else {
         target.style.transformOrigin = ""
       }
 
       if (!justOpened && !modeChanged) return
 
-      stopActive()
+      stopActiveMorph()
       const previousWillChange = target.style.willChange
       const restoreWillChange = () => {
         target.style.willChange = previousWillChange
@@ -164,7 +169,7 @@ export function useUserBarMorph({
 
       if (justOpened) {
         animateOpacity = true
-        if (modeKey === "inbox") {
+        if (currentMode === "inbox") {
           transformKeyframes = [
             { transform: "translate3d(0, 14px, 0) scale(0.92)" },
             { transform: "translate3d(0, 0, 0) scale(1)" },
@@ -243,28 +248,59 @@ export function useUserBarMorph({
     if (!animatedOpenRef.current && typeof requestAnimationFrame === "function" && isPositionerHidden(target)) {
       let remaining = MAX_POSITIONER_WAIT_FRAMES
       const waitForPositioner = () => {
-        waitRafId = null
-        if (cancelled) return
+        pendingWaitRafRef.current = null
+        if (!openRef.current || cardRef.current !== target) return
         if (remaining > 0 && isPositionerHidden(target)) {
           remaining -= 1
-          waitRafId = requestAnimationFrame(waitForPositioner)
+          pendingWaitRafRef.current = requestAnimationFrame(waitForPositioner)
           return
         }
         startMorph()
       }
-      waitRafId = requestAnimationFrame(waitForPositioner)
+      pendingWaitRafRef.current = requestAnimationFrame(waitForPositioner)
     } else {
       startMorph()
     }
+  }, [anchorRef, cardRef, clearWaitRaf, stopActiveMorph])
 
-    return () => {
-      cancelled = true
-      if (waitRafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(waitRafId)
-      }
-      stopActive()
+  const bindCardRef = useCallback((node: HTMLDivElement | null) => {
+    const previous = cardRef.current
+    cardRef.current = node
+    if (previous === node) return
+    if (!node) {
+      clearWaitRaf()
+      detachResizeObserver()
+      stopActiveMorph()
+      return
     }
-  }, [anchorRef, cardElement, cardRef, modeKey, open])
+    if (openRef.current) {
+      attachResizeObserver(node)
+      triggerMorph(node)
+    }
+  }, [attachResizeObserver, cardRef, clearWaitRaf, detachResizeObserver, stopActiveMorph, triggerMorph])
+
+  useLayoutEffect(() => {
+    openRef.current = open
+    modeKeyRef.current = modeKey
+    const node = cardRef.current
+    if (!open) {
+      clearWaitRaf()
+      detachResizeObserver()
+      stopActiveMorph()
+      animatedOpenRef.current = false
+      prevRectRef.current = null
+      return
+    }
+    if (node) {
+      attachResizeObserver(node)
+      triggerMorph(node)
+    }
+    return () => {
+      clearWaitRaf()
+      detachResizeObserver()
+      stopActiveMorph()
+    }
+  }, [attachResizeObserver, cardRef, clearWaitRaf, detachResizeObserver, modeKey, open, stopActiveMorph, triggerMorph])
 
   return bindCardRef
 }

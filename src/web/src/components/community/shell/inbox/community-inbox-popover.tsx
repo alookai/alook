@@ -26,10 +26,12 @@ import {
   InboxDeckCardScrollPreview,
   InboxDeckCountPill,
   InboxDmCardIdentity,
+  InboxIconAction,
   InboxIdentityBadge,
   InboxServerCardIdentity,
   resolveInboxChannelLocation,
   resolveInboxDirectCardMeta,
+  resolveIsPrivateChannel,
   useInboxCardDirectory,
   type InboxCardDirectory,
 } from "./inbox-unread-indicator"
@@ -37,8 +39,8 @@ import { InboxUnreadsSkeleton } from "./inbox-deck-placeholders"
 import {
   buildForumUnreadOpeners,
   buildInboxUnreadEntries,
-  collectInboxChannelIds,
-  collectInboxProfileIds,
+  collectInboxTabChannelIds,
+  collectInboxTabProfileIds,
   groupInboxMentionsByChannel,
   groupInboxTodos,
   resolveMarkableUnreadTarget,
@@ -84,6 +86,7 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { flattenMessageItems } from "@/lib/community/messages/message-list-items"
 import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
+import { useInboxUnreadsOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useIsMobile } from "@/hooks/use-mobile"
 import styles from "./community-inbox-popover.module.css"
 import {
@@ -92,7 +95,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ComponentProps,
   type ReactNode,
 } from "react"
 
@@ -102,7 +104,6 @@ export type InboxTab = "unreads" | "pinned" | "marked"
 
 const EMPTY_PINNED_DMS: InboxPinnedDm[] = []
 const NOOP = () => {}
-const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 const INITIAL_UNREAD_SELECTION = {
   key: null as string | null,
@@ -145,12 +146,6 @@ type InboxUnreadSharedProps = {
   onOpenPage?: (page: AlookPageOpenTarget) => void
 }
 
-function resolveIsPrivateChannel(directory: InboxCardDirectory, channelId: string): boolean | null {
-  const row = directory.channels.get(channelId)
-  if (!row) return null
-  return row.categoryId ? (directory.categories.get(row.categoryId)?.private ?? null) : false
-}
-
 function useLatchedAsyncHandler<Args extends unknown[], Result>(
   latch: () => void,
   handler: ((...args: Args) => Promise<Result>) | undefined,
@@ -162,25 +157,6 @@ function useLatchedAsyncHandler<Args extends unknown[], Result>(
       return handler(...args)
     }
   }, [handler, latch])
-}
-
-function InboxIconAction({ children, className, compact, ...props }:
-  Omit<ComponentProps<typeof IconButton>, "className" | "size" | "variant"> & { className?: string; compact?: boolean }
-) {
-  return (
-    <IconButton {...props} variant="ghost" size="icon" className={cn(
-      compact ? "size-11 shrink-0 bg-transparent!" : `${cardActionClassName} rounded-full max-sm:bg-transparent! hover:bg-foreground/7 dark:hover:bg-foreground/9`,
-      "focus-visible:ring-inset",
-      className,
-    )}>
-      <span aria-hidden="true" data-slot="inbox-action-visual" className={cn(
-        "pointer-events-none grid place-items-center rounded-full transition-colors duration-150 motion-reduce:transition-none",
-        compact ? "size-7 group-hover/button:bg-accent" : "max-sm:size-7 max-sm:group-hover/button:bg-foreground/10",
-      )}>
-        {children}
-      </span>
-    </IconButton>
-  )
 }
 
 function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
@@ -300,9 +276,10 @@ function UnreadDeckCard({
     <article
       data-testid={tid.inboxUnreadCard(channelId)}
       data-slot="inbox-deck-card"
+      data-preview-only={isPreviewOnly ? "true" : undefined}
       className={cn(
         "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
-        styles.deckCard,
+        isPreviewOnly ? styles.deckCardRear : styles.deckCard,
       )}
     >
       <header
@@ -352,25 +329,27 @@ function UnreadDeckCard({
         onScroll={handleScroll}
         contentClassName="px-3.5 py-1.5"
       >
-        <section aria-label={`Unread messages in ${name}`} className="min-w-0">
-          <InboxUnreadMessagesSlot
-            renderUnreadMessages={renderUnreadMessages}
-            channelId={channelId}
-            channelType={channelType}
-            throughSeq={throughSeq}
-            mentions={mentions}
-            onToggleReaction={onToggleReaction}
-            onReact={onReact}
-            onCopyMessage={onCopyMessage}
-            onReplyMessage={onReply ? handleReplyMessage : undefined}
-            onOpenReplyTarget={onOpenReplyTarget}
-          />
-        </section>
+        {!isPreviewOnly && (
+          <section aria-label={`Unread messages in ${name}`} className="min-w-0">
+            <InboxUnreadMessagesSlot
+              renderUnreadMessages={renderUnreadMessages}
+              channelId={channelId}
+              channelType={channelType}
+              throughSeq={throughSeq}
+              mentions={mentions}
+              onToggleReaction={onToggleReaction}
+              onReact={onReact}
+              onCopyMessage={onCopyMessage}
+              onReplyMessage={onReply ? handleReplyMessage : undefined}
+              onOpenReplyTarget={onOpenReplyTarget}
+            />
+          </section>
+        )}
       </InboxDeckCardScrollPreview>
       {onReply && (
         <div
           data-slot="inbox-card-footer"
-          className="min-w-0 shrink-0 px-3 pt-1 pb-3"
+          className={cn("min-w-0 shrink-0 px-3 pt-1 pb-3", isPreviewOnly && styles.deckCardRearFooter)}
         >
           {isActive && !isPreviewOnly ? (
             <InboxReplyComposer
@@ -589,6 +568,11 @@ function UnreadsTab({
   const handleReplyChannel = useLatchedAsyncHandler(latchActiveSelection, onReplyChannel)
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
+  useInboxUnreadsOpenTelemetry({
+    hasEntries: unreadEntries.length > 0, activeEntryKind: activeEntry?.kind ?? null,
+    liveUnreadMessages, hasCustomRenderer: Boolean(renderUnreadMessages),
+    hasFriendRequests: friendRequests.length > 0, loading, error,
+  })
   const isMobile = useIsMobile()
   const unreadsHostRef = useRef<HTMLDivElement>(null)
   const suppressExitRef = useRef(false)
@@ -782,9 +766,10 @@ function UnreadsTab({
         <article
           data-testid={tid.inboxTodoCard(todo.messageId)}
           data-slot="inbox-deck-card"
+          data-preview-only={meta.isPreviewOnly ? "true" : undefined}
           className={cn(
             "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
-            styles.deckCard,
+            meta.isPreviewOnly ? styles.deckCardRear : styles.deckCard,
           )}
         >
           <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
@@ -876,43 +861,49 @@ function UnreadsTab({
             </div>
           </header>
           <InboxDeckCardScrollPreview isActive={meta.isActive} isPreviewOnly={meta.isPreviewOnly} contentClassName="px-3.5 py-2">
-            <DecisionCard
-              embedded
-              messageId={todo.messageId}
-              card={card}
-              authorId={todo.m.authorId}
-              viewerUserId={viewerUserId ?? undefined}
-              onSubmit={onSubmitTodo
-                ? (_messageId, content, nonce) => {
-                  latchActiveSelection()
-                  return onSubmitTodo(todo, content, nonce)
-                }
-                : undefined}
-              onOpenProfile={onOpenProfile}
-            />
+            {!meta.isPreviewOnly && (
+              <DecisionCard
+                embedded
+                messageId={todo.messageId}
+                card={card}
+                authorId={todo.m.authorId}
+                viewerUserId={viewerUserId ?? undefined}
+                onSubmit={onSubmitTodo
+                  ? (_messageId, content, nonce) => {
+                    latchActiveSelection()
+                    return onSubmitTodo(todo, content, nonce)
+                  }
+                  : undefined}
+                onOpenProfile={onOpenProfile}
+              />
+            )}
           </InboxDeckCardScrollPreview>
           {replyTodoHandler && (
             <div
               data-slot="inbox-card-footer"
-              className="min-w-0 shrink-0 px-3 pt-1 pb-3"
+              className={cn("min-w-0 shrink-0 px-3 pt-1 pb-3", meta.isPreviewOnly && styles.deckCardRearFooter)}
             >
-              <InboxInlineReply
-                placeholder="Or reply directly…"
-                inputLabel="Reply directly to question"
-                inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
-                sendTestId={tid.inboxTodoReplySend(todo.messageId)}
-                disabled={!meta.isActive}
-                onSend={async (content, nonce) => {
-                  latchActiveSelection()
-                  const receipt = await replyTodoHandler(todo, content, nonce)
-                  if (receipt.replyToId !== todo.messageId) {
-                    return {
-                      accepted: false,
-                      error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
+              {meta.isActive && !meta.isPreviewOnly ? (
+                <InboxInlineReply
+                  placeholder="Or reply directly…"
+                  inputLabel="Reply directly to question"
+                  inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
+                  sendTestId={tid.inboxTodoReplySend(todo.messageId)}
+                  disabled={false}
+                  onSend={async (content, nonce) => {
+                    latchActiveSelection()
+                    const receipt = await replyTodoHandler(todo, content, nonce)
+                    if (receipt.replyToId !== todo.messageId) {
+                      return {
+                        accepted: false,
+                        error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
+                      }
                     }
-                  }
-                }}
-              />
+                  }}
+                />
+              ) : (
+                <ComposerStaticShell placeholder="Or reply directly…" showAttach={false} />
+              )}
             </div>
           )}
         </article>
@@ -1115,13 +1106,15 @@ export const InboxPopover = memo(function InboxPopover({
   showBackdrop?: boolean
   showHeaderTitle?: boolean
 }) {
+  const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
+  const currentTab = activeTab ?? internalTab
   const channelIds = useMemo(
-    () => collectInboxChannelIds({ unreads, unreadDms, mentions, todos, marked }),
-    [marked, mentions, todos, unreadDms, unreads],
+    () => collectInboxTabChannelIds(currentTab, { unreads, unreadDms, mentions, todos, marked }),
+    [currentTab, marked, mentions, todos, unreadDms, unreads],
   )
   const profileIds = useMemo(
-    () => collectInboxProfileIds({ friendRequests, unreadDms, mentions, todos, marked }),
-    [friendRequests, marked, mentions, todos, unreadDms],
+    () => collectInboxTabProfileIds(currentTab, { friendRequests, unreadDms, mentions, todos, marked }),
+    [currentTab, friendRequests, marked, mentions, todos, unreadDms],
   )
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const directory = useInboxCardDirectory(channelIds)
@@ -1152,8 +1145,6 @@ export const InboxPopover = memo(function InboxPopover({
     accountUnread: hasUnreads || hasOutstandingFriendRequest || pendingQuestionCount > 0,
   }).showDot
   const hasMessageUnread = hasMarkableUnreads || hasMentions
-  const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
-  const currentTab = activeTab ?? internalTab
   const showMarkAllRead = currentTab === "unreads" && Boolean(onMarkAllRead) && hasMessageUnread
   const selectTab = useCallback((tab: InboxTab) => {
     if (activeTab === undefined) setInternalTab(tab)

@@ -874,7 +874,7 @@ export function InboxUnreadCardDeck<T>({
                         index,
                         slot,
                         isActive,
-                        isPreviewOnly: slot === 2 || slot === -2 || (isActive && mountStage < 1),
+                        isPreviewOnly: !isActive || mountStage < 1,
                       }) : null}
                     </div>
                     {isInteractivePeek && (

@@ -37,3 +37,7 @@ export function LazyInboxPopover(props: ComponentProps<typeof inboxPopoverLazy.C
 export function preloadInboxPopover(): void {
   void inboxPopoverLazy.preload().catch(() => undefined)
 }
+
+export function isInboxPopoverLoaded(): boolean {
+  return inboxPopoverLazy.isLoaded()
+}
