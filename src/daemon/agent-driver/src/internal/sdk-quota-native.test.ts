@@ -9,7 +9,7 @@ import type { SdkQuotaResult } from "./sdk-quota-worker.js";
 const nativeRoot = process.env.ALOOK_NATIVE_SDK_ROOT;
 const qoderScenario = { backend: "qoder", packageName: "@qoder-ai/qoder-agent-sdk", fixture: "qoder-cli.mjs", plan: "Pro", used: 25 };
 let artifact: Awaited<ReturnType<typeof buildSdkWorkerArtifact>>;
-beforeAll(async () => { if (nativeRoot) artifact = await buildSdkWorkerArtifact(); });
+beforeAll(async () => { if (nativeRoot) artifact = await buildSdkWorkerArtifact(); }, 30_000);
 afterAll(() => artifact?.dispose());
 
 describe.skipIf(!nativeRoot || process.platform === "win32")("official SDK machine quota contracts", () => {

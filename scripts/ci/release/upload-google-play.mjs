@@ -140,7 +140,9 @@ export async function uploadDraft(receipt, bytes, token, request = fetch, progre
 }
 
 export async function main(args = process.argv.slice(2)) {
-  if (args.length !== 2) throw new Error("Expected verified bundle receipt and upload result paths")
+  if (args.length < 2 || args.length > 3) {
+    throw new Error("Expected verified bundle receipt, upload result, and optional bundle paths")
+  }
   const progress = { stage: "input", committed: false, commitState: "not-attempted", readback: false }
   try {
     const mode = process.env.PLAY_REJECTED_RELEASE ?? "false"
@@ -148,7 +150,15 @@ export async function main(args = process.argv.slice(2)) {
     const rejectedReleaseMode = mode === "true"
     if (rejectedReleaseMode) progress.rejectedReleaseMode = true
     const receipt = JSON.parse(readFileSync(args[0], "utf8"))
-    const result = await uploadDraft(receipt, readFileSync(receipt.path), process.env.GOOGLE_PLAY_ACCESS_TOKEN, fetch, progress, rejectedReleaseMode)
+    const bundlePath = args[2] ?? receipt.path
+    const result = await uploadDraft(
+      receipt,
+      readFileSync(bundlePath),
+      process.env.GOOGLE_PLAY_ACCESS_TOKEN,
+      fetch,
+      progress,
+      rejectedReleaseMode,
+    )
     writeFileSync(args[1], JSON.stringify(result, null, 2) + "\n")
     process.stdout.write(JSON.stringify(result) + "\n")
   } catch (error) {

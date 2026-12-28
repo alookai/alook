@@ -34,16 +34,23 @@ function fixture(overrides: Record<number, unknown> = {}, failedAt = -1, failure
   return { calls, request }
 }
 
-async function runUploader(mode: string | undefined, { request, calls } = fixture(), failure?: string) {
+async function runUploader(
+  mode: string | undefined,
+  { request, calls } = fixture(),
+  failure?: string,
+  overrideBundle?: Buffer,
+) {
   const dir = mkdtempSync(join(tmpdir(), "alook-play-mode-"))
   const bundle = join(dir, "bundle.aab"), input = join(dir, "bundle.json"), output = join(dir, "result.json")
+  const overridePath = overrideBundle ? join(dir, "downloaded.aab") : undefined
   try {
-    writeFileSync(bundle, bytes)
-    writeFileSync(input, JSON.stringify({ ...receipt, path: bundle }))
+    if (overridePath && overrideBundle) writeFileSync(overridePath, overrideBundle)
+    else writeFileSync(bundle, bytes)
+    writeFileSync(input, JSON.stringify({ ...receipt, path: overridePath ? join(dir, "missing.aab") : bundle }))
     vi.stubGlobal("fetch", request)
     vi.stubEnv("GOOGLE_PLAY_ACCESS_TOKEN", "offline-token")
     vi.stubEnv("PLAY_REJECTED_RELEASE", mode)
-    const operation = main([input, output])
+    const operation = main(overridePath ? [input, output, overridePath] : [input, output])
     if (failure) await expect(operation).rejects.toThrow(failure)
     else await operation
     const raw = readFileSync(output, "utf8")
@@ -460,15 +467,39 @@ describe("verified bundle to Google Play internal draft", () => {
   })
 })
 
+describe("CLI bundle path override and argument validation", () => {
+  it("uploads a cross-job downloaded AAB via the optional 3rd CLI argument", async () => {
+    const { result, calls } = await runUploader("false", fixture(), undefined, bytes)
+    expect(result).toMatchObject({ committed: true, readback: true, sha256: hash })
+    expect(calls.filter(call => call.url.includes("/upload/"))).toHaveLength(1)
+  })
+
+  it("fails closed on SHA-256 mismatch when using the 3rd CLI bundlePath argument", async () => {
+    const { calls } = await runUploader(
+      "false",
+      fixture(),
+      "differs from the verified bundle receipt",
+      Buffer.from("tampered"),
+    )
+    expect(calls).toHaveLength(0)
+  })
+
+  it.each([["only-one"], ["a", "b", "c", "d"]])("rejects invalid CLI argument count %j", async (args) => {
+    await expect(main(args)).rejects.toThrow("Expected verified bundle receipt")
+  })
+})
+
 describe("actual Mobile Release job admission", () => {
   const workflow = readFileSync(resolve(import.meta.dirname, "../../../.github/workflows/mobile-release.yml"), "utf8")
   const knipRequire = createRequire(realpathSync(resolve(import.meta.dirname, "../../../src/web/node_modules/knip/package.json")))
   const mobile = knipRequire("yaml").parse(workflow)
-  const steps = mobile.jobs["build-android"].steps
+  const buildSteps = mobile.jobs["build-android"].steps
+  const steps = mobile.jobs["publish-android"].steps
   const uploader = steps.find((step: { name: string }) => step.name === "Upload and confirm Google Play internal draft")
 
   it("limits the default-off recovery input to the uploader step", () => {
     expect(mobile.on.workflow_dispatch.inputs.play_rejected_release).toMatchObject({ type: "boolean", default: false })
+    expect(buildSteps.filter((step: { env?: object }) => step.env && "PLAY_REJECTED_RELEASE" in step.env)).toEqual([])
     expect(steps.filter((step: { env?: object }) => step.env && "PLAY_REJECTED_RELEASE" in step.env)).toEqual([uploader])
   })
 
@@ -496,24 +527,38 @@ describe("actual Mobile Release job admission", () => {
     expect(calls.slice(8).map(call => new URL(call.url).pathname.split("/edits/")[1])).toEqual(["read-edit/tracks/internal", "read-edit/bundles", "read-edit"])
   })
   const condition = (job: string) => {
-    const expression = workflow.split(`  ${job}:\n`)[1].match(/^    if: (.+)$/m)![1]
-    return new Function("github", "inputs", `return ${expression}`) as (github: { event_name: string; ref?: string }, inputs: object) => boolean
+    const expression = mobile.jobs[job].if as string
+    return new Function("github", "inputs", `return ${expression}`) as (
+      github: { event_name: string; ref?: string },
+      inputs: object,
+    ) => boolean
   }
   it.each([
-    ["push", {}, true, true],
-    ["workflow_dispatch", { ios: false, android: true }, false, true],
-    ["workflow_dispatch", { ios: true, android: false, play_upload: false }, true, false],
-    ["workflow_dispatch", { ios: false, android: false, play_upload: true }, false, true],
-    ["workflow_dispatch", { ios: false, publish_release: true }, false, false],
-    ["workflow_dispatch", { ios: false, play_rejected_release: true }, false, false],
-  ])("admits requested platforms for %s %j", (event_name, inputs, ios, android) => {
-    expect(condition("build-ios")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(ios)
-    expect(condition("build-android")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(android)
+    ["push", {}, true, true, true, true, true],
+    ["workflow_dispatch", { ios: false, android: true }, false, true, false, false, false],
+    ["workflow_dispatch", { ios: true, android: false, play_upload: false }, true, false, false, false, false],
+    ["workflow_dispatch", { ios: true, upload: true }, true, false, true, true, false],
+    ["workflow_dispatch", { ios: false, upload: true }, false, false, false, true, false],
+    ["workflow_dispatch", { ios: false, android: false, play_upload: true }, false, true, true, false, true],
+    ["workflow_dispatch", { ios: false, publish_release: true }, false, false, false, false, false],
+    ["workflow_dispatch", { ios: false, play_rejected_release: true }, false, false, false, false, false],
+  ])("admits requested platforms and decoupled publish jobs for %s %j", (
+    event_name, inputs, ios, android, gate, pubIos, pubAndroid,
+  ) => {
+    const ctx = { event_name, ref: "refs/heads/main" }
+    expect(condition("build-ios")(ctx, inputs)).toBe(ios)
+    expect(condition("build-android")(ctx, inputs)).toBe(android)
+    expect(condition("verify-upgrade-gate")(ctx, inputs)).toBe(gate)
+    expect(condition("publish-ios")(ctx, inputs)).toBe(pubIos)
+    expect(condition("publish-android")(ctx, inputs)).toBe(pubAndroid)
   })
 
-  it("blocks non-main workflow_dispatch from build-ios and build-android signing jobs", () => {
-    expect(condition("build-ios")({ event_name: "workflow_dispatch", ref: "refs/heads/feature" }, { ios: true, upload: true })).toBe(false)
-    expect(condition("build-android")({ event_name: "workflow_dispatch", ref: "refs/heads/feature" }, { android: true, play_upload: true })).toBe(false)
+  it("blocks non-main workflow_dispatch from all build, gate, and publish jobs", () => {
+    const offMain = { event_name: "workflow_dispatch", ref: "refs/heads/feature" }
+    const allOn = { ios: true, upload: true, android: true, play_upload: true, publish_release: true }
+    for (const job of ["verify-upgrade-gate", "build-ios", "publish-ios", "build-android", "publish-android"]) {
+      expect(condition(job)(offMain, allOn), job).toBe(false)
+    }
   })
 
   it.each([
@@ -528,6 +573,7 @@ describe("actual Mobile Release job admission", () => {
     ["workflow_dispatch", { play_upload: true, play_rejected_release: true, publish_release: true }, true, true],
   ])("separates Release and Play admission for %s %j", (event_name, inputs, publish, play) => {
     expect(condition("build-android")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(true)
+    expect(condition("publish-android")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(publish || play)
     expect(condition("sync-release-manifest")({ event_name, ref: "refs/heads/main" }, inputs)).toBe(publish)
     const admitted = (name: string) => {
       const step = workflow.split(`      - name: ${name}\n`)[1].split("      - name:")[0]

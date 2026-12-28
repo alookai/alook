@@ -43,6 +43,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-upgrade-gate:
+    name: Verify release upgrade gate
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'push' ||
+        (inputs.ios == true && inputs.upload == true) ||
+        inputs.play_upload == true ||
+        (inputs.android == true && inputs.publish_release == true)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Verify release upgrade gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+
   build-ios:
     name: Build signed iOS IPA
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.ios == true)
@@ -50,7 +75,9 @@ jobs:
     timeout-minutes: 55
     permissions:
       contents: read
-      checks: read
+    outputs:
+      ipa_name: ${{ steps.ipa.outputs.name }}
+      ipa_sha256: ${{ steps.ipa.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -194,7 +221,11 @@ jobs:
           set -euo pipefail
           ipa_path=$(find src/desktop/src-tauri/gen/apple/build/arm64 -type f -name '*.ipa' -print -quit)
           test -n "$ipa_path"
-          echo "path=$ipa_path" >> "$GITHUB_OUTPUT"
+          {
+            echo "path=$ipa_path"
+            echo "name=$(basename "$ipa_path")"
+            echo "sha256=$(shasum -a 256 "$ipa_path" | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
 
           extract_dir=$(mktemp -d "$RUNNER_TEMP/alook-ipa.XXXXXX")
           trap 'rm -rf "$extract_dir"' EXIT
@@ -319,19 +350,40 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Verify release upgrade gate
-        if: github.event_name == 'push' || inputs.upload == true
+  publish-ios:
+    name: Upload signed iOS IPA to App Store Connect
+    needs: [build-ios, verify-upgrade-gate]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || inputs.upload == true)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download signed IPA artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: alook-ios-${{ github.run_id }}
+          path: ${{ runner.temp }}/alook-ios
+      - name: Verify signed IPA digest
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
-
+          IPA_NAME: ${{ needs.build-ios.outputs.ipa_name }}
+          IPA_SHA256: ${{ needs.build-ios.outputs.ipa_sha256 }}
+        run: |
+          set -euo pipefail
+          ipa_path="$RUNNER_TEMP/alook-ios/$IPA_NAME"
+          test -f "$ipa_path"
+          printf '%s  %s\n' "$IPA_SHA256" "$ipa_path" | shasum -a 256 -c -
+          echo "IPA_PATH=$ipa_path" >> "$GITHUB_ENV"
       - name: Prepare App Store Connect API key
-        if: github.event_name == 'push' || inputs.upload == true
         shell: bash
         env:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
+          set -euo pipefail
           test -n "$APPLE_API_KEY"
           test -n "$APPLE_API_PRIVATE_KEY"
           key_dir="$RUNNER_TEMP/private_keys"
@@ -340,18 +392,20 @@ jobs:
           mkdir -p "$key_dir"
           printf '%s' "$APPLE_API_PRIVATE_KEY" > "$key_path"
           echo "API_PRIVATE_KEYS_DIR=$key_dir" >> "$GITHUB_ENV"
-
       - name: Upload to App Store Connect
-        if: github.event_name == 'push' || inputs.upload == true
         env:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
         run: |
           xcrun altool --upload-app \
-            --file "${{ steps.ipa.outputs.path }}" \
+            --file "$IPA_PATH" \
             --type ios \
             --apiKey "$APPLE_API_KEY" \
             --apiIssuer "$APPLE_API_ISSUER"
+      - name: Clean temporary App Store Connect API key
+        if: always()
+        shell: bash
+        run: rm -rf "${API_PRIVATE_KEYS_DIR:-}"
 
   build-android:
     name: Build signed Android APK and AAB
@@ -359,9 +413,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
-      contents: write
-      checks: read
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+      apk_name: ${{ steps.apk.outputs.name }}
+      apk_sha256: ${{ steps.apk.outputs.sha256 }}
     env:
       ANDROID_RELEASE_CERTIFICATE_SHA256: 9DC6EDE94BA663EEC9EC98FF7BAFD55E248B6C4BC2157FCF042DF59B0E410806
     steps:
@@ -572,8 +628,11 @@ jobs:
           apk_name="Alook_${EXPECTED_VERSION}_android.apk"
           apk_path="$RUNNER_TEMP/$apk_name"
           install -m 644 "$apk_source" "$apk_path"
-          echo "name=$apk_name" >> "$GITHUB_OUTPUT"
-          echo "path=$apk_path" >> "$GITHUB_OUTPUT"
+          {
+            echo "name=$apk_name"
+            echo "path=$apk_path"
+            echo "sha256=$(sha256sum "$apk_path" | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Verify and stage signed Android App Bundle
         id: aab
@@ -611,11 +670,52 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Verify release upgrade gate
-        if: github.event_name == 'push' || inputs.publish_release == true || inputs.play_upload == true
+  publish-android:
+    name: Publish Android APK and Google Play draft
+    needs: [build-android, verify-upgrade-gate]
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'push' ||
+        inputs.play_upload == true ||
+        (inputs.android == true && inputs.publish_release == true)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Download signed Android artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: alook-android-${{ github.run_id }}
+          path: ${{ runner.temp }}/alook-android
+      - name: Verify downloaded Android artifact digests
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/runners/verify-release-upgrade-gate.mjs
+          VERSION: ${{ needs.build-android.outputs.version }}
+          APK_NAME: ${{ needs.build-android.outputs.apk_name }}
+          APK_SHA256: ${{ needs.build-android.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/alook-android"
+          apk_path="$dir/$APK_NAME"
+          aab_path="$dir/Alook_${VERSION}_android.aab"
+          receipt_path="$dir/android-bundle-receipt.json"
+          test -f "$apk_path"
+          test -f "$aab_path"
+          test -f "$receipt_path"
+          printf '%s  %s\n' "$APK_SHA256" "$apk_path" | sha256sum --check --strict
+          {
+            echo "APK_PATH=$apk_path"
+            echo "AAB_PATH=$aab_path"
+            echo "BUNDLE_RECEIPT=$receipt_path"
+          } >> "$GITHUB_ENV"
 
       - name: Resolve GitHub release
         if: github.event_name == 'push' || inputs.publish_release == true
@@ -623,7 +723,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ steps.version.outputs.value }}
+          TAG: v${{ needs.build-android.outputs.version }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
             echo "::error::Manual Release publication requires refs/heads/main"
@@ -642,16 +742,19 @@ jobs:
       - name: Attach APK to GitHub release
         if: github.event_name == 'push' || inputs.publish_release == true
         env:
+          APK_NAME: ${{ needs.build-android.outputs.apk_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ steps.version.outputs.value }}
-        run: node scripts/ci/release/release-retry.mjs -- gh release upload "$TAG" "${{ steps.apk.outputs.path }}#${{ steps.apk.outputs.name }}" --repo "$GITHUB_REPOSITORY" --clobber
+          TAG: v${{ needs.build-android.outputs.version }}
+        run: >-
+          node scripts/ci/release/release-retry.mjs -- gh release upload
+          "$TAG" "${APK_PATH}#${APK_NAME}" --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Append Android download to release body
         if: github.event_name == 'push' || inputs.publish_release == true
         env:
-          APK_NAME: ${{ steps.apk.outputs.name }}
+          APK_NAME: ${{ needs.build-android.outputs.apk_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ steps.version.outputs.value }}
+          TAG: v${{ needs.build-android.outputs.version }}
         run: |
           notes_file="$RUNNER_TEMP/release-notes.md"
           node scripts/ci/release/release-retry.mjs \
@@ -706,9 +809,12 @@ jobs:
         if: github.event_name == 'push' || inputs.play_upload == true
         env:
           GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.play_auth.outputs.access_token }}
-          PLAY_REJECTED_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.play_upload == true && inputs.play_rejected_release == true }}
-          BUNDLE_RECEIPT: ${{ steps.aab.outputs.receipt }}
-        run: node scripts/ci/release/upload-google-play.mjs "$BUNDLE_RECEIPT" "$RUNNER_TEMP/google-play-result.json"
+          PLAY_REJECTED_RELEASE: >-
+            ${{ github.event_name == 'workflow_dispatch' &&
+            inputs.play_upload == true && inputs.play_rejected_release == true }}
+        run: >-
+          node scripts/ci/release/upload-google-play.mjs
+          "$BUNDLE_RECEIPT" "$RUNNER_TEMP/google-play-result.json" "$AAB_PATH"
 
       - name: Upload Google Play result receipt
         if: always() && (github.event_name == 'push' || inputs.play_upload == true)
@@ -720,7 +826,7 @@ jobs:
           retention-days: 14
 
   sync-release-manifest:
-    needs: build-android
+    needs: publish-android
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)
     permissions:
       contents: read
