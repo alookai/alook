@@ -575,9 +575,17 @@ describe("daemon self-update lifecycle", () => {
     expect(kill).not.toHaveBeenCalled();
   });
 
+  function nextMajorVersion(version: string): string {
+    const major = Number(version.split(".")[0]);
+    if (!Number.isSafeInteger(major) || major < 0) {
+      throw new Error(`Unexpected version format: ${version}`);
+    }
+    return `${major + 1}.0.0`;
+  }
+
   it.each([
     ["same", readDaemonVersion()],
-    ["older", "99.0.0"],
+    ["older", nextMajorVersion(readDaemonVersion())],
   ])("keeps the old daemon alive when the loaded helper is %s", async (_case, recordedVersion) => {
     const owner = writePid();
     writeLaunch(recordedVersion);
@@ -1203,7 +1211,11 @@ describe("daemon self-update lifecycle", () => {
       expect(readCurrentPointer(managedRoot).currentSlot).toBe(currentVer);
 
       // Cross-daemon race: if another daemon already advanced currentSlot past targetVersion, daemonReplace refuses BEFORE stopping live N.
-      writeCurrentPointer(managedRoot, { currentSlot: "9.9.9", highestManifestTimestamp: 1766000100, updatedAt: "2026-12-24T02:00:00Z" });
+      writeCurrentPointer(managedRoot, {
+        currentSlot: nextMajorVersion(currentVer),
+        highestManifestTimestamp: 1766000100,
+        updatedAt: "2026-12-24T02:00:00Z",
+      });
       const staleReqId = "request_managed_slot_stale";
       writeManagedSlotIntent(writePid(), staleReqId, { manifestTimestamp: 1766000101, publishedAt: "2026-12-24T02:01:00Z" });
       lifecycleMocks.stopExactDaemonPid.mockClear();
