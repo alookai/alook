@@ -707,7 +707,12 @@ function SignInForm({
                   >
                     <span className="flex items-center gap-2"><span className="grid h-9 w-6 place-items-center"><Mail className="size-4" aria-hidden /></span>Continue with email</span>
                   </Button>
-                  {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
+                  {isEmailLastUsed ? (
+                    <span id="last-used-email-badge" data-testid="last-used-email" className={cn(
+                      "pointer-events-none absolute -top-2 right-3 rounded-md border border-border",
+                      "bg-background px-1.5 text-2xs leading-4 font-medium text-muted-foreground",
+                    )}>Last used</span>
+                  ) : null}
                 </div>
                 {!selfHosted ? (
                   <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">

@@ -262,6 +262,12 @@ describe("BotTriggersListPanel mobile readability", () => {
     expect(formatDeliveryError("unmapped_internal_code")).toBe(
       "Couldn't deliver this event. Check the connection and try again.",
     )
+    expect(formatDeliveryError("toString")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
+    expect(formatDeliveryError("constructor")).toBe(
+      "Couldn't deliver this event. Check the connection and try again.",
+    )
     expect(formatDeliveryError("invalid_credentials")).toBe(
       "Sign-in failed — update your connection details to reconnect",
     )

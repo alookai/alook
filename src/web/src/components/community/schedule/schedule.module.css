@@ -257,13 +257,12 @@
 }
 
 @media (max-width: 639px), (pointer: coarse) {
-  .navStep::after {
-    content: "";
-    position: absolute;
-    inset-block: min(0px, calc((100% - 44px) / 2));
-    inset-inline: -4px;
+  .navStep {
+    width: 44px;
+    min-width: 44px;
   }
 
+  .navStep::after,
   .todayKey::after,
   .monthTrigger::after {
     content: "";

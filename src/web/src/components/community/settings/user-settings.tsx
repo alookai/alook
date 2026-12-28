@@ -150,8 +150,12 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
           } catch (error) {
             try { assertActive() } catch { return }
             if (error instanceof DOMException && error.name === "AbortError") return
-            const rawMsg = error instanceof Error ? error.message.trim() : ""
-            const clearErr = !rawMsg || /indexeddb/i.test(rawMsg)
+            const rawMsg = error instanceof DOMException
+              ? ""
+              : error instanceof Error
+                ? error.message.trim()
+                : ""
+            const clearErr = !rawMsg || /indexeddb|cachestorage/i.test(rawMsg)
               ? "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again."
               : rawMsg
             setClearError(clearErr)

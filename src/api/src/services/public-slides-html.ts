@@ -46,7 +46,9 @@ ${PUBLIC_BADGE_CSS}
 @media (max-width:760px){.nav{left:calc(16px + env(safe-area-inset-left));transform:none;
   max-width:calc(100vw - 32px);height:36px;gap:4px;padding:4px 8px}
   .nav>button{width:28px;height:28px}.dots{display:none}}
-@media (max-width:760px),(pointer:coarse){.nav>button::after{content:"";position:absolute;inset:-8px}}
+@media (max-width:760px),(pointer:coarse){
+  .nav>button::after{content:"";position:absolute;inset:min(0px,calc((100% - 44px) / 2))}
+}
 @media (max-height:500px){.deck{padding:8px 12px calc(54px + env(safe-area-inset-bottom))}.nav{bottom:calc(10px + env(safe-area-inset-bottom));height:32px;gap:4px;padding:2px 8px}.nav>button{width:26px;height:26px}.badge-anchor{right:calc(12px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom))}}
 @media (prefers-reduced-motion:reduce){.dot{transition:none}}`
 

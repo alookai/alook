@@ -161,7 +161,7 @@ describe("BotActivityRow — error", () => {
     })
     const text = rowText(renderer, "bot-activity-event-error")
     expect(text).toContain("No response 60s after launch")
-    expect(text).toContain("connection timed out")
+    expect(text).toContain("Connection timed out")
     expect(text).not.toContain("handshake_timeout")
     expect(text).toContain("claude-bogus")
   })
@@ -196,6 +196,55 @@ describe("BotActivityRow — error", () => {
     })
     const text = rowText(renderer, "bot-activity-event-error")
     expect(text).toContain("Something went wrong")
+  })
+
+  it("maps vendor-prefixed and shared error codes via SSOT and ignores prototype keys", () => {
+    const prefixed = render({
+      id: "e5",
+      kind: "error",
+      payload: { code: "codex.usage_limit_exceeded", message: "Quota hit", model: "gpt-5" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-07-26T00:00:00.000Z",
+    })
+    expect(rowText(prefixed, "bot-activity-event-error")).toContain("Usage limit exceeded · gpt-5")
+    prefixed.unmount()
+
+    const promptFailed = render({
+      id: "e6",
+      kind: "error",
+      payload: { code: "agy.prompt_failed", message: "Could not send" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-07-26T00:00:00.000Z",
+    })
+    expect(rowText(promptFailed, "bot-activity-event-error")).toContain(
+      "Couldn't send message to AI",
+    )
+    promptFailed.unmount()
+
+    const protoErr = render({
+      id: "e7",
+      kind: "error",
+      payload: { code: "toString", message: "Unexpected" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-07-26T00:00:00.000Z",
+    })
+    expect(rowText(protoErr, "bot-activity-event-error")).toBe("Unexpected")
+    protoErr.unmount()
+
+    const protoTool = render({
+      id: "e8",
+      kind: "tool_call",
+      payload: { name: "constructor", target: "app.ts" },
+      sessionId: null,
+      launchId: null,
+      createdAt: "2026-07-26T00:00:00.000Z",
+    })
+    expect(protoTool.container).toHaveTextContent("Used a tool")
+    expect(protoTool.container).toHaveTextContent("app.ts")
+    expect(protoTool.container).not.toHaveTextContent("function")
   })
 })
 

@@ -345,7 +345,7 @@ describe("BotWebhooksSheet", () => {
         signingSecret: "whsec_live_12345678",
       }),
     )
-    expect(view.getByText("Verification key saved — Stripe triggers are active.")).toBeInTheDocument()
+    expect(view.getByText("Security key saved — Stripe triggers are active.")).toBeInTheDocument()
   })
 
   it("connects Telegram and opens the inline 6-digit pairing step with live verification and code refresh", async () => {

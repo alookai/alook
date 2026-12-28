@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { formatReasoningEffortLabel } from "./bot-reasoning-effort"
 import { resolveBotCreationConfiguration } from "./bot-creation"
 
 const machine = { id: "machine", status: "online" }
@@ -15,7 +16,12 @@ describe("new backend creation configuration", () => {
       machine,
       runtime,
       { backendId, model: "provider/model", reasoningEffort: "invalid" },
-    )).toThrow('doesn\'t support the "invalid" thinking level')
+    )).toThrow('doesn\'t support the "Invalid" thinking effort')
+    expect(() => resolveBotCreationConfiguration(
+      machine,
+      runtime,
+      { backendId, model: "provider/model", reasoningEffort: "xhigh" },
+    )).toThrow('doesn\'t support the "Extra high" thinking effort')
     expect(() => resolveBotCreationConfiguration(machine, { ...runtime, status: "unhealthy" }, { backendId, model: "provider/model" })).toThrow("isn't available on that machine right now")
   })
   it.each(["pi-durable", "cursor-sdk"])("rejects %s without an explicit model", (backendId) => {
@@ -62,5 +68,14 @@ describe("new backend creation configuration", () => {
       { backendId: "claude", model: "opus;id" },
     )).toThrow("Use only letters, numbers")
     expect(resolveBotCreationConfiguration(machine, claude, { backendId: "claude", model: "claude-sonnet-4-6" }).supported).toBe(true)
+  })
+
+  it("formats reasoning effort labels safely without prototype key leaks", () => {
+    expect(formatReasoningEffortLabel("xhigh")).toBe("Extra high")
+    expect(formatReasoningEffortLabel("XHIGH")).toBe("Extra high")
+    expect(formatReasoningEffortLabel("high")).toBe("High")
+    expect(formatReasoningEffortLabel("toString")).toBe("ToString")
+    expect(formatReasoningEffortLabel("constructor")).toBe("Constructor")
+    expect(formatReasoningEffortLabel("   ")).toBe("")
   })
 })

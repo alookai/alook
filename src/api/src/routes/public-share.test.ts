@@ -346,7 +346,7 @@ describe("GET /p/:token public share route", () => {
     expect(html).not.toContain("transition:width")
     expect(html).toContain('.dot[data-active="true"]{opacity:1;transform:scale(1.45);background:var(--slide-accent)}')
     expect(html).toContain(
-      '@media (max-width:760px),(pointer:coarse){.nav>button::after{content:"";position:absolute;inset:-8px}}',
+      '.nav>button::after{content:"";position:absolute;inset:min(0px,calc((100% - 44px) / 2))}',
     )
     expect(html).toContain(
       ".count{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;",

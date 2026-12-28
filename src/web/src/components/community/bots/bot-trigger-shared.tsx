@@ -271,7 +271,7 @@ export function ExternalSecretSaveForm({
     return (
       <p className={cn("flex items-center gap-2 text-foreground", compact ? "text-xs" : "text-sm")}>
         <Check className="size-4 shrink-0 text-status-online" aria-hidden />
-        <span>Verification key saved — {meta.label} triggers are active.</span>
+        <span>Security key saved — {meta.label} triggers are active.</span>
       </p>
     )
   }
@@ -297,7 +297,7 @@ export function ExternalSecretSaveForm({
           })
           .catch((cause) => {
             if (!isAbortError(cause)) {
-              setError(getErrorMessage(cause, "Could not save verification key. Try again."))
+              setError(getErrorMessage(cause, "Could not save security key. Try again."))
             }
           })
       }}

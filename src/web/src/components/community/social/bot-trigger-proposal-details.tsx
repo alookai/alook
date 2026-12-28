@@ -69,7 +69,7 @@ export function BotTriggerProposalDetails({
       spec.accessPolicy && (spec.accessPolicy === "anyone" ? "Anyone can message" : "Approved senders only"),
       meta.category === "im" && meta.supportsGroups && spec.requireMentionInGroups !== undefined
         && (spec.requireMentionInGroups ? "Groups: @mention only" : "Groups: all messages"),
-      spec.requireSecret === true && "Verification key enabled",
+      spec.requireSecret === true && "Security key enabled",
       request.provider === "wechat" && "1:1 DMs via QR login",
       ...(meta.category === "email"
         ? [

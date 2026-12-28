@@ -319,7 +319,10 @@ export { UntrustedRuntimeConfigSchema } from "./community/runtime-config-schema"
 export type {
   RuntimeReasoningDescriptor,
 } from "./community/bot-reasoning-effort";
-export { resolveReasoningEffort } from "./community/bot-reasoning-effort";
+export {
+  formatReasoningEffortLabel,
+  resolveReasoningEffort,
+} from "./community/bot-reasoning-effort";
 
 export {
   MODEL_SELECT_DEFAULT,

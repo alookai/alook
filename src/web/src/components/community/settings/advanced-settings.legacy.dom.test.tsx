@@ -123,6 +123,33 @@ describe("AdvancedSettings legacy device cache", () => {
     )
     expect(screen.getByRole("alert")).not.toHaveTextContent(/IndexedDB/i)
   })
+  it("suppresses raw non-IndexedDB DOMException storage errors with plain guidance", async () => {
+    const db = await seed("alook-chat-cache-legacy-dom-err")
+    db.close()
+    vi.stubGlobal("caches", {
+      keys: vi.fn(async () => ["alook-public-v1-blog-code"]),
+      open: vi.fn(async () => ({
+        keys: async () => [new Request("https://example.test/asset")],
+        match: async () => new Response("public"),
+      })),
+      delete: vi.fn(async () => {
+        throw new DOMException("The database connection is closing.", "InvalidStateError")
+      }),
+    })
+    mount()
+    await waitFor(() =>
+      expect(screen.getByTestId(tid.settingsCacheSize)).not.toHaveTextContent("Calculating"),
+    )
+    const user = setupUser()
+    await user.click(screen.getByRole("button", { name: "Clear temporary files" }))
+    await user.click(screen.getAllByRole("button", { name: "Clear temporary files" }).at(-1)!)
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again.",
+      ),
+    )
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/database connection is closing/i)
+  })
   it("keeps the unqualified legacy workspace database during account-only clear", async () => {
     const db = await seed("alook-chat-cache-legacy-account-boundary")
     db.close()

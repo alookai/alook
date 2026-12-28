@@ -1,12 +1,7 @@
 {
   "src/app/(auth)/sign-in/sign-in-client.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
-  "src/app/(auth)/sign-in/social-sign-in.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
+      "count": 3
     }
   },
   "src/app/(public-community)/c/invite-shell/invite-accept-client.tsx": {

@@ -2,7 +2,11 @@
 
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
-import type { BotCreationItem, BotCreationPayload } from "@alook/shared"
+import {
+  formatReasoningEffortLabel,
+  type BotCreationItem,
+  type BotCreationPayload,
+} from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { RubberStamp } from "@/components/ui/rubber-stamp"
@@ -138,10 +142,10 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
           <Badge
             variant="secondary"
             className={badgeClass}
-            title={`Thinking effort: ${bot.reasoningEffort}`}
+            title={`Thinking effort: ${formatReasoningEffortLabel(bot.reasoningEffort)}`}
           >
             <Gauge aria-hidden className="shrink-0" />
-            <span className="truncate">{bot.reasoningEffort}</span>
+            <span className="truncate">{formatReasoningEffortLabel(bot.reasoningEffort)}</span>
           </Badge>
         )}
       </OverlayScrollArea>

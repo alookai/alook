@@ -236,7 +236,11 @@ export function SocialSignIn({
                 <span
                   id={badgeId}
                   data-testid={`last-used-${provider.id}`}
-                  className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground peer-disabled:opacity-50"
+                  className={[
+                    "pointer-events-none absolute -top-2 right-3 rounded-md border border-border",
+                    "bg-background px-1.5 text-2xs leading-4 font-medium text-muted-foreground",
+                    "peer-disabled:opacity-50",
+                  ].join(" ")}
                 >
                   Last used
                 </span>

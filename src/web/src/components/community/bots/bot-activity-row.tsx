@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   formatCanonicalMessageRef,
+  lookupKnownBotErrorTitle,
   type BotWebhookProvider,
 } from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -70,24 +71,6 @@ function kindMeta(kind: AuditKind): { label: string; tone: string } {
   if (kind === "provider_changed") return { label: "AI agent", tone: "text-foreground/70" }
   if (kind === "error") return { label: "error", tone: "text-destructive" }
   return { label: "think", tone: "text-muted-foreground/70" }
-}
-
-const ERROR_CODE_LABELS: Record<string, string> = {
-  handshake_timeout: "connection timed out",
-  stall_timeout: "response timed out",
-  abnormal_exit: "stopped unexpectedly",
-  runtime_not_available: "AI agent unavailable",
-  incompatible_configuration: "settings mismatch",
-  provider_overloaded: "AI service busy",
-  server_overloaded: "AI service busy",
-  rate_limited: "too many requests",
-  quota_exhausted: "usage limit reached",
-  usage_limit_exceeded: "usage limit reached",
-  model_not_found: "model not found",
-  unauthorized: "sign-in required",
-  http_connection_failed: "connection failed",
-  enospc: "disk space full",
-  failed_to_start: "couldn't start",
 }
 
 const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>> = {
@@ -174,7 +157,7 @@ function RowBody({ event }: { event: AuditEvent }) {
       model?: string | null
     } | null
     const message = p?.message || "Something went wrong"
-    const codeLabel = p?.code ? ERROR_CODE_LABELS[p.code] : undefined
+    const codeLabel = p?.code ? lookupKnownBotErrorTitle(p.code) : undefined
     const detail = [codeLabel, p?.model].filter(Boolean).join(" · ")
     return (
       <TruncatedAuditLog

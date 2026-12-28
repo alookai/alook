@@ -324,7 +324,7 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Verification key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
         )
         return
       }
@@ -334,7 +334,7 @@ export function BotTriggerRequestCard({
         trimmedSigningSecret.length < BOT_WEBHOOK_SECRET_MIN_LENGTH
       ) {
         setValidationError(
-          `Verification key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
+          `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
         )
         return
       }
@@ -620,7 +620,7 @@ export function BotTriggerRequestCard({
           {revealedSecret ? (
             <CopyableWellField
               id={`${idPrefix}-revealed-secret`}
-              label="Verification key"
+              label="Security key"
               value={revealedSecret}
               testId={tid.botTriggerSecretValue}
               compact

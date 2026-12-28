@@ -425,7 +425,7 @@ describe("BotTriggerRequestCard", () => {
     )
 
     expect(
-      screen.getByText(/Verification key saved — Stripe triggers are active/i),
+      screen.getByText(/Security key saved — Stripe triggers are active/i),
     ).toBeInTheDocument()
   })
 
@@ -987,6 +987,23 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByText("Changes applied.")).toBeInTheDocument()
     expect(screen.getByText("Security key")).toBeInTheDocument()
     expect(screen.getByText("Enable")).toBeInTheDocument()
+
+    const approvedCreate = requestFixture({
+      requestId: "req-create-ok",
+      action: "create",
+      status: "approved",
+      provider: "github",
+      category: "webhook",
+      targetName: "CI Hook",
+    })
+    rerender(
+      <BotTriggerRequestCard
+        request={approvedCreate}
+        messageId="msg-create-ok"
+        viewerUserId="owner-1"
+      />,
+    )
+    expect(screen.getByText("Connection set up.")).toBeInTheDocument()
 
     const invalidCreate = requestFixture({
       requestId: "req-bad-secret",

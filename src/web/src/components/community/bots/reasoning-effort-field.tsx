@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo } from "react"
 import {
+  formatReasoningEffortLabel,
   releaseVersionGte,
   resolveReasoningEffort,
   type ReasoningEffort,
@@ -18,15 +19,6 @@ import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 
 const DEFAULT_VALUE = "__default__"
 const REASONING_CATALOG_MIN_DAEMON_VERSION = "0.1.25"
-
-const EFFORT_LABELS: Record<string, string> = {
-  xhigh: "Extra high",
-}
-
-function effortLabel(value: string): string {
-  if (value.length === 0) return value
-  return EFFORT_LABELS[value] ?? value[0]!.toUpperCase() + value.slice(1)
-}
 
 export function ReasoningEffortField({
   runtime,
@@ -62,7 +54,7 @@ export function ReasoningEffortField({
     { value: DEFAULT_VALUE, label: defaultLabel },
     ...options.map((option) => ({
       value: option.value,
-      label: effortLabel(option.value),
+      label: formatReasoningEffortLabel(option.value),
     })),
   ]
   const selected = value ?? DEFAULT_VALUE
@@ -108,7 +100,7 @@ export function ReasoningEffortField({
           <BotSelectMenuItem value={DEFAULT_VALUE}>{defaultLabel}</BotSelectMenuItem>
           {options.map((option) => (
             <BotSelectMenuItem key={option.value} value={option.value}>
-              {effortLabel(option.value)}
+              {formatReasoningEffortLabel(option.value)}
             </BotSelectMenuItem>
           ))}
         </BotSelectMenuContent>

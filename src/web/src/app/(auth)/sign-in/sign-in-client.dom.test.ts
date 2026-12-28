@@ -1698,8 +1698,24 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     await submitEmailStep(user, "alice@example.com")
     expect(screen.getByText("Too many requests. Wait a moment and try again.")).toBeVisible()
 
+    mocks.send.mockResolvedValueOnce({ error: { status: 400, message: "Failed to send code" } })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      screen.getByText("Couldn't send the sign-in code. Check your email address and try again."),
+    ).toBeVisible()
+
+    mocks.send.mockResolvedValueOnce({ error: { status: 400, message: "Domain blocked" } })
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(screen.getByText("Domain blocked")).toBeVisible()
+
     mocks.send.mockResolvedValueOnce({ error: null })
     await user.click(screen.getByRole("button", { name: "Continue" }))
+    mocks.verify.mockResolvedValueOnce({ error: { message: "Code expired" } })
+    await act(async () => {
+      await mocks.verifyInput?.("123456")
+    })
+    expect(screen.getByTestId("otp-field-stub")).toHaveAttribute("data-error", "Code expired")
+
     mocks.verify.mockRejectedValueOnce(new Error("network down"))
     await act(async () => {
       await mocks.verifyInput?.("123456")

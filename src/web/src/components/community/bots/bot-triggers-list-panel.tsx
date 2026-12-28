@@ -43,21 +43,21 @@ const SILENT_DELIVERY_ERRORS = new Set([
   "mention_required",
 ])
 
-const DELIVERY_ERROR_LABELS: Record<string, string> = {
-  machine_offline: "Machine offline — queued until reconnect",
-  bot_inactive: "Bot is inactive",
-  bot_unbound: "Bot has no machine assigned",
-  pairing_code_expired: "Pairing code expired — refresh code to pair",
-  session_expired: "Sign-in expired — reconnect to resume",
-  invalid_credentials: "Sign-in failed — update your connection details to reconnect",
-}
+const DELIVERY_ERROR_LABELS: ReadonlyMap<string, string> = new Map([
+  ["machine_offline", "Machine offline — queued until reconnect"],
+  ["bot_inactive", "Bot is inactive"],
+  ["bot_unbound", "Bot has no machine assigned"],
+  ["pairing_code_expired", "Pairing code expired — refresh code to pair"],
+  ["session_expired", "Sign-in expired — reconnect to resume"],
+  ["invalid_credentials", "Sign-in failed — update your connection details to reconnect"],
+])
 
-const IGNORED_STATE_NOTES: Record<string, string> = {
-  mention_required: "Ignored · no @mention",
-  payload_filtered: "Skipped · didn't match filter",
-  coalesced: "Grouped",
-  event_filtered: "Filtered",
-}
+const IGNORED_STATE_NOTES: ReadonlyMap<string, string> = new Map([
+  ["mention_required", "Ignored · no @mention"],
+  ["payload_filtered", "Skipped · didn't match filter"],
+  ["coalesced", "Grouped"],
+  ["event_filtered", "Filtered"],
+])
 
 const STATUS_DOT_CLASS: Record<BotWebhookDelivery["status"], string> = {
   dispatched: "bg-status-online",
@@ -82,7 +82,10 @@ const CONNECTION_STATUS_BADGE: Record<
 
 export function formatDeliveryError(error: string | null): string | null {
   if (!error || SILENT_DELIVERY_ERRORS.has(error)) return null
-  return DELIVERY_ERROR_LABELS[error] ?? "Couldn't deliver this event. Check the connection and try again."
+  return (
+    DELIVERY_ERROR_LABELS.get(error) ??
+    "Couldn't deliver this event. Check the connection and try again."
+  )
 }
 
 function isConnectionHandshake(delivery: Pick<BotWebhookDelivery, "status" | "eventType">): boolean {
@@ -104,7 +107,9 @@ function triggerStateNote(
   if (delivery.status === "dispatched") return null
   if (delivery.status === "pending") return delivery.lastError === "machine_offline" ? "Queued · offline" : "Pending"
   if (delivery.status === "blocked") return "Blocked · not allowed"
-  if (delivery.status === "ignored") return (delivery.lastError && IGNORED_STATE_NOTES[delivery.lastError]) || "Skipped"
+  if (delivery.status === "ignored") {
+    return (delivery.lastError && IGNORED_STATE_NOTES.get(delivery.lastError)) || "Skipped"
+  }
   return "Failed"
 }
 
