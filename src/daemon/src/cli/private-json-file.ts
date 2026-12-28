@@ -66,8 +66,11 @@ function writePrivateContentViaTemp(
     dir,
     `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(12).toString("hex")}.tmp`,
   );
-  let fd: number | null = fs.openSync(tempPath, "wx", 0o600);
+  const openFlags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
+  let fd: number | null = fs.openSync(tempPath, openFlags, 0o600);
   try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular temp file: ${tempPath}`);
     fs.writeFileSync(fd, content, "utf8");
     fs.fsyncSync(fd);
     fs.closeSync(fd);
@@ -91,6 +94,18 @@ export function writePrivateJsonAtomic(filePath: string, value: object): void {
   writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.renameSync);
 }
 
+export function writePrivateTextExclusive(filePath: string, content: string): void {
+  const openFlags =
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | (fs.constants.O_NOFOLLOW ?? 0);
+  const fd = fs.openSync(filePath, openFlags, 0o600);
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error(`Refusing non-regular file: ${filePath}`);
+    fs.writeFileSync(fd, content, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function writePrivateJsonExclusive(filePath: string, value: object): void {
   writePrivateContentViaTemp(filePath, JSON.stringify(value), fs.linkSync);
 }
@@ -103,11 +118,20 @@ export function readPrivateRegularFile(filePath: string, maxBytes: number): Priv
   let fd: number | null = null;
   try {
     if (!fs.lstatSync(filePath).isFile()) return { ok: false, reason: "not_regular" };
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+    fd = fs.openSync(filePath, openFlags);
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { ok: false, reason: "not_regular" };
     if (st.size > maxBytes) return { ok: false, reason: "too_large" };
-    return { ok: true, text: fs.readFileSync(fd, "utf8") };
+    const buf = Buffer.allocUnsafe(maxBytes + 1);
+    let total = 0;
+    while (total <= maxBytes) {
+      const n = fs.readSync(fd, buf, total, buf.length - total, null);
+      if (n <= 0) break;
+      total += n;
+    }
+    if (total > maxBytes) return { ok: false, reason: "too_large" };
+    return { ok: true, text: buf.subarray(0, total).toString("utf8") };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     return { ok: false, reason: code === "ENOENT" ? "not_found" : "io_error" };

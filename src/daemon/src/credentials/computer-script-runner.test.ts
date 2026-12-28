@@ -817,4 +817,28 @@ describe("computer-script-runner (QuickJS worker_threads Code-Act)", () => {
       await disposeComputerScriptWorkerPool();
     }
   });
+
+  it("scrubs ALOOK_*, LD_*, DYLD_*, and NODE_OPTIONS from c.shell() child env", async () => {
+    vi.stubEnv("ALOOK_INTERNAL_SECRET", "top-secret");
+    vi.stubEnv("LD_AUDIT", "/evil-audit.so");
+    vi.stubEnv("DYLD_LIBRARY_PATH", "/evil-dyld");
+    vi.stubEnv("NODE_OPTIONS", "--require=/evil.js");
+    try {
+      const cmd = process.platform === "win32"
+        ? "echo %ALOOK_INTERNAL_SECRET%|%LD_AUDIT%|%DYLD_LIBRARY_PATH%|%NODE_OPTIONS%"
+        : 'printf "%s|%s|%s|%s" "$ALOOK_INTERNAL_SECRET" "$LD_AUDIT" "$DYLD_LIBRARY_PATH" "$NODE_OPTIONS"';
+      const out = (await executeHostComputerOp("shell", { command: cmd })) as {
+        exitCode: number | null;
+        stdout: string;
+      };
+      expect(out.exitCode).toBe(0);
+      if (process.platform !== "win32") {
+        expect(out.stdout).toBe("|||");
+      } else {
+        expect(out.stdout).not.toContain("top-secret");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { scrubStrictChildEnv } from "../util/security.js";
 import {
   COMPUTER_COMMAND_OPS,
   ComputerError,
@@ -84,6 +85,7 @@ function spawnScriptWorker(): PooledScriptWorker {
   const { corePath, variantPath } = resolveQuickJsAssetPaths();
   const worker = new Worker(COMPUTER_SCRIPT_WORKER_SOURCE, {
     eval: true,
+    env: scrubStrictChildEnv(),
     workerData: {
       corePath,
       variantPath,

@@ -1,513 +1,189 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import ts from "typescript"
 import { describe, expect, it } from "vitest"
+import { scrubbedProbeEnv } from "../../../src/daemon/agent-driver/src/internal/probe"
+import { sanitizeChildEnv as sanitizeComputerDriverEnv } from "../../../src/daemon/computer-driver/src/host-process"
+import { scrubStrictChildEnv } from "../../../src/daemon/src/util/security"
+import { TEST_FILE_RE, walkRepoFiles } from "./ast-scan-helpers"
 import {
-  canonicalCallee,
-  collectImportAliases,
-  lineOf,
-  propName,
-  scriptKindFor,
-  TEST_FILE_RE,
-  unwrap,
-  walkRepoFiles,
-} from "./ast-scan-helpers"
+  inspectComputerDriverFactoryRedaction,
+  inspectDaemonBotSyncFailClosed,
+  inspectEmailHeaderSemicolonSplit,
+  inspectPrivateFileHelpers,
+  inspectRemoteTransferFileRead,
+  inspectSetTimeoutOverflowGuard,
+  inspectTriggersRegularFileIo,
+  inspectTunnelReqAuth,
+  inspectUserRunnerEnvScrub,
+  type DaemonSecurityViolation,
+} from "./daemon-security-contract"
+
+export {
+  inspectComputerDriverFactoryRedaction,
+  inspectDaemonBotSyncFailClosed,
+  inspectEmailHeaderSemicolonSplit,
+  inspectPrivateFileHelpers,
+  inspectRemoteTransferFileRead,
+  inspectSetTimeoutOverflowGuard,
+  inspectTriggersRegularFileIo,
+  inspectTunnelReqAuth,
+  inspectUserRunnerEnvScrub,
+  type DaemonSecurityViolation,
+}
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const PROXY_LOCAL_COMPUTER_PATH = "src/daemon/src/credentials/proxy-local-computer.ts"
 const DAEMON_WS_HANDLERS_PATH = "src/daemon/src/daemon/daemon-ws-handlers.ts"
 const DAEMON_BOT_SYNC_PATH = "src/daemon/src/daemon/daemon-bot-sync.ts"
 const REMOTE_TRANSFER_PATH = "src/daemon/src/credentials/remote-transfer.ts"
+const PRIVATE_JSON_FILE_PATH = "src/daemon/src/cli/private-json-file.ts"
+const UTIL_SECURITY_PATH = "src/daemon/src/util/security.ts"
+const COMPUTER_DRIVER_FACTORY_PATH = "src/daemon/src/cli/computer-driver-factory.ts"
 const EMAIL_ROOT = "src/daemon/src/im/email"
+const TRIGGERS_ROOT = "src/daemon/src/triggers"
 
-export interface DaemonSecurityViolation {
-  file: string
-  line: number
-  rule:
-    | "tunnel-req-fail-closed-auth"
-    | "daemon-bot-sync-no-literal-true-fallback"
-    | "email-header-no-naive-semicolon-split"
-    | "remote-transfer-bounded-nofollow-read"
-  detail: string
-}
+const DAEMON_STRICT_ENV_FILES = [
+  "src/daemon/src/triggers/runner.ts",
+  "src/daemon/src/pii/evaluator.ts",
+  "src/daemon/src/credentials/computer-host-ops.ts",
+  "src/daemon/src/credentials/computer-script-runner.ts",
+  "src/daemon/src/cli/computer-driver-factory.ts",
+  "src/daemon/src/accounts/account-login.ts",
+  "src/daemon/src/accounts/account-store.ts",
+  "src/daemon/agent-driver/src/internal/probe.ts",
+  "src/daemon/agent-driver/src/internal/discovery-process.ts",
+  "src/daemon/agent-driver/src/internal/local-data.ts",
+  "src/daemon/agent-driver/src/provider-quota.ts",
+] as const
 
-function findFunctionByName(sf: ts.SourceFile, targetName: string): ts.FunctionLikeDeclaration | null {
-  let found: ts.FunctionLikeDeclaration | null = null
-  const visit = (node: ts.Node) => {
-    if (found) return
-    if (ts.isFunctionDeclaration(node) && node.name?.text === targetName) {
-      found = node
-      return
-    }
-    if (
-      ts.isVariableDeclaration(node)
-      && ts.isIdentifier(node.name)
-      && node.name.text === targetName
-      && node.initializer
-    ) {
-      const init = unwrap(node.initializer)
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
-        found = init
-        return
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return found
-}
+const COMPUTER_DRIVER_ENV_FILES = [
+  "src/daemon/computer-driver/src/host-process.ts",
+  "src/daemon/computer-driver/src/providers/macos.ts",
+  "src/daemon/computer-driver/src/providers/macos-uds-host.ts",
+] as const
 
-function findCallNodes(
-  root: ts.Node,
-  targetNames: ReadonlySet<string>,
-  aliases: ReadonlyMap<string, string>,
-): ts.CallExpression[] {
-  const calls: ts.CallExpression[] = []
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const name = canonicalCallee(node.expression, aliases)
-      if (name && targetNames.has(name)) {
-        calls.push(node)
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(root)
-  return calls.sort((a, b) => a.getStart() - b.getStart())
-}
+const DAEMON_STRICT_SCRUBBERS = new Set(["scrubbedProbeEnv", "buildTriggerChildEnv", "scrubStrictChildEnv"])
+const COMPUTER_DRIVER_SCRUBBERS = new Set(["sanitizeChildEnv"])
 
-function objectExprWiresProperty(expr: ts.Expression, targetProp: string): boolean {
-  const inner = unwrap(expr)
-  if (ts.isObjectLiteralExpression(inner)) {
-    for (const prop of inner.properties) {
-      if ((ts.isPropertyAssignment(prop) || ts.isMethodDeclaration(prop)) && propName(prop.name) === targetProp) {
-        return true
-      }
-      if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === targetProp) {
-        return true
-      }
-      if (ts.isSpreadAssignment(prop) && objectExprWiresProperty(prop.expression, targetProp)) {
-        return true
-      }
-    }
-    return false
-  }
-  if (ts.isConditionalExpression(inner)) {
-    return (
-      objectExprWiresProperty(inner.whenTrue, targetProp)
-      || objectExprWiresProperty(inner.whenFalse, targetProp)
-    )
-  }
-  if (ts.isBinaryExpression(inner)) {
-    return (
-      objectExprWiresProperty(inner.left, targetProp)
-      || objectExprWiresProperty(inner.right, targetProp)
-    )
-  }
-  return false
-}
+const STRICT_CLAMPED_TIMER_FILES = new Set([
+  "src/daemon/src/triggers/manager.ts",
+  "src/daemon/src/triggers/runner.ts",
+  "src/daemon/src/clones/runtime-lifecycle.ts",
+  "src/daemon/src/clones/runtime-events.ts",
+  "src/daemon/src/daemon/daemon-self-sleep.ts",
+  "src/daemon/src/daemon/running-liveness-reminder.ts",
+  "src/daemon/src/daemon/channel-follow-watchdog.ts",
+  "src/daemon/src/im/email/gmail-connector.ts",
+  "src/daemon/src/server/ws-control-channel.ts",
+])
 
-export function inspectTunnelReqAuth(relPath: string, source: string): DaemonSecurityViolation[] {
-  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
-  const aliases = collectImportAliases(sf)
-  const violations: DaemonSecurityViolation[] = []
-  const decryptOrExecCalls = new Set(["openTunnelReq", "openAndSealTunnel", "executeComputerPayload"])
+const isProdTs = (rel: string, name: string) =>
+  name.endsWith(".ts") && !TEST_FILE_RE.test(rel) && !name.endsWith(".d.ts")
 
-  const handlerFn = findFunctionByName(sf, "handleRemoteComputerTunnelReq")
-  if (handlerFn) {
-    const remoteBotCalls = findCallNodes(handlerFn, new Set(["isAllowedRemoteBot"]), aliases)
-    const peerMachineCalls = findCallNodes(handlerFn, new Set(["isAllowedPeerMachine"]), aliases)
-    const decryptCalls = findCallNodes(handlerFn, decryptOrExecCalls, aliases)
-
-    if (remoteBotCalls.length === 0) {
-      violations.push({
-        file: relPath,
-        line: lineOf(sf, handlerFn),
-        rule: "tunnel-req-fail-closed-auth",
-        detail: "handleRemoteComputerTunnelReq must call isAllowedRemoteBot before decrypting or executing tunnel requests.",
-      })
-    }
-    if (peerMachineCalls.length === 0) {
-      violations.push({
-        file: relPath,
-        line: lineOf(sf, handlerFn),
-        rule: "tunnel-req-fail-closed-auth",
-        detail: "handleRemoteComputerTunnelReq must call isAllowedPeerMachine before decrypting or executing tunnel requests.",
-      })
-    }
-    if (decryptCalls.length > 0) {
-      const earliestDecrypt = decryptCalls[0]!.getStart()
-      if (remoteBotCalls.length > 0 && remoteBotCalls[0]!.getStart() > earliestDecrypt) {
-        violations.push({
-          file: relPath,
-          line: lineOf(sf, handlerFn),
-          rule: "tunnel-req-fail-closed-auth",
-          detail: "isAllowedRemoteBot must run strictly BEFORE openTunnelReq / openAndSealTunnel / execution.",
-        })
-      }
-      if (peerMachineCalls.length > 0 && peerMachineCalls[0]!.getStart() > earliestDecrypt) {
-        violations.push({
-          file: relPath,
-          line: lineOf(sf, handlerFn),
-          rule: "tunnel-req-fail-closed-auth",
-          detail: "isAllowedPeerMachine must run strictly BEFORE openTunnelReq / openAndSealTunnel / execution.",
-        })
-      }
-    }
-
-    // Fail-closed check: neither auth guard may fall back to literal `true` when dep is missing
-    const checkFallback = (node: ts.Node) => {
-      if (ts.isConditionalExpression(node)) {
-        const condText = node.condition.getText(sf)
-        if (
-          (condText.includes("isAllowedRemoteBot") || condText.includes("isAllowedPeerMachine"))
-          && unwrap(node.whenFalse).kind === ts.SyntaxKind.TrueKeyword
-        ) {
-          violations.push({
-            file: relPath,
-            line: lineOf(sf, node),
-            rule: "tunnel-req-fail-closed-auth",
-            detail: "Tunnel auth guard must fail closed (never fall back to literal true).",
-          })
-        }
-      }
-      if (
-        ts.isBinaryExpression(node)
-        && (
-          node.operatorToken.kind === ts.SyntaxKind.BarBarToken
-          || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
-        )
-        && unwrap(node.right).kind === ts.SyntaxKind.TrueKeyword
-      ) {
-        const leftText = node.left.getText(sf)
-        if (leftText.includes("isAllowedRemoteBot") || leftText.includes("isAllowedPeerMachine")) {
-          violations.push({
-            file: relPath,
-            line: lineOf(sf, node),
-            rule: "tunnel-req-fail-closed-auth",
-            detail: "Tunnel auth guard must fail closed (never use || true or ?? true).",
-          })
-        }
-      }
-      ts.forEachChild(node, checkFallback)
-    }
-    checkFallback(handlerFn)
-  }
-
-  // Also check every `machine:tunnel_req` command dispatcher via real AST CallExpressions (never comment-bypassable text search)
-  const visit = (node: ts.Node) => {
-    if (ts.isStringLiteral(node) && node.text === "machine:tunnel_req") {
-      let enclosingCb: ts.FunctionLikeDeclaration | null = null
-      for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-        if (ts.isFunctionLike(cur)) {
-          enclosingCb = cur
-          break
-        }
-      }
-      if (enclosingCb) {
-        const delegatedCalls = findCallNodes(enclosingCb, new Set(["handleRemoteComputerTunnelReq"]), aliases)
-        const directDecryptCalls = findCallNodes(enclosingCb, decryptOrExecCalls, aliases)
-        if (directDecryptCalls.length > 0) {
-          const botCalls = findCallNodes(enclosingCb, new Set(["isAllowedRemoteBot"]), aliases)
-          const peerCalls = findCallNodes(enclosingCb, new Set(["isAllowedPeerMachine"]), aliases)
-          const earliestDecrypt = directDecryptCalls[0]!.getStart()
-          if (
-            botCalls.length === 0
-            || peerCalls.length === 0
-            || botCalls[0]!.getStart() > earliestDecrypt
-            || peerCalls[0]!.getStart() > earliestDecrypt
-          ) {
-            violations.push({
-              file: relPath,
-              line: lineOf(sf, node),
-              rule: "tunnel-req-fail-closed-auth",
-              detail: "machine:tunnel_req handler must call both isAllowedRemoteBot and isAllowedPeerMachine before decryption/execution.",
-            })
-          }
-        } else if (delegatedCalls.length > 0) {
-          for (const call of delegatedCalls) {
-            const depsArg = call.arguments[1]
-            const wiresBot = Boolean(depsArg && objectExprWiresProperty(depsArg, "isAllowedRemoteBot"))
-            const wiresPeer = Boolean(depsArg && objectExprWiresProperty(depsArg, "isAllowedPeerMachine"))
-            if (!wiresBot || !wiresPeer) {
-              violations.push({
-                file: relPath,
-                line: lineOf(sf, call),
-                rule: "tunnel-req-fail-closed-auth",
-                detail: "machine:tunnel_req handler must wire both isAllowedRemoteBot and isAllowedPeerMachine into handleRemoteComputerTunnelReq.",
-              })
-            }
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-
-  return violations
-}
-
-function isGuardedByReadyAndAllowlistCacheHit(returnNode: ts.ReturnStatement, fnRoot: ts.Node, sf: ts.SourceFile): boolean {
-  for (let cur: ts.Node | undefined = returnNode.parent; cur && cur !== fnRoot; cur = cur.parent) {
-    if (ts.isIfStatement(cur)) {
-      const inThenBranch =
-        returnNode.pos >= cur.thenStatement.pos && returnNode.end <= cur.thenStatement.end
-      if (inThenBranch) {
-        const condText = cur.expression.getText(sf)
-        const checksReady = /(?:remoteBotAuthReady|peerMachineAuthReady)/.test(condText)
-          && !/!\s*(?:remoteBotAuthReady|peerMachineAuthReady)/.test(condText)
-        const checksSetHit = /(?:allowedRemoteBotIds|allowedPeerMachineIds)\.has\s*\(/.test(condText)
-        if (checksReady && checksSetHit) return true
-      }
-    }
-  }
-  return false
-}
-
-export function inspectDaemonBotSyncFailClosed(relPath: string, source: string): DaemonSecurityViolation[] {
-  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
-  const violations: DaemonSecurityViolation[] = []
-
-  const checkReturnedExpression = (
-    fnName: string,
-    exprNode: ts.Expression,
-    guardContext: ts.ReturnStatement | null,
-    fn: ts.FunctionLikeDeclaration,
-  ) => {
-    const expr = unwrap(exprNode)
-    if (expr.kind === ts.SyntaxKind.TrueKeyword) {
-      if (!guardContext || !isGuardedByReadyAndAllowlistCacheHit(guardContext, fn, sf)) {
-        violations.push({
-          file: relPath,
-          line: lineOf(sf, guardContext ?? expr),
-          rule: "daemon-bot-sync-no-literal-true-fallback",
-          detail: `${fnName} must never return literal true outside a verified ready+allowlist cache hit.`,
-        })
-      }
-      return
-    }
-    // Reject any literal true fallback inside return expression (ternary `: true`, `|| true`, `?? true`, etc.)
-    const scanFallbackTrue = (sub: ts.Node) => {
-      if (ts.isFunctionLike(sub)) return
-      if (sub.kind === ts.SyntaxKind.TrueKeyword) {
-        violations.push({
-          file: relPath,
-          line: lineOf(sf, sub),
-          rule: "daemon-bot-sync-no-literal-true-fallback",
-          detail: `${fnName} return expression contains literal true fallback on unready/cold-start path.`,
-        })
-      }
-      ts.forEachChild(sub, scanFallbackTrue)
-    }
-    scanFallbackTrue(expr)
-  }
-
-  for (const fnName of ["isAllowedRemoteBot", "isAllowedPeerMachine"] as const) {
-    const fn = findFunctionByName(sf, fnName)
-    if (!fn || !fn.body) {
-      violations.push({
-        file: relPath,
-        line: 1,
-        rule: "daemon-bot-sync-no-literal-true-fallback",
-        detail: `Expected ${fnName} declaration in ${relPath}.`,
-      })
-      continue
-    }
-
-    // Handle implicit arrow expression bodies: `const isAllowedPeerMachine = (id) => ready || true`
-    if (!ts.isBlock(fn.body)) {
-      checkReturnedExpression(fnName, fn.body, null, fn)
-      continue
-    }
-
-    const inspectReturn = (node: ts.Node) => {
-      if (node !== fn && ts.isFunctionLike(node)) return
-      if (ts.isReturnStatement(node) && node.expression) {
-        checkReturnedExpression(fnName, node.expression, node, fn)
-      }
-      ts.forEachChild(node, inspectReturn)
-    }
-    inspectReturn(fn.body)
-  }
-
-  return violations
-}
-
-export function inspectEmailHeaderSemicolonSplit(relPath: string, source: string): DaemonSecurityViolation[] {
-  if (!source.includes(".split(")) return []
-  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
-  const violations: DaemonSecurityViolation[] = []
-
-  const visit = (node: ts.Node) => {
-    if (
-      ts.isCallExpression(node)
-      && ts.isPropertyAccessExpression(node.expression)
-      && node.expression.name.text === "split"
-      && node.arguments.length >= 1
-    ) {
-      const sepArg = unwrap(node.arguments[0]!)
-      const isSemicolonString = ts.isStringLiteralLike(sepArg) && sepArg.text === ";"
-      const isSemicolonRegex = ts.isRegularExpressionLiteral(sepArg) && sepArg.text.includes(";")
-      if (isSemicolonString || isSemicolonRegex) {
-        // Extracting only the leading RFC 2045 media-type token via `ct.split(";", 1)[0]` is safe;
-        // splitting semicolon-delimited header parameters/clauses must use quote-aware `splitOutsideQuotes`.
-        const limitArg = node.arguments[1] ? unwrap(node.arguments[1]!) : null
-        const isLeadingTokenOnly =
-          isSemicolonString
-          && limitArg !== null
-          && ts.isNumericLiteral(limitArg)
-          && Number(limitArg.text) === 1
-        if (!isLeadingTokenOnly) {
-          violations.push({
-            file: relPath,
-            line: lineOf(sf, node),
-            rule: "email-header-no-naive-semicolon-split",
-            detail: 'Naive .split(";") on RFC 5322 email header values breaks on quoted semicolons; use quote-aware splitOutsideQuotes(..., ";").',
-          })
-        }
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(sf)
-  return violations
-}
-
-export function inspectRemoteTransferFileRead(relPath: string, source: string): DaemonSecurityViolation[] {
-  const sf = ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
-  const violations: DaemonSecurityViolation[] = []
-
-  // Ban unbounded readFile / readFileSync anywhere in remote-transfer.ts
-  const checkReadFile = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) {
-      const expr = unwrap(node.expression)
-      const name = ts.isIdentifier(expr)
-        ? expr.text
-        : ts.isPropertyAccessExpression(expr)
-          ? expr.name.text
-          : null
-      if (name === "readFile" || name === "readFileSync") {
-        violations.push({
-          file: relPath,
-          line: lineOf(sf, node),
-          rule: "remote-transfer-bounded-nofollow-read",
-          detail: `Unbounded ${name}() is forbidden in remote-transfer.ts; use fs.promises.open(..., O_NOFOLLOW) with bounded chunk reads.`,
-        })
-      }
-    }
-    ts.forEachChild(node, checkReadFile)
-  }
-  checkReadFile(sf)
-
-  const readFn = findFunctionByName(sf, "readBinaryFileForTransfer")
-  if (!readFn) {
-    violations.push({
-      file: relPath,
-      line: 1,
-      rule: "remote-transfer-bounded-nofollow-read",
-      detail: "Expected readBinaryFileForTransfer in remote-transfer.ts.",
-    })
-    return violations
-  }
-
-  let hasNoFollow = false
-  let hasOpenCall = false
-  let hasLoopChunkRead = false
-  let hasMaxBytesGuardInLoop = false
-
-  const inspectReadFn = (node: ts.Node, inLoop: boolean) => {
-    if (ts.isPropertyAccessExpression(node) && node.name.text === "O_NOFOLLOW") {
-      hasNoFollow = true
-    }
-    if (ts.isIdentifier(node) && node.text === "O_NOFOLLOW") {
-      hasNoFollow = true
-    }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      if (node.expression.name.text === "open") hasOpenCall = true
-      if (inLoop && node.expression.name.text === "read") hasLoopChunkRead = true
-    }
-    if (inLoop && ts.isBinaryExpression(node) && node.getText(sf).includes("maxBytes")) {
-      hasMaxBytesGuardInLoop = true
-    }
-    const nextInLoop =
-      inLoop
-      || ts.isWhileStatement(node)
-      || ts.isForStatement(node)
-      || ts.isDoStatement(node)
-    ts.forEachChild(node, (child) => inspectReadFn(child, nextInLoop))
-  }
-  inspectReadFn(readFn, false)
-
-  if (!hasNoFollow || !hasOpenCall) {
-    violations.push({
-      file: relPath,
-      line: lineOf(sf, readFn),
-      rule: "remote-transfer-bounded-nofollow-read",
-      detail: "readBinaryFileForTransfer must open files with O_NOFOLLOW via fs.promises.open.",
-    })
-  }
-  if (!hasLoopChunkRead || !hasMaxBytesGuardInLoop) {
-    violations.push({
-      file: relPath,
-      line: lineOf(sf, readFn),
-      rule: "remote-transfer-bounded-nofollow-read",
-      detail: "readBinaryFileForTransfer must read in bounded chunks inside a loop enforcing maxBytes.",
-    })
-  }
-
-  return violations
-}
-
-describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 email parsing, bounded transfer reads)", () => {
-  it("enforces fail-closed isAllowedRemoteBot + isAllowedPeerMachine before tunnel decryption across daemon handlers", () => {
+describe("daemon security contract (tunnel, bot sync, email, transfer, triggers file I/O, runner env, timers)", () => {
+  it("enforces fail-closed isAllowedRemoteBot + isAllowedPeerMachine before tunnel decryption", () => {
     const proxySource = readFileSync(resolve(REPO_ROOT, PROXY_LOCAL_COMPUTER_PATH), "utf8")
     const wsSource = readFileSync(resolve(REPO_ROOT, DAEMON_WS_HANDLERS_PATH), "utf8")
     expect(inspectTunnelReqAuth(PROXY_LOCAL_COMPUTER_PATH, proxySource)).toEqual([])
     expect(inspectTunnelReqAuth(DAEMON_WS_HANDLERS_PATH, wsSource)).toEqual([])
 
-    const allDaemonFiles = walkRepoFiles(
-      REPO_ROOT,
-      ["src/daemon/src"],
-      (rel, name) => name.endsWith(".ts") && !TEST_FILE_RE.test(rel) && !name.endsWith(".d.ts"),
-    )
+    const allDaemonFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/src"], isProdTs)
     const tunnelReqFiles = allDaemonFiles.filter((f) => f.source.includes("machine:tunnel_req"))
     expect(tunnelReqFiles.length).toBeGreaterThanOrEqual(1)
-    const violations = tunnelReqFiles.flatMap((f) => inspectTunnelReqAuth(f.file, f.source))
-    expect(violations).toEqual([])
+    expect(tunnelReqFiles.flatMap((f) => inspectTunnelReqAuth(f.file, f.source))).toEqual([])
   })
 
-  it("verifies daemon-bot-sync isAllowedRemoteBot and isAllowedPeerMachine never return literal true on unready/cold-start fallback", () => {
+  it("verifies daemon-bot-sync never returns literal true on unready/cold-start fallback", () => {
     const source = readFileSync(resolve(REPO_ROOT, DAEMON_BOT_SYNC_PATH), "utf8")
     expect(inspectDaemonBotSyncFailClosed(DAEMON_BOT_SYNC_PATH, source)).toEqual([])
   })
 
   it("bans naive .split(';') on raw RFC 5322 email header values under src/daemon/src/im/email/**", () => {
-    const emailFiles = walkRepoFiles(
-      REPO_ROOT,
-      [EMAIL_ROOT],
-      (rel, name) => name.endsWith(".ts") && !TEST_FILE_RE.test(rel) && !name.endsWith(".d.ts"),
-    )
+    const emailFiles = walkRepoFiles(REPO_ROOT, [EMAIL_ROOT], isProdTs)
     expect(emailFiles.length).toBeGreaterThanOrEqual(4)
-    const violations = emailFiles.flatMap((f) => inspectEmailHeaderSemicolonSplit(f.file, f.source))
-    expect(violations).toEqual([])
-
+    expect(emailFiles.flatMap((f) => inspectEmailHeaderSemicolonSplit(f.file, f.source))).toEqual([])
     const mimeParser = emailFiles.find((f) => f.file.endsWith("/mime-parser.ts"))
     expect(mimeParser?.source).toContain("splitOutsideQuotes")
   })
 
-  it("verifies remote-transfer.ts uses O_NOFOLLOW + bounded chunk reads instead of fs.promises.readFile", () => {
+  it("verifies remote-transfer.ts uses O_NOFOLLOW + bounded chunk reads instead of readFile", () => {
     const source = readFileSync(resolve(REPO_ROOT, REMOTE_TRANSFER_PATH), "utf8")
     expect(inspectRemoteTransferFileRead(REMOTE_TRANSFER_PATH, source)).toEqual([])
   })
 
-  it("catches synthetic violations for every daemon security rule (positive & negative proof)", () => {
-    // 1. Tunnel auth missing or ordered after decryption / failing open
+  it("Rule A: enforces O_NOFOLLOW + fstat.isFile() across src/daemon/src/triggers/** and shared file helpers", () => {
+    const triggerFiles = walkRepoFiles(REPO_ROOT, [TRIGGERS_ROOT], isProdTs)
+    expect(triggerFiles.length).toBeGreaterThanOrEqual(4)
+    expect(triggerFiles.flatMap((f) => inspectTriggersRegularFileIo(f.file, f.source))).toEqual([])
+
+    for (const helperPath of [PRIVATE_JSON_FILE_PATH, UTIL_SECURITY_PATH]) {
+      const source = readFileSync(resolve(REPO_ROOT, helperPath), "utf8")
+      expect(inspectPrivateFileHelpers(helperPath, source)).toEqual([])
+    }
+  })
+
+  it("Rule B: enforces strict env scrubbing (ALOOK_*, LD_*, DYLD_*, NODE_OPTIONS) for user runners", () => {
+    const daemonViolations = DAEMON_STRICT_ENV_FILES.flatMap((rel) =>
+      inspectUserRunnerEnvScrub(rel, readFileSync(resolve(REPO_ROOT, rel), "utf8"), DAEMON_STRICT_SCRUBBERS),
+    )
+    expect(daemonViolations).toEqual([])
+
+    const cdViolations = COMPUTER_DRIVER_ENV_FILES.flatMap((rel) =>
+      inspectUserRunnerEnvScrub(rel, readFileSync(resolve(REPO_ROOT, rel), "utf8"), COMPUTER_DRIVER_SCRUBBERS),
+    )
+    expect(cdViolations).toEqual([])
+
+    const factorySrc = readFileSync(resolve(REPO_ROOT, COMPUTER_DRIVER_FACTORY_PATH), "utf8")
+    expect(inspectComputerDriverFactoryRedaction(COMPUTER_DRIVER_FACTORY_PATH, factorySrc)).toEqual([])
+
+    // Runtime proof that every shared strict scrubber strips ALOOK_*, LD_*, DYLD_*, and NODE_OPTIONS
+    const hostileEnv: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin",
+      ALOOK_MACHINE_KEY: "cmk_secret",
+      ALOOK_PROXY_TOKEN: "vch_secret",
+      ALOOK_PROXY_TOKEN_FILE: "/tmp/voucher",
+      ALOOK_DATA_DIR: "/home/.alook",
+      ALOOK_CUSTOM_SECRET: "secret",
+      LD_PRELOAD: "/evil.so",
+      LD_LIBRARY_PATH: "/evil/lib",
+      LD_AUDIT: "/evil/audit.so",
+      DYLD_INSERT_LIBRARIES: "/evil.dylib",
+      DYLD_LIBRARY_PATH: "/evil/dyld",
+      DYLD_FRAMEWORK_PATH: "/evil/fw",
+      DYLD_FORCE_FLAT_NAMESPACE: "1",
+      NODE_OPTIONS: "--require=/evil.js",
+    }
+    const strippedKeys = Object.keys(hostileEnv).filter((k) => k !== "PATH")
+    const scrubbedOutputs = [
+      scrubbedProbeEnv(undefined, hostileEnv),
+      scrubStrictChildEnv(hostileEnv),
+      sanitizeComputerDriverEnv(hostileEnv, { redactPatterns: [/^ALOOK_/i] }),
+    ]
+    for (const out of scrubbedOutputs) {
+      expect(out.PATH).toBe("/usr/bin")
+      for (const key of strippedKeys) {
+        expect(out, `scrubber leaked ${key}`).not.toHaveProperty(key)
+      }
+    }
+  })
+
+  it("Rule C: enforces setTimeout 32-bit overflow guard (MAX_TIMEOUT_MS = 2_147_483_647) in daemon", () => {
+    const allDaemonFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/src"], isProdTs)
+    expect(allDaemonFiles.length).toBeGreaterThan(50)
+    const violations = allDaemonFiles.flatMap((f) =>
+      inspectSetTimeoutOverflowGuard(f.file, f.source, {
+        requireClampOnNonLiteral: STRICT_CLAMPED_TIMER_FILES.has(f.file),
+      }),
+    )
+    expect(violations).toEqual([])
+  })
+
+  it("catches synthetic violations for tunnel, bot-sync, email, and remote-transfer rules", () => {
     const badTunnelAfterDecrypt = `
-      export async function handleRemoteComputerTunnelReq(cmd: any, deps: any) {
+      export async function handleRemoteComputerTunnelReq(cmd: unknown, deps: any) {
         const res = await openAndSealTunnel({ cmd })
-        await deps.isAllowedRemoteBot(cmd.agentId)
-        await deps.isAllowedPeerMachine(cmd.sourceMachineId)
+        await deps.isAllowedRemoteBot(cmd)
+        await deps.isAllowedPeerMachine(cmd)
         return res
       }
     `
@@ -516,9 +192,9 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
     ).toEqual(["tunnel-req-fail-closed-auth", "tunnel-req-fail-closed-auth"])
 
     const badTunnelFailOpen = `
-      export async function handleRemoteComputerTunnelReq(cmd: any, deps: any) {
-        const okBot = deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : true
-        const okPeer = (await deps.isAllowedPeerMachine?.(cmd.sourceMachineId)) ?? true
+      export async function handleRemoteComputerTunnelReq(cmd: unknown, deps: any) {
+        const okBot = deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd) : true
+        const okPeer = (await deps.isAllowedPeerMachine?.(cmd)) ?? true
         if (!okBot || !okPeer) return null
         return openAndSealTunnel({ cmd })
       }
@@ -531,16 +207,13 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
       channel.onCommand((command) => {
         if (command.type !== "machine:tunnel_req") return
         // isAllowedRemoteBot isAllowedPeerMachine
-        void handleRemoteComputerTunnelReq(command, {
-          hasLocalBot: botSync.hasBot,
-        })
+        void handleRemoteComputerTunnelReq(command, { hasLocalBot: botSync.hasBot })
       })
     `
     expect(
       inspectTunnelReqAuth("src/daemon/src/daemon/bad-comment-bypass.ts", badTunnelCommentBypass).map((v) => v.rule),
     ).toEqual(["tunnel-req-fail-closed-auth"])
 
-    // 2. Cold-start / unready literal true fallback in daemon-bot-sync (block + implicit arrow + || true / ?? true)
     const badBotSync = `
       async function isAllowedRemoteBot(agentId: string): Promise<boolean> {
         if (!remoteBotAuthReady) return true
@@ -551,7 +224,8 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
       }
     `
     expect(
-      inspectDaemonBotSyncFailClosed("src/daemon/src/daemon/bad-sync.ts", badBotSync).map((v) => ({ line: v.line, rule: v.rule })),
+      inspectDaemonBotSyncFailClosed("src/daemon/src/daemon/bad-sync.ts", badBotSync)
+        .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
       { line: 3, rule: "daemon-bot-sync-no-literal-true-fallback" },
       { line: 7, rule: "daemon-bot-sync-no-literal-true-fallback" },
@@ -562,7 +236,8 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
       const isAllowedPeerMachine = (machineId: string) => peerMap.get(machineId) ?? true
     `
     expect(
-      inspectDaemonBotSyncFailClosed("src/daemon/src/daemon/bad-arrow-sync.ts", badArrowBotSync).map((v) => ({ line: v.line, rule: v.rule })),
+      inspectDaemonBotSyncFailClosed("src/daemon/src/daemon/bad-arrow-sync.ts", badArrowBotSync)
+        .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
       { line: 2, rule: "daemon-bot-sync-no-literal-true-fallback" },
       { line: 3, rule: "daemon-bot-sync-no-literal-true-fallback" },
@@ -582,7 +257,6 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
     `
     expect(inspectDaemonBotSyncFailClosed("src/daemon/src/daemon/ok-sync.ts", okBotSync)).toEqual([])
 
-    // 3. Naive semicolon split in email parser
     const badEmail = `
       function parseAuth(raw: string) {
         const a = raw.split(";")
@@ -591,7 +265,8 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
       }
     `
     expect(
-      inspectEmailHeaderSemicolonSplit("src/daemon/src/im/email/bad.ts", badEmail).map((v) => ({ line: v.line, rule: v.rule })),
+      inspectEmailHeaderSemicolonSplit("src/daemon/src/im/email/bad.ts", badEmail)
+        .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
       { line: 3, rule: "email-header-no-naive-semicolon-split" },
       { line: 4, rule: "email-header-no-naive-semicolon-split" },
@@ -606,7 +281,6 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
     `
     expect(inspectEmailHeaderSemicolonSplit("src/daemon/src/im/email/ok.ts", okEmail)).toEqual([])
 
-    // 4. Unbounded fs.promises.readFile or missing O_NOFOLLOW in remote-transfer
     const badTransfer = `
       import * as fs from "node:fs"
       export async function readBinaryFileForTransfer(p: string, maxBytes: number) {
@@ -622,5 +296,162 @@ describe("daemon security contract (tunnel auth, fail-closed bot sync, RFC 5322 
       "remote-transfer-bounded-nofollow-read",
       "remote-transfer-bounded-nofollow-read",
     ])
+  })
+
+  it("catches synthetic fail-red violations for Rules A (triggers), B (runner env), and C (setTimeout)", () => {
+    // Rule A negative: raw readFileSync, writeFileSync, and openSync without O_NOFOLLOW + fstat.isFile()
+    const badTriggerIo = `
+      import * as fs from "node:fs"
+      import { readFileSync, writeFileSync, openSync } from "node:fs"
+      export function loadUnsafe(p: string) {
+        const a = readFileSync(p, "utf8")
+        writeFileSync(p, "x", { mode: 0o600 })
+        const fd = openSync(p, fs.constants.O_RDONLY)
+        return [a, fd]
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-io.ts", badTriggerIo)
+        .map((v) => ({ line: v.line, rule: v.rule })),
+    ).toEqual([
+      { line: 5, rule: "triggers-nofollow-regular-file-io" },
+      { line: 6, rule: "triggers-nofollow-regular-file-io" },
+      { line: 7, rule: "triggers-nofollow-regular-file-io" },
+    ])
+
+    const badHelper = `
+      import * as fs from "node:fs"
+      export function readPrivateRegularFile(p: string, maxBytes: number) {
+        const fd = fs.openSync(p, fs.constants.O_RDONLY)
+        return { ok: true, text: fs.readFileSync(fd, "utf8") }
+      }
+    `
+    expect(
+      inspectPrivateFileHelpers("src/daemon/src/cli/bad-helper.ts", badHelper).map((v) => v.rule),
+    ).toEqual(["triggers-nofollow-regular-file-io"])
+
+    const okTriggerIo = `
+      import { constants, fstatSync, openSync, closeSync } from "node:fs"
+      import { readPrivateRegularFile } from "../cli/private-json-file.js"
+      export function loadSafe(p: string) {
+        const fd = openSync(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+        try {
+          if (!fstatSync(fd).isFile()) return null
+        } finally {
+          closeSync(fd)
+        }
+        return readPrivateRegularFile(p, 1024)
+      }
+    `
+    expect(inspectTriggersRegularFileIo("src/daemon/src/triggers/ok-io.ts", okTriggerIo)).toEqual([])
+
+    // Rule B negative: raw process.env, omitted env, weak sanitizeChildEnv, or unscrubbed Worker / spawnAgentProcess
+    const badRunnerEnv = `
+      import { spawn, execFile } from "node:child_process"
+      import { Worker } from "node:worker_threads"
+      import { spawnAgentProcess } from "@alook/agent-driver/host"
+      import { sanitizeChildEnv } from "@alook/shared/child-env"
+      export function runUnsafe(cmd: string, extra: Record<string, unknown>) {
+        spawn(cmd, [], { env: process.env })
+        execFile(cmd, [], { env: sanitizeChildEnv(process.env) })
+        spawnAgentProcess(cmd, [], { env: { ...process.env } })
+        spawn(cmd, [], { env: scrubbedProbeEnv(), ...extra })
+        return new Worker("1+1", { eval: true })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-env.ts", badRunnerEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => ({ line: v.line, rule: v.rule })),
+    ).toEqual([
+      { line: 7, rule: "user-runner-strict-env-scrub" },
+      { line: 8, rule: "user-runner-strict-env-scrub" },
+      { line: 9, rule: "user-runner-strict-env-scrub" },
+      { line: 10, rule: "user-runner-strict-env-scrub" },
+      { line: 11, rule: "user-runner-strict-env-scrub" },
+    ])
+
+    const okRunnerEnv = `
+      import { spawn } from "node:child_process"
+      import { Worker } from "node:worker_threads"
+      import { scrubbedProbeEnv, spawnAgentProcess } from "@alook/agent-driver/host"
+      export function runSafe(cmd: string) {
+        const env = buildTriggerChildEnv(process.env)
+        spawnAgentProcess(cmd, [], { env })
+        spawn(cmd, [], { env: scrubbedProbeEnv() })
+        return new Worker("1+1", { eval: true, env: scrubbedProbeEnv() })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/ok-env.ts", okRunnerEnv, DAEMON_STRICT_SCRUBBERS),
+    ).toEqual([])
+
+    const badFactory = `
+      export async function createDaemonComputerDriver() {
+        return createComputerDriver({ idleTimeoutMs: 120_000 })
+      }
+    `
+    expect(
+      inspectComputerDriverFactoryRedaction("src/daemon/src/cli/bad-factory.ts", badFactory).map((v) => v.rule),
+    ).toEqual(["user-runner-strict-env-scrub"])
+
+    // Rule C negative: > 2^31-1 static overflow, unclamped arithmetic/exponential/config delay, bad MAX_TIMEOUT_MS
+    const badTimers = `
+      const MAX_TIMEOUT_MS = 3_000_000_000
+      const THIRTY_DAYS_MS = 30 * 86_400_000
+      export function armUnsafe(
+        config: { retentionMs: number; intervalSec: number },
+        attempt: number,
+        targetAt: number,
+      ) {
+        setTimeout(() => {}, 30 * 86_400_000)
+        setTimeout(() => {}, THIRTY_DAYS_MS)
+        setTimeout(() => {}, config.intervalSec * 1000)
+        setTimeout(() => {}, 1000 * 2 ** attempt)
+        setTimeout(() => {}, targetAt - Date.now())
+        setTimeout(() => {}, config.retentionMs)
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-timer.ts", badTimers)
+        .map((v) => ({ line: v.line, rule: v.rule })),
+    ).toEqual([
+      { line: 2, rule: "settimeout-32bit-overflow-guard" },
+      { line: 9, rule: "settimeout-32bit-overflow-guard" },
+      { line: 10, rule: "settimeout-32bit-overflow-guard" },
+      { line: 11, rule: "settimeout-32bit-overflow-guard" },
+      { line: 12, rule: "settimeout-32bit-overflow-guard" },
+      { line: 13, rule: "settimeout-32bit-overflow-guard" },
+      { line: 14, rule: "settimeout-32bit-overflow-guard" },
+    ])
+
+    const badSchedulerUnclamped = `
+      export function arm(delayMs: number) {
+        return setTimeout(() => {}, delayMs)
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard(
+        "src/daemon/src/triggers/bad-sched.ts",
+        badSchedulerUnclamped,
+        { requireClampOnNonLiteral: true },
+      ).map((v) => v.rule),
+    ).toEqual(["settimeout-32bit-overflow-guard"])
+
+    const okTimers = `
+      const MAX_TIMEOUT_MS = 2_147_483_647
+      export function armSafe(config: { retentionMs: number; intervalSec: number }, attempt: number, targetAt: number) {
+        setTimeout(() => {}, clampTimeoutMs(config.retentionMs))
+        setTimeout(() => {}, Math.min(config.intervalSec * 1000, MAX_TIMEOUT_MS))
+        const backoff = clampTimeoutMs(1000 * 2 ** attempt)
+        setTimeout(() => {}, backoff)
+        const remaining = Math.min(Math.max(0, targetAt - Date.now()), MAX_TIMEOUT_MS)
+        setTimeout(() => {}, remaining)
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/ok-timer.ts", okTimers, {
+        requireClampOnNonLiteral: true,
+      }),
+    ).toEqual([])
   })
 })

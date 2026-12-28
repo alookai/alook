@@ -1,5 +1,6 @@
 import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
+import { clampTimeoutMs } from "../util/security.js";
 import {
   buildCloneMemoryTokenReminderPrompt,
   TokenMilestoneCounter,
@@ -160,7 +161,7 @@ export function armEntryIdleTimer(host: CloneEventHost, entry: ActiveCloneEntry)
     entry.idleTimer = null;
     if (entry.stopping || entry.dirty || isCloneEntryWorking(entry)) return;
     void host.hibernateEntry(entry);
-  }, host.idleTimeoutMs);
+  }, clampTimeoutMs(host.idleTimeoutMs));
   entry.idleTimer.unref?.();
 }
 
@@ -182,14 +183,14 @@ function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): 
       entry.handle,
       `Local clone @${entry.handle} timed out during a turn after ${formatWatchdogTimeout(host.stuckTurnTimeoutMs)} and was stopped.`,
     );
-  }, host.stuckTurnTimeoutMs);
+  }, clampTimeoutMs(host.stuckTurnTimeoutMs));
   entry.stuckTurnTimer.unref?.();
 }
 
 function scheduleEntryRetry(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
   entry.dirty = true;
-  const delay = host.sendRetryBaseMs * 2 ** (entry.consecutiveSendFailures - 1);
+  const delay = clampTimeoutMs(host.sendRetryBaseMs * 2 ** (entry.consecutiveSendFailures - 1));
   entry.retryTimer = setTimeout(() => {
     entry.retryTimer = null;
     if (!entry.stopping && !entry.busy && entry.dirty) void flushCloneEntry(host, entry);

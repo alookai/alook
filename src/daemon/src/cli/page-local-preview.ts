@@ -11,6 +11,7 @@ import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
 import { renderSlideCoverHtml } from "@alook/shared/slide-html";
 import { isSafeSlideAssetName } from "@alook/shared/slide-markdown";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./page-directory.js";
+import { clampTimeoutMs } from "../util/security.js";
 
 export interface LocalPagePreviewResult {
   data: Uint8Array;
@@ -454,7 +455,7 @@ export async function resolvePageTargetWsUrl(
       const msg = err instanceof Error ? err.message : String(err);
       lastState = `fetch-error(${msg.slice(0, 120)})`;
     }
-    const sleepMs = Math.min(pollIntervalMs, Math.max(0, deadlineMs - Date.now()));
+    const sleepMs = clampTimeoutMs(Math.min(pollIntervalMs, Math.max(0, deadlineMs - Date.now())));
     if (sleepMs > 0) await new Promise(done => setTimeout(done, sleepMs));
   }
   const childInfo = child ? `, child=${describeChildState(child)}` : "";
@@ -708,7 +709,8 @@ async function captureUrlWithCdp(
     }
     if (fatalError) throw new Error(fatalError);
     if (!ready) throw new Error(`Timed out waiting for ${label} to render visible content`);
-    await new Promise(done => setTimeout(done, Math.min(settleMs, Math.max(100, deadline - Date.now()))));
+    const settleDelay = clampTimeoutMs(Math.min(settleMs, Math.max(100, deadline - Date.now())));
+    await new Promise(done => setTimeout(done, settleDelay));
 
     const shot = await cdp.send<{ data?: string }>("Page.captureScreenshot", { format: "png" }, Math.max(3_000, deadline - Date.now()));
     if (!shot.data) throw new Error("Headless browser returned an empty screenshot");

@@ -743,7 +743,7 @@ export function resolveClaudeCommand(deps: ProbeDeps = {}): string | null {
 
 const AGENT_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN|PROXY_CONFIG)|NPM_CONFIG_PACKAGE)$/i;
 const OMITTED_SECRET_ENV_RE = /^(?:ALOOK_(?:MACHINE_KEY|ACCESS_CODE|PAGE_SERVICE_KEY|LOCAL_BRIDGE_TOKEN.*|PROXY_TOKEN.*|PROXY_CONFIG)|NPM_CONFIG_PACKAGE)$/i;
-const PROBE_BLOCKED_ENV_RE = /^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|LD_PRELOAD|DYLD_INSERT_LIBRARIES)$/i;
+const PROBE_BLOCKED_ENV_RE = /^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|LD_.*|DYLD_.*)$/i;
 
 export function scrubAgentSpawnEnv(env?: NodeJS.ProcessEnv, stripAllProxyTokens = !env): NodeJS.ProcessEnv {
   const source = env ?? process.env;

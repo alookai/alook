@@ -1,4 +1,5 @@
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
+import { clampTimeoutMs } from "../util/security.js";
 
 export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   5 * 60_000,
@@ -176,7 +177,7 @@ export class ChannelFollowWatchdog {
     this.scheduleMs = schedule;
     this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS);
     this.now = options.now ?? Date.now;
-    this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+    this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, clampTimeoutMs(delayMs)));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
   }
 

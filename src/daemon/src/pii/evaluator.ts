@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { scrubStrictChildEnv } from "../util/security.js";
 import { resolveNativeBuiltin, transpilePiiSource, type NativeBuiltinFn } from "./native-builtins.js";
 
 export function resolveQuickJsAssetPaths(): { corePath: string; variantPath: string } {
@@ -591,6 +592,7 @@ export class PiiRunner {
           const { corePath, variantPath } = resolveQuickJsAssetPaths();
           worker = new Worker(workerSource, {
             eval: true,
+            env: scrubStrictChildEnv(),
             workerData: {
               corePath,
               variantPath,

@@ -9,6 +9,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ComputerDriver, ComputerDriverOptions } from "@alook/computer-driver";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
+import { scrubStrictChildEnv } from "../util/security.js";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const ASSET_REL_CANDIDATES = [
@@ -224,7 +225,7 @@ function defaultCopyBundle(srcBundle: string, destApp: string): void {
   execFileSync("/usr/bin/ditto", [srcBundle, destApp], {
     stdio: "ignore",
     timeout: 10_000,
-    env: sanitizeChildEnv(process.env),
+    env: sanitizeChildEnv(scrubStrictChildEnv(process.env)),
   });
 }
 
