@@ -211,9 +211,11 @@ const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
           className="max-sm:w-full"
         >
           <TabsList
+            scrollable
             size="sm"
             aria-labelledby="appearance-text-size-label"
-            className="max-sm:w-full max-sm:justify-between max-sm:gap-0"
+            scrollClassName="max-sm:w-full"
+            className="min-w-full sm:min-w-0 max-sm:justify-between max-sm:gap-0"
           >
             {textScaleOptions.map((option) => (
               <TabsTrigger

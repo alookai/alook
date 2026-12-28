@@ -377,7 +377,7 @@ export function BrandVisual() {
       <div className={s.modeToggle}>
         {THEME_PACKS.length > 1 && (
           <Tabs value={previewPackId} onValueChange={(v) => setPreviewPackId(v as ThemePackId)}>
-            <TabsList>
+            <TabsList scrollable>
               {THEME_PACKS.map((pack) => (
                 <TabsTrigger key={pack.id} value={pack.id}>{pack.label}</TabsTrigger>
               ))}
@@ -680,7 +680,7 @@ export function BrandVisual() {
           </Card>
           <Card className="p-6">
             <Tabs defaultValue="collab">
-              <TabsList>
+              <TabsList scrollable>
                 {[["collab", "Collaboration", 3], ["local", "Free and local", 0], ["remote", "Remote control", 0], ["identity", "Agent identity", 0], ["memory", "Memory", 0]].map(([v, l, count]) => (
                   <TabsTrigger key={v as string} value={v as string}>
                     <span className="inline-flex items-center gap-1.5">
@@ -734,7 +734,7 @@ export function BrandVisual() {
           <p className={s.hint}>Server-scoped theme isolation: outer shell (Server Rail, User Bar, Home) stays {previewPack.label} ({mode}), while the active Server switches pack and color mode independently.</p>
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Tabs value={serverSpecimenPackId} onValueChange={(v) => setServerSpecimenPackId(v as ThemePackId)}>
-              <TabsList>
+              <TabsList scrollable>
                 {THEME_PACKS.map((pack) => (
                   <TabsTrigger key={pack.id} value={pack.id}>Server: {pack.label}</TabsTrigger>
                 ))}

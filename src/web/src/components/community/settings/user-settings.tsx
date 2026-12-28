@@ -450,7 +450,7 @@ export function UserSettings({
                 }}
                 className="flex w-full flex-1 flex-col gap-6"
               >
-                <TabsList aria-label="Advanced sections" className="shrink-0">
+                <TabsList scrollable aria-label="Advanced sections" scrollClassName="shrink-0">
                   <TabsTrigger value="storage">
                     <Database aria-hidden="true" className="size-4" />
                     Storage

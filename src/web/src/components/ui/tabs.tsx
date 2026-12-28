@@ -51,17 +51,28 @@ function TabsList({
   className,
   size = "default",
   deferIndicator = false,
+  scrollable = false,
+  scrollClassName,
   children,
   ...props
 }: TabsPrimitive.List.Props &
-  VariantProps<typeof tabsListVariants> & { deferIndicator?: boolean }) {
+  VariantProps<typeof tabsListVariants> & {
+    deferIndicator?: boolean
+    scrollable?: boolean
+    scrollClassName?: string
+  }) {
   const orientation = useContext(TabsOrientationContext)
-  return (
+  const isScrollable = scrollable && orientation === "horizontal"
+  const list = (
     <TabsPrimitive.List
       data-slot="tabs-list"
       data-orientation={orientation}
       data-size={size}
-      className={cn(tabsListVariants({ size }), className)}
+      className={cn(
+        tabsListVariants({ size }),
+        isScrollable && "w-max max-w-none flex-nowrap",
+        className,
+      )}
       {...props}
     >
       {/* Render the sliding indicator before tab triggers so natural paint order
@@ -69,6 +80,18 @@ function TabsList({
       {!deferIndicator && <MemoizedTabsIndicator />}
       {children}
     </TabsPrimitive.List>
+  )
+  if (!isScrollable) return list
+  return (
+    <div
+      data-slot="tabs-list-scroll"
+      className={cn(
+        "max-w-full overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scrollbar-none py-2 -my-2",
+        scrollClassName,
+      )}
+    >
+      {list}
+    </div>
   )
 }
 

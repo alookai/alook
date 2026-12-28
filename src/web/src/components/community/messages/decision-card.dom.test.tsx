@@ -560,6 +560,20 @@ describe("DecisionCard", () => {
 
     const tabsList = view.container.querySelector<HTMLElement>('[data-slot="tabs-list"]')!
     expect(tabsList).not.toBeNull()
+    expect(tabsList).toHaveClass("overflow-visible", "w-max", "max-w-none", "flex-nowrap")
+    expect(tabsList).not.toHaveClass("scrollbar-none")
+    const tabsScroll = tabsList.parentElement!
+    expect(tabsScroll).toHaveAttribute("data-slot", "tabs-list-scroll")
+    expect(tabsScroll).toHaveClass(
+      "max-w-full",
+      "overflow-x-auto",
+      "overscroll-x-contain",
+      "scroll-fade-x",
+      "scroll-fade-4",
+      "scrollbar-none",
+      "py-2",
+      "-my-2",
+    )
     const directSlots = Array.from(tabsList.children).map((child) => child.getAttribute("data-slot"))
     expect(directSlots).toEqual(["tabs-indicator", "tabs-trigger", "tabs-trigger"])
 
