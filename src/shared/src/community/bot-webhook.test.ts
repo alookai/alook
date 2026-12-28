@@ -48,6 +48,12 @@ describe("bot-webhook schemas and formatters", () => {
     expect(BotWebhookUpdateSchema.parse({ rotateCredentials: true })).toEqual({
       rotateCredentials: true,
     })
+    expect(() => BotWebhookUpdateSchema.parse({ signingSecret: "short" })).toThrow(
+      "Security key must be at least",
+    )
+    expect(BOT_WEBHOOK_PROVIDER_META.github.secretLabel).toBe("Security key")
+    expect(BOT_WEBHOOK_PROVIDER_META.github.setupSteps.join(" ")).toContain("Security key")
+    expect(BOT_WEBHOOK_PROVIDER_META.gitlab.setupSteps.join(" ")).toContain("Security key")
   })
 
   it("compacts GitHub workflow_run and pull_request payloads cleanly", () => {

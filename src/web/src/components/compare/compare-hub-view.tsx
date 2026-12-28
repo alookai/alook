@@ -71,7 +71,8 @@ export function CompareHubView() {
               <p className={editorial.eyebrow}>Interactive preview</p>
               <h2 className={styles.sectionHeadingSpaced}>One shared room for teammates, clients, and local AI</h2>
               <p className={editorial.sectionLead}>
-                Try the live workspace below — click channels, inspect Alli&apos;s profile and Bot log, or message the room directly.
+                Try the live workspace below — click channels, inspect Alli&apos;s profile and Bot
+                activity, or message the room directly.
               </p>
             </div>
             <EmbeddedMockShell

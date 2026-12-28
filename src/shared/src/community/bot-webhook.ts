@@ -167,7 +167,7 @@ function webhookProviderMeta(
     supportsGroups: meta.supportsGroups ?? false,
     protocol: meta.protocol ?? (id as BotWebhookProtocol),
     secretMode,
-    secretLabel: meta.secretLabel ?? "Verification key",
+    secretLabel: meta.secretLabel ?? "Security key",
     secretPlaceholder: meta.secretPlaceholder ?? (secretMode === "optional" ? "Optional key" : "whsec_..."),
     label: meta.label,
     shortDescription: meta.shortDescription,
@@ -265,7 +265,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretMode: "generated",
     setupSteps: [
       "In GitHub, open repository Settings → Webhooks → Add webhook.",
-      "Paste the Trigger link into Payload URL, pick application/json, and paste the Verification key into Secret.",
+      "Paste the Trigger link into Payload URL, pick application/json, and paste the Security key into Secret.",
       "Pick the GitHub events you want and save.",
     ],
   }),
@@ -319,7 +319,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretMode: "generated",
     setupSteps: [
       "In GitLab, open project Settings → Webhooks → Add new webhook.",
-      "Paste the Trigger link into URL and the Verification key into Secret token.",
+      "Paste the Trigger link into URL and the Security key into Secret token.",
       "Pick the triggers you want and save.",
     ],
   }),
@@ -435,8 +435,14 @@ export { BotWebhookEventFilterSchema, matchesWebhookEventFilter }
 const SigningSecretInputSchema = z
   .string()
   .trim()
-  .min(BOT_WEBHOOK_SECRET_MIN_LENGTH, `Verification key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters`)
-  .max(BOT_WEBHOOK_SECRET_MAX_LENGTH, `Verification key must be at most ${BOT_WEBHOOK_SECRET_MAX_LENGTH} characters`)
+  .min(
+    BOT_WEBHOOK_SECRET_MIN_LENGTH,
+    `Security key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters`,
+  )
+  .max(
+    BOT_WEBHOOK_SECRET_MAX_LENGTH,
+    `Security key must be at most ${BOT_WEBHOOK_SECRET_MAX_LENGTH} characters`,
+  )
 
 const ImAllowedSenderSchema = z
   .string()

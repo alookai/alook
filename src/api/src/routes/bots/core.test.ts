@@ -1219,4 +1219,61 @@ describe("community bots core routes", () => {
       }),
     )
   })
+
+  it("formats PATCH thinking effort errors with Extra high and plain thinking effort copy", async () => {
+    q.communityBot.getBotOwnedBy.mockResolvedValue({
+      id: "bot-eff",
+      name: "EffortBot",
+      discriminator: "1234",
+      description: "",
+      image: null,
+      ownerUserId: "owner-1",
+      machineId: "mach-1",
+      runtime: "claude",
+      modelName: "claude-sonnet-4-6",
+      reasoningEffort: "medium",
+      runtimeConfigRevision: 1,
+      isActive: true,
+      allowRemoteMachines: true,
+    })
+    q.communityBot.getMachineForOwner.mockResolvedValue({
+      id: "mach-1",
+      status: "online",
+      availableRuntimes: [
+        {
+          id: "claude",
+          status: "healthy",
+          reasoning: {
+            updateMode: "live_next_turn",
+            models: [
+              {
+                id: "claude-sonnet-4-6",
+                supportedReasoningEfforts: [{ value: "low" }, { value: "medium" }, { value: "high" }],
+              },
+            ],
+          },
+        },
+      ],
+    })
+
+    const badRes = await req.human("PATCH", "/api/community/bots/bot-eff", {
+      body: { reasoningEffort: "xhigh" },
+      env: makeEnv(),
+    })
+    expect(badRes.status).toBe(400)
+    const badJson = (await badRes.json()) as { error: { message: string } }
+    expect(badJson.error.message).toContain('Thinking effort "Extra high"')
+    expect(badJson.error.message).not.toContain("xhigh")
+    expect(badJson.error.message).not.toContain("Reasoning effort")
+
+    q.communityMachine.isBotOnline.mockResolvedValueOnce(true)
+    q.communityBot.updateBotRuntimeConfig.mockRejectedValueOnce(new Error("D1 unavailable"))
+    const failRes = await req.human("PATCH", "/api/community/bots/bot-eff", {
+      body: { reasoningEffort: "high" },
+      env: makeEnv(),
+    })
+    expect(failRes.status).toBe(500)
+    const failJson = (await failRes.json()) as { error: { message: string } }
+    expect(failJson.error.message).toBe("Couldn't save thinking effort settings. Try again.")
+  })
 })

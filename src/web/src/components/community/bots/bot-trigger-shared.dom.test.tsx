@@ -1,10 +1,10 @@
 import React from "react"
 import { describe, expect, it, vi } from "vitest"
 import type { BotWebhookDelivery } from "@alook/shared"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
-import { ImPairingCodeWell } from "./bot-trigger-shared"
+import { ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
 import {
   BotTriggerHistoryList,
   BotTriggersListPanel,
@@ -288,5 +288,28 @@ describe("BotTriggersListPanel mobile readability", () => {
     )
     expect(ui.getByText("Connection error — edit or reconnect to fix it.")).toBeInTheDocument()
     expect(ui.queryByText(/ECONNREFUSED/)).toBeNull()
+  })
+
+  it("shows plain fallback error when ExternalSecretSaveForm save rejects without message", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(new Error(""))
+    const ui = render(
+      <ExternalSecretSaveForm
+        id="ext-sec-err"
+        provider="stripe"
+        value="whsec_live_1234567890"
+        onChange={vi.fn()}
+        saving={false}
+        saved={false}
+        onSave={onSave}
+        inputTestId="ext-sec-input"
+        saveTestId="ext-sec-save"
+      />,
+    )
+    fireEvent.click(ui.getByTestId("ext-sec-save"))
+    await waitFor(() =>
+      expect(ui.getByRole("alert")).toHaveTextContent(
+        "Could not save security key. Try again.",
+      ),
+    )
   })
 })

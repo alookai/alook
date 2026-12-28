@@ -272,7 +272,12 @@ export function BotMarkStickerView({
   )
 
   return (
-    <section data-testid={tid.botMarkSticker} aria-label="Bot activity" className={styles.card}>
+    <section
+      data-slot="bot-mark-sticker"
+      data-testid={tid.botMarkSticker}
+      aria-label="Bot activity"
+      className={styles.card}
+    >
       <header className={styles.header}>
         <FollowingBotsWorkingIndicator active={active || activeTaskCount > 0} size="sm" />
         <span className={`${styles.brandTitle} shrink-0`}>

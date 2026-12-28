@@ -1301,4 +1301,53 @@ describe("BotWebhooksSheet", () => {
       view.getByText("The current link will stop working right away. Update the other app with the new link."),
     ).toBeInTheDocument()
   })
+
+  it("uses Security key labels on external-secret edit and secret-only reveal", async () => {
+    const stripeHook = webhookItem({
+      id: "wh_stripe_edit",
+      name: "Stripe",
+      provider: "stripe",
+      hasSigningSecret: true,
+    })
+    const plainHook = webhookItem({
+      id: "wh_plain_edit",
+      name: "Plain hook",
+      provider: "generic",
+      hasSigningSecret: false,
+    })
+    mocks.webhooks = [stripeHook, plainHook]
+    mocks.updateWebhook.mockResolvedValueOnce({
+      webhook: { ...plainHook, hasSigningSecret: true },
+      webhookUrl: null,
+      signingSecret: "whsec_created_secret_987654",
+    })
+
+    const view = render(
+      <BotWebhooksSheet
+        bot={{ id: "bot_1", name: "Evan", image: null }}
+        open
+        onOpenChange={() => {}}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_stripe_edit")))
+    expect(view.getByLabelText("Replace security key (optional)")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_plain_edit")))
+    fireEvent.click(view.getByTestId(tid.botWebhookRequireSecret))
+    expect(
+      view.getByText("Other apps must include the security key shown once after saving."),
+    ).toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(view.getByText("Security key created")).toBeInTheDocument())
+    expect(
+      view.getByText("Copy this security key now. You cannot view it again after leaving this screen."),
+    ).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    expect(
+      view.getByText("You cannot view this security key again after leaving this screen."),
+    ).toBeInTheDocument()
+  })
 })

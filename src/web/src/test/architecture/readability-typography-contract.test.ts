@@ -154,9 +154,20 @@ function findMobileScheduleTouchViolations(css: string): string[] {
     const mobileAfterDecls = rules
       .filter((r) => isMobileTouchMedia(r.media) && r.selectors.includes(`${cls}::after`))
       .flatMap((r) => r.decls)
+    const contentVal = lastDecl(mobileAfterDecls, "content")?.value ?? ""
+    if (contentVal !== '""' && contentVal !== "''") {
+      violations.push(`${cls}::after must set content: "" under mobile coarse media`)
+    }
+    if (lastDecl(mobileAfterDecls, "position")?.value !== "absolute") {
+      violations.push(`${cls}::after must set position: absolute under mobile coarse media`)
+    }
     const insetBlock = lastDecl(mobileAfterDecls, "inset-block")?.value ?? ""
     if (!/calc\(\(100%\s*-\s*44px\)\s*\/\s*2\)/.test(insetBlock)) {
       violations.push(`${cls}::after must expand inset-block to 44px under mobile coarse media`)
+    }
+    const inlineInset = parsePx(lastDecl(mobileAfterDecls, "inset-inline")?.value) ?? 0
+    if (cls === ".todayKey" && inlineInset < 0) {
+      violations.push(`.todayKey::after inset-inline must be non-negative (got ${inlineInset}px)`)
     }
     if (cls === ".navStep") {
       const mobileBaseDecls = rules
@@ -167,7 +178,6 @@ function findMobileScheduleTouchViolations(css: string): string[] {
         ?? parsePx(lastDecl(mobileBaseDecls, "min-width")?.value)
         ?? parsePx(lastDecl(baseDecls, "width")?.value)
         ?? 0
-      const inlineInset = parsePx(lastDecl(mobileAfterDecls, "inset-inline")?.value) ?? 0
       const bleed = Math.max(0, -inlineInset)
       const hitW = visualW + bleed * 2
       if (hitW < 44) {
@@ -200,9 +210,10 @@ function findBlogTocNonGpuTransitionViolations(css: string): string[] {
     } else if (decl.property === "transition" && decl.value.toLowerCase() !== "none") {
       hasTransition = true
       for (const segment of splitTopLevel(decl.value, ",")) {
-        const prop = segment.split(/\s+/)[0]?.toLowerCase() ?? ""
-        if (NON_GPU_LAYOUT_PROPERTIES.has(prop)) {
-          violations.push(`transition animates non-GPU property "${prop}"`)
+        for (const token of segment.split(/\s+/).map((t) => t.toLowerCase())) {
+          if (NON_GPU_LAYOUT_PROPERTIES.has(token)) {
+            violations.push(`transition animates non-GPU property "${token}"`)
+          }
         }
       }
     }
@@ -242,7 +253,9 @@ function findBorderedTonalWellViolations(
       if (matcher(tag, node.attributes)) {
         matched += 1
         const tokens = extractClassTokens(getJsxAttribute(node.attributes, "className"))
-        const badBorder = tokens.find((t) => /^border(?:$|-[a-z0-9/]+$)/i.test(t) && t !== "border-0")
+        const badBorder = tokens.find(
+          (t) => /^border(?:$|-[a-z0-9/]+$|-\[[^\]]+\]$)/i.test(t) && t !== "border-0",
+        )
         if (badBorder) {
           violations.push(`<${tag}> tonal well must not include border token "${badBorder}"`)
         }
@@ -297,7 +310,7 @@ describe("readability, typography, and proximity contracts", () => {
     expect(emptyCatalog).not.toContain("font-mono")
     expect(emptyCatalog).toContain("tabular-nums")
 
-    // Negative fixture reproducing the old 36px width & 2px overlap bug
+    // Negative fixture reproducing the old 36px width & 2px overlap bug + missing pseudo-element props
     const legacyBroken = `
       .navTray { gap: 2px; }
       .filterPill { min-height: 2.125rem; height: auto; }
@@ -305,13 +318,21 @@ describe("readability, typography, and proximity contracts", () => {
       .todayKey { position: relative; }
       .monthTrigger { position: relative; }
       @media (max-width: 639px), (pointer: coarse) {
-        .navStep::after { inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: -4px; }
-        .todayKey::after, .monthTrigger::after { inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: 0; }
+        .navStep::after {
+          content: ""; position: absolute; inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: -4px;
+        }
+        .todayKey::after {
+          content: ""; position: absolute; inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: -4px;
+        }
+        .monthTrigger::after { inset-block: min(0px, calc((100% - 44px) / 2)); inset-inline: 0; }
       }
     `
     const brokenIssues = findMobileScheduleTouchViolations(legacyBroken)
     expect(brokenIssues.some((msg) => msg.includes("36px (< 44px)"))).toBe(true)
     expect(brokenIssues.some((msg) => msg.includes("bleeds 4px"))).toBe(true)
+    expect(brokenIssues.some((msg) => msg.includes(".todayKey::after inset-inline"))).toBe(true)
+    expect(brokenIssues.some((msg) => msg.includes(".monthTrigger::after must set content"))).toBe(true)
+    expect(brokenIssues.some((msg) => msg.includes(".monthTrigger::after must set position"))).toBe(true)
   })
 
   it("enforces uniform sans typography on BotCardView and PresenceStatus (no mono/sans mixing)", () => {
@@ -374,6 +395,11 @@ describe("readability, typography, and proximity contracts", () => {
     ).toHaveLength(1)
     expect(
       findBlogTocNonGpuTransitionViolations(
+        ".tn-blog-toc-indicator { transition: 280ms height ease; }",
+      ),
+    ).toHaveLength(1)
+    expect(
+      findBlogTocNonGpuTransitionViolations(
         ".tn-blog-toc-indicator { transition: transform 280ms ease, opacity 160ms ease-out; }",
       ),
     ).toEqual([])
@@ -411,13 +437,27 @@ describe("readability, typography, and proximity contracts", () => {
       'export const X = () => <div data-slot="bot-runtime-empty" className="bg-muted/35 border p-3" />',
       "bad-after.tsx",
     )
+    const badArbitrary = parseTsFixture(
+      'export const X = () => <div data-slot="bot-runtime-empty" className="bg-muted/35 border-[1px] p-3" />',
+      "bad-arbitrary.tsx",
+    )
     const isRuntimeEmpty = (_t: string, a: ts.JsxAttributes) =>
       staticStringAttr(getJsxAttribute(a, "data-slot")) === "bot-runtime-empty"
     expect(findBorderedTonalWellViolations(badBefore, isRuntimeEmpty)).toHaveLength(1)
     expect(findBorderedTonalWellViolations(badAfter, isRuntimeEmpty)).toHaveLength(1)
+    expect(findBorderedTonalWellViolations(badArbitrary, isRuntimeEmpty)).toHaveLength(1)
 
     expect(readWebFile("components/community/bots/bot-token-usage-chart.tsx")).not.toContain("text-pretty")
     expect(readWebFile("components/community/bots/bot-token-usage-dialogs.tsx")).not.toContain("text-pretty")
     expect(readWebFile("components/community/social/status-editor.tsx")).not.toContain("Separator")
+  })
+
+  it("targets stable data-slot=bot-mark-sticker instead of copy-coupled aria-label in demo CSS", () => {
+    const demoCss = readWebFile("components/home/landing-interactive-demo-frame.module.css")
+    expect(demoCss).not.toContain('[aria-label="Bot log"]')
+    expect(demoCss).toContain('[data-slot="bot-mark-sticker"]')
+    expect(readWebFile("components/community/social/bot-mark-sticker.tsx")).toContain(
+      'data-slot="bot-mark-sticker"',
+    )
   })
 })

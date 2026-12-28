@@ -1,4 +1,20 @@
-import { canonicalCommunityUserImage, communityBotAvatarUrl, CommunityBotActivationRequestSchema, CommunityBotPatchRequestSchema, createLogger, formatHandle, isBotActivityActive, makeRuntimeConfig, requiresExplicitModel, resolveModelConfig, resolveReasoningEffort, validateRuntimeModelFormat, WS_EVENTS, type CommunityMachineRuntime } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  communityBotAvatarUrl,
+  CommunityBotActivationRequestSchema,
+  CommunityBotPatchRequestSchema,
+  createLogger,
+  formatHandle,
+  formatReasoningEffortLabel,
+  isBotActivityActive,
+  makeRuntimeConfig,
+  requiresExplicitModel,
+  resolveModelConfig,
+  resolveReasoningEffort,
+  validateRuntimeModelFormat,
+  WS_EVENTS,
+  type CommunityMachineRuntime,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -193,8 +209,9 @@ export const botsCoreRoutes = new Hono<AppEnv>()
       && !effortResolution.supported
       && !restartChanged
     ) {
+      const effortName = formatReasoningEffortLabel(requestedEffort)
       return c.json(
-        { error: `Reasoning effort "${requestedEffort}" isn't supported by this AI agent and model.` },
+        { error: `Thinking effort "${effortName}" isn't supported by this AI agent and model.` },
         400,
       )
     }
@@ -419,7 +436,7 @@ export const botsCoreRoutes = new Hono<AppEnv>()
     } else if (effortChanged && before.machineId && targetRuntime) {
       const persisted = await persistRuntimeConfig(
         "bot_reasoning_effort_persist_failed",
-        "Couldn't save reasoning effort settings. Try again.",
+        "Couldn't save thinking effort settings. Try again.",
       )
       if (!persisted.ok) return persisted.response
       runtimeConfigRevision = persisted.revision
