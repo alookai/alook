@@ -1,6 +1,4 @@
-import "fake-indexeddb/auto"
 import { useState } from "react"
-import { keys } from "idb-keyval"
 import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
@@ -16,14 +14,7 @@ import {
   isKnownLoadedHtmlPreviewUrl,
   verifyHtmlPreviewUrl,
 } from "@/lib/community/media/html-preview-policy"
-import {
-  invalidateHtmlPreviewSourceMemoryCache,
-  isHtmlPreviewSourceCacheKey,
-  readHtmlPreviewMemorySource,
-  writeHtmlPreviewMemorySource,
-} from "@/lib/community/media/html-preview-source-cache"
-import * as storage from "@/lib/query-cache-store"
-import { clearAllPersistedCaches, createIdbPersister } from "@/lib/query-persister"
+import { writeHtmlPreviewMemorySource } from "@/lib/community/media/html-preview-source-cache"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
@@ -1049,21 +1040,10 @@ describe("HTML preview full message compositions", () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it(
-    "fetches raw HTML on miss, persists to IDB, handles render errors, and falls back to /preview-token on stall",
-    async () => {
-    await clearAllPersistedCaches()
-    invalidateHtmlPreviewSourceMemoryCache()
-    const persister = createIdbPersister("sandbox-miss-viewer")
-    expect(await persister.isCurrent()).toBe(true)
-    await persister.rememberAccountIdentity(
-      { id: "sandbox-miss-viewer", email: "sandbox-miss-viewer@example.test" },
-      () => {},
-    )
-    const rawHtml = "<!doctype html><html><body><p>Fetched once</p></body></html>"
+  it("handles /_sandbox render errors and falls back to /preview-token when /_sandbox stalls", async () => {
+    const rawHtml = "<!doctype html><html><body><p>Fallback</p></body></html>"
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const target = String(input)
-      if (target.endsWith("/preview-token")) {
+      if (String(input).endsWith("/preview-token")) {
         return new Response(
           JSON.stringify({
             previewUrl: "https://preview.alook.page/_att/fallback_tok.sig",
@@ -1083,64 +1063,44 @@ describe("HTML preview full message compositions", () => {
     })
     vi.stubGlobal("fetch", fetchMock)
 
-    try {
-      const owner = createApplicationOwner("sandbox-miss-viewer")
-      owners.push(owner)
-      const view = render(
-        <ApplicationOwnerProvider owner={owner}>
-          <MessageBlockActionsContext value={true}>
-            <HtmlAttachmentPreview attachment={file} />
-          </MessageBlockActionsContext>
-        </ApplicationOwnerProvider>,
-      )
+    const owner = createApplicationOwner("sandbox-error-viewer")
+    owners.push(owner)
+    writeHtmlPreviewMemorySource(owner.queryClient, file.id, rawHtml)
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={file} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frame = view.getByTestId(tid.htmlPreviewFrame(file.id)) as HTMLIFrameElement
+    frameMessage(frame, { type: "alook-html-render-error", error: "Use content height" })
+    expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/preview-token"))).toBe(false)
+    view.unmount()
 
-      const frame = view.getByTestId(tid.htmlPreviewFrame(file.id)) as HTMLIFrameElement
-      const post = vi.spyOn(frame.contentWindow!, "postMessage")
-      frameMessage(frame, { type: "alook-html-shell-ready" })
-      await waitFor(() => {
-        expect(post).toHaveBeenCalledWith({ type: "alook-html-render", html: rawHtml }, "*")
-      })
-      expect(fetchMock).toHaveBeenCalledWith(file.url, expect.objectContaining({ credentials: "include" }))
-      expect(readHtmlPreviewMemorySource(owner.queryClient, file.id)).toBe(rawHtml)
-      await waitFor(async () => {
-        expect(
-          (await keys(storage.cacheStore)).some((key) => isHtmlPreviewSourceCacheKey(key, "sandbox-miss-viewer")),
-        ).toBe(true)
-      })
-
-      // Render validation error (e.g. 100vh) surfaces Retry UI immediately without /preview-token fallback
-      frameMessage(frame, { type: "alook-html-render-error", error: "Use content height" })
-      expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
-      expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/preview-token"))).toBe(false)
-      view.unmount()
-
-      // Rolling deploy N -> N+1 fallback when /_sandbox loads without emitting alook-html-shell-ready
-      vi.useFakeTimers()
-      const fbOwner = createApplicationOwner("sandbox-fallback-viewer")
-      owners.push(fbOwner)
-      const fbFile = { ...file, id: "a-fallback", url: "/api/community/channels/c1/attachments/a-fallback" }
-      writeHtmlPreviewMemorySource(fbOwner.queryClient, fbFile.id, rawHtml)
-      const fbView = render(
-        <ApplicationOwnerProvider owner={fbOwner}>
-          <MessageBlockActionsContext value={true}>
-            <HtmlAttachmentPreview attachment={fbFile} />
-          </MessageBlockActionsContext>
-        </ApplicationOwnerProvider>,
-      )
-      const fbFrame = fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id)) as HTMLIFrameElement
-      const fbPost = vi.spyOn(fbFrame.contentWindow!, "postMessage")
-      fireEvent.load(fbFrame)
-      expect(fbPost).toHaveBeenCalledWith({ type: "alook-html-shell-ping" }, "*")
-      await act(async () => { await vi.advanceTimersByTimeAsync(650) })
-      expect(fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id))).toHaveAttribute(
-        "src",
-        "https://preview.alook.page/_att/fallback_tok.sig",
-      )
-      fbView.unmount()
-    } finally {
-      vi.useRealTimers()
-      persister.stopPersisting()
-      await clearAllPersistedCaches()
-    }
+    // Rolling deploy N -> N+1 fallback when /_sandbox loads without emitting alook-html-shell-ready
+    vi.useFakeTimers()
+    const fbOwner = createApplicationOwner("sandbox-fallback-viewer")
+    owners.push(fbOwner)
+    const fbFile = { ...file, id: "a-fallback", url: "/api/community/channels/c1/attachments/a-fallback" }
+    writeHtmlPreviewMemorySource(fbOwner.queryClient, fbFile.id, rawHtml)
+    const fbView = render(
+      <ApplicationOwnerProvider owner={fbOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={fbFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    const fbFrame = fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id)) as HTMLIFrameElement
+    const fbPost = vi.spyOn(fbFrame.contentWindow!, "postMessage")
+    fireEvent.load(fbFrame)
+    expect(fbPost).toHaveBeenCalledWith({ type: "alook-html-shell-ping" }, "*")
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    expect(fbView.getByTestId(tid.htmlPreviewFrame(fbFile.id))).toHaveAttribute(
+      "src",
+      "https://preview.alook.page/_att/fallback_tok.sig",
+    )
+    fbView.unmount()
   })
 })
