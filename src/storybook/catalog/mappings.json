@@ -23,6 +23,16 @@
     ],
     "reason": "The existing story mounts the actual video component through AttachmentCard. It covers the unavailable-file example; successful frame decoding, playback and mask behavior require separate runtime evidence."
   },
+  "src/web/src/components/ui/alert.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-alert--error",
+        "region": "Calm error, warning, and default inline alert variants"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/ui/alert-dialog.tsx": {
     "kind": "direct",
     "examples": [

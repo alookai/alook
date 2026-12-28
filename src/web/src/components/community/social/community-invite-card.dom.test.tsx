@@ -30,7 +30,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => ({
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: mocks.push }) }))
 vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: mocks.servers }) }))
 vi.mock("@/hooks/community/mutations/servers", () => ({ useJoinServer: () => ({ mutateAsync: mocks.join, isPending: false }) }))
-vi.mock("sonner", () => ({ toast: mocks.toast }))
+vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { success: mocks.toast }) }))
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import { CommunityInviteCard } from "./community-invite-card"
 

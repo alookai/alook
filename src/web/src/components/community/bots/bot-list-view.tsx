@@ -1,5 +1,6 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
@@ -276,18 +277,22 @@ export function renderBotListView(
               {controller.usageLoading && !controller.usageError ? (
                 <BotTokenUsageSkeleton />
               ) : controller.usageError ? (
-                <Card data-shell="cassette" className="flex flex-col items-center justify-center gap-3 p-8 text-center">
-                  <p className="text-sm font-medium text-foreground">Couldn&apos;t load token usage</p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    loading={controller.usageLoading}
-                    loadingText="Retrying…"
-                    onClick={() => controller.retryUsageLoad?.()}
-                  >
-                    <span>Retry</span>
-                  </Button>
-                </Card>
+                <Alert
+                  variant="error"
+                  action={(
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={controller.usageLoading}
+                      loadingText="Retrying…"
+                      onClick={() => controller.retryUsageLoad?.()}
+                    >
+                      <span>Retry</span>
+                    </Button>
+                  )}
+                >
+                  Couldn&apos;t load token usage
+                </Alert>
               ) : (
                 <BotTokenUsagePanelSlot
                   groups={controller.usageGroups ?? controller.groups}

@@ -8,6 +8,7 @@ import { ProviderLogo } from "@/components/brand/provider-logo"
 import { QuotaRing } from "@/components/community/bots/quota-ring"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { useHorizontalOverflowRail } from "@/components/layout/horizontal-overflow-rail"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -263,10 +264,9 @@ export function MachineRuntimeAccountsSection({
   return (
     <div ref={sectionRef} tabIndex={-1} data-slot="machine-runtime-accounts" data-testid={machineId ? tid.machineRuntimeAccountsSection(machineId, runtimeId) : undefined} className="flex min-w-0 flex-col gap-3.5 outline-none">
       {notice ? (
-        <div data-slot="runtime-accounts-notice" className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/8 px-3 py-2.5 text-xs text-muted-foreground">
-          <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-warning" />
-          <span className="min-w-0 flex-1 leading-relaxed">{notice}</span>
-        </div>
+        <Alert variant="warning" compact data-slot="runtime-accounts-notice">
+          {notice}
+        </Alert>
       ) : null}
 
       <div className="flex min-w-0 flex-col gap-2">
@@ -460,7 +460,9 @@ export function MachineRuntimeAccountsSection({
 
       <div className="flex min-w-0 flex-col gap-2.5">
         {failedFlowError ? (
-          <p role="alert" data-slot="runtime-account-login-error" className="rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2 text-xs text-destructive">{failedFlowError}</p>
+          <Alert variant="error" compact data-slot="runtime-account-login-error">
+            {failedFlowError}
+          </Alert>
         ) : null}
         {activeFlow ? (
           <InlineSignInCard key={activeFlow.flowId} poolId={pool.poolId} flow={activeFlow} disabled={disabled} cancelDisabled={structurallyDisabled} onSubmitCode={actions?.onSubmitLoginCode} onCancel={actions?.onCancelLogin} />

@@ -19,6 +19,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 
@@ -75,7 +76,7 @@ export function ConfirmDialog({
             <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
           </AlertDialogHeader>
           {children}
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+          {error ? <Alert variant="error" compact>{error}</Alert> : null}
           {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
           <AlertDialogFooter>
             <AlertDialogCancel className={actionClassName} disabled={loading}>
@@ -105,7 +106,7 @@ export function ConfirmDialog({
           <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
         {children}
-        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error ? <Alert variant="error" compact>{error}</Alert> : null}
         {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
         <DialogFooter>
           <Button

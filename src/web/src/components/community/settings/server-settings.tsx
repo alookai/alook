@@ -309,7 +309,10 @@ function SettingsOverview({
     const assert = captureSaveFeedback()
     void editor.save().then((accepted) => {
       if (!accepted) return
-      try { assert(); toast("Server updated") } catch {}
+      try {
+        assert()
+        toast.success("Server updated")
+      } catch {}
     }, (error) => toastApiError(error, "Failed to update server", assert))
   }
   return (

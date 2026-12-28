@@ -20,7 +20,6 @@ import { commitCommunityApplicationHistory } from "@/lib/community/navigation/ap
 import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBilling } from "@/hooks/community/use-billing"
-import { canUpgradePlan } from "@/lib/billing/plan-upgrade"
 import { botUsageOptions } from "@/lib/community/bots/bots"
 import {
   useBots,
@@ -215,15 +214,11 @@ export function useBotListController(): BotListController {
       try { assert() } catch { return }
       const status = (error as { status?: number } | undefined)?.status
       if (status === 409 && isApiErrorCode(error, "BOT_ACTIVE_LIMIT_REACHED")) {
-        const upgradeable = canUpgradePlan("bot", planSummary, billing.data?.offers)
-        toast.error(
-          upgradeable
-            ? "Active bot limit reached — pause another bot or upgrade your plan."
-            : "Active bot limit reached — pause another bot to activate this one.",
-          upgradeable
-            ? { action: { label: "Upgrade plan", onClick: () => (canShowLimit ? setBillingOpen(true) : viewPlan()) } }
-            : undefined,
-        )
+        if (canShowLimit) {
+          setBillingOpen(true)
+        } else {
+          toast.error("Active bot limit reached — pause another bot to activate this one.")
+        }
       } else {
         toastApiError(error, `Couldn't make ${bot.name} ${active ? "active" : "inactive"}`)
       }

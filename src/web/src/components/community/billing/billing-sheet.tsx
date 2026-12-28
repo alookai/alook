@@ -5,7 +5,8 @@ import { captureAnalyticsOwner } from "@/lib/analytics-owner"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { FounderPlanChangeDialog } from "./founder-plan-change-dialog"
-import { CircleAlert, ExternalLink, RefreshCw } from "@/components/icons/lucide"
+import { ExternalLink, RefreshCw } from "@/components/icons/lucide"
+import { Alert } from "@/components/ui/alert"
 import { getErrorMessage } from "@/lib/api/client"
 import type { BillingSummary } from "@alook/shared"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -111,15 +112,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
       <p className="mt-4 text-sm text-muted-foreground">Questions about your plan? <a href="/contact" target="_blank" rel="noopener noreferrer" aria-label="Contact us (opens in a new tab)" onClick={(event) => { void handleMessageExternalLinkClick(event, event.currentTarget.href) }} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">Contact us<ExternalLink className="size-3.5" aria-hidden="true" /></a></p>
     </section>
     {errorMessage && (
-      <div
-        role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 p-3 text-sm"
-      >
-        <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
-          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-          <span className="min-w-0">{errorMessage}</span>
-        </div>
-        {billing.isError && (
+      <Alert
+        variant="error"
+        action={billing.isError ? (
           <Button
             variant="outline"
             size="sm"
@@ -129,8 +124,10 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           >
             <span>Try again</span>
           </Button>
-        )}
-      </div>
+        ) : undefined}
+      >
+        {errorMessage}
+      </Alert>
     )}
     {billing.returnFrom && <p role="status" className="text-sm text-muted-foreground">
       {billing.returnFrom === "cancel" ? "Checkout closed. Your current plan is shown above." : checkoutPending ? billing.polling ? "Waiting for payment confirmation. Your current access stays in place." : "Payment confirmation hasn't arrived yet. Refresh status to check again." : billing.polling ? "Refreshing your plan and billing status…" : "Your current plan is shown above. Refresh status to check for further changes."}

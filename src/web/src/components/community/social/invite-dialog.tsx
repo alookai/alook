@@ -4,8 +4,9 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { memo, useCallback, useEffect, useMemo, useRef } from "react"
-import { ChevronDown, CircleAlert, Link2, RefreshCw, Search } from "@/components/icons/lucide"
+import { Check, ChevronDown, Link2, RefreshCw, Search } from "@/components/icons/lucide"
 import { toast } from "sonner"
+import { Alert } from "@/components/ui/alert"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -25,6 +26,7 @@ import { useDmMessageSender, type DmSendReceipt } from "@/hooks/community/use-dm
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { useTransientState } from "@/hooks/use-transient-state"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,
@@ -270,6 +272,7 @@ export function InviteDialog({
       },
     })
   }
+  const [copiedLink, setCopiedLink] = useTransientState<true>(2000, open)
   const generateCustomLink = () => {
     if (resolver.isPending) return
     const assert = view.tryCapture()
@@ -279,7 +282,7 @@ export function InviteDialog({
       onSuccess: (result) => {
         try { assert() } catch { return }
         ui.setState((state) => ({ ...state, resolvedCode: result.token, editingLink: false }))
-        toast("New invite link created")
+        toast.success("New invite link created")
       },
     })
   }
@@ -299,7 +302,6 @@ export function InviteDialog({
         await addOwnedBot.mutateAsync({ serverId, userId: intent.userId, assertActive: intent.assert })
         intent.assert()
         ui.setState((state) => ({ ...state, invitedUserIds: new Set(state.invitedUserIds).add(intent.userId) }))
-        toast(`${intent.name} joined ${serverName}`)
         return
       }
       if (!friendsQuery.isCurrentRead() || !invitesQuery.isCurrentRead()) throw new DOMException("Invite inputs changed", "AbortError")
@@ -339,9 +341,14 @@ export function InviteDialog({
         },
       )
       assert()
-      toast("Invite link copied")
+      setCopiedLink(true)
     },
-    onError: (_error, intent) => { try { intent.assert(); toast("Couldn't copy — copy manually") } catch {} },
+    onError: (_error, intent) => {
+      try {
+        intent.assert()
+        toast.error("Couldn't copy — copy manually")
+      } catch {}
+    },
   })
   const handleOpenChange = (next: boolean) => {
     if (!next) view.retire()
@@ -472,23 +479,26 @@ export function InviteDialog({
             <span>Or, send a server invite link to a friend</span>
           </div>
           {initialLinkFailure ? (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <p role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-                <CircleAlert aria-hidden className="size-3.5 shrink-0" />
-                <span>{initialLinkFailure.message}</span>
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={resolver.isPending || invitesQuery.isFetching}
-                onClick={retryInviteLink}
-                className="shrink-0"
-              >
-                <RefreshCw aria-hidden className="size-3.5" />
-                <span>Try again</span>
-              </Button>
-            </div>
+            <Alert
+              variant="error"
+              compact
+              className="mt-2"
+              action={(
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={resolver.isPending || invitesQuery.isFetching}
+                  onClick={retryInviteLink}
+                  className="shrink-0"
+                >
+                  <RefreshCw aria-hidden className="size-3.5" />
+                  <span>Try again</span>
+                </Button>
+              )}
+            >
+              {initialLinkFailure.message}
+            </Alert>
           ) : !token ? (
             <SkeletonGroup
               role="status"
@@ -513,7 +523,8 @@ export function InviteDialog({
                   className="h-9 font-mono text-xs"
                 />
                 <Button size="sm" onClick={copyLink} disabled={isGeneratingCustom}>
-                  <span>Copy</span>
+                  {copiedLink ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                  <span>{copiedLink ? "Copied" : "Copy"}</span>
                 </Button>
               </div>
               <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -595,10 +606,9 @@ export function InviteDialog({
                     </Button>
                   </div>
                   {resolveFailure ? (
-                    <p role="alert" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <CircleAlert aria-hidden className="size-3.5 shrink-0" />
-                      <span>{resolveFailure.message}</span>
-                    </p>
+                    <Alert variant="error" compact>
+                      {resolveFailure.message}
+                    </Alert>
                   ) : null}
                 </div>
               )}

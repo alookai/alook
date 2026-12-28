@@ -13,6 +13,7 @@ import {
   Palette,
   Database,
   Camera,
+  Check,
   Shield,
   CreditCard,
   FileText,
@@ -21,9 +22,11 @@ import {
   Bell,
 } from "@/components/icons/lucide"
 import { isTauri } from "@alook/shared/mode"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
+import { useTransientState } from "@/hooks/use-transient-state"
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { PrivacyPolicyContent } from "@/components/privacy/privacy-policy-content"
 import { TermsContent } from "@/components/terms/terms-content"
@@ -159,7 +162,6 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
               ? "Couldn’t finish clearing temporary files. Close other Alook tabs or refresh the page and try again."
               : rawMsg
             setClearError(clearErr)
-            toastApiError(null, clearErr, assertActive)
             setConfirmOpen(false)
           }
         }}
@@ -179,7 +181,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                   : formatBytes(cacheSize)}
             </span>
           </div>
-          {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
+          {clearError ? <Alert variant="error" compact>{clearError}</Alert> : null}
           <p className="text-sm text-muted-foreground">
             Clear saved copies on this device to free space or fix loading glitches. Your messages stay safe.
           </p>
@@ -293,6 +295,7 @@ export function UserSettings({
   })
 
   const view = useCommunityViewSource(JSON.stringify(["user-settings", userId]))
+  const [saved, setSaved] = useTransientState<true>(2000, userId)
   const save = useMutation({
     mutationFn: async (submitted: { name: string; aboutMe: string; emoji: string | null; text: string | null; rawName: string; rawAbout: string; assertActive: ReturnType<typeof view.capture> }) => {
       await onSave({ name: submitted.name, aboutMe: submitted.aboutMe, statusEmoji: submitted.emoji, statusText: submitted.text })
@@ -304,16 +307,19 @@ export function UserSettings({
       // Normalize only fields that still contain this submission, preserving later edits.
       setName((current) => current === submitted.rawName ? submitted.name : current)
       setValue((current) => current === submitted.rawAbout ? submitted.aboutMe : current)
+      setSaved(true)
     },
     onError: (error, submitted) => toastApiError(error, "Failed to save profile", submitted.assertActive),
   })
   const handleSave = () => {
     if (!dirty || save.isPending) return
+    setSaved(null)
     save.mutate({ name: name.trim(), aboutMe: value.trim(), emoji: status.emoji, text: status.text,
       rawName: name, rawAbout: value, assertActive: view.capture() })
   }
 
   const handleCancel = () => {
+    setSaved(null)
     setName(baseline.name)
     setValue(baseline.aboutMe)
     setStatus({ emoji: baseline.emoji, text: baseline.text })
@@ -397,7 +403,14 @@ export function UserSettings({
               <div className="flex items-center justify-end gap-2">
                 <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
                 <Button onClick={handleSave} loading={save.isPending} loadingText="Saving…" disabled={!dirty}>
-                  <span>Save changes</span>
+                  {saved && !dirty ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Check className="size-4" aria-hidden="true" />
+                      <span>Saved</span>
+                    </span>
+                  ) : (
+                    <span>Save changes</span>
+                  )}
                 </Button>
               </div>
               {/* Danger zone: kept apart from the profile's primary actions via generous whitespace. */}

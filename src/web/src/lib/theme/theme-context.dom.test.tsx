@@ -1,4 +1,5 @@
-import { renderToStaticMarkup } from "react-dom/server"
+import { hydrateRoot } from "react-dom/client"
+import { renderToStaticMarkup, renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen } from "@/test/react-dom-harness"
 import {
@@ -232,6 +233,37 @@ describe("ThemePackProvider", () => {
       document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove())
       document.documentElement.style.backgroundColor = ""
       document.documentElement.style.colorScheme = ""
+    }
+  })
+
+  it("hydrates dark mode without stalling SSR data-tn-mode attributes at light", () => {
+    mocks.theme = "dark"
+    mocks.resolvedTheme = "dark"
+    mocks.systemTheme = "dark"
+    function ModeHost() {
+      const { effectiveMode } = useThemePack()
+      return <div data-testid="hydrated-mode-host" data-tn-mode={effectiveMode} />
+    }
+    const element = (
+      <ThemePackProvider>
+        <ModeHost />
+      </ThemePackProvider>
+    )
+    const container = document.createElement("div")
+    container.innerHTML = renderToString(element)
+    document.body.appendChild(container)
+    let root: ReturnType<typeof hydrateRoot> | null = null
+    try {
+      expect(container.firstElementChild?.getAttribute("data-tn-mode")).toBe("light")
+      act(() => {
+        root = hydrateRoot(container, element)
+      })
+      expect(container.firstElementChild?.getAttribute("data-tn-mode")).toBe("dark")
+    } finally {
+      act(() => {
+        root?.unmount()
+      })
+      container.remove()
     }
   })
 })

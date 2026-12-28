@@ -296,7 +296,7 @@ describe("unsaved form close guard — UserSettings and ServerSettings", () => {
     // Saving clears dirty so closing proceeds directly without prompting.
     fireEvent.click(view.getByRole("button", { name: "Save changes" }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(view.getByRole("button", { name: "Save changes" })).toBeDisabled())
+    await waitFor(() => expect(view.getByRole("button", { name: "Saved" })).toBeDisabled())
 
     fireEvent.click(view.getByTestId(tid.settingsClose))
     expect(onClosed).toHaveBeenCalledTimes(1)

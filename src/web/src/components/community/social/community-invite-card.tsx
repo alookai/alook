@@ -103,7 +103,7 @@ export function CommunityInviteCard({
     try {
       const result = await joinServer.mutateAsync({ inviteCode: token })
       assert()
-      toast("Joined server")
+      toast.success("Joined server")
       router.push(`/c/channels/${result.serverId}`)
     } catch (err) {
       try { assert() } catch { return }

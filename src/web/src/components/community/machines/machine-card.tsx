@@ -5,6 +5,7 @@ import { useMemo, useState, type ReactNode } from "react"
 import { ArrowUp, Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide"
 import { isPresenceOnline, resolveMachineAccountPoolId } from "@alook/shared"
 import { Card } from "@/components/ui/card"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
@@ -168,7 +169,6 @@ function MachineCardBody({
     try {
       await copyTextToClipboard(prompt)
       setCopiedFixPrompt(true)
-      toast.success("Fix prompt copied")
     } catch {
       toast.error("Copy failed")
     }
@@ -236,27 +236,37 @@ function MachineCardBody({
               suppressEmptyNotice={Boolean(machine.lastRuntimeError)}
             />
             {machine.lastRuntimeError && (
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
-                <div className="min-w-0 flex-1">
-                  <span className="font-medium">AI agent not ready</span>
-                  <span className="ml-1 text-destructive/80">
-                    — needed {machine.lastRuntimeError.requested ? runtimeLabel(machine.lastRuntimeError.requested) : "an AI agent"}, found:{" "}
-                    {machine.lastRuntimeError.available.length > 0
-                      ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
-                      : "none"}
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background"
-                  onClick={() => void copyLastRuntimeErrorPrompt()}
-                >
-                  {copiedFixPrompt ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
-                  <span>{copiedFixPrompt ? "Copied" : "Copy fix prompt"}</span>
-                </Button>
-              </div>
+              <Alert
+                variant="error"
+                compact
+                className="mt-2"
+                title="AI agent not ready"
+                action={(
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0 gap-1.5 text-xs"
+                    onClick={() => void copyLastRuntimeErrorPrompt()}
+                  >
+                    {copiedFixPrompt ? (
+                      <Check className="size-3" aria-hidden />
+                    ) : (
+                      <Copy className="size-3" aria-hidden />
+                    )}
+                    <span>{copiedFixPrompt ? "Copied" : "Copy fix prompt"}</span>
+                  </Button>
+                )}
+              >
+                Needed{" "}
+                {machine.lastRuntimeError.requested
+                  ? runtimeLabel(machine.lastRuntimeError.requested)
+                  : "an AI agent"}
+                , found:{" "}
+                {machine.lastRuntimeError.available.length > 0
+                  ? machine.lastRuntimeError.available.map(runtimeLabel).join(", ")
+                  : "none"}
+              </Alert>
             )}
           </div>
         </div>

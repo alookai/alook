@@ -264,6 +264,9 @@ describe("MachineRuntimes healthy CLI update popover", () => {
     fireEvent.click(onlineEmpty.getByRole("button", { name: "Restart Alook" }))
     expect(onRefresh).toHaveBeenCalledOnce()
 
+    onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline runtimes={[]} />)
+    expect(onlineEmpty.queryByRole("button", { name: "Restart Alook" })).toBeNull()
+
     // Undefined runtimes, offline machine, or suppressEmptyNotice all stay silent.
     onlineEmpty.rerender(<MachineRuntimes machineId="m1" machineOnline runtimes={undefined} onRefresh={onRefresh} />)
     expect(onlineEmpty.container.querySelector('[data-slot="machine-runtimes-empty"]')).toBeNull()

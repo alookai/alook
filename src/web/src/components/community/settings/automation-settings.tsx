@@ -18,6 +18,7 @@ import {
 import { ChevronDown, Copy, KeyRound, Pencil, Trash2 } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
@@ -215,7 +216,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
           })}
         </fieldset> : null}
       </section>
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {error ? <Alert variant="error" compact>{error}</Alert> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>Cancel</Button>
         <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>{pending ? "Saving…" : code ? "Save changes" : "Create access code"}</Button>
@@ -309,7 +310,7 @@ export function AutomationSettings({ userId }: { userId: string }) {
           </div>
           <div className="flex flex-wrap gap-2">{(["Read", "Write"] as const).flatMap((group) => permissionOptions.filter((option) => option.group === group && code.permissions.some((policy) => policy.permission === option.permission)).map(({ permission, label }) => <Badge key={permission} variant="secondary" className={group === "Write" ? "automation-write-color" : tagColorClassName} style={permissionColors[group]} aria-label={`${group}: ${label}`} title={group}>{label}</Badge>))}</div>
         </li>)}</ul>}
-      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+      {error ? <Alert variant="error" compact>{error}</Alert> : null}
       <div className="pt-2">
         <AutomationSetupPrompt />
       </div>

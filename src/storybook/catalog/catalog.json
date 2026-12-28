@@ -11644,6 +11644,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "Alert"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-alert--error",
+          "region": "Calm error, warning, and default inline alert variants"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/app-edge-fade.tsx",
       "application": "Web",
       "candidates": [
@@ -15202,6 +15217,24 @@
       "title": "Web/Foundations/Alert dialog",
       "name": "Confirm",
       "source": "src/storybook/stories/foundations/alert-dialog.stories.tsx"
+    },
+    {
+      "id": "web-foundations-alert--error",
+      "title": "Web/Foundations/Alert",
+      "name": "Error",
+      "source": "src/storybook/stories/foundations/alert.stories.tsx"
+    },
+    {
+      "id": "web-foundations-alert--warning",
+      "title": "Web/Foundations/Alert",
+      "name": "Warning",
+      "source": "src/storybook/stories/foundations/alert.stories.tsx"
+    },
+    {
+      "id": "web-foundations-alert--default",
+      "title": "Web/Foundations/Alert",
+      "name": "Default",
+      "source": "src/storybook/stories/foundations/alert.stories.tsx"
     },
     {
       "id": "web-foundations-auto-resize-textarea--empty",

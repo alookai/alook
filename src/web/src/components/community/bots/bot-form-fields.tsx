@@ -73,7 +73,7 @@ export function BotFormFields({
           </IconButton>
         </div>
         {nameError && (
-          <p id="bot-name-error" className="mt-1 text-xs text-destructive">
+          <p id="bot-name-error" role="alert" className="mt-1 text-xs text-destructive">
             {nameError}
           </p>
         )}
