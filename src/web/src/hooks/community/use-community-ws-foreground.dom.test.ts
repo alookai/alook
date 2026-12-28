@@ -928,4 +928,122 @@ describe("community foreground message reconciliation", () => {
       schemaVersion: COMMUNITY_CONTRACT_VERSION,
     })
   })
+
+  it(
+    "R2-P2-10 & P1-2: foreground/validated refresh botTasks, botTaskDetail, and botMarks with 3s dedup and no cancel",
+    async () => {
+      let tasksFetches = 0
+      let detailFetches = 0
+      let marksFetches = 0
+      let releaseSlowTasks: (() => void) | null = null
+      let slowTasksSignal: AbortSignal | undefined
+
+      const tasksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTasks(),
+        queryFn: async ({ signal }) => {
+          tasksFetches += 1
+          if (tasksFetches === 3) {
+            slowTasksSignal = signal
+            await new Promise<void>((resolve) => { releaseSlowTasks = resolve })
+          }
+          return { tasks: [] }
+        },
+        staleTime: Infinity,
+      })
+      const detailObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botTaskDetail("msg_task_fg"),
+        queryFn: async () => {
+          detailFetches += 1
+          return {
+            pages: [{ task: { messageId: "msg_task_fg" }, replies: [], events: [] }],
+            pageParams: [null],
+          }
+        },
+        staleTime: Infinity,
+      })
+      const marksObs = new QueryObserver(capturedQueryClient, {
+        queryKey: communityKeys.botMarks("bot_fg"),
+        queryFn: async () => {
+          marksFetches += 1
+          return { marked: [] }
+        },
+        staleTime: Infinity,
+      })
+      subscriptions.push(
+        tasksObs.subscribe(() => undefined),
+        detailObs.subscribe(() => undefined),
+        marksObs.subscribe(() => undefined),
+      )
+      await vi.waitFor(() => {
+        expect(tasksObs.getCurrentResult().isSuccess).toBe(true)
+        expect(detailObs.getCurrentResult().isSuccess).toBe(true)
+        expect(marksObs.getCurrentResult().isSuccess).toBe(true)
+      })
+
+      await mountHook({ viewerUserId: "u_me" })
+      flushEffects()
+      getCommunityApiFetchMock().mockImplementation(async (path) => {
+        const url = String(path)
+        if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+        if (url.startsWith("/api/community/users/me/attention")) {
+          return {
+            resources: {
+              viewerId: "u_me",
+              servers: [],
+              serverMemberships: [],
+              channels: [],
+              memberships: [],
+              profiles: [],
+              messages: [],
+            },
+            scopes: [],
+            items: [],
+            limit: 50,
+            truncated: false,
+            included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+          }
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+      await act(async () => { await capturedUseUserWsOptions!.onAuthenticated!() })
+
+      let now = Date.now()
+      const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now)
+      try {
+        // 1. Short foreground resume (<45s) refreshes active botTasks, botTaskDetail, and botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(2)
+          expect(detailFetches).toBe(2)
+          expect(marksFetches).toBe(2)
+        })
+
+        // 2. P1-2: Rapid onValidated within the 3s dedup window does NOT double-fetch botTasks or botMarks.
+        await act(async () => { await capturedUseUserWsOptions!.onValidated!() })
+        expect(tasksFetches).toBe(2)
+        expect(marksFetches).toBe(2)
+
+        // 3. After >3s cooldown, onValidated starts a fresh refresh; a concurrent second call joins in-flight
+        // and NEVER aborts the in-flight query ({ cancelRefetch: false }).
+        now += FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        await vi.waitFor(() => {
+          expect(tasksFetches).toBe(3)
+          expect(marksFetches).toBe(3)
+          expect(releaseSlowTasks).not.toBeNull()
+        })
+        act(() => { capturedUseUserWsOptions!.onValidated!() })
+        expect(slowTasksSignal?.aborted).toBe(false)
+        expect(tasksFetches).toBe(3)
+        await act(async () => {
+          releaseSlowTasks!()
+          await Promise.resolve()
+        })
+        expect(slowTasksSignal?.aborted).toBe(false)
+        await vi.waitFor(() => expect(detailFetches).toBeGreaterThanOrEqual(3))
+      } finally {
+        nowSpy.mockRestore()
+      }
+    },
+  )
 })

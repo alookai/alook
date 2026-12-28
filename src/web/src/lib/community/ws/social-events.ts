@@ -44,6 +44,7 @@ import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account
 import { deferFocusedUnreadAttentionReconcile } from "@/hooks/community/inbox-read-reservation"
 import { waitForInFlightOwnReadIfContiguous } from "@/hooks/community/read-coordinator"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { readCommunityCollectionRow } from "@/lib/community-db/write"
 import { absorbPassiveUnreadBumpInMemory, applyCommunityDmBlockAccess } from "@/lib/community-db/sync"
 
 export function handleReadStateAdvanced(
@@ -225,7 +226,7 @@ export function handleFriendEvent(
     if (
       registry
       && (event.unblockedByViewer === true
-        || !registry.collections.friendships.has(`blocked:${event.userId}`))
+        || !readCommunityCollectionRow(registry, "friendships", `blocked:${event.userId}`))
     ) {
       applyCommunityDmBlockAccess(registry, event.userId, false)
     }

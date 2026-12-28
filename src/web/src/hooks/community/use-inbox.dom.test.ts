@@ -1241,4 +1241,80 @@ describe("useInboxAttention", () => {
       expect(harness.latest.friendRequests).toHaveLength(1)
     })
   })
+
+  it("R2-P1-13: useInboxMarked filters out soft-deleted messages while staying display-ready", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(queryClient, "viewer")
+    await registry.preload()
+    const unregister = registerCommunityDbRegistry(registry)
+    try {
+      await writeCommunityCollectionRows(
+        registry,
+        "messages",
+        [
+          {
+            id: "m_live",
+            channelId: "ch_1",
+            seq: 1,
+            authorId: "u_1",
+            createdAt: "2026-12-28T00:00:00.000Z",
+            deletedAt: null,
+            type: "chat",
+            content: "Keep me",
+            replyToId: null,
+            clientNonce: null,
+            attachments: [],
+          },
+          {
+            id: "m_deleted",
+            channelId: "ch_1",
+            seq: 2,
+            authorId: "u_1",
+            createdAt: "2026-12-28T00:00:01.000Z",
+            deletedAt: "2026-12-28T00:01:00.000Z",
+            type: "chat",
+            content: "",
+            replyToId: null,
+            clientNonce: null,
+            attachments: [],
+          },
+        ],
+        (row) => row.id,
+      )
+      queryClient.setQueryData(communityKeys.inboxMarked(), {
+        marked: [
+          {
+            id: "mark_live",
+            serverId: "srv_1",
+            channelId: "ch_1",
+            server: "Studio",
+            channel: "general",
+            markedAt: "2026-12-28T00:00:05.000Z",
+            m: { id: "m_live" },
+          },
+          {
+            id: "mark_del",
+            serverId: "srv_1",
+            channelId: "ch_1",
+            server: "Studio",
+            channel: "general",
+            markedAt: "2026-12-28T00:00:06.000Z",
+            m: { id: "m_deleted" },
+          },
+        ],
+      })
+      const wrapper = makeDbWrapper(queryClient, registry)
+      const hook = renderHook(() => useInboxMarked(true), { wrapper })
+      try {
+        expect(hook.result.current.marked.map((row) => row.m.id)).toEqual(["m_live"])
+        expect(hook.result.current.isDisplayReady).toBe(true)
+        expect(hook.result.current.canonicalPending).toBe(false)
+      } finally {
+        hook.unmount()
+      }
+    } finally {
+      unregister()
+      queryClient.clear()
+    }
+  })
 })

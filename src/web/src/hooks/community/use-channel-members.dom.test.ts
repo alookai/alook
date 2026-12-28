@@ -429,4 +429,129 @@ describe("useChannelMembers", () => {
       rendered.unmount()
     }
   })
+
+  it(
+    "P0-1: masks a globally known bot to human in a Group DM (serverId === null) when hide_my_bots=1",
+    async () => {
+      const { useChannelMembers } = await import("./use-channel-members")
+      const owner = await createCommunityQueryOwner("viewer")
+      // Viewer already knows bot_hidden is a bot from another visible server, with live bot activity.
+      await act(async () => {
+        owner.registry.collections.profiles.utils.writeUpsert(profileSchema.parse({
+          ...profile("bot_hidden", "SecretBot", "1001"),
+          kind: "bot",
+          statusEmoji: "⚡",
+          statusText: "Working on it",
+        }))
+        owner.registry.runtime.ws.actions.setBotActivity("bot_hidden", "⚡", "Working on it")
+      })
+      const memberRow = relationRow("gdm_hidden", "bot_hidden", "access", "explicit", null, null)
+      const maskedProfile: CommunityResourceProfile = {
+        ...profile("bot_hidden", "SecretBot", "1001"),
+        kind: "human",
+        statusEmoji: "☕",
+        statusText: "Coffee break",
+      }
+      apiFetchMock.mockResolvedValueOnce(roster("gdm_hidden", "access", [memberRow], [maskedProfile]))
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: owner.client }, children)
+      const rendered = renderHook(
+        () => useChannelMembers("gdm_hidden", true, null, "access"),
+        { wrapper },
+      )
+      try {
+        await waitFor(() => expect(rendered.result.current.observed).toBe(true))
+        expect(rendered.result.current.members).toEqual([
+          expect.objectContaining({
+            userId: "bot_hidden",
+            kind: "human",
+            statusEmoji: "☕",
+            statusText: "Coffee break",
+          }),
+        ])
+        // Global profile remains "bot" for other visible servers.
+        expect(owner.registry.collections.profiles.get("bot_hidden")?.kind).toBe("bot")
+      } finally {
+        rendered.unmount()
+      }
+    },
+  )
+
+  it(
+    "P0-1: fetchAddableMembersPage propagates kind: bot and masks kind: human while preserving global bot profile",
+    async () => {
+      const { useAddableMembers } = await import("./use-channel-members")
+      const owner = await createCommunityQueryOwner("viewer")
+      await act(async () => {
+        owner.registry.collections.profiles.utils.writeUpsert(profileSchema.parse({
+          ...profile("bot_masked", "HiddenBot", "2002"),
+          kind: "bot",
+          statusEmoji: "⚡",
+          statusText: "Working on it",
+        }))
+      })
+      apiFetchMock.mockResolvedValueOnce({
+        viewerId: "viewer",
+        serverId: "server_add",
+        members: [
+          {
+            id: "mem_vis",
+            userId: "bot_vis",
+            name: "VisibleBot",
+            discriminator: "1001",
+            avatar: null,
+            avatarVersion: 1,
+            status: "online",
+            sub: "",
+            role: "member",
+            kind: "bot",
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+          },
+          {
+            id: "mem_mask",
+            userId: "bot_masked",
+            name: "HiddenBot",
+            discriminator: "2002",
+            avatar: null,
+            avatarVersion: 1,
+            status: "offline",
+            sub: "",
+            role: "member",
+            kind: "human",
+            statusEmoji: null,
+            statusText: "",
+            addRestrictedReason: "owner_not_in_channel",
+          },
+        ],
+        hasMore: false,
+        limit: 50,
+        total: 2,
+      })
+      const wrapper = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: owner.client }, children)
+      const rendered = renderHook(
+        () => useAddableMembers("server_add", "ch_add", true),
+        { wrapper },
+      )
+      try {
+        await waitFor(() => expect(rendered.result.current.members).toHaveLength(2))
+        const windowData = owner.client.getQueryData<{
+          members: Array<{ userId: string; isBot?: boolean; addRestrictedReason?: string }>
+        }>(communityKeys.channelAddableMembers("ch_add"))
+        expect(windowData?.members).toEqual([
+          expect.objectContaining({ userId: "bot_vis", isBot: true }),
+          expect.objectContaining({
+            userId: "bot_masked",
+            addRestrictedReason: "owner_not_in_channel",
+          }),
+        ])
+        expect(windowData?.members.find((m) => m.userId === "bot_masked")?.isBot).toBeUndefined()
+        expect(owner.registry.collections.profiles.get("bot_masked")?.kind).toBe("bot")
+        expect(owner.registry.collections.profiles.get("bot_vis")?.kind).toBe("bot")
+      } finally {
+        rendered.unmount()
+      }
+    },
+  )
 })

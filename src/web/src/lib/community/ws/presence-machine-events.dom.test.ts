@@ -2,6 +2,7 @@ import { applyLiveBotRuntimeToProfile, deriveBotRuntimeState } from "@/lib/commu
 import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { currentCommunityEventFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import {
@@ -1194,4 +1195,265 @@ describe("useCommunityWs — machines", () => {
       unsubOwned()
     }
   })
+
+  it(
+    "R2-P1-16 & #13: unhide refreshes masked members/cards, hide clears surfaces, and member.join propagates kind",
+    async () => {
+    await mountHook({ viewerUserId: "u_viewer" })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+
+    // Seed channels for srv_hidden and srv_visible so server-scoped cleanup knows channel ownership.
+    getCapturedRuntime().ws.actions.observeChannelScope("srv_hidden", "ch_hidden")
+    getCapturedRuntime().ws.actions.observeChannelScope("srv_visible", "ch_visible")
+
+    // Seed global bot profile (already kind: "bot" because visible in srv_visible).
+    projectCommunityWsEventToDb(capturedQueryClient, {
+      type: "community:member.join",
+      serverId: "srv_visible",
+      member: {
+        id: "mem_vis_bot",
+        userId: "bot_x",
+        name: "CrossBot",
+        discriminator: "4321",
+        avatar: null,
+        avatarVersion: 1,
+        role: "member",
+        joinedAt: "2026-12-28T00:00:00.000Z",
+        kind: "bot",
+      },
+    })
+    expect(registry.collections.profiles.get("bot_x")?.kind).toBe("bot")
+
+    // Hidden bot joining srv_hidden with kind: "human" must preserve global kind: "bot".
+    const srvVisibleMembersKey = communityKeys.members("srv_visible")
+    const srvHiddenMembersKey = communityKeys.members("srv_hidden")
+    capturedQueryClient.setQueryData(srvVisibleMembersKey, {
+      pages: [{
+        members: [{ id: "mem_vis_bot", userId: "bot_x", isBot: true }],
+        hasMore: false,
+        limit: 50,
+        liveRevision: 1,
+      }],
+      pageParams: [null],
+    })
+    capturedQueryClient.setQueryData(srvHiddenMembersKey, {
+      pages: [{ members: [{ id: "mem_hid_bot", userId: "bot_x" }], hasMore: false, limit: 50, liveRevision: 1 }],
+      pageParams: [null],
+    })
+    capturedQueryClient.setQueryData(communityKeys.profile("bot_x", "srv_hidden"), {
+      id: "bot_x", name: "CrossBot", discriminator: "4321", image: null, avatarVersion: 1,
+      aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null, mutualServers: 2, kind: "human",
+    })
+    projectCommunityWsEventToDb(capturedQueryClient, {
+      type: "community:member.join",
+      serverId: "srv_hidden",
+      member: {
+        id: "mem_hid_bot",
+        userId: "bot_x",
+        name: "CrossBot",
+        discriminator: "4321",
+        avatar: null,
+        avatarVersion: 1,
+        role: "member",
+        joinedAt: "2026-12-28T00:00:01.000Z",
+        kind: "human",
+      },
+    })
+    expect(registry.collections.profiles.get("bot_x")?.kind).toBe("bot")
+
+    // 1. Unhide (true -> false): profile.update { kind: "bot" } arrives when prevKind is ALREADY "bot".
+    // Must invalidate masked srv_hidden members + profile(bot_x), without needlessly invalidating srv_visible!
+    const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    try {
+      projectCommunityWsEventToDb(capturedQueryClient, {
+        type: "community:profile.update",
+        userId: "bot_x",
+        name: "CrossBot",
+        discriminator: "4321",
+        aboutMe: "Helper",
+        bannerColor: null,
+        kind: "bot",
+        ownerUserId: "u_owner",
+      })
+      const readInvalidatedKeys = () =>
+        invalidateSpy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
+      const invalidatedKeys = readInvalidatedKeys()
+      expect(invalidatedKeys).toContain(JSON.stringify(srvHiddenMembersKey))
+      expect(invalidatedKeys).toContain(JSON.stringify(["community", "profile", "bot_x"]))
+      expect(invalidatedKeys).not.toContain(JSON.stringify(srvVisibleMembersKey))
+
+      // 2. Hide (false -> true) scoped to srv_hidden clears typing in ch_hidden and invalidates
+      // permissions/posters/bans for srv_hidden while leaving srv_visible untouched.
+      invalidateSpy.mockClear()
+      applyTypingIndicator(capturedQueryClient, "ch:ch_hidden", "bot_x", "CrossBot", 30_000)
+      applyTypingIndicator(capturedQueryClient, "ch:ch_visible", "bot_x", "CrossBot", 30_000)
+      capturedQueryClient.setQueryData(communityKeys.bans("srv_hidden"), { bans: [] })
+      capturedQueryClient.setQueryData(communityKeys.bans("srv_visible"), { bans: [] })
+      capturedQueryClient.setQueryData(communityKeys.channelPermissions("ch_hidden"), { permissions: [] })
+      capturedQueryClient.setQueryData(communityKeys.channelPosters("ch_hidden"), { posters: [] })
+      capturedQueryClient.setQueryData(communityKeys.channelPosters("ch_visible"), { posters: [] })
+
+      projectCommunityWsEventToDb(capturedQueryClient, {
+        type: "community:member.update",
+        serverId: "srv_hidden",
+        memberId: "",
+        userId: "bot_x",
+        changes: {},
+      })
+      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_hidden")).toBeUndefined()
+      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_visible")?.has("bot_x")).toBe(true)
+      const hideKeys = readInvalidatedKeys()
+      expect(hideKeys).toContain(JSON.stringify(communityKeys.bans("srv_hidden")))
+      expect(hideKeys).toContain(JSON.stringify(communityKeys.channelPermissions("ch_hidden")))
+      expect(hideKeys).toContain(JSON.stringify(communityKeys.channelPosters("ch_hidden")))
+      expect(hideKeys).not.toContain(JSON.stringify(communityKeys.bans("srv_visible")))
+      expect(hideKeys).not.toContain(JSON.stringify(communityKeys.channelPosters("ch_visible")))
+
+      // 3. Global hide via profile.update { kind: "human" } clears remaining typing & server surfaces.
+      invalidateSpy.mockClear()
+      projectCommunityWsEventToDb(capturedQueryClient, {
+        type: "community:profile.update",
+        userId: "bot_x",
+        name: "CrossBot",
+        discriminator: "4321",
+        aboutMe: "",
+        bannerColor: null,
+        kind: "human",
+        ownerUserId: null,
+      })
+      expect(getCapturedRuntime().ui.get().typingByScope.get("ch:ch_visible")).toBeUndefined()
+      const globalHideKeys = readInvalidatedKeys()
+      expect(globalHideKeys).toContain(JSON.stringify(communityKeys.bans("srv_visible")))
+      expect(globalHideKeys).toContain(JSON.stringify(communityKeys.channelPosters("ch_visible")))
+    } finally {
+      invalidateSpy.mockRestore()
+    }
+  })
+
+  it(
+    "P1-1: cold profile.update { kind: human } cleans up cached bot members/cards/typing while human->human is a no-op",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const invalidateSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+      const readInvalidatedKeys = () =>
+        invalidateSpy.mock.calls.map(([arg]) => JSON.stringify((arg as { queryKey?: unknown }).queryKey))
+      try {
+        // 1. Cold profiles (prevKind === undefined) with cached serverMembers bot + bans/posters -> runs cleanup.
+        const srvMembersKey = communityKeys.members("srv_cold")
+        capturedQueryClient.setQueryData(srvMembersKey, {
+          pages: [{ members: [{ id: "m_cold", userId: "bot_cold_1", isBot: true }], hasMore: false, limit: 50 }],
+          pageParams: [null],
+        })
+        capturedQueryClient.setQueryData(communityKeys.bans("srv_cold"), { bans: [] })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_1",
+          name: "ColdBot1",
+          discriminator: "0001",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        const cold1Keys = readInvalidatedKeys()
+        expect(cold1Keys).toContain(JSON.stringify(srvMembersKey))
+        expect(cold1Keys).toContain(JSON.stringify(communityKeys.bans("srv_cold")))
+        expect(cold1Keys).toContain(JSON.stringify(["community", "profile", "bot_cold_1"]))
+        const maskedPages = capturedQueryClient.getQueryData<{
+          pages: Array<{ members: Array<{ userId: string; isBot?: boolean }> }>
+        }>(srvMembersKey)
+        expect(maskedPages?.pages[0]?.members[0]?.isBot).toBe(false)
+
+        // 2. Cold profiles with ONLY a cached bot ProfileCard -> invalidates card & server surfaces.
+        invalidateSpy.mockClear()
+        capturedQueryClient.setQueryData(communityKeys.profile("bot_cold_2", "srv_cold"), {
+          id: "bot_cold_2",
+          name: "ColdBot2",
+          discriminator: "0002",
+          image: null,
+          avatarVersion: 1,
+          aboutMe: "",
+          bannerColor: null,
+          statusEmoji: null,
+          statusText: null,
+          mutualServers: 1,
+          kind: "bot",
+        })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_2",
+          name: "ColdBot2",
+          discriminator: "0002",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_2"]))
+
+        // 3. Cold profiles with ONLY cached channelMembers bot -> masks & invalidates.
+        invalidateSpy.mockClear()
+        const chMembersKey = communityKeys.channelMembers("ch_cold", "access")
+        capturedQueryClient.setQueryData(chMembersKey, {
+          serverId: "srv_cold",
+          relation: "access",
+          members: [{ id: "m_ch", userId: "bot_cold_3", isBot: true }],
+        })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_3",
+          name: "ColdBot3",
+          discriminator: "0003",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(chMembersKey))
+
+        // 4. Cold profiles with ONLY typingByScope -> clears typing & invalidates profile.
+        invalidateSpy.mockClear()
+        applyTypingIndicator(capturedQueryClient, "dm:dm_cold", "bot_cold_4", "ColdBot4", 30_000)
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_cold_4",
+          name: "ColdBot4",
+          discriminator: "0004",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_cold")).toBeUndefined()
+        expect(readInvalidatedKeys()).toContain(JSON.stringify(["community", "profile", "bot_cold_4"]))
+
+        // 5. Ordinary cold human (no cached bot state) and warm human->human trigger ZERO invalidations.
+        invalidateSpy.mockClear()
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "u_ordinary_human",
+          name: "Alice",
+          discriminator: "0005",
+          aboutMe: "hi",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(invalidateSpy).not.toHaveBeenCalled()
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "u_ordinary_human",
+          name: "Alice Updated",
+          discriminator: "0005",
+          aboutMe: "hi again",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(invalidateSpy).not.toHaveBeenCalled()
+      } finally {
+        invalidateSpy.mockRestore()
+      }
+    },
+  )
 })

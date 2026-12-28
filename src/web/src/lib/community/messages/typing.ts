@@ -64,6 +64,15 @@ export function clearTypingIndicator(queryClient: QueryClient, scopeKey: string,
   })
 }
 
+export function clearTypingIndicatorForChannel(
+  queryClient: QueryClient,
+  channelId: string,
+  userId: string,
+) {
+  clearTypingIndicator(queryClient, `ch:${channelId}`, userId)
+  clearTypingIndicator(queryClient, `dm:${channelId}`, userId)
+}
+
 export function clearTypingIndicatorForUser(queryClient: QueryClient, userId: string) {
   const ui = getCommunityRuntime(queryClient).ui
   const scopes: string[] = []

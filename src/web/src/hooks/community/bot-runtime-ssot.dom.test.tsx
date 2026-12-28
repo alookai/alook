@@ -27,7 +27,7 @@ import {
 } from "@/lib/community/bots/bot-activity-status"
 import { useActiveSessions } from "@/hooks/community/use-active-sessions"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
-import { recordSettledChannelTitle } from "@/hooks/community/use-channel-title-hydration"
+import { recordSettledChannelTitle, useResolvedChannelTitles } from "@/hooks/community/use-channel-title-hydration"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { webSdk } from "@/lib/alook-sdk"
 import { botProfilePatch } from "@/lib/community/bots/bots"
@@ -1352,6 +1352,135 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         recordSettledChannelTitle(settled, "b", 2)
         recordSettledChannelTitle(settled, "c", 2)
         expect([...settled]).toEqual(["b", "c"])
+
+        // Follow-up #11: channel.update with literal "New chat" clears placeholder from channelTitleById.
+        act(() => {
+          runtime.ws.actions.setChannelTitle("ch_upd_placeholder", "Real Topic")
+          projectCommunityWsEventToDb(qc, {
+            type: "community:channel.update",
+            serverId: null,
+            channelId: "ch_upd_placeholder",
+            changes: { name: "New chat" },
+          })
+        })
+        expect(runtime.ws.get().channelTitleById.has("ch_upd_placeholder")).toBe(false)
+
+        // Follow-up #10: concurrent renders adding missing IDs while fetches are in-flight
+        // never exceed 8 concurrent webSdk.channels.get calls and still resolve all 12.
+        const deferred = new Map<string, () => void>()
+        let inFlightNow = 0
+        let peakInFlight = 0
+        channelGetSpy.mockReset()
+        channelGetSpy.mockImplementation((channelId: string) => {
+          inFlightNow += 1
+          peakInFlight = Math.max(peakInFlight, inFlightNow)
+          return new Promise((resolve) => {
+            deferred.set(channelId, () => {
+              inFlightNow -= 1
+              resolve({ id: channelId, name: `Conc ${channelId}` })
+            })
+          })
+        })
+        const firstSix = Array.from({ length: 6 }, (_, idx) => ({
+          id: `ch_conc_${idx + 1}`,
+          purpose: "New chat",
+          status: "working" as const,
+          createdAt: `2026-12-28T00:02:${String(idx).padStart(2, "0")}.000Z`,
+        }))
+        const allTwelve = Array.from({ length: 12 }, (_, idx) => ({
+          id: `ch_conc_${idx + 1}`,
+          purpose: "New chat",
+          status: "working" as const,
+          createdAt: `2026-12-28T00:02:${String(idx).padStart(2, "0")}.000Z`,
+        }))
+        act(() => {
+          runtime.ws.actions.applyBotRuntimeSnapshot([
+            { botId: "bot_side", machineId: "m_1", online: true, state: "idle", clones: firstSix },
+          ])
+        })
+        await waitFor(() => expect(deferred.size).toBe(6))
+        // Add 6 more while first 6 are still in-flight -> only 2 additional slots may start (total 8).
+        act(() => {
+          runtime.ws.actions.applyBotRuntimeSnapshot([
+            { botId: "bot_side", machineId: "m_1", online: true, state: "idle", clones: allTwelve },
+          ])
+        })
+        await waitFor(() => expect(deferred.size).toBe(8))
+        expect(peakInFlight).toBe(8)
+        // Resolve the first 8 -> remaining 4 hydrate cleanly without exceeding 8 concurrent.
+        await act(async () => {
+          for (const finish of [...deferred.values()]) finish()
+          deferred.clear()
+          await Promise.resolve()
+        })
+        await waitFor(() => expect(deferred.size).toBe(4))
+        expect(peakInFlight).toBe(8)
+        await act(async () => {
+          for (const finish of [...deferred.values()]) finish()
+          deferred.clear()
+          await Promise.resolve()
+        })
+        await waitFor(() => {
+          expect(runtime.ws.get().channelTitleById.get("ch_conc_12")).toBe("Conc ch_conc_12")
+        })
+        expect(channelGetSpy).toHaveBeenCalledTimes(12)
+
+        // P1-4: Two-caller wake-up — Caller B blocked at availableSlots === 0 wakes when Caller A frees a slot;
+        // Caller C unmounting while blocked cleans up its waiter without ever fetching.
+        deferred.clear()
+        channelGetSpy.mockClear()
+        const callerAIds = Array.from({ length: 8 }, (_, idx) => `ch_wait_a_${idx + 1}`)
+        const callerA = renderHook(() => useResolvedChannelTitles(callerAIds, true), { wrapper })
+        const callerB = renderHook(() => useResolvedChannelTitles(["ch_wait_b_1"], true), { wrapper })
+        const callerC = renderHook(() => useResolvedChannelTitles(["ch_wait_c_1"], true), { wrapper })
+        try {
+          await waitFor(() => expect(deferred.size).toBe(8))
+          expect(deferred.has("ch_wait_b_1")).toBe(false)
+          expect(deferred.has("ch_wait_c_1")).toBe(false)
+          callerC.unmount()
+          // Free 1 slot in Caller A -> Caller B wakes up automatically and fetches ch_wait_b_1.
+          await act(async () => {
+            deferred.get("ch_wait_a_1")?.()
+            deferred.delete("ch_wait_a_1")
+            await Promise.resolve()
+          })
+          await waitFor(() => expect(deferred.has("ch_wait_b_1")).toBe(true))
+          expect(deferred.has("ch_wait_c_1")).toBe(false)
+          await act(async () => {
+            for (const finish of [...deferred.values()]) finish()
+            deferred.clear()
+            await Promise.resolve()
+          })
+          await waitFor(() => {
+            expect(callerB.result.current.get("ch_wait_b_1")?.name).toBe("Conc ch_wait_b_1")
+          })
+        } finally {
+          callerA.unmount()
+          callerB.unmount()
+        }
+
+        // R2-P2-8: Bot idle status.update clears 30s wake typing (while active status keeps typing).
+        act(() => {
+          applyTypingIndicator(qc, "dm:dm_wake_clear", "bot_side", "SideBot", 30_000)
+          projectCommunityWsEventToDb(qc, {
+            type: "community:status.update",
+            userId: "bot_side",
+            isBot: true,
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+          })
+        })
+        expect(runtime.ui.get().typingByScope.get("dm:dm_wake_clear")?.has("bot_side")).toBe(true)
+        act(() => {
+          projectCommunityWsEventToDb(qc, {
+            type: "community:status.update",
+            userId: "bot_side",
+            isBot: true,
+            statusEmoji: null,
+            statusText: null,
+          })
+        })
+        expect(runtime.ui.get().typingByScope.get("dm:dm_wake_clear")).toBeUndefined()
 
         // Preview / Storybook profiles must NEVER trigger HTTP channel title hydration.
         channelGetSpy.mockClear()

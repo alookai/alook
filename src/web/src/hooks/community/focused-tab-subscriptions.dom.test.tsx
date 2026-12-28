@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   usePresence: vi.fn(),
   useServer: vi.fn(),
   useServers: vi.fn(),
+  useServerFollowingBots: vi.fn(),
+  useDmFollowingBots: vi.fn(),
   useDms: vi.fn(),
   useFriendsPresence: vi.fn(),
   runAuthoritativeServerEject: vi.fn(),
@@ -24,6 +26,10 @@ vi.mock("@/hooks/community/use-server-panels", () => ({
 vi.mock("@/hooks/community/use-servers", () => ({
   useServer: (...args: unknown[]) => mocks.useServer(...args),
   useServers: (...args: unknown[]) => mocks.useServers(...args),
+}))
+vi.mock("@/hooks/community/use-channel-following-bots", () => ({
+  useServerFollowingBots: (...args: unknown[]) => mocks.useServerFollowingBots(...args),
+  useDmFollowingBots: (...args: unknown[]) => mocks.useDmFollowingBots(...args),
 }))
 vi.mock("@/hooks/community/use-dms", () => ({
   useDms: (...args: unknown[]) => mocks.useDms(...args),
@@ -80,6 +86,8 @@ describe("FocusedTabSubscriptions", () => {
     expect(view.container.innerHTML).toBe("")
     expect(mocks.useServer).toHaveBeenLastCalledWith("srv_1")
     expect(mocks.usePresence).toHaveBeenCalledWith("srv_1")
+    expect(mocks.useServerFollowingBots).toHaveBeenLastCalledWith("srv_1")
+    expect(mocks.useDmFollowingBots).not.toHaveBeenCalled()
     expect(mocks.runAuthoritativeServerEject).toHaveBeenCalledWith(expect.objectContaining({
       serverId: "srv_1",
       accountId: "u_1",
@@ -126,6 +134,8 @@ describe("FocusedTabSubscriptions", () => {
     expect(view.container.innerHTML).toBe("")
     expect(mocks.useDms).toHaveBeenCalledTimes(1)
     expect(mocks.useFriendsPresence).toHaveBeenCalledWith(true)
+    expect(mocks.useDmFollowingBots).toHaveBeenCalledWith(true)
+    expect(mocks.useServerFollowingBots).not.toHaveBeenCalled()
     expect(mocks.usePresence).not.toHaveBeenCalled()
     view.unmount()
   })

@@ -31,7 +31,7 @@ import { InboxDockTrigger } from "./inbox/inbox-dock-trigger"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { DmSidebarSlot } from "./dm-sidebar-slot"
-import { FocusedTabSubscriptions } from "@/hooks/community/focused-tab-subscriptions"
+import { BotTasksShellSubscription, FocusedTabSubscriptions } from "@/hooks/community/focused-tab-subscriptions"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
 import { LazyProfileCard } from "../social/profile-card-lazy"
 import type { Breakpoint } from "@/hooks/use-mobile"
@@ -417,6 +417,7 @@ export function ShellFrameView({
   }
   return (
     <>
+      <BotTasksShellSubscription />
       {focused && (
         <FocusedTabSubscriptions
           key={profile.currentUser.id}

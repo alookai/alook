@@ -20,6 +20,7 @@ import {
 } from "@/lib/community/ws/foreground-reconcile-runs"
 import {
   noteCommunityWsDisconnect,
+  reconcileActiveBotTaskAndMarkQueries,
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
@@ -490,7 +491,8 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const handleValidated = useCallback(() => {
     if (!isCurrentActiveViewer() || !authenticatedRef.current) return
     sendBotRuntimeResync()
-  }, [isCurrentActiveViewer, sendBotRuntimeResync])
+    void reconcileActiveBotTaskAndMarkQueries(queryClient)
+  }, [isCurrentActiveViewer, queryClient, sendBotRuntimeResync])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
