@@ -1576,7 +1576,7 @@ describe("WebSocketDurableObject", () => {
       await Promise.resolve()
 
       const origAttach = ws1.serializeAttachment.bind(ws1)
-      ws1.serializeAttachment = (next: unknown) => {
+      ws1.serializeAttachment = vi.fn((next: unknown) => {
         origAttach(next)
         if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
           queueMicrotask(() => {
@@ -1584,7 +1584,7 @@ describe("WebSocketDurableObject", () => {
             setLiveSockets([ws1])
           })
         }
-      }
+      })
       mockListBotsForMachine.mockResolvedValue([
         { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
       ])
@@ -1648,7 +1648,7 @@ describe("WebSocketDurableObject", () => {
       // Simulate transient D1 error on listBotsForMachine during ws2 handover flush:
       // pendingOnlinePresenceBroadcast + pendingOwnedBotRuntimeSync MUST stay pending for alarm.
       const origAttach = ws1.serializeAttachment.bind(ws1)
-      ws1.serializeAttachment = (next: unknown) => {
+      ws1.serializeAttachment = vi.fn((next: unknown) => {
         origAttach(next)
         if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
           queueMicrotask(() => {
@@ -1656,7 +1656,7 @@ describe("WebSocketDurableObject", () => {
             setLiveSockets([ws1])
           })
         }
-      }
+      })
       mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP_ERROR"))
       resolveReady1(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
       await Promise.all([ready1, ready2])
