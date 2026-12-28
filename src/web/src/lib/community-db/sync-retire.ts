@@ -34,6 +34,37 @@ function pruneInboxCaches(
   })
 }
 
+function pruneFollowingBotsCaches(
+  queryClient: QueryClient,
+  channelIds: ReadonlySet<string>,
+  serverId: string | null,
+) {
+  const keys = serverId
+    ? [communityKeys.serverFollowingBots(serverId)]
+    : queryClient
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.queryKey)
+        .filter((key) => (
+          key[0] === "community"
+          && ((key[1] === "server" && key[3] === "following-bots")
+            || (key[1] === "dms" && key[2] === "following-bots"))
+        ))
+  for (const key of keys) {
+    const data = queryClient.getQueryData<{ channels?: Record<string, unknown> }>(key)
+    if (!data?.channels) continue
+    let changed = false
+    const nextChannels = { ...data.channels }
+    for (const channelId of channelIds) {
+      if (channelId in nextChannels) {
+        delete nextChannels[channelId]
+        changed = true
+      }
+    }
+    if (changed) queryClient.setQueryData(key, { channels: nextChannels })
+  }
+}
+
 function clearChannelTransientState(
   registry: CommunityDbRegistry,
   channelIds: ReadonlySet<string>,
@@ -72,6 +103,7 @@ function clearChannelTransientState(
     }
   }
   pruneInboxCaches(registry.queryClient, channelIds, null)
+  pruneFollowingBotsCaches(registry.queryClient, channelIds, serverId)
   if (serverId) {
     const remembered = getLastChannel(serverId)
     if (remembered && channelIds.has(remembered)) clearLastChannel(serverId)
@@ -150,6 +182,14 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
   registry.queryClient.setQueryData<string[]>(communityKeys.servers(), (current) => current?.filter((id) => id !== serverId))
   void registry.queryClient.cancelQueries({ queryKey: communityKeys.server(serverId) }, { revert: false })
   registry.queryClient.removeQueries({ queryKey: communityKeys.server(serverId) })
+  void registry.queryClient.cancelQueries(
+    { queryKey: communityKeys.serverFollowingBots(serverId), exact: true },
+    { revert: false },
+  )
+  registry.queryClient.removeQueries({
+    queryKey: communityKeys.serverFollowingBots(serverId),
+    exact: true,
+  })
   const community = registry.runtime.ui.get()
   if (community.currentServerId === serverId) {
     registry.runtime.ui.actions.setCurrentChannelId(null)

@@ -185,7 +185,24 @@ export function projectDirectoryWindow(window: DirectoryWindow, rows: Rows, reti
   if (window.kind === "invites") return { ...window, data: { ...window.data, invites: window.data.invites.filter(invite => !retired.has(auxiliaryWindowScopeKey({ kind: "invite", id: invite.code }))) } }
   if (window.kind === "addable") {
     const present = new Set(rows.channelMemberships?.filter(row => row.channelId === window.channelId && row.relation === window.data.relation).map(row => row.userId))
-    return { ...window, data: { ...window.data, members: window.data.members.filter(member => !present.has(member.userId)) } }
+    const profilesById = new Map(rows.profiles?.map(row => [row.id, row]))
+    return {
+      ...window,
+      data: {
+        ...window.data,
+        members: window.data.members
+          .filter(member => !present.has(member.userId))
+          .map((member) => {
+            const profile = profilesById.get(member.userId)
+            const hiddenBot = member.isBot === false || (profile !== undefined && profile.kind !== "bot")
+            if (!hiddenBot) return member
+            const { addRestrictedReason: _stripped, ...rest } = member
+            return member.isBot === false
+              ? rest
+              : { ...rest, isBot: false, statusEmoji: undefined, statusText: undefined }
+          }),
+      },
+    }
   }
   if (window.kind === "invitable") {
     const friends = new Map(rows.friendships?.map(row => [row.id, row]))

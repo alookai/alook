@@ -226,6 +226,12 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       }
       return commit(g, { ...snapshot, friends, presence: nextPres })
     }
+    if (hint === "marks") {
+      if (!includeMarks) return
+      const marks = await client.me.getMarks<MarksWire>({ signal })
+      if (isStale(g)) return
+      return setSnapshot(applyAttentionSnapshot(snapshot, null, marks, seenMentions))
+    }
     const [att, marks] = await Promise.all([
       client.me.getAttention<AttentionWire>({ includeReadState: true }, { signal }),
       opt(hint === "inbox" && includeMarks, () => client.me.getMarks<MarksWire>({ signal })),

@@ -1456,4 +1456,186 @@ describe("useCommunityWs — machines", () => {
       }
     },
   )
+
+  it(
+    "R3-P0-1 & R3-P0-2: profile.update scrubs/evicts cards, strips addRestrictedReason, and retires IDB",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const { QueryObserver } = await import("@tanstack/react-query")
+      const { projectDirectoryWindow } = await import("@/lib/community/directory-window-persistence")
+      const { serverMembershipSchema } = await import("@/lib/community-db/schema")
+      const registry = getCommunityDbRegistry(capturedQueryClient)!
+
+      // Seed bot_p0 in canonical profiles + serverMemberships.
+      await writeCommunityCollectionChanges(registry, "profiles", [
+        profileResourceFixture(
+          statusProfile("bot_p0", "HiddenBot", "⚡", "Working", { discriminator: "7777", kind: "bot" }),
+        ),
+      ])
+      await writeCommunityCollectionChanges(registry, "serverMemberships", [
+        serverMembershipSchema.parse({
+          id: "srv_p0:bot_p0",
+          serverId: "srv_p0",
+          userId: "bot_p0",
+          memberId: "mem_p0",
+          role: "member",
+          viewer: false,
+        }),
+      ])
+
+      const retireAuxiliaryDisk = vi.fn().mockResolvedValue(undefined)
+      registry.bindAuthentication(
+        () => "u_me",
+        async () => undefined,
+        async () => undefined,
+        retireAuxiliaryDisk,
+      )
+
+      // Seed an inactive profile card + an active profile card whose refetch fails (offline).
+      const inactiveCardKey = communityKeys.profile("bot_p0", "srv_inactive")
+      const activeCardKey = communityKeys.profile("bot_p0", "srv_p0")
+      const botCard = {
+        id: "bot_p0",
+        name: "HiddenBot",
+        discriminator: "7777",
+        image: null,
+        avatarVersion: 1,
+        aboutMe: "Secret bot bio",
+        bannerColor: "#112233",
+        statusEmoji: "⚡",
+        statusText: "Working",
+        mutualServers: 2,
+        kind: "bot" as const,
+        ownerProfile: { id: "u_bob", name: "Bob", discriminator: "0001", image: null, avatarVersion: 1 },
+        runtime: { state: "working" as const, machineName: "Bob-Mac" },
+      }
+      capturedQueryClient.setQueryData(inactiveCardKey, botCard)
+      let activeCardCalls = 0
+      const activeObs = new QueryObserver(capturedQueryClient, {
+        queryKey: activeCardKey,
+        queryFn: async () => {
+          activeCardCalls += 1
+          if (activeCardCalls === 1) return botCard
+          throw new Error("offline")
+        },
+        retry: false,
+        staleTime: Infinity,
+      })
+      const unsubActive = activeObs.subscribe(() => undefined)
+
+      // Seed addable-members cache with addRestrictedReason.
+      const addableKey = communityKeys.channelAddableMembers("ch_priv_p0")
+      capturedQueryClient.setQueryData(addableKey, {
+        serverId: "srv_p0",
+        relation: "access",
+        members: [
+          {
+            id: "mem_p0",
+            userId: "bot_p0",
+            isBot: true,
+            statusEmoji: "⚡",
+            statusText: "Working",
+            addRestrictedReason: "owner_not_in_channel",
+          },
+          { id: "mem_other", userId: "u_other" },
+        ],
+      })
+
+      try {
+        await vi.waitFor(() => expect(activeObs.getCurrentResult().isSuccess).toBe(true))
+
+        // 1. P0-1 & P0-2 via community:profile.update { kind: "human" }.
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_p0",
+          name: "HiddenBot",
+          discriminator: "7777",
+          aboutMe: "",
+          bannerColor: "#112233",
+          kind: "human",
+          ownerUserId: null,
+        })
+
+        // Inactive card evicted immediately.
+        expect(capturedQueryClient.getQueryState(inactiveCardKey)).toBeUndefined()
+        // Active card synchronously scrubbed to fail-closed human (no runtime/ownerProfile/aboutMe/status).
+        const scrubbed = capturedQueryClient.getQueryData<Record<string, unknown>>(activeCardKey)
+        expect(scrubbed).toEqual({
+          id: "bot_p0",
+          name: "HiddenBot",
+          discriminator: "7777",
+          image: null,
+          avatarVersion: 1,
+          aboutMe: "",
+          bannerColor: "#112233",
+          statusEmoji: null,
+          statusText: null,
+          mutualServers: 2,
+          kind: "human",
+        })
+        expect(scrubbed?.runtime).toBeUndefined()
+        expect(scrubbed?.ownerProfile).toBeUndefined()
+        // Even after offline refetch fails, active card stays scrubbed as human.
+        await vi.waitFor(() => expect(activeCardCalls).toBe(2))
+        expect(capturedQueryClient.getQueryData<Record<string, unknown>>(activeCardKey)?.kind).toBe("human")
+
+        // addRestrictedReason stripped from cached addable-members + IDB auxiliary scope retired.
+        const maskedAddable = capturedQueryClient.getQueryData<{
+          members: Array<Record<string, unknown>>
+        }>(addableKey)
+        const maskedBotEntry = maskedAddable?.members.find((m) => m.userId === "bot_p0")
+        expect(maskedBotEntry).toMatchObject({ userId: "bot_p0", isBot: false })
+        expect("addRestrictedReason" in (maskedBotEntry ?? {})).toBe(false)
+        expect(retireAuxiliaryDisk).toHaveBeenCalledWith([
+          { kind: "server-member", serverId: "srv_p0", memberId: "mem_p0" },
+        ])
+
+        // 2. P0-2 IDB directory window projection scrubs addRestrictedReason on masked or human profile rows,
+        // while preserving it on visible bot rows.
+        const projected = projectDirectoryWindow(
+          {
+            kind: "addable",
+            channelId: "ch_priv_p0",
+            data: {
+              serverId: "srv_p0",
+              relation: "access",
+              members: [
+                { id: "m_h", userId: "bot_human_prof", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+                { id: "m_f", userId: "bot_flag_false", isBot: false, addRestrictedReason: "owner_not_in_channel" },
+                { id: "m_v", userId: "bot_visible", isBot: true, addRestrictedReason: "owner_not_in_channel" },
+              ],
+            },
+          },
+          {
+            profiles: [
+              profileResourceFixture(statusProfile("bot_human_prof", "H", null, null, { kind: "human" })),
+              profileResourceFixture(statusProfile("bot_visible", "V", "⚡", "Working", { kind: "bot" })),
+            ],
+          },
+        )
+        expect(projected.kind).toBe("addable")
+        if (projected.kind === "addable") {
+          expect(projected.data.members.find((m) => m.userId === "bot_human_prof")).toEqual({
+            id: "m_h",
+            userId: "bot_human_prof",
+            isBot: false,
+            statusEmoji: undefined,
+            statusText: undefined,
+          })
+          expect(projected.data.members.find((m) => m.userId === "bot_flag_false")).toEqual({
+            id: "m_f",
+            userId: "bot_flag_false",
+            isBot: false,
+          })
+          expect(projected.data.members.find((m) => m.userId === "bot_visible")).toMatchObject({
+            userId: "bot_visible",
+            isBot: true,
+            addRestrictedReason: "owner_not_in_channel",
+          })
+        }
+      } finally {
+        unsubActive()
+      }
+    },
+  )
 })

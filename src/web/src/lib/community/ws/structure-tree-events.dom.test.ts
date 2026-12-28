@@ -1338,4 +1338,79 @@ describe("useCommunityWs — R2-P2-9 child thread archive reconciles following b
     }>(detailKey)
     expect(unarchivedDetail?.pages[0]?.threadArchived).toBe(false)
   })
+
+  it(
+    "R3-P1-2: channel.delete prunes channel + child following bots and server.delete removes serverFollowingBots",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      await seedKnownThread("srv_del", "ch_parent_del", "text", "th_child_del", "m_opener_del")
+
+      const botEntry = {
+        id: "bot_follow",
+        name: "Helper",
+        discriminator: "0001",
+        avatar: null,
+        lastActivityAt: "2026-12-28T00:00:00.000Z",
+      }
+      const srvFollowingKey = communityKeys.serverFollowingBots("srv_del")
+      const dmFollowingKey = communityKeys.dmFollowingBots()
+      capturedQueryClient.setQueryData(srvFollowingKey, {
+        channels: {
+          ch_parent_del: [botEntry],
+          th_child_del: [botEntry],
+          ch_cold_del: [botEntry],
+          ch_survivor: [botEntry],
+        },
+      })
+      capturedQueryClient.setQueryData(dmFollowingKey, {
+        channels: {
+          dm_del: [botEntry],
+          dm_keep: [botEntry],
+        },
+      })
+
+      // 1. Deleting parent text channel prunes BOTH parent and its child thread from serverFollowingBots.
+      await emitEventInAct({
+        type: "community:channel.delete",
+        serverId: "srv_del",
+        channelId: "ch_parent_del",
+      } satisfies CommunityChannelDelete)
+      expect(
+        Object.keys(
+          capturedQueryClient.getQueryData<{ channels: Record<string, unknown[]> }>(srvFollowingKey)?.channels ?? {},
+        ),
+      ).toEqual(["ch_cold_del", "ch_survivor"])
+
+      // 2. Deleting a cold channel absent from collections.channels still prunes serverFollowingBots via handler.
+      await emitEventInAct({
+        type: "community:channel.delete",
+        serverId: "srv_del",
+        channelId: "ch_cold_del",
+      } satisfies CommunityChannelDelete)
+      expect(
+        Object.keys(
+          capturedQueryClient.getQueryData<{ channels: Record<string, unknown[]> }>(srvFollowingKey)?.channels ?? {},
+        ),
+      ).toEqual(["ch_survivor"])
+
+      // 3. Deleting a DM/sidechat channel prunes dmFollowingBots without touching surviving DMs.
+      await emitEventInAct({
+        type: "community:channel.delete",
+        serverId: null,
+        channelId: "dm_del",
+      } satisfies CommunityChannelDelete)
+      expect(
+        Object.keys(
+          capturedQueryClient.getQueryData<{ channels: Record<string, unknown[]> }>(dmFollowingKey)?.channels ?? {},
+        ),
+      ).toEqual(["dm_keep"])
+
+      // 4. Deleting the server cancels & removes communityKeys.serverFollowingBots(serverId) completely.
+      await emitEventInAct({
+        type: "community:server.delete",
+        serverId: "srv_del",
+      } satisfies CommunityServerDelete)
+      expect(capturedQueryClient.getQueryState(srvFollowingKey)).toBeUndefined()
+    },
+  )
 })

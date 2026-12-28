@@ -155,7 +155,7 @@ export function applyLiveBotRuntimeToProfile(
   if (!profile && effectivePresence === undefined && !effectiveActivity) return undefined
   const clearStale = (
     effectiveActivity === null
-    || (effectiveActivity !== undefined && effectivePresence === "offline")
+    || effectivePresence === "offline"
   ) && isBotActivityActive(profile?.statusEmoji, profile?.statusText)
   const applyActivity = Boolean(effectiveActivity) && effectivePresence !== "offline"
   if (

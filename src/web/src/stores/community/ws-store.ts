@@ -147,6 +147,7 @@ export type CommunityWsStoreState = {
   ) => void
   setChannelTitle: (channelId: string, name: string | null | undefined) => void
   deleteChannelTitles: (channelIds: Iterable<string>) => void
+  getChannelTitleRevision: (channelId: string) => number
   setHasBotTasks: (hasBotTasks: boolean) => void
   applyBotActivitySnapshot: (
     coveredUserIds: Iterable<string>,
@@ -219,6 +220,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   let livePresenceRevision = 0
   let liveBotActivityRevisions = new Map<string, number>()
   let liveBotActivityRevision = 0
+  let liveChannelTitleRevisions = new Map<string, number>()
+  let liveChannelTitleRevision = 0
   let liveSeenMessageIds = new Set<string>()
   let liveSeenDeliveryOperations = new Map<string, DeliveryOperationState>()
   let pendingChanged = new Map<string, CommunityPresence>()
@@ -308,6 +311,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      liveChannelTitleRevision = 0
+      liveChannelTitleRevisions = new Map()
       pendingChanged = new Map()
       setState((state) => ({ ...state, ...{
         profileViewerId: viewerId,
@@ -427,6 +432,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
 
     setChannelTitle: (channelId, name) => {
       if (!channelId) return
+      liveChannelTitleRevision += 1
+      liveChannelTitleRevisions.set(channelId, liveChannelTitleRevision)
       const trimmed = typeof name === "string" ? name.trim() : ""
       const current = get().channelTitleById
       if (!trimmed) {
@@ -449,9 +456,19 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
     },
 
     deleteChannelTitles: (channelIds) => {
+      let bumped = false
+      for (const id of channelIds) {
+        if (!bumped) {
+          liveChannelTitleRevision += 1
+          bumped = true
+        }
+        liveChannelTitleRevisions.set(id, liveChannelTitleRevision)
+      }
       const next = deleteMapKeys(get().channelTitleById, channelIds)
       if (next) setState((state) => ({ ...state, channelTitleById: next }))
     },
+
+    getChannelTitleRevision: (channelId) => liveChannelTitleRevisions.get(channelId) ?? 0,
 
     applyBotActivitySnapshot: (coveredUserIds, entries) => {
       const current = get().botActivityById
@@ -714,6 +731,8 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
       livePresenceRevisions = new Map()
       liveBotActivityRevision = 0
       liveBotActivityRevisions = new Map()
+      liveChannelTitleRevision = 0
+      liveChannelTitleRevisions = new Map()
       liveSeenMessageIds = new Set()
       liveSeenDeliveryOperations = new Map()
       pendingChanged = new Map()

@@ -1002,4 +1002,178 @@ describe("applyStreamEvent reducer", () => {
       }
     },
   )
+
+  it(
+    "R3-P1-3: handles community:message_mark.changed and cascades parent channel.delete across child threads & marks",
+    async () => {
+      const fx = makeFixtures()
+      const childThread = { ...mkCh("th_1", "s1", 0, "thread"), parentChannelId: "c1" }
+      const siblingCh = mkCh("c_keep", "s1", 1)
+      let s: AlookStateSnapshot = {
+        ...baseState(),
+        channels: { c1: fx.ch1, th_1: childThread, c_keep: siblingCh },
+        channelsByServer: { s1: ["c1", "c_keep"] },
+        messagesByChannel: {
+          c1: baseState().messagesByChannel.c1!,
+          th_1: {
+            messages: [mkMsg("m_th", "th_1", 1)],
+            profiles: {},
+            hasMoreOlder: false,
+            hasMoreNewer: false,
+            olderCursor: null,
+            newerCursor: null,
+            latestSeq: 1,
+          },
+          c_keep: {
+            messages: [mkMsg("m_keep", "c_keep", 1)],
+            profiles: {},
+            hasMoreOlder: false,
+            hasMoreNewer: false,
+            olderCursor: null,
+            newerCursor: null,
+            latestSeq: 1,
+          },
+        },
+        membersByChannel: {
+          c1: [mkMemRel("c1", "u2")],
+          th_1: [mkMemRel("th_1", "u2")],
+          c_keep: [mkMemRel("c_keep", "u2")],
+        },
+        unreadByChannel: {
+          c1: { channelId: "c1", serverId: "s1", unread: true, lastUnreadSeq: 1, attentionCount: 1, mentionCount: 0 },
+          th_1: {
+            channelId: "th_1", serverId: "s1", unread: true, lastUnreadSeq: 1, attentionCount: 1, mentionCount: 0,
+          },
+          c_keep: {
+            channelId: "c_keep", serverId: "s1", unread: true, lastUnreadSeq: 1, attentionCount: 1, mentionCount: 0,
+          },
+        },
+        marks: [
+          {
+            id: "mk_parent", server: "HQ", serverId: "s1", channel: "ch-c1",
+            channelId: "c1", parentChannelId: null, messageId: "m1",
+          },
+          {
+            id: "mk_thread", server: "HQ", serverId: "s1", channel: "th-1",
+            channelId: "th_1", parentChannelId: "c1", messageId: "m_th",
+          },
+          {
+            id: "mk_orphan", server: "HQ", serverId: "s1", channel: "th-unloaded",
+            channelId: "th_unloaded", parentChannelId: "c1", messageId: "m_orphan",
+          },
+          {
+            id: "mk_keep", server: "HQ", serverId: "s1", channel: "c-keep",
+            channelId: "c_keep", parentChannelId: null, messageId: "m_keep",
+          },
+        ],
+      }
+
+      // 1. Reducer: community:message_mark.changed(marked: false) prunes synchronously & requests marks refresh;
+      // marked: true requests marks refresh.
+      const unmarkRes = apply(s, {
+        type: "community:message_mark.changed",
+        messageId: "m_keep",
+        channelId: "c_keep",
+        marked: false,
+      })
+      expect(unmarkRes.refresh).toBe("marks")
+      expect(unmarkRes.state.marks.map((m) => m.messageId)).toEqual(["m1", "m_th", "m_orphan"])
+
+      const markRes = apply(unmarkRes.state, {
+        type: "community:message_mark.changed",
+        messageId: "m_new",
+        channelId: "c_keep",
+        marked: true,
+      })
+      expect(markRes.refresh).toBe("marks")
+
+      // 2. Reducer: parent channel.delete cascades to child thread channels, messages, members, unreads, and marks.
+      s = apply(s, { type: "community:channel.delete", serverId: "s1", channelId: "c1" }).state
+      expect(s.channels.c1).toBeUndefined()
+      expect(s.channels.th_1).toBeUndefined()
+      expect(s.channels.c_keep).toBeDefined()
+      expect(s.channelsByServer.s1).toEqual(["c_keep"])
+      expect(s.messagesByChannel.c1).toBeUndefined()
+      expect(s.messagesByChannel.th_1).toBeUndefined()
+      expect(s.messagesByChannel.c_keep).toBeDefined()
+      expect(s.membersByChannel.c1).toBeUndefined()
+      expect(s.membersByChannel.th_1).toBeUndefined()
+      expect(s.membersByChannel.c_keep).toBeDefined()
+      expect(s.unreadByChannel.c1).toBeUndefined()
+      expect(s.unreadByChannel.th_1).toBeUndefined()
+      expect(s.unreadByChannel.c_keep).toBeDefined()
+      expect(s.marks.map((m) => m.id)).toEqual(["mk_keep"])
+
+      // Deleting an unknown channel with no marks is a reference-preserving no-op.
+      expect(apply(s, { type: "community:channel.delete", serverId: "s1", channelId: "c_missing" }).state).toBe(s)
+
+      // 3. End-to-end AlookState: community:message_mark.changed refreshes marks via GET /users/me/marks,
+      // and skips HTTP when includeMarks === false.
+      let marksFetchCount = 0
+      const { fetcher } = createMockFetch({
+        "/api/community/users/me/marks": () => {
+          marksFetchCount += 1
+          return jsonRes({
+            marked: marksFetchCount === 1
+              ? []
+              : [
+                  {
+                    id: "mk_live",
+                    server: "HQ",
+                    serverId: "s1",
+                    channel: "ch-c1",
+                    channelId: "c1",
+                    parentChannelId: null,
+                    m: { id: "m_live" },
+                  },
+                ],
+          })
+        },
+      })
+      const liveState = mkClient(fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await liveState.start()
+        await flush()
+        expect(marksFetchCount).toBe(1)
+        expect(liveState.getSnapshot().marks).toEqual([])
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({
+          type: "community:message_mark.changed",
+          messageId: "m_live",
+          channelId: "c1",
+          marked: true,
+        })
+        await flush()
+        expect(marksFetchCount).toBe(2)
+        expect(liveState.getSnapshot().marks).toEqual([
+          expect.objectContaining({ id: "mk_live", messageId: "m_live", channelId: "c1" }),
+        ])
+      } finally {
+        liveState.close()
+      }
+
+      const noMarksCountBefore = marksFetchCount
+      const noMarksState = mkClient(fetcher).createState({
+        includeMarks: false,
+        stream: { WebSocket: FakeSocket },
+      })
+      try {
+        await noMarksState.start()
+        await flush()
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({
+          type: "community:message_mark.changed",
+          messageId: "m_live",
+          channelId: "c1",
+          marked: true,
+        })
+        await flush()
+        expect(marksFetchCount).toBe(noMarksCountBefore)
+      } finally {
+        noMarksState.close()
+      }
+    },
+  )
 })

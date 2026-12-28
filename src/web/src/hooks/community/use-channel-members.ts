@@ -668,7 +668,9 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
         discriminator: profile.discriminator,
         avatar: profile.avatar,
         avatarVersion: profile.avatarVersion,
-        ...(identity.addRestrictedReason ? { addRestrictedReason: identity.addRestrictedReason } : {}),
+        ...(identity.isBot === true && identity.addRestrictedReason
+          ? { addRestrictedReason: identity.addRestrictedReason }
+          : {}),
       }]
     })
   }, [ids, profiles, profileProjection.resourceProfiles, membershipByUserId, roster])

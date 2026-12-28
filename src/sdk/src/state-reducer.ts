@@ -12,7 +12,15 @@ import type { AlookStreamMessage } from "./stream"
 type Dict<T> = Readonly<Record<string, T>>
 type Ev<K extends CommunityWsEvent["type"]> = Extract<CommunityWsEvent, { type: K }>
 type MarkWire = Omit<AlookStateMarkItem, "messageId"> & { m: { id: string } }
-export type StateRefreshHint = "attention" | "inbox" | "friends" | "servers" | "schedules" | "dms" | "bots"
+export type StateRefreshHint =
+  | "attention"
+  | "inbox"
+  | "marks"
+  | "friends"
+  | "servers"
+  | "schedules"
+  | "dms"
+  | "bots"
 
 const ROLES = new Set<string>(["owner", "admin", "member"])
 const toRole = (v: string | undefined): CommunityRole | null => (v && ROLES.has(v) ? (v as CommunityRole) : null)
@@ -297,6 +305,10 @@ const HANDLERS: Handlers = {
         ? setKey(s.messagesByChannel, ev.channelId, { ...loaded, messages: nextMsgs }) : s.messagesByChannel,
     }
   },
+  "community:message_mark.changed": (s, ev) => {
+    const nextMarks = !ev.marked ? removeBy(s.marks, (m) => m.messageId === ev.messageId) : null
+    return { state: nextMarks ? { ...s, marks: nextMarks } : s, refresh: "marks" }
+  },
   "community:reaction.add": (s, ev) => applyReaction(s, ev, true),
   "community:reaction.remove": (s, ev) => applyReaction(s, ev, false),
   "community:channel.create": (s, ev) => {
@@ -315,13 +327,28 @@ const HANDLERS: Handlers = {
     return { ...s, channels, dms }
   },
   "community:channel.delete": (s, ev) => {
-    const nextMarks = removeBy(s.marks, (m) => m.channelId === ev.channelId)
-    if (!(ev.channelId in s.channels) && !(ev.channelId in s.messagesByChannel) && !nextMarks) return s
+    const removedIds = new Set<string>([ev.channelId])
+    for (const [id, ch] of Object.entries(s.channels)) {
+      if (ch.parentChannelId === ev.channelId) removedIds.add(id)
+    }
+    const nextMarks = removeBy(
+      s.marks,
+      (m) => removedIds.has(m.channelId) || m.parentChannelId === ev.channelId,
+    )
+    const hasRemovedChannel = [...removedIds].some(
+      (id) =>
+        id in s.channels
+        || id in s.messagesByChannel
+        || id in s.membersByChannel
+        || id in s.unreadByChannel,
+    )
+    if (!hasRemovedChannel && !nextMarks) return s
     const srvChs = ev.serverId ? s.channelsByServer[ev.serverId] : undefined
-    return pruneChannels(s, (id) => id !== ev.channelId, {
+    return pruneChannels(s, (id) => !removedIds.has(id), {
       marks: nextMarks ?? s.marks,
       channelsByServer: ev.serverId && srvChs
-        ? setKey(s.channelsByServer, ev.serverId, srvChs.filter((id) => id !== ev.channelId)) : s.channelsByServer,
+        ? setKey(s.channelsByServer, ev.serverId, srvChs.filter((id) => !removedIds.has(id)))
+        : s.channelsByServer,
     })
   },
   "community:channel_pin.changed": (s, ev) => {

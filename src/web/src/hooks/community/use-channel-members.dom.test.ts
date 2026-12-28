@@ -547,6 +547,9 @@ describe("useChannelMembers", () => {
           }),
         ])
         expect(windowData?.members.find((m) => m.userId === "bot_masked")?.isBot).toBeUndefined()
+        // R3-P0-2 defense-in-depth: projected addable member hides addRestrictedReason unless isBot === true.
+        expect(rendered.result.current.members.find((m) => m.userId === "bot_masked")?.addRestrictedReason)
+          .toBeUndefined()
         expect(owner.registry.collections.profiles.get("bot_masked")?.kind).toBe("bot")
         expect(owner.registry.collections.profiles.get("bot_vis")?.kind).toBe("bot")
       } finally {
