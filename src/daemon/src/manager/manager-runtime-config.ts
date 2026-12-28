@@ -366,11 +366,15 @@ export async function stopAgent(
       const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
         .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
         .map((m) => m.unreadLaunchId!);
+      host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
       host.pendingAccountRollover.delete(agentId);
       try {
         host.dispatch({ type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true }, owner);
       } finally {
+        if (owner.initialUnreadLaunchId && !strippedInboxUnread.includes(owner.initialUnreadLaunchId)) {
+          host.notifyUnreadDropped(agentId, owner.initialUnreadLaunchId, false);
+        }
         for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
       }
       if (opts?.awaitPendingSpawn && owner.pendingFactory) await owner.pendingFactory;
@@ -386,15 +390,16 @@ export async function stopAgent(
   if (host.sessions.get(agentId) === session) host.sessions.delete(agentId);
 }
 
-export async function interruptAgent(host: ManagerRuntimeHost, agentId: string): Promise<void> {
-  const session = host.sessions.get(agentId);
-  if (!session) return;
-  const result = await session.interrupt({ requestId: randomUUID(), reason: "owner_request" });
-  if (result.status !== "accepted") return;
+function emitInterruptAcceptedAudit(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  sessionInstanceId: string | null,
+  turnId: string | null | undefined,
+): void {
   host.log.info("agent turn interrupt accepted", {
     agentId,
-    sessionInstanceId: session.sessionInstanceId,
-    turnId: result.turnId,
+    sessionInstanceId,
+    turnId,
   });
   try {
     host.opts.onBotAuditEvent?.(
@@ -407,6 +412,39 @@ export async function interruptAgent(host: ManagerRuntimeHost, agentId: string):
     );
   } catch (err) {
     host.log.debug("audit emit failed (turn interrupt)", { agentId, err: String(err) });
+  }
+}
+
+export async function interruptAgent(host: ManagerRuntimeHost, agentId: string): Promise<void> {
+  const session = host.sessions.get(agentId);
+  if (!session) {
+    const initialOwner = host.activeSpawnState.get(agentId);
+    if (!initialOwner || initialOwner.session !== null || initialOwner.torndown || initialOwner.superseded) return;
+    await stopAgent(host, agentId, { skipTeardown: true });
+    emitInterruptAcceptedAudit(host, agentId, null, null);
+    return;
+  }
+  const result = await session.interrupt({ requestId: randomUUID(), reason: "owner_request" });
+  if (result.status === "accepted") {
+    emitInterruptAcceptedAudit(host, agentId, session.sessionInstanceId, result.turnId);
+    return;
+  }
+  if (result.status === "closed") return;
+  const currentOwner = host.activeSpawnState.get(agentId);
+  if (
+    currentOwner
+    && currentOwner.session === session
+    && (currentOwner.superseded || currentOwner.torndown)
+  ) {
+    return;
+  }
+  const inStartupWindow =
+    host.state.agents[agentId]?.status === "starting"
+    || (currentOwner !== undefined && currentOwner.session === session && !currentOwner.hasEstablished);
+  if (inStartupWindow && host.sessions.get(agentId) === session) {
+    if (currentOwner && currentOwner.session === session) currentOwner.superseded = true;
+    await stopAgent(host, agentId, { expectedSession: session, skipTeardown: true });
+    emitInterruptAcceptedAudit(host, agentId, session.sessionInstanceId, null);
   }
 }
 

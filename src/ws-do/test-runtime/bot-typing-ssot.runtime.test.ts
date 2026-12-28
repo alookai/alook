@@ -936,4 +936,73 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       stranger.collector.close()
     }
   })
+
+  it("webSocketError marks machine offline, clears presets, and fans out offline presence in workerd", async () => {
+    const suffix = crypto.randomUUID().slice(0, 8)
+    const ownerId = `owner_err_${suffix}`
+    const botId = `bot_err_${suffix}`
+    const machId = `mach_err_${suffix}`
+    const srvId = `srv_err_${suffix}`
+    const chId = `ch_err_${suffix}`
+    const bearer = `cmk_err_${suffix}`
+    const token = `tok_err_${suffix}`
+
+    await seedUserAndSession({ id: ownerId, name: "Owner", discriminator: "1011", sessionToken: token })
+    await seedUserAndSession({
+      id: botId,
+      name: "ErrBot",
+      discriminator: "4011",
+      isBot: true,
+      ownerUserId: ownerId,
+    })
+    const { doName } = await seedMachineAndCredential({
+      machineId: machId,
+      ownerUserId: ownerId,
+      bearer,
+      status: "offline",
+    })
+    await bindBotToMachine(botId, machId)
+    await seedServerAndChannel({ serverId: srvId, channelId: chId, ownerId, memberIds: [ownerId, botId] })
+
+    const viewer = await connectUserWs(ownerId, token)
+    const machine = await connectMachineWs(bearer)
+    try {
+      await viewer.collector.waitFor((f) => f.type === WS_EVENTS.PRESENCE_SNAPSHOT)
+      sendRuntimeWsJson(machine.ws, { type: "agent_activity", agentId: botId, state: "running" })
+      await viewer.collector.waitFor(
+        (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botId && f.statusText !== null,
+      )
+
+      viewer.collector.frames.length = 0
+      const stub = runtimeEnv.WS_DO.get(runtimeEnv.WS_DO.idFromName(`community-machine:${doName}`))
+      await runInDurableObject(stub, async (instance, state) => {
+        const ws = state.getWebSockets()[0]
+        if (!ws) throw new Error("expected connected machine websocket")
+        await (instance as unknown as {
+          webSocketError(socket: WebSocket, err: unknown): Promise<void>
+        }).webSocketError(ws, new Error("hibernation_transport_error"))
+      })
+
+      await viewer.collector.waitFor(
+        (f) => f.type === WS_EVENTS.STATUS_UPDATE
+          && f.userId === botId
+          && f.statusEmoji === null
+          && f.statusText === null,
+      )
+      await viewer.collector.waitFor(
+        (f) => f.type === WS_EVENTS.PRESENCE_UPDATE && f.userId === botId && f.online === false,
+      )
+      const machRow = await runtimeEnv.DB.prepare(
+        "SELECT status FROM community_machine WHERE id = ?",
+      ).bind(machId).first<{ status: string }>()
+      expect(machRow).toEqual({ status: "offline" })
+      const profileRow = await runtimeEnv.DB.prepare(
+        "SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = ?",
+      ).bind(botId).first<{ status_emoji: string | null; status_text: string | null }>()
+      expect(profileRow).toEqual({ status_emoji: null, status_text: null })
+    } finally {
+      viewer.collector.close()
+      machine.collector.close()
+    }
+  })
 })

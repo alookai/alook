@@ -95,6 +95,72 @@ async function publishBotPresenceBatch(
   await Promise.allSettled([serverFanout, directPeerFanout])
 }
 
+async function syncIdleMachineOwnedBotRuntime(
+  context: WsDurableContext,
+  userId: string,
+  machineId: string,
+  bots: ReadonlyArray<{ id: string }>,
+  shouldContinue?: () => boolean,
+): Promise<boolean> {
+  const synced = await notifyUserOwnedBotRuntime(context, userId, {
+    op: "replace_machine",
+    machineId,
+    bots: bots.map((bot) => ({
+      botId: bot.id,
+      online: true,
+      state: "idle",
+      preserveExistingClones: true,
+      preserveExistingContextUsage: true,
+      preserveOnlineState: true,
+    })),
+  })
+  if (context.machineRuntimeSync && shouldContinue?.() !== false) {
+    context.machineRuntimeSync.pendingOwnedBotRuntimeSync = !synced
+  }
+  return synced
+}
+
+export async function flushPendingMachineOnlineSync(
+  context: WsDurableContext,
+  userId: string,
+  machineId: string,
+  lastSeenAt: string,
+  shouldContinue: () => boolean,
+  forceOnlineBroadcast = false,
+): Promise<boolean> {
+  const sync = context.machineRuntimeSync
+  if (forceOnlineBroadcast || sync?.pendingOnlinePresenceBroadcast) {
+    const published = await publishMachinePresence(
+      context,
+      userId,
+      {
+        type: WS_EVENTS.MACHINE_STATUS,
+        machineId,
+        status: "online",
+        lastSeenAt,
+      },
+      false,
+      undefined,
+      shouldContinue,
+    )
+    if (sync && shouldContinue()) {
+      sync.pendingOnlinePresenceBroadcast = !published
+    }
+    return published
+  }
+  if (sync?.pendingOwnedBotRuntimeSync && shouldContinue()) {
+    try {
+      const bots = await queries.communityBot.listBotsForMachine(createDb(context.env.DB), machineId)
+      if (shouldContinue()) {
+        await syncIdleMachineOwnedBotRuntime(context, userId, machineId, bots, shouldContinue)
+      }
+    } catch (err) {
+      context.log.error("machine owned bot runtime sync failed", { err: String(err), userId, machineId })
+    }
+  }
+  return false
+}
+
 export async function publishMachinePresence(
   context: WsDurableContext,
   userId: string,
@@ -102,13 +168,13 @@ export async function publishMachinePresence(
   machineOnlineTransition = false,
   prefetchedBots?: ReadonlyArray<{ id: string }>,
   shouldContinue?: () => boolean,
-): Promise<void> {
-  if (shouldContinue && !shouldContinue()) return
+): Promise<boolean> {
+  if (shouldContinue && !shouldContinue()) return false
   // Presence effects require the same admitted event as private owner delivery.
   const normalized = validateCommunityWsEvent(payload)
   if (!normalized.ok) {
     logCommunityBrowserEventRejected(context.log, "ws-do-producer", normalized)
-    return
+    return false
   }
   const event = normalized.event
   await notifyUserDO(context, userId, event)
@@ -117,8 +183,8 @@ export async function publishMachinePresence(
     : event.type === WS_EVENTS.MACHINE_UPDATED && machineOnlineTransition
       ? { machineId: event.machine.id, online: event.machine.status === "online" }
       : null
-  if (!status) return
-  if (shouldContinue && !shouldContinue()) return
+  if (!status) return true
+  if (shouldContinue && !shouldContinue()) return false
   if (!status.online) {
     context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
     await notifyUserOwnedBotRuntime(context, userId, {
@@ -129,27 +195,26 @@ export async function publishMachinePresence(
   try {
     const bots = prefetchedBots
       ?? await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
-    if (shouldContinue && !shouldContinue()) return
+    if (shouldContinue && !shouldContinue()) return false
     if (event.type === WS_EVENTS.MACHINE_STATUS && status.online) {
       context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
-      await notifyUserOwnedBotRuntime(context, userId, {
-        op: "replace_machine",
-        machineId: status.machineId,
-        bots: bots.map((bot) => ({
-          botId: bot.id,
-          online: true,
-          state: "idle",
-          preserveExistingClones: true,
-          preserveExistingContextUsage: true,
-          preserveOnlineState: true,
-        })),
-      })
-      if (shouldContinue && !shouldContinue()) return
+      await syncIdleMachineOwnedBotRuntime(context, userId, status.machineId, bots, shouldContinue)
+      if (shouldContinue && !shouldContinue()) return false
     }
-    if (bots.length === 0) return
+    if (bots.length === 0) return true
     await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
+    return true
   } catch (err) {
+    if (
+      event.type === WS_EVENTS.MACHINE_STATUS
+      && status.online
+      && context.machineRuntimeSync
+      && shouldContinue?.() !== false
+    ) {
+      context.machineRuntimeSync.pendingOwnedBotRuntimeSync = true
+    }
     context.log.error("machine presence fan-out failed", { err: String(err), userId })
+    return false
   }
 }
 

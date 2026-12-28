@@ -174,7 +174,12 @@ export class WebSocketDurableObject extends DurableObject<Env> {
   }
 
   async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
-    await handleWebSocketError(this.domainContext(), ws, error)
+    await handleWebSocketError(
+      this.domainContext(),
+      ws,
+      error,
+      (state) => handleCommunityMachineClose(this.domainContext(), state, ws),
+    )
   }
 
   async alarm(): Promise<void> {

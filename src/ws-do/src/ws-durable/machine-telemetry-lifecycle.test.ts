@@ -297,4 +297,27 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
       await closePromise
     }
   })
+
+  it("maps only starting and running mainActivityState to working while stopping maps to idle", async () => {
+    const { durable, ws } = createConnectedMachineDO()
+    mockGetBotBinding.mockResolvedValue({ ...BOT_BINDING, isActive: true })
+    mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+    mockGetFriendUserIds.mockResolvedValue([])
+
+    const sendState = async (state: "idle" | "starting" | "running" | "stopping") => {
+      mockStubFetch.mockClear()
+      await sendWsJson(durable, ws, { type: "agent_activity", agentId: "bot-state-map", state })
+      return readStubFetchBodies<{ op?: string; state?: string }>("/owned-bot-runtime")
+    }
+
+    expect(await sendState("starting")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "working" })])
+    expect(await sendState("stopping")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "idle" })])
+    // Stopping must also broadcast the idle preset (never active "🌙 Wrapping up").
+    const stoppingBroadcasts = await readStubFetchBodies<{
+      event?: { type?: string; statusEmoji?: string; statusText?: string }
+    }>("/community-broadcast")
+    expect(stoppingBroadcasts.some((b) => b.event?.statusText === "Wrapping up")).toBe(false)
+    expect(await sendState("running")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "working" })])
+    expect(await sendState("idle")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "idle" })])
+  })
 })

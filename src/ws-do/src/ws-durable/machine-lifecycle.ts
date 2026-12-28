@@ -1,5 +1,6 @@
 import {
   BOT_PRESENCE_RENEW_INTERVAL_MS,
+  flushPendingMachineOnlineSync,
   publishMachinePresence,
   renewMachineBotsPresence,
 } from "./machine-presence"
@@ -15,6 +16,7 @@ import {
   enqueueMachineRuntimeTask,
   HANDLE_KEY,
   IDENTITY_KEY,
+  isMachineSocketOpen,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -37,6 +39,7 @@ async function ensureAlarmAtMost(context: WsDurableContext, targetMs: number): P
 
 function authenticatedMachineSockets(context: WsDurableContext): WebSocket[] {
   return context.ctx.getWebSockets().filter((socket) => {
+    if (!isMachineSocketOpen(socket)) return false
     const state = socket.deserializeAttachment() as ConnectionState
     return state?.type === "community-machine" && state.authenticated
   })
@@ -194,7 +197,9 @@ export async function clearLocalMachineLifecycle(
     context.telemetryCache?.clear()
     if (context.machineRuntimeSync) {
       context.machineRuntimeSync.latestActivitySeqByBotId.clear()
+      context.machineRuntimeSync.latestReadySocket = null
       context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
+      context.machineRuntimeSync.pendingOwnedBotRuntimeSync = false
       context.machineRuntimeSync.pendingOfflineLastSeenAt = null
     }
   }
@@ -239,8 +244,10 @@ async function runMarkIdentityOffline(
   } else {
     lastSeenAt = result.machine.lastSeenAt ?? new Date().toISOString()
     if (sync) {
+      sync.latestReadySocket = null
       sync.pendingOfflineLastSeenAt = lastSeenAt
       sync.pendingOnlinePresenceBroadcast = false
+      sync.pendingOwnedBotRuntimeSync = false
     }
   }
   if (isSuperseded()) return true
@@ -357,6 +364,9 @@ export async function handleCommunityMachineClose(
   state: CommunityMachineConnectionState,
   closingSocket: WebSocket,
 ): Promise<void> {
+  if (context.machineRuntimeSync?.latestReadySocket === closingSocket) {
+    context.machineRuntimeSync.latestReadySocket = null
+  }
   context.log.debug("community machine websocket closed", { machineId: state.machineId, userId: state.userId })
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (!identity) {
@@ -497,24 +507,28 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
               } satisfies CommunityMachineConnectionState)
             }
           }
-          if (heartbeat.priorStatus === "offline") {
-            await publishMachinePresence(
-              context,
-              identity.userId,
-              {
-                type: WS_EVENTS.MACHINE_STATUS,
-                machineId: identity.machineId,
-                status: "online",
-                lastSeenAt: heartbeat.machine.lastSeenAt ?? new Date().toISOString(),
-              },
-              false,
-              undefined,
-              () => hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true),
-            )
+          const stillLive = () =>
+            hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
+          const lastSeenAt = heartbeat.machine.lastSeenAt ?? new Date().toISOString()
+          const onlineBroadcastNeeded =
+            heartbeat.priorStatus === "offline"
+            || Boolean(context.machineRuntimeSync?.pendingOnlinePresenceBroadcast)
+          const published = await flushPendingMachineOnlineSync(
+            context,
+            identity.userId,
+            identity.machineId,
+            lastSeenAt,
+            stillLive,
+            heartbeat.priorStatus === "offline",
+          )
+          if (published) {
             stampPresenceRenewedAt()
           } else if (
-            machine.presenceRenewedAt === undefined ||
-            now - machine.presenceRenewedAt >= BOT_PRESENCE_RENEW_INTERVAL_MS
+            !onlineBroadcastNeeded
+            && (
+              machine.presenceRenewedAt === undefined
+              || now - machine.presenceRenewedAt >= BOT_PRESENCE_RENEW_INTERVAL_MS
+            )
           ) {
             const renewed = await renewMachineBotsPresence(context, identity.machineId)
             if (renewed) stampPresenceRenewedAt()

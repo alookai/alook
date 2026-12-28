@@ -306,6 +306,139 @@ describe("liveness reminder outbound send, recovery helper & WS handler wiring",
     expect(onBotStopped).toHaveBeenCalledTimes(1);
     expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-2");
   });
+
+  it("hibernates unpinned clones on config-changing agent:reset and machine:reset_all", () => {
+    const commandHandlers: Array<(cmd: unknown) => unknown> = [];
+    const onBotCommand = vi.fn(async () => undefined);
+    const configs = new Map<string, Record<string, unknown>>([
+      ["bot-1", {
+        version: 1,
+        runtime: "codex-cli",
+        model: { kind: "named", name: "gpt-5" },
+        mode: { kind: "default" },
+        reasoningEffort: "medium",
+        runtimeConfigRevision: 1,
+      }],
+    ]);
+
+    registerDaemonWsHandlers({
+      opts: { serverUrl: "https://alook.test", machineKey: "cmk_test" },
+      channel: {
+        onCommand: (fn: (cmd: unknown) => unknown) => { commandHandlers.push(fn); },
+        onWakeDesiredAdvance: vi.fn(),
+        onOpen: vi.fn(),
+      } as never,
+      imConnectorManager: {} as never,
+      localPiiStore: {} as never,
+      inboxAckBeacons: { clearAgent: vi.fn() } as never,
+      selfSleepScheduler: null,
+      botSync: { handleBotFrame: vi.fn() } as never,
+      recovery: {
+        bumpServerWakeEpoch: vi.fn(),
+        bumpLocalMessageEpoch: vi.fn(),
+        clearInterruptedTurnBestEffort: vi.fn(),
+      } as never,
+      stopSignal: new AbortController().signal,
+      log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() } as never,
+      isStopping: () => false,
+      getFollowWatchdog: () => null,
+      getManager: () => ({ agentRuntimeConfig: (id: string) => configs.get(id) }) as never,
+      getLocalClones: () => ({ onBotCommand }) as never,
+      invalidateAgentUnreadBoundary: vi.fn(),
+      refreshMachineQuotas: vi.fn(),
+    });
+
+    const fire = (cmd: unknown) => {
+      for (const fn of commandHandlers) fn(cmd);
+    };
+
+    // 1. Same-config agent:reset (even with provider stripped from current or reordered keys)
+    //    and stale revisions (nextRev < curRev) do NOT hibernate live clones.
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l1",
+      config: {
+        ...configs.get("bot-1"),
+        provider: { kind: "custom", apiUrl: "https://x.test", apiKey: "k" },
+      },
+    });
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l1-stale",
+      config: { ...configs.get("bot-1"), runtime: "claude", runtimeConfigRevision: 0 },
+    });
+    fire({
+      type: "agent:runtime_config_update",
+      agentId: "bot-1",
+      config: { ...configs.get("bot-1"), runtime: "claude", runtimeConfigRevision: 0 },
+    });
+    expect(onBotCommand).not.toHaveBeenCalled();
+
+    // 2. Provider/runtime switch via agent:reset hibernates unpinned clones via onBotCommand("model_switch").
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l2",
+      config: { ...configs.get("bot-1"), runtime: "claude" },
+    });
+    expect(onBotCommand).toHaveBeenCalledWith("bot-1", "model_switch");
+
+    // 3. Revision, reasoningEffort, model (named/default), mode, runtime_config_update, or
+    //    uninitialized-bot config changes hibernate unpinned clones.
+    onBotCommand.mockClear();
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l3",
+      config: { ...configs.get("bot-1"), runtimeConfigRevision: 2 },
+    });
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l4",
+      config: { ...configs.get("bot-1"), reasoningEffort: "high" },
+    });
+    fire({
+      type: "agent:reset",
+      agentId: "bot-1",
+      launchId: "l5",
+      config: { ...configs.get("bot-1"), model: { kind: "default" } },
+    });
+    fire({
+      type: "agent:runtime_config_update",
+      agentId: "bot-1",
+      config: { ...configs.get("bot-1"), mode: { kind: "fast" } },
+    });
+    fire({
+      type: "agent:reset",
+      agentId: "bot-cold",
+      launchId: "l6",
+      config: configs.get("bot-1"),
+    });
+    expect(onBotCommand.mock.calls).toEqual([
+      ["bot-1", "model_switch"],
+      ["bot-1", "model_switch"],
+      ["bot-1", "model_switch"],
+      ["bot-1", "model_switch"],
+      ["bot-cold", "model_switch"],
+    ]);
+
+    // 4. machine:reset_all hibernates unpinned clones for every agent in resets.
+    onBotCommand.mockClear();
+    fire({
+      type: "machine:reset_all",
+      resets: [
+        { agentId: "bot-1", launchId: "ra1", config: configs.get("bot-1") },
+        { agentId: "bot-2", launchId: "ra2", config: configs.get("bot-1") },
+      ],
+    });
+    expect(onBotCommand.mock.calls).toEqual([
+      ["bot-1", "model_switch"],
+      ["bot-2", "model_switch"],
+    ]);
+  });
 });
 
 describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure", () => {

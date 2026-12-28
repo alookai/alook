@@ -19,8 +19,6 @@ import {
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
-import { clearPendingTunnels } from "./machine-control"
-import { hasLiveMachineSocket } from "./machine-lifecycle"
 import { sendOwnedBotRuntimeSnapshot } from "./owned-bot-runtime"
 import {
   FOCUS_RENEW_INTERVAL_MS,
@@ -460,6 +458,7 @@ export async function handleWebSocketClose(
     }
   }
   if (state?.type === "community-machine" && state.authenticated) {
+    try { ws.serializeAttachment({ ...state, authenticated: false }) } catch { }
     await handleCommunityMachineClose(state)
   }
 }
@@ -468,20 +467,23 @@ export async function handleWebSocketError(
   context: WsDurableContext,
   ws: WebSocket,
   error: unknown,
+  handleCommunityMachineClose: (state: CommunityMachineConnectionState) => Promise<void>,
 ): Promise<void> {
   context.log.error("websocket error", { err: error instanceof Error ? error : String(error) })
   const state = ws.deserializeAttachment() as ConnectionState | null | undefined
-  await deactivateUserSocket(context, ws)
-  if (state?.type === "user" && !state.authenticated) {
-    await syncUserAuthAlarm(context, ws).catch(() => { })
+  const isAuthenticatedMachine = state?.type === "community-machine" && state.authenticated
+  if (isAuthenticatedMachine) {
+    try { ws.serializeAttachment({ ...state, authenticated: false }) } catch { }
+  }
+  if (state?.type === "user") {
+    await deactivateUserSocket(context, ws)
+    if (!state.authenticated) {
+      await syncUserAuthAlarm(context, ws).catch(() => { })
+    }
   }
   try { ws.close(1011, "Internal error") } catch { }
-  if (
-    state?.type === "community-machine"
-    && state.authenticated
-    && !hasLiveMachineSocket(context, state.userId, state.machineId, ws)
-  ) {
-    clearPendingTunnels(context)
+  if (isAuthenticatedMachine) {
+    await handleCommunityMachineClose(state)
   }
 }
 

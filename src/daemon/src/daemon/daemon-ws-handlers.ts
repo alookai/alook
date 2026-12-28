@@ -14,6 +14,7 @@ import { ImConnectorManager } from "../im/im-connector-manager.js";
 import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
+import type { RuntimeConfig } from "../runtime-config.js";
 import type { PiiStore } from "../pii/store.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
 import type { ChannelFollowWatchdog } from "./channel-follow-watchdog.js";
@@ -144,6 +145,26 @@ export interface RegisterDaemonWsHandlersDeps {
 
 const DEFAULT_IM_TRIGGER_SYNC_RETRY_DELAYS_MS = [1_000, 3_000, 10_000] as const;
 const IM_TRIGGER_SYNC_MAX_GEN_RETRIES = 2;
+
+function isRuntimeConfigChange(
+  current: RuntimeConfig | null | undefined,
+  next: RuntimeConfig,
+): boolean {
+  if (!current) return true;
+  const nextRev = next.runtimeConfigRevision ?? 0;
+  const curRev = current.runtimeConfigRevision ?? 0;
+  if (nextRev < curRev) return false;
+  if (nextRev > curRev) return true;
+  const curModel = current.model.kind === "default" ? null : current.model.name;
+  const nextModel = next.model.kind === "default" ? null : next.model.name;
+  return (
+    next.runtime !== current.runtime
+    || next.model.kind !== current.model.kind
+    || nextModel !== curModel
+    || next.mode.kind !== current.mode.kind
+    || (next.reasoningEffort ?? null) !== (current.reasoningEffort ?? null)
+  );
+}
 
 export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): void {
   const {
@@ -455,12 +476,17 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (cmd.type === "machine:reset_all") {
       for (const reset of cmd.resets) {
         inboxAckBeacons.clearAgent(reset.agentId);
+        void deps.getLocalClones?.()?.onBotCommand(reset.agentId, "model_switch");
       }
       return;
     }
     if (cmd.type === "agent:reset") {
       inboxAckBeacons.clearAgent(cmd.agentId);
       recovery.bumpServerWakeEpoch(cmd.agentId);
+      const current = deps.getManager?.()?.agentRuntimeConfig(cmd.agentId);
+      if (isRuntimeConfigChange(current, cmd.config)) {
+        void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
+      }
       return;
     }
     if (cmd.type === "agent:model_switch") {
@@ -471,9 +497,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     }
     if (cmd.type === "agent:runtime_config_update") {
       const current = deps.getManager?.()?.agentRuntimeConfig(cmd.agentId);
-      const nextRev = cmd.config.runtimeConfigRevision ?? 0;
-      const curRev = current?.runtimeConfigRevision ?? 0;
-      if (!current || nextRev > curRev) {
+      if (isRuntimeConfigChange(current, cmd.config)) {
         void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
       }
       return;

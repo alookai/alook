@@ -672,7 +672,7 @@ describe("WebSocketDurableObject", () => {
       mockListServerIdsForUser.mockResolvedValue([])
       mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
 
-      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBeUndefined()
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(true)
 
       // Owner notify was attempted (and failed) — bot fan-out still ran.
       expect(mockListBotsForMachine).toHaveBeenCalledWith({}, "m1")
@@ -729,7 +729,7 @@ describe("WebSocketDurableObject", () => {
       // listServerIdsForUsers failure logs a warning without throwing
       const warnSpy = vi.spyOn(context.log, "warn")
       mockListServerIdsForUser.mockRejectedValueOnce(new Error("D1 server lookup failed"))
-      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBeUndefined()
+      await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(true)
       expect(warnSpy).toHaveBeenCalledWith(
         "machine_presence_server_fanout_failed",
         expect.objectContaining({ botCount: 3, online: true }),

@@ -24,6 +24,7 @@ import {
   mockTimeoutPendingDiagnosticReportsForMachine,
   mockTouchMachineHeartbeat,
   mockUpsertMachineByMachineId,
+  mockWithD1Retry,
   readSentFrames,
   readStubFetchBodies,
   readStubFetchCalls,
@@ -1442,6 +1443,16 @@ describe("WebSocketDurableObject", () => {
         machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T10:05:00.000Z" },
         priorStatus: "offline",
       }))
+      // First alarm (priorStatus: "offline") hits transient listBotsForMachine failure ->
+      // latches pendingOnlinePresenceBroadcast = true so the next steady-state alarm retries!
+      mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_ALARM_TEMP"))
+      mockStubFetch.mockClear()
+      await durable.alarm()
+
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T14:25:30.000Z" },
+        priorStatus: "online",
+      }))
       mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }] as never)
       mockStubFetch.mockClear()
 
@@ -1477,6 +1488,409 @@ describe("WebSocketDurableObject", () => {
           ],
         },
       }))
+    })
+
+    it("transitions machine offline idempotently on webSocketError and respects live replacements", async () => {
+      // 1. webSocketError triggers full offline cleanup and a subsequent webSocketClose is a clean no-op.
+      {
+        const { durable, store, ws, setLiveSockets } = setupReadyRace("epoch-ws-err", true)
+        mockMarkMachineOffline
+          .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-28T14:30:00.000Z" }))
+          .mockResolvedValueOnce(null)
+        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+          { botUserId: "bot_1", statusEmoji: null, statusText: null },
+        ])
+        mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }] as never)
+        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([])
+        await durable.webSocketError(ws as never, new Error("transport_reset"))
+
+        expect(ws.close).toHaveBeenCalledWith(1011, "Internal error")
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+        const bodies = await readStubFetchBodies<{ type?: string; op?: string; machineId?: string }>()
+        expect(bodies).toContainEqual(expect.objectContaining({
+          type: "community:machine.status",
+          machineId: "cm_1",
+          status: "offline",
+        }))
+        expect(bodies).toContainEqual({ op: "offline_machine", machineId: "cm_1" })
+        expect(store.has(IDENTITY_KEY)).toBe(false)
+        expect(store.has(HANDLE_KEY)).toBe(false)
+
+        // Redundant webSocketClose after webSocketError must not double-broadcast or touch D1.
+        mockStubFetch.mockClear()
+        await durable.webSocketClose(ws as never, 1011, "Internal error", false)
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+      }
+
+      // 2. When a live replacement socket is already attached, webSocketError on old ws1 keeps online state.
+      {
+        const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-ws-err-rep", true)
+        const ws2 = createMachineSocket()
+        setLiveSockets([ws1, ws2])
+        mockMarkMachineOffline.mockClear()
+        mockStubFetch.mockClear()
+
+        await durable.webSocketError(ws1 as never, new Error("old_socket_err"))
+
+        expect(mockMarkMachineOffline).not.toHaveBeenCalled()
+        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(store.has(IDENTITY_KEY)).toBe(true)
+      }
+    })
+
+    it("stamps controlHeartbeat on live ws1 across cross-socket ready overlap and skips closed ws2 ready", async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2026, 11, 28, 14, 40, 0)
+      vi.setSystemTime(startMs)
+
+      const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-cross-ready", true)
+      ws1.serializeAttachment({
+        type: "community-machine",
+        machineId: "cm_1",
+        userId: "u_1",
+        authenticated: true,
+        connectedAt: startMs,
+      })
+      const ws2 = createMachineSocket()
+      let resolveReady1!: (value: unknown) => void
+      mockUpsertMachineByMachineId.mockReset()
+      mockUpsertMachineByMachineId.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveReady1 = resolve }),
+      )
+
+      setLiveSockets([ws1])
+      const ready1 = sendWsJson(durable, ws1, readyPayload)
+      await vi.waitFor(() => expect(resolveReady1).toBeTypeOf("function"))
+
+      // Cross-socket ws2 sends ready (bumping latestReadySeq > ready1) and stays open while
+      // ready1 resolves -> ready1 stamps controlHeartbeat on ws1 and defers presence to ws2;
+      // then ws2 closes right after ws1 attachment is written (before ready2 enters frameQueue),
+      // so ready2 flushes 0ms online handover for live ws1 without a 2nd D1 ready call.
+      setLiveSockets([ws1, ws2])
+      const ready2 = sendWsJson(durable, ws2, readyPayload)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const origAttach = ws1.serializeAttachment.bind(ws1)
+      ws1.serializeAttachment = vi.fn((next: unknown) => {
+        origAttach(next)
+        if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
+          queueMicrotask(() => {
+            ws2.readyState = WebSocket.CLOSED
+            setLiveSockets([ws1])
+          })
+        }
+      })
+      mockListBotsForMachine.mockResolvedValue([
+        { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+      ])
+      resolveReady1(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+      await Promise.all([ready1, ready2])
+
+      // ws1 MUST have controlHeartbeat: true so 15s grace alarm does NOT kill ws1 with 1008,
+      // closed ws2's ready MUST NOT issue a 2nd D1 ready call, AND pending online presence +
+      // owned-bot-runtime MUST flush immediately (0ms handover) for live ws1.
+      expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+      expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1)
+      const handoverBroadcasts = await readStubFetchBodies<{ type?: string; status?: string }>(
+        "/community-broadcast",
+      )
+      expect(handoverBroadcasts).toContainEqual(
+        expect.objectContaining({ type: "community:machine.status", status: "online" }),
+      )
+      const handoverRuntime = await readStubFetchBodies<{ op?: string; bots?: Array<{ botId?: string }> }>(
+        "/owned-bot-runtime",
+      )
+      expect(handoverRuntime).toContainEqual(
+        expect.objectContaining({
+          op: "replace_machine",
+          bots: [expect.objectContaining({ botId: "bot_1", online: true, state: "idle" })],
+        }),
+      )
+
+      vi.advanceTimersByTime(20_000)
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+      await durable.alarm()
+      expect(ws1.close).not.toHaveBeenCalled()
+    })
+
+    it("recovers pendingOnlinePresenceBroadcast and listBotsForMachine error on alarm", async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2026, 4, 20, 0, 0, 0)
+      vi.setSystemTime(startMs)
+      const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-alarm-recover", true)
+      ws1.serializeAttachment({
+        type: "community-machine",
+        machineId: "cm_1",
+        userId: "u_1",
+        authenticated: true,
+        connectedAt: startMs,
+      })
+      const ws2 = createMachineSocket()
+      let resolveReady1!: (value: unknown) => void
+      mockUpsertMachineByMachineId.mockReset()
+      mockUpsertMachineByMachineId.mockImplementationOnce(
+        () => new Promise((resolve) => { resolveReady1 = resolve }),
+      )
+
+      setLiveSockets([ws1])
+      const ready1 = sendWsJson(durable, ws1, readyPayload)
+      await vi.waitFor(() => expect(resolveReady1).toBeTypeOf("function"))
+      setLiveSockets([ws1, ws2])
+      const ready2 = sendWsJson(durable, ws2, readyPayload)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // Simulate transient D1 error on listBotsForMachine during ws2 handover flush:
+      // pendingOnlinePresenceBroadcast + pendingOwnedBotRuntimeSync MUST stay pending for alarm.
+      const origAttach = ws1.serializeAttachment.bind(ws1)
+      ws1.serializeAttachment = vi.fn((next: unknown) => {
+        origAttach(next)
+        if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
+          queueMicrotask(() => {
+            ws2.readyState = WebSocket.CLOSED
+            setLiveSockets([ws1])
+          })
+        }
+      })
+      mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP_ERROR"))
+      resolveReady1(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+      await Promise.all([ready1, ready2])
+
+      mockStubFetch.mockClear()
+      mockListBotsForMachine.mockResolvedValue([
+        { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+      ])
+      vi.advanceTimersByTime(20_000)
+      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+      await durable.alarm()
+
+      const alarmBroadcasts = await readStubFetchBodies<{ type?: string; status?: string }>(
+        "/community-broadcast",
+      )
+      expect(alarmBroadcasts).toContainEqual(
+        expect.objectContaining({ type: "community:machine.status", status: "online" }),
+      )
+      const alarmRuntime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+      expect(alarmRuntime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+    })
+
+    it("excludes CLOSING errored socket from liveness and dedupes concurrent error+close", async () => {
+      const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-closing-err", true)
+      const ws2 = createMachineSocket()
+      setLiveSockets([ws1, ws2])
+
+      // Put ws1 in CLOSING state (readyState = 2) with stale authenticated: true; closing ws2
+      // MUST NOT treat CLOSING ws1 as a live replacement, so machine transitions offline.
+      ws1.readyState = 2
+      mockMarkMachineOffline.mockReset()
+      mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
+      setLiveSockets([ws1])
+      await durable.webSocketClose(ws2 as unknown as WebSocket, 1000, "closed", true)
+      expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+
+      // Concurrent webSocketError + webSocketClose on a fresh live socket runs offline once.
+      const { durable: d2, ws: ws3, setLiveSockets: setLive2 } = setupReadyRace("epoch-err-close", true)
+      setLive2([ws3])
+      mockMarkMachineOffline.mockReset()
+      mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
+      const errP = d2.webSocketError(ws3 as unknown as WebSocket, new Error("reset"))
+      const closeP = d2.webSocketClose(ws3 as unknown as WebSocket, 1011, "reset", false)
+      setLive2([])
+      await Promise.all([errP, closeP])
+      expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+
+      // Unauthenticated user socket webSocketError syncs user auth alarm and closes 1011.
+      const userWs = createMachineSocket()
+      userWs.serializeAttachment({ type: "user", authenticated: false, connectedAt: Date.now() })
+      await d2.webSocketError(userWs as unknown as WebSocket, new Error("user_err"))
+      expect(userWs.close).toHaveBeenCalledWith(1011, "Internal error")
+    })
+
+    it("completes pre-D1 queued and retrying ws1 ready when ws2 sends ready and closes", async () => {
+      vi.useFakeTimers()
+      const startMs = Date.UTC(2026, 11, 28, 16, 0, 0)
+      vi.setSystemTime(startMs)
+
+      // 1. Pre-D1 queued on frameQueue: ws0 holds frameQueue while ws1 queues ready1, then ws2
+      //    queues ready2 (bumping latestReadySeq) and disconnects (webSocketClose bumping latestOfflineSeq).
+      {
+        const { durable, ws: ws0, setLiveSockets } = setupReadyRace("epoch-pred1-queue", true)
+        const ws1 = createMachineSocket()
+        ws1.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+          connectedAt: startMs,
+        })
+        const ws2 = createMachineSocket()
+        let releaseGate!: () => void
+        const gateReady0 = new Promise<unknown>((resolve) => {
+          releaseGate = () => resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        })
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId
+          .mockReturnValueOnce(gateReady0)
+          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+
+        setLiveSockets([ws0, ws1])
+        const p0 = sendWsJson(durable, ws0, readyPayload)
+        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
+        const p1 = sendWsJson(durable, ws1, readyPayload)
+        setLiveSockets([ws0, ws1, ws2])
+        const p2 = sendWsJson(durable, ws2, readyPayload)
+        ws2.readyState = WebSocket.CLOSED
+        setLiveSockets([ws0, ws1])
+        const pClose2 = durable.webSocketClose(ws2 as unknown as WebSocket, 1006, "dropped", false)
+
+        // Release ws0 so ready1 enters handleReadyFrame AFTER ws2 bumped latestReadySeq & closed.
+        ws0.readyState = WebSocket.CLOSED
+        setLiveSockets([ws1])
+        releaseGate()
+        await Promise.all([p0, p1, p2, pClose2])
+
+        expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+        expect(mockReconcileBotActivityFromRunningAgents).toHaveBeenCalledWith(
+          expect.anything(),
+          "cm_1",
+          expect.any(Array),
+        )
+        const broadcasts = await readStubFetchBodies<{ type?: string; machine?: { status?: string } }>(
+          "/community-broadcast",
+        )
+        expect(broadcasts.some((b) =>
+          (b.type === "community:machine.updated" && b.machine?.status === "online")
+          || b.type === "community:machine.status",
+        )).toBe(true)
+        const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+        expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+
+        vi.advanceTimersByTime(20_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+        await durable.alarm()
+        expect(ws1.close).not.toHaveBeenCalled()
+      }
+
+      // 1b. Pre-D1 queued while ws2 stays OPEN/live during ws1's ready1: ws1 MUST still commit D1
+      //     and stamp controlHeartbeat: true so it survives the 20s alarm even if ws2 closes right after.
+      {
+        const { durable, ws: ws0, setLiveSockets } = setupReadyRace("epoch-pred1-live-ws2", true)
+        const ws1 = createMachineSocket()
+        ws1.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+          connectedAt: startMs,
+        })
+        const ws2 = createMachineSocket()
+        let releaseGate!: () => void
+        const gateReady0 = new Promise<unknown>((resolve) => {
+          releaseGate = () => resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        })
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId
+          .mockReturnValueOnce(gateReady0)
+          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([ws0, ws1])
+        const p0 = sendWsJson(durable, ws0, readyPayload)
+        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
+        const p1 = sendWsJson(durable, ws1, readyPayload)
+        setLiveSockets([ws0, ws1, ws2])
+        const p2 = sendWsJson(durable, ws2, readyPayload)
+
+        // Close ws2 right after ws1 writes controlHeartbeat (while ws2 stayed OPEN through ws1 pre-D1).
+        const origAttach = ws1.serializeAttachment.bind(ws1)
+        ws1.serializeAttachment = vi.fn((next: unknown) => {
+          origAttach(next)
+          if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
+            queueMicrotask(() => {
+              ws2.readyState = WebSocket.CLOSED
+              setLiveSockets([ws1])
+            })
+          }
+        })
+        ws0.readyState = WebSocket.CLOSED
+        setLiveSockets([ws1, ws2])
+        releaseGate()
+        await Promise.all([p0, p1, p2])
+
+        expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+        expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
+        const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+        expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+
+        vi.advanceTimersByTime(20_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+        await durable.alarm()
+        expect(ws1.close).not.toHaveBeenCalled()
+      }
+
+      // 2. Retrying D1: ws1's initial ready fails attempt 1 transiently; ws2 sends ready2 and closes
+      //    before ws1 retries -> closed ws2 MUST NOT supersede ws1, so ws1 commits D1 online and
+      //    stamps controlHeartbeat: true cleanly.
+      {
+        vi.useRealTimers()
+        const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+        mockWithD1Retry.mockImplementation(
+          async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
+            withD1Retry(fn, { ...opts, baseDelayMs: 0 }),
+        )
+        const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-pred1-retry", true)
+        ws1.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+          connectedAt: startMs,
+        })
+        const ws2 = createMachineSocket()
+        let attempt = 0
+        let ws2ReadyPromise: Promise<void> | undefined
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId.mockImplementation(async () => {
+          attempt += 1
+          if (attempt === 1) {
+            setLiveSockets([ws1, ws2])
+            ws2ReadyPromise = sendWsJson(durable, ws2, readyPayload)
+            ws2.readyState = WebSocket.CLOSED
+            setLiveSockets([ws1])
+            throw new Error("D1_ERROR: database is locked: SQLITE_BUSY")
+          }
+          return raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" })
+        })
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockStubFetch.mockClear()
+
+        setLiveSockets([ws1])
+        await sendWsJson(durable, ws1, readyPayload)
+        await ws2ReadyPromise
+        expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
+        expect(attempt).toBe(2)
+        const retryRuntime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
+        expect(retryRuntime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
+        const nowAfterRetry = Date.now()
+        vi.useFakeTimers()
+        vi.setSystemTime(nowAfterRetry + 20_000)
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+        await durable.alarm()
+        expect(ws1.close).not.toHaveBeenCalled()
+      }
     })
   })
 })

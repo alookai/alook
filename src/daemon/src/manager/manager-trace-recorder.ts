@@ -69,6 +69,7 @@ function normalizeTerminationSemantics(value: unknown): TraceTerminationSemantic
 
 export function deriveActivity(agent: AgentState): AgentActivityState {
   if (agent.status === "running") return isActivelyWorking(agent) ? "running" : "idle";
+  if (agent.status === "stopping" && agent.idleSince !== null) return "idle";
   return agent.status;
 }
 

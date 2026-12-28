@@ -69,8 +69,10 @@ export interface MachineIdentityCache {
 export interface MachineRuntimeSyncState {
   ingressSeq: number
   latestReadySeq: number
+  latestReadySocket: WebSocket | null
   latestOfflineSeq: number
   pendingOnlinePresenceBroadcast: boolean
+  pendingOwnedBotRuntimeSync: boolean
   pendingOfflineLastSeenAt: string | null
   latestActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
@@ -81,13 +83,21 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
   return {
     ingressSeq: 0,
     latestReadySeq: 0,
+    latestReadySocket: null,
     latestOfflineSeq: 0,
     pendingOnlinePresenceBroadcast: false,
+    pendingOwnedBotRuntimeSync: false,
     pendingOfflineLastSeenAt: null,
     latestActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
     rpcQueue: Promise.resolve(),
   }
+}
+
+const WS_READY_STATE_OPEN = 1
+
+export function isMachineSocketOpen(ws: WebSocket): boolean {
+  return typeof ws.readyState !== "number" || ws.readyState === WS_READY_STATE_OPEN
 }
 
 export function enqueueMachineRuntimeTask<T>(
