@@ -87,6 +87,26 @@ describe("client account startup", () => {
     expect(destination.searchParams.get("redirect")).toBe("/c/channels/server/channel?seq=42#message-42")
     expect(mocks.mounted).not.toHaveBeenCalled()
   })
+  it("strips internal update params from unauthenticated /c redirects while keeping real search and hash", () => {
+    mocks.pathname = "/c"
+    mocks.search = "__alook_schema_update=26%3Ab1&__alook_update_budget=1"
+    window.history.replaceState(null, "", "/c")
+    mocks.session.isPending = false
+    const view = render(tree())
+    const bare = new URL(mocks.router.replace.mock.calls[0]![0], "http://localhost")
+    expect(bare.pathname).toBe("/sign-in")
+    expect(bare.searchParams.get("redirect")).toBe("/c")
+    view.unmount()
+
+    mocks.router.replace.mockClear()
+    mocks.pathname = "/c/channels/server/channel"
+    mocks.search = "seq=42&__alook_schema_update=26%3Ab1&__alook_update_budget=1"
+    window.history.replaceState(null, "", "/c/channels/server/channel#message-42")
+    render(tree())
+    const deep = new URL(mocks.router.replace.mock.calls[0]![0], "http://localhost")
+    expect(deep.pathname).toBe("/sign-in")
+    expect(deep.searchParams.get("redirect")).toBe("/c/channels/server/channel?seq=42#message-42")
+  })
   it("keeps lookup errors retryable without treating them as logout", async () => {
     mocks.session.isPending = false; mocks.session.error = new Error("Unavailable")
     render(tree())

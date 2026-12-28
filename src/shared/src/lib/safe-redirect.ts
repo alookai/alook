@@ -2,6 +2,59 @@ const MAX_REDIRECT_BYTES = 2048;
 const MAX_PERCENT_DECODE_PASSES = 4;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
+export const BUSINESS_UPDATE_MARKER = "__alook_schema_update";
+export const BUSINESS_UPDATE_BUDGET_PARAM = "__alook_update_budget";
+export const INTERNAL_REDIRECT_QUERY_PARAMS = [
+  BUSINESS_UPDATE_MARKER,
+  BUSINESS_UPDATE_BUDGET_PARAM,
+] as const;
+
+function normalizeQueryParamName(rawKey: string): string {
+  let decoded = rawKey.replace(/\+/g, " ");
+  for (let depth = 0; depth < MAX_PERCENT_DECODE_PASSES; depth += 1) {
+    let next: string;
+    try {
+      next = decodeURIComponent(decoded);
+    } catch {
+      break;
+    }
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded.trim().toLowerCase();
+}
+
+export function stripInternalRedirectQueryParams(value: string): string {
+  const hashIndex = value.indexOf("#");
+  const withoutHash = hashIndex < 0 ? value : value.slice(0, hashIndex);
+  const hash = hashIndex < 0 ? "" : value.slice(hashIndex);
+  const queryIndex = withoutHash.indexOf("?");
+  if (queryIndex < 0) return value;
+
+  const pathname = withoutHash.slice(0, queryIndex);
+  const rawQuery = withoutHash.slice(queryIndex + 1);
+  if (!rawQuery) return value;
+
+  const kept: string[] = [];
+  let stripped = false;
+  for (const segment of rawQuery.split("&")) {
+    const eqIndex = segment.indexOf("=");
+    const rawKey = eqIndex < 0 ? segment : segment.slice(0, eqIndex);
+    const normalized = normalizeQueryParamName(rawKey);
+    if ((INTERNAL_REDIRECT_QUERY_PARAMS as readonly string[]).includes(normalized)) {
+      stripped = true;
+      continue;
+    }
+    kept.push(segment);
+  }
+  if (!stripped) return value;
+
+  const hasNonEmptySegment = kept.some((segment) => segment.length > 0);
+  return hasNonEmptySegment
+    ? `${pathname}?${kept.join("&")}${hash}`
+    : `${pathname}${hash}`;
+}
+
 function matchesPathSegment(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }
@@ -105,5 +158,7 @@ export function safeRedirectPath(
   value: string | null | undefined,
   fallback = "/c/me",
 ): string {
-  return value && isSafeRedirectPath(value) ? value : fallback;
+  if (!value || !isSafeRedirectPath(value)) return fallback;
+  const cleaned = stripInternalRedirectQueryParams(value);
+  return isSafeRedirectPath(cleaned) ? cleaned : fallback;
 }

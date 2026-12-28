@@ -1,4 +1,7 @@
-import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
+import {
+  isSafeRedirectPath,
+  stripInternalRedirectQueryParams,
+} from "@alook/shared/safe-redirect"
 import type { NativeOauthPlatform, NativeOauthProvider } from "@alook/shared/native-oauth"
 
 const ATTEMPT_ID_RE = /^[A-Za-z0-9_-]{22,64}$/
@@ -111,7 +114,7 @@ function expectSafeRedirect(value: unknown): string {
   if (typeof value !== "string" || !isSafeRedirectPath(value)) {
     throw new Error("Invalid native OAuth redirectPath")
   }
-  return value
+  return stripInternalRedirectQueryParams(value)
 }
 
 export function parseNullableNativeOauthSnapshot(value: unknown): NativeOauthSnapshot | null {

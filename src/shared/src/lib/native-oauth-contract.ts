@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { isSafeRedirectPath } from "./safe-redirect";
+import {
+  isSafeRedirectPath,
+  stripInternalRedirectQueryParams,
+} from "./safe-redirect";
 
 const ATTEMPT_ID = /^[A-Za-z0-9_-]{22,64}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -40,7 +43,9 @@ export const nativeOauthRegistrationSchema = z.object({
   instanceKeyHash: z.string().regex(SHA256_HEX),
   platform: nativeOauthPlatformSchema,
   provider: nativeOauthProviderSchema,
-  redirectPath: z.string().refine(isSafeRedirectPath),
+  redirectPath: z.string()
+    .refine(isSafeRedirectPath)
+    .transform(stripInternalRedirectQueryParams),
 }).strict();
 
 export const nativeOauthExchangeSchema = z.object({

@@ -1,4 +1,7 @@
-import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
+import {
+  isSafeRedirectPath,
+  stripInternalRedirectQueryParams,
+} from "@alook/shared/safe-redirect"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
 import { tauriInvoke } from "@alook/shared/mode"
 import {
@@ -32,7 +35,7 @@ function parseExchangeSuccess(value: unknown): { redirectPath: string } | null {
   const keys = Object.keys(record)
   if (keys.length !== 1 || keys[0] !== "redirectPath") return null
   if (typeof record.redirectPath !== "string" || !isSafeRedirectPath(record.redirectPath)) return null
-  return { redirectPath: record.redirectPath }
+  return { redirectPath: stripInternalRedirectQueryParams(record.redirectPath) }
 }
 
 function isInvalidHandoffFailure(value: unknown): boolean {
@@ -370,6 +373,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
     start(provider: NativeOauthProvider, redirectPath: string) {
       if (disposed || !isSafeRedirectPath(redirectPath)) return Promise.resolve()
       if (!connected && view.phase !== "error") return Promise.resolve()
+      const cleanRedirectPath = stripInternalRedirectQueryParams(redirectPath)
       const version = ++generation
       publish({ phase: "preparing", attempt: view.attempt })
       const task = async () => {
@@ -382,7 +386,11 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
           }
           await captureBaselineSession()
           if (!current(version)) return
-          const registration = parseNativeOauthRegistration(await deps.invoke("native_oauth_prepare", { provider, redirectPath }))
+          const prepared = await deps.invoke("native_oauth_prepare", {
+            provider,
+            redirectPath: cleanRedirectPath,
+          })
+          const registration = parseNativeOauthRegistration(prepared)
           attemptId = registration.attemptId
           statusDigest = {
             attemptId: registration.attemptId,

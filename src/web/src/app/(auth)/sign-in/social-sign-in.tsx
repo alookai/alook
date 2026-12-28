@@ -4,7 +4,7 @@ import { captureProductAnalytics, markAuthSignInStart } from "@/lib/product-anal
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
-import { isSafeRedirectPath, safeNativeAppRedirectPath } from "@/lib/safe-redirect"
+import { safeNativeAppRedirectPath, safeRedirectPath } from "@/lib/safe-redirect"
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { isTauri } from "@alook/shared/mode"
 import type { NativeOauthProvider } from "@alook/shared/native-oauth"
@@ -36,8 +36,9 @@ const messages = {
 
 function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
   const params = new URLSearchParams({ oauth_provider: provider })
-  if (postLoginUrl !== NATIVE_APP_HOME_PATH && isSafeRedirectPath(postLoginUrl)) {
-    params.set("redirect", postLoginUrl)
+  const safeUrl = safeRedirectPath(postLoginUrl, NATIVE_APP_HOME_PATH)
+  if (safeUrl !== NATIVE_APP_HOME_PATH) {
+    params.set("redirect", safeUrl)
   }
   return `/sign-in?${params.toString()}`
 }
@@ -115,10 +116,11 @@ export function SocialSignIn({
           ...(getEntrySource ? { entrySource: getEntrySource() } : {}),
         })
       }
+      const callbackURL = safeRedirectPath(postLoginUrl, NATIVE_APP_HOME_PATH)
       void signIn.social({
         provider,
-        callbackURL: postLoginUrl,
-        errorCallbackURL: buildOauthErrorCallbackUrl(provider, postLoginUrl),
+        callbackURL,
+        errorCallbackURL: buildOauthErrorCallbackUrl(provider, callbackURL),
       }).then(
         (result) => {
           if (result.error) failed(result.error)

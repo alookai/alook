@@ -32,4 +32,33 @@ describe("native OAuth wire contract", () => {
     expect(nativeOauthStatusRequestSchema.safeParse({ ...digest, state: proof.state }).success).toBe(false);
     expect(nativeOauthStatusDigestSchema.safeParse({ ...digest, extra: true }).success).toBe(false);
   });
+
+  it("strips internal service-worker update query params from registration redirectPath", () => {
+    const base = {
+      attemptId: "a".repeat(22),
+      stateHash: "a".repeat(64),
+      codeChallenge: "b".repeat(43),
+      instanceKeyHash: "c".repeat(64),
+      platform: "macos" as const,
+      provider: "github" as const,
+    };
+    const bare = nativeOauthRegistrationSchema.parse({
+      ...base,
+      redirectPath: "/c?__alook_schema_update=26%3Ab1&__alook_update_budget=1",
+    });
+    expect(bare.redirectPath).toBe("/c");
+
+    const mixed = nativeOauthRegistrationSchema.parse({
+      ...base,
+      redirectPath: "/c/me?tab=bots&__alook_schema_update=26%3Ab1&__alook_update_budget=2",
+    });
+    expect(mixed.redirectPath).toBe("/c/me?tab=bots");
+
+    expect(
+      nativeOauthRegistrationSchema.safeParse({
+        ...base,
+        redirectPath: "https://evil.example/c?__alook_schema_update=1",
+      }).success,
+    ).toBe(false);
+  });
 });
