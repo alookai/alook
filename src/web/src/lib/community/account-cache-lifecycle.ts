@@ -91,8 +91,7 @@ export function seedBotActivityFromPatches(
       || registry.collections.profiles.get(patch.id)?.kind === "bot"
       || wsState.botActivityById.has(patch.id)
     if (!isBot) return []
-    const offline = patch.presence === "offline"
-      || (patch.presence === undefined && wsState.presenceByUserId.get(patch.id) === "offline")
+    const offline = patch.presence === "offline" || wsState.presenceByUserId.get(patch.id) === "offline"
     return [{ userId: patch.id, statusEmoji: offline ? null : (patch.status.statusEmoji ?? null), statusText: offline ? null : (patch.status.statusText ?? null) }]
   })
   if (botActivity.length > 0) {

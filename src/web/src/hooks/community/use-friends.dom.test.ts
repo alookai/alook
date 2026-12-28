@@ -9,6 +9,7 @@ import { friendshipSchema, profileSchema } from "@/lib/community-db/schema"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 
 const apiFetchMock = vi.fn()
 vi.mock("@/lib/api/client", () => ({
@@ -341,5 +342,58 @@ describe("useFriendsPresence / friendsPresenceQueryFn", () => {
 
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledOnce())
     queryClient.clear()
+  })
+
+  it(
+    "R4-P1-2: friendsQueryFn preserves globally visible bot profiles when buckets mask them as human",
+    async () => {
+    const { friendsQueryFn } = await import("./use-friends")
+    const { client, registry } = await createCommunityQueryOwner()
+    const visibleBot = profileResourceFixture({
+      id: "bot_friend_global",
+      name: "OpenBot",
+      discriminator: "4242",
+      kind: "bot",
+      ownerUserId: "u_bob",
+      ownerHandle: "Bob#2222",
+      botRuntime: "claude",
+      aboutMe: "Helper bot",
+    })
+    await writeCommunityProfilePatches([communityUserProfilePatch(visibleBot.id, visibleBot)], registry)
+
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/community/friends/accepted") return friendBucketScenarioFixture("friends", [])
+      if (url === "/api/community/friends/pending") {
+        const res = friendBucketScenarioFixture("pending", [{
+          id: "p_bot",
+          userId: "bot_friend_global",
+          name: "OpenBot",
+          discriminator: "4242",
+          avatar: "b",
+          avatarVersion: 1,
+          kind: "incoming",
+        }])
+        res.resources.profiles = [profileResourceFixture({
+          id: "bot_friend_global",
+          name: "OpenBot",
+          discriminator: "4242",
+          kind: "human",
+          ownerUserId: null,
+          aboutMe: "",
+        })]
+        return res
+      }
+      if (url === "/api/community/friends/blocked") return friendBucketScenarioFixture("blocked", [])
+      throw new Error(`unexpected url ${url}`)
+    })
+
+    await client.query({ queryKey: communityKeys.friends(), queryFn: friendsQueryFn })
+    expect(registry.collections.profiles.get("bot_friend_global")).toMatchObject({
+      kind: "bot",
+      ownerUserId: "u_bob",
+      botRuntime: "claude",
+      aboutMe: "Helper bot",
+    })
+    client.clear()
   })
 })

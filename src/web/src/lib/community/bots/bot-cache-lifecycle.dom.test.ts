@@ -232,4 +232,228 @@ describe("bot-cache-lifecycle SSOT", () => {
     )?.tasks).toEqual([{ messageId: "m_1", participants: [{ botId: "b_2" }] }])
     client.clear()
   })
+
+  it(
+    "R4-P0-1 & R4-P1-2: cold Hide My Bots scrubs surfaces without breaking humans or explicit overrides",
+    async () => {
+      const owner = await createCommunityQueryOwner("u_viewer")
+      const { client, registry } = owner
+      await writeCommunityCollectionChanges(registry, "channels", [
+        canonicalChannelRow(channelResourceFixture({ id: "ch_active", serverId: "srv_1", name: "a", type: "text" })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_inactive", serverId: "srv_1", name: "b", type: "text" })),
+      ])
+
+      const activePermKey = communityKeys.channelPermissions("ch_active")
+      const activePermReadOnlyKey = communityKeys.channelPermissions("ch_readonly_only")
+      const activeAdminsOnlyKey = communityKeys.channelPermissions("ch_admins_only")
+      const activeNoAccessKey = communityKeys.channelPermissions("ch_no_access_only")
+      const inactivePermKey = communityKeys.channelPermissions("ch_inactive")
+      const activeBanKey = communityKeys.bans("srv_1")
+      const activePostersKey = communityKeys.channelPosters("ch_active")
+
+      // Explicit override on bot_cold (must flip kind -> "human" while KEEPING bot_cold in readOnlyUserIds!)
+      // and explicit human override on u_human_ovr.
+      client.setQueryData(activePermKey, {
+        channelId: "ch_active",
+        postingPolicy: "everyone",
+        botDefaultPermission: "read",
+        overrides: [
+          { userId: "bot_cold", permission: "read", kind: "bot" },
+          { userId: "u_human_ovr", permission: "read", kind: "human" },
+        ],
+        readOnlyUserIds: ["bot_cold", "u_human_ovr"],
+        noAccessUserIds: [],
+      })
+      // Implicit botDefaultPermission: "read" (no override) -> must strip bot_cold from readOnlyUserIds.
+      client.setQueryData(activePermReadOnlyKey, {
+        channelId: "ch_readonly_only",
+        postingPolicy: "everyone",
+        botDefaultPermission: "read",
+        overrides: [],
+        readOnlyUserIds: ["bot_cold", "bot_other"],
+        noAccessUserIds: [],
+      })
+      // Implicit botDefaultPermission: "none" (no override) -> must strip bot_cold from noAccessUserIds.
+      client.setQueryData(activeNoAccessKey, {
+        channelId: "ch_no_access_only",
+        postingPolicy: "everyone",
+        botDefaultPermission: "none",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: ["bot_cold", "bot_other"],
+      })
+      // admins_only channel with normal human u_human_ro -> MUST NOT trigger hasBotState or strip readOnlyUserIds.
+      client.setQueryData(activeAdminsOnlyKey, {
+        channelId: "ch_admins_only",
+        postingPolicy: "admins_only",
+        botDefaultPermission: "read",
+        overrides: [],
+        readOnlyUserIds: ["u_human_ro"],
+        noAccessUserIds: [],
+      })
+      client.setQueryData(inactivePermKey, {
+        channelId: "ch_inactive",
+        postingPolicy: "everyone",
+        botDefaultPermission: "none",
+        overrides: [],
+        readOnlyUserIds: [],
+        noAccessUserIds: ["bot_cold"],
+      })
+      client.setQueryData(activeBanKey, {
+        serverId: "srv_1",
+        bans: [{ userId: "bot_cold", isBot: true }, { userId: "human_ban", isBot: false }],
+      })
+      client.setQueryData(activePostersKey, {
+        posters: [
+          { userId: "bot_cold", isBot: true, kind: "bot" },
+          { userId: "human_poster", isBot: false, kind: "human" },
+        ],
+      })
+
+      const unsubs = [
+        activePermKey,
+        activePermReadOnlyKey,
+        activeNoAccessKey,
+        activeAdminsOnlyKey,
+        activeBanKey,
+        activePostersKey,
+      ].map((queryKey) =>
+        new QueryObserver(client, { queryKey, staleTime: Infinity, enabled: true }).subscribe(() => undefined),
+      )
+      const invSpy = vi.spyOn(client, "invalidateQueries")
+
+      try {
+        // R4-P1-2: Normal humans in bans, admins_only channels, or explicit perm_read overrides
+        // stay a zero-work early-return and NEVER get stripped from readOnlyUserIds.
+        applyBotVisibilityTransition(registry, { userId: "human_ban", nextKind: "human", prevKind: "human" })
+        applyBotVisibilityTransition(registry, { userId: "u_human_ro", nextKind: "human", prevKind: "human" })
+        applyBotVisibilityTransition(registry, { userId: "u_human_ovr", nextKind: "human", prevKind: "human" })
+        expect(invSpy).not.toHaveBeenCalled()
+        expect(client.getQueryState(inactivePermKey)).toBeDefined()
+        expect(client.getQueryData(activeAdminsOnlyKey)).toMatchObject({ readOnlyUserIds: ["u_human_ro"] })
+        expect(client.getQueryData(activePermKey)).toMatchObject({ readOnlyUserIds: ["bot_cold", "u_human_ovr"] })
+
+        // Cold profile (absent from collections.profiles) referencing bot_cold ONLY in permissions/bans/posters
+        // MUST NOT early-return: active surfaces are synchronously scrubbed & invalidated, inactive ones removed.
+        applyBotVisibilityTransition(registry, { userId: "bot_cold", nextKind: "human" })
+
+        // Explicit override preserves bot_cold in readOnlyUserIds while masking override.kind -> "human".
+        expect(client.getQueryData(activePermKey)).toMatchObject({
+          overrides: [
+            { userId: "bot_cold", permission: "read", kind: "human" },
+            { userId: "u_human_ovr", permission: "read", kind: "human" },
+          ],
+          readOnlyUserIds: ["bot_cold", "u_human_ovr"],
+        })
+        // Implicit botDefaultPermission channels strip bot_cold cleanly.
+        expect(client.getQueryData(activePermReadOnlyKey)).toMatchObject({ readOnlyUserIds: ["bot_other"] })
+        expect(client.getQueryData(activeNoAccessKey)).toMatchObject({ noAccessUserIds: ["bot_other"] })
+        expect(client.getQueryData(activeBanKey)).toMatchObject({
+          bans: [{ userId: "bot_cold", isBot: false }, { userId: "human_ban", isBot: false }],
+        })
+        expect(client.getQueryData(activePostersKey)).toMatchObject({
+          posters: [
+            { userId: "bot_cold", isBot: false, kind: "human" },
+            { userId: "human_poster", isBot: false, kind: "human" },
+          ],
+        })
+        expect(client.getQueryState(inactivePermKey)).toBeUndefined()
+        expect(invSpy).toHaveBeenCalledWith(
+          { queryKey: activePermKey, exact: true, refetchType: "active" },
+          { cancelRefetch: true },
+        )
+        expect(invSpy).toHaveBeenCalledWith(
+          { queryKey: activeBanKey, exact: true, refetchType: "active" },
+          { cancelRefetch: true },
+        )
+        expect(invSpy).toHaveBeenCalledWith(
+          { queryKey: activePostersKey, exact: true, refetchType: "active" },
+          { cancelRefetch: true },
+        )
+      } finally {
+        invSpy.mockRestore()
+        for (const unsub of unsubs) unsub()
+        client.clear()
+      }
+    },
+  )
+
+  it(
+    "R4-P1-4: channel and server retirement prunes botTasks, removes deleted task details, and refreshes thread-only",
+    async () => {
+      const owner = await createCommunityQueryOwner("u_owner")
+      const { client, registry } = owner
+      vi.spyOn(registry, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+      await writeCommunityCollectionChanges(registry, "channels", [
+        canonicalChannelRow(channelResourceFixture({ id: "ch_del", serverId: "srv_1", name: "del", type: "text" })),
+        canonicalChannelRow(channelResourceFixture({
+          id: "th_child", serverId: "srv_1", name: "child", type: "thread", parentChannelId: "ch_del",
+        })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_srv1", serverId: "srv_1", name: "other", type: "text" })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_keep", serverId: "srv_2", name: "keep", type: "text" })),
+      ])
+
+      client.setQueryData(communityKeys.botTasks(), {
+        tasks: [
+          { id: "t1", messageId: "m_ch", channelId: "ch_del", serverId: "srv_1", participants: [] },
+          { id: "t2", messageId: "m_th", channelId: "th_child", serverId: "srv_1", participants: [] },
+          { id: "t3", messageId: "m_srv", channelId: "ch_srv1", serverId: "srv_1", participants: [] },
+          { id: "t4", messageId: "m_keep", channelId: "ch_keep", serverId: "srv_2", participants: [] },
+        ],
+      })
+      client.setQueryData(communityKeys.botTaskDetail("m_ch"), {
+        pages: [{ task: { messageId: "m_ch", channelId: "ch_del", serverId: "srv_1" } }],
+        pageParams: [null],
+      })
+      client.setQueryData(communityKeys.botTaskDetail("m_th"), {
+        pages: [{ task: { messageId: "m_th", channelId: "th_child", serverId: "srv_1" } }],
+        pageParams: [null],
+      })
+      client.setQueryData(communityKeys.botTaskDetail("m_srv"), {
+        pages: [{ task: { messageId: "m_srv", channelId: "ch_srv1", serverId: "srv_1" } }],
+        pageParams: [null],
+      })
+      const keepDetailKey = communityKeys.botTaskDetail("m_keep")
+      client.setQueryData(keepDetailKey, {
+        pages: [{
+          task: { messageId: "m_keep", channelId: "ch_keep", serverId: "srv_2" },
+          threadChannelId: "th_attached",
+          replyChannelId: "th_attached",
+        }],
+        pageParams: [null],
+      })
+
+      // 1. Channel deletion removes ch_del and its child thread tasks & open detail caches.
+      await retireBotCaches(registry, { kind: "channel", channelId: "ch_del" })
+      expect(
+        client.getQueryData<{ tasks: Array<{ messageId: string }> }>(communityKeys.botTasks())?.tasks.map(
+          (t) => t.messageId,
+        ),
+      ).toEqual(["m_srv", "m_keep"])
+      expect(client.getQueryState(communityKeys.botTaskDetail("m_ch"))).toBeUndefined()
+      expect(client.getQueryState(communityKeys.botTaskDetail("m_th"))).toBeUndefined()
+      expect(client.getQueryState(keepDetailKey)).toBeDefined()
+
+      // 2. Deleting only the attached reply thread keeps m_keep's detail query and invalidates it.
+      const invSpy = vi.spyOn(client, "invalidateQueries")
+      await retireBotCaches(registry, { kind: "channel", channelId: "th_attached" })
+      expect(client.getQueryState(keepDetailKey)).toBeDefined()
+      expect(invSpy).toHaveBeenCalledWith(
+        { queryKey: keepDetailKey, exact: true, refetchType: "active" },
+        { cancelRefetch: true },
+      )
+      invSpy.mockRestore()
+
+      // 3. Server deletion removes srv_1 tasks and detail while preserving srv_2.
+      await retireBotCaches(registry, { kind: "server", serverId: "srv_1" })
+      expect(
+        client.getQueryData<{ tasks: Array<{ messageId: string }> }>(communityKeys.botTasks())?.tasks.map(
+          (t) => t.messageId,
+        ),
+      ).toEqual(["m_keep"])
+      expect(client.getQueryState(communityKeys.botTaskDetail("m_srv"))).toBeUndefined()
+      expect(client.getQueryState(keepDetailKey)).toBeDefined()
+      client.clear()
+    },
+  )
 })

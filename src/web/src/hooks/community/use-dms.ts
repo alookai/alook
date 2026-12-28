@@ -9,7 +9,7 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
+import { patchProfilePreservingGlobalBot } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { isGroupDmConversationItem, parseCommunityDmsRead } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
@@ -35,8 +35,8 @@ const loadDms = (context: QueryFunctionContext, token: ReturnType<typeof capture
     },
     data => data.conversations.flatMap(item =>
       isGroupDmConversationItem(item)
-        ? item.memberPreviews.map(profile => communityUserProfilePatch(profile.id, profile))
-        : [communityUserProfilePatch(item.profile.id, item.profile)],
+        ? item.memberPreviews.map(profile => patchProfilePreservingGlobalBot(registry, profile.id, profile))
+        : [patchProfilePreservingGlobalBot(registry, item.profile.id, item.profile)],
     ),
     registry,
     context.signal,

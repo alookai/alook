@@ -131,6 +131,17 @@ export type AlookState = {
 type MarksWire = { marked: Array<Omit<AlookStateMarkItem, "messageId"> & { m: { id: string } }>; stale?: boolean }
 type AttentionWire = AccountAttentionSnapshot & { stale?: boolean }
 const DAY_MS = 86_400_000
+const BOT_REFRESH_REPLAY_TYPES = new Set<string>([
+  "community:presence.update",
+  "community:presence.snapshot",
+  "community:status.update",
+  "community:identity.update",
+  "community:profile.update",
+  "community:bot.runtime_snapshot",
+  "community:bot.runtime_update",
+  "community:bot.model_changed",
+  "community:machine.removed",
+])
 const opt = <T>(on: boolean, fn: () => Promise<T>) => (on ? fn() : Promise.resolve(undefined))
 const scheduleWindow = (o: AlookStateScheduleOption) => !o ? null : typeof o === "object"
   ? { from: o.from, to: o.to }
@@ -155,6 +166,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
   const loadSeqByKey = new Map<string, number>()
   const seenMentions = new Set<string>()
   const bufferedEvents: AlookStreamMessage[] = []
+  const inFlightBotRefreshes = new Set<AlookStreamMessage[]>()
 
   const isClosed = () => lifecycle === "closed"
   const ensureSignal = () =>
@@ -207,8 +219,17 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     }
     if (hint === "bots") {
       if (!includeBots) return
-      const res = await client.bots.list<{ bots: AlookStateBot[] }>({ signal })
-      return commit(g, { ...snapshot, bots: byId(res.bots) })
+      const inFlight: AlookStreamMessage[] = []
+      inFlightBotRefreshes.add(inFlight)
+      try {
+        const res = await client.bots.list<{ bots: AlookStateBot[] }>({ signal })
+        if (isStale(g)) return
+        let nextSnap: AlookStateSnapshot = { ...snapshot, bots: byId(res.bots) }
+        for (const ev of inFlight) nextSnap = applyStreamEvent(nextSnap, ev, seenMentions).state
+        return commit(g, { ...snapshot, bots: nextSnap.bots })
+      } finally {
+        inFlightBotRefreshes.delete(inFlight)
+      }
     }
     if (hint === "schedules") {
       const win = scheduleWindow(includeSchedules)
@@ -258,6 +279,9 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     let cur = base
     const hints = new Set<StateRefreshHint>()
     for (const ev of events) {
+      if (inFlightBotRefreshes.size > 0 && BOT_REFRESH_REPLAY_TYPES.has(ev.type)) {
+        for (const buf of inFlightBotRefreshes) buf.push(ev)
+      }
       const res = applyStreamEvent(cur, ev, seenMentions)
       cur = res.state
       if (res.refresh) hints.add(res.refresh)
@@ -460,6 +484,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       dirtyRefreshes.clear()
       hydratingSeq = null
       bufferedEvents.length = 0
+      inFlightBotRefreshes.clear()
       unsubStream?.()
       unsubStream = null
       stream.close()

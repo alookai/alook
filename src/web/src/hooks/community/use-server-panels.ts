@@ -7,7 +7,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { useQuery,useQueryClient,useMutationState,keepPreviousData,type UseQueryResult } from "@tanstack/react-query"
 import { webSdk } from "@/lib/alook-sdk"
-import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
+import { patchProfilePreservingGlobalBot, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
@@ -69,7 +69,9 @@ export const invitesQueryFn = (serverId: string) => async (context: QueryFunctio
       .then((value) => CommunityInvitesReadSchema.parse(value)),
     value => {
       if (value.serverId !== serverId || value.resources.viewerId !== original.registry!.accountId) throw new Error("Invite resource scope mismatch")
-      return value.resources.profiles.map(profile => communityUserProfilePatch(profile.id, profile))
+      return value.resources.profiles.map((profile) =>
+        patchProfilePreservingGlobalBot(original.registry, profile.id, profile),
+      )
     }, original.registry, context.signal, original,
   )
   const invites: InviteResourceRow[] = data.invites.map((i) => ({

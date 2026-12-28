@@ -8,7 +8,11 @@ import { takeMessageIdsForAccessScope } from "./message-access-scope"
 import { clearLastChannel, getLastChannel } from "@/lib/community/navigation/last-channel"
 import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { pruneSidebarFollowingBots, retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
+import {
+  pruneBotTasksForMessage,
+  pruneSidebarFollowingBots,
+  retireBotCaches,
+} from "@/lib/community/bots/bot-cache-lifecycle"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
 
 function pruneInboxCaches(
@@ -291,6 +295,7 @@ export function purgeCommunityChannel(registry: CommunityDbRegistry, channelId: 
 
 export function purgeCommunityForumPost(registry: CommunityDbRegistry, unit: { childChannelId: string; openerMessageId: string; serverId?: string }, options?: { queries?: ReadonlySet<Query>; assertView?: () => void }) {
   void registry.retireAuxiliaryDisk([{ kind: "message", id: unit.openerMessageId }]).catch(error => console.error("Message cache retirement failed", error))
+  pruneBotTasksForMessage(registry.queryClient, unit.openerMessageId)
   for (const key of [communityKeys.messageMarked(unit.openerMessageId), communityKeys.reactionDetails(unit.openerMessageId)]) {
     const query = registry.queryClient.getQueryCache().find({ queryKey: key, exact: true })
     void query?.cancel({ revert: false })

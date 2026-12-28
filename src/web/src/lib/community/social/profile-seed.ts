@@ -249,16 +249,8 @@ export function writeCommunityProfilePatches(
 export function patchProfilePreservingGlobalBot(
   registry: CommunityDbRegistry | null | undefined,
   id: string,
-  incoming: {
-    name?: string
-    discriminator?: string
-    avatar?: string | null
-    image?: string | null
-    avatarVersion?: number
-    bannerColor?: string | null
-    kind?: "human" | "bot"
-  },
-  buildFullPatch: () => CommunityProfilePatch,
+  incoming: CommunityUserProfileSeed & { image?: string | null },
+  buildFullPatch: () => CommunityProfilePatch = () => communityUserProfilePatch(id, incoming),
   preserve = true,
 ): CommunityProfilePatch {
   const existing = registry?.collections.profiles.get(id)
