@@ -27,6 +27,9 @@ vi.mock("@/hooks/use-hydrated-client", () => ({
 vi.mock("@/lib/community-db/projections", () => ({
   useOptionalCommunityDbRegistry: () => mocks.registry,
 }))
+vi.mock("../shell-overlays-bundle", async () => ({
+  MachineQuotaCard: (await import("@/components/community/bots/bot-quota-summary")).MachineQuotaCard,
+}))
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
   TooltipTrigger: ({ render: triggerRender, children }: { render?: ReactNode; children?: ReactNode }) => triggerRender ?? children ?? null,
@@ -304,7 +307,9 @@ describe("GentleRemindersRailAlert", () => {
     // Click opens real Popover with real MachineQuotaCard elements
     fireEvent.click(trigger)
     const popover = await screen.findByTestId(tid.serverRailGentleRemindersPopover)
-    expect(popover.querySelectorAll("[data-quota-backend]")).toHaveLength(2)
+    await waitFor(() => {
+      expect(popover.querySelectorAll("[data-quota-backend]")).toHaveLength(2)
+    })
     expect(popover.querySelectorAll("[data-quota-ring]")).toHaveLength(3)
     // Dual-window Claude card shows 2% left headline (not 60% weekly!)
     const claudeCard = popover.querySelector('[data-quota-backend="claude"]')

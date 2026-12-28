@@ -2,17 +2,24 @@
 
 import { useState } from "react"
 import { ArrowRight, Gauge } from "@/components/icons/lucide"
-import { MachineQuotaCard } from "@/components/community/bots/bot-quota-summary"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useRailGentleReminders } from "@/lib/community/rail/gentle-reminders"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { tid } from "@/lib/community/testids"
 import { useCommunityPreviewNavigation } from "../community-preview-navigation"
+
+const LazyMachineQuotaCard = createPreloadableLazy(
+  () => import("../shell-overlays-bundle").then((m) => m.MachineQuotaCard),
+  undefined,
+  { label: "usage summary" },
+).Component
 
 export function GentleRemindersRailAlert({
   onNavigate,
@@ -113,7 +120,11 @@ export function GentleRemindersRailAlert({
                   Dismiss
                 </button>
               </div>
-              <MachineQuotaCard
+              <LazyMachineQuotaCard
+                loadControl={{
+                  active: open,
+                  fallback: <Skeleton className="h-24 w-full rounded-xl" />,
+                }}
                 entry={item.quotaEntry}
                 headlineLimitOverride={item.triggeringLimit}
                 hideHistory

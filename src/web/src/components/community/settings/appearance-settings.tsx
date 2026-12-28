@@ -1,6 +1,6 @@
 "use client"
 
-import type { CSSProperties } from "react"
+import { memo, type CSSProperties } from "react"
 import { flushSync } from "react-dom"
 import { Monitor, Moon, Sun } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
@@ -74,167 +74,216 @@ function buildModeSwatchSpec(
   }
 }
 
-export function AppearanceSettings() {
+function AppearanceThemeModeSection({
+  mounted,
+  activePreset,
+  activeStyle,
+}: {
+  mounted: boolean
+  activePreset: PersonalPalettePresetId
+  activeStyle: PersonalStylePack
+}) {
   const { theme, resolvedTheme, setTheme } = useTheme()
-  const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
-  const personal = usePersonalAppearance()
-  const mounted = useHydratedClient()
   const active = mounted ? (theme ?? "system") : undefined
-  const activeStyle = mounted ? personal.stylePack : "technostalgia"
-  const activePreset = mounted ? personal.preset : "cobalt"
-  const activeScaleId: TextScaleId = mounted ? scaleId : "default"
-
   const lightSwatch = buildModeSwatchSpec(activePreset, "light", activeStyle)
   const darkSwatch = buildModeSwatchSpec(activePreset, "dark", activeStyle)
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* 1. Theme — 3 Mode tiles reusing shared ThemePackSwatch (System 50/50 split | Light | Dark) */}
-      <FieldSet className="min-w-0 space-y-2">
-        <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
-          Theme
-        </FieldLegend>
-        <div className={styles.modeGrid}>
-          {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+    <FieldSet className="min-w-0 space-y-2">
+      <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
+        Theme
+      </FieldLegend>
+      <div className={styles.modeGrid}>
+        {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={active === value}
+            onClick={(event) => {
+              if (value === active) return
+              const currentMode =
+                resolvedTheme === "dark" || resolvedTheme === "light"
+                  ? resolvedTheme
+                  : readCurrentRootThemeMode()
+              const nextMode = resolveEffectiveThemeMode(value)
+              runThemeRippleTransition({
+                nextMode,
+                currentMode,
+                origin: event,
+                apply: () => setTheme(value),
+              })
+            }}
+            className={cn(
+              styles.tileCard,
+              "focus-visible:outline-none",
+            )}
+          >
+            {value === "system" ? (
+              <ThemePackSwatch swatch={lightSwatch} splitRight={darkSwatch} />
+            ) : (
+              <ThemePackSwatch swatch={value === "light" ? lightSwatch : darkSwatch} />
+            )}
+            <span className={styles.modeLabel}>
+              <Icon aria-hidden="true" className="size-3.5" />
+              <span>{label}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </FieldSet>
+  )
+}
+
+const AppearancePaletteSection = memo(function AppearancePaletteSection({
+  activePreset,
+  activeStyle,
+}: {
+  activePreset: PersonalPalettePresetId
+  activeStyle: PersonalStylePack
+}) {
+  return (
+    <FieldSet className="min-w-0 space-y-2">
+      <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
+        Palette
+      </FieldLegend>
+      <div role="radiogroup" aria-label="Color palette" className={styles.paletteGrid}>
+        {PERSONAL_PALETTE_SPECIMENS.map((specimen) => {
+          const selected = activePreset === specimen.id
+          const lightColors = getPresetSwatchColors(specimen.id, "light", activeStyle)
+          const darkColors = getPresetSwatchColors(specimen.id, "dark", activeStyle)
+          const orbVars = {
+            "--orb-light": lightColors.primary,
+            "--orb-dark": darkColors.primary,
+          } as CSSProperties
+          return (
             <button
-              key={value}
+              key={specimen.id}
               type="button"
-              aria-pressed={active === value}
-              onClick={(event) => {
-                if (value === active) return
-                const currentMode =
-                  resolvedTheme === "dark" || resolvedTheme === "light"
-                    ? resolvedTheme
-                    : readCurrentRootThemeMode()
-                const nextMode = resolveEffectiveThemeMode(value)
-                runThemeRippleTransition({
-                  nextMode,
-                  currentMode,
-                  origin: event,
-                  apply: () => setTheme(value),
+              role="radio"
+              aria-checked={selected}
+              data-testid={tid.appearancePresetOption(specimen.id)}
+              onClick={() => {
+                if (selected) return
+                flushSync(() => {
+                  updatePersonalAppearance({ preset: specimen.id })
+                })
+                flushSync(() => {
+                  syncThemeColorToVisibleBackground()
                 })
               }}
+              style={orbVars}
               className={cn(
                 styles.tileCard,
+                styles.paletteCard,
                 "focus-visible:outline-none",
               )}
             >
-              {value === "system" ? (
-                <ThemePackSwatch swatch={lightSwatch} splitRight={darkSwatch} />
-              ) : (
-                <ThemePackSwatch swatch={value === "light" ? lightSwatch : darkSwatch} />
-              )}
-              <span className={styles.modeLabel}>
-                <Icon aria-hidden="true" className="size-3.5" />
-                <span>{label}</span>
+              <span aria-hidden="true" className={styles.orbPair}>
+                <span className={cn(styles.orb, styles.orbLight)} />
+                <span className={cn(styles.orb, styles.orbDark)} />
               </span>
+              <span className={styles.paletteName}>{specimen.label}</span>
             </button>
-          ))}
-        </div>
-      </FieldSet>
+          )
+        })}
+      </div>
+    </FieldSet>
+  )
+})
+
+const AppearanceSettingsForm = memo(function AppearanceSettingsForm({
+  mounted,
+  activeStyle,
+}: {
+  mounted: boolean
+  activeStyle: PersonalStylePack
+}) {
+  const { scaleId, setScaleId, options: textScaleOptions } = useTextScale()
+  const activeScaleId: TextScaleId = mounted ? scaleId : "default"
+
+  return (
+    <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
+        <Label id="appearance-text-size-label">Text size</Label>
+        <Tabs
+          value={activeScaleId}
+          onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
+          className="max-sm:w-full"
+        >
+          <TabsList
+            size="sm"
+            aria-labelledby="appearance-text-size-label"
+            className="max-sm:w-full max-sm:justify-between max-sm:gap-0"
+          >
+            {textScaleOptions.map((option) => (
+              <TabsTrigger
+                key={option.id}
+                value={option.id}
+                className="max-sm:flex-auto max-sm:group-data-[size=sm]/tabs-list:px-1"
+              >
+                {option.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+
+      <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
+        <Label id="appearance-style-label">Style</Label>
+        <Tabs
+          value={activeStyle}
+          onValueChange={(nextValue) => {
+            flushSync(() => {
+              updatePersonalAppearance({ stylePack: nextValue as PersonalStylePack })
+            })
+            flushSync(() => {
+              syncThemeColorToVisibleBackground()
+            })
+          }}
+        >
+          <TabsList size="sm" aria-labelledby="appearance-style-label">
+            {STYLE_OPTIONS.map((option) => (
+              <TabsTrigger
+                key={option.id}
+                value={option.id}
+                data-testid={tid.appearanceStyleOption(option.id)}
+              >
+                {option.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+    </Card>
+  )
+})
+
+export function AppearanceSettings() {
+  const personal = usePersonalAppearance()
+  const mounted = useHydratedClient()
+  const activeStyle = mounted ? personal.stylePack : "technostalgia"
+  const activePreset = mounted ? personal.preset : "cobalt"
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* 1. Theme — isolated from TabsIndicator so mode switches skip sync layout reads */}
+      <AppearanceThemeModeSection
+        mounted={mounted}
+        activePreset={activePreset}
+        activeStyle={activeStyle}
+      />
 
       {/* 2. Palette — 6 dual-orb OKLCH cards */}
-      <FieldSet className="min-w-0 space-y-2">
-        <FieldLegend variant="label" className="mb-2 text-xs font-normal text-muted-foreground">
-          Palette
-        </FieldLegend>
-        <div role="radiogroup" aria-label="Color palette" className={styles.paletteGrid}>
-          {PERSONAL_PALETTE_SPECIMENS.map((specimen) => {
-            const selected = activePreset === specimen.id
-            const lightColors = getPresetSwatchColors(specimen.id, "light", activeStyle)
-            const darkColors = getPresetSwatchColors(specimen.id, "dark", activeStyle)
-            const orbVars = {
-              "--orb-light": lightColors.primary,
-              "--orb-dark": darkColors.primary,
-            } as CSSProperties
-            return (
-              <button
-                key={specimen.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-testid={tid.appearancePresetOption(specimen.id)}
-                onClick={() => {
-                  if (selected) return
-                  flushSync(() => {
-                    updatePersonalAppearance({ preset: specimen.id })
-                  })
-                  flushSync(() => {
-                    syncThemeColorToVisibleBackground()
-                  })
-                }}
-                style={orbVars}
-                className={cn(
-                  styles.tileCard,
-                  styles.paletteCard,
-                  "focus-visible:outline-none",
-                )}
-              >
-                <span aria-hidden="true" className={styles.orbPair}>
-                  <span className={cn(styles.orb, styles.orbLight)} />
-                  <span className={cn(styles.orb, styles.orbDark)} />
-                </span>
-                <span className={styles.paletteName}>{specimen.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </FieldSet>
+      <AppearancePaletteSection
+        activePreset={activePreset}
+        activeStyle={activeStyle}
+      />
 
       {/* 3. Settings Form — grouped Technostalgia panel without internal hairlines */}
-      <Card className="gap-0 bg-card/40 py-1.5" data-slot="appearance-settings-group">
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
-          <Label id="appearance-text-size-label">Text size</Label>
-          <Tabs
-            value={activeScaleId}
-            onValueChange={(nextValue) => setScaleId(nextValue as TextScaleId)}
-            className="max-sm:w-full"
-          >
-            <TabsList
-              size="sm"
-              aria-labelledby="appearance-text-size-label"
-              className="max-sm:w-full max-sm:justify-between max-sm:gap-0"
-            >
-              {textScaleOptions.map((option) => (
-                <TabsTrigger
-                  key={option.id}
-                  value={option.id}
-                  className="max-sm:flex-auto max-sm:group-data-[size=sm]/tabs-list:px-1"
-                >
-                  {option.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-
-        <div className="flex min-h-12 flex-wrap items-center justify-between gap-3 px-2.5 py-2 sm:px-4">
-          <Label id="appearance-style-label">Style</Label>
-          <Tabs
-            value={activeStyle}
-            onValueChange={(nextValue) => {
-              flushSync(() => {
-                updatePersonalAppearance({ stylePack: nextValue as PersonalStylePack })
-              })
-              flushSync(() => {
-                syncThemeColorToVisibleBackground()
-              })
-            }}
-          >
-            <TabsList size="sm" aria-labelledby="appearance-style-label">
-              {STYLE_OPTIONS.map((option) => (
-                <TabsTrigger
-                  key={option.id}
-                  value={option.id}
-                  data-testid={tid.appearanceStyleOption(option.id)}
-                >
-                  {option.label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        </div>
-      </Card>
+      <AppearanceSettingsForm
+        mounted={mounted}
+        activeStyle={activeStyle}
+      />
     </div>
   )
 }

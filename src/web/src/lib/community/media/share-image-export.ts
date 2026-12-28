@@ -1,8 +1,9 @@
 import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
 import { canWriteWebClipboardImage, writePngBlobToWebClipboard } from "@/lib/clipboard"
-import { ShareImageSessionBudgetError, ShareImageSessionError } from "@/lib/community/media/share-image-session"
+import { ShareImageSessionBudgetError, ShareImageSessionError } from "./share-image-errors"
+import { DESKTOP_CLIPBOARD_MAX_BYTES } from "@/lib/transfer/capabilities"
 
-export const DESKTOP_CLIPBOARD_MAX_BYTES = 10 * 1024 * 1024
+export { DESKTOP_CLIPBOARD_MAX_BYTES }
 
 const BASE64_CHUNK_BYTES = 0x8000
 

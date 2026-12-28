@@ -145,6 +145,25 @@ export function useDeferredVirtualizerScrollElement<T extends Element>(
 }
 
 /**
+ * Starts a virtualizer at a smaller initial overscan on Frame 1 so mount work
+ * stays bounded, then warms to the steady overscan on the next animation frame.
+ */
+export function useStagedVirtualizerOverscan(
+  initialOverscan: number,
+  settledOverscan: number,
+): number {
+  const [overscan, setOverscan] = useState(() => (
+    typeof requestAnimationFrame === "function" ? initialOverscan : settledOverscan
+  ))
+  useEffect(() => {
+    if (overscan >= settledOverscan || typeof requestAnimationFrame !== "function") return
+    const rafId = requestAnimationFrame(() => setOverscan(settledOverscan))
+    return () => cancelAnimationFrame(rafId)
+  }, [overscan, settledOverscan])
+  return overscan
+}
+
+/**
  * Re-measures a virtualizer after an in-place item reorder (e.g. pinning or
  * unpinning a DM) so cached item positions update immediately without forcing
  * an extra measure pass on initial mount.

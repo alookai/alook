@@ -21,8 +21,12 @@ import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("./message-rich-blocks-bundle", async () => ({
+  BotApprovalCard: (await import("../social/bot-approval-card")).BotApprovalCard,
+  BotCreationRequestCard: (await import("../social/bot-creation-request-card")).BotCreationRequestCard,
+  ServerSetupRequestCard: (await import("../social/server-setup-request-card")).ServerSetupRequestCard,
   BotTriggerRequestCard: (await import("../social/bot-trigger-request-card")).BotTriggerRequestCard,
   LiveEmailSendApprovalCard: (await import("../social/email-send-approval-card")).LiveEmailSendApprovalCard,
+  DecisionCard: (await import("./decision-card")).DecisionCard,
 }))
 
 beforeAll(async () => {

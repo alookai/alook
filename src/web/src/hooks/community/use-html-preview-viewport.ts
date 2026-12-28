@@ -15,6 +15,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
+import { isThemeViewTransitionActive } from "@/lib/theme/registry-core"
 import { trackPreviewResize } from "./html-preview-reading-anchor"
 
 const MIN_HTML_PREVIEW_HEIGHT = 80
@@ -807,12 +808,31 @@ export function useHtmlPreviewBridge({
 
   useEffect(() => {
     if (!active || !frameListeningRef.current) return
-    postTheme()
-    const themeFrame = requestAnimationFrame(postTheme)
-    const onPackChange = () => postTheme()
+    let pendingFrame: number | null = null
+    const schedulePostTheme = () => {
+      if (pendingFrame !== null) return
+      if (typeof requestAnimationFrame !== "function") {
+        postTheme()
+        return
+      }
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = null
+        postTheme()
+      })
+    }
+    if (isThemeViewTransitionActive()) {
+      schedulePostTheme()
+    } else {
+      postTheme()
+      schedulePostTheme()
+    }
+    const onPackChange = () => {
+      if (isThemeViewTransitionActive()) schedulePostTheme()
+      else postTheme()
+    }
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     return () => {
-      cancelAnimationFrame(themeFrame)
+      if (pendingFrame !== null) cancelAnimationFrame(pendingFrame)
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
   }, [active, resolvedTheme, themeRevisionKey, fontSheet, postTheme])

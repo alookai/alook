@@ -5,6 +5,9 @@ import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
 import {
   THEME_PACK_CHANGE_EVENT,
+  invalidateThemeColorCache,
+  isThemeViewTransitionActive,
+  onThemeViewTransitionSettled,
   syncThemeColorToVisibleBackground,
 } from "@/lib/theme/registry-core";
 
@@ -17,6 +20,22 @@ function isThemeRelevantHeadNode(node: Node): boolean {
   if (tag === "STYLE") return true
   if (tag === "LINK") return node.getAttribute("rel")?.toLowerCase() === "stylesheet"
   return false
+}
+
+function isStylesheetHeadNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false
+  if (node.tagName === "STYLE") return true
+  return node.tagName === "LINK" && node.getAttribute("rel")?.toLowerCase() === "stylesheet"
+}
+
+function shouldInvalidateCacheForMutation(record: MutationRecord): boolean {
+  if (record.target === document.head) {
+    for (const node of record.addedNodes) if (isStylesheetHeadNode(node)) return true
+    for (const node of record.removedNodes) if (isStylesheetHeadNode(node)) return true
+    return false
+  }
+  return record.target instanceof Element && record.target.parentNode === document.head
+    && isStylesheetHeadNode(record.target)
 }
 
 function shouldSyncForMutation(record: MutationRecord): boolean {
@@ -40,21 +59,40 @@ export function ThemeColorSync() {
     if (!resolvedTheme) return;
 
     let frame: number | null = null;
+    let deferredDuringTransition = false;
     let observer: MutationObserver | null = null;
     const scheduleSync = () => {
+      if (isThemeViewTransitionActive()) {
+        deferredDuringTransition = true;
+        return;
+      }
+      deferredDuringTransition = false;
       if (frame !== null) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         frame = null;
+        if (isThemeViewTransitionActive()) {
+          deferredDuringTransition = true;
+          return;
+        }
         syncThemeColorToVisibleBackground();
         observer?.takeRecords();
       });
     };
+
+    const unsubscribeSettled = onThemeViewTransitionSettled(() => {
+      if (!deferredDuringTransition) return;
+      deferredDuringTransition = false;
+      scheduleSync();
+    });
 
     scheduleSync();
     window.addEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
     window.addEventListener("alook:theme-surface-change", scheduleSync);
 
     observer = new MutationObserver((records) => {
+      if (records.some(shouldInvalidateCacheForMutation)) {
+        invalidateThemeColorCache();
+      }
       if (records.some(shouldSyncForMutation)) {
         scheduleSync();
       }
@@ -86,6 +124,7 @@ export function ThemeColorSync() {
     }
 
     return () => {
+      unsubscribeSettled();
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
       window.removeEventListener("alook:theme-surface-change", scheduleSync);
       observer.disconnect();

@@ -4,7 +4,11 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { ListChevronsUpDown } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
+import {
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  observeCommunityVirtualizerRectFromResizeObserver,
+  useStagedVirtualizerOverscan,
+} from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
 import { MESSAGE_ROWS_ATTR } from "@/lib/community/navigation/conversation-dom-contract"
 import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
@@ -19,6 +23,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useSuppressHydratedSkeleton } from "@/hooks/use-pending-skeleton-host"
 
+const INITIAL_OVERSCAN = 2
 const OVERSCAN = 8
 const FORUM_LIST_SPACING_CLASS = "p-0"
 type Props = {
@@ -138,12 +143,15 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     setPositionReady(true)
   }, [])
   const getItemKey = useCallback((index: number) => posts[index]?.id ?? index, [posts])
+  const overscan = useStagedVirtualizerOverscan(INITIAL_OVERSCAN, OVERSCAN)
   const initializePosition = useCallback((native: Virtualizer<HTMLDivElement, Element>) => {
     const current = postsRef.current
     if (initialized.current || !current.length || native.options.count !== current.length
       || current.some((post, index) => native.options.getItemKey(index) !== post.id)) return
     initialized.current = true
-    native.scrollToIndex(0, { align: "start" })
+    if ((native.scrollOffset ?? 0) !== 0 || (scrollRef.current?.scrollTop ?? 0) !== 0) {
+      native.scrollToIndex(0, { align: "start" })
+    }
   }, [])
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
@@ -151,6 +159,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
     directDomUpdatesMode: "position",
     count: posts.length,
     getScrollElement: () => scrollRef.current,
+    observeElementRect: observeCommunityVirtualizerRectFromResizeObserver,
     estimateSize: () => 128,
     measureElement: (element, entry, instance) => {
       const index = instance.indexFromElement(element)
@@ -171,7 +180,7 @@ function ForumPostListOwner({ posts, loading, tag, hasSearchQuery = false, readO
       return cached && cached > 0 ? cached : instance.options.estimateSize(index)
     },
     getItemKey,
-    overscan: OVERSCAN,
+    overscan,
     initialRect: { width: 0, height: 800 },
     onChange: native => { initializePosition(native); inspectPosition(native) },
   })

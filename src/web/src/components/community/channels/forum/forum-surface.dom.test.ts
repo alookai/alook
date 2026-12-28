@@ -127,7 +127,7 @@ describe("ForumSurface generic read-row adapter", () => {
     Object.assign(mocks.read, { error: null, isFetching: false, retrying: false })
   })
 
-  it("projects canonical opener candidates and binds only the list viewport", () => {
+  it("projects canonical opener candidates and binds only the list viewport without re-rendering", () => {
     const rendered = render(React.createElement(ForumSurface, {
       serverId: "server-1",
       forumChannelId: "forum-1",
@@ -135,7 +135,10 @@ describe("ForumSurface generic read-row adapter", () => {
       onOpenPost: vi.fn(),
     }))
 
-    expect(mocks.observe).toHaveBeenLastCalledWith({
+    const observeCall = mocks.observe.mock.calls.at(-1)?.[0] as {
+      scrollRootEl: { get: () => HTMLElement | null; subscribe: (fn: () => void) => { unsubscribe: () => void } }
+    }
+    expect(observeCall).toEqual({
       channelId: "forum-1",
       messages: [{
         id: "opener-a",
@@ -143,21 +146,25 @@ describe("ForumSurface generic read-row adapter", () => {
         authorId: "alice",
         createdAt: "2026-08-27T01:00:00.000Z",
       }],
-      scrollRootEl: null,
+      scrollRootEl: expect.objectContaining({ get: expect.any(Function), subscribe: expect.any(Function) }),
       snapshotStatus: "ready",
       feedStatus: "ready",
       tailAttached: true,
       confirmedSeq: 2,
       catchUp: expect.any(Function),
     })
+    expect(observeCall.scrollRootEl.get()).toBeNull()
 
+    const onScrollRootChange = vi.fn()
+    const sub = observeCall.scrollRootEl.subscribe(onScrollRootChange)
+    const renderCountBeforeAttach = vi.mocked(ForumView).mock.calls.length
     const root = {} as HTMLDivElement
     const viewProps = vi.mocked(ForumView).mock.calls.at(-1)![0]
     act(() => viewProps.onScrollRoot?.(root))
-    expect(mocks.observe).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "forum-1",
-      scrollRootEl: root,
-    }))
+    expect(observeCall.scrollRootEl.get()).toBe(root)
+    expect(onScrollRootChange).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(ForumView).mock.calls.length).toBe(renderCountBeforeAttach)
+    sub.unsubscribe()
 
     rendered.unmount()
   })

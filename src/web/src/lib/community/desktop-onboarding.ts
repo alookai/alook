@@ -11,7 +11,6 @@ import { isValidAnalyticsSlug, type AnalyticsEventOutcome } from "@alook/shared/
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
-import { randomBotName } from "./bots/bot-random-name"
 import { normalizeRuntimes } from "./bots/machines"
 import { compactRuntimeLabel } from "./bots/runtime-label"
 import {
@@ -106,6 +105,8 @@ export async function initializeDesktopOnboardingButler({
   if (!progress.botId) {
     let created: { bot?: { id?: string | null } | null; dmId?: string | null }
     try {
+      const { randomBotName } = await import("./bots/bot-random-name")
+      if (isAborted?.()) return null
       created = await createBot({
         name: randomBotName(),
         description: MANUAL_BUTLER_BIO,

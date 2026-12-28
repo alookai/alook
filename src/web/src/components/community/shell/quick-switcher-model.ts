@@ -105,22 +105,53 @@ export type FuzzyMatchResult = {
   indices: number[]
 }
 
-export function fuzzyMatchField(text: string, token: string): FuzzyMatchResult | null {
-  if (!token) return null
-  const lower = text.toLowerCase()
+type PreparedQuickSwitcherItem = {
+  readonly labelLower: string
+  readonly subtitleLower: string
+  readonly parentLower: string
+  readonly keywordsLower: string
+}
+
+const preparedItemCache = new WeakMap<QuickSwitcherItem, PreparedQuickSwitcherItem>()
+
+function getPreparedItem(item: QuickSwitcherItem): PreparedQuickSwitcherItem {
+  const cached = preparedItemCache.get(item)
+  if (cached) return cached
+  const prepared: PreparedQuickSwitcherItem = {
+    labelLower: item.label.toLowerCase(),
+    subtitleLower: item.subtitle ? item.subtitle.toLowerCase() : "",
+    parentLower: item.parentChannelName ? item.parentChannelName.toLowerCase() : "",
+    keywordsLower: item.keywords ? item.keywords.toLowerCase() : "",
+  }
+  preparedItemCache.set(item, prepared)
+  return prepared
+}
+
+function scoreLowerField(
+  text: string,
+  lower: string,
+  token: string,
+  outIndices?: number[],
+): number {
+  if (!token) return -1
   if (lower === token) {
-    return { score: 120, indices: Array.from({ length: text.length }, (_, i) => i) }
+    if (outIndices) {
+      for (let i = 0; i < text.length; i++) outIndices.push(i)
+    }
+    return 120
   }
   const subIdx = lower.indexOf(token)
   if (subIdx >= 0) {
-    const indices = Array.from({ length: token.length }, (_, i) => subIdx + i)
-    if (subIdx === 0) return { score: 96, indices }
-    if (isWordBoundary(text, subIdx)) return { score: 84, indices }
-    return { score: 72 - Math.min(subIdx, 18), indices }
+    if (outIndices) {
+      for (let i = 0; i < token.length; i++) outIndices.push(subIdx + i)
+    }
+    if (subIdx === 0) return 96
+    if (isWordBoundary(text, subIdx)) return 84
+    return 72 - Math.min(subIdx, 18)
   }
 
-  const indices: number[] = []
   let searchFrom = 0
+  let prevPick = -1
   let score = 36
   let consecutive = 0
   let boundaryHits = 0
@@ -138,15 +169,15 @@ export function fuzzyMatchField(text: string, token: string): FuzzyMatchResult |
       }
     }
     const pick = boundaryHit >= 0 ? boundaryHit : found
-    if (pick < 0) return null
+    if (pick < 0) return -1
 
-    if (indices.length > 0 && pick === indices[indices.length - 1]! + 1) {
+    if (prevPick >= 0 && pick === prevPick + 1) {
       consecutive += 1
       score += 6 + Math.min(consecutive * 2, 10)
     } else {
       consecutive = 0
-      if (indices.length > 0) {
-        score -= Math.min(pick - indices[indices.length - 1]! - 1, 6)
+      if (prevPick >= 0) {
+        score -= Math.min(pick - prevPick - 1, 6)
       }
     }
     if (isWordBoundary(text, pick)) {
@@ -154,23 +185,31 @@ export function fuzzyMatchField(text: string, token: string): FuzzyMatchResult |
       score += 10
     }
     if (pick === 0) score += 8
-    indices.push(pick)
+    outIndices?.push(pick)
+    prevPick = pick
     searchFrom = pick + 1
   }
 
   if (token.length >= 3 && boundaryHits < Math.ceil(token.length / 2)) {
-    return null
+    return -1
   }
 
-  return { score: Math.max(12, score), indices }
+  return Math.max(12, score)
+}
+
+export function fuzzyMatchField(text: string, token: string): FuzzyMatchResult | null {
+  if (!token) return null
+  const indices: number[] = []
+  const score = scoreLowerField(text, text.toLowerCase(), token, indices)
+  return score >= 0 ? { score, indices } : null
 }
 
 function isChannelLikeKind(kind: QuickSwitcherItemKind): boolean {
   return kind === "channel" || kind === "forum" || kind === "thread"
 }
 
-function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
-  const { raw, normalized, tokens, sigil } = parsed
+function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery, rawLower: string, isNumericHandle: boolean): number {
+  const { tokens, sigil } = parsed
   if (tokens.length === 0) {
     if (sigil === "channel") {
       return isChannelLikeKind(item.kind) ? 50 : -1
@@ -181,38 +220,53 @@ function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
     return 0
   }
 
-  const rawLower = raw.toLowerCase()
-  const keywords = item.keywords ?? ""
-  const handleMatch =
-    raw.startsWith("#")
-    && /^\d{1,4}$/.test(normalized)
-    && keywords.toLowerCase().includes(rawLower)
-
-  if (handleMatch) return 98
-
-  const fields: Array<{ text: string; weight: number }> = [
-    { text: item.label, weight: 1.0 },
-    ...(item.subtitle ? [{ text: item.subtitle, weight: 0.65 }] : []),
-    ...(item.parentChannelName ? [{ text: item.parentChannelName, weight: 0.6 }] : []),
-    ...(keywords ? [{ text: keywords, weight: 0.55 }] : []),
-  ]
+  const prepared = getPreparedItem(item)
+  if (isNumericHandle && prepared.keywordsLower.includes(rawLower)) return 98
 
   let totalScore = 0
   let labelTokenHits = 0
 
-  for (const token of tokens) {
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const token = tokens[ti]!
     let bestTokenScore = -1
     let matchedLabel = false
-    for (let i = 0; i < fields.length; i++) {
-      const field = fields[i]!
-      const res = fuzzyMatchField(field.text, token)
-      if (!res) continue
-      const weighted = res.score * field.weight
-      if (weighted > bestTokenScore) {
-        bestTokenScore = weighted
-        matchedLabel = i === 0
+
+    const labelScore = scoreLowerField(item.label, prepared.labelLower, token)
+    if (labelScore >= 0) {
+      bestTokenScore = labelScore
+      matchedLabel = true
+    }
+    if (item.subtitle) {
+      const subScore = scoreLowerField(item.subtitle, prepared.subtitleLower, token)
+      if (subScore >= 0) {
+        const weighted = subScore * 0.65
+        if (weighted > bestTokenScore) {
+          bestTokenScore = weighted
+          matchedLabel = false
+        }
       }
     }
+    if (item.parentChannelName) {
+      const parentScore = scoreLowerField(item.parentChannelName, prepared.parentLower, token)
+      if (parentScore >= 0) {
+        const weighted = parentScore * 0.6
+        if (weighted > bestTokenScore) {
+          bestTokenScore = weighted
+          matchedLabel = false
+        }
+      }
+    }
+    if (item.keywords) {
+      const kwScore = scoreLowerField(item.keywords, prepared.keywordsLower, token)
+      if (kwScore >= 0) {
+        const weighted = kwScore * 0.55
+        if (weighted > bestTokenScore) {
+          bestTokenScore = weighted
+          matchedLabel = false
+        }
+      }
+    }
+
     if (bestTokenScore < 0) return -1
     totalScore += bestTokenScore
     if (matchedLabel) labelTokenHits += 1
@@ -232,43 +286,67 @@ function scoreItem(item: QuickSwitcherItem, parsed: ParsedQuery): number {
   return score
 }
 
+function insertTopK<T>(top: T[], candidate: T, limit: number, compare: (a: T, b: T) => number): void {
+  if (limit <= 0) return
+  if (top.length === limit && compare(candidate, top[limit - 1]!) >= 0) return
+  let lo = 0
+  let hi = top.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (compare(candidate, top[mid]!) < 0) hi = mid
+    else lo = mid + 1
+  }
+  top.splice(lo, 0, candidate)
+  if (top.length > limit) top.pop()
+}
+
+function compareUnvisitedItems(a: QuickSwitcherItem, b: QuickSwitcherItem): number {
+  return (b.recentAt ?? 0) - (a.recentAt ?? 0)
+    || FALLBACK_KIND_PRIORITY[a.kind] - FALLBACK_KIND_PRIORITY[b.kind]
+    || a.label.localeCompare(b.label)
+}
+
+function compareScoredEntries(
+  a: { item: QuickSwitcherItem; score: number },
+  b: { item: QuickSwitcherItem; score: number },
+): number {
+  return b.score - a.score
+    || (a.item.visitedRank ?? Number.POSITIVE_INFINITY) - (b.item.visitedRank ?? Number.POSITIVE_INFINITY)
+    || (b.item.recentAt ?? 0) - (a.item.recentAt ?? 0)
+    || a.item.label.localeCompare(b.item.label)
+}
+
 export function filterQuickSwitcherItems(
   items: readonly QuickSwitcherItem[],
   rawQuery: string,
 ): QuickSwitcherItem[] {
   const parsed = parseQuickSwitcherQuery(rawQuery)
   if (!parsed.raw) {
-    const visited: QuickSwitcherItem[] = []
-    const unvisited: QuickSwitcherItem[] = []
+    const footprint: QuickSwitcherItem[] = []
     for (const item of items) {
-      if (item.visitedRank !== undefined) visited.push(item)
-      else unvisited.push(item)
+      if (item.visitedRank !== undefined) {
+        insertTopK(footprint, item, DEFAULT_FOOTPRINT_LIMIT, (a, b) => a.visitedRank! - b.visitedRank!)
+      }
     }
-    visited.sort((a, b) => a.visitedRank! - b.visitedRank!)
-    const footprint = visited.slice(0, DEFAULT_FOOTPRINT_LIMIT)
     const remaining = Math.max(0, DEFAULT_EMPTY_LIMIT - footprint.length)
     if (remaining === 0) return footprint
-    unvisited.sort(
-      (a, b) =>
-        (b.recentAt ?? 0) - (a.recentAt ?? 0)
-        || FALLBACK_KIND_PRIORITY[a.kind] - FALLBACK_KIND_PRIORITY[b.kind]
-        || a.label.localeCompare(b.label),
-    )
-    return [...footprint, ...unvisited.slice(0, remaining)]
+    const topUnvisited: QuickSwitcherItem[] = []
+    for (const item of items) {
+      if (item.visitedRank === undefined) {
+        insertTopK(topUnvisited, item, remaining, compareUnvisitedItems)
+      }
+    }
+    return [...footprint, ...topUnvisited]
   }
 
-  const scored: Array<{ item: QuickSwitcherItem; score: number }> = []
+  const rawLower = parsed.raw.toLowerCase()
+  const isNumericHandle = parsed.raw.startsWith("#") && /^\d{1,4}$/.test(parsed.normalized)
+  const topScored: Array<{ item: QuickSwitcherItem; score: number }> = []
   for (const item of items) {
-    const score = scoreItem(item, parsed)
-    if (score >= 0) scored.push({ item, score })
+    const score = scoreItem(item, parsed, rawLower, isNumericHandle)
+    if (score >= 0) {
+      insertTopK(topScored, { item, score }, MAX_SEARCH_RESULTS, compareScoredEntries)
+    }
   }
-
-  scored.sort(
-    (a, b) =>
-      b.score - a.score
-      || (a.item.visitedRank ?? Number.POSITIVE_INFINITY) - (b.item.visitedRank ?? Number.POSITIVE_INFINITY)
-      || (b.item.recentAt ?? 0) - (a.item.recentAt ?? 0)
-      || a.item.label.localeCompare(b.item.label),
-  )
-  return scored.slice(0, MAX_SEARCH_RESULTS).map((entry) => entry.item)
+  return topScored.map((entry) => entry.item)
 }

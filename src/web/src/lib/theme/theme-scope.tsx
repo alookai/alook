@@ -546,14 +546,20 @@ export function useShellThemeScope(): ResolvedThemeScope {
   useLayoutEffect(() => {
     if (typeof document === "undefined" || activePackId !== "technostalgia") return
     const root = document.documentElement
-    root.setAttribute(PERSONAL_STYLE_ATTR, personal.stylePack)
-    root.setAttribute(PERSONAL_PRESET_ATTR, personal.preset)
+    if (root.getAttribute(PERSONAL_STYLE_ATTR) !== personal.stylePack) {
+      root.setAttribute(PERSONAL_STYLE_ATTR, personal.stylePack)
+    }
+    if (root.getAttribute(PERSONAL_PRESET_ATTR) !== personal.preset) {
+      root.setAttribute(PERSONAL_PRESET_ATTR, personal.preset)
+    }
     const startupBg =
       personal.cache?.bg[effectiveMode]
       ?? (personal.stylePack === "clean-warm"
         ? CLEAN_WARM_STARTUP_BACKGROUND[effectiveMode]
         : getThemePack(activePackId).startupBackground[effectiveMode])
-    root.style.setProperty("--app-startup-background", startupBg)
+    if (root.style.getPropertyValue("--app-startup-background") !== startupBg) {
+      root.style.setProperty("--app-startup-background", startupBg)
+    }
     // Clear only pre-hydration bootstrap palette vars from <html> when PersonalAppearanceRootSync
     // is not managing root vars (e.g. scoped /c shell, preserving --community-shell-prepaint-*).
     if (personalRootSyncMountCount === 0) {

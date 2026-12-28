@@ -2,7 +2,8 @@ import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
 import { useSyncExternalStore } from "react"
 import { canWriteWebClipboardImage } from "@/lib/clipboard"
 import { FILE_SAVE_MAX_BYTES } from "@/lib/file-save"
-import { DESKTOP_CLIPBOARD_MAX_BYTES } from "@/lib/community/media/share-image-export"
+
+export const DESKTOP_CLIPBOARD_MAX_BYTES = 10 * 1024 * 1024
 
 export type TransferCapabilities = Readonly<{
   copyText: boolean
