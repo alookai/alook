@@ -8,6 +8,7 @@ import {
   useChannelsByIds,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
+import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
 const MAX_HYDRATE_BATCH = 8
 const MAX_SETTLED_IDS = 500
@@ -69,7 +70,8 @@ export function useResolvedChannelTitles(
   enabled: boolean,
 ): ReadonlyMap<string, { name?: string | null }> {
   const registry = useOptionalCommunityDbRegistry()
-  const active = enabled && channelIds.length > 0
+  const previewProfiles = useCommunityPreviewProfiles()
+  const active = enabled && !previewProfiles && channelIds.length > 0
   const channelsById = useChannelsByIds(channelIds, active)
   const wsStore = active ? (registry?.runtime.ws ?? absentTitleStore) : absentTitleStore
   const wsTitles = useSelector(

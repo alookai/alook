@@ -1,8 +1,7 @@
-import {
-  isBotActivityActive,
-  type AccountAttentionSnapshot, type CommunityChannelResource, type CommunityMemberRelation,
-  type CommunityMessageResource, type CommunityRole, type CommunitySelfProfileRead,
-  type CommunityWsEvent, type OwnedBotRuntimeEntry,
+import type {
+  AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
+  CommunityMessageResource, CommunityRole, CommunitySelfProfileRead,
+  CommunityWsEvent, OwnedBotRuntimeEntry,
 } from "@alook/shared"
 import type { AlookMessagesPage } from "./domains/messages"
 import type {
@@ -189,8 +188,26 @@ const mergeUnread = (s: AlookStateSnapshot, chId: string, srvId: string | null, 
   }
 }
 
+const ACTIVE_BOT_STATUSES = new Set([
+  "🌀\0Waking up",
+  "🌙\0Wrapping up",
+  "⚡\0Working",
+  "🛠️\0Cooking",
+  "🧠\0Thinking",
+  "🔧\0Tinkering",
+  "🚀\0Building",
+  "🔥\0Crafting",
+  "⚡\0Working on it",
+  "🧠\0Thinking hard",
+  "🚀\0On it",
+  "🔥\0In the zone",
+])
+
+const isActiveBotStatus = (emoji: string | null | undefined, text: string | null | undefined): boolean =>
+  typeof emoji === "string" && typeof text === "string" && ACTIVE_BOT_STATUSES.has(`${emoji}\0${text}`)
+
 const clearStaleBotActivityPatch = (bot: AlookStateBot): Partial<AlookStateBot> => (
-  isBotActivityActive(bot.statusEmoji, bot.statusText)
+  isActiveBotStatus(bot.statusEmoji, bot.statusText)
     ? { statusEmoji: null, statusText: null }
     : {}
 )

@@ -27,6 +27,7 @@ import {
 } from "@/lib/community/bots/bot-activity-status"
 import { useActiveSessions } from "@/hooks/community/use-active-sessions"
 import { useBotWorkingBadgeState } from "@/hooks/community/use-bot-clones"
+import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { webSdk } from "@/lib/alook-sdk"
 import { botProfilePatch } from "@/lib/community/bots/bots"
 import { loadAndSeedProfiles, seedBotActivityFromPatches } from "@/lib/community/account-cache-lifecycle"
@@ -1273,6 +1274,19 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
           await Promise.resolve()
         })
         expect(runtime.ws.get().channelTitleById.has("ch_stale_inflight")).toBe(false)
+
+        // Preview / Storybook profiles must NEVER trigger HTTP channel title hydration.
+        channelGetSpy.mockClear()
+        const previewWrapper = ({ children }: { children?: ReactNode }) =>
+          createElement(
+            CommunityPreviewProfileOwner,
+            { profiles: new Map([["bot_side", { id: "bot_side", name: "SideBot", kind: "bot", ownerUserId: "u_me" }]]) },
+            wrapper({ children }),
+          )
+        const previewHook = renderHook(() => useBotWorkingBadgeState("bot_side"), { wrapper: previewWrapper })
+        await Promise.resolve()
+        expect(channelGetSpy).not.toHaveBeenCalled()
+        previewHook.unmount()
       } finally {
         hooks.unmount()
       }
