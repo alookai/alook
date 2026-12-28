@@ -2383,12 +2383,14 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     mgr.start();
     await clock.advance(100);
 
+    // Idle 30m hibernation keeps derived activity "idle" (never projects spurious "stopping"/"working").
     expect(activitiesOf(onAgentActivity)).toEqual([
       { agentId: "a1", state: "starting" },
       { agentId: "a1", state: "running" },
       { agentId: "a1", state: "idle" },
-      { agentId: "a1", state: "stopping" },
     ]);
+    expect(mgr.snapshot().agents.a1.status).toBe("stopping");
+    expect(mgr.agentActivity("a1")).toBe("idle");
     expect(activitiesOf(onAgentActivity).filter((c) => c.state === "idle")).toHaveLength(1);
   }));
 
@@ -2424,7 +2426,8 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     expect(mgr.agentActivity("nope")).toBeNull();
   });
 
-  it("a tick that stalls/hibernates two different agents at once fires onAgentActivity for both", () => withFakeTimers(async () => {
+  it("hibernating idle agents stays idle while stalled active turns emit stopping", () =>
+    withFakeTimers(async () => {
     const clock = makeTestClock();
     const sessionA = fakeSession();
     const sessionB = fakeSession();
@@ -2447,11 +2450,30 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     mgr.start();
     await clock.advance(100);
 
-    expect(activitiesOf(onAgentActivity)).toEqual(expect.arrayContaining([
-      { agentId: "a1", state: "stopping" },
-      { agentId: "b1", state: "stopping" },
-    ]));
-    expect(onAgentActivity).toHaveBeenCalledTimes(2);
+    expect(mgr.snapshot().agents.a1.status).toBe("stopping");
+    expect(mgr.snapshot().agents.b1.status).toBe("stopping");
+    expect(onAgentActivity).not.toHaveBeenCalled();
+
+    // Active stalled turns (idleSince === null) still emit "stopping".
+    const stalledClock = makeTestClock();
+    const stalledSession = fakeSession();
+    const stalledActivity = vi.fn();
+    const stalledMgr = createTestManager({
+      driverFor: directDriver,
+      baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+      sessionFactory: () => stalledSession,
+      onAgentActivity: stalledActivity,
+      now: stalledClock.now,
+      tickIntervalMs: 5,
+      idleTimeoutMs: 0,
+    });
+    stalledMgr.register("s1");
+    await startAndInit(stalledMgr, stalledSession, { agentId: "s1", sessionId: "ss", turnEnd: false });
+    stalledActivity.mockClear();
+    stalledMgr.start();
+    await stalledClock.advance(400_000);
+    expect(activitiesOf(stalledActivity)).toContainEqual({ agentId: "s1", state: "stopping" });
+    await stalledMgr.stopAll();
   }));
 
   it("register alone (no wake) never fires onAgentActivity", async () => {
@@ -6497,5 +6519,167 @@ describe("JIT pre-delivery unread preparation", () => {
     await vi.waitFor(() => expect(effSent).toContain("plain-local-msg"));
     expect(effPrep).toHaveBeenCalledTimes(1);
     await mgrEff.stopAll();
+  });
+
+  it("interrupt() cancels in-flight startup during pre-attach factory and post-attach handshake windows", async () => {
+    // 1. Pre-attach window: releases initialUnreadLaunchId + liveBackendIds so subsequent wakes work.
+    {
+      const lateSession = fakeSession();
+      const lateStop = vi.spyOn(lateSession, "stop");
+      const lateStart = vi.spyOn(lateSession, "start");
+      const nextSession = fakeSession({ immediateStart: true, establish: true, closeOnStop: true });
+      const factoryGate = makeDeferred<FakeSession>();
+      const auditEvents: unknown[] = [];
+      const dropped: Array<[string, string | undefined, boolean | undefined]> = [];
+      let spawnCount = 0;
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+        sessionFactory: () => {
+          spawnCount += 1;
+          return spawnCount === 1 ? factoryGate.promise : nextSession;
+        },
+        onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+        onUnreadDropped: (agentId, launchId, requeued) => { dropped.push([agentId, launchId, requeued]); },
+      });
+      mgr.register("bot-pre");
+      mgr.deliver("bot-pre", { id: "m1", seq: 1, text: "wake", includeWakeFooter: true, unreadLaunchId: "l1" });
+      expect(mgr.snapshot().agents["bot-pre"]?.status).toBe("starting");
+
+      await mgr.interrupt("bot-pre");
+      expect(mgr.snapshot().agents["bot-pre"]?.status).toBe("idle");
+      expect(mgr.agentBackendId("bot-pre")).toBeNull();
+      expect(dropped).toContainEqual(["bot-pre", "l1", false]);
+      expect(auditEvents).toContainEqual({ kind: "turn_interrupt", payload: { status: "accepted" } });
+
+      // Late session resolves after interrupt: must stop immediately without calling start().
+      factoryGate.resolve(lateSession);
+      await vi.waitFor(() => expect(lateStop).toHaveBeenCalled());
+      expect(lateStart).not.toHaveBeenCalled();
+
+      // Calling interrupt again while already idle is a clean no-op, and next wake succeeds.
+      auditEvents.length = 0;
+      await mgr.interrupt("bot-pre");
+      expect(auditEvents).toEqual([]);
+      mgr.deliver("bot-pre", { id: "m1b", seq: 2, text: "wake-2", includeWakeFooter: true, unreadLaunchId: "l2" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-pre"]?.status).toBe("running"));
+      await mgr.stopAll();
+    }
+
+    // 2. Post-attach startup window + concurrent interrupt dedup: stops once and emits 1 audit.
+    {
+      const startGate = makeDeferred<DeliveryReceipt>();
+      const intGate = makeDeferred<{ status: "not_running" }>();
+      const session = fakeSession({ closeOnStop: true });
+      const sessionStart = vi.spyOn(session, "start").mockImplementation(() => startGate.promise);
+      const sessionInterrupt = vi.spyOn(session, "interrupt").mockImplementation(() => intGate.promise);
+      const sessionStop = vi.spyOn(session, "stop");
+      const auditEvents: unknown[] = [];
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+        sessionFactory: () => session,
+        onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+      });
+      mgr.register("bot-start");
+      mgr.deliver("bot-start", { id: "m2", seq: 1, text: "wake" });
+      await vi.waitFor(() => expect(sessionStart).toHaveBeenCalledTimes(1));
+      expect(mgr.snapshot().agents["bot-start"]?.status).toBe("starting");
+
+      const p1 = mgr.interrupt("bot-start");
+      const p2 = mgr.interrupt("bot-start");
+      intGate.resolve({ status: "not_running" });
+      await Promise.all([p1, p2]);
+      expect(sessionInterrupt).toHaveBeenCalledTimes(2);
+      expect(sessionStop).toHaveBeenCalledTimes(1);
+      expect(sessionStop).toHaveBeenCalledWith(expect.objectContaining({ reason: "owner_request" }));
+      expect(auditEvents).toEqual([{ kind: "turn_interrupt", payload: { status: "accepted" } }]);
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-start"]?.status).toBe("idle"));
+
+      startGate.resolve({ status: "accepted", delivery: "prompt", commandId: "m2", turnId: "t1" });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(mgr.snapshot().agents["bot-start"]?.status).toBe("idle");
+      await mgr.stopAll();
+    }
+
+    // 3. Post-start pre-handshake window: !hasEstablished -> interrupt cancels instead of letting turn run.
+    {
+      const session = fakeSession({ immediateStart: true, closeOnStop: true });
+      const sessionInterrupt = vi.spyOn(session, "interrupt").mockResolvedValue({ status: "not_running" });
+      const sessionStop = vi.spyOn(session, "stop");
+      const auditEvents: unknown[] = [];
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+        sessionFactory: () => session,
+        onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+      });
+      mgr.register("bot-hs");
+      mgr.deliver("bot-hs", { id: "m3", seq: 1, text: "wake" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-hs"]?.status).toBe("running"));
+
+      await mgr.interrupt("bot-hs");
+      expect(sessionInterrupt).toHaveBeenCalledTimes(1);
+      expect(sessionStop).toHaveBeenCalledWith(expect.objectContaining({ reason: "owner_request" }));
+      expect(auditEvents).toContainEqual({ kind: "turn_interrupt", payload: { status: "accepted" } });
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-hs"]?.status).toBe("idle"));
+      await mgr.stopAll();
+    }
+
+    // 4. Fast-turn completion during await session.interrupt: established idle session is NOT killed.
+    {
+      const intGate = makeDeferred<{ status: "not_running" }>();
+      const session = fakeSession({ immediateStart: true, closeOnStop: true });
+      vi.spyOn(session, "interrupt").mockImplementation(() => intGate.promise);
+      const sessionStop = vi.spyOn(session, "stop");
+      const auditEvents: unknown[] = [];
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+        sessionFactory: () => session,
+        onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+      });
+      mgr.register("bot-fast");
+      mgr.deliver("bot-fast", { id: "m4", seq: 1, text: "wake" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-fast"]?.status).toBe("running"));
+
+      const intPromise = mgr.interrupt("bot-fast");
+      await session.fire("runtime_event", { kind: "session_init", sessionId: "bs-fast" });
+      await session.fire("runtime_event", { kind: "turn_end", sessionId: "bs-fast" });
+      intGate.resolve({ status: "not_running" });
+      await intPromise;
+      expect(sessionStop).not.toHaveBeenCalled();
+      expect(auditEvents).toEqual([]);
+      expect(mgr.snapshot().agents["bot-fast"]?.status).toBe("running");
+      await mgr.stopAll();
+    }
+
+    // 5. session.interrupt returns "closed" while starting: no stopAgent call and no bogus audit.
+    {
+      const session = fakeSession({ immediateStart: true, closeOnStop: true });
+      vi.spyOn(session, "interrupt").mockResolvedValue({ status: "closed" });
+      const sessionStop = vi.spyOn(session, "stop");
+      const auditEvents: unknown[] = [];
+      const mgr = createTestManager({
+        driverFor: () => b1PersistentDriver(),
+        baseContextFor: (agentId) => defaultBaseContext({ agentId }),
+        sessionFactory: () => session,
+        onBotAuditEvent: (_agentId, ev) => { auditEvents.push(ev); },
+      });
+      mgr.register("bot-closed");
+      mgr.deliver("bot-closed", { id: "m5", seq: 1, text: "wake" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents["bot-closed"]?.status).toBe("running"));
+
+      await mgr.interrupt("bot-closed");
+      expect(sessionStop).not.toHaveBeenCalled();
+      expect(auditEvents).toEqual([]);
+
+      // Teardown gap (host.sessions deleted while owner.session is still non-null): no spurious audit.
+      mgrInternal(mgr).sessions.delete("bot-closed");
+      await mgr.interrupt("bot-closed");
+      expect(auditEvents).toEqual([]);
+      await mgr.stopAll();
+    }
   });
 });

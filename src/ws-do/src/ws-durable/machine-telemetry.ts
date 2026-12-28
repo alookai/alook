@@ -284,7 +284,7 @@ export async function handleActivityFrame(
         ? (
         state === "running" && priorIsRunning
           ? { emoji: priorEmoji as string, text: priorText as string }
-          : pickBotActivityPreset(state, Math.random())
+          : pickBotActivityPreset(state === "stopping" ? "idle" : state, Math.random())
         )
         : null
       const profileChanged = preset !== null
@@ -411,7 +411,11 @@ export async function handleActivityFrame(
     const activeBinding = boundActivityBinding as { isActive: boolean }
     const online = activeBinding.isActive
     const mainActivityState = mainState ?? state
-    const runtimeState: OwnedBotRuntimeState = !online ? "offline" : mainActivityState === "idle" ? "idle" : "working"
+    const runtimeState: OwnedBotRuntimeState = !online
+      ? "offline"
+      : mainActivityState === "starting" || mainActivityState === "running"
+        ? "working"
+        : "idle"
     const effectiveClones = !online ? [] : validClones
     const effectiveContextUsage: BotContextUsage | null | undefined = !online || !Object.hasOwn(raw, "contextUsage")
       ? undefined

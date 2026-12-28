@@ -1743,5 +1743,93 @@ describe("WebSocketDurableObject", () => {
         })])
       }
     })
+
+    it("retries listBotsForMachine and recovers failed replace_machine on heartbeat alarm", async () => {
+      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+      mockWithD1Retry.mockImplementation(
+        async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
+          withD1Retry(fn, { ...opts, baseDelayMs: 0 }),
+      )
+
+      // 1. Transient D1 error in listBotsForMachine retries via withD1Retry and completes ready cleanly.
+      {
+        const { durable, ws } = createConnectedMachineDO()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { daemonVersion: "0.1.95", lastSeenAt: "2026-12-28T14:50:00.000Z" },
+          priorStatus: "offline",
+          priorDaemonVersion: "0.1.95",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine
+          .mockRejectedValueOnce(new Error("D1_ERROR: database is locked: SQLITE_BUSY"))
+          .mockResolvedValueOnce([{ id: "bot-1", name: "Bot", discriminator: "0001", description: "" }])
+
+        await sendWsJson(durable, ws, makeReadyFrame({ daemonVersion: "0.1.95" }))
+
+        expect(mockListBotsForMachine).toHaveBeenCalledTimes(2)
+        expect((ws._attachment as { presenceRenewedAt?: number } | null)?.presenceRenewedAt).toEqual(
+          expect.any(Number),
+        )
+      }
+
+      // 2. Transient 503 on replace_machine during ready logs warning, skips presenceRenewedAt,
+      //    and marks pendingOwnedBotRuntimeSync so the next heartbeat alarm recovers owned-bot-runtime.
+      {
+        const { durable, ws } = createConnectedMachineDO()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { daemonVersion: "0.1.95", lastSeenAt: "2026-12-28T14:51:00.000Z" },
+          priorStatus: "offline",
+          priorDaemonVersion: "0.1.95",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-1", name: "Bot", discriminator: "0001", description: "" },
+        ])
+        mockLogWarn.mockClear()
+        let failRuntime = true
+        mockStubFetch.mockImplementation(async (req: Request) => {
+          if (failRuntime && new URL(req.url).pathname === "/owned-bot-runtime") {
+            return new Response("unavailable", { status: 503 })
+          }
+          return new Response("ok")
+        })
+
+        await sendWsJson(durable, ws, makeReadyFrame({ daemonVersion: "0.1.95" }))
+
+        expect(mockLogWarn).toHaveBeenCalledWith(
+          "machine_ready_owned_bot_runtime_failed",
+          expect.objectContaining({ machineId: "cm_1", userId: "u_1" }),
+        )
+        expect((ws._attachment as { presenceRenewedAt?: number } | null)?.presenceRenewedAt).toBeUndefined()
+
+        // First alarm hits a transient D1 error on listBotsForMachine -> stays fail-open and retries next alarm.
+        failRuntime = false
+        mockStubFetch.mockClear()
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP"))
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T14:51:20.000Z" },
+          priorStatus: "online",
+        }))
+        await durable.alarm()
+
+        // Next heartbeat alarm retries replace_machine and stamps presenceRenewedAt once D1 + User DO recover.
+        mockStubFetch.mockClear()
+        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T14:51:30.000Z" },
+          priorStatus: "online",
+        }))
+        await durable.alarm()
+        const recoveredBodies = await readStubFetchBodies<{ op?: string; bots?: Array<{ botId: string }> }>(
+          "/owned-bot-runtime",
+        )
+        expect(recoveredBodies).toContainEqual(expect.objectContaining({
+          op: "replace_machine",
+          bots: [expect.objectContaining({ botId: "bot-1", online: true, state: "idle" })],
+        }))
+        expect((ws._attachment as { presenceRenewedAt?: number } | null)?.presenceRenewedAt).toEqual(
+          expect.any(Number),
+        )
+      }
+    })
   })
 })

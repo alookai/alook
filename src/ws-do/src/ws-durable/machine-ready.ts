@@ -1,4 +1,4 @@
-import { publishMachinePresence } from "./machine-presence"
+import { flushPendingMachineOnlineSync, publishMachinePresence } from "./machine-presence"
 import {
   EMAIL_CONNECTOR_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
@@ -138,6 +138,8 @@ const MACHINE_READY_D1_RETRY_OPTS = {
   baseDelayMs: 200,
 } as const
 
+const WS_READY_STATE_OPEN = 1
+
 export async function handleReadyFrame(
   context: WsDurableContext,
   parsed: unknown,
@@ -147,6 +149,29 @@ export async function handleReadyFrame(
 ): Promise<boolean> {
   const readyParse = HostReadyBaseSchema.safeParse(parsed)
   if (!readyParse.success) return false
+  const isSocketClosed = (): boolean =>
+    typeof ws.readyState === "number" && ws.readyState !== WS_READY_STATE_OPEN
+  const sync = context.machineRuntimeSync
+  if (isSocketClosed()) {
+    if (
+      sync
+      && readySeq > 0
+      && sync.latestReadySeq === readySeq
+      && (sync.pendingOnlinePresenceBroadcast || sync.pendingOwnedBotRuntimeSync)
+      && await isReadyEpochStillLive(context, identity)
+    ) {
+      const stillLive = () =>
+        hasLiveMachineSocket(context, identity.userId, identity.machineId, undefined, true)
+      await flushPendingMachineOnlineSync(
+        context,
+        identity.userId,
+        identity.machineId,
+        new Date().toISOString(),
+        stillLive,
+      )
+    }
+    return true
+  }
   const ready = readyParse.data
   const raw = parsed as Record<string, unknown>
   const rawProviderQuotas = Array.isArray(raw.providerQuotas)
@@ -203,8 +228,6 @@ export async function handleReadyFrame(
     try { ws.close(1008, "Daemon upgrade required") } catch { }
     return true
   }
-  const sync = context.machineRuntimeSync
-  let needsOnlinePresenceBroadcast = false
   const isSuperseded = (): boolean =>
     Boolean(sync && readySeq > 0 && (sync.latestOfflineSeq > readySeq || sync.latestReadySeq > readySeq))
   const abortIfOfflineSuperseded = async (): Promise<boolean> => {
@@ -212,9 +235,6 @@ export async function handleReadyFrame(
     if (!(await isReadyEpochStillLive(context, identity))) {
       await recoverClosedReady(context, identity)
     } else {
-      if (needsOnlinePresenceBroadcast) {
-        sync.pendingOnlinePresenceBroadcast = true
-      }
       await scheduleHeartbeatAlarm(context)
     }
     return true
@@ -279,13 +299,17 @@ export async function handleReadyFrame(
       }
       return true
     }
-    if (sync) sync.pendingOfflineLastSeenAt = null
-    needsOnlinePresenceBroadcast =
-      result.priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
-    if (isSuperseded()) {
-      if (needsOnlinePresenceBroadcast && sync) {
+    if (sync) {
+      sync.pendingOfflineLastSeenAt = null
+      if (result.priorStatus !== "online") {
         sync.pendingOnlinePresenceBroadcast = true
+        sync.pendingOwnedBotRuntimeSync = true
       }
+    }
+    if (!isSocketClosed()) {
+      writeSocketAttachment(true)
+    }
+    if (isSuperseded()) {
       if (!(await abortIfOfflineSuperseded()) && !(await isReadyEpochStillLive(context, identity))) {
         await recoverClosedReady(context, identity)
       }
@@ -295,8 +319,7 @@ export async function handleReadyFrame(
       await recoverClosedReady(context, identity)
       return true
     }
-    writeSocketAttachment(true)
-    const { machine, priorAvailableRuntimes, priorDaemonVersion } = result
+    const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
     if (timeZone) {
       context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
     }
@@ -383,7 +406,10 @@ export async function handleReadyFrame(
 
     let boundBots: ReadonlyArray<{ id: string }> | undefined
     try {
-      boundBots = await queries.communityBot.listBotsForMachine(db, machine.id)
+      boundBots = await withD1Retry(
+        () => queries.communityBot.listBotsForMachine(db, machine.id),
+        { route: "ws-do:machine-ready-bound-bots" },
+      )
     } catch (err) {
       context.log.warn("machine_ready_bound_bots_lookup_failed", {
         machineId: machine.id,
@@ -403,6 +429,7 @@ export async function handleReadyFrame(
     })
     if (await abortIfOfflineSuperseded()) return true
 
+    let ownedRuntimeSynced = false
     const stillSupersededByNewerReady = Boolean(sync && readySeq > 0 && sync.latestReadySeq > readySeq)
     if (!stillSupersededByNewerReady) {
       context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
@@ -411,7 +438,7 @@ export async function handleReadyFrame(
         const runningMainAgentSet = ready.runningMainAgents !== undefined
           ? new Set(ready.runningMainAgents)
           : null
-        await notifyUserOwnedBotRuntime(context, identity.userId, {
+        ownedRuntimeSynced = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "replace_machine",
           machineId: machine.id,
           bots: boundBots.map((bot) => {
@@ -432,28 +459,34 @@ export async function handleReadyFrame(
             }
           }),
         })
+        if (!ownedRuntimeSynced) {
+          context.log.warn("machine_ready_owned_bot_runtime_failed", {
+            machineId: machine.id,
+            userId: identity.userId,
+          })
+        }
       }
+      if (sync) sync.pendingOwnedBotRuntimeSync = !ownedRuntimeSynced
     }
 
     if (await abortIfOfflineSuperseded()) return true
 
     const priorCanonical = canonicalRuntimes(priorAvailableRuntimes ?? [])
     const nextCanonical = canonicalRuntimes(availableRuntimes)
-    const becameOnline = needsOnlinePresenceBroadcast || Boolean(sync?.pendingOnlinePresenceBroadcast)
+    const becameOnline = priorStatus !== "online" || Boolean(sync?.pendingOnlinePresenceBroadcast)
     const shouldBroadcastPresence =
       becameOnline || priorCanonical !== nextCanonical || priorDaemonVersion !== daemonVersion
     // Runtime status/lastError drift is machine metadata drift and must reach
     // open clients even when the runtime set and versions are unchanged.
     if (shouldBroadcastPresence) {
-      await publishMachinePresence(context, identity.userId, {
+      const published = await publishMachinePresence(context, identity.userId, {
         type: WS_EVENTS.MACHINE_UPDATED,
         machine: summary,
       }, becameOnline, boundBots)
-      needsOnlinePresenceBroadcast = false
-      if (sync?.pendingOnlinePresenceBroadcast) {
+      if (published && sync?.pendingOnlinePresenceBroadcast) {
         sync.pendingOnlinePresenceBroadcast = false
       }
-      if (becameOnline) {
+      if (published && becameOnline && ownedRuntimeSynced) {
         const latestState = ws.deserializeAttachment() as import("./internal").ConnectionState
         if (
           latestState?.type === "community-machine" &&

@@ -508,6 +508,7 @@ async function forceCloseCommunityMachine(
   if (context.machineRuntimeSync) {
     context.machineRuntimeSync.pendingOfflineLastSeenAt = null
     context.machineRuntimeSync.pendingOnlinePresenceBroadcast = false
+    context.machineRuntimeSync.pendingOwnedBotRuntimeSync = false
   }
   if (identity && hadError) {
     await fanOutMachineUpdated(identity.userId, identity.machineId).catch(() => { })

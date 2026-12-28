@@ -252,7 +252,14 @@ describe("ws-do bidirectional E2EE machine tunnel", () => {
       body: JSON.stringify({ type: "machine:tunnel_req", requestId: "err_req", kind: "rpc", agentId: "bot_1", sourceMachineId: "cm_A", sourcePubKey: PUB_A, envelope: ENV }),
     }), new URL("http://internal/tunnel"), hooks)
     await new Promise((r) => setTimeout(r, 10))
-    await handleWebSocketError(ctx2, ws2 as any, new Error("socket boom"))
+    await handleWebSocketError(
+      ctx2,
+      ws2 as unknown as WebSocket,
+      new Error("socket boom"),
+      async () => {
+        clearPendingTunnels(ctx2)
+      },
+    )
     expect((await p2)!.status).toBe(503)
   })
 })

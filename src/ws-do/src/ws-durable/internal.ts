@@ -71,6 +71,7 @@ export interface MachineRuntimeSyncState {
   latestReadySeq: number
   latestOfflineSeq: number
   pendingOnlinePresenceBroadcast: boolean
+  pendingOwnedBotRuntimeSync: boolean
   pendingOfflineLastSeenAt: string | null
   latestActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
@@ -83,6 +84,7 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     latestReadySeq: 0,
     latestOfflineSeq: 0,
     pendingOnlinePresenceBroadcast: false,
+    pendingOwnedBotRuntimeSync: false,
     pendingOfflineLastSeenAt: null,
     latestActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
