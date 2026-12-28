@@ -256,4 +256,109 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
       "unaudited-wake-site:src/api/src/routes/channels/indirect-bypass.ts#POST /:id/bypass#typing-start-emit",
     ])
   })
+
+  it("blocks chained Hono route bleed-through, Boolean() non-cond, else-branch leak, and URL/queue bypasses", () => {
+    const chainedBleed = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/pages-interactive.ts",
+        source: `
+          import { Hono } from "hono"
+          export const r = new Hono()
+            .get("/:id/state", requireHumanAuth(), async (c: any, db: any) => {
+              await checkRateLimit(c.env, "k", "u1")
+              const res = await resolveInteractivePage(c, db, { kind: "human", userId: "u1" })
+              await resolvePageCreatorBot(db, res.access, "u1")
+              return c.json({ ok: true })
+            })
+            .post("/:id/send", async (c: any, db: any) => {
+              const ev = await queries.communityBotPrivateInbox.enqueuePrivateInboxEvent(db, {})
+              await dispatchBotWebhookDelivery(db, c.env, ev.event)
+              return c.json({ ok: true })
+            })
+        `,
+      },
+      gateRules: [],
+    })
+    expect(chainedBleed.violations.map((v) => v.detail)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('"call:requireHumanAuth"'),
+        expect.stringContaining('"call:checkRateLimit"'),
+        expect.stringContaining('"call:resolveInteractivePage"'),
+        expect.stringContaining('"call:resolvePageCreatorBot"'),
+      ]),
+    )
+
+    const booleanAndElse = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/schedule.ts",
+        source: `
+          async function resolveScheduleSourceMessageRef(db: any, row: any) {
+            await resolveMessageTarget(db, "b1", { ref: "r" }, "bot", "communicate")
+            console.log(Boolean(row.archived))
+            const noop = Boolean(row.archived)
+            return noop
+          }
+        `,
+      },
+      gateRules: [
+        {
+          file: "src/api/src/routes/schedule.ts",
+          fnName: "resolveScheduleSourceMessageRef",
+          requiredGuards: ["arg:resolveMessageTarget:communicate", "cond:archived"],
+        },
+      ],
+    })
+    expect(booleanAndElse.violations.map((v) => v.detail)).toEqual([
+      expect.stringContaining('"cond:archived"'),
+    ])
+
+    const elseBranch = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/ws-do/src/ws-durable/machine-control.ts",
+        source: `
+          export async function handleMachineControlFetch(context: any, url: URL) {
+            if (url.pathname === "/forward-agent-wake") {
+              return null
+            } else {
+              await broadcastWakeTyping(context, [])
+            }
+            return null
+          }
+        `,
+      },
+      allowlist: {},
+      gateRules: [],
+    })
+    expect(elseBranch.violations.map((v) => `${v.kind}:${v.key}`)).toEqual([
+      "unaudited-wake-site:src/ws-do/src/ws-durable/machine-control.ts#handleMachineControlFetch#broadcastWakeTyping",
+    ])
+
+    const p2Bypasses = scanBotWakeContracts(REPO_ROOT, {
+      singleFileOverride: {
+        file: "src/api/src/routes/channels/p2-bypass.ts",
+        source: `
+          import { Hono } from "hono"
+          export const r = new Hono().post("/:id/p2", async (c: any, stub: any) => {
+            const { fetch: doFetch } = stub
+            const u = new URL("http://internal/room/typing?x=1")
+            await doFetch(new Request(u, { method: "POST" }))
+            await stub["fetch"](new URL("http://internal/push?y=2"))
+            await c.env.TASK_QUEUE.send({ kind: "bot-wake", messageId: "m1", botUserId: "b1" })
+            await c.env.TASK_QUEUE.sendBatch([{ body: { kind: "bot-wake", messageId: "m2", botUserId: "b2" } }])
+            const ev = { type: "community:" + "typing.start", channelId: "c1" }
+            return c.json(ev)
+          })
+        `,
+      },
+      allowlist: {},
+      gateRules: [],
+    })
+    expect(p2Bypasses.violations.map((v) => `${v.kind}:${v.key}`)).toEqual([
+      "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#room-typing-fetch",
+      "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#direct-machine-push",
+      "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#enqueueQueueTasks:bot-wake",
+      "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#enqueueQueueTasks:bot-wake",
+      "unaudited-wake-site:src/api/src/routes/channels/p2-bypass.ts#POST /:id/p2#typing-start-emit",
+    ])
+  })
 })

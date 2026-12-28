@@ -82,6 +82,7 @@ const TRACKED_CALL_SINKS = new Set([
 
 const TRACKED_TRANSPORT_HELPERS = new Set([
   "postMachinePath", "pushMachineManageCommand", "wsDoFetch", "enqueueQueueTasks",
+  "fetch", "send", "sendBatch",
 ])
 
 const ROOM_TYPING_URL = "http://internal/room/typing"
@@ -338,9 +339,14 @@ function staticText(
 
 function resolveScope(node: ts.Node, sf: ts.SourceFile): { scope: string; scopeNode: ts.Node } {
   let outerFn: { name: string; fnNode: ts.Node } | null = null
-  let pathBranch: { path: string; ifNode: ts.IfStatement } | null = null
-  for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-    if (ts.isCallExpression(cur) && ts.isPropertyAccessExpression(cur.expression)) {
+  let pathBranch: { path: string; thenNode: ts.Statement } | null = null
+  let prev: ts.Node = node
+  for (let cur: ts.Node | undefined = node.parent; cur; prev = cur, cur = cur.parent) {
+    if (
+      ts.isCallExpression(cur)
+      && ts.isPropertyAccessExpression(cur.expression)
+      && cur.arguments.some((arg) => arg === prev)
+    ) {
       const m = cur.expression.name.text
       const a0 = HONO_ROUTE_METHODS.has(m) ? strLit(cur.arguments[0]) : null
       if (m === "on" && a0 && strLit(cur.arguments[1])) {
@@ -348,7 +354,7 @@ function resolveScope(node: ts.Node, sf: ts.SourceFile): { scope: string; scopeN
       }
       if (a0?.startsWith("/")) return { scope: `${m.toUpperCase()} ${a0}`, scopeNode: cur }
     }
-    if (!pathBranch && ts.isIfStatement(cur)) {
+    if (!pathBranch && ts.isIfStatement(cur) && prev === cur.thenStatement) {
       let branchPath: string | null = null
       const walk = (n: ts.Node) => {
         if (branchPath) return
@@ -364,7 +370,7 @@ function resolveScope(node: ts.Node, sf: ts.SourceFile): { scope: string; scopeN
         ts.forEachChild(n, walk)
       }
       walk(cur.expression)
-      if (branchPath) pathBranch = { path: branchPath, ifNode: cur }
+      if (branchPath) pathBranch = { path: branchPath, thenNode: cur.thenStatement }
     }
     if (ts.isFunctionDeclaration(cur) && cur.name) outerFn = { name: cur.name.text, fnNode: cur }
     else if (ts.isMethodDeclaration(cur) && cur.name) outerFn = { name: propName(cur.name) ?? "<method>", fnNode: cur }
@@ -375,13 +381,12 @@ function resolveScope(node: ts.Node, sf: ts.SourceFile): { scope: string; scopeN
       outerFn = { name: cur.parent.name.text, fnNode: cur }
     }
   }
-  if (outerFn && pathBranch) return { scope: `${outerFn.name}[${pathBranch.path}]`, scopeNode: pathBranch.ifNode }
+  if (outerFn && pathBranch) return { scope: `${outerFn.name}[${pathBranch.path}]`, scopeNode: pathBranch.thenNode }
   if (outerFn) return { scope: outerFn.name, scopeNode: outerFn.fnNode }
   return { scope: enclosingFn(node), scopeNode: sf }
 }
 
-function collectFileEnv(sf: ts.SourceFile) {
-  const aliases = collectImportAliases(sf)
+function collectFileEnv(sf: ts.SourceFile, aliases: ReadonlyMap<string, string>) {
   const wsEventsNames = new Set<string>(["WS_EVENTS"])
   for (const [local, orig] of aliases) {
     if (orig === "WS_EVENTS") wsEventsNames.add(local)
@@ -415,7 +420,12 @@ function collectFileEnv(sf: ts.SourceFile) {
 
   const isTypingStartExpr = (expr: ts.Expression): boolean => {
     const u = unwrap(expr)
-    if (strLit(u) === "community:typing.start" || (ts.isIdentifier(u) && typingStartIdents.has(u.text))) return true
+    if (
+      staticText(u, varInits).includes("community:typing.start")
+      || (ts.isIdentifier(u) && typingStartIdents.has(u.text))
+    ) {
+      return true
+    }
     if (
       (ts.isPropertyAccessExpression(u) && u.name.text === "TYPING_START")
       || (ts.isElementAccessExpression(u) && strLit(u.argumentExpression) === "TYPING_START")
@@ -514,8 +524,13 @@ function extractFetchTargetUrls(
   seen = new Set<string>(),
 ): string[] {
   const u = unwrap(expr)
-  if (ts.isNewExpression(u) && ts.isIdentifier(u.expression) && u.expression.text === "Request") {
-    return staticText(u.arguments?.[0], varInits)
+  if (
+    ts.isNewExpression(u)
+    && ts.isIdentifier(u.expression)
+    && (u.expression.text === "Request" || u.expression.text === "URL")
+    && u.arguments?.[0]
+  ) {
+    return extractFetchTargetUrls(u.arguments[0], varInits, seen)
   }
   if (ts.isIdentifier(u) && !seen.has(u.text) && varInits.has(u.text)) {
     seen.add(u.text)
@@ -524,8 +539,12 @@ function extractFetchTargetUrls(
   return staticText(u, varInits)
 }
 
-function detectSinksInSourceFile(relFile: string, sf: ts.SourceFile): BotWakeObservedSite[] {
-  const env = collectFileEnv(sf)
+function detectSinksInSourceFile(
+  relFile: string,
+  sf: ts.SourceFile,
+  aliases: ReadonlyMap<string, string>,
+): BotWakeObservedSite[] {
+  const env = collectFileEnv(sf, aliases)
   const observed: BotWakeObservedSite[] = []
   const record = (sink: string, sinkNode: ts.Node) => {
     const { scope, scopeNode } = resolveScope(sinkNode, sf)
@@ -541,9 +560,10 @@ function detectSinksInSourceFile(relFile: string, sf: ts.SourceFile): BotWakeObs
       if (resolved && TRACKED_CALL_SINKS.has(resolved)) {
         record(resolved, node)
       } else if (
-        callee === "enqueueQueueTasks"
-        && node.arguments[1]
-        && subtreeHasBotWakeKind(node.arguments[1], env.varInits)
+        (callee === "enqueueQueueTasks" && node.arguments[1] && subtreeHasBotWakeKind(node.arguments[1], env.varInits))
+        || ((callee === "send" || callee === "sendBatch")
+          && node.arguments[0]
+          && subtreeHasBotWakeKind(node.arguments[0], env.varInits))
       ) {
         record("enqueueQueueTasks:bot-wake", node)
       } else if (callee === "postMachinePath" || callee === "pushMachineManageCommand") {
@@ -583,7 +603,8 @@ function isInConditionalContext(node: ts.Node, stopAt: ts.Node): boolean {
       return false
     }
     if (ts.isCallExpression(p)) {
-      return ts.isIdentifier(p.expression) && p.expression.text === "Boolean"
+      if (ts.isIdentifier(p.expression) && p.expression.text === "Boolean") continue
+      return false
     }
     if ((ts.isIfStatement(p) && cur === p.expression) || ts.isConditionalExpression(p) || ts.isReturnStatement(p)) {
       return true
@@ -712,7 +733,11 @@ function astSatisfiesGuard(
     }
     ts.forEachChild(node, visit)
   }
-  visit(scopeNode)
+  if (ts.isCallExpression(scopeNode)) {
+    for (const arg of scopeNode.arguments) visit(arg)
+  } else {
+    visit(scopeNode)
+  }
   return matched
 }
 
@@ -766,8 +791,9 @@ export function scanBotWakeContracts(root: string, options?: BotWakeAuditOptions
 
   for (const { file, source } of entries) {
     const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    parsedByFile.set(file, { sf, aliases: collectImportAliases(sf) })
-    observedSites.push(...detectSinksInSourceFile(file, sf))
+    const aliases = collectImportAliases(sf)
+    parsedByFile.set(file, { sf, aliases })
+    observedSites.push(...detectSinksInSourceFile(file, sf, aliases))
   }
 
   const sitesByKey = new Map<string, BotWakeObservedSite[]>()
