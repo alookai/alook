@@ -802,6 +802,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       log.warn("failed to clear peer E2EE pins on bot removal", { agentId, error: String(err) });
     }
     cleanupBotRemovedState(agentId);
+    channelRef?.invalidateAgentWakeCoverage(agentId, false);
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);

@@ -1259,6 +1259,18 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       clearedStatusBotIds: ["bot-bcast-fail"],
     })
 
+    // A second same-state agent_activity frame (no-op profile write because cached/D1 status is
+    // already Idle) MUST NOT prematurely clear pendingClearedStatusBotIds before alarm retries.
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+    await sendWsJson(durable, ws, {
+      type: "agent_activity",
+      agentId: "bot-bcast-fail",
+      state: "idle",
+    })
+    expect(store.get("machine_pending_sync")).toEqual({
+      clearedStatusBotIds: ["bot-bcast-fail"],
+    })
+
     // Once broadcast recovers, the next alarm retries and clears machine_pending_sync.
     mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
     mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({

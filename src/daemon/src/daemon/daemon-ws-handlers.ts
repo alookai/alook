@@ -64,8 +64,7 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
       }
       const botSync = deps.getBotSync();
       if (!botSync.hasBot(botId)) {
-        const bots = await botSync.listMyBotsHttp();
-        botSync.replaceBotCache(bots);
+        await botSync.refreshBotCache();
       }
       const botMeta = botSync.getBot(botId);
       if (!botMeta) {

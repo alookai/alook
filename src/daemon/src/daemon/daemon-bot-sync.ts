@@ -44,7 +44,7 @@ export interface DaemonBotSyncController {
   revokeRemoteBot: (agentId: string) => void;
   getEnrolledKey: (agentId: string) => string | undefined;
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
-  replaceBotCache: (bots: DaemonBot[]) => void;
+  refreshBotCache: () => Promise<void>;
   coldStartWarmup: () => Promise<boolean>;
   enrollAgent: (agentId: string) => Promise<string>;
   ensureBotEnrolled: (agentId: string) => Promise<void>;
@@ -297,11 +297,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         if (isFreshLiveMutation(id)) preservedLiveBots.set(id, entry);
       }
     }
-    const fetchedById = new Set<string>();
 
     botsById.clear();
     for (const b of bots) {
-      fetchedById.add(b.id);
       if (isFreshLiveMutation(b.id) && !preservedLiveBots.has(b.id)) continue;
       botsById.set(b.id, {
         runtime: b.runtime,
@@ -317,7 +315,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       restorePendingIdleResetEvents(b.id);
     }
     for (const [id, entry] of preservedLiveBots) {
-      if (!fetchedById.has(id)) {
+      if (!botsById.has(id)) {
         botsById.set(id, entry);
       }
     }
@@ -330,8 +328,25 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     deps.onBotsReady?.([...botsById.keys()]);
   }
 
-  function replaceBotCache(bots: DaemonBot[]): void {
-    applyBotCacheSnapshot(bots);
+  async function refreshBotCache(): Promise<void> {
+    if (inFlightBotCacheRefresh) {
+      await inFlightBotCacheRefresh;
+      return;
+    }
+    const promise = (async () => {
+      const knownBotIds = sampleKnownBotIds();
+      const mutationEpochSnapshot = new Map(botMutationEpochs);
+      const bots = await listMyBotsHttp();
+      if (!deps.isStopping()) {
+        applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
+      }
+    })();
+    inFlightBotCacheRefresh = promise;
+    try {
+      await promise;
+    } finally {
+      if (inFlightBotCacheRefresh === promise) inFlightBotCacheRefresh = null;
+    }
   }
 
   async function coldStartWarmup(): Promise<boolean> {
@@ -350,13 +365,13 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         } = await fetchMyBotsPayload();
         if (deps.isStopping()) return false;
 
-        applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
         if (remoteAuthEpoch === epoch) {
           replaceAllowedRemoteAuth(fetchedRemoteBotIds, fetchedPeerMachineIds);
           if (fetchedRemoteBotIds !== undefined || fetchedPeerMachineIds !== undefined) {
             lastRemoteBotRefreshMs = Date.now();
           }
         }
+        applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
         if (hasActiveSchedules !== undefined) {
           deps.onSchedulesStatus?.(hasActiveSchedules);
         }
@@ -511,32 +526,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     revokeRemoteBot,
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
     listMyBotsHttp,
-    replaceBotCache,
+    refreshBotCache,
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {
       const refreshBotCacheOnce = async () => {
-        if (inFlightBotCacheRefresh) {
-          await inFlightBotCacheRefresh;
-          return;
-        }
-        const promise = (async () => {
-          try {
-            const knownBotIds = sampleKnownBotIds();
-            const mutationEpochSnapshot = new Map(botMutationEpochs);
-            const bots = await listMyBotsHttp();
-            if (!deps.isStopping()) {
-              applyBotCacheSnapshot(bots, { knownBotIds, mutationEpochSnapshot });
-            }
-          } catch {
-            // Best effort deferred warmup; unknown bot error thrown below if still missing.
-          }
-        })();
-        inFlightBotCacheRefresh = promise;
         try {
-          await promise;
-        } finally {
-          if (inFlightBotCacheRefresh === promise) inFlightBotCacheRefresh = null;
+          await refreshBotCache();
+        } catch {
+          // Best effort deferred warmup; unknown bot error thrown below if still missing.
         }
       };
       if (!botsById.has(agentId)) {
