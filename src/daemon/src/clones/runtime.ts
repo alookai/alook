@@ -26,6 +26,7 @@ import {
   canSteerEntry,
   cloneEntryKey as entryKey,
   flushCloneEntry,
+  isCloneEntryWorking,
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
@@ -199,6 +200,7 @@ export class LocalCloneRuntime {
       sendRetryBaseMs: this.sendRetryBaseMs,
       maxConsecutiveSendFailures: this.maxConsecutiveSendFailures,
       isClosing: () => this.closing,
+      isCurrentEntry: (entry) => this.entries.get(entryKey(entry.agentId, entry.handle)) === entry,
       resolveMainHandle: (agentId) => this.opts.resolveMainAgent(agentId)?.handle ?? null,
       setCloneWorking: (entry, working) => this.setCloneWorking(entry, working),
       wakeMainBot: (agentId, mainHandle) => this.wakeMainBot(agentId, mainHandle),
@@ -315,7 +317,7 @@ export class LocalCloneRuntime {
 
   hasWorkingClones(agentId: string): boolean {
     for (const entry of this.entries.values()) {
-      if (entry.agentId === agentId && !entry.stopping && entry.busy) return true;
+      if (entry.agentId === agentId && isCloneEntryWorking(entry)) return true;
     }
     return false;
   }
@@ -323,7 +325,7 @@ export class LocalCloneRuntime {
   workingCloneAgentIds(): string[] {
     const ids = new Set<string>();
     for (const entry of this.entries.values()) {
-      if (!entry.stopping && entry.busy) ids.add(entry.agentId);
+      if (isCloneEntryWorking(entry)) ids.add(entry.agentId);
     }
     return [...ids];
   }
@@ -369,6 +371,7 @@ export class LocalCloneRuntime {
   }
 
   private setCloneWorking(entry: ActiveCloneEntry, working: boolean): void {
+    if (working) this.clearGcTimer(entryKey(entry.agentId, entry.handle));
     entry.workingSince = working ? (entry.workingSince ?? new Date().toISOString()) : null;
     this.store.setCloneStatus(entry.agentId, entry.handle, working ? "working" : "idle");
     if (entry.workingReported === working) return;
@@ -382,9 +385,6 @@ export class LocalCloneRuntime {
     mainHandle: string,
     reasonText: string,
   ): Promise<void> {
-    if (this.closing) return;
-    const main = this.opts.resolveMainAgent(agentId);
-    if (!main) return;
     if (this.closing || !this.opts.resolveMainAgent(agentId)) return;
     this.store.appendCloneNotice(agentId, handle, mainHandle, null, reasonText);
     this.wakeMainBot(agentId, mainHandle);
@@ -462,7 +462,7 @@ export class LocalCloneRuntime {
     return {
       handle: record.handle,
       purpose: record.purpose,
-      status: isLive && entry!.busy ? "working" : "idle",
+      status: isLive && isCloneEntryWorking(entry!) ? "working" : "idle",
       backend: (isLive ? entry!.backendId : null) ?? record.override?.backendId ?? main.backendId ?? record.backendId ?? null,
       model: isLive
         ? (entry!.observedModel ?? entry!.configuredModel ?? record.override?.model ?? null)
@@ -587,7 +587,8 @@ export class LocalCloneRuntime {
       }
       const entry = this.entries.get(key);
       const wasReportedWorking = Boolean(entry?.workingReported);
-      const stop = (e: ActiveCloneEntry) => (isSoft ? this.softStopEntry(e) : this.stopEntry(e));
+      const stop = (e: ActiveCloneEntry) =>
+        teardownCloneEntry(this.lifecycleHost, e, { mode: isSoft ? "soft_delete" : "hard_delete" });
       const entryStop = entry ? stop(entry) : null;
       const pendingHibernation = this.inFlightHibernations.get(key);
 
@@ -707,8 +708,8 @@ export class LocalCloneRuntime {
   async wipeAgent(agentId: string): Promise<void> {
     this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
     this.mainWakeDirty.delete(agentId);
-    this.clearAgentGcTimers(agentId);
     const keyPrefix = `${agentId}::`;
+    clearTimerMapByPrefix(this.gcTimers, keyPrefix);
     const pendingStarts: Promise<void>[] = [];
     for (const [key, inFlight] of this.inFlightStarts) {
       if (key.startsWith(keyPrefix)) {
@@ -720,11 +721,13 @@ export class LocalCloneRuntime {
     const active = [...this.entries.values()].filter((e) => e.agentId === agentId);
     const existingStops = [...(this.inFlightStops.get(agentId) ?? [])];
     const hadClones = this.store.listClones(agentId).length > 0 || active.length > 0;
-    const stopPromises = active.map((entry) => this.stopEntry(entry));
+    const stopPromises = active.map((entry) =>
+      teardownCloneEntry(this.lifecycleHost, entry, { mode: "hard_delete" }),
+    );
     this.opts.broker.revokeAllClones(agentId);
     this.store.wipeAgent(agentId);
     await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
-    this.clearAgentGcTimers(agentId);
+    clearTimerMapByPrefix(this.gcTimers, keyPrefix);
     this.store.wipeAgent(agentId);
     for (const k of this.tokenCounters.keys()) if (k.startsWith(keyPrefix)) this.tokenCounters.delete(k);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(this.workspaceRootDir, agentId));
@@ -737,7 +740,7 @@ export class LocalCloneRuntime {
     this.closing = true;
     if (this.softDeleteGcTimer) { clearInterval(this.softDeleteGcTimer); this.softDeleteGcTimer = null; }
     this.mainWakeDirty.clear();
-    this.clearAllGcTimers();
+    clearTimerMapByPrefix(this.gcTimers);
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);
     for (const inFlight of this.inFlightStarts.values()) {
@@ -908,7 +911,7 @@ export class LocalCloneRuntime {
       return;
     }
     if (entry.stopping) return;
-    if (!entry.busy) {
+    if (!isCloneEntryWorking(entry)) {
       const persisted = this.store.getClone(agentId, entry.handle);
       if (!persisted) return;
       if (this.isCloneExpired(persisted)) {
@@ -934,14 +937,6 @@ export class LocalCloneRuntime {
     }
   }
 
-  private stopEntry(entry: ActiveCloneEntry): Promise<void> {
-    return teardownCloneEntry(this.lifecycleHost, entry, { mode: "hard_delete" });
-  }
-
-  private softStopEntry(entry: ActiveCloneEntry): Promise<void> {
-    return teardownCloneEntry(this.lifecycleHost, entry, { mode: "soft_delete" });
-  }
-
   private hibernateEntry(entry: ActiveCloneEntry): Promise<void> {
     return teardownCloneEntry(this.lifecycleHost, entry, { mode: "hibernate" });
   }
@@ -962,7 +957,7 @@ export class LocalCloneRuntime {
   }
 
   private handleCloneIdle(entry: ActiveCloneEntry): void {
-    if (this.closing || entry.stopping || entry.busy || entry.steeringInFlight) return;
+    if (this.closing || entry.stopping || entry.steeringInFlight || isCloneEntryWorking(entry)) return;
     if (handleCloneIdleRollover(this.lifecycleHost, entry, (target) => this.hibernateEntry(target))) return;
     const current = this.store.getClone(entry.agentId, entry.handle);
     if (!current) return;
@@ -978,14 +973,6 @@ export class LocalCloneRuntime {
     if (!timer) return;
     clearTimeout(timer);
     this.gcTimers.delete(key);
-  }
-
-  private clearAgentGcTimers(agentId: string): void {
-    clearTimerMapByPrefix(this.gcTimers, `${agentId}::`);
-  }
-
-  private clearAllGcTimers(): void {
-    clearTimerMapByPrefix(this.gcTimers);
   }
 
   private armGcTimer(agentId: string, handle: string): void {
