@@ -491,8 +491,10 @@ export async function runThemeSwitchProbe({
     }
     scenarioTraces.push(analysis)
   } finally {
-    if (initialMode === 'dark') {
-      await switchToMode('dark').catch(() => {})
+    const currentState = await readRootThemeState().catch(() => null)
+    const currentMode = currentState ? (currentState.hasDarkClass ? 'dark' : 'light') : null
+    if (currentMode !== null && currentMode !== initialMode) {
+      await switchToMode(initialMode).catch(() => {})
     }
     if (await settingsShell.isVisible().catch(() => false)) {
       await settingsClose.click().catch(() => {})

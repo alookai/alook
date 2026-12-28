@@ -1169,4 +1169,51 @@ test(
   const missingBtn = await runThemeCase({ settingsCount: 0 })
   assert.equal(missingBtn.coveredSurfaces.size, 0)
   assert.equal(missingBtn.scenarioTraces.length, 0)
+
+  // Bidirectional restore: an error thrown after switching to dark from initial light still restores light & closes
+  let thrownMode = 'light'
+  let thrownSettingsOpen = false
+  const makeThrowLoc = selector => ({
+    first() { return this },
+    async count() { return 1 },
+    async isVisible() { return selector.includes('community-settings-shell') ? thrownSettingsOpen : true },
+    async click() {
+      if (selector.includes('community-user-settings-open')) thrownSettingsOpen = true
+      else if (selector.includes('community-settings-close')) thrownSettingsOpen = false
+      else if (selector.includes('button:has-text("Dark")')) thrownMode = 'dark'
+      else if (selector.includes('button:has-text("Light")')) thrownMode = 'light'
+    },
+    async waitFor() {},
+  })
+  const throwPage = {
+    locator: makeThrowLoc,
+    async waitForTimeout() {},
+    async waitForFunction() {},
+    async evaluate() {
+      return {
+        hasDarkClass: thrownMode === 'dark',
+        hasLightClass: thrownMode === 'light',
+        colorMode: thrownMode,
+        tnMode: thrownMode,
+        colorScheme: thrownMode,
+      }
+    },
+  }
+  await assert.rejects(
+    () => runThemeSwitchProbe({
+      page: throwPage,
+      cdp: {},
+      coveredSurfaces: new Set(),
+      scenarioTraces: [],
+      settleFramesFn: async () => {},
+      transitionWaitMs: 0,
+      withCdpTraceFn: async () => {
+        thrownMode = 'dark'
+        throw new Error('simulated mid-trace theme abort')
+      },
+    }),
+    /simulated mid-trace theme abort/,
+  )
+  assert.equal(thrownMode, 'light')
+  assert.equal(thrownSettingsOpen, false)
 })
