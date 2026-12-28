@@ -3,12 +3,6 @@
 @import "tailwindcss/preflight.css" layer(base);
 @import "../components/brand/technostalgia.css";
 
-@supports (width: 1ic) {
-  :root {
-    --measure-prose: min(65ch, 40ic);
-  }
-}
-
 @supports (transition-timing-function: linear(0, 1)) {
   :root {
     --ease-spring-snappy: linear(
@@ -61,6 +55,12 @@
   --motion-regular: 180ms;
   --motion-sheet-enter: 280ms;
   --motion-sheet-exit: 220ms;
+}
+
+@supports (width: 1ic) {
+  :root {
+    --measure-prose: min(65ch, 40ic);
+  }
 }
 
 [data-theme-mode="light"],
@@ -1139,7 +1139,6 @@
   h6 {
     @apply font-heading;
     letter-spacing: -0.015em;
-    text-wrap: balance;
   }
 
   h1 {
