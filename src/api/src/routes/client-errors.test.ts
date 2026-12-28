@@ -813,6 +813,75 @@ describe("POST /api/client-errors", () => {
     }
   })
 
+  it("ingests zero-PII low-severity mobile_push_wake with disjoint WAE tail and rejects invalid fields", async () => {
+    const { warnSpy, infoSpy, errSpy } = spyLogs()
+
+    const nativeRes = await postNativeEvents(
+      [{ platform: "android", kind: "mobile_push_wake", appVersion: "26.12.2802" }],
+      {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/26.12.2802 (Android 16)",
+      },
+    )
+    expect(nativeRes.status).toBe(400)
+
+    const wakeState = {
+      wakeSource: "resume",
+      wakeOutcome: "navigated",
+      durationMs: 28,
+    }
+    const res = await postEvents([
+      {
+        platform: "android",
+        kind: "mobile_push_wake",
+        appVersion: "26.12.2802",
+        webBuildId: "build-1",
+        schemaVersion: 4,
+        surface: "/c/me",
+        boundary: "mobile_push_wake",
+        code: "navigated",
+        message: "Mobile push activation wake",
+        stack: [],
+        breadcrumbs: [],
+        state: wakeState,
+      },
+    ])
+    expect(res.status).toBe(204)
+    expect(warnSpy).not.toHaveBeenCalled()
+    expect(errSpy).not.toHaveBeenCalled()
+    expect(infoSpy).toHaveBeenCalledTimes(1)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+
+    const waePoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[]; doubles: number[] }
+    expect(waePoint.blobs).toHaveLength(17)
+    expect(waePoint.blobs[5]).toBe("mobile_push_wake")
+    expect(waePoint.blobs[13]).toBe("")
+    expect(waePoint.blobs[14]).toBe("")
+    expect(waePoint.blobs[15]).toBe("resume")
+    expect(waePoint.blobs[16]).toBe("navigated")
+    expect(waePoint.doubles).toEqual([1, 0, 28])
+    expect(parseLoggedJson(infoSpy, 0)).toMatchObject({
+      event: "client_error_info",
+      kind: "mobile_push_wake",
+      state: wakeState,
+    })
+
+    for (const badState of [
+      { wakeSource: "noop" },
+      { wakeOutcome: "expired" },
+      { wakeSource: "resume", channelId: "ch_leak" },
+      { wakeSource: "resume", userId: "usr_leak" },
+      { wakeSource: "resume", messageId: "msg_leak" },
+      { wakeSource: "resume", durationMs: -1 },
+    ]) {
+      const badRes = await postEvents([
+        { platform: "android", kind: "mobile_push_wake", state: badState },
+      ])
+      expect(badRes.status, JSON.stringify(badState)).toBe(400)
+    }
+  })
+
   it("accepts api_request_failed with boolean isJson and digest while keeping z.strictObject strictness", async () => {
     const { warnSpy } = spyLogs()
     const state = {

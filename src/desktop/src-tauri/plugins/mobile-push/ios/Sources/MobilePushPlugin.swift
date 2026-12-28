@@ -190,13 +190,55 @@ struct MobilePushRegistrationState: Equatable {
   }
 }
 
+let mobilePushActivationTtlMs: Int64 = 60_000
+
+func mobilePushActivationIsFresh(savedAtMs: Int64, nowMs: Int64) -> Bool {
+  savedAtMs > 0 && nowMs >= savedAtMs && (nowMs - savedAtMs) <= mobilePushActivationTtlMs
+}
+
+private struct StoredPendingActivation: Codable, Equatable {
+  let notificationId: String
+  let messageId: String
+  let targetId: String
+  let viewerUserId: String?
+  let serverId: String?
+  let seq: Int?
+  let savedAtMs: Int64?
+
+  init(route: MobilePushRoute, savedAtMs: Int64) {
+    self.notificationId = route.notificationId
+    self.messageId = route.messageId
+    self.targetId = route.targetId
+    self.viewerUserId = route.viewerUserId
+    self.serverId = route.serverId
+    self.seq = route.seq
+    self.savedAtMs = savedAtMs
+  }
+
+  var route: MobilePushRoute? {
+    MobilePushRoute.create(
+      notificationId: notificationId,
+      messageId: messageId,
+      targetId: targetId,
+      viewerUserId: viewerUserId,
+      serverId: serverId,
+      seq: seq
+    )
+  }
+}
+
 final class MobilePushStore {
   private let defaults: UserDefaults
+  private let nowMs: () -> Int64
   private let lock = NSLock()
   private var currentToken: String?
 
-  init(defaults: UserDefaults = .standard) {
+  init(
+    defaults: UserDefaults = .standard,
+    nowMs: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
+  ) {
     self.defaults = defaults
+    self.nowMs = nowMs
     defaults.removeObject(forKey: Keys.currentToken)
   }
 
@@ -240,20 +282,24 @@ final class MobilePushStore {
   func saveActivation(_ route: MobilePushRoute) {
     lock.lock()
     defer { lock.unlock() }
-    var queue = readPendingUnlocked()
-    if !queue.contains(where: { $0.notificationId == route.notificationId }) {
-      queue.append(route)
+    let now = nowMs()
+    var queue = readPendingUnlocked(now: now)
+    let entry = StoredPendingActivation(route: route, savedAtMs: now)
+    if let existingIndex = queue.firstIndex(where: { $0.notificationId == route.notificationId }) {
+      queue[existingIndex] = entry
+    } else {
+      queue.append(entry)
       if queue.count > Self.maxPendingActivations {
         queue = Array(queue.suffix(Self.maxPendingActivations))
       }
-      writePendingUnlocked(queue)
     }
+    writePendingUnlocked(queue)
   }
 
   func peekActivation() -> MobilePushRoute? {
     lock.lock()
     defer { lock.unlock() }
-    return readPendingUnlocked().first
+    return readPendingUnlocked(now: nowMs()).first?.route
   }
 
   @discardableResult
@@ -261,7 +307,7 @@ final class MobilePushStore {
     lock.lock()
     defer { lock.unlock() }
     let normalized = notificationId.lowercased()
-    var queue = readPendingUnlocked()
+    var queue = readPendingUnlocked(now: nowMs())
     let before = queue.count
     queue.removeAll { $0.notificationId == normalized }
     guard queue.count != before else { return false }
@@ -272,7 +318,7 @@ final class MobilePushStore {
   func clearViewerPending(_ viewerUserId: String) {
     lock.lock()
     defer { lock.unlock() }
-    var queue = readPendingUnlocked()
+    var queue = readPendingUnlocked(now: nowMs())
     let before = queue.count
     queue.removeAll { $0.viewerUserId == viewerUserId }
     if queue.count != before {
@@ -280,44 +326,44 @@ final class MobilePushStore {
     }
   }
 
-  private func readPendingUnlocked() -> [MobilePushRoute] {
-    var queue: [MobilePushRoute] = []
-    if let data = defaults.data(forKey: Keys.pendingActivations),
-       let decoded = try? JSONDecoder().decode([MobilePushRoute].self, from: data)
-    {
-      queue = decoded.compactMap { route in
-        MobilePushRoute.create(
-          notificationId: route.notificationId,
-          messageId: route.messageId,
-          targetId: route.targetId,
-          viewerUserId: route.viewerUserId,
-          serverId: route.serverId,
-          seq: route.seq
-        )
+  private func readPendingUnlocked(now: Int64) -> [StoredPendingActivation] {
+    var queue: [StoredPendingActivation] = []
+    var pruned = false
+    if let data = defaults.data(forKey: Keys.pendingActivations) {
+      if let decoded = try? JSONDecoder().decode([StoredPendingActivation].self, from: data) {
+        for item in decoded {
+          guard let savedAtMs = item.savedAtMs,
+                let route = item.route,
+                mobilePushActivationIsFresh(savedAtMs: savedAtMs, nowMs: now)
+          else {
+            pruned = true
+            continue
+          }
+          queue.append(StoredPendingActivation(route: route, savedAtMs: savedAtMs))
+        }
+      } else {
+        pruned = true
       }
     }
-    if let legacy = MobilePushRoute.create(
-      notificationId: defaults.string(forKey: Keys.pendingNotificationId),
-      messageId: defaults.string(forKey: Keys.pendingMessageId),
-      targetId: defaults.string(forKey: Keys.pendingTargetId),
-      viewerUserId: defaults.string(forKey: Keys.pendingViewerUserId)
-    ) {
-      if !queue.contains(where: { $0.notificationId == legacy.notificationId }) {
-        queue.append(legacy)
-      }
-      writePendingUnlocked(Array(queue.suffix(Self.maxPendingActivations)))
+    let hasLegacyScalar = defaults.object(forKey: Keys.pendingNotificationId) != nil
+      || defaults.object(forKey: Keys.pendingMessageId) != nil
+      || defaults.object(forKey: Keys.pendingTargetId) != nil
+      || defaults.object(forKey: Keys.pendingViewerUserId) != nil
+    let bounded = Array(queue.suffix(Self.maxPendingActivations))
+    if pruned || hasLegacyScalar || bounded.count != queue.count {
+      writePendingUnlocked(bounded)
     }
-    return Array(queue.suffix(Self.maxPendingActivations))
+    return bounded
   }
 
-  private func writePendingUnlocked(_ routes: [MobilePushRoute]) {
+  private func writePendingUnlocked(_ entries: [StoredPendingActivation]) {
     defaults.removeObject(forKey: Keys.pendingNotificationId)
     defaults.removeObject(forKey: Keys.pendingMessageId)
     defaults.removeObject(forKey: Keys.pendingTargetId)
     defaults.removeObject(forKey: Keys.pendingViewerUserId)
-    if routes.isEmpty {
+    if entries.isEmpty {
       defaults.removeObject(forKey: Keys.pendingActivations)
-    } else if let encoded = try? JSONEncoder().encode(routes) {
+    } else if let encoded = try? JSONEncoder().encode(entries) {
       defaults.set(encoded, forKey: Keys.pendingActivations)
     }
   }

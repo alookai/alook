@@ -17,7 +17,10 @@ data class MobilePushRegistrationState(
     fun previousToken(): String? = acknowledgedToken?.takeIf { it != currentToken }
 }
 
-class MobilePushStore(context: Context) {
+class MobilePushStore(
+    context: Context,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
     private val preferences: SharedPreferences = context.getSharedPreferences(
         "alook.mobilePush",
         Context.MODE_PRIVATE,
@@ -80,16 +83,17 @@ class MobilePushStore(context: Context) {
     }
 
     fun saveActivation(route: MobilePushRoute) = synchronized(lock) {
-        val next = mobilePushPendingQueueEnqueue(readPendingUnlocked(), route)
+        val now = nowMs()
+        val next = mobilePushPendingQueueEnqueue(readPendingUnlocked(now), route, now)
         writePendingUnlocked(next)
     }
 
     fun peekActivation(): MobilePushRoute? = synchronized(lock) {
-        readPendingUnlocked().firstOrNull()
+        readPendingUnlocked(nowMs()).firstOrNull()?.route
     }
 
     fun ackActivation(notificationId: String): Boolean = synchronized(lock) {
-        val current = readPendingUnlocked()
+        val current = readPendingUnlocked(nowMs())
         val next = mobilePushPendingQueueAck(current, notificationId)
         if (next.size == current.size) return@synchronized false
         writePendingUnlocked(next)
@@ -97,37 +101,38 @@ class MobilePushStore(context: Context) {
     }
 
     fun clearViewerPending(viewerUserId: String) = synchronized(lock) {
-        val current = readPendingUnlocked()
+        val current = readPendingUnlocked(nowMs())
         val next = mobilePushPendingQueueClearViewer(current, viewerUserId)
         if (next.size != current.size) {
             writePendingUnlocked(next)
         }
     }
 
-    private fun readPendingUnlocked(): List<MobilePushRoute> {
-        val queue = mobilePushPendingQueueDecode(preferences.getString(PENDING_ACTIVATIONS, null))
-        val legacy = MobilePushRoute.create(
-            preferences.getString(PENDING_NOTIFICATION_ID, null),
-            preferences.getString(PENDING_MESSAGE_ID, null),
-            preferences.getString(PENDING_TARGET_ID, null),
-            preferences.getString(PENDING_VIEWER_USER_ID, null),
+    private fun readPendingUnlocked(now: Long): List<PendingMobilePushActivation> {
+        val decoded = mobilePushPendingQueueDecode(
+            preferences.getString(PENDING_ACTIVATIONS, null),
+            now,
         )
-        if (legacy == null) return queue
-        val merged = mobilePushPendingQueueEnqueue(queue, legacy)
-        writePendingUnlocked(merged)
-        return merged
+        val hasLegacyScalar = preferences.contains(PENDING_NOTIFICATION_ID)
+            || preferences.contains(PENDING_MESSAGE_ID)
+            || preferences.contains(PENDING_TARGET_ID)
+            || preferences.contains(PENDING_VIEWER_USER_ID)
+        if (decoded.pruned || hasLegacyScalar) {
+            writePendingUnlocked(decoded.live)
+        }
+        return decoded.live
     }
 
-    private fun writePendingUnlocked(routes: List<MobilePushRoute>) {
+    private fun writePendingUnlocked(entries: List<PendingMobilePushActivation>) {
         val editor = preferences.edit()
             .remove(PENDING_NOTIFICATION_ID)
             .remove(PENDING_MESSAGE_ID)
             .remove(PENDING_TARGET_ID)
             .remove(PENDING_VIEWER_USER_ID)
-        if (routes.isEmpty()) {
+        if (entries.isEmpty()) {
             editor.remove(PENDING_ACTIVATIONS)
         } else {
-            editor.putString(PENDING_ACTIVATIONS, mobilePushPendingQueueEncode(routes))
+            editor.putString(PENDING_ACTIVATIONS, mobilePushPendingQueueEncode(entries))
         }
         check(editor.commit())
     }

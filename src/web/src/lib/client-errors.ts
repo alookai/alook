@@ -4,8 +4,12 @@ import {
   installGlobalClientErrorListeners,
   recordClientErrorBreadcrumb,
   reportClientError as reportSharedClientError,
+  type MobilePushWakeOutcome,
+  type MobilePushWakeSource,
   type ReportClientErrorOptions,
 } from "@alook/shared/client-errors/collector"
+
+export type { MobilePushWakeOutcome, MobilePushWakeSource }
 
 export function reportClientError(error: unknown, options?: ReportClientErrorOptions): boolean {
   const raw = typeof window !== "undefined"

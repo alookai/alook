@@ -19,6 +19,8 @@ import {
   CLIENT_ERROR_SEMVER_RE,
   DAEMON_INSTALL_SOURCES,
   DAEMON_UPDATE_OUTCOMES,
+  MOBILE_PUSH_WAKE_OUTCOMES,
+  MOBILE_PUSH_WAKE_SOURCES,
   NATIVE_CLIENT_ERROR_KINDS,
   NATIVE_CLIENT_ERROR_PLATFORMS,
   isLowSeverityClientErrorKind,
@@ -73,6 +75,8 @@ const clientErrorStateSchema = z.strictObject({
   durationMs: z.number().int().min(0).max(86_400_000).optional(),
   shellVersion: z.string().max(32).regex(CLIENT_ERROR_SEMVER_RE).optional(),
   ipcFailureReason: z.enum(BOOT_IPC_FAILURE_REASONS).optional(),
+  wakeSource: z.enum(MOBILE_PUSH_WAKE_SOURCES).optional(),
+  wakeOutcome: z.enum(MOBILE_PUSH_WAKE_OUTCOMES).optional(),
 })
 
 const clientErrorEventSchema = z.strictObject({

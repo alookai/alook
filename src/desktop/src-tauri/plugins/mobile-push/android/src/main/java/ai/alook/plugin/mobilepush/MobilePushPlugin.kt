@@ -6,7 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
@@ -76,6 +79,7 @@ internal fun mobilePushPermissionState(
 )
 class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     private val store = MobilePushStore(activity.applicationContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val listenerLock = Any()
     private var listener: Channel? = null
     @Volatile
@@ -90,11 +94,11 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         refreshToken()
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onResume(activity: AppCompatActivity) {
+        super.onResume(activity)
         intake(activity.intent)
         refreshToken()
-        signal()
+        scheduleSignal()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -330,7 +334,9 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     private fun refreshToken() {
         try {
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                if (runCatching { store.updateCurrentToken(token) }.getOrDefault(false)) signal()
+                if (runCatching { store.updateCurrentToken(token) }.getOrDefault(false)) {
+                    scheduleSignal()
+                }
             }
         } catch (_: Exception) {
             return
@@ -338,18 +344,21 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private fun intake(intent: Intent?) {
-        val route = intent?.let {
-            val seqRaw = it.getStringExtra("seq")
-                ?: if (it.hasExtra("seq")) it.getLongExtra("seq", -1L).takeIf { v -> v > 0L }?.toString() else null
-            MobilePushRoute.create(
-                it.getStringExtra("notificationId"),
-                it.getStringExtra("messageId"),
-                it.getStringExtra("targetId"),
-                it.getStringExtra("viewerUserId"),
-                it.getStringExtra("serverId"),
-                seqRaw,
-            )
-        } ?: return
+        if (intent == null || mobilePushIntentLaunchedFromHistory(intent.flags)) return
+        val seqRaw = intent.getStringExtra("seq")
+            ?: if (intent.hasExtra("seq")) {
+                intent.getLongExtra("seq", -1L).takeIf { v -> v > 0L }?.toString()
+            } else {
+                null
+            }
+        val route = MobilePushRoute.create(
+            intent.getStringExtra("notificationId"),
+            intent.getStringExtra("messageId"),
+            intent.getStringExtra("targetId"),
+            intent.getStringExtra("viewerUserId"),
+            intent.getStringExtra("serverId"),
+            seqRaw,
+        ) ?: return
         val secret = intent.getStringExtra(EXTRA_INTENT_SECRET)
         intent.removeExtra("notificationId")
         intent.removeExtra("messageId")
@@ -363,7 +372,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
                 return
             }
             store.saveActivation(route)
-            signal()
+            scheduleSignal()
         } catch (_: Exception) {
             return
         }
@@ -392,6 +401,10 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         return suppress.get()
     }
 
+    private fun scheduleSignal() {
+        mainHandler.post { signal() }
+    }
+
     private fun signal() {
         val current = synchronized(listenerLock) { listener } ?: return
         runCatching { current.send(JSObject()) }
@@ -406,7 +419,7 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         private var instance: WeakReference<MobilePushPlugin>? = null
 
         fun signalCurrent() {
-            instance?.get()?.signal()
+            instance?.get()?.scheduleSignal()
         }
 
         fun shouldSuppressForeground(route: MobilePushRoute): Boolean =

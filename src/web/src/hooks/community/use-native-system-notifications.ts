@@ -3,7 +3,12 @@ import { createNotificationActivationDrain } from "@/lib/community/notifications
 import { businessSchemaLifecycle } from "@/lib/business-schema-lifecycle"
 import { releasePushActivationLock } from "@/lib/service-worker/auto-reload-guard"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
-import { recordClientErrorBreadcrumb } from "@/lib/client-errors"
+import {
+  recordClientErrorBreadcrumb,
+  reportClientError,
+  type MobilePushWakeSource,
+} from "@/lib/client-errors"
+import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import { useQueryClient, QueryObserver, type QueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
@@ -472,7 +477,7 @@ export function useNativeSystemNotifications(
       queueNativeSystemNotificationConversationDismissal(platform, viewer, target, conversationDismissals, client, original)
     }
     conversationDismissal.current = dismissConversation
-    const dismissPending = () => {
+    const dismissPending = (releaseLock = true) => {
       try { original() } catch { return }
       const { frame: actualFrame, navigation: currentNavigation } = currentRoute.current
       if (
@@ -481,7 +486,7 @@ export function useNativeSystemNotifications(
       ) {
         return
       }
-      releasePushActivationLock()
+      if (releaseLock) releasePushActivationLock()
       if (platform === "web") return
       dismissPendingNativeSystemNotification(
         platform,
@@ -493,11 +498,16 @@ export function useNativeSystemNotifications(
         original,
       )
     }
-    committedDismissal.current = dismissPending
+    const dismissPendingWithLock = () => dismissPending(true)
+    committedDismissal.current = dismissPendingWithLock
     const releaseDismissal = () => {
       releasePushActivationLock()
-      if (presentationWindow.alookNativeNotificationPresentationV1 === presentation) delete presentationWindow.alookNativeNotificationPresentationV1
-      if (committedDismissal.current === dismissPending) committedDismissal.current = () => undefined
+      if (presentationWindow.alookNativeNotificationPresentationV1 === presentation) {
+        delete presentationWindow.alookNativeNotificationPresentationV1
+      }
+      if (committedDismissal.current === dismissPendingWithLock) {
+        committedDismissal.current = () => undefined
+      }
       if (conversationDismissal.current === dismissConversation) conversationDismissal.current = null
     }
 
@@ -509,7 +519,7 @@ export function useNativeSystemNotifications(
       )
       dismissPending()
       drainConversations()
-      window.addEventListener("focus", dismissPending)
+      window.addEventListener("focus", dismissPendingWithLock)
       window.addEventListener("focus", drainConversations)
       window.addEventListener("focus", requestCurrentDismissal)
       window.addEventListener("online", drainConversations)
@@ -539,7 +549,7 @@ export function useNativeSystemNotifications(
       const controller = createDesktopSystemNotificationActivationController(browserDeps)
       void controller.connect().catch(() => controller.dispose())
       return () => {
-        window.removeEventListener("focus", dismissPending)
+        window.removeEventListener("focus", dismissPendingWithLock)
         window.removeEventListener("focus", drainConversations)
         window.removeEventListener("focus", requestCurrentDismissal)
         window.removeEventListener("online", drainConversations)
@@ -581,7 +591,7 @@ export function useNativeSystemNotifications(
     if (platform !== "mobile") return releaseDismissal
 
     resumeMobileSystemNotificationRegistration()
-    dismissPending()
+    dismissPending(false)
 
     const registration = createMobileSystemNotificationRegistrationController({
       checkPermission: () => nativeRead(client, key("mobile", "permission"), original, () => checkMobileSystemNotificationPermission(), true),
@@ -620,7 +630,14 @@ export function useNativeSystemNotifications(
         )
       },
       queueDismiss: (notificationId, href, targetId) => {
-        original(); dismissal.queue("mobile", viewerUserId, notificationId, normalizeCommunityHref(href).pathname, targetId)
+        original()
+        dismissal.queue(
+          "mobile",
+          viewerUserId,
+          notificationId,
+          normalizeCommunityHref(href).pathname,
+          targetId,
+        )
       },
       prewarm: (activation, href) => {
         const main = resolveCommunityModulePlan(href).main
@@ -632,8 +649,28 @@ export function useNativeSystemNotifications(
           ...(activation.seq !== undefined ? { seq: activation.seq } : {}),
         })
       },
-      navigate: (href) => { original(); currentRoute.current.navigation.pushImmediate(href); dismissPending() },
+      navigate: (href) => {
+        original()
+        currentRoute.current.navigation.pushImmediate(href)
+        dismissPending()
+      },
       shouldAbortAck: () => businessSchemaLifecycle.get().phase !== "current",
+      onOutcome: (event) => {
+        const wakeSource = (event.source as MobilePushWakeSource | undefined) ?? "mount"
+        reportClientError("Mobile push activation wake", {
+          kind: "mobile_push_wake",
+          boundary: "mobile_push_wake",
+          code: event.outcome,
+          noStack: true,
+          breadcrumbs: [],
+          force: true,
+          state: {
+            wakeSource,
+            wakeOutcome: event.outcome,
+            durationMs: Math.round(event.durationMs),
+          },
+        })
+      },
     })
     let disposed = false
     let unlisten: (() => void) | undefined
@@ -645,7 +682,7 @@ export function useNativeSystemNotifications(
       if (disposed || unlisten || listenInFlight) return
       listenInFlight = true
       try {
-        const stop = await listenMobileSystemNotificationSignals(synchronize)
+        const stop = await listenMobileSystemNotificationSignals(() => synchronize("channel"))
         if (disposed) {
           stop()
           return
@@ -667,32 +704,57 @@ export function useNativeSystemNotifications(
       }
     }
 
-    const synchronize = () => {
+    const synchronize = (wakeSource: MobilePushWakeSource) => {
+      recordClientErrorBreadcrumb(`notif:wake:${wakeSource}`)
       void ensureMobileListener()
+      void activation.drain(wakeSource).catch(() => undefined)
       requestCurrentDismissal()
-      dismissPending()
-      drainNativeSystemNotificationConversationDismissals("mobile", viewerUserId, conversationDismissals, client, original)
+      dismissPending(false)
+      drainNativeSystemNotificationConversationDismissals(
+        "mobile",
+        viewerUserId,
+        conversationDismissals,
+        client,
+        original,
+      )
       void registration.sync().catch(() => undefined)
-      void activation.drain().catch(() => undefined)
     }
+    const onOnline = () => synchronize("online")
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") synchronize()
+      if (document.visibilityState === "visible") synchronize("visibility")
     }
-    window.addEventListener("online", synchronize)
+    const onPageShow = () => synchronize("visibility")
+    const onPageResume = () => synchronize("resume")
+    const unlistenLifecycle = listenNativeWindowLifecycle({
+      resumed: () => synchronize("resume"),
+      suspended: () => {},
+    })
+    window.addEventListener("online", onOnline)
+    window.addEventListener("pageshow", onPageShow)
     document.addEventListener("visibilitychange", onVisibilityChange)
+    document.addEventListener("resume", onPageResume)
 
-    drainNativeSystemNotificationConversationDismissals("mobile", viewerUserId, conversationDismissals, client, original)
+    drainNativeSystemNotificationConversationDismissals(
+      "mobile",
+      viewerUserId,
+      conversationDismissals,
+      client,
+      original,
+    )
     void (async () => {
       await ensureMobileListener()
       if (disposed) return
-      await Promise.all([registration.sync(true), activation.drain()])
+      await Promise.all([registration.sync(true), activation.drain("mount")])
     })()
 
     return () => {
       disposed = true
       clearTimeout(listenRetryTimer)
-      window.removeEventListener("online", synchronize)
+      unlistenLifecycle()
+      window.removeEventListener("online", onOnline)
+      window.removeEventListener("pageshow", onPageShow)
       document.removeEventListener("visibilitychange", onVisibilityChange)
+      document.removeEventListener("resume", onPageResume)
       unlisten?.()
       registration.dispose()
       activation.dispose()

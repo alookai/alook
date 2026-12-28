@@ -1,4 +1,7 @@
-import { createNotificationActivationDrain } from "./notification-activation-drain"
+import {
+  createNotificationActivationDrain,
+  type NotificationActivationDrainOutcomeEvent,
+} from "./notification-activation-drain"
 import { NOTIFICATION_UUID_RE } from "./system-notification-route"
 import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
 import { webInternalTransport } from "@/lib/alook-sdk"
@@ -534,6 +537,7 @@ export type MobileSystemNotificationActivationDeps = {
   prewarm?: (activation: MobileSystemNotificationActivation, href: string) => void
   navigate: (href: string) => void
   shouldAbortAck?: () => boolean
+  onOutcome?: (event: NotificationActivationDrainOutcomeEvent) => void
 }
 
 export function createMobileSystemNotificationActivationController(
@@ -550,6 +554,7 @@ export function createMobileSystemNotificationActivationController(
     prewarm: deps.prewarm,
     navigate: (href) => deps.navigate(href),
     shouldAbortAck: deps.shouldAbortAck,
+    onOutcome: deps.onOutcome,
   })
   return { drain: activation.drain, dispose: activation.dispose }
 }

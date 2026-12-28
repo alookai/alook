@@ -160,4 +160,48 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       trackSpy.mockRestore()
     }
   })
+
+  it("reports onOutcome for real drains, viewer mismatch, peek error, and concurrent rerun source only", async () => {
+    const outcomes: Array<{ source?: string; outcome: string }> = []
+    let releaseFirstPeek!: (value: { notificationId: string; viewerUserId: string } | null) => void
+    const peek = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise<{ notificationId: string; viewerUserId: string } | null>((resolve) => {
+          releaseFirstPeek = resolve
+        }),
+      )
+      .mockResolvedValueOnce({ notificationId: "n_other", viewerUserId: "u_other" })
+      .mockResolvedValueOnce({ notificationId: "n_ok", viewerUserId: "u1" })
+      .mockResolvedValueOnce(null)
+      .mockRejectedValueOnce(new Error("store unavailable"))
+      .mockResolvedValueOnce(null)
+
+    const drain = createNotificationActivationDrain({
+      surface: "mobile",
+      peek,
+      ack: vi.fn().mockResolvedValue(undefined),
+      expectedViewerUserId: "u1",
+      hrefFor: () => "/c/me/dm_1",
+      queueDismiss: vi.fn(),
+      navigate: vi.fn(),
+      onOutcome: (event) => {
+        outcomes.push({ source: event.source, outcome: event.outcome })
+      },
+    })
+
+    const firstPass = drain.drain("mount")
+    void drain.drain("resume")
+    releaseFirstPeek(null)
+    await firstPass
+
+    await drain.drain("channel")
+    await drain.drain("visibility")
+
+    expect(outcomes).toEqual([
+      { source: "resume", outcome: "viewer_mismatch" },
+      { source: "resume", outcome: "navigated" },
+      { source: "channel", outcome: "peek_failed" },
+    ])
+  })
 })

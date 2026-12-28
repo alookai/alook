@@ -9,7 +9,10 @@ import {
   serializeBoundedClientErrorBatch,
   type ClientErrorKind,
   type ClientErrorState,
+  type MobilePushWakeOutcome,
+  type MobilePushWakeSource,
 } from "./client-core"
+export type { MobilePushWakeOutcome, MobilePushWakeSource }
 import { collectorState as cs } from "./collector-state"
 
 const ENDPOINT = "/api/client-errors"
