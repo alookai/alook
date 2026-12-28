@@ -300,7 +300,7 @@ async function executeEmailSend(
   if (!prep.ok) return prep;
 
   const { connector, accountEmail, target, attachments } = prep;
-  if (connector.outboundPolicy === "auto_send") {
+  if (connector.canAutoSendTo([...target.to, ...target.cc, ...target.bcc])) {
     const sent = await connector.sendDirect({
       ...target,
       text: input.text,

@@ -622,4 +622,139 @@ describe("credential proxy POST /api/community/messages/forward", () => {
     await expect(res.json()).resolves.toMatchObject({ code: "PII_BLOCKED" });
     expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(0);
   });
+
+  it("blocks forwarded Slides ./assets/* and Page/Slides cover PNG tEXt secrets, allowing clean forward", async () => {
+    const cleanPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const makeSecretPng = (secret: string) => {
+      const iend = cleanPng.length - 12;
+      const payload = Buffer.from(`Comment\0${secret}`, "latin1");
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(payload.byteLength, 0);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(0x12345678, 0);
+      return Buffer.concat([
+        cleanPng.subarray(0, iend), len, Buffer.from("tEXt", "ascii"), payload, crc, cleanPng.subarray(iend),
+      ]);
+    };
+    const secretPng = makeSecretPng("TOP_SECRET");
+    const seqToPage: Record<string, { id: string; type: string }> = {
+      "1": { id: "sld_md_leak", type: "slides" },
+      "2": { id: "sld_css_leak", type: "slides" },
+      "3": { id: "sld_cov_leak", type: "slides" },
+      "4": { id: "pg_cov_leak", type: "page" },
+      "5": { id: "sld_clean", type: "slides" },
+    };
+
+    const upstream = await startMockUpstream((call, res) => {
+      if (call.method === "GET" && call.path.startsWith("/api/community/messages/resolve?")) {
+        const seq = new URL(call.path, "http://upstream").searchParams.get("seq") ?? "";
+        const pg = seqToPage[seq]!;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          message: {
+            seq: `#${seq}`,
+            channel: "/srv#0001/general",
+            sender: "@alice#0001",
+            content: { text: "see deck", pages: [{ kind: "alook_page", id: pg.id, type: pg.type, title: "Deck" }] },
+            time: "",
+          },
+        }));
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_md_leak/doc") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi\n\n![img](./assets/md.png)" }));
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_md_leak/assets/md.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(secretPng);
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_css_leak/doc") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          type: "slides", title: "Deck", markdown: "# Hi",
+          themeCss: '.alook-slide-canvas { background-image: url("./assets/bg.png"); }',
+        }));
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_css_leak/assets/bg.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(secretPng);
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_cov_leak/doc") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi" }));
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_cov_leak/cover") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(secretPng);
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/pg_cov_leak/state") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          pageId: "pg_cov_leak", title: "Clean", archiveAttachmentId: "att_ok", state: {}, version: 0,
+        }));
+        return;
+      }
+      if (call.method === "GET" && call.path.includes("/attachments/att_ok")) {
+        res.writeHead(200, { "content-type": "text/html", "x-alook-filename": "index.html" });
+        res.end("<html>ok</html>");
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/pg_cov_leak/cover") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(secretPng);
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_clean/doc") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean\n\n![ok](./assets/ok.png)" }));
+        return;
+      }
+      if (call.method === "GET" && call.path === "/api/community/pages/sld_clean/assets/ok.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(cleanPng);
+        return;
+      }
+      if (call.method === "POST" && call.path === FORWARD_PATH) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          state: "sent", message: { channel: "/srv#0001/digest", seq: "#10", content: { text: "" } },
+        }));
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+
+    const { proxy, mainVoucher } = await setupProxy({
+      upstreamUrl: upstream.url,
+      pii: makeBlockingPii("TOP_SECRET"),
+    });
+    const fwd = (seq: string) =>
+      fetch(`${proxy.url}${FORWARD_PATH}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${mainVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ target: "/srv#0001/digest", messageRefs: [`/srv#0001/general#${seq}`] }),
+      });
+
+    for (const seq of ["1", "2", "3", "4"]) {
+      const r = await fwd(seq);
+      expect(r.status, `seq ${seq}`).toBe(422);
+      await expect(r.json(), `seq ${seq}`).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(0);
+
+    const ok = await fwd("5");
+    expect(ok.status).toBe(200);
+    expect(upstream.calls.filter((c) => c.path === FORWARD_PATH)).toHaveLength(1);
+  });
 });

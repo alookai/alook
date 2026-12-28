@@ -1010,4 +1010,47 @@ describe("pages & public-pages routes", () => {
       expect(((await res.json()) as { current?: { etag: string } }).current?.etag).toContain(":")
     }
   })
+
+  it("allows authorized bots on GET /:id/cover and blocks unauthorized, machine, and delegated callers", async () => {
+    const slidesPage = makePageRecord({ id: "page_cov_bot", type: "slides", title: "Bot Deck" })
+    await env.COMMUNITY_MEDIA.put("page-covers/page_cov_bot", PNG_1X1, {
+      httpMetadata: { contentType: "image/png" },
+      customMetadata: { sha256: "abc123" },
+    })
+
+    // 1. Authorized household bot reads cover without sourceMessageId -> 200 + PNG bytes
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+    q.communityPage.getReadableResource.mockResolvedValueOnce(slidesPage)
+    const botOk = await reqPage("/page_cov_bot/cover", { headers: { Authorization: "Bearer crk_bot_tok" } })
+    expect(botOk.status).toBe(200)
+    expect(botOk.headers.get("content-type")).toBe("image/png")
+    expect(botOk.headers.get("vary")).toContain("Authorization")
+    expect(new Uint8Array(await botOk.arrayBuffer())).toEqual(new Uint8Array(PNG_1X1))
+
+    // 2. Authorized bot with sourceMessageId reads cover -> 200
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor("other_owner"))
+    q.communityPage.getReadablePage.mockResolvedValueOnce(slidesPage)
+    const botReadable = await reqPage("/page_cov_bot/cover?sourceMessageId=msg_1", {
+      headers: { Authorization: "Bearer crk_bot_tok" },
+    })
+    expect(botReadable.status).toBe(200)
+
+    // 3. Authorized bot when cover is absent in R2 -> 404
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor())
+    q.communityPage.getReadableResource.mockResolvedValueOnce(makePageRecord({ id: "page_no_cov", type: "page" }))
+    const noCover = await reqPage("/page_no_cov/cover", { headers: { Authorization: "Bearer crk_bot_tok" } })
+    expect(noCover.status).toBe(404)
+
+    // 4. Unauthorized bot (getReadableResource returns null on replica + primary) -> 404 (no leak)
+    mockResolveBotActor.mockResolvedValueOnce(makeBotActor("outsider_owner"))
+    q.communityPage.getReadableResource.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    const unauthBot = await reqPage("/page_cov_bot/cover", { headers: { Authorization: "Bearer crk_bot_tok" } })
+    expect(unauthBot.status).toBe(404)
+
+    // 5. Machine token and delegated human -> 403
+    expect((await reqPage("/page_cov_bot/cover", { headers: makeWtHeaders() })).status).toBe(403)
+    expect((await reqPage("/page_cov_bot/cover", {
+      headers: makeHumanHeaders({ "X-Alook-Bot-Id": "bot_1" }),
+    })).status).toBe(403)
+  })
 })

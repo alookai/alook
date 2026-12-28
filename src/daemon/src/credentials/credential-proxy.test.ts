@@ -2744,6 +2744,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       },
       outboundPolicy: "auto_send",
       getAccountEmail: () => "bot@example.test",
+      canAutoSendTo: () => true,
       resolveOutboundTarget: (i: { to?: string[]; cc?: string[]; bcc?: string[]; subject?: string }) => ({
         ok: true as const,
         target: { to: i.to ?? [], cc: i.cc ?? [], bcc: i.bcc ?? [], subject: i.subject ?? "" },

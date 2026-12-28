@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker, startCredentialProxy, type LocalExternalSendAttachment } from "./credential-proxy.js";
+import { isMainOnlyRoute, matchProxyRoute } from "./route-policy.js";
 import { LocalSelfUploadCache } from "../daemon/local-self-upload-cache.js";
 import { createDaemonLocalServices } from "../daemon/daemon-unread-wiring.js";
 import { PiiError } from "../pii/evaluator.js";
@@ -597,13 +598,38 @@ interface MockPageResp {
   status: number;
   body?: unknown;
   rawBody?: string;
+  bytes?: Buffer;
+  contentType?: string;
   delayMs?: number;
 }
 
 interface MockPageEntry {
   doc?: MockPageResp;
   state?: MockPageResp;
+  cover?: MockPageResp;
+  assets?: Record<string, MockPageResp>;
 }
+
+function makePngWithTextChunk(secretText: string): Buffer {
+  const png1x1 = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+    "base64",
+  );
+  // Insert valid PNG tEXt chunk immediately before the 12-byte IEND chunk
+  const iendOffset = png1x1.length - 12;
+  const payload = Buffer.from(`Comment\0${secretText}`, "latin1");
+  const typeAndData = Buffer.concat([Buffer.from("tEXt", "ascii"), payload]);
+  const lenBuf = Buffer.alloc(4);
+  lenBuf.writeUInt32BE(payload.byteLength, 0);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(0x12345678, 0);
+  return Buffer.concat([png1x1.subarray(0, iendOffset), lenBuf, typeAndData, crcBuf, png1x1.subarray(iendOffset)]);
+}
+
+const CLEAN_PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+  "base64",
+);
 
 async function startPageScanUpstream(
   pages: Record<string, MockPageEntry>,
@@ -618,7 +644,15 @@ async function startPageScanUpstream(
     }
     const write = () => {
       if (res.destroyed || res.writableEnded) return;
-      res.writeHead(entry.status, { "content-type": "application/json" });
+      if (entry.bytes !== undefined) {
+        res.writeHead(entry.status, {
+          "content-type": entry.contentType ?? "image/png",
+          "content-length": String(entry.bytes.byteLength),
+        });
+        res.end(entry.bytes);
+        return;
+      }
+      res.writeHead(entry.status, { "content-type": entry.contentType ?? "application/json" });
       res.end(entry.rawBody ?? JSON.stringify(entry.body ?? {}));
     };
     if (entry.delayMs) setTimeout(write, entry.delayMs);
@@ -640,6 +674,17 @@ async function startPageScanUpstream(
       const stateMatch = /^\/api\/community\/pages\/([^/]+)\/state$/.exec(rawUrl);
       if (method === "GET" && stateMatch) {
         respond(res, pages[decodeURIComponent(stateMatch[1]!)]?.state, "Page not found");
+        return;
+      }
+      const coverMatch = /^\/api\/community\/pages\/([^/]+)\/cover$/.exec(rawUrl);
+      if (method === "GET" && coverMatch) {
+        respond(res, pages[decodeURIComponent(coverMatch[1]!)]?.cover, "Page cover not found");
+        return;
+      }
+      const assetMatch = /^\/api\/community\/pages\/([^/]+)\/assets\/([^/]+)$/.exec(rawUrl);
+      if (method === "GET" && assetMatch) {
+        const page = pages[decodeURIComponent(assetMatch[1]!)];
+        respond(res, page?.assets?.[decodeURIComponent(assetMatch[2]!)], "Page asset not found");
         return;
       }
       const attMatch = /^\/api\/community\/channels\/resolve\/attachments\/([^/]+)$/.exec(rawUrl);
@@ -934,5 +979,170 @@ describe("referenced Page PII/DLP egress gate on channels.messages.send", () => 
     expect(errRes.status).toBe(422);
     await expect(errRes.json()).resolves.toMatchObject({ code: "PII_CONFIG_UNAVAILABLE" });
     expect(upstream.calls).toHaveLength(0);
+  });
+
+  it("blocks PNG tEXt secrets in Slides ./assets/* and Page/Slides covers, failing closed on errors", async () => {
+    const secretPng = makePngWithTextChunk("SECRET_TOKEN_42");
+    const selfUploads = new LocalSelfUploadCache();
+    selfUploads.set("bot_1", "att_page_clean", {
+      bytes: Buffer.from("<html><body>clean page</body></html>", "utf8"),
+      filename: "index.html",
+      contentType: "text/html",
+      size: 36,
+      piiPolicyRevision: "rev_1",
+    });
+
+    const tooManyAssetsMd = Array.from({ length: 201 }, (_, i) => `![a${i}](./assets/a${i}.png)`).join("\n\n");
+    const upstream = await startPageScanUpstream({
+      page_slides_md_leak: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1\n\n![chart](./assets/leak.png)" } },
+        assets: { "leak.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_css_leak: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '/* comment */ .alook-slide-canvas { background-image: ur/*x*/l("./assets/bg.png"); }',
+          },
+        },
+        assets: { "bg.png": { status: 200, bytes: secretPng } },
+      },
+      page_slides_cover_401: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1" } },
+        cover: { status: 401, body: { error: "unauthorized" } },
+      },
+      page_slides_cover_oversize: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1" } },
+        cover: { status: 200, bytes: Buffer.alloc(2 * 1024 * 1024 + 1, 0x41) },
+      },
+      page_slides_cover_leak: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1\n\n![ok](./assets/ok.png)" } },
+        assets: { "ok.png": { status: 200, bytes: CLEAN_PNG_1X1 } },
+        cover: { status: 200, bytes: secretPng },
+      },
+      page_cover_leak: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_cover_leak", title: "Clean", archiveAttachmentId: "att_page_clean", state: {}, version: 0,
+          },
+        },
+        cover: { status: 200, bytes: secretPng },
+      },
+      page_slides_clean_no_cover: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1\n\n![ok](./assets/ok.png)" } },
+        assets: { "ok.png": { status: 200, bytes: CLEAN_PNG_1X1 } },
+      },
+      page_slides_clean_with_cover: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1\n\n![ok](./assets/ok.png)",
+            themeCss: '.alook-slide-canvas { background-image: url("assets/ok.png"); } /* unclosed',
+          },
+        },
+        assets: { "ok.png": { status: 200, bytes: CLEAN_PNG_1X1 } },
+        cover: { status: 200, bytes: CLEAN_PNG_1X1 },
+      },
+      page_slides_invalid_md_asset: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1\n\n![bad](./assets/../evil.png)" } },
+      },
+      page_slides_invalid_css_asset: {
+        doc: {
+          status: 200,
+          body: {
+            type: "slides",
+            title: "Deck",
+            markdown: "# S1",
+            themeCss: '.alook-slide-canvas { background-image: url("./assets/bad.svg"); }',
+          },
+        },
+      },
+      page_slides_too_many_assets: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: tooManyAssetsMd } },
+      },
+      page_slides_asset_404: {
+        doc: {
+          status: 200,
+          body: { type: "slides", title: "Deck", markdown: "# S1\n\n![missing](./assets/missing.png)" },
+        },
+      },
+      page_slides_asset_503: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1\n\n![err](./assets/err.png)" } },
+        assets: { "err.png": { status: 503, body: { error: "r2 down" } } },
+      },
+      page_slides_cover_403: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1" } },
+        cover: { status: 403, body: { error: "forbidden" } },
+      },
+      page_slides_cover_503: {
+        doc: { status: 200, body: { type: "slides", title: "Deck", markdown: "# S1" } },
+        cover: { status: 503, body: { error: "r2 down" } },
+      },
+      page_cover_503: {
+        doc: { status: 404, body: { error: "Doc not found" } },
+        state: {
+          status: 200,
+          body: {
+            pageId: "page_cover_503", title: "Clean", archiveAttachmentId: "att_page_clean", state: {}, version: 0,
+          },
+        },
+        cover: { status: 503, body: { error: "r2 down" } },
+      },
+    });
+    const pii: PiiProxy = {
+      ...makePiiProxy("SECRET_TOKEN_42"),
+      hasEnabledFilters: () => true,
+      policyRevision: () => "rev_1",
+    };
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const reg = broker.mint("bot_1", "launch_1", ["read", "send", "attach"], "crk_bot_1");
+    const proxy = await startCredentialProxy(broker, {
+      pii,
+      localServices: { selfUploads } as never,
+    });
+    cleanups.push(() => proxy.close());
+
+    for (const id of ["page_slides_md_leak", "page_slides_css_leak", "page_slides_cover_leak", "page_cover_leak"]) {
+      const res = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
+      expect(res.status, id).toBe(422);
+      await expect(res.json(), id).resolves.toMatchObject({ code: "PII_BLOCKED" });
+    }
+    for (const id of ["page_slides_invalid_md_asset", "page_slides_invalid_css_asset", "page_slides_too_many_assets"]) {
+      const res = await postPage(proxy.url, reg.voucher, id, `n_${id}`);
+      expect(res.status, id).toBe(422);
+      await expect(res.json(), id).resolves.toMatchObject({ code: "PII_ARCHIVE_UNSCANNABLE" });
+    }
+    const matchedCoverRead = matchProxyRoute("GET", "/api/community/pages/page_1/cover");
+    expect(matchedCoverRead?.spec.id).toBe("pages.cover.read");
+    expect(matchedCoverRead?.capability).toBe("read");
+    expect(isMainOnlyRoute(matchedCoverRead!.spec, "GET")).toBe(false);
+
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_asset_404", "n_a404")).status).toBe(404);
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_asset_503", "n_a503")).status).toBe(503);
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_cover_401", "n_c401")).status).toBe(422);
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_cover_403", "n_c403")).status).toBe(422);
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_cover_oversize", "n_c413")).status).toBe(422);
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_cover_503", "n_c503")).status).toBe(503);
+    expect((await postPage(proxy.url, reg.voucher, "page_cover_503", "n_pc503")).status).toBe(503);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+
+    // Clean Slides (404 no-cover and clean cover with deduplicated asset ref) succeed cleanly
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_clean_no_cover", "n_clean_nocover")).status).toBe(201);
+    const assetCallsBefore = upstream.calls.filter(
+      (c) => c.url === "/api/community/pages/page_slides_clean_with_cover/assets/ok.png",
+    ).length;
+    expect((await postPage(proxy.url, reg.voucher, "page_slides_clean_with_cover", "n_clean_cover")).status).toBe(201);
+    const assetCallsAfter = upstream.calls.filter(
+      (c) => c.url === "/api/community/pages/page_slides_clean_with_cover/assets/ok.png",
+    ).length;
+    expect(assetCallsAfter - assetCallsBefore).toBe(1);
+    expect(upstream.calls.filter((c) => c.method === "POST")).toHaveLength(2);
   });
 });

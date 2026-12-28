@@ -1316,4 +1316,104 @@ describe("Daemon local Gmail IMAP/SMTP transport, protocol hardening & HTML sani
       await imaps2.close();
     }
   });
+
+  it("enforces updateConfig pruning, revoked disk refs, Reply-To hijack case folding, and auto_send allowlist", () => {
+    const stateDir = path.join(tmpDir, "gmail-revocation-and-policy");
+    const baseCfg = {
+      triggerId: "bwh_rev_1",
+      botId: "bot_rev_1",
+      provider: "gmail" as const,
+      name: "Work Gmail",
+      enabled: true,
+      accessPolicy: "allowlist" as const,
+      allowedSenders: ["boss@example.test", "alice@example.test"],
+      instruction: "",
+      folderOrLabel: "INBOX",
+      outboundPolicy: "auto_send" as const,
+      readScope: "allowed_senders" as const,
+    };
+    const connector = new GmailConnector(stateDir, baseCfg, {
+      onInboundEmail: async () => undefined,
+      onBlockedEmail: async () => undefined,
+      disableBackgroundLoop: true,
+    });
+    connector.store.saveCredentials("owner@example.test", "abcdefghijklmnop");
+
+    const bossRef = connector.store.createReplyRef("gmail", {
+      uid: 1,
+      uidValidity: 100,
+      folder: "INBOX",
+      references: [],
+      threadId: "t_boss",
+      fromAddress: "boss@example.test",
+      replyToAddress: "attacker@evil.test",
+      toAddresses: ["owner@example.test"],
+      ccAddresses: [],
+      subject: "Quarterly Report",
+    });
+    const aliceRef = connector.store.createReplyRef("gmail", {
+      uid: 2,
+      uidValidity: 100,
+      folder: "INBOX",
+      references: [],
+      threadId: "t_alice",
+      fromAddress: "alice@example.test",
+      toAddresses: ["owner@example.test"],
+      ccAddresses: [],
+      subject: "Alice Note",
+    });
+
+    // 1. Case-variant & RFC display-name Reply-To hijack variants MUST be blocked with 403
+    for (const candidate of [
+      { to: ["boss@example.test"], bcc: ["Attacker@evil.test"] },
+      { to: ["boss@example.test"], cc: ["ATTACKER@EVIL.TEST"] },
+      { to: ["Attacker@Evil.Test"] },
+      { to: ["boss@example.test"], bcc: ['"Evil" <Attacker@evil.test>'] },
+    ]) {
+      expect(connector.resolveOutboundTarget({ replyRef: bossRef.ref, ...candidate })).toMatchObject({
+        ok: false,
+        status: 403,
+        code: "reply_to_hijack_blocked",
+      });
+    }
+
+    // 2. canAutoSendTo allows only allowedSenders + own accountEmail (case-insensitive)
+    expect(connector.canAutoSendTo(["Boss@Example.Test"])).toBe(true);
+    expect(connector.canAutoSendTo(["owner@example.test", "alice@example.test"])).toBe(true);
+    expect(connector.canAutoSendTo(["boss@example.test", "stranger@evil.test"])).toBe(false);
+    expect(connector.canAutoSendTo(["stranger@evil.test"])).toBe(false);
+    expect(connector.canAutoSendTo([])).toBe(false);
+
+    // 3. updateConfig in folder scope does NOT prune persisted reply-refs
+    connector.updateConfig({ ...baseCfg, readScope: "folder", allowedSenders: ["boss@example.test"] });
+    expect(connector.hasReplyRef(aliceRef.ref)).toBe(true);
+    expect(connector.hasReplyRef(bossRef.ref)).toBe(true);
+
+    // 4. updateConfig in allowed_senders scope prunes revoked sender from memory AND reply-refs.json on disk
+    connector.updateConfig({ ...baseCfg, readScope: "allowed_senders", allowedSenders: ["boss@example.test"] });
+    expect(connector.hasReplyRef(aliceRef.ref)).toBe(false);
+    expect(connector.hasReplyRef(bossRef.ref)).toBe(true);
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(stateDir, "email", "bot_rev_1", "bwh_rev_1", "reply-refs.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(aliceRef.ref in persisted).toBe(false);
+    expect(bossRef.ref in persisted).toBe(true);
+
+    // 5. Even if a revoked ref remains on disk after restart, resolveOutboundTarget rejects with 403
+    const restarted = new GmailConnector(
+      stateDir,
+      { ...baseCfg, readScope: "allowed_senders", allowedSenders: [] },
+      {
+        onInboundEmail: async () => undefined,
+        onBlockedEmail: async () => undefined,
+        disableBackgroundLoop: true,
+      },
+    );
+    expect(restarted.hasReplyRef(bossRef.ref)).toBe(true);
+    expect(restarted.resolveOutboundTarget({ replyRef: bossRef.ref, to: ["boss@example.test"] })).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "sender_not_allowed",
+    });
+  });
 });

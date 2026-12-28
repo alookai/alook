@@ -393,17 +393,31 @@ describe("Live Local E2E: alook CLI <-> credential-proxy <-> TLS mock Gmail IMAP
         })).toMatchObject({ ok: false, code: "already_consumed" });
         expect(sentEmails).toHaveLength(1);
 
-        // 4. auto_send sends immediately via TLS SMTP while still enforcing local PII
+        // 4. auto_send enforces allowlist (unallowlisted downgrades to approval_pending) and local PII
         await manager.handleCommand({
           type: "im:config_sync", botId: "bot_e2e", triggerId: "bwh_gm_e2e", provider: "gmail", action: "upsert", outboundPolicy: "auto_send",
         });
-        expect((await runRealCliCommand(["mail", "send", "--to", "carol@example.test", "--subject", "Auto PII", "--stdin"], "Blocked SECRET-TOKEN-999")).code).toBe("PII_BLOCKED");
+        const piiBlockedAuto = await runRealCliCommand(
+          ["mail", "send", "--to", "boss@example.test", "--subject", "Auto PII", "--stdin"],
+          "Blocked SECRET-TOKEN-999",
+        );
+        expect(piiBlockedAuto.code).toBe("PII_BLOCKED");
         expect(sentEmails).toHaveLength(1);
 
-        const autoSentEnv = await runRealCliCommand(["mail", "send", "--to", "carol@example.test", "--subject", "Auto Launch", "--stdin"], "Immediate send!\n.leading-dot");
+        const unallowlistedAutoEnv = await runRealCliCommand(
+          ["mail", "send", "--to", "carol@example.test", "--subject", "Unallowlisted Auto", "--stdin"],
+          "Must require approval",
+        );
+        expect(unallowlistedAutoEnv.success).toMatchObject({ state: "approval_pending", triggerId: "bwh_gm_e2e" });
+        expect(sentEmails).toHaveLength(1);
+
+        const autoSentEnv = await runRealCliCommand(
+          ["mail", "send", "--to", "boss@example.test", "--subject", "Auto Launch", "--stdin"],
+          "Immediate send!\n.leading-dot",
+        );
         expect(autoSentEnv.success).toMatchObject({ state: "sent", accountEmail: "owner@example.test", triggerId: "bwh_gm_e2e" });
         expect(sentEmails).toHaveLength(2);
-        expect(sentEmails[1]).toContain("To: carol@example.test");
+        expect(sentEmails[1]).toContain("To: boss@example.test");
         const decodedBody2 = Buffer.from(sentEmails[1]!.split("\r\n\r\n")[1]!.replace(/\s+/g, ""), "base64").toString("utf8");
         expect(decodedBody2).toContain(".leading-dot");
       } finally {

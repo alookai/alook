@@ -566,6 +566,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
   cloudRoute("pages.cover", ["PUT"], /^\/api\/community\/pages\/[^/]+\/cover$/, "attach", {
     requestTransform: "piiAttachmentUpload",
   }),
+  cloudRoute("pages.cover.read", ["GET"], /^\/api\/community\/pages\/[^/]+\/cover$/, "read"),
   cloudRoute("pages.assets.upload", ["POST"], /^\/api\/community\/pages\/[^/]+\/assets$/, "attach", {
     requestTransform: "piiAttachmentUpload",
   }),
