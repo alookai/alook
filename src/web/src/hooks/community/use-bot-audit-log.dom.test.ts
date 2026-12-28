@@ -7,7 +7,7 @@ import { appendBotAuditEvent, useBotAuditLog, useBotPrivateEvents, UNOBSERVED_AU
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 import { readBotDirectoryWindow } from "@/lib/community/bots/bot-directory-window"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
 const mockApiFetch = vi.fn()
@@ -476,7 +476,7 @@ it("loads wake_trigger private events separately from chat messages and appends 
 
   const registry = getCommunityDbRegistry(queryClient)!
   await act(async () => {
-    await retireBotDirectoryScopes(registry, [{ kind: "bot", id: "bot-1" }])
+    await retireBotCaches(registry, [{ kind: "bot", id: "bot-1" }])
   })
   expect(queryClient.getQueryData(wakeKey)).toBeUndefined()
   expect(queryClient.getQueryData(otherWakeKey)).toBeDefined()

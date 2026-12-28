@@ -20,7 +20,7 @@ import { canonicalChannelMessages } from "./resources"
 import type { CommunityRestoredCollections } from "@/lib/query-persister"
 import { directoryWindowComplete, directoryWindowProfileIds, projectDirectoryWindow, readLiveDirectoryWindow } from "@/lib/community/directory-window-persistence"
 import type { AuxiliaryWindowScope } from "@/lib/community/auxiliary-window-contract"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { readBotDirectoryWindow } from "@/lib/community/bots/bot-directory-window"
 
 type CollectionName = keyof CommunityDbRegistry["collections"]
@@ -305,7 +305,7 @@ function reconcileDirectoryChanges<N extends CollectionName>(registry: Community
     const next = new Map((after as readonly ServerMembershipRow[]).map(row => [row.id, row]))
     const lost = (before as readonly ServerMembershipRow[]).filter(row => row.viewer && row.userId === registry.accountId
       && (row.role === "admin" || row.role === "owner") && !["admin", "owner"].includes(next.get(row.id)?.role ?? ""))
-    if (lost.length) void retireBotDirectoryScopes(registry, lost.map(row => ({ kind: "server-admin", id: row.serverId })))
+    if (lost.length) void retireBotCaches(registry, lost.map(row => ({ kind: "server-admin", id: row.serverId })))
       .catch(error => console.error("Admin directory retirement failed", error))
   }
   if (name !== "channels" && name !== "categories") return

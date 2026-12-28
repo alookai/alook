@@ -1,6 +1,7 @@
 import { createElement } from "react"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, screen, waitFor } from "@/test/react-dom-harness"
+import { webSdk } from "@/lib/alook-sdk"
 import { tid } from "@/lib/community/testids"
 import {
   applyBotFollowUpdateToCache,
@@ -144,6 +145,37 @@ describe("channel following bots sidebar helpers", () => {
         running: true,
       })
     })
+
+    // Updating an already-following bot without event.bot preserves metadata and advances lastActivityAt.
+    act(() => {
+      applyBotFollowUpdateToCache(qc, {
+        type: "community:bot_follow.update",
+        channelId: "dm_1",
+        serverId: null,
+        botId: "bot_1",
+        state: "following",
+        updatedAt: "2026-12-04T12:05:00.000Z",
+      })
+    })
+    await waitFor(() => {
+      expect(result.current.dm.dm_1?.[0]?.lastActivityAt).toBe("2026-12-04T12:05:00.000Z")
+    })
+
+    // Fetching from SDK normalizes and sorts server following-bots response.
+    const listSpy = vi.spyOn(webSdk.servers, "listFollowingBots").mockResolvedValueOnce({
+      channels: {
+        ch_fetch: [
+          { id: "b_old", name: "Old", discriminator: "0001", avatar: null, lastActivityAt: "2026-12-04T10:00:00.000Z" },
+          { id: "b_new", name: "New", discriminator: "0002", avatar: null, lastActivityAt: "2026-12-04T11:00:00.000Z" },
+        ],
+      },
+    })
+    const fetched = renderHook(() => useServerFollowingBots("srv_fetch"), { wrapper })
+    await waitFor(() => {
+      expect(fetched.result.current.ch_fetch?.map((b) => b.id)).toEqual(["b_new", "b_old"])
+    })
+    listSpy.mockRestore()
+    fetched.unmount()
 
     unmount()
     qc.clear()

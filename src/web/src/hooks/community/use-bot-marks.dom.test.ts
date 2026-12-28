@@ -6,11 +6,7 @@ import { renderHook, waitFor } from "@/test/react-dom-harness"
 import { ApiError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { applySoftDeletedMessageToDb } from "@/lib/community-db/sync-ws-project"
-import {
-  retireBotChannelDirectories,
-  retireBotDirectoryScopes,
-  retireBotServerDirectories,
-} from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import { useBotMarks } from "./use-bot-marks"
 
@@ -119,18 +115,18 @@ describe("useBotMarks", () => {
 
       // Deleting a channel with marks prunes immediately and refetches cleanly without AbortError.
       currentMarks = initialMarks.slice(2)
-      await retireBotChannelDirectories(registry, "ch_del")
+      await retireBotCaches(registry, { kind: "channel", channelId: "ch_del" })
       await waitFor(() => expect(readIds()).toEqual(["mk_srv", "mk_keep"]))
       expect(rendered.result.current.isError).toBe(false)
 
       // Deleting a server with marks prunes immediately and refetches cleanly without AbortError.
       currentMarks = initialMarks.slice(3)
-      await retireBotServerDirectories(registry, "srv_del")
+      await retireBotCaches(registry, { kind: "server", serverId: "srv_del" })
       await waitFor(() => expect(readIds()).toEqual(["mk_keep"]))
       expect(rendered.result.current.isError).toBe(false)
 
       // Deleting the bot itself still retires the query cleanly.
-      await retireBotDirectoryScopes(registry, [{ kind: "bot", id: "bot_1" }])
+      await retireBotCaches(registry, [{ kind: "bot", id: "bot_1" }])
       await waitFor(() => expect(rendered.result.current.isError).toBe(true))
       rendered.unmount()
       queryClient.clear()

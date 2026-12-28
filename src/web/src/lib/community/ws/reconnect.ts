@@ -1,7 +1,4 @@
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
-import {
-  isSidebarFollowingBotsKey,
-} from "@/hooks/community/use-channel-following-bots"
 import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -9,8 +6,14 @@ import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/c
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
 import {
   communityKeys,
+  isBotScopedKey,
+  isBotTaskDetailKey,
+  isChannelScopedKey,
   isCommunityServerDetailQueryKey,
   isCommunityServerIdSegment,
+  isProfileCardKey,
+  isServerScopedKey,
+  isSidebarFollowingBotsKey,
 } from "@/lib/query-keys"
 
 import { reconcileForumSidebarNotifyMemberships } from "@/hooks/community/use-forum-sidebar-threads"
@@ -24,7 +27,6 @@ import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconci
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { scheduleBotTaskDetailNewestRefresh } from "@/lib/community/ws/bot-task-detail-refresh"
-import { isBotMarksKey } from "@/lib/community/bots/bot-directory-lifecycle"
 import {
   consumeReconnectBoundaryForegroundRuns,
   findReusableForegroundRun,
@@ -123,14 +125,11 @@ function reconcileBotTaskDetailQueries(
   options?: { markInactiveStale?: boolean },
 ) {
   for (const query of queryClient.getQueryCache().getAll()) {
-    const key = query.queryKey
-    if (key[0] !== "community" || key[1] !== "bot-tasks" || key.length !== 3 || typeof key[2] !== "string") {
-      continue
-    }
+    if (!isBotTaskDetailKey(query.queryKey)) continue
     if (query.getObserversCount() > 0) {
-      scheduleBotTaskDetailNewestRefresh(queryClient, key[2])
+      scheduleBotTaskDetailNewestRefresh(queryClient, query.queryKey[2])
     } else if (options?.markInactiveStale) {
-      void invalidateQueryKey(queryClient, key, "none", true)
+      void invalidateQueryKey(queryClient, query.queryKey, "none", true)
     }
   }
 }
@@ -208,72 +207,29 @@ export const EXACT_SERVER_QUERY_FAMILIES = new Set([
   "invitable-friends",
 ])
 
-const DERIVED_SERVER_QUERY_FAMILIES = new Set([
-  "forum-sidebar-retained",
-])
+const isDerivedServerFamilyKey = (key: QueryKey, serverId?: string) =>
+  isServerScopedKey(key, "forum-sidebar-retained", { serverId, allowExtra: true })
+  && key.length === 5 && typeof key[4] === "string" && key[4].length > 0
 
-type ServerQueryKey = readonly ["community", "servers", string, ...unknown[]]
-
-function isServerQueryPrefix(key: QueryKey, serverId?: string): key is ServerQueryKey {
-  return key[0] === "community"
-    && key[1] === "servers"
-    && isCommunityServerIdSegment(key[2])
-    && (serverId === undefined || key[2] === serverId)
-}
-
-function isSearchedServerMembersQueryKey(
-  key: QueryKey,
-): key is readonly ["community", "servers", string, "members", "search", string] {
-  return isServerQueryPrefix(key)
-    && key.length === 6
-    && key[3] === "members"
-    && key[4] === "search"
-    && typeof key[5] === "string"
-    && key[5].length > 0
-}
-
-function isChannelScopedQueryKey<S extends string>(
-  key: QueryKey,
-  segment: S,
-  allowExtra = false,
-): key is readonly ["community", "channel", string, S, ...unknown[]] {
-  return (allowExtra ? key.length >= 4 : key.length === 4)
-    && key[0] === "community" && key[1] === "channel"
-    && typeof key[2] === "string" && key[2].length > 0 && key[2] !== "__none__"
-    && key[3] === segment
-}
-
-function isDerivedServerFamilyKey(key: ServerQueryKey) {
-  return key.length === 5
-    && typeof key[3] === "string"
-    && DERIVED_SERVER_QUERY_FAMILIES.has(key[3])
-    && typeof key[4] === "string"
-    && key[4].length > 0
-}
-
-function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
-  if (isCommunityServerDetailQueryKey(key)) return true
-  if (isSearchedServerMembersQueryKey(key)) return true
-  if (!isServerQueryPrefix(key)) return false
-  if (key.length === 4) {
-    return typeof key[3] === "string" && EXACT_SERVER_QUERY_FAMILIES.has(key[3])
+function isRecognizedServerQueryKey(key: QueryKey): key is readonly ["community", "servers", string, ...unknown[]] {
+  if (isCommunityServerDetailQueryKey(key) || isDerivedServerFamilyKey(key)) return true
+  if (isServerScopedKey(key, "members", { allowExtra: true })) {
+    return key.length === 4
+      || (key.length === 6 && key[4] === "search" && typeof key[5] === "string" && key[5].length > 0)
   }
-  return isDerivedServerFamilyKey(key)
+  return key.length === 4 && typeof key[3] === "string"
+    && EXACT_SERVER_QUERY_FAMILIES.has(key[3]) && isServerScopedKey(key, key[3])
 }
 
 function metadataServerId(key: QueryKey) {
-  if (key[0] !== "community" || key[1] !== "channel" || typeof key[2] !== "string") return undefined
-  if (key[3] === "entry" && key.length === 6 && key[4] && typeof key[4] === "object" && "serverId" in key[4]) {
-    const serverId = key[4].serverId
-    return typeof serverId === "string" || serverId === null ? serverId : undefined
-  }
-  return undefined
+  if (!isChannelScopedKey(key, "entry", true) || key.length !== 6) return undefined
+  const intent = key[4]
+  if (!intent || typeof intent !== "object" || !("serverId" in intent)) return undefined
+  return typeof intent.serverId === "string" || intent.serverId === null ? intent.serverId : undefined
 }
 
-function isDerivedServerAccessQueryKey(key: QueryKey, serverId: string) {
-  if (metadataServerId(key) === serverId) return true
-  return isServerQueryPrefix(key, serverId) && isDerivedServerFamilyKey(key)
-}
+const isDerivedServerAccessQueryKey = (key: QueryKey, serverId: string) =>
+  metadataServerId(key) === serverId || isDerivedServerFamilyKey(key, serverId)
 
 function cachedServerIds(queryKeys: readonly QueryKey[]) {
   const serverIds = new Set<string>()
@@ -422,17 +378,10 @@ async function reconcileForegroundCoreLists(queryClient: QueryClient) {
   await Promise.allSettled(tasks)
 }
 
-async function reconcileFocusedFollowingBots(
-  queryClient: QueryClient,
-) {
-  const hasCachedSidebarFollowing = queryClient.getQueryCache().findAll({
-    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-  }).length > 0
-  if (!hasCachedSidebarFollowing) return
-  await queryClient.invalidateQueries({
-    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
-    refetchType: "active",
-  })
+async function reconcileFocusedFollowingBots(queryClient: QueryClient) {
+  const predicate = (query: Query) => isSidebarFollowingBotsKey(query.queryKey)
+  if (queryClient.getQueryCache().findAll({ predicate }).length === 0) return
+  await queryClient.invalidateQueries({ predicate, refetchType: "active" })
 }
 
 export async function recoverErroredActiveCommunityQueries(queryClient: QueryClient) {
@@ -515,8 +464,8 @@ export async function reconcileActiveBotTaskAndMarkQueries(queryClient: QueryCli
   for (const query of queryClient.getQueryCache().getAll()) {
     if (query.getObserversCount() === 0) continue
     const key = query.queryKey
-    if (isBotMarksKey(key)) {
-      const botId = String(key[2])
+    if (isBotScopedKey(key, "marks")) {
+      const botId = key[2]
       tasks.push(
         runDedupedForegroundTask(queryClient, `bot-marks:${botId}`, botId, () =>
           invalidateQueryKey(queryClient, key, "active", true, false),
@@ -641,9 +590,9 @@ function policyExecutors(
       const inactiveCachedMemberChannelIds = new Set<string>()
       const inactiveParentNotifyMemberChannelIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isChannelScopedQueryKey(key, "presence") && !focusedChannelIdSet.has(key[2])) {
+        if (isChannelScopedKey(key, "presence") && !focusedChannelIdSet.has(key[2])) {
           inactiveCachedPresenceChannelIds.add(key[2])
-        } else if (isChannelScopedQueryKey(key, "members", true) && !focusedChannelIdSet.has(key[2])) {
+        } else if (isChannelScopedKey(key, "members", true) && !focusedChannelIdSet.has(key[2])) {
           if (parentChannelIdSet.has(key[2])) {
             if (key[4] !== "access") inactiveParentNotifyMemberChannelIds.add(key[2])
           } else {
@@ -681,7 +630,7 @@ function policyExecutors(
       const inactiveCachedPinChannelIds = new Set<string>()
       for (const key of queryKeys) {
         if (
-          (isChannelScopedQueryKey(key, "pins") || isChannelScopedQueryKey(key, "pinned-ids-seed"))
+          (isChannelScopedKey(key, "pins") || isChannelScopedKey(key, "pinned-ids-seed"))
           && !focusedChannelIdSet.has(key[2])
         ) {
           inactiveCachedPinChannelIds.add(key[2])
@@ -708,9 +657,9 @@ function policyExecutors(
       const inactiveCachedThreadChannelIds = new Set<string>()
       const inactiveCachedForumTagIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isChannelScopedQueryKey(key, "forum-tags") && !focusedParentIds.has(key[2])) {
+        if (isChannelScopedKey(key, "forum-tags") && !focusedParentIds.has(key[2])) {
           inactiveCachedForumTagIds.add(key[2])
-        } else if (isChannelScopedQueryKey(key, "threads", true) && !focusedParentIds.has(key[2])) {
+        } else if (isChannelScopedKey(key, "threads", true) && !focusedParentIds.has(key[2])) {
           inactiveCachedThreadChannelIds.add(key[2])
         }
       }
@@ -773,15 +722,10 @@ function policyExecutors(
     "status-overlay": () => {
       const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
       const isStatusSurfaceQuery = (query: Query) => (
-        query.queryKey[0] === "community"
-        && (
-          query.queryKey[1] === "self-profile"
-          || (
-            query.queryKey[1] === "profile"
-            && (!viewerUserId || query.queryKey[2] !== viewerUserId)
-            && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId)
-          )
-        )
+        (query.queryKey[0] === "community" && query.queryKey[1] === "self-profile")
+        || (isProfileCardKey(query.queryKey)
+          && (!viewerUserId || query.queryKey[2] !== viewerUserId)
+          && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId))
       )
       const tasks: Promise<unknown>[] = []
       if (focusedDmPeerId && focusedDmPeerId !== viewerUserId) {

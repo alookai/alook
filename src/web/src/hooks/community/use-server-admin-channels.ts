@@ -6,7 +6,7 @@ import type { ChannelDefaultNotificationLevel } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { loadBotDirectory } from "@/lib/community/bots/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -39,7 +39,7 @@ export function useServerAdminChannels(serverId: string | null, isAdmin: boolean
   const enabled = Boolean(serverId && isAdmin)
   useLayoutEffect(() => {
     const registry = getCommunityDbRegistry(client)
-    if (registry && serverId && !isAdmin) void retireBotDirectoryScopes(registry, [{ kind: "server-admin", id: serverId }]).catch(error => console.error("Admin directory retirement failed", error))
+    if (registry && serverId && !isAdmin) void retireBotCaches(registry, [{ kind: "server-admin", id: serverId }])
   }, [client, serverId, isAdmin])
   const query = useQuery({
     queryKey: communityKeys.adminChannels(enabled ? serverId! : "__none__"),

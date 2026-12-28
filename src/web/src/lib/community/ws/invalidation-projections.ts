@@ -1,7 +1,6 @@
 import type { Query, QueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { communityKeys } from "@/lib/query-keys"
-import { isSidebarFollowingBotsKey } from "@/hooks/community/use-channel-following-bots"
+import { communityKeys, isSidebarFollowingBotsKey } from "@/lib/query-keys"
 import type { CommunityWsProjectionTransaction } from "./projection-transaction"
 import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community/messages/channel-ref"
 
@@ -125,7 +124,7 @@ export function invalidateChannelFollowingBots(
     })
   } else {
     projection.invalidate("following-bots:sidebar", {
-      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+      predicate: (query) => isSidebarFollowingBotsKey(query.queryKey),
     })
   }
 }

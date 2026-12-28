@@ -1,4 +1,4 @@
-import { removeChannelFollowingBotsFromCache } from "@/hooks/community/use-channel-following-bots"
+import { pruneSidebarFollowingBots } from "@/lib/community/bots/bot-cache-lifecycle"
 import { refreshForumPostCounts } from "@/hooks/community/use-forum-post-counts"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { scheduleWarmForumFeedRefresh } from "@/hooks/community/use-forum-feed"
@@ -24,7 +24,7 @@ import type {
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { clearDmHasSidechatsFlag } from "@/lib/community/channels/dm-cache"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isBotTaskDetailKey } from "@/lib/query-keys"
 import {
   getCanonicalCommunityAttentionScopes,
   getCanonicalCommunityChannels,
@@ -148,9 +148,8 @@ export function handleChildChannelUpdate(
       threadArchived?: boolean
     }
     for (const query of queryClient.getQueryCache().findAll({ queryKey: communityKeys.botTasks() })) {
-      if (query.queryKey.length !== 3) continue
-      const taskMessageId = typeof query.queryKey[2] === "string" ? query.queryKey[2] : null
-      if (!taskMessageId) continue
+      if (!isBotTaskDetailKey(query.queryKey)) continue
+      const taskMessageId = query.queryKey[2]
       let matched = false
       queryClient.setQueryData<{ pages?: TaskDetailPage[]; pageParams?: unknown[] } | undefined>(
         query.queryKey,
@@ -173,7 +172,7 @@ export function handleChildChannelUpdate(
     }
   }
   if (nextArchived === true) {
-    removeChannelFollowingBotsFromCache(queryClient, event.channelId)
+    pruneSidebarFollowingBots(queryClient, { channelIds: [event.channelId] })
     const hasRelevantAttention = getCanonicalCommunityAttentionScopes(queryClient).some(
       (scope) =>
         (scope.channelId === event.parentChannelId || scope.channelId === event.channelId)

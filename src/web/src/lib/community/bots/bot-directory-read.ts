@@ -4,7 +4,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
 import { communityRequestOptions } from "../account-cache-lifecycle"
-import { retireBotDirectoryScopes } from "./bot-directory-lifecycle"
+import { isBotNotificationSettingKey, isServerScopedKey } from "@/lib/query-keys"
+import { retireBotCaches } from "./bot-cache-lifecycle"
 import type { AuxiliaryWindowScope } from "../auxiliary-window-contract"
 import type { BotReadProof } from "./bot-directory-window"
 
@@ -37,10 +38,12 @@ export async function loadBotDirectory<T extends object>(
     const olderPageMissing = (queryKey[3] === "audit-log" || queryKey[3] === "audit-preview") && "pageParam" in context && context.pageParam
       && error instanceof ApiError && error.status === 404 && error.message !== "bot not found"
     if (error instanceof ApiError && [403, 404].includes(error.status) && !olderPageMissing) {
-      const scope: AuxiliaryWindowScope | undefined = queryKey[1] === "servers" ? { kind: "server-admin", id: queryKey[2] as string }
-        : queryKey[3] === "notification-settings" ? { kind: queryKey[4] === "server" ? "bot-server" : "bot-channel", botId: queryKey[2] as string, id: queryKey[5] as string }
+      const scope: AuxiliaryWindowScope = isServerScopedKey(queryKey, "admin-channels")
+        ? { kind: "server-admin", id: queryKey[2] }
+        : isBotNotificationSettingKey(queryKey)
+          ? { kind: queryKey[4] === "server" ? "bot-server" : "bot-channel", botId: queryKey[2], id: queryKey[5] }
           : { kind: "bot", id: queryKey[2] as string }
-      await retireBotDirectoryScopes(read.registry, [scope], read.query).catch(cause => console.error("Bot directory retirement failed", cause))
+      await retireBotCaches(read.registry, [scope], read.query)
     }
     throw error
   }
