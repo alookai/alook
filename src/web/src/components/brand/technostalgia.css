@@ -688,7 +688,7 @@
   color: var(--tn-badge-fg, var(--tn-text)) !important;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 10%),
-    0 0 0 1px rgb(255 255 255 / 6%),
+    0 1px 0 rgb(255 255 255 / 6%),
     0 4px 10px -4px rgb(var(--tn-neon) / 35%) !important;
 }
 
