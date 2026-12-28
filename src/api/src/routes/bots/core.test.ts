@@ -228,6 +228,12 @@ function setupCreateBotMocks(opts: {
     image: null,
   })
   q.user.getUserPublic[m]({ id: "owner-1", name: "Alice", discriminator: "0001" })
+  const machineOnline = (opts.machine?.status ?? "online") === "online"
+  q.communityMachine.getBotPresenceStates.mockResolvedValue({
+    botUserIds: new Set([opts.botId]),
+    onlineBotUserIds: machineOnline ? new Set([opts.botId]) : new Set<string>(),
+    botStatuses: [],
+  })
   if (opts.dmId) q.communityDm.createOrGetDM[m]({ id: opts.dmId })
 }
 
@@ -730,7 +736,7 @@ describe("community bots core routes", () => {
       makeActiveResult({ name: "Alpha", discriminator: "1234", description: "Helper", isActive: true }),
     )
     q.user.getUserPublic.mockResolvedValueOnce({ id: "owner-1", name: "Alice", discriminator: "0001" })
-    q.communityMachine.getBotPresenceStates.mockResolvedValueOnce({
+    q.communityMachine.getBotPresenceStates.mockResolvedValue({
       botUserIds: new Set(["bot-1"]),
       onlineBotUserIds: new Set(["bot-1"]),
       botStatuses: [],
