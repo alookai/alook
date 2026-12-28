@@ -29,6 +29,7 @@ export function ConversationSurface({
   loadingPendingLabel,
   navSeqKey,
   header,
+  topOverlay,
   bodyOverride,
   messageListProps,
   footer,
@@ -45,6 +46,7 @@ export function ConversationSurface({
   loadingPendingLabel?: string
   navSeqKey?: number | string | null
   header: ReactNode
+  topOverlay?: ReactNode
   bodyOverride?: ReactNode
   messageListProps?: Omit<ComponentProps<typeof MessageList>, "channelId">
   footer: ReactNode
@@ -95,6 +97,7 @@ export function ConversationSurface({
               data-slot="community-message-list-clip"
               className="relative z-1 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             >
+              {topOverlay}
               <div
                 data-slot="community-message-list-keyboard-layer"
                 data-alook-kb-gpu-layer={overlayGpuKeyboard ? "true" : undefined}

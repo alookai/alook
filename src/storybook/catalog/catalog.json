@@ -3127,6 +3127,29 @@
       "reason": "Mounted directly by TextChannelSurface and ThreadChannelSurface in the authored conversation surface stories; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/channels/channel-pinned-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelPinnedBar",
+        "PinnedAttachmentPill",
+        "PinnedMessageCard",
+        "PinnedMessagesBody",
+        "PinnedMessagesSkeleton"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-channel-pinned-bar--desktop-light-collapsed",
+          "region": "Inset floating pinned card strip and aligned popover"
+        },
+        {
+          "story": "web-business-channel-pinned-bar--desktop-dark-expanded",
+          "region": "Dark mode aligned pinned popover"
+        }
+      ],
+      "reason": "The authored story mounts ChannelPinnedBar directly inside a channel surface covering collapsed, expanded, dark, read-only, single-pin, and empty states."
+    },
+    {
       "source": "src/web/src/components/community/channels/channel-read-only.tsx",
       "application": "Web",
       "candidates": [
@@ -6742,7 +6765,6 @@
       "candidates": [
         "CommunityPanel",
         "CommunityPanelSheet",
-        "PinnedListSkeleton",
         "ThreadListSkeleton"
       ],
       "kind": "composition",
@@ -14329,6 +14351,42 @@
       "title": "Web/Business/Personal thread pins",
       "name": "Thread Hover Following Bots Dark",
       "source": "src/storybook/stories/business/personal-thread-pins.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--desktop-light-collapsed",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Desktop Light Collapsed",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--desktop-light-expanded",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Desktop Light Expanded",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--desktop-dark-expanded",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Desktop Dark Expanded",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--read-only-viewer",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Read Only Viewer",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--empty-channel-hidden",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Empty Channel Hidden",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-pinned-bar--single-pin",
+      "title": "Web/Business/Channel Pinned Bar",
+      "name": "Single Pin",
+      "source": "src/storybook/stories/business/pinned-messages-bar.stories.tsx"
     },
     {
       "id": "web-business-plan-token-capacity--usage-tab-light",

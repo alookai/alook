@@ -174,7 +174,7 @@ export function renderMessageListView(
                 className={
                   showError
                     ? "flex min-h-full flex-col"
-                    : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
+                    : `${props.alignTop ? "min-h-full" : "flex min-h-full flex-col"} ${props.hasFloatingTopBar ? "pt-14" : isEmpty ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`
                 }
               >
               {showError ? (

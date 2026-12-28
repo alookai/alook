@@ -186,7 +186,7 @@ function feed(overrides: Record<string, unknown> = {}) {
     setScrollRootEl: vi.fn(),
     threads: [{ id: "child_2" }],
     threadsLoading: false,
-    pinned: [{ id: "pinned_1", type: "chat" }],
+    pinned: [{ id: "pinned_1", type: "chat", seq: 4, content: "Pinned note" }],
     pinnedLoading: false,
     ...overrides,
   } as unknown as ReturnType<typeof useChannelMessageFeed>
@@ -571,13 +571,18 @@ describe("ThreadChannelSurface ownership", () => {
     expect(props.onNavigateParent).toHaveBeenCalledOnce()
 
     act(() => headerProps.onToggle("pinned"))
-    const panelProps = mockedCommunityPanel.mock.calls.at(-1)![0]
-    expect(panelProps).toEqual(expect.objectContaining({
-      kind: "pinned",
-      pinned: expect.arrayContaining([expect.objectContaining({ id: "pinned_1" })]),
+    expect(mockedCommunityPanel.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({
+      open: false,
+      kind: null,
       onOpenThread: props.onOpenChild,
       onJumpToMessage: mocks.jumpToSeq,
     }))
+    const pinnedDialog = renderer!.getByRole("dialog", { name: "Pinned Messages" })
+    expect(pinnedDialog).toBeVisible()
+    expect(pinnedDialog).toHaveTextContent("Pinned note")
+    fireEvent.click(renderer!.getByRole("button", { name: "Jump" }))
+    expect(mocks.jumpToSeq).toHaveBeenCalledWith(4)
+    expect(renderer!.queryByRole("dialog", { name: "Pinned Messages" })).toBeNull()
     const contextProps = mockedMessageContextSheet.mock.calls.at(-1)![0]
     expect(contextProps).toEqual(expect.objectContaining({
       open: true,

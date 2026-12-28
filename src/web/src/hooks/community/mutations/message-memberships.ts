@@ -34,7 +34,17 @@ function usePinCommand(action: "pin" | "unpin") {
       )
       assert()
       if (resource && client.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
-        if (resource.state.dataUpdateCount === baseline) client.setQueryData<{ pins: Array<{ id: string }> }>(key, (data) => data ? { pins: action === "pin" ? [...data.pins.filter((row) => row.id !== messageId), { id: messageId }] : data.pins.filter((row) => row.id !== messageId) } : data)
+        if (resource.state.dataUpdateCount === baseline) {
+          client.setQueryData<{ pins: Array<{ id: string }> }>(key, (data) => (
+            data
+              ? {
+                  pins: action === "pin"
+                    ? [{ id: messageId }, ...data.pins.filter((row) => row.id !== messageId)]
+                    : data.pins.filter((row) => row.id !== messageId),
+                }
+              : data
+          ))
+        }
         void client.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false }).catch(() => undefined)
       }
     },

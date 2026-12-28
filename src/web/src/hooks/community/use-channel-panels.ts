@@ -236,18 +236,28 @@ export function usePins(channelId: string | null, requested = true): UseQueryRes
     const rawPins = query.data?.pins
     const hasPendingForChannel = pending.some((command) => command.channelId === channelId)
     if ((!rawPins || rawPins.length === 0) && !hasPendingForChannel) return EMPTY_PIN_IDS
-    const next = new Set(rawPins?.map((row) => row.id) ?? [])
-    for (const command of pending) if (command.channelId === channelId) { if (command.pinned) next.add(command.messageId); else next.delete(command.messageId) }
-    return next.size === 0 ? EMPTY_PIN_IDS : [...next]
+    let next = rawPins?.map((row) => row.id) ?? []
+    for (const command of pending) {
+      if (command.channelId !== channelId) continue
+      next = command.pinned
+        ? [command.messageId, ...next.filter((id) => id !== command.messageId)]
+        : next.filter((id) => id !== command.messageId)
+    }
+    return next.length === 0 ? EMPTY_PIN_IDS : next
   }, [query.data?.pins, pending, channelId])
   const pinnedIds = useMemo(() => {
     if (query.data !== undefined) return ids
     const seeded = seededIdsQuery.data
     const hasPendingForChannel = pending.some((command) => command.channelId === channelId)
     if ((!seeded || seeded.length === 0) && !hasPendingForChannel) return EMPTY_PIN_IDS
-    const next = new Set(seeded ?? [])
-    for (const command of pending) if (command.channelId === channelId) { if (command.pinned) next.add(command.messageId); else next.delete(command.messageId) }
-    return next.size === 0 ? EMPTY_PIN_IDS : [...next]
+    let next = seeded ? [...seeded] : []
+    for (const command of pending) {
+      if (command.channelId !== channelId) continue
+      next = command.pinned
+        ? [command.messageId, ...next.filter((id) => id !== command.messageId)]
+        : next.filter((id) => id !== command.messageId)
+    }
+    return next.length === 0 ? EMPTY_PIN_IDS : next
   }, [query.data, ids, seededIdsQuery.data, pending, channelId])
   const canonicalMessages = useCanonicalMessagesById(ids)
   const pins = useMemo(

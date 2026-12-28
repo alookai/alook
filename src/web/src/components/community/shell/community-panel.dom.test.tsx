@@ -35,7 +35,7 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
 import { CommunityPanel } from "./community-panel"
 
 describe("CommunityPanel pinned author line", () => {
-  it("uses the canonical author and keeps the exact message jump on one outer button", () => {
+  it("uses the canonical author and triggers the exact message jump via Jump", () => {
     const onJumpToMessage = vi.fn()
     const createdAt = "2026-10-16T05:00:00.000Z"
     const view = render(<CommunityPanel
@@ -53,12 +53,11 @@ describe("CommunityPanel pinned author line", () => {
       onJumpToMessage={onJumpToMessage}
     />)
     const author = view.getByTitle("Canonical long author name")
-    const row = author.closest("button")!
+    const card = author.closest("article")!
     expect(view.queryByText("Stale author")).toBeNull()
-    expect(row.querySelectorAll("button")).toHaveLength(0)
-    expect(row.querySelector("time")).toHaveAttribute("datetime", createdAt)
-    expect(row).toHaveTextContent("Pinned body")
-    fireEvent.click(author)
+    expect(card.querySelector("time")).toHaveAttribute("datetime", createdAt)
+    expect(card).toHaveTextContent("Pinned body")
+    fireEvent.click(view.getByRole("button", { name: "Jump" }))
     expect(onJumpToMessage).toHaveBeenCalledExactlyOnceWith(42)
   })
 })
@@ -88,7 +87,7 @@ describe("auxiliary panel read states", () => {
     expect(view.getByText("Saved pin")).toBeVisible()
     fireEvent.click(view.getByRole("button", { name: "Retry pinned messages" }))
     expect(retry).toHaveBeenCalledOnce()
-    fireEvent.click(view.getByText("Saved pin"))
+    fireEvent.click(view.getByRole("button", { name: "Jump" }))
     expect(jump).toHaveBeenCalledExactlyOnceWith(19)
   })
 

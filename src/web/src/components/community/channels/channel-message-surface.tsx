@@ -21,6 +21,7 @@ import type { NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import type { MessageHeaderTitleState } from "./message-header"
 import { ConversationSurface } from "./conversation-surface"
+import { ChannelPinnedBar } from "./channel-pinned-bar"
 import { buildMessageListProps } from "./build-message-list-props"
 import { ChannelReadOnlyBanner, ChannelReadOnlyWriterNotice } from "./channel-read-only"
 
@@ -232,9 +233,31 @@ export function ChannelMessageSurfaceShell({
               loadingPendingLabel={isThread ? "Loading thread" : "Loading conversation"}
               navSeqKey={anchorSeq}
               header={header}
+              topOverlay={serverId !== null ? (
+                <ChannelPinnedBar
+                  pinned={activeFeed.pinned}
+                  pinnedLoading={activeFeed.pinnedLoading}
+                  pinnedKnown={activeFeed.pinnedKnown}
+                  pinnedError={activeFeed.pinnedError}
+                  onRetryPinned={activeFeed.retryPinned}
+                  open={rightPanel === "pinned"}
+                  onOpenChange={(nextOpen) => {
+                    setRightPanel((current) => (
+                      nextOpen ? "pinned" : current === "pinned" ? null : current
+                    ))
+                  }}
+                  canManagePins={canManagePins}
+                  onJumpToMessage={controller.jumpToSeq}
+                  onUnpinMessage={canManagePins ? actions.onPin : undefined}
+                  onOpenProfile={onOpenProfile}
+                  onPreviewImage={actions.onPreviewImage}
+                  onPreviewAttachment={actions.onPreviewAttachment}
+                />
+              ) : undefined}
               messageListProps={{
                 ...buildMessageListProps(activeFeed),
                 hero,
+                hasFloatingTopBar: serverId !== null && activeFeed.pinned.length > 0,
                 onOpenContextId: controller.openContextId,
                 onOpenContextSeq: controller.openContextSeq,
                 channel: channelName,
@@ -306,9 +329,9 @@ export function ChannelMessageSurfaceShell({
               )}
               sidePanel={(
                 <CommunityPanel
-                  open={rightPanel !== null}
+                  open={rightPanel !== null && rightPanel !== "pinned"}
                   onOpenChange={(open) => { if (!open) setRightPanel(null) }}
-                  kind={rightPanel}
+                  kind={rightPanel === "pinned" ? null : rightPanel}
                   {...memberPanelProps}
                   pinned={activeFeed.pinned}
                   pinnedLoading={activeFeed.pinnedLoading}
