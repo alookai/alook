@@ -206,14 +206,18 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
 
     // Wave runs exclusively on rows 0, 2, 4, 6 with negative delays for immediate paint sweep
+    const waveDelays: number[] = []
     const waveRows = new Set(
       [...svg.querySelectorAll<SVGCircleElement>('[data-glyph-wave="true"]')].map((circle) => {
         const cell = circle.closest<SVGGElement>("[data-glyph-cell]")!
         const delay = Number.parseFloat(cell.style.getPropertyValue("--wave-delay"))
         expect(delay).toBeLessThanOrEqual(0)
+        expect(delay).toBeGreaterThan(-3.8)
+        waveDelays.push(delay)
         return Math.floor(Number(cell.getAttribute("data-glyph-cell")) / 7)
       }),
     )
+    expect(Math.min(...waveDelays)).toBeLessThan(-1.4)
     expect([...waveRows].sort()).toEqual([0, 2, 4, 6])
 
     // Transition running -> blocked-by-you: 49 persistent cells, bold 3-col 18-dot ! + backlight + morph layer
