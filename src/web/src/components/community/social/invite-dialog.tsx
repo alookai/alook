@@ -4,7 +4,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { memo, useCallback, useEffect, useMemo, useRef } from "react"
-import { ChevronDown, Link2, Loader2, Search } from "@/components/icons/lucide";
+import { ChevronDown, CircleAlert, Link2, Loader2, RefreshCw, Search } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -29,6 +29,7 @@ import {
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
 import { useInvites } from "@/hooks/community/use-server-panels"
+import { formatApiError, getErrorMessage, toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
@@ -237,7 +238,15 @@ export function InviteDialog({
   const activeInvite = invitesQuery.observed ? invitesQuery.invites.find((row) => row.code === selectedCode) : undefined
   const token = activeInvite?.code
   const isGeneratingCustom = currentResolution && Boolean(resolver.variables?.forceNew) && resolver.isPending
-  const resolveError = currentResolution && resolver.error && !isAbortError(resolver.error) ? resolver.error.message : null
+  const resolveFailure =
+    currentResolution && resolver.error && !isAbortError(resolver.error)
+      ? formatApiError(resolver.error, "Couldn't create invite link.")
+      : null
+  const inviteListFailure =
+    !activeInvite && invitesQuery.isError && !isAbortError(invitesQuery.error)
+      ? formatApiError(invitesQuery.error, "Couldn't load invite link.")
+      : null
+  const initialLinkFailure = !token ? (resolveFailure ?? inviteListFailure) : null
   const resolveInvite = resolver.mutate
   useEffect(() => {
     if (!open || currentResolution) return
@@ -250,6 +259,18 @@ export function InviteDialog({
       },
     })
   }, [open, currentResolution, view, currentUser.id, resolveInvite, ui])
+  const retryInviteLink = () => {
+    if (resolver.isPending) return
+    if (invitesQuery.isError) void invitesQuery.refetch()
+    const assert = view.tryCapture()
+    if (!assert) return
+    resolveInvite({ currentUserId: currentUser.id, assert }, {
+      onSuccess: (result) => {
+        try { assert() } catch { return }
+        ui.setState((state) => ({ ...state, resolvedCode: result.token }))
+      },
+    })
+  }
   const generateCustomLink = () => {
     if (resolver.isPending) return
     const assert = view.tryCapture()
@@ -293,9 +314,8 @@ export function InviteDialog({
     },
     onError: (error, intent) => {
       try { intent.assert() } catch { return }
-      if (!isAbortError(error)) {
-        toast(error instanceof Error ? error.message : intent.kind === "bot-add" ? "Couldn't add bot" : "Couldn't send invite")
-      }
+      const fallback = intent.kind === "bot-add" ? "Couldn't add bot" : "Couldn't send invite"
+      toastApiError(error, fallback, intent.assert)
     },
   })
   const pending = useMutationState({ filters: { mutationKey: sendKey, status: "pending" }, select: (mutation) => mutation.state.variables as SendIntent | undefined })
@@ -409,7 +429,7 @@ export function InviteDialog({
                 <PeoplePickerRowsSkeleton secondaryLine actionClassName="w-16" />
               </div>
             )}
-            errorMessage="Couldn't load friends."
+            errorMessage={getErrorMessage(friendsQuery.error, "Couldn't load friends.")}
             emptyMessage={friendsQuery.totalFriends === 0 ? "You don't have any friends to invite yet." : "No friends to invite — everyone you know is already here."}
             retrying={friendsQuery.isFetching}
             refreshFailed={friendsQuery.data !== undefined && friendsQuery.isError}
@@ -452,8 +472,24 @@ export function InviteDialog({
             <Link2 aria-hidden className="size-3.5 shrink-0" />
             <span>Or, send a server invite link to a friend</span>
           </div>
-          {resolveError && !token ? (
-            <p className="mt-2 text-xs text-destructive">{resolveError}</p>
+          {initialLinkFailure ? (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p role="alert" className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
+                <CircleAlert aria-hidden className="size-3.5 shrink-0" />
+                <span>{initialLinkFailure.message}</span>
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={resolver.isPending || invitesQuery.isFetching}
+                onClick={retryInviteLink}
+                className="shrink-0"
+              >
+                <RefreshCw aria-hidden className="size-3.5" />
+                <span>Try again</span>
+              </Button>
+            </div>
           ) : (
             <>
               <div className="mt-2 flex items-center gap-2">
@@ -550,9 +586,12 @@ export function InviteDialog({
                       )}
                     </Button>
                   </div>
-                  {resolveError && (
-                    <p className="text-xs text-destructive">{resolveError}</p>
-                  )}
+                  {resolveFailure ? (
+                    <p role="alert" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <CircleAlert aria-hidden className="size-3.5 shrink-0" />
+                      <span>{resolveFailure.message}</span>
+                    </p>
+                  ) : null}
                 </div>
               )}
             </>

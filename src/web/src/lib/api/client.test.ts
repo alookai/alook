@@ -35,36 +35,47 @@ describe("getErrorMessage & formatApiError", () => {
     expect(getErrorMessage(mismatch, "Fallback")).toBe(mismatch.message)
   })
 
-  it("formats refText only for network_blocked and server errors with a traceId", () => {
-    const blocked = new ApiError("Blocked", 403, undefined, "/api/community/machines/pair", {
-      kind: "network_blocked",
-      code: "network_blocked",
-      retryable: true,
-      isJson: false,
-      traceId: "8f123-SJC",
-    })
+  it("preserves traceId metadata on formatted errors without exposing UI Ref strings", () => {
+    const blocked = new ApiError(
+      "Couldn't connect. Try another network.",
+      403,
+      undefined,
+      "/api/community/machines/pair",
+      {
+        kind: "network_blocked",
+        code: "network_blocked",
+        retryable: true,
+        isJson: false,
+        traceId: "8f123-SJC",
+      },
+    )
     const formattedBlocked: FormattedApiError = formatApiError(blocked, "Fallback")
     const kind: ApiErrorKind = formattedBlocked.kind
     expect(kind).toBe("network_blocked")
     expect(formattedBlocked).toEqual({
-      message: "Blocked",
+      message: "Couldn't connect. Try another network.",
       retryable: true,
       kind: "network_blocked",
       code: "network_blocked",
       traceId: "8f123-SJC",
-      refText: "Ref: 8f123-SJC",
     })
 
-    const server = new ApiError("Something went wrong — please try again", 502, undefined, "/api/x", {
+    const server = new ApiError("Something went wrong.", 502, undefined, "/api/x", {
       kind: "server",
       code: "server_error",
       retryable: true,
       isJson: false,
       traceId: "req-502-1",
     })
-    expect(formatApiError(server, "Fallback").refText).toBe("Ref: req-502-1")
+    expect(formatApiError(server, "Fallback")).toEqual({
+      message: "Something went wrong.",
+      retryable: true,
+      kind: "server",
+      code: "server_error",
+      traceId: "req-502-1",
+    })
 
-    const perm = new ApiError("You don't have permission to do that.", 403, undefined, "/api/x", {
+    const perm = new ApiError("You don't have permission.", 403, undefined, "/api/x", {
       kind: "permission",
       code: "not_allowed",
       serverCode: "MACHINE_LIMIT_REACHED",
@@ -73,7 +84,7 @@ describe("getErrorMessage & formatApiError", () => {
       traceId: "req-403-1",
     })
     expect(formatApiError(perm, "Fallback")).toEqual({
-      message: "You don't have permission to do that.",
+      message: "You don't have permission.",
       retryable: false,
       kind: "permission",
       code: "not_allowed",

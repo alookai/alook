@@ -7,7 +7,18 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Check, ChevronDown, ChevronRight, CircleHelp, Copy, Loader2, RefreshCw, Share, TerminalIcon } from "@/components/icons/lucide";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleHelp,
+  Copy,
+  Loader2,
+  RefreshCw,
+  Share,
+  TerminalIcon,
+} from "@/components/icons/lucide"
 import { isDesktop, isTauri } from "@alook/shared"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -34,7 +45,7 @@ import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { StepNumber } from "@/components/ui/step-number"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { toastApiError } from "@/lib/api/client"
+import { getErrorMessage } from "@/lib/api/client"
 import { isApiErrorCode } from "@/lib/errors"
 import { webSdk } from "@/lib/alook-sdk"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -154,11 +165,17 @@ export function PairMachineSheet({
       ? { wsPort: generation.data.wsPort, selfHosted: generation.data.selfHosted }
       : undefined
   const generating = generation.isPending && generation.variables?.assert.signal === source.signal
-  const generationError = generation.variables?.assert.signal === source.signal && generation.isError && !(generation.error instanceof DOMException && generation.error.name === "AbortError") ? "Couldn't generate a key — try again." : null
+  const generationError =
+    generation.variables?.assert.signal === source.signal
+    && generation.isError
+    && !(generation.error instanceof DOMException && generation.error.name === "AbortError")
+      ? getErrorMessage(generation.error, "Couldn't generate a key.")
+      : null
   const mutateGeneration = generation.mutateAsync
   const generate = useCallback(async () => {
     const assert = source.tryCapture()
     if (!assert) return
+    setPendingTokenId(null)
     try {
       const token = origin.begin().token
       assert()
@@ -169,9 +186,7 @@ export function PairMachineSheet({
       try { assert() } catch { return }
       if (isApiErrorCode(error, "MACHINE_LIMIT_REACHED") && onLimitReached) {
         onLimitReached()
-        return
       }
-      toastApiError(error, "Couldn't generate a key — try again.", assert)
     }
   }, [mutateGeneration, source, origin, setPendingTokenId, onLimitReached])
   const generatedForKey = useCreateAtom<{ key: string; signal: AbortSignal } | null>(null)
@@ -184,9 +199,8 @@ export function PairMachineSheet({
     if (previous?.key === openKey && previous.signal === source.signal) return
     if (!source.tryCapture()) return
     generatedForKey.set({ key: openKey, signal: source.signal })
-    setPendingTokenId(null)
     void generate()
-  }, [shouldGenerateToken, openKey, setPendingTokenId, source, generatedForKey, generate])
+  }, [shouldGenerateToken, openKey, source, generatedForKey, generate])
   const {
     runtimeCapability,
     checkingRuntime,
@@ -205,7 +219,6 @@ export function PairMachineSheet({
     connectedHostname,
     successMessage: isReconnect ? "Reconnecting machine…" : "This computer is connecting",
     errorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
-    toastErrorFallback: "Couldn't connect this computer automatically. Run the command below in a terminal instead.",
   })
   const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion, pairMeta) : ""
   const copyCommand = async () => {
@@ -347,7 +360,7 @@ export function PairMachineSheet({
         <TabsContent value="agent" className="flex flex-col gap-6">
           <section className="flex flex-col gap-3">
             <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <Marker n={1} done={!(generating || !command)} />
+              <Marker n={1} done={!generating && !generationError && Boolean(command)} />
               <h3 className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
                 Paste into your AI agent
               </h3>
@@ -371,21 +384,10 @@ export function PairMachineSheet({
               <span className="text-xs text-muted-foreground">+ any local agent</span>
             </div>
             {generationError ? (
-              <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
-                <p role="alert" className="text-sm text-destructive">
-                  {generationError}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid={tid.machinePairRetry}
-                  onClick={() => void generate()}
-                >
-                  <RefreshCw className="size-4" />
-                  Try again
-                </Button>
-              </div>
+              <GenerationErrorBanner
+                message={generationError}
+                onRetry={() => void generate()}
+              />
             ) : generating || !command ? (
               <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
@@ -402,7 +404,8 @@ export function PairMachineSheet({
             )}
           </section>
           <Step2
-            ready={Boolean(command)}
+            ready={Boolean(command) && !generationError}
+            blocked={Boolean(generationError)}
             connectedHostname={connectedHostname}
             headingAs="h3"
           />
@@ -475,6 +478,9 @@ export function PairMachineSteps({
   onConnectDesktop?: () => void
   concise?: boolean
 }) {
+  const step2Ready =
+    !generationError
+    && (desktopNative && runtimeCapability?.available ? started : Boolean(command))
   return (
     <>
       <div data-motion-target={step1MotionTarget} className={step1ClassName}>
@@ -498,12 +504,43 @@ export function PairMachineSteps({
       </div>
       <div data-motion-target={step2MotionTarget} className={step2ClassName}>
         <Step2
-          ready={desktopNative && runtimeCapability?.available ? started : Boolean(command)}
+          ready={step2Ready}
+          blocked={Boolean(generationError)}
           connectedHostname={connectedHostname}
           headingAs={headingAs}
         />
       </div>
     </>
+  )
+}
+
+function GenerationErrorBanner({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry?: () => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-3">
+      <p role="alert" className="flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground">
+        <CircleAlert aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span>{message}</span>
+      </p>
+      {onRetry ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid={tid.machinePairRetry}
+          onClick={onRetry}
+          className="shrink-0"
+        >
+          <RefreshCw aria-hidden className="size-3.5" />
+          <span>Try again</span>
+        </Button>
+      ) : null}
+    </div>
   )
 }
 
@@ -591,7 +628,7 @@ function Step1({
   return (
     <section className="flex flex-col gap-3">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Marker n={1} done={!generating} />
+        <Marker n={1} done={!generating && !generationError && Boolean(command)} />
         <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
           {showDesktopAutoConnect
             ? "Connect this computer"
@@ -619,23 +656,10 @@ function Step1({
         </p>
       )}
       {generationError ? (
-        <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
-          <p role="alert" className="text-sm text-destructive">
-            {generationError}
-          </p>
-          {onRetry ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid={tid.machinePairRetry}
-              onClick={onRetry}
-            >
-              <RefreshCw className="size-4" />
-              Try again
-            </Button>
-          ) : null}
-        </div>
+        <GenerationErrorBanner
+          message={generationError}
+          onRetry={onRetry}
+        />
       ) : generating ? (
         <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
@@ -728,10 +752,12 @@ function Step1({
 
 function Step2({
   ready,
+  blocked = false,
   connectedHostname,
   headingAs: Heading,
 }: {
   ready: boolean
+  blocked?: boolean
   connectedHostname: string | null
   headingAs: "h3" | "div"
 }) {
@@ -754,17 +780,20 @@ function Step2({
       </section>
     )
   }
+  const waiting = ready && !blocked
   return (
     <section data-testid={tid.machinePairStatus} className="flex flex-col gap-3">
       <header className="flex items-center gap-2">
-        <Marker n={2} muted={!ready} spinning={ready} />
+        <Marker n={2} muted={!waiting} spinning={waiting} />
         <Heading
           className={[
             "font-heading text-sm font-medium leading-tight tracking-[-0.015em]",
-            ready ? "text-foreground" : "text-muted-foreground",
+            waiting ? "text-foreground" : "text-muted-foreground",
           ].join(" ")}
         >
-          Waiting for your computer to connect…
+          <span>
+            {blocked ? "Connect your computer" : "Waiting for your computer to connect…"}
+          </span>
         </Heading>
       </header>
     </section>

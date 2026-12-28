@@ -6,10 +6,16 @@ import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harnes
 import { ApplicationOwnerProvider, createApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
 import { InviteAcceptClient } from "./invite-accept-client"
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), toast: vi.fn(), update: vi.fn(), autojoin: false }))
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  toast: vi.fn(),
+  toastError: vi.fn(),
+  update: vi.fn(),
+  autojoin: false,
+}))
 let owner: ApplicationOwner
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }), useSearchParams: () => new URLSearchParams(mocks.autojoin ? "autojoin=1" : "") }))
-vi.mock("sonner", () => ({ toast: mocks.toast }))
+vi.mock("sonner", () => ({ toast: Object.assign(mocks.toast, { error: mocks.toastError }) }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: vi.fn(async () => undefined) }))
 vi.mock("@/lib/business-schema-lifecycle", async importOriginal => {
   const actual = await importOriginal<typeof import("@/lib/business-schema-lifecycle")>()
@@ -64,7 +70,7 @@ describe("actual public invite join caller", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(error("Already a member", 400)))
     render(<InviteAcceptClient token="invite" />)
     await join()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("Already a member"))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Already a member"))
     expect(mocks.push).not.toHaveBeenCalled(); expect(mocks.update).not.toHaveBeenCalled()
   })
   it("autojoin performs only one current operation", async () => {
@@ -84,9 +90,12 @@ describe("actual public invite join caller", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(bad()))
     const mounted = render(<InviteAcceptClient token="invite" />)
     await join()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("Couldn't load this content. Try again."))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't load this content. Try again."))
     expect(mocks.update).not.toHaveBeenCalled()
-    mounted.unmount(); mocks.update.mockClear(); mocks.toast.mockClear()
+    mounted.unmount()
+    mocks.update.mockClear()
+    mocks.toast.mockClear()
+    mocks.toastError.mockClear()
     let release!: (value: Response) => void
     const pending = new Promise<Response>(resolve => { release = resolve })
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockReturnValueOnce(pending))
@@ -94,13 +103,16 @@ describe("actual public invite join caller", () => {
     await join()
     next.rerender(<output>New screen</output>)
     await act(async () => { release(bad()); await pending })
-    expect(mocks.update).not.toHaveBeenCalled(); expect(mocks.toast).not.toHaveBeenCalled(); expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.toast).not.toHaveBeenCalled()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
   })
   it("treats a lower confirmation as a retryable local error without triggering schema update or consuming its target", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(info()).mockResolvedValueOnce(Response.json({ serverId: "old" }, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION - 1) } })))
     render(<InviteAcceptClient token="invite" />)
     await join()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith("Couldn't load this content. Try again."))
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't load this content. Try again."))
     expect(mocks.update).not.toHaveBeenCalled()
     expect(mocks.push).not.toHaveBeenCalled()
   })
@@ -109,7 +121,7 @@ describe("actual public invite join caller", () => {
     render(<InviteAcceptClient token="invite" />)
     await join()
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(BUSINESS_SCHEMA_VERSION + 1))
-    expect(mocks.toast).toHaveBeenCalledWith("This page needs an update")
+    expect(mocks.toastError).toHaveBeenCalledWith("This page needs an update")
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
@@ -142,8 +154,52 @@ describe("actual public invite join caller", () => {
     render(<InviteAcceptClient token="invite" />)
     await join()
     await waitFor(() =>
-      expect(mocks.toast).toHaveBeenCalledWith("Couldn't join this server right now. Try again."),
+      expect(mocks.toastError).toHaveBeenCalledWith("Couldn't join this server right now. Try again."),
     )
     joinSpy.mockRestore()
+  })
+
+  it("shows Try again without Ref on retryable 503 invite load failure and hides it on 404 dead invites", async () => {
+    let inviteCalls = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/client-errors") return new Response(null, { status: 204 })
+      inviteCalls += 1
+      if (inviteCalls === 1) {
+        return new Response("<html>503</html>", {
+          status: 503,
+          headers: {
+            "Content-Type": "text/html",
+            "X-Request-ID": "req-inv-503",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        })
+      }
+      return info()
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const view = render(<InviteAcceptClient token="invite" />)
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong."),
+    )
+    expect(screen.queryByText(/Ref:/)).toBeNull()
+    const retryBtn = screen.getByRole("button", { name: "Try again" })
+    expect(screen.getByRole("button", { name: "Back to Alook" })).toBeInTheDocument()
+
+    fireEvent.click(retryBtn)
+    await waitFor(() => expect(screen.getByRole("button", { name: "Join server" })).toBeInTheDocument())
+    expect(inviteCalls).toBe(2)
+    view.unmount()
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(error("Invite not found", 404)),
+    )
+    render(<InviteAcceptClient token="dead-invite" />)
+    await waitFor(() => expect(screen.getByText("This invite has expired")).toBeInTheDocument())
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+    expect(screen.queryByText(/Ref:/)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Back to Alook" }))
+    expect(mocks.push).toHaveBeenCalledWith("/c/me")
   })
 })

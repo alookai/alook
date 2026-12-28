@@ -188,7 +188,7 @@ describe("FriendsPage search owner", () => {
         expect(mocks.toastError).not.toHaveBeenCalled()
       } else {
         await waitFor(() => {
-          expect(mocks.toastError).toHaveBeenCalledWith("Something went wrong — please try again")
+          expect(mocks.toastError).toHaveBeenCalledWith("Something went wrong.")
         })
       }
       expect(rendered.queryByText("alice#0001")).toBeNull()

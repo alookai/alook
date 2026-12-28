@@ -14,8 +14,19 @@ import { communityKeys } from "@/lib/query-keys"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import { ApiError } from "@/lib/errors"
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), join: vi.fn(), push: vi.fn(), toast: vi.fn(), servers: [] as Array<{ id: string }> }))
-vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  api: vi.fn(),
+  join: vi.fn(),
+  push: vi.fn(),
+  toast: vi.fn(),
+  toastApiError: vi.fn(),
+  servers: [] as Array<{ id: string }>,
+}))
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
+  apiFetch: mocks.api,
+  toastApiError: (...args: unknown[]) => mocks.toastApiError(...args),
+}))
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: mocks.push }) }))
 vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: mocks.servers }) }))
 vi.mock("@/hooks/community/mutations/servers", () => ({ useJoinServer: () => ({ mutateAsync: mocks.join, isPending: false }) }))
@@ -35,6 +46,7 @@ beforeEach(() => {
   mocks.join.mockReset().mockResolvedValue({ serverId: "remote" })
   mocks.push.mockReset()
   mocks.toast.mockReset()
+  mocks.toastApiError.mockReset()
   mocks.servers = []
 })
 afterEach(async () => {
@@ -86,13 +98,43 @@ describe("actual invite card read ownership", () => {
     const owner = await createOwner()
     mocks.api.mockRejectedValue(new ApiError("Controlled invite read failure", status))
     const view = render(element(owner))
-    await waitFor(() => expect(screen.queryByText("Couldn't load invite.") !== null || screen.queryByText("This invite has expired or is no longer valid.") !== null).toBe(true))
     const invalid = status === 404 || status === 410
+    await waitFor(() =>
+      expect(
+        screen.queryByText(
+          invalid ? "This invite has expired or is no longer valid." : "Controlled invite read failure",
+        ),
+      ).not.toBeNull(),
+    )
     expect(screen.queryByText("This invite has expired or is no longer valid.") !== null).toBe(invalid)
     expect(screen.queryByRole("button", { name: "Retry" }) !== null).toBe(!invalid)
     expect(screen.queryByRole("button", { name: "Join" })).toBeNull()
     expect(mocks.join).not.toHaveBeenCalled()
     view.unmount()
+  })
+
+  it("falls back safely on non-API load errors and routes join failures through toastApiError", async () => {
+    const owner = await createOwner()
+    mocks.api.mockRejectedValueOnce(new Error("raw internal error"))
+    const errView = render(element(owner, "bad"))
+    await waitFor(() => expect(screen.getByText("Couldn't load invite.")).toBeVisible())
+    expect(screen.queryByText(/raw internal error/i)).toBeNull()
+    errView.unmount()
+
+    mocks.api.mockResolvedValueOnce(info())
+    const joinErr = new ApiError("Server is full", 409)
+    mocks.join.mockRejectedValueOnce(joinErr)
+    const joinView = render(element(owner, "ok"))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Join" })).toBeEnabled())
+    fireEvent.click(screen.getByRole("button", { name: "Join" }))
+    await waitFor(() =>
+      expect(mocks.toastApiError).toHaveBeenCalledWith(
+        joinErr,
+        "Couldn't join the server — try again",
+        expect.any(Function),
+      ),
+    )
+    joinView.unmount()
   })
 
   it("restores the actual card read through IDB, keeps it read-only on failure, and only joins after a current Retry", async () => {
@@ -109,7 +151,7 @@ describe("actual invite card read ownership", () => {
     expect(second.client.getQueryData(communityKeys.inviteInfo("one"))).toMatchObject({ serverName: "Saved server", observed: false })
     mocks.api.mockRejectedValue(new ApiError("Controlled offline refresh", 503))
     const restored = render(element(second))
-    await waitFor(() => expect(screen.getByText("Couldn't refresh invite.")).toBeVisible())
+    await waitFor(() => expect(screen.getByText("Controlled offline refresh")).toBeVisible())
     expect(screen.getByText("Saved server")).toBeVisible()
     expect(screen.getByRole("button", { name: "Join" })).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Join" }))
@@ -123,7 +165,7 @@ describe("actual invite card read ownership", () => {
     expect(third.registry).not.toBe(second.registry)
     expect(third.client.getQueryData(communityKeys.inviteInfo("one"))).toMatchObject({ serverName: "Saved server", observed: false })
     const view = render(element(third))
-    await waitFor(() => expect(screen.getByText("Couldn't refresh invite.")).toBeVisible())
+    await waitFor(() => expect(screen.getByText("Controlled offline refresh")).toBeVisible())
     expect(screen.getByRole("button", { name: "Join" })).toBeDisabled()
     mocks.api.mockResolvedValue(info())
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))

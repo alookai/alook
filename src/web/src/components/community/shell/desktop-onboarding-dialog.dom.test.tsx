@@ -22,6 +22,7 @@ import {
   resetDesktopLocalDaemonForTest,
 } from "@/lib/community/desktop-local-daemon"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
+import { ApiError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 
@@ -834,8 +835,21 @@ describe("DesktopOnboardingPrompt", () => {
     mocks.pair.connect.mockReset().mockResolvedValue(null)
     const third = renderPrompt({ accountId: "acct-abort" })
     await act(async () => { await Promise.resolve() })
-    expectDismissibleError("Couldn't finish setup. Try again.")
+    expectDismissibleError("Couldn't finish setup.")
     third.view.unmount()
+
+    const wafErr = new ApiError(
+      "Couldn't connect. Try another network.",
+      403,
+      undefined,
+      "/api/community/machines/pair",
+      { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+    )
+    mocks.pair.connect.mockReset().mockRejectedValueOnce(wafErr)
+    const fourth = renderPrompt({ accountId: "acct-waf" })
+    await act(async () => { await Promise.resolve() })
+    expectDismissibleError("Couldn't connect. Try another network.")
+    fourth.view.unmount()
   })
 
   it("emits deduplicated WAE desktop.onboarding lifecycle signals across connect, no-agents -> agents, and setup_prompt without firing first_human_message", async () => {

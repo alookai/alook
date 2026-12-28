@@ -10,14 +10,14 @@ import { PublicQueryProvider, applicationKey, runApplicationRequest } from "@/li
 import { useApplicationViewSource } from "@/hooks/use-application-view-source"
 import { useRouter, useSearchParams } from "next/navigation"
 import { toast } from "sonner"
-import { CircleAlert } from "@/components/icons/lucide";
+import { CircleAlert, RefreshCw } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { webSdk } from "@/lib/alook-sdk"
 import { InviteLoadingSkeleton, InviteShellFrame } from "./invite-shell-frame"
 import { CommunityInviteJoinTargetSchema } from "@alook/shared"
+import { formatApiError, toastApiError } from "@/lib/api/client"
 import { CommunityResourceError, ApiError } from "@/lib/errors"
-import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
@@ -60,15 +60,8 @@ function isDeadInvite(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 410)
 }
 
-function formatInviteError(err: unknown, fallback: string): string {
-  if (
-    err instanceof ApiError
-    || err instanceof CommunityResourceError
-    || err instanceof BusinessSchemaMismatch
-  ) {
-    return err.message
-  }
-  return fallback
+function formatInviteError(err: unknown, fallback: string) {
+  return formatApiError(err, fallback)
 }
 
 /**
@@ -103,12 +96,16 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   })
   const info = query.data
   const loading = query.isPending
-  const error = query.error
+  const formattedLoadError = query.error
+    ? formatInviteError(
+        query.error,
+        "Couldn't load this invite right now. Check your connection and try again.",
+      )
+    : null
+  const error = formattedLoadError
     ? {
-        message: formatInviteError(
-          query.error,
-          "Couldn't load this invite right now. Check your connection and try again.",
-        ),
+        message: formattedLoadError.message,
+        retryable: formattedLoadError.retryable,
         dead: isDeadInvite(query.error),
       }
     : null
@@ -176,9 +173,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
       router.push(`/c/channels/${result.serverId}`)
     } catch (error) {
       try { original.assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
-        toast(formatInviteError(error, "Couldn't join this server right now. Try again."))
-      }
+      toastApiError(error, "Couldn't join this server right now. Try again.", original.assert)
     }
   }, [source, mutateJoin, router, encodedToken, canJoin, autojoinIntent])
   const autojoin = searchParams.get("autojoin") === "1"
@@ -199,20 +194,34 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   if (error) {
     return (
       <Shell scope={inviteScope}>
-        <div className="grid size-16 place-items-center rounded-full bg-destructive/10 text-destructive">
-          <CircleAlert className="size-7" />
+        <div className="grid size-16 place-items-center rounded-full bg-muted text-muted-foreground">
+          <CircleAlert aria-hidden className="size-7" />
         </div>
         <h1 data-testid={error.dead ? tid.inviteExpiredTitle : undefined} className="mt-5 text-2xl font-semibold">
-          {error.dead ? "This invite has expired" : "This invite isn't working"}
+          <span>{error.dead ? "This invite has expired" : "This invite isn't working"}</span>
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {error.dead
-            ? "Invite links can run out or be turned off. Ask whoever shared it for a fresh one."
-            : error.message}
+        <p role="alert" className="mt-2 text-sm text-muted-foreground">
+          <span>
+            {error.dead
+              ? "Invite links can run out or be turned off. Ask whoever shared it for a fresh one."
+              : error.message}
+          </span>
         </p>
-        <Button className="mt-6" variant="secondary" onClick={() => router.push("/c/me")}>
-          Back to Alook
-        </Button>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          {!error.dead && error.retryable ? (
+            <Button
+              type="button"
+              disabled={query.isFetching}
+              onClick={() => { void query.refetch() }}
+            >
+              <RefreshCw aria-hidden className="size-4" />
+              <span>Try again</span>
+            </Button>
+          ) : null}
+          <Button variant="secondary" onClick={() => router.push("/c/me")}>
+            Back to Alook
+          </Button>
+        </div>
       </Shell>
     )
   }

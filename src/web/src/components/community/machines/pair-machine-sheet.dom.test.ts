@@ -53,9 +53,9 @@ vi.mock("sonner", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }))
 
-vi.mock("@/lib/api/client", () => ({
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/client")>(),
   apiFetch: mocks.apiFetch,
-  toastApiError: vi.fn(),
 }))
 
 vi.mock("@/lib/utils", async (importOriginal) => ({
@@ -81,6 +81,10 @@ vi.mock("@/components/community/shell/community-sheet", () => ({
   ),
 }))
 
+import { ApiError } from "@/lib/errors"
+import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
 import {
   buildPairCommand,
   DESKTOP_CONNECT_TIMEOUT_MS,
@@ -119,7 +123,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     mocks.isMobileViewport.mockReturnValue(false)
     mocks.downloadPlatform.mockReturnValue("unknown")
     mocks.isLocalServiceEnvironment.mockReturnValue(false)
-    mocks.apiFetch.mockResolvedValue({ tokenId: "cmt_generated", expiresAt: "soon" })
+    mocks.apiFetch.mockReset().mockResolvedValue({ tokenId: "cmt_generated", expiresAt: "soon" })
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "daemon_runtime_capability") {
         return Promise.resolve({ available: true, reason: null, nodeVersion: "v22.12.0" })
@@ -274,9 +278,13 @@ describe("PairMachineSheet desktop daemon integration", () => {
 
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
 
-    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("The daemon couldn't start"))
+    await waitFor(() =>
+      expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
+        .toContain("The daemon couldn't start"),
+    )
     expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
       .toContain("terminal command remains available")
+    expect(mocks.toastError).not.toHaveBeenCalled()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
 
@@ -291,10 +299,11 @@ describe("PairMachineSheet desktop daemon integration", () => {
 
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
 
-    await waitFor(() => expect(mocks.toastError)
-      .toHaveBeenCalledWith("Node.js 20.9 or newer is required by @alook/daemon"))
-    expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
-      .toContain("Node.js 20.9 or newer is required by @alook/daemon")
+    await waitFor(() =>
+      expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
+        .toContain("Node.js 20.9 or newer is required by @alook/daemon"),
+    )
+    expect(mocks.toastError).not.toHaveBeenCalled()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
 
@@ -368,13 +377,135 @@ describe("PairMachineSheet desktop daemon integration", () => {
     const renderer = render(React.createElement(PairMachineSteps, {
       command: "",
       generating: false,
-      generationError: "Couldn’t prepare the command. Try again.",
+      generationError: "Couldn't connect. Try another network.",
       onRetry: vi.fn(),
       onCopy: vi.fn(),
       connectedHostname: null,
     }))
 
+    expect(renderer.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
+    expect(renderer.queryByText(/Ref:/)).toBeNull()
     expect(renderer.getByTestId(tid.machinePairRetry)).toBeInTheDocument()
+    const markers = renderer.container.querySelectorAll('[data-slot="step-number"]')
+    expect(markers[0]).toHaveAttribute("data-state", "active")
+    expect(markers[1]).toHaveAttribute("data-state", "pending")
+    expect(markers[1]?.querySelector(".animate-spin")).toBeNull()
+    expect(renderer.getByTestId(tid.machinePairStatus)).toHaveTextContent("Connect your computer")
+    expect(renderer.queryByText(/Waiting for your computer to connect/)).not.toBeInTheDocument()
+    renderer.unmount()
+
+    const noRetry = render(React.createElement(PairMachineSteps, {
+      command: "",
+      generating: false,
+      generationError: "Couldn't generate a key.",
+      onCopy: vi.fn(),
+      connectedHostname: null,
+    }))
+    expect(noRetry.getByRole("alert")).toHaveTextContent("Couldn't generate a key.")
+    expect(noRetry.queryByTestId(tid.machinePairRetry)).toBeNull()
+  })
+
+  it("formats webSdk.machines.pair ApiErrors and routes MACHINE_LIMIT_REACHED without duplicate toasts", async () => {
+    const onLimitReached = vi.fn()
+    const wafErr = new ApiError(
+      "Couldn't connect. Try another network.",
+      403,
+      undefined,
+      "/api/community/machines/pair",
+      { kind: "network_blocked", code: "network_blocked", retryable: true, isJson: false },
+    )
+    const limitErr = new ApiError("Machine limit reached", 403, undefined, "/api/community/machines/pair", {
+      kind: "permission",
+      code: "not_allowed",
+      serverCode: "MACHINE_LIMIT_REACHED",
+      retryable: false,
+      isJson: true,
+    })
+    mocks.apiFetch.mockRejectedValueOnce(wafErr).mockRejectedValueOnce(limitErr)
+
+    function PairHookHarness() {
+      const origin = useCommunityMutationOrigin()
+      const source = useCommunityViewSource("hook-test", true)
+      const pair = useDesktopMachinePair({
+        enabled: true,
+        mutationKey: ["community", "hook-test"],
+        origin,
+        source,
+        successMessage: "Connected",
+        errorFallback: "Couldn't finish setup.",
+        onLimitReached,
+      })
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            disabled: !pair.runtimeCapability?.available,
+            onClick: () => void pair.connect(),
+          },
+          "Connect",
+        ),
+        pair.launchError ? React.createElement("p", { role: "alert" }, pair.launchError) : null,
+      )
+    }
+
+    const view = render(React.createElement(PairHookHarness))
+    const connectBtn = view.getByRole("button", { name: "Connect" })
+    await waitFor(() => expect(connectBtn).toBeEnabled())
+    fireEvent.click(connectBtn)
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network."),
+    )
+    expect(mocks.toastError).not.toHaveBeenCalled()
+
+    fireEvent.click(view.getByRole("button", { name: "Connect" }))
+    await waitFor(() => expect(onLimitReached).toHaveBeenCalledOnce())
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it("classifies Step 1 WAF failure, hides Ref, mutes Step 2, skips toast, and clears stale token", async () => {
+    mocks.isTauri.mockReturnValue(false)
+    const setPendingTokenId = vi.fn()
+    const wafErr = new ApiError(
+      "Couldn't connect. Try another network.",
+      403,
+      undefined,
+      "/api/community/machines/pair",
+      {
+        kind: "network_blocked",
+        code: "network_blocked",
+        retryable: true,
+        isJson: false,
+        traceId: "8f1234-SJC",
+      },
+    )
+    mocks.apiFetch.mockRejectedValueOnce(wafErr).mockResolvedValueOnce({
+      tokenId: "cmt_recovered",
+      expiresAt: "soon",
+    })
+
+    const renderer = renderSheet({ pendingTokenId: "cmt_stale", setPendingTokenId })
+
+    await waitFor(() =>
+      expect(renderer.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network."),
+    )
+    expect(renderer.queryByText(/Ref:/)).toBeNull()
+    expect(mocks.toastError).not.toHaveBeenCalled()
+    expect(renderer.getByTestId(tid.machinePairStatus)).toHaveTextContent("Connect your computer")
+    expect(renderer.queryByText(/Waiting for your computer to connect/)).not.toBeInTheDocument()
+    const markers = renderer.container.querySelectorAll('[data-slot="step-number"]')
+    expect(markers[0]).toHaveAttribute("data-state", "active")
+    expect(markers[1]).toHaveAttribute("data-state", "pending")
+    expect(markers[1]?.querySelector(".animate-spin")).toBeNull()
+
+    setPendingTokenId.mockClear()
+    fireEvent.click(renderer.getByTestId(tid.machinePairRetry))
+
+    await waitFor(() => expect(setPendingTokenId).toHaveBeenCalledWith("cmt_recovered"))
+    expect(setPendingTokenId.mock.calls[0]).toEqual([null])
+    expect(mocks.toastError).not.toHaveBeenCalled()
   })
 
   it("keeps explicit endpoints only for local development", async () => {
