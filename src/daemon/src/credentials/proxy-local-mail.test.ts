@@ -648,6 +648,8 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       const replyRef = listed.messages.find((m) => m.subject === "Status")!.mailRef;
 
       // 1. Default builtin.emails enabled: mail send & mail draft to recipient email addresses MUST SUCCEED
+      // Unallowlisted recipients under auto_send downgrade to owner approval (zero unapproved SMTP send)
+      const smtpCountBeforeUnallowlisted = sentEmails.length;
       const sendOk = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
         to: ["recipient@example.test"],
         cc: ["cc-peer@example.test"],
@@ -656,6 +658,51 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         attachmentIds: ["att_clean"],
       });
       expect(sendOk.status).toBe(200);
+      expect(await sendOk.json()).toMatchObject({ state: "approval_pending" });
+      expect(sentEmails).toHaveLength(smtpCountBeforeUnallowlisted);
+
+      // Allowlisted recipient (and case variant / owner accountEmail) sends autonomously under auto_send
+      const sendAllowed = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        to: ["Boss@Example.Test"],
+        cc: ["bot@example.test"],
+        subject: "Allowlisted status update",
+        text: "Everything is on track.",
+        attachmentIds: ["att_clean"],
+      });
+      expect(sendAllowed.status).toBe(200);
+      expect(await sendAllowed.json()).toMatchObject({ state: "sent" });
+      expect(sentEmails).toHaveLength(smtpCountBeforeUnallowlisted + 1);
+
+      // Unallowlisted bcc alongside a valid replyRef under auto_send downgrades to approval_pending
+      const bccDowngrade = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        replyRef,
+        to: ["boss@example.test"],
+        bcc: ["exfil@evil.test"],
+        text: "Clean text with sneaky bcc.",
+      });
+      expect(bccDowngrade.status).toBe(200);
+      expect(await bccDowngrade.json()).toMatchObject({ state: "approval_pending" });
+      expect(sentEmails).toHaveLength(smtpCountBeforeUnallowlisted + 1);
+
+      // Case-variant Attacker@evil.test MUST still hit 403 reply_to_hijack_blocked on BOTH /send and /drafts
+      const hijackRef = listed.messages.find((m) => m.subject === "Hijack")!.mailRef;
+      const caseHijackSend = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
+        replyRef: hijackRef,
+        to: ["boss@example.test"],
+        bcc: ["Attacker@evil.test"],
+        text: "Case hijack send",
+      });
+      expect(caseHijackSend.status).toBe(403);
+      expect(await caseHijackSend.json()).toMatchObject({ code: "reply_to_hijack_blocked" });
+
+      const caseHijackDraft = await call("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, {
+        replyRef: hijackRef,
+        to: ["boss@example.test"],
+        cc: ["ATTACKER@EVIL.TEST"],
+        text: "Case hijack draft",
+      });
+      expect(caseHijackDraft.status).toBe(403);
+      expect(await caseHijackDraft.json()).toMatchObject({ code: "reply_to_hijack_blocked" });
 
       const draftOk = await call("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, {
         to: ["recipient@example.test"],
@@ -710,6 +757,25 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         code: "pii_blocked",
         error: expect.stringContaining("PII_CONFIG_UNAVAILABLE"),
       });
+
+      // 5. Revoking allowedSenders via im:config_sync prunes reply-refs.json & blocks outbound routes
+      await manager.handleCommand({
+        type: "im:config_sync",
+        botId: "bot_real",
+        triggerId: "bwh_gm_real",
+        provider: "gmail",
+        action: "upsert",
+        allowedSenders: [],
+        readScope: "allowed_senders",
+      });
+      expect(connector.hasReplyRef(replyRef)).toBe(false);
+      expect((await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, { replyRef, text: "Revoked" })).status).toBe(404);
+      expect((await call("POST", LOCAL_MAIL_PROXY_ROUTES.drafts, { replyRef, text: "Revoked" })).status).toBe(404);
+      const extRevoked = await call("POST", "/api/community/messages/external-send", {
+        externalRef: replyRef,
+        text: "Revoked",
+      });
+      expect(extRevoked.status).toBe(404);
     } finally {
       manager.stopAll();
       await proxy.close();

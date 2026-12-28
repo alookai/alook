@@ -780,18 +780,17 @@ export const pagesRoutes = new Hono<AppEnv>()
       () => Response.json({ error: "Page asset not found" }, { status: 404, headers: DOC_NO_CACHE_HEADERS }),
     )
   })
-  .get("/:id/cover", requireHumanAuth(), async (c) => {
-    const human = c.get("humanAuth")!
+  .get("/:id/cover", requireCommunityActor(), async (c) => {
+    const actor = c.get("actor")!
     const pageId = c.req.param("id")
     const failure = (status: number, error: string) =>
       Response.json({ error }, { status, headers: DOC_NO_CACHE_HEADERS })
     const [source, sourceErr] = parsePageQuery(c.req.url, AlookPageSourceSchema, "Invalid Page source", DOC_NO_CACHE_HEADERS)
     if (sourceErr) return sourceErr
     const findPage = async (targetDb: ReturnType<typeof getDb>) =>
-      (await queries.communityPage.getReadablePage(targetDb, pageId, human.userId, source.sourceMessageId))
-      ?? (!source.sourceMessageId
-        ? await queries.communityPage.getOwnedPage(targetDb, pageId, human.userId)
-        : null)
+      source.sourceMessageId
+        ? await queries.communityPage.getReadablePage(targetDb, pageId, actor.userId, source.sourceMessageId)
+        : await queries.communityPage.getReadableResource(targetDb, pageId, actor.userId)
     const page = (await findPage(getDb(c.env.DB))) ?? (await findPage(getPrimaryDb(c.env.DB)))
     if (!page || page.type === "docs" || page.type === "dashboard") {
       return failure(404, "Page cover not found")

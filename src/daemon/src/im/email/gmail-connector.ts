@@ -20,7 +20,13 @@ import {
 } from "@alook/shared";
 import type { Logger } from "../../logger.js";
 import type { DaemonImTriggerConfig } from "../../server/contract.js";
-import { GMAIL_DRAFTS_MAILBOX, isEmailSenderAllowed, reconcileImapCursor, sanitizeEmailTransportError } from "./email-protocol.js";
+import {
+  GMAIL_DRAFTS_MAILBOX,
+  extractStrictAddrSpec,
+  isEmailSenderAllowed,
+  reconcileImapCursor,
+  sanitizeEmailTransportError,
+} from "./email-protocol.js";
 import { EmailStore, type StoredEmailCredentials, type StoredEmailReplyRef } from "./email-store.js";
 import {
   GmailImapClient,
@@ -160,8 +166,19 @@ export class GmailConnector {
   updateConfig(next: DaemonImTriggerConfig): void {
     const wasEnabled = this.config.enabled;
     this.config = { ...next };
+    if (!this.isFolderScope()) {
+      this.store.pruneReplyRefs((entry) => isEmailSenderAllowed(entry.fromAddress, this.config.allowedSenders));
+    }
     if (!next.enabled && wasEnabled) this.clearTimer();
     else if (next.enabled && !this.stopped && !this.timer) this.scheduleNextPoll();
+  }
+
+  canAutoSendTo(recipients: readonly string[]): boolean {
+    if (this.outboundPolicy !== "auto_send" || recipients.length === 0) return false;
+    const allowlist = [...this.config.allowedSenders];
+    const ownEmail = this.getAccountEmail();
+    if (ownEmail) allowlist.push(ownEmail);
+    return allowlist.length > 0 && recipients.every((addr) => isEmailSenderAllowed(addr, allowlist));
   }
 
   start(): void {
@@ -606,6 +623,7 @@ export class GmailConnector {
     bcc?: readonly string[];
     subject?: string;
   }): { ok: true; target: ResolvedOutboundTarget } | { ok: false; status: number; code: string; error: string } {
+    const normalizeRecipient = (raw: string): string => extractStrictAddrSpec(raw) ?? raw.trim().toLowerCase();
     const ref = input.replyRef ? this.store.getReplyRef(input.replyRef) : null;
     if (input.replyRef && !ref) return { ok: false, status: 404, code: "reply_ref_not_found", error: "Email reply ref not found" };
     const to = input.to ? [...input.to] : [];
@@ -613,10 +631,26 @@ export class GmailConnector {
     const bcc = input.bcc ? [...input.bcc] : [];
 
     if (ref) {
-      if (ref.replyToAddress && ref.replyToAddress !== ref.fromAddress) {
-        const replyToAllowed = isEmailSenderAllowed(ref.replyToAddress, this.config.allowedSenders);
-        if (!replyToAllowed && (to.length === 0 || [...to, ...cc, ...bcc].includes(ref.replyToAddress))) {
-          return { ok: false, status: 403, code: "reply_to_hijack_blocked", error: "Blocked Reply-To redirect to an unallowlisted address" };
+      if (!this.isFolderScope() && !isEmailSenderAllowed(ref.fromAddress, this.config.allowedSenders)) {
+        return {
+          ok: false,
+          status: 403,
+          code: "sender_not_allowed",
+          error: "Original email sender is no longer in the allowed senders list",
+        };
+      }
+      const normalizedFrom = normalizeRecipient(ref.fromAddress);
+      const normalizedReplyTo = ref.replyToAddress ? normalizeRecipient(ref.replyToAddress) : null;
+      if (normalizedReplyTo && normalizedReplyTo !== normalizedFrom) {
+        const replyToAllowed = isEmailSenderAllowed(normalizedReplyTo, this.config.allowedSenders);
+        const normalizedCandidates = [...to, ...cc, ...bcc].map(normalizeRecipient);
+        if (!replyToAllowed && (to.length === 0 || normalizedCandidates.includes(normalizedReplyTo))) {
+          return {
+            ok: false,
+            status: 403,
+            code: "reply_to_hijack_blocked",
+            error: "Blocked Reply-To redirect to an unallowlisted address",
+          };
         }
       }
       if (!to.length) to.push(ref.fromAddress);

@@ -1,14 +1,21 @@
 import {
   ALOOK_DOC_MAX_BYTES,
   ALOOK_PAGE_STATE_MAX_BYTES,
+  PAGE_COVER_MAX_BYTES,
   parseForwardMessageRefs,
 } from "@alook/shared";
+import { parseSlideAssetPath, parseSlideBlocks, parseSlidesDeck } from "@alook/shared/slide-markdown";
+import { scopeSlideThemeCss } from "@alook/shared/slide-theme-css";
 import type * as http from "http";
 import type * as https from "https";
 import type { URL } from "url";
 import type { CachedSelfUploadAttachment } from "../daemon/local-self-upload-cache.js";
 import type { DaemonLocalServices } from "../daemon/local-services.js";
-import { scanAttachmentForPii } from "../pii/attachment-filter.js";
+import {
+  PII_ATTACHMENT_SCAN_TIMEOUT_MS,
+  scanAttachmentForPii,
+  scanBytesForPii,
+} from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkJsonValueForPii, checkTextsForPii, type PiiProxy } from "../pii/proxy.js";
 import type { CredentialBroker, InternalRegistration } from "./credential-broker.js";
@@ -30,6 +37,13 @@ const DEFAULT_UPSTREAM_FETCH_MAX_BYTES = 2 * 1024 * 1024;
 const DOC_SCAN_MAX_BYTES = 2 * ALOOK_DOC_MAX_BYTES + 256 * 1024;
 const STATE_SCAN_MAX_BYTES = 2 * ALOOK_PAGE_STATE_MAX_BYTES + 16 * 1024;
 const FORWARD_MESSAGE_SCAN_MAX_BYTES = 256 * 1024;
+const SLIDE_ASSET_SCAN_MAX_BYTES = 5 * 1024 * 1024;
+const SLIDE_ASSET_SCAN_MAX_COUNT = 200;
+const SLIDE_ASSETS_TOTAL_SCAN_MAX_BYTES = 50 * 1024 * 1024;
+const SLIDE_ASSET_FETCH_CONCURRENCY = 4;
+const SLIDE_ASSET_SCAN_BASE = "/__alook_scan_slide_asset__";
+const LOOKS_LIKE_SLIDE_ASSET_RE = /^(?:\.\/)?assets\//i;
+const SCOPED_SLIDE_ASSET_RE = /url\("\/__alook_scan_slide_asset__\/([^"]+)"\)/g;
 const PAGE_PASS_STATUSES = new Set([400, 403, 404, 429, 503, 504]);
 
 function mapAttachmentErrorStatus(status: number): number {
@@ -49,7 +63,9 @@ export interface UpstreamFetchInit {
 export interface UpstreamFetchResponse {
   ok: boolean;
   status: number;
+  headers?: { get(name: string): string | null };
   json(): Promise<unknown>;
+  bytes?(): Promise<Uint8Array>;
 }
 
 export interface SelfUploadCapture {
@@ -350,9 +366,64 @@ const failFetch = (status: number, error: string, code?: string, hint?: string):
   ok: false, kind: "fetch", status, error, ...(code ? { code } : {}), ...(hint ? { hint } : {}),
 });
 
-async function fetchPageJson(
-  p: PageGateParams, pathname: string, maxBytes: number, label: string,
-): Promise<{ ok: true; data: Record<string, unknown> } | PageFetchFail> {
+type PagePiiFail = Extract<ReferencedPageGateResult, { ok: false; kind: "pii" }>;
+
+const unscannablePage = (
+  message: string,
+  hint = "Unable to verify Page media assets locally; message was NOT sent.",
+): PagePiiFail => ({
+  ok: false, kind: "pii", error: new PiiError("PII_ARCHIVE_UNSCANNABLE", undefined, { message, hint }),
+});
+
+function extractSlidesAssetNames(
+  pageId: string, markdown: string, themeCss: unknown,
+): { ok: true; names: string[] } | PagePiiFail {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const addAsset = (name: string): PagePiiFail | null => {
+    if (seen.has(name)) return null;
+    if (names.length >= SLIDE_ASSET_SCAN_MAX_COUNT) {
+      return unscannablePage(`Slides Page "${pageId}" exceeds ${SLIDE_ASSET_SCAN_MAX_COUNT} asset limit.`);
+    }
+    seen.add(name);
+    names.push(name);
+    return null;
+  };
+  for (const slide of parseSlidesDeck(markdown).slides) {
+    for (const block of parseSlideBlocks(slide.body)) {
+      if (block.type !== "image") continue;
+      const src = block.src.trim();
+      const name = parseSlideAssetPath(src);
+      if (name) {
+        const err = addAsset(name);
+        if (err) return err;
+      } else if (LOOKS_LIKE_SLIDE_ASSET_RE.test(src)) {
+        return unscannablePage(`Slides Page "${pageId}" markdown contains an invalid asset reference.`);
+      }
+    }
+  }
+  if (typeof themeCss === "string" && themeCss.length > 0) {
+    const scoped = scopeSlideThemeCss(themeCss, '[data-slide-scope="scan"]', SLIDE_ASSET_SCAN_BASE);
+    for (const match of scoped.matchAll(SCOPED_SLIDE_ASSET_RE)) {
+      const name = parseSlideAssetPath(`./assets/${match[1]!}`);
+      const err = name
+        ? addAsset(name)
+        : unscannablePage(`Slides Page "${pageId}" themeCss contains an invalid asset reference.`);
+      if (err) return err;
+    }
+  }
+  return { ok: true, names };
+}
+
+async function readJsonObject(res: UpstreamFetchResponse): Promise<Record<string, unknown> | null> {
+  const parsed = await res.json().catch(() => null);
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>) : null;
+}
+
+async function fetchPageUpstream(
+  p: PageGateParams, pathname: string, maxBytes: number, label: string, allow404 = false,
+): Promise<{ ok: true; res: UpstreamFetchResponse | null } | PageFetchFail> {
   const timeout = AbortSignal.timeout(p.timeoutMs);
   let res: UpstreamFetchResponse;
   try {
@@ -373,16 +444,105 @@ async function fetchPageJson(
       ? failFetch(413, `${label} exceeds max scan size`)
       : failFetch(502, err instanceof Error ? err.message : `${label} fetch failed`);
   }
-  const parsed = await res.json().catch(() => null);
-  const obj = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>) : null;
-  if (!res.ok) {
-    const error = typeof obj?.error === "string" && obj.error ? obj.error : `${label} unavailable (HTTP ${res.status})`;
-    const code = typeof obj?.code === "string" && obj.code ? obj.code : undefined;
-    const hint = typeof obj?.hint === "string" && obj.hint ? obj.hint : undefined;
-    return failFetch(PAGE_PASS_STATUSES.has(res.status) ? res.status : 502, error, code, hint);
-  }
+  if (res.ok) return { ok: true, res };
+  if (allow404 && res.status === 404) return { ok: true, res: null };
+  const obj = await readJsonObject(res);
+  const error = typeof obj?.error === "string" && obj.error ? obj.error : `${label} unavailable (HTTP ${res.status})`;
+  const code = typeof obj?.code === "string" && obj.code ? obj.code : undefined;
+  const hint = typeof obj?.hint === "string" && obj.hint ? obj.hint : undefined;
+  const status = res.status === 401 ? 403 : PAGE_PASS_STATUSES.has(res.status) ? res.status : 502;
+  return failFetch(status, error, code, hint);
+}
+
+async function fetchPageJson(
+  p: PageGateParams, pathname: string, maxBytes: number, label: string,
+): Promise<{ ok: true; data: Record<string, unknown> } | PageFetchFail> {
+  const fetched = await fetchPageUpstream(p, pathname, maxBytes, label);
+  if (!fetched.ok) return fetched;
+  const obj = await readJsonObject(fetched.res!);
   return obj ? { ok: true, data: obj } : failFetch(502, `${label} returned invalid JSON`);
+}
+
+async function fetchAndScanPageMedia(
+  p: PageGateParams,
+  spec: { pathname: string; maxBytes: number; label: string; filename: string; allow404: boolean },
+  deadlineMs: number,
+  budget: { totalBytes: number },
+): Promise<ReferencedPageGateResult> {
+  const fetched = await fetchPageUpstream(p, spec.pathname, spec.maxBytes, spec.label, spec.allow404);
+  if (!fetched.ok) return fetched;
+  if (!fetched.res) return { ok: true };
+  const bytes = await fetched.res.bytes?.();
+  if (!bytes) return failFetch(502, `${spec.label} binary reader unavailable`);
+  budget.totalBytes += bytes.byteLength;
+  if (budget.totalBytes > SLIDE_ASSETS_TOTAL_SCAN_MAX_BYTES) {
+    return unscannablePage(`Page "${p.pageId}" media exceeds total PII scan byte cap.`);
+  }
+  const contentType = fetched.res.headers?.get("content-type")?.split(";")[0]?.trim() || undefined;
+  try {
+    await scanBytesForPii(p.piiProxy!, p.reg.agentId, bytes, deadlineMs, spec.filename, contentType);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, kind: "pii", error };
+  }
+}
+
+const scanPageCover = (
+  p: PageGateParams, base: string, deadlineMs: number, budget: { totalBytes: number },
+): Promise<ReferencedPageGateResult> =>
+  fetchAndScanPageMedia(
+    p,
+    {
+      pathname: `${base}/cover`, maxBytes: PAGE_COVER_MAX_BYTES,
+      label: `Page cover (${p.pageId})`, filename: "cover", allow404: true,
+    },
+    deadlineMs,
+    budget,
+  );
+
+async function scanSlidesAssets(
+  p: PageGateParams, base: string, names: readonly string[], deadlineMs: number, budget: { totalBytes: number },
+): Promise<ReferencedPageGateResult> {
+  if (names.length === 0) return { ok: true };
+  const ac = new AbortController();
+  const workerParams: PageGateParams = {
+    ...p, signal: p.signal ? AbortSignal.any([p.signal, ac.signal]) : ac.signal,
+  };
+  let nextIdx = 0;
+  let failure: ReferencedPageGateResult | null = null;
+  const failWith = (res: ReferencedPageGateResult) => {
+    if (!failure) {
+      failure = res;
+      ac.abort();
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SLIDE_ASSET_FETCH_CONCURRENCY, names.length) }, async () => {
+      while (!failure) {
+        const idx = nextIdx++;
+        if (idx >= names.length) return;
+        if (Date.now() > deadlineMs) {
+          failWith({ ok: false, kind: "pii", error: new PiiError("PII_PLUGIN_TIMEOUT") });
+          return;
+        }
+        const name = names[idx]!;
+        const scanRes = await fetchAndScanPageMedia(
+          workerParams,
+          {
+            pathname: `${base}/assets/${encodeURIComponent(name)}`,
+            maxBytes: SLIDE_ASSET_SCAN_MAX_BYTES,
+            label: `Slides asset (${p.pageId}/${name})`,
+            filename: name,
+            allow404: false,
+          },
+          deadlineMs,
+          budget,
+        );
+        if (!scanRes.ok) failWith(scanRes);
+      }
+    }),
+  );
+  return failure ?? { ok: true };
 }
 
 export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<ReferencedPageGateResult> {
@@ -396,17 +556,27 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
   const base = `/api/community/pages/${encodeURIComponent(pageId)}`;
   const docRes = await fetchPageJson(p, `${base}/doc`, DOC_SCAN_MAX_BYTES, `Page doc (${pageId})`);
   if (docRes.ok) {
-    const { title, markdown, themeCss, excerpt } = docRes.data;
+    const { type, title, markdown, themeCss, excerpt } = docRes.data;
     if (typeof markdown !== "string") return failFetch(502, `Page doc (${pageId}) missing markdown`);
     const fields = [markdown, title, themeCss, excerpt].filter(
       (v): v is string => typeof v === "string" && v.length > 0,
     );
     try {
       await checkTextsForPii(piiProxy, reg.agentId, fields);
-      return { ok: true };
     } catch (error) {
       return { ok: false, kind: "pii", error };
     }
+    if (type === "slides") {
+      const extracted = extractSlidesAssetNames(pageId, markdown, themeCss);
+      if (!extracted.ok) return extracted;
+      const deadlineMs = Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS;
+      const budget = { totalBytes: 0 };
+      const assetsRes = await scanSlidesAssets(p, base, extracted.names, deadlineMs, budget);
+      if (!assetsRes.ok) return assetsRes;
+      const coverRes = await scanPageCover(p, base, deadlineMs, budget);
+      if (!coverRes.ok) return coverRes;
+    }
+    return { ok: true };
   }
   if (docRes.status !== 404) return docRes;
 
@@ -415,13 +585,10 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
   const rawArchive = stateRes.data.archiveAttachmentId;
   const archiveId = typeof rawArchive === "string" ? rawArchive.trim() : "";
   if (!archiveId) {
-    return {
-      ok: false, kind: "pii",
-      error: new PiiError("PII_ARCHIVE_UNSCANNABLE", undefined, {
-        message: `Static Page "${pageId}" archive reference is unavailable for local PII verification.`,
-        hint: "Unable to verify static Page archive locally; message was NOT sent.",
-      }),
-    };
+    return unscannablePage(
+      `Static Page "${pageId}" archive reference is unavailable for local PII verification.`,
+      "Unable to verify static Page archive locally; message was NOT sent.",
+    );
   }
   try {
     const { title, state } = stateRes.data;
@@ -431,7 +598,8 @@ export async function resolveAndScanReferencedPage(p: PageGateParams): Promise<R
     return { ok: false, kind: "pii", error };
   }
   const attCheck = await resolveAndScanReferencedAttachments({ ...p, attachmentIds: [archiveId], needBytes: false });
-  return attCheck.ok ? { ok: true } : attCheck;
+  if (!attCheck.ok) return attCheck;
+  return scanPageCover(p, base, Date.now() + PII_ATTACHMENT_SCAN_TIMEOUT_MS, { totalBytes: 0 });
 }
 
 type ForwardScanParams = Omit<PageGateParams, "pageId"> & {
@@ -716,7 +884,11 @@ export function createUpstreamFetch(
             resolve({
               ok: status >= 200 && status < 300,
               status,
+              headers: {
+                get: (name: string) => firstHeaderValue(upstreamRes.headers[name.toLowerCase()]),
+              },
               json: async () => JSON.parse(combined.toString("utf8")),
+              bytes: async () => new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength),
             });
           });
         },

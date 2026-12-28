@@ -266,6 +266,24 @@ export class EmailStore {
   getReplyRef(ref: string): StoredEmailReplyRef | null { return this.replyRefs().get(ref) ?? null; }
   hasReplyRef(ref: string): boolean { return this.replyRefs().has(ref); }
 
+  pruneReplyRefs(keep: (entry: StoredEmailReplyRef) => boolean): number {
+    const map = this.replyRefs();
+    const byUid = this.replyRefByUidKey!;
+    let removed = 0;
+    for (const [ref, entry] of map.entries()) {
+      if (keep(entry)) continue;
+      map.delete(ref);
+      const key = replyRefUidKey(entry.folder, entry.uidValidity, entry.uid);
+      if (byUid.get(key)?.ref === ref) byUid.delete(key);
+      removed += 1;
+    }
+    if (removed > 0) {
+      this.replyRefsDirty = true;
+      this.flushReplyRefs();
+    }
+    return removed;
+  }
+
   private approvals(): Map<string, StoredEmailApproval> {
     if (!this.approvalCache) this.approvalCache = hydrateMap<StoredEmailApproval>(this.file("approvals.json"), "approvalId");
     return this.approvalCache;

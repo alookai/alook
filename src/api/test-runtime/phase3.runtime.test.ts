@@ -10,7 +10,7 @@ import {
   encryptBotWebhookSecret,
   hashBotWebhookToken,
 } from "../src/services/bot-webhook-crypto"
-import { cleanupR2Keys, createRuntimeHuman, getRuntimeWorker } from "./helpers"
+import { cleanupR2Keys, createRuntimeHuman, getRuntimeWorker, insertRuntimeMachine } from "./helpers"
 
 const runtimeEnv = env as unknown as {
   DB: D1Database
@@ -655,5 +655,136 @@ describe("alook-api Phase 3 workerd runtime", () => {
     )
     expect(rawBlocked.status).toBe(404)
     expect(rawBlocked.headers.get("cache-control")).toBe("private, no-store")
+  })
+
+  it("enforces bot cover read authorization on GET /api/community/pages/:id/cover in workerd D1 + R2", async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const nowIso = new Date().toISOString()
+    const ownerSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "CoverOwner",
+      tokenPrefix: "rt_cov_own",
+    })
+    const outsiderSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "CoverOutsider",
+      tokenPrefix: "rt_cov_out",
+    })
+    const owner = ownerSession.user
+    const outsider = outsiderSession.user
+    const runtimes = [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }]
+    const ownerMach = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: owner.id, displayName: "OwnerHost", hostname: "own.local", availableRuntimes: runtimes,
+    })
+    const outMach = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: outsider.id, displayName: "OutHost", hostname: "out.local", availableRuntimes: runtimes,
+    })
+
+    const createBot = async (
+      headers: Record<string, string>,
+      name: string,
+      machineId: string,
+    ): Promise<string> => {
+      const res = await worker.fetch(
+        new Request("https://alook.ai/api/community/bots", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            description: "Cover runtime test bot",
+            machineId,
+            runtime: "claude",
+            model: "claude-sonnet-4-6",
+            greet: false,
+          }),
+        }),
+      )
+      expect(res.status).toBe(201)
+      return ((await res.json()) as { bot: { id: string } }).bot.id
+    }
+    const ownBotId = await createBot(ownerSession.headers(), "OwnCoverBot", ownerMach)
+    const outBotId = await createBot(outsiderSession.headers(), "OutCoverBot", outMach)
+    const ownKey = await queries.communityMachine.mintAgentRunnerKey(primaryDb, {
+      userId: owner.id, machineId: ownerMach, agentId: ownBotId,
+    })
+    const outKey = await queries.communityMachine.mintAgentRunnerKey(primaryDb, {
+      userId: outsider.id, machineId: outMach, agentId: outBotId,
+    })
+
+    const att = await queries.communityAttachment.createAttachment(primaryDb, {
+      uploaderId: ownBotId,
+      r2Key: `attachments/sha256/${crypto.randomUUID().replace(/-/g, "")}`,
+      thumbnailR2Key: null,
+      filename: "deck.md",
+      contentType: "text/markdown",
+      size: 16,
+    })
+    const pageId = `page_cov_${crypto.randomUUID().slice(0, 10)}`
+    await queries.communityPage.createPage(primaryDb, {
+      id: pageId,
+      artifactId: `art_cov_${crypto.randomUUID().slice(0, 8)}`,
+      archiveAttachmentId: att.id,
+      ownerUserId: owner.id,
+      botId: ownBotId,
+      type: "slides",
+      title: "Cover Slides",
+      createdAt: nowIso,
+    })
+
+    // 1. Before cover exists in R2: household bot gets genuine 404
+    const missingCoverRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/cover`, {
+        headers: { Authorization: `Bearer ${ownKey.runnerKey}` },
+      }),
+    )
+    expect(missingCoverRes.status).toBe(404)
+
+    // 2. Upload cover to R2: household bot reads 200, outsider bot gets 404 (zero cross-tenant leak)
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+    const coverKey = `page-covers/${pageId}`
+    r2KeysToClean.push(coverKey)
+    await runtimeEnv.COMMUNITY_MEDIA.put(coverKey, pngBytes, {
+      httpMetadata: { contentType: "image/png" },
+      customMetadata: { ownerId: owner.id, sha256: "deadbeef" },
+    })
+
+    const ownBotRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/cover`, {
+        headers: { Authorization: `Bearer ${ownKey.runnerKey}` },
+      }),
+    )
+    expect(ownBotRes.status).toBe(200)
+    expect(ownBotRes.headers.get("content-type")).toBe("image/png")
+    expect(new Uint8Array(await ownBotRes.arrayBuffer())).toEqual(pngBytes)
+
+    const outBotBlocked = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/cover`, {
+        headers: { Authorization: `Bearer ${outKey.runnerKey}` },
+      }),
+    )
+    expect(outBotBlocked.status).toBe(404)
+
+    // 3. Publish Slides page to a shared server channel where outsider bot is a member -> outsider bot can read cover
+    const { server } = await queries.communityServer.createServer(primaryDb, { name: "CovSrv", ownerId: owner.id })
+    for (const memberId of [outsider.id, outBotId]) {
+      await runtimeEnv.DB.prepare(
+        `INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, 'member', ?)`,
+      ).bind(`mem_${crypto.randomUUID().slice(0, 10)}`, server.id, memberId, nowIso).run()
+    }
+    const ch = await queries.communityChannel.createChannel(primaryDb, {
+      serverId: server.id, name: "general", type: "text", creatorId: owner.id,
+    })
+    const msg = await queries.communityMessage.createMessage(primaryDb, {
+      channelId: ch.id, authorId: ownBotId, content: "deck",
+    })
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_message_page (message_id, page_id) VALUES (?, ?)`,
+    ).bind(msg.id, pageId).run()
+
+    const outBotAllowed = await worker.fetch(
+      new Request(`https://alook.ai/api/community/pages/${pageId}/cover`, {
+        headers: { Authorization: `Bearer ${outKey.runnerKey}` },
+      }),
+    )
+    expect(outBotAllowed.status).toBe(200)
+    expect(new Uint8Array(await outBotAllowed.arrayBuffer())).toEqual(pngBytes)
   })
 })
