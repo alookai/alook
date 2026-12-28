@@ -1463,10 +1463,10 @@ describe("useCommunityWs — machines", () => {
       await mountHook({ viewerUserId: "u_me" })
       const { QueryObserver } = await import("@tanstack/react-query")
       const { projectDirectoryWindow } = await import("@/lib/community/directory-window-persistence")
-      const { serverMembershipSchema } = await import("@/lib/community-db/schema")
+      const { canonicalChannelMembershipRow, serverMembershipSchema } = await import("@/lib/community-db/schema")
       const registry = getCommunityDbRegistry(capturedQueryClient)!
 
-      // Seed bot_p0 in canonical profiles + serverMemberships.
+      // Seed bot_p0 in canonical profiles + serverMemberships + Group DM channelMemberships.
       await writeCommunityCollectionChanges(registry, "profiles", [
         profileResourceFixture(
           statusProfile("bot_p0", "HiddenBot", "⚡", "Working", { discriminator: "7777", kind: "bot" }),
@@ -1482,14 +1482,21 @@ describe("useCommunityWs — machines", () => {
           viewer: false,
         }),
       ])
+      await writeCommunityCollectionChanges(registry, "channelMemberships", [
+        canonicalChannelMembershipRow("gdm_p0", "bot_p0", "access", { source: "explicit" }),
+      ])
 
-      const retireAuxiliaryDisk = vi.fn().mockResolvedValue(undefined)
+      const retireAuxiliaryDisk = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("idb busy"))
+        .mockResolvedValue(undefined)
       registry.bindAuthentication(
         () => "u_me",
         async () => undefined,
         async () => undefined,
         retireAuxiliaryDisk,
       )
+      const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined)
 
       // Seed an inactive profile card + an active profile card whose refetch fails (offline).
       const inactiveCardKey = communityKeys.profile("bot_p0", "srv_inactive")
@@ -1588,10 +1595,19 @@ describe("useCommunityWs — machines", () => {
         expect("addRestrictedReason" in (maskedBotEntry ?? {})).toBe(false)
         expect(retireAuxiliaryDisk).toHaveBeenCalledWith([
           { kind: "server-member", serverId: "srv_p0", memberId: "mem_p0" },
+          { kind: "channel-member", channelId: "gdm_p0", userId: "bot_p0", relation: "access" },
         ])
+        await vi.waitFor(() => {
+          expect(consoleErrorSpy).toHaveBeenCalledWith("Directory cache retirement failed", expect.any(Error))
+        })
 
-        // 2. P0-2 IDB directory window projection scrubs addRestrictedReason on masked or human profile rows,
-        // while preserving it on visible bot rows.
+        // 2. P0-2 IDB directory window projection scrubs addable, Group DM channel-members, and server members
+        // while preserving human custom statuses and visible bots.
+        const profilesForProjection = [
+          profileResourceFixture(statusProfile("bot_human_prof", "H", null, null, { kind: "human" })),
+          profileResourceFixture(statusProfile("bot_visible", "V", "⚡", "Working", { kind: "bot" })),
+          profileResourceFixture(statusProfile("u_human", "Alice", "🚀", "Shipping", { kind: "human" })),
+        ]
         const projected = projectDirectoryWindow(
           {
             kind: "addable",
@@ -1606,12 +1622,7 @@ describe("useCommunityWs — machines", () => {
               ],
             },
           },
-          {
-            profiles: [
-              profileResourceFixture(statusProfile("bot_human_prof", "H", null, null, { kind: "human" })),
-              profileResourceFixture(statusProfile("bot_visible", "V", "⚡", "Working", { kind: "bot" })),
-            ],
-          },
+          { profiles: profilesForProjection },
         )
         expect(projected.kind).toBe("addable")
         if (projected.kind === "addable") {
@@ -1633,7 +1644,169 @@ describe("useCommunityWs — machines", () => {
             addRestrictedReason: "owner_not_in_channel",
           })
         }
+
+        const projectedGdm = projectDirectoryWindow(
+          {
+            kind: "channel-members",
+            channelId: "gdm_p0",
+            data: {
+              serverId: null,
+              relation: "access",
+              creatorIds: ["u_human"],
+              members: [
+                {
+                  id: "bot_human_prof",
+                  userId: "bot_human_prof",
+                  isBot: true,
+                  statusEmoji: "⚡",
+                  statusText: "Working",
+                },
+                { id: "u_human", userId: "u_human", statusEmoji: "🚀", statusText: "Shipping" },
+              ],
+            },
+          },
+          { profiles: profilesForProjection },
+        )
+        expect(projectedGdm.kind).toBe("channel-members")
+        if (projectedGdm.kind === "channel-members") {
+          expect(projectedGdm.data.members).toEqual([
+            {
+              id: "bot_human_prof",
+              userId: "bot_human_prof",
+              isBot: false,
+              statusEmoji: undefined,
+              statusText: undefined,
+            },
+            { id: "u_human", userId: "u_human", statusEmoji: "🚀", statusText: "Shipping" },
+          ])
+        }
+
+        const projectedMembers = projectDirectoryWindow(
+          {
+            kind: "members",
+            serverId: "srv_p0",
+            data: {
+              pages: [{
+                members: [
+                  { id: "m_h", userId: "bot_human_prof", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+                  { id: "m_v", userId: "bot_visible", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+                ],
+                hasMore: false,
+                limit: 50,
+                liveRevision: 1,
+              }],
+              pageParams: [null],
+            },
+          },
+          { profiles: profilesForProjection },
+        )
+        expect(projectedMembers.kind).toBe("members")
+        if (projectedMembers.kind === "members") {
+          expect(projectedMembers.data.pages[0]?.members).toEqual([
+            { id: "m_h", userId: "bot_human_prof", isBot: false, statusEmoji: undefined, statusText: undefined },
+            { id: "m_v", userId: "bot_visible", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+          ])
+        }
+
+        // 3. P0-1: Cross-server cold member.update masks addable-members using data.serverId even when channel
+        // is absent from collections.channels, cancels pre-hide in-flight fetch, and leaves srv_s2 untouched.
+        const coldS1Key = communityKeys.channelAddableMembers("ch_cold_s1")
+        const coldS2Key = communityKeys.channelAddableMembers("ch_cold_s2")
+        const s1Entry = {
+          id: "m_s1",
+          userId: "bot_cross_s1",
+          isBot: true,
+          statusEmoji: "⚡",
+          statusText: "Working",
+          addRestrictedReason: "owner_not_in_channel",
+        }
+        const s2Entry = { ...s1Entry, id: "m_s2" }
+        capturedQueryClient.setQueryData(coldS1Key, { serverId: "srv_s1", relation: "access", members: [s1Entry] })
+        capturedQueryClient.setQueryData(coldS2Key, { serverId: "srv_s2", relation: "access", members: [s2Entry] })
+        let preHideSignal: AbortSignal | undefined
+        let coldFetchCount = 0
+        const coldObs = new QueryObserver(capturedQueryClient, {
+          queryKey: coldS1Key,
+          queryFn: ({ signal }) => {
+            coldFetchCount += 1
+            if (coldFetchCount === 1) {
+              preHideSignal = signal
+              return new Promise((_resolve, reject) => {
+                signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))
+              })
+            }
+            return Promise.resolve({
+              serverId: "srv_s1",
+              relation: "access",
+              members: [{ id: "m_s1", userId: "bot_cross_s1" }],
+            })
+          },
+          retry: false,
+          staleTime: 0,
+        })
+        const unsubCold = coldObs.subscribe(() => undefined)
+        try {
+          await vi.waitFor(() => expect(preHideSignal).toBeDefined())
+          expect(preHideSignal?.aborted).toBe(false)
+          projectCommunityWsEventToDb(capturedQueryClient, {
+            type: "community:member.update",
+            serverId: "srv_s1",
+            memberId: "",
+            userId: "bot_cross_s1",
+            changes: {},
+          })
+          // Pre-hide fetch aborted via { cancelRefetch: true }.
+          expect(preHideSignal?.aborted).toBe(true)
+          const nextS1 = capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(coldS1Key)
+          expect(nextS1?.members[0]).toMatchObject({ userId: "bot_cross_s1", isBot: false })
+          expect("addRestrictedReason" in (nextS1?.members[0] ?? {})).toBe(false)
+          // Unrelated srv_s2 remains untouched.
+          const nextS2 = capturedQueryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(coldS2Key)
+          expect(nextS2?.members[0]).toMatchObject({
+            userId: "bot_cross_s1",
+            isBot: true,
+            addRestrictedReason: "owner_not_in_channel",
+          })
+        } finally {
+          unsubCold()
+        }
+
+        // 4. P1-2: Warm prevKind === "human" race (global GET flipped profiles first) still scrubs cached
+        // server-scoped bot card and addable-members when community:profile.update { kind: "human" } arrives.
+        await writeCommunityCollectionChanges(registry, "profiles", [
+          profileResourceFixture(statusProfile("bot_warm_race", "RaceBot", null, null, { kind: "human" })),
+        ])
+        const raceCardKey = communityKeys.profile("bot_warm_race", "srv_race")
+        const raceAddableKey = communityKeys.channelAddableMembers("ch_race")
+        capturedQueryClient.setQueryData(raceCardKey, { ...botCard, id: "bot_warm_race", name: "RaceBot" })
+        capturedQueryClient.setQueryData(raceAddableKey, {
+          serverId: "srv_race",
+          relation: "access",
+          members: [{
+            id: "m_race",
+            userId: "bot_warm_race",
+            isBot: true,
+            addRestrictedReason: "owner_not_in_channel",
+          }],
+        })
+        projectCommunityWsEventToDb(capturedQueryClient, {
+          type: "community:profile.update",
+          userId: "bot_warm_race",
+          name: "RaceBot",
+          discriminator: "8888",
+          aboutMe: "",
+          bannerColor: null,
+          kind: "human",
+          ownerUserId: null,
+        })
+        expect(capturedQueryClient.getQueryState(raceCardKey)).toBeUndefined()
+        const maskedRaceAddable = capturedQueryClient.getQueryData<{
+          members: Array<Record<string, unknown>>
+        }>(raceAddableKey)
+        expect(maskedRaceAddable?.members[0]).toMatchObject({ userId: "bot_warm_race", isBot: false })
+        expect("addRestrictedReason" in (maskedRaceAddable?.members[0] ?? {})).toBe(false)
       } finally {
+        consoleErrorSpy.mockRestore()
         unsubActive()
       }
     },

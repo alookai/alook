@@ -7,6 +7,7 @@ import type { CommunityBotFollowUpdate, OwnedBotRuntimeEntry } from "@alook/shar
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { useCanonicalProfilesByUserId, useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { pruneSidebarFollowingBotsCaches } from "@/lib/community-db/sync-retire"
 import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import type { ChannelFollowingBot } from "@/lib/community/bots/bots"
@@ -225,14 +226,7 @@ export function removeChannelFollowingBotsFromCache(
   channelId: string,
   serverId?: string | null,
 ): void {
-  const sidebarKeys = resolveSidebarFollowingBotKeys(queryClient, serverId)
-  for (const key of sidebarKeys) {
-    const data = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
-    if (!data?.channels || !(channelId in data.channels)) continue
-    const nextChannels = { ...data.channels }
-    delete nextChannels[channelId]
-    queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
-  }
+  pruneSidebarFollowingBotsCaches(queryClient, new Set([channelId]), serverId)
 }
 
 export function sortFollowingBots(bots: readonly ChannelFollowingBot[]): ChannelFollowingBot[] {

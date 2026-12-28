@@ -34,22 +34,24 @@ function pruneInboxCaches(
   })
 }
 
-function pruneFollowingBotsCaches(
+export function pruneSidebarFollowingBotsCaches(
   queryClient: QueryClient,
   channelIds: ReadonlySet<string>,
-  serverId: string | null,
+  serverId?: string | null,
 ) {
   const keys = serverId
     ? [communityKeys.serverFollowingBots(serverId)]
-    : queryClient
-        .getQueryCache()
-        .getAll()
-        .map((q) => q.queryKey)
-        .filter((key) => (
-          key[0] === "community"
-          && ((key[1] === "server" && key[3] === "following-bots")
-            || (key[1] === "dms" && key[2] === "following-bots"))
-        ))
+    : serverId === null
+      ? [communityKeys.dmFollowingBots()]
+      : queryClient
+          .getQueryCache()
+          .getAll()
+          .map((q) => q.queryKey)
+          .filter((key) => (
+            key[0] === "community"
+            && ((key[1] === "server" && key[3] === "following-bots")
+              || (key[1] === "dms" && key[2] === "following-bots"))
+          ))
   for (const key of keys) {
     const data = queryClient.getQueryData<{ channels?: Record<string, unknown> }>(key)
     if (!data?.channels) continue
@@ -70,7 +72,7 @@ function clearChannelTransientState(
   channelIds: ReadonlySet<string>,
   serverId: string | null,
   preserveQuery?: Query,
-  options?: { queries?: ReadonlySet<Query>; assertView?: () => void },
+  options?: { queries?: ReadonlySet<Query>; assertView?: () => void; skipFollowingBots?: boolean },
 ) {
   const messageIds = new Set([
     ...takeMessageIdsForAccessScope(registry.queryClient, channelIds, serverId),
@@ -103,7 +105,9 @@ function clearChannelTransientState(
     }
   }
   pruneInboxCaches(registry.queryClient, channelIds, null)
-  pruneFollowingBotsCaches(registry.queryClient, channelIds, serverId)
+  if (!options?.skipFollowingBots) {
+    pruneSidebarFollowingBotsCaches(registry.queryClient, channelIds, serverId ?? undefined)
+  }
   if (serverId) {
     const remembered = getLastChannel(serverId)
     if (remembered && channelIds.has(remembered)) clearLastChannel(serverId)
@@ -171,7 +175,7 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
   void retireBotDirectoryScopes(registry, [{ kind: "server-admin", id: serverId }]).catch(error => console.error("Admin directory retirement failed", error))
   const removedChannelIds = collectChannelScopeIds(registry.queryClient, serverId)
   for (const id of removedChannelIds) registry.runtime.ws.actions.revokeChannelAccess(serverId, id)
-  clearChannelTransientState(registry, removedChannelIds, serverId)
+  clearChannelTransientState(registry, removedChannelIds, serverId, undefined, { skipFollowingBots: true })
   pruneChannelRefPointers(registry, { serverId, channelIds: removedChannelIds })
   pruneInboxCaches(registry.queryClient, removedChannelIds, serverId)
   clearLastChannel(serverId)

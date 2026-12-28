@@ -1683,6 +1683,28 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
         statusEmoji: "🎨",
         statusText: "Designing",
       })
+
+      // R3-P1-1 (review): Humans with custom status matching a bot preset keep their status offline.
+      const offlineHumanWithPreset = applyLiveBotRuntimeToProfile(
+        {
+          id: "u_human_preset",
+          name: "Alice",
+          discriminator: "0001",
+          kind: "human",
+          presence: "online",
+          statusEmoji: "⚡",
+          statusText: "Working",
+        },
+        "u_human_preset",
+        "offline",
+        undefined,
+      )
+      expect(offlineHumanWithPreset).toMatchObject({
+        id: "u_human_preset",
+        presence: "offline",
+        statusEmoji: "⚡",
+        statusText: "Working",
+      })
     },
   )
 })

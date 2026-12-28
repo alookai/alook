@@ -70,20 +70,36 @@ function maskCachedMemberQueriesForBot(
         })
       }
     } else if (scope === "channel" && (leaf === "members" || leaf === "addable-members")) {
-      if (serverId !== undefined && resolveChannelServerId(registry, String(scopeId)) !== serverId) continue
-      const data = query.state.data as { members?: MemberEntry[] } | undefined
+      const data = query.state.data as { serverId?: string | null; members?: MemberEntry[] } | undefined
+      if (
+        serverId !== undefined
+        && (data?.serverId ?? resolveChannelServerId(registry, String(scopeId))) !== serverId
+      ) {
+        continue
+      }
       if (!data?.members || !matchesTarget(data.members)) continue
       if (maskToHuman) queryClient.setQueryData(query.queryKey, { ...data, members: maskList(data.members) })
     } else {
       continue
     }
     touched = true
-    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+    void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: maskToHuman })
   }
   if (maskToHuman) {
-    const retiredScopes = collectionRows(registry, "serverMemberships")
+    const serverScopes = collectionRows(registry, "serverMemberships")
       .filter((row) => row.userId === userId && (serverId === undefined || row.serverId === serverId))
       .map((row) => ({ kind: "server-member" as const, serverId: row.serverId, memberId: row.memberId }))
+    const channelScopes = serverId === undefined
+      ? collectionRows(registry, "channelMemberships")
+          .filter((row) => row.userId === userId)
+          .map((row) => ({
+            kind: "channel-member" as const,
+            channelId: row.channelId,
+            userId: row.userId,
+            relation: row.relation,
+          }))
+      : []
+    const retiredScopes = [...serverScopes, ...channelScopes]
     if (retiredScopes.length > 0) {
       void registry.retireAuxiliaryDisk(retiredScopes).catch(
         (error: unknown) => console.error("Directory cache retirement failed", error),
@@ -726,12 +742,12 @@ export function projectCommunityWsEventToDb(
         })
       }
       const kindFlipped = prevKind !== undefined && prevKind !== event.kind
-      const coldHideHasBotState =
+      const cachedHideHasBotState =
         event.kind === "human"
         && !preserveOwnGlobalBot
-        && prevKind === undefined
+        && !kindFlipped
         && hasCachedBotStateForUser(registry, queryClient, event.userId)
-      if (preserveOwnGlobalBot || kindFlipped || coldHideHasBotState || event.kind === "bot") {
+      if (preserveOwnGlobalBot || kindFlipped || cachedHideHasBotState || event.kind === "bot") {
         const touchedMembers = maskCachedMemberQueriesForBot(
           registry,
           queryClient,

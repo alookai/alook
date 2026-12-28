@@ -507,6 +507,7 @@ describe("useChannelMembers", () => {
             kind: "bot",
             statusEmoji: "⚡",
             statusText: "Working on it",
+            addRestrictedReason: "owner_not_in_channel",
           },
           {
             id: "mem_mask",
@@ -547,7 +548,9 @@ describe("useChannelMembers", () => {
           }),
         ])
         expect(windowData?.members.find((m) => m.userId === "bot_masked")?.isBot).toBeUndefined()
-        // R3-P0-2 defense-in-depth: projected addable member hides addRestrictedReason unless isBot === true.
+        // R3-P0-2 & P1-4: visible bot preserves addRestrictedReason while masked human hides it.
+        expect(rendered.result.current.members.find((m) => m.userId === "bot_vis")?.addRestrictedReason)
+          .toBe("owner_not_in_channel")
         expect(rendered.result.current.members.find((m) => m.userId === "bot_masked")?.addRestrictedReason)
           .toBeUndefined()
         expect(owner.registry.collections.profiles.get("bot_masked")?.kind).toBe("bot")

@@ -242,12 +242,6 @@ export function handleChannelEvent(
 
   if (event.type === "community:channel.delete") {
     const channels = getCanonicalCommunityChannels(queryClient)
-    removeChannelFollowingBotsFromCache(queryClient, event.channelId, event.serverId)
-    for (const row of channels) {
-      if (row.parentChannelId === event.channelId) {
-        removeChannelFollowingBotsFromCache(queryClient, row.id, event.serverId)
-      }
-    }
     const child = channels.find((row) => row.id === event.channelId && row.serverId === event.serverId && row.parentChannelId === event.parentChannelId)
     const parent = channels.find((row) => row.id === event.parentChannelId && row.serverId === event.serverId && row.type === "forum")
     const openerMessageId = event.parentMessageId ?? (parent ? child?.parentMessageId : undefined)

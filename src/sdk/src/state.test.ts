@@ -1107,6 +1107,40 @@ describe("applyStreamEvent reducer", () => {
       // Deleting an unknown channel with no marks is a reference-preserving no-op.
       expect(apply(s, { type: "community:channel.delete", serverId: "s1", channelId: "c_missing" }).state).toBe(s)
 
+      // 2b. P2-1: Deleting a DM (serverId: null) cascades to its DM sidechats, dms list, and marks
+      // without touching channelsByServer.
+      const dmSide = { ...mkCh("dm_side_1", null, 0, "thread"), parentChannelId: "dm1" }
+      let dmState: AlookStateSnapshot = {
+        ...baseState(),
+        channels: { ...baseState().channels, dm_side_1: dmSide },
+        messagesByChannel: {
+          ...baseState().messagesByChannel,
+          dm_side_1: {
+            messages: [mkMsg("m_dm_side", "dm_side_1", 1)],
+            profiles: {},
+            hasMoreOlder: false,
+            hasMoreNewer: false,
+            olderCursor: null,
+            newerCursor: null,
+            latestSeq: 1,
+          },
+        },
+        marks: [
+          ...baseState().marks,
+          {
+            id: "mk_dm_side", server: "", serverId: null, channel: "side",
+            channelId: "dm_side_1", parentChannelId: "dm1", messageId: "m_dm_side",
+          },
+        ],
+      }
+      dmState = apply(dmState, { type: "community:channel.delete", serverId: null, channelId: "dm1" }).state
+      expect(dmState.channels.dm1).toBeUndefined()
+      expect(dmState.channels.dm_side_1).toBeUndefined()
+      expect(dmState.dms.some((d) => d.id === "dm1")).toBe(false)
+      expect(dmState.messagesByChannel.dm_side_1).toBeUndefined()
+      expect(dmState.marks.some((m) => m.id === "mk_dm_side")).toBe(false)
+      expect(dmState.channelsByServer).toEqual(baseState().channelsByServer)
+
       // 3. End-to-end AlookState: community:message_mark.changed refreshes marks via GET /users/me/marks,
       // and skips HTTP when includeMarks === false.
       let marksFetchCount = 0

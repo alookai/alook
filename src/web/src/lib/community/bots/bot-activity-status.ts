@@ -153,9 +153,14 @@ export function applyLiveBotRuntimeToProfile(
     : Boolean(ownedRuntimeHydrated)
   const effectiveActivity = runtimeSuppressesActivity ? null : botActivity
   if (!profile && effectivePresence === undefined && !effectiveActivity) return undefined
+  const isBotIdentity =
+    profile?.kind === "bot"
+    || effectiveActivity !== undefined
+    || ownedRuntime != null
+    || Boolean(ownedRuntimeHydrated)
   const clearStale = (
     effectiveActivity === null
-    || effectivePresence === "offline"
+    || (isBotIdentity && effectivePresence === "offline")
   ) && isBotActivityActive(profile?.statusEmoji, profile?.statusText)
   const applyActivity = Boolean(effectiveActivity) && effectivePresence !== "offline"
   if (
