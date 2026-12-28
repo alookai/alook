@@ -138,7 +138,7 @@ pub async fn file_save_begin(
     if session.recent_attempts.len() > 256 {
         session.recent_attempts.pop_front();
     }
-    let ack = transfer.ack();
+    let ack = transfer.begin_ack();
     session.transfer = Some(transfer);
     Ok(ack)
 }

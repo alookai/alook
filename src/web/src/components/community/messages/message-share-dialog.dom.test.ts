@@ -1302,3 +1302,157 @@ describe("share image action helpers", () => {
     await expect(writeShareCardToClipboard(blob)).rejects.toThrow()
   })
 })
+
+describe("MessageShareDialog background pre-render", () => {
+  afterEach(() => {
+    document.documentElement.className = ""
+    document.documentElement.removeAttribute("data-theme-mode")
+    vi.useRealTimers()
+  })
+
+  async function renderReadyFakeTimers() {
+    const renderer = renderMessage()
+    for (let i = 0; i < 6; i += 1) {
+      if (renderer.container.querySelector('[data-share-session-state="ready"]')) break
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+    }
+    expect(renderer.container.querySelector('[data-share-session-state="ready"]')).not.toBeNull()
+    return renderer
+  }
+
+  it("waits for post-settle idle before pre-rendering and reuses the cached PNG on tap", async () => {
+    vi.useFakeTimers()
+    const idleCallbacks: IdleRequestCallback[] = []
+    const requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
+      idleCallbacks.push(cb)
+      return idleCallbacks.length
+    })
+    const cancelIdleCallback = vi.fn()
+    vi.stubGlobal("requestIdleCallback", requestIdleCallback)
+    vi.stubGlobal("cancelIdleCallback", cancelIdleCallback)
+
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:warm-png"),
+      revokeObjectURL: vi.fn(),
+    }))
+
+    const renderer = await renderReadyFakeTimers()
+    expect(sessionMocks.capture).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(sessionMocks.capture).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    expect(requestIdleCallback).toHaveBeenCalledTimes(1)
+    expect(sessionMocks.capture).not.toHaveBeenCalled()
+
+    await act(async () => {
+      idleCallbacks[0]!({ didTimeout: false, timeRemaining: () => 50 })
+      await Promise.resolve()
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      buttonWithText(renderer.container, "Download").click()
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith("Download started")
+  })
+
+  it("deduplicates a mid-render tap onto the in-flight pre-render promise", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("requestIdleCallback", undefined)
+    const inFlight = deferred<Blob>()
+    sessionMocks.capture.mockReturnValueOnce(inFlight.promise)
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:dedupe"),
+      revokeObjectURL: vi.fn(),
+    }))
+
+    const renderer = await renderReadyFakeTimers()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      buttonWithText(renderer.container, "Download").click()
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      inFlight.resolve(new Blob(["warm"], { type: "image/png" }))
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(toast.success).toHaveBeenCalledWith("Download started")
+  })
+
+  it("aborts pre-render on close or theme change and retries silently failed pre-renders", async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("requestIdleCallback", undefined)
+    let capturedSignal: AbortSignal | undefined
+    sessionMocks.capture
+      .mockImplementationOnce(async (_node, _css, _rasterize, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal
+        throw new ShareImageSessionError("rasterize")
+      })
+      .mockResolvedValueOnce(new Blob(["retry-ok"], { type: "image/png" }))
+      .mockImplementationOnce((_node, _css, _rasterize, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal
+        return new Promise<Blob>(() => {})
+      })
+
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn(() => "blob:retry"),
+      revokeObjectURL: vi.fn(),
+    }))
+
+    const renderer = await renderReadyFakeTimers()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
+
+    await act(async () => {
+      buttonWithText(renderer.container, "Download").click()
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(2)
+    expect(click).toHaveBeenCalledTimes(1)
+
+    // Theme attribute change invalidates the cached PNG key and triggers fresh post-settle pre-render.
+    await act(async () => {
+      document.documentElement.classList.add("dark")
+      document.documentElement.setAttribute("data-theme-mode", "dark")
+      await Promise.resolve()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(3)
+    expect(capturedSignal?.aborted).toBe(false)
+
+    // Closing the dialog immediately aborts the in-flight pre-render signal.
+    const dialogProps = componentMocks.dialogProps.mock.calls.at(-1)?.[0] as {
+      onOpenChange: (open: boolean) => void
+    }
+    await act(async () => {
+      dialogProps.onOpenChange(false)
+    })
+    expect(capturedSignal?.aborted).toBe(true)
+  })
+})

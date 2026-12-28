@@ -15,6 +15,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SHARE_CARD_WIDTH, ShareCard, type ShareProfilesMap } from "./share-card"
+import {
+  useShareImagePrerender,
+  useShareImageThemeSignature,
+} from "@/hooks/community/use-share-image-prerender"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { tid } from "@/lib/community/testids"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/messages/highlight-range"
@@ -46,6 +50,25 @@ type FrozenShareSnapshot = Readonly<{
   messages: readonly RenderMsg[]
   profilesByUserId: ShareProfilesMap
 }>
+
+function mergeAbortSignals(primary: AbortSignal, secondary: AbortSignal): {
+  signal: AbortSignal
+  cleanup: () => void
+} {
+  if (primary.aborted) return { signal: primary, cleanup: () => undefined }
+  if (secondary.aborted) return { signal: secondary, cleanup: () => undefined }
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  primary.addEventListener("abort", onAbort, { once: true })
+  secondary.addEventListener("abort", onAbort, { once: true })
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      primary.removeEventListener("abort", onAbort)
+      secondary.removeEventListener("abort", onAbort)
+    },
+  }
+}
 
 export function MessageShareDialog({ m, open, onClose }: {
   m: RenderMsg | RenderMsg[]
@@ -130,8 +153,17 @@ export function MessageShareDialog({ m, open, onClose }: {
       : preparation.isError
         ? { status: "error", message: shareCardRenderErrorMessage(preparation.error) ?? "Couldn't prepare share image" }
         : { status: "preparing" }
+  const themeSignature = useShareImageThemeSignature(open && visible)
   const pngOptions = {
-    queryKey: ["community", "share-image", scopeId, "png", prepareAttempt, captureRevision] as const,
+    queryKey: [
+      "community",
+      "share-image",
+      scopeId,
+      "png",
+      prepareAttempt,
+      captureRevision,
+      themeSignature,
+    ] as const,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -141,15 +173,19 @@ export function MessageShareDialog({ m, open, onClose }: {
       const prepared = client.getQueryData<{ value: PreparedShareImageSession; filename: string }>(preparationKey)
       const node = previewRef.current?.querySelector<HTMLElement>("[data-share-card]")
       if (!node || !prepared) throw new ShareImageSessionError("rasterize")
-      const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, domToBlob, {
-        signal,
-        ...(isTauri() ? { maxBytes: DESKTOP_CLIPBOARD_MAX_BYTES } : {}),
-      })
-      assert()
-      return blob
+      const merged = mergeAbortSignals(signal, assert.signal)
+      try {
+        const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, domToBlob, {
+          signal: merged.signal,
+          ...(isTauri() ? { maxBytes: DESKTOP_CLIPBOARD_MAX_BYTES } : {}),
+        })
+        assert()
+        return blob
+      } finally {
+        merged.cleanup()
+      }
     },
   }
-  useQuery({ ...pngOptions, enabled: false, subscribed: open })
   const exportKey = ["community", "share-image", scopeId, "export"]
   const command = useMutation({
     mutationKey: exportKey,
@@ -235,6 +271,12 @@ export function MessageShareDialog({ m, open, onClose }: {
     },
   })
   const busy = command.isPending ? command.variables.action : null
+  const prerenderEnabled = useShareImagePrerender({
+    active: open && visible && session.status === "ready" && !!cardNode,
+    paused: busy !== null,
+    resetKey: `${scopeId}:${prepareAttempt}:${captureRevision}:${themeSignature}`,
+  })
+  useQuery({ ...pngOptions, enabled: prerenderEnabled, subscribed: open && visible })
   const anyHighlight = useCallback(() => {
     const preview = previewRef.current
     return !!preview && [...preview.querySelectorAll<HTMLElement>("[data-share-body-id]")].some((body) => hasHighlights(body))
