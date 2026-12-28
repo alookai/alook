@@ -3,7 +3,9 @@
 import { cn } from "@/lib/utils"
 import { HelpGalleryDialog, type HelpGallerySlide } from "./help-gallery-dialog"
 import { MachineConnectTile } from "./machine-connect-tile"
-import { TileAvatar, TileIcon, TilePulseDot, TileSvg, TileWindow } from "./tile-primitives"
+import {
+  TileAvatar, TileCheckBadge, TileIcon, TileMessageChip, TilePulseDot, TilePulseRing, TileSvg, TileWindow,
+} from "./tile-primitives"
 import styles from "./onboarding-tiles.module.css"
 
 const MACHINE_BRANCHES = (
@@ -42,12 +44,7 @@ export function MachinePrivacyTile({ idPrefix = "ot-machine-privacy" }: { idPref
             <image href="/alook.svg" x="-12" y="-12" width="24" height="24" />
           </g>
 
-          <g data-ot-anim="" className={cn(styles.originCenter, styles.mpSafeChip)}>
-            <rect x="-10" y="-7" width="20" height="14" rx="4.5" className={styles.surface} />
-            <rect x="-10" y="-7" width="20" height="14" rx="4.5" className={styles.onlineStroke} />
-            <line x1="-5" y1="-1.5" x2="5" y2="-1.5" className={styles.onlineStroke} strokeWidth="1.4" />
-            <line x1="-5" y1="2.2" x2="2" y2="2.2" className={styles.onlineStroke} strokeWidth="1.4" />
-          </g>
+          <TileMessageChip tone="allow" className={styles.mpSafeChip} />
 
           <g data-ot-anim="" className={cn(styles.originCenter, styles.mpSecretChip)}>
             <rect x="-10" y="-7" width="20" height="14" rx="4.5" className={styles.surface} />
@@ -57,8 +54,8 @@ export function MachinePrivacyTile({ idPrefix = "ot-machine-privacy" }: { idPref
           </g>
 
           <g transform="translate(118 56)">
-            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.onlineStroke, styles.originCenter, styles.mpShieldGreenRing)} opacity="0" />
-            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.roseStroke, styles.originCenter, styles.mpShieldRoseRing)} opacity="0" />
+            <TilePulseRing r={15} className={cn(styles.onlineStroke, styles.mpShieldGreenRing)} />
+            <TilePulseRing r={15} className={cn(styles.roseStroke, styles.mpShieldRoseRing)} />
             <g data-ot-anim="" className={cn(styles.originCenter, styles.mpShieldBody)}>
               <circle cx="0" cy="0" r="14" className={styles.surface} />
               <TileIcon id={id.shield} size={16} className="text-foreground" />
@@ -104,7 +101,7 @@ export function MachineBotsTile({ idPrefix = "ot-machine-bots" }: { idPrefix?: s
               Machine
             </text>
             <g transform="translate(30 0)">
-              <circle cx="0" cy="0" r="6.5" data-ot-anim="" data-ot-rm="hide" className={cn(styles.onlineStroke, styles.originCenter, styles.mbMachineWakeRing)} opacity="0" />
+              <TilePulseRing r={6.5} className={cn(styles.onlineStroke, styles.mbMachineWakeRing)} />
               <circle cx="0" cy="0" r="3.4" className={styles.offlineFill} />
               <circle cx="0" cy="0" r="3.4" data-ot-anim="" className={cn(styles.onlineFill, styles.originCenter, styles.mbMachineOnline)} />
             </g>
@@ -127,7 +124,7 @@ export function MachineCrossControlTile({ idPrefix = "ot-machine-cross" }: { idP
 
           <TileWindow x={14} y={26} width={58} height={78} title="Home" headerHeight={17} />
           <g transform="translate(43 72)">
-            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.onlineStroke, styles.originCenter, styles.mxBotHalo)} opacity="0" />
+            <TilePulseRing r={15} className={cn(styles.onlineStroke, styles.mxBotHalo)} />
             <TileAvatar discId={id.disc} faceId={id.faceA} size={26} ringFill="var(--tn-surface, var(--card))" />
           </g>
 
@@ -136,19 +133,13 @@ export function MachineCrossControlTile({ idPrefix = "ot-machine-cross" }: { idP
           <line x1="142" y1="62" x2="158" y2="62" className={styles.track} opacity="0.7" />
           <line x1="142" y1="70" x2="170" y2="70" className={styles.track} opacity="0.55" />
 
-          <g transform="translate(166 79)">
-            <g data-ot-anim="" className={cn(styles.originCenter, styles.mxCheck)}>
-              <circle cx="0" cy="0" r="8" className={styles.surface} />
-              <circle cx="0" cy="0" r="8" className={styles.onlineStroke} />
-              <TileIcon id={id.check} size={10} className="ot-accent" />
-            </g>
-          </g>
+          <TileCheckBadge x={166} y={79} r={8} checkId={id.check} className={styles.mxCheck} />
 
           <TilePulseDot haloR={6.5} coreR={3.6} fillClassName={styles.blueFill} className={styles.mxCmdPacket} />
           <TilePulseDot haloR={6.5} coreR={3.6} fillClassName={styles.onlineFill} className={styles.mxAckPacket} rmHide />
 
           <g transform="translate(100 65)">
-            <circle cx="0" cy="0" r="14" data-ot-anim="" data-ot-rm="hide" className={cn(styles.blueStroke, styles.originCenter, styles.mxLockRing)} opacity="0" />
+            <TilePulseRing r={14} className={cn(styles.blueStroke, styles.mxLockRing)} />
             <g data-ot-anim="" className={cn(styles.originCenter, styles.mxLockPulse)}>
               <circle cx="0" cy="0" r="13" className={styles.surface} />
               <circle cx="0" cy="0" r="13" className={styles.blueStroke} strokeWidth="1.25" opacity="0.6" />

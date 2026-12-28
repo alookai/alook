@@ -2,18 +2,10 @@
 
 import { cn } from "@/lib/utils"
 import { HelpGalleryDialog, type HelpGallerySlide } from "./help-gallery-dialog"
-import { TileAvatar, TileIcon, TilePulseDot, TileStepRows, TileSvg, TileWindow } from "./tile-primitives"
+import {
+  TileAvatar, TileIcon, TileMemberSilhouette, TilePulseDot, TilePulseRing, TileStepRows, TileSvg, TileWindow,
+} from "./tile-primitives"
 import styles from "./onboarding-tiles.module.css"
-
-function MemberSilhouette({ cx, cy }: { cx: number; cy: number }) {
-  return (
-    <g transform={`translate(${cx} ${cy})`}>
-      <circle cx="0" cy="0" r="15" className={styles.recessed} />
-      <circle cx="0" cy="-3.5" r="4.6" className={styles.mutedInk} opacity="0.62" />
-      <path d="M-8 9.2 C-7.2 4.6 -3.8 2.8 0 2.8 C3.8 2.8 7.2 4.6 8 9.2" className={styles.mutedInk} opacity="0.62" />
-    </g>
-  )
-}
 
 export function MemoryTile({ idPrefix = "ot-memory" }: { idPrefix?: string }) {
   return (
@@ -203,13 +195,13 @@ export function BotScheduleTriggerTile({ idPrefix = "ot-bot-schedule" }: { idPre
           <line x1="118" y1="65" x2="136" y2="65" className={styles.track} />
 
           <g transform="translate(36 40)">
-            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.blueStroke, styles.originCenter, styles.bsClockRing)} opacity="0" />
+            <TilePulseRing r={15} className={cn(styles.blueStroke, styles.bsClockRing)} />
             <circle cx="0" cy="0" r="14" className={styles.surface} />
             <TileIcon id={id.clock} size={15} style={{ color: "var(--tn-blue, var(--primary))" }} />
           </g>
 
           <g transform="translate(36 90)">
-            <circle cx="0" cy="0" r="15" data-ot-anim="" data-ot-rm="hide" className={cn(styles.onlineStroke, styles.originCenter, styles.bsMailRing)} opacity="0" />
+            <TilePulseRing r={15} className={cn(styles.onlineStroke, styles.bsMailRing)} />
             <circle cx="0" cy="0" r="14" className={styles.surface} />
             <TileIcon id={id.mail} size={15} className="ot-accent" />
           </g>
@@ -261,14 +253,14 @@ export function BotPrivacyTile({ idPrefix = "ot-bot-privacy" }: { idPrefix?: str
 
           <rect x="20" y="48" width="160" height="62" rx="14" className={styles.surface} />
 
-          <MemberSilhouette cx={54} cy={76} />
-          <MemberSilhouette cx={146} cy={76} />
+          <TileMemberSilhouette cx={54} cy={76} />
+          <TileMemberSilhouette cx={146} cy={76} />
 
           <g transform="translate(100 76)">
             <TileAvatar discId={id.disc} faceId={id.faceA} size={30} showStatus={false} />
 
             <g data-ot-anim="" className={cn(styles.originCenter, styles.bvCloak)}>
-              <MemberSilhouette cx={0} cy={0} />
+              <TileMemberSilhouette cx={0} cy={0} />
               <circle cx="0" cy="0" r="17.5" className={styles.trackDashed} stroke="var(--tn-blue, var(--primary))" opacity="0.65" />
             </g>
 

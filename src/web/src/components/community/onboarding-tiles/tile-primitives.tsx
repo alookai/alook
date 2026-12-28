@@ -225,3 +225,68 @@ export function TileStepRows({
     </>
   )
 }
+
+export function TileMemberSilhouette({
+  cx, cy, r = 15, surfaceClassName = styles.recessed, opacity = 0.62,
+}: { cx: number; cy: number; r?: number; surfaceClassName?: string; opacity?: number }) {
+  const scale = r / 15
+  return (
+    <g transform={`translate(${cx} ${cy})`}>
+      <circle cx="0" cy="0" r={r} className={surfaceClassName} />
+      <g transform={scale === 1 ? undefined : `scale(${scale})`}>
+        <circle cx="0" cy="-3.5" r="4.6" className={styles.mutedInk} opacity={opacity} />
+        <path
+          d="M-8 9.2 C-7.2 4.6 -3.8 2.8 0 2.8 C3.8 2.8 7.2 4.6 8 9.2"
+          className={styles.mutedInk}
+          opacity={opacity}
+        />
+      </g>
+    </g>
+  )
+}
+
+export function TilePulseRing({ r, className }: { r: number; className: string }) {
+  return (
+    <circle
+      cx="0"
+      cy="0"
+      r={r}
+      data-ot-anim=""
+      data-ot-rm="hide"
+      className={cn(styles.originCenter, className)}
+      opacity="0"
+    />
+  )
+}
+
+export function TileCheckBadge({
+  x, y, r = 8, checkId, className,
+}: { x: number; y: number; r?: number; checkId: string; className: string }) {
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <g data-ot-anim="" className={cn(styles.originCenter, className)}>
+        <circle cx="0" cy="0" r={r} className={styles.surface} />
+        <circle cx="0" cy="0" r={r} className={styles.onlineStroke} />
+        <TileIcon id={checkId} size={r + 2} className="ot-accent" />
+      </g>
+    </g>
+  )
+}
+
+export function TileMessageChip({ tone, className }: { tone: "allow" | "block"; className: string }) {
+  const stroke = tone === "allow" ? styles.onlineStroke : styles.roseStroke
+  return (
+    <g data-ot-anim="" className={cn(styles.originCenter, className)}>
+      <rect x="-10" y="-7" width="20" height="14" rx="4.5" className={styles.surface} />
+      <rect x="-10" y="-7" width="20" height="14" rx="4.5" className={stroke} />
+      {tone === "allow" ? (
+        <>
+          <line x1="-5" y1="-1.5" x2="5" y2="-1.5" className={stroke} strokeWidth="1.4" />
+          <line x1="-5" y1="2.2" x2="2" y2="2.2" className={stroke} strokeWidth="1.4" />
+        </>
+      ) : (
+        <line x1="-4" y1="0" x2="4" y2="0" className={stroke} strokeWidth="1.5" />
+      )}
+    </g>
+  )
+}

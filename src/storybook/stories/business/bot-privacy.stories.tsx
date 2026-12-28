@@ -34,10 +34,11 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     official: true,
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
+    botAccessMode: "read_write",
     botPreferences: [
-      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
-      { botId: "bot-evan", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
-      { botId: "bot-claudette", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_write" },
+      { botId: "bot-evan", hideMyBots: false, allowBotInPrivateWithoutOwner: true, botAccessMode: "read_only" },
+      { botId: "bot-claudette", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_write" },
     ],
   },
   {
@@ -46,9 +47,10 @@ const DEMO_SERVERS: BotVisibilityServerItem[] = [
     initial: "M",
     hideMyBots: true,
     allowBotInPrivateWithoutOwner: false,
+    botAccessMode: "read_only",
     botPreferences: [
-      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
-      { botId: "bot-evan", hideMyBots: true, allowBotInPrivateWithoutOwner: false },
+      { botId: "bot-alli", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_only" },
+      { botId: "bot-evan", hideMyBots: true, allowBotInPrivateWithoutOwner: false, botAccessMode: "read_only" },
     ],
   },
   {
@@ -255,15 +257,17 @@ function BotVisibilityShowcase({
   mobile = false,
   initialTab = "visibility",
   initialServerId = "srv-alook",
+  empty = false,
 }: {
   mode?: "light" | "dark"
   mobile?: boolean
   initialTab?: PrivacyTab
   initialServerId?: string
+  empty?: boolean
 }) {
   const [tab, setTab] = useState<PrivacyTab>(initialTab)
   const [serverId, setServerId] = useState<string>(initialServerId)
-  const [servers, setServers] = useState<BotVisibilityServerItem[]>(DEMO_SERVERS)
+  const [servers, setServers] = useState<BotVisibilityServerItem[]>(empty ? [] : DEMO_SERVERS)
 
   return (
     <div
@@ -283,14 +287,24 @@ function BotVisibilityShowcase({
             bots={DEMO_BOTS}
             selectedServerId={serverId}
             onSelectServer={setServerId}
-            onToggle={(id, { botId, key, checked }) => {
+            onToggle={(id, toggle) => {
+              const { botId, key, checked } = toggle
+              const nextMode = checked ? ("read_only" as const) : ("read_write" as const)
               setServers((prev) =>
                 prev.map((item) => {
                   if (item.id !== id) return item
-                  const botPreferences = item.botPreferences.map((bp) =>
-                    !botId || bp.botId === botId ? { ...bp, [key]: checked } : bp,
-                  )
-                  return botId ? { ...item, botPreferences } : { ...item, [key]: checked, botPreferences }
+                  const botPreferences = item.botPreferences.map((bp) => {
+                    if (botId && bp.botId !== botId) return bp
+                    if (key === "hideMyBots" || key === "allowBotInPrivateWithoutOwner") {
+                      return { ...bp, [key]: checked }
+                    }
+                    return { ...bp, botAccessMode: nextMode }
+                  })
+                  if (botId) return { ...item, botPreferences }
+                  if (key === "hideMyBots" || key === "allowBotInPrivateWithoutOwner") {
+                    return { ...item, [key]: checked, botPreferences }
+                  }
+                  return { ...item, botAccessMode: nextMode, botPreferences }
                 }),
               )
             }}
@@ -365,4 +379,7 @@ export const BotVisibilityServerDark: Story = {
 }
 export const BotVisibilityServerMobile390: Story = {
   render: () => <BotVisibilityShowcase mode="light" mobile initialTab="visibility" initialServerId="srv-alook" />,
+}
+export const BotVisibilityEmptyLight: Story = {
+  render: () => <BotVisibilityShowcase mode="light" initialTab="visibility" empty />,
 }

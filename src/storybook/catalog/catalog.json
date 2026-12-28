@@ -5861,7 +5861,6 @@
         "BotPrivacyTile",
         "BotRichOutputTile",
         "BotScheduleTriggerTile",
-        "MemberSilhouette",
         "MemoryTile"
       ],
       "kind": "composition",
@@ -5869,6 +5868,24 @@
         {
           "story": "web-business-concept-explainer-gallery--bots-help-dialog",
           "region": "How your bots work dialog with 5 animated pure-GPU explainer slides"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/onboarding-tiles/bot-privacy-help-gallery.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotPrivacyHelpGallery",
+        "PrivateInvitesTile",
+        "ReadOnlyTile",
+        "TileTopPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-concept-explainer-gallery--bot-privacy-help-dialog",
+          "region": "How bot permissions work dialog with 3 animated pure-GPU explainer slides"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5972,8 +5989,12 @@
       "application": "Web",
       "candidates": [
         "TileAvatar",
+        "TileCheckBadge",
         "TileIcon",
+        "TileMemberSilhouette",
+        "TileMessageChip",
         "TilePulseDot",
+        "TilePulseRing",
         "TileStepRows",
         "TileSvg",
         "TileWindow"
@@ -6573,6 +6594,8 @@
       "source": "src/web/src/components/community/settings/server-bot-privacy-panel.tsx",
       "application": "Web",
       "candidates": [
+        "BotPrivacyHelpGallery",
+        "CompactRadioCheck",
         "PreferenceSwitchRow",
         "ServerBotPrivacyPanel",
         "ServerBotPrivacyView"
@@ -12975,6 +12998,12 @@
       "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
     },
     {
+      "id": "web-business-bot-privacy--bot-visibility-empty-light",
+      "title": "Web/Business/Bot Privacy",
+      "name": "Bot Visibility Empty Light",
+      "source": "src/storybook/stories/business/bot-privacy.stories.tsx"
+    },
+    {
       "id": "web-business-bot-webhook-payload-filter--filter-fields-light",
       "title": "Web/Business/Bot Webhook Payload Filter",
       "name": "Filter Fields Light",
@@ -13206,6 +13235,18 @@
       "id": "web-business-concept-explainer-gallery--bots-help-dialog",
       "title": "Web/Business/Concept Explainer Gallery",
       "name": "Bots Help Dialog",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--bot-privacy-tiles-grid",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Bot Privacy Tiles Grid",
+      "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
+    },
+    {
+      "id": "web-business-concept-explainer-gallery--bot-privacy-help-dialog",
+      "title": "Web/Business/Concept Explainer Gallery",
+      "name": "Bot Privacy Help Dialog",
       "source": "src/storybook/stories/business/concept-explainer-gallery.stories.tsx"
     },
     {

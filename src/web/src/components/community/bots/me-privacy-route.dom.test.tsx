@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { tid } from "@/lib/community/testids"
 import MePrivacyPage, { PrivacyPageShell } from "./me-privacy-route"
 import { BotVisibilityPanel } from "./bot-visibility-panel"
 
@@ -51,12 +52,14 @@ const mocks = vi.hoisted(() => ({
     serverId: string
     hideMyBots: boolean
     allowBotInPrivateWithoutOwner: boolean
+    botAccessMode?: "read_write" | "read_only"
     unattendedPrivateChannels: []
     memberOwnedBotIds: string[]
     botPreferences?: Array<{
       botId: string
       hideMyBots: boolean
       allowBotInPrivateWithoutOwner: boolean
+      botAccessMode?: "read_write" | "read_only"
     }>
   }> } | undefined,
   prefsPending: false,
@@ -347,6 +350,8 @@ describe("MePrivacyPage", () => {
     mocks.prefsData = { preferences: [] }
     const emptyView = render(renderAt("/c/me/privacy?tab=visibility"))
     expect(screen.getByRole("heading", { name: "No servers yet", level: 2 })).toBeVisible()
+    expect(screen.getByText(/or stay read-only in each server/i)).toBeVisible()
+    expect(screen.getByText(/or stay read-only there/i)).toBeVisible()
     emptyView.unmount()
 
     // Server list error must show error frame instead of "No servers yet".
@@ -483,6 +488,103 @@ describe("MePrivacyPage", () => {
       target: "bot_allow_private_without_owner",
       value: 1,
     })
+    view.unmount()
+  })
+
+  it("wires Read-only server & per-bot toggles, tooltips, and lazy ? help gallery through Home Privacy", async () => {
+    const user = setupUser()
+    mocks.servers = [
+      { id: "srv-1", name: "Alook Studio", initial: "A", icon: null, official: true },
+      { id: "srv-2", name: "Read Room", initial: "R", icon: null, official: false },
+      { id: "srv-3", name: "Empty Read", initial: "E", icon: null, official: false },
+    ]
+    mocks.prefsData = {
+      preferences: [
+        {
+          serverId: "srv-1",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          botAccessMode: "read_write",
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli", "bot-moose"],
+          botPreferences: [
+            {
+              botId: "bot-alli",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_only",
+            },
+            {
+              botId: "bot-moose",
+              hideMyBots: false,
+              allowBotInPrivateWithoutOwner: true,
+              botAccessMode: "read_write",
+            },
+          ],
+        },
+        {
+          serverId: "srv-2",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          botAccessMode: "read_only",
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: ["bot-alli"],
+          botPreferences: [
+            {
+              botId: "bot-alli",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_only",
+            },
+          ],
+        },
+        {
+          serverId: "srv-3",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: false,
+          botAccessMode: "read_only",
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: [],
+          botPreferences: [],
+        },
+      ],
+    }
+
+    const view = render(renderAt("/c/me/privacy?tab=visibility"))
+    expect(screen.getByText("1 of 2 read-only")).toBeVisible()
+    expect(screen.getByText(/or stay read-only in each server/i)).toBeVisible()
+
+    // Toggle server Read-only ON -> botAccessMode: "read_only"
+    await user.click(screen.getByTestId(tid.serverReadOnlyBotsSwitch))
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      botAccessMode: "read_only",
+    })
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.visibility_toggle",
+      surface: "privacy_visibility",
+      target: "read_only",
+      value: 1,
+    })
+
+    // Toggle bot-alli Read-only OFF -> botAccessMode: "read_write"
+    await user.click(screen.getByTestId(tid.serverBotReadOnlySwitch("bot-alli")))
+    expect(mocks.updatePrivacy).toHaveBeenCalledWith({
+      serverId: "srv-1",
+      botId: "bot-alli",
+      botAccessMode: "read_write",
+    })
+
+    // Shared ? button opens lazy help gallery with privacy_visibility surface telemetry
+    await user.click(screen.getByTestId(tid.serverBotPrivacyHelp))
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.help_open",
+      surface: "privacy_visibility",
+      target: "bot_privacy_help",
+    })
+    expect(await screen.findByTestId(tid.botPrivacyHelpGallery)).toBeVisible()
     view.unmount()
   })
 })

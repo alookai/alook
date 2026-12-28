@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { AlookServerBotPreference } from "@alook/sdk"
+import type { AlookServerBotPreference, BotAccessMode } from "@alook/sdk"
 import { toast } from "sonner"
 import { webSdk } from "@/lib/alook-sdk"
 import { toastApiError } from "@/lib/api/client"
@@ -20,6 +20,7 @@ export type ServerMyPreferences = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
+  botAccessMode?: BotAccessMode
   unattendedPrivateChannels: UnattendedPrivateChannel[]
   memberOwnedBotIds?: string[]
   botPreferences?: AlookServerBotPreference[]
@@ -30,6 +31,7 @@ export type UpdateServerMyPreferencesInput = {
   botId?: string
   allowBotInPrivateWithoutOwner?: boolean
   hideMyBots?: boolean
+  botAccessMode?: BotAccessMode
 }
 
 export type UpdateServerMyPreferencesResponse = ServerMyPreferences & {
@@ -54,10 +56,12 @@ function applyServerPreferencesToCache(
 ) {
   const merge = (current?: ServerMyPreferences): ServerMyPreferences => {
     const botPreferences = data.botPreferences ?? current?.botPreferences
+    const botAccessMode = data.botAccessMode ?? current?.botAccessMode
     return {
       serverId: data.serverId,
       allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
       hideMyBots: data.hideMyBots,
+      ...(botAccessMode ? { botAccessMode } : {}),
       unattendedPrivateChannels: current?.unattendedPrivateChannels ?? [],
       memberOwnedBotIds:
         data.memberOwnedBotIds
@@ -123,12 +127,13 @@ export function useUpdateServerMyPreferences() {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
   return useMutation<UpdateServerMyPreferencesResponse, Error, UpdateServerMyPreferencesInput>({
-    mutationFn: async ({ serverId, botId, allowBotInPrivateWithoutOwner, hideMyBots }) => {
+    mutationFn: async ({ serverId, botId, allowBotInPrivateWithoutOwner, hideMyBots, botAccessMode }) => {
       const { token } = origin.begin()
       const payload = {
         ...(botId !== undefined ? { botId } : {}),
         ...(allowBotInPrivateWithoutOwner !== undefined ? { allowBotInPrivateWithoutOwner } : {}),
         ...(hideMyBots !== undefined ? { hideMyBots } : {}),
+        ...(botAccessMode !== undefined ? { botAccessMode } : {}),
       }
       return origin.runWith(token, (options) =>
         webSdk.servers.updateMyPreferences<UpdateServerMyPreferencesResponse>(
