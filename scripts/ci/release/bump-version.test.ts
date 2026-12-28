@@ -16,6 +16,7 @@ import {
   parseBumpArgs,
   parseMarkdownReleaseNotes,
   planBumpRelease,
+  prependChangelogEntry,
   resolveTargetVersion,
   validateReleaseDate,
 } from "../../bump-version-lib.mjs"
@@ -164,7 +165,13 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
         releaseDate: "2026-12-28",
         currentVersion: "26.12.2801",
         existingChangelogEntries: [{ version: "v26.12.2801" }],
-        existingReleaseTags: ["v26.12.2801", "v26.12.2804", "vnext", "v26.12.2805-rc.1"],
+        existingReleaseTags: [
+          "v26.12.2801",
+          "daemon-v26.12.2804",
+          "vnext",
+          "v26.12.2805-rc.1",
+          "daemon-v26.12.2806-beta.1",
+        ],
       }),
     ).toBe("26.12.2805")
 
@@ -213,6 +220,8 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
       "026.1.501",
       "26.1.0501",
       "26.12.2801-",
+      "26.12.2801-01",
+      "26.12.2801-rc.01",
       "9007199254740992.0.0",
     ]) {
       expect(
@@ -226,6 +235,15 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
         badVersion,
       ).toThrow(/Invalid version/)
     }
+
+    expect(() =>
+      planBumpRelease({
+        argv: ["26.12.2801-rc.1", "--notes", "# Prerelease\n- Should fail"],
+        currentVersion: "0.1.127",
+        existingChangelogEntries: EXISTING_CHANGELOG,
+        now: FIXED_UTC_NOW,
+      }),
+    ).toThrow(/Prerelease version "26\.12\.2801-rc\.1" is not supported/)
 
     expect(() =>
       planBumpRelease({
@@ -255,7 +273,7 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
     ).toThrow(/patch 65536 must be in 0\.\.65535/)
   })
 
-  it("enforces strict monotonicity, rejects existing tags, and rejects legacy patch/minor/major", () => {
+  it("enforces maxExisting monotonicity, rejects colliding tags, and rejects legacy bump types", () => {
     expect(() =>
       planBumpRelease({
         argv: ["--date", "2026-12-27", "--notes", "# Stale date\n- Should reject"],
@@ -263,7 +281,7 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
         existingChangelogEntries: EXISTING_CHANGELOG,
         now: FIXED_UTC_NOW,
       }),
-    ).toThrow(/must be greater than current version 26\.12\.2801/)
+    ).toThrow(/must be greater than existing release 26\.12\.2801/)
 
     expect(() =>
       planBumpRelease({
@@ -272,7 +290,44 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
         existingChangelogEntries: EXISTING_CHANGELOG,
         now: FIXED_UTC_NOW,
       }),
-    ).toThrow(/must be greater than current version 26\.12\.2801/)
+    ).toThrow(/must be greater than existing release 26\.12\.2801/)
+
+    expect(() =>
+      planBumpRelease({
+        argv: ["26.12.2802", "--notes", "# Below higher tag\n- Should reject"],
+        currentVersion: "26.12.2801",
+        existingChangelogEntries: EXISTING_CHANGELOG,
+        existingReleaseTags: ["v26.12.2805"],
+        now: FIXED_UTC_NOW,
+      }),
+    ).toThrow(/must be greater than existing release 26\.12\.2805/)
+
+    expect(() =>
+      planBumpRelease({
+        argv: ["auto", "--date", "2026-12-28", "--notes", "# Auto below future tag\n- Should reject"],
+        currentVersion: "26.12.2801",
+        existingChangelogEntries: EXISTING_CHANGELOG,
+        existingReleaseTags: ["v26.12.2901"],
+        now: FIXED_UTC_NOW,
+      }),
+    ).toThrow(/must be greater than existing release 26\.12\.2901/)
+
+    expect(() =>
+      planBumpRelease({
+        argv: ["26.12.2802", "--notes", "# Below higher changelog\n- Should reject"],
+        currentVersion: "26.12.2801",
+        existingChangelogEntries: [
+          {
+            version: "v26.12.2805",
+            date: "2026-12-28",
+            summary: "Higher entry",
+            highlights: ["Already released."],
+            releaseUrl: "https://github.com/alookai/alook/releases/tag/v26.12.2805",
+          },
+        ],
+        now: FIXED_UTC_NOW,
+      }),
+    ).toThrow(/must be greater than existing release 26\.12\.2805/)
 
     expect(() =>
       planBumpRelease({
@@ -283,6 +338,16 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
         now: FIXED_UTC_NOW,
       }),
     ).toThrow(/Release tag v26\.12\.2802 already exists/)
+
+    expect(() =>
+      planBumpRelease({
+        argv: ["26.12.2802", "--notes", "# Daemon tag collision\n- Should reject"],
+        currentVersion: "26.12.2801",
+        existingChangelogEntries: EXISTING_CHANGELOG,
+        existingReleaseTags: ["daemon-v26.12.2802"],
+        now: FIXED_UTC_NOW,
+      }),
+    ).toThrow(/Release tag daemon-v26\.12\.2802 already exists/)
 
     for (const legacy of ["patch", "minor", "major"]) {
       expect(() => parseBumpArgs([legacy, "--notes", "# Old\n- Nope"]), legacy).toThrow(
@@ -324,7 +389,10 @@ describe("bump-version-lib YY.M.DDR (UTC) versioning", () => {
     expect(compareVersions("26.12.2801-alpha", "26.12.2801-beta")).toBe(-1)
     expect(compareVersions("26.12.2801-beta", "26.12.2801-alpha")).toBe(1)
     expect(compareVersions("26.12.2801-rc.1", "26.12.2801-rc.1")).toBe(0)
+    expect(compareVersions("daemon-v26.12.2802", "v26.12.2801")).toBe(1)
     expect(() => compareVersions("bad", "26.12.2801")).toThrow(/Cannot compare invalid SemVer/)
+    expect(() => compareVersions("26.12.2801-01", "26.12.2801")).toThrow(/Cannot compare invalid SemVer/)
+    expect(() => compareVersions("26.12.2801-rc.01", "26.12.2801")).toThrow(/Cannot compare invalid SemVer/)
   })
 })
 
@@ -517,11 +585,12 @@ describe("bump-version-lib strict Markdown parser", () => {
 
   it("rejects duplicate version already present in changelog.json", () => {
     expect(() =>
-      planBumpRelease({
-        argv: ["v0.1.127", "--notes", "# Duplicate\n- Should reject"],
-        currentVersion: "0.1.126",
-        existingChangelogEntries: EXISTING_CHANGELOG,
-        now: FIXED_UTC_NOW,
+      prependChangelogEntry(EXISTING_CHANGELOG, {
+        version: "v0.1.127",
+        date: "2026-12-28",
+        summary: "Duplicate",
+        highlights: ["Should reject"],
+        releaseUrl: "https://github.com/alookai/alook/releases/tag/v0.1.127",
       }),
     ).toThrow(/already contains v0\.1\.127/)
   })
@@ -561,7 +630,7 @@ describe("bump-version-lib strict Markdown parser", () => {
     })
     expect(summary).toContain("[dry-run] Target release: v26.12.2801")
     expect(summary).toContain("--min-cli, --desktop, --mobile")
-    expect(summary).toContain("No files were modified")
+    expect(summary).toContain("No files were modified and no git write commands were run.")
 
     const usage = formatBumpUsage()
     expect(usage).toContain("YY.M.DDR in UTC")
@@ -613,7 +682,7 @@ describe("bump-version.mjs CLI behavior", () => {
 
       const downgrade = fixture.runBump(["0.1.127", "--notes", "# Equal\n- Same version"])
       expect(downgrade.status).toBe(1)
-      expect(downgrade.stderr).toContain("must be greater than current version 0.1.127")
+      expect(downgrade.stderr).toContain("must be greater than existing release 0.1.127")
       expect(fixture.git("status", "--porcelain").trim()).toBe("")
       expect(JSON.parse(fixture.read("src/shared/package.json")).version).toBe("0.1.127")
     } finally {
@@ -688,15 +757,16 @@ describe("bump-version.mjs CLI behavior", () => {
       expect(summaryEntries).toEqual(buildChangelogSummaryEntries(entries))
 
       fixture.git("tag", "v26.12.2802")
-      fixture.git("tag", "v26.12.2803-rc.1")
+      fixture.git("tag", "daemon-v26.12.2803")
+      fixture.git("tag", "v26.12.2804-rc.1")
       const second = fixture.runBump([
         "--date",
         "2026-12-28",
         "--notes",
-        "# Same-day hotfix\n- Skipped tagged v26.12.2802 and ignored prerelease tag.",
+        "# Same-day hotfix\n- Skipped v26.12.2802 and daemon-v26.12.2803, ignored prerelease tag.",
       ])
       expect(second.status, second.stderr).toBe(0)
-      expect(fixture.git("log", "-1", "--format=%s").trim()).toBe("release: v26.12.2803")
+      expect(fixture.git("log", "-1", "--format=%s").trim()).toBe("release: v26.12.2804")
     } finally {
       fixture.cleanup()
     }

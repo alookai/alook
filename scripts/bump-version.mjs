@@ -47,7 +47,7 @@ function collectTargetFiles({ updateMinCli, includeDesktop, includeMobile }) {
 }
 
 function readExistingReleaseTags() {
-  const output = execFileSync("git", ["tag", "--list", "v*"], {
+  const output = execFileSync("git", ["tag", "--list", "v*", "daemon-v*"], {
     cwd: ROOT,
     encoding: "utf8",
   });

@@ -13,8 +13,11 @@ const MAX_MSI_PATCH = 65_535;
 const MAX_DAILY_RELEASE_SEQ = 99;
 const CALVER_BASE_YEAR = 2000;
 
-const SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const PRERELEASE_ID = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+const SEMVER_PATTERN = new RegExp(
+  `^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(${PRERELEASE_ID}(?:\\.${PRERELEASE_ID})*))?$`,
+);
+const RELEASE_TAG_PREFIX_PATTERN = /^(?:daemon-)?v/;
 const NUMERIC_ID_PATTERN = /^(0|[1-9]\d*)$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const RELEASE_TAG_BASE_URL = "https://github.com/alookai/alook/releases/tag/";
@@ -79,8 +82,8 @@ function parseSemverString(raw) {
 }
 
 export function compareVersions(aRaw, bRaw) {
-  const a = parseSemverString(String(aRaw).replace(/^v/, ""));
-  const b = parseSemverString(String(bRaw).replace(/^v/, ""));
+  const a = parseSemverString(String(aRaw).replace(RELEASE_TAG_PREFIX_PATTERN, ""));
+  const b = parseSemverString(String(bRaw).replace(RELEASE_TAG_PREFIX_PATTERN, ""));
   if (!a || !b) {
     throw new Error(`Cannot compare invalid SemVer versions: "${aRaw}" vs "${bRaw}"`);
   }
@@ -134,6 +137,11 @@ function parseExplicitVersion(versionArg) {
       `Invalid version: ${versionArg} (expected SemVer X.Y.Z without leading zeros, e.g. 26.12.2801)`,
     );
   }
+  if (parsed.prerelease.length > 0) {
+    throw new Error(
+      `Prerelease version "${normalized}" is not supported by pnpm bump; use stable X.Y.Z (e.g. 26.12.2801)`,
+    );
+  }
   assertMsiVersionBounds(parsed, normalized);
   return normalized;
 }
@@ -168,6 +176,36 @@ export function validateReleaseDate(dateStr) {
   return trimmed;
 }
 
+function collectStableReleaseVersions({
+  currentVersion,
+  existingChangelogEntries,
+  existingReleaseTags,
+}) {
+  const candidates = [currentVersion];
+  if (Array.isArray(existingChangelogEntries)) {
+    for (const entry of existingChangelogEntries) {
+      if (entry && typeof entry.version === "string") {
+        candidates.push(entry.version);
+      }
+    }
+  }
+  if (Array.isArray(existingReleaseTags)) {
+    for (const tag of existingReleaseTags) {
+      candidates.push(tag);
+    }
+  }
+
+  const stable = [];
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue;
+    const normalized = candidate.trim().replace(RELEASE_TAG_PREFIX_PATTERN, "");
+    const parsed = parseSemverString(normalized);
+    if (!parsed || parsed.prerelease.length > 0) continue;
+    stable.push({ normalized, parsed });
+  }
+  return stable;
+}
+
 export function computeNextCalverVersion({
   releaseDate,
   currentVersion,
@@ -184,25 +222,13 @@ export function computeNextCalverVersion({
   }
   const minor = month;
 
-  const candidates = [currentVersion];
-  if (Array.isArray(existingChangelogEntries)) {
-    for (const entry of existingChangelogEntries) {
-      if (entry && typeof entry.version === "string") {
-        candidates.push(entry.version);
-      }
-    }
-  }
-  if (Array.isArray(existingReleaseTags)) {
-    for (const tag of existingReleaseTags) {
-      candidates.push(tag);
-    }
-  }
-
   let maxSeq = 0;
-  for (const candidate of candidates) {
-    if (typeof candidate !== "string") continue;
-    const parsed = parseSemverString(candidate.trim().replace(/^v/, ""));
-    if (!parsed || parsed.prerelease.length > 0) continue;
+  const stableVersions = collectStableReleaseVersions({
+    currentVersion,
+    existingChangelogEntries,
+    existingReleaseTags,
+  });
+  for (const { parsed } of stableVersions) {
     if (parsed.major !== major || parsed.minor !== minor) continue;
     const patchDay = Math.floor(parsed.patch / 100);
     const patchSeq = parsed.patch % 100;
@@ -243,15 +269,31 @@ export function resolveTargetVersion(
         })
       : parseExplicitVersion(versionArg);
 
-  if (compareVersions(targetVersion, normalizedCurrent) <= 0) {
-    throw new Error(
-      `Target version ${targetVersion} must be greater than current version ${normalizedCurrent}`,
-    );
+  if (Array.isArray(existingReleaseTags)) {
+    const conflictingTag = existingReleaseTags
+      .map((tag) => String(tag).trim())
+      .find((tag) => tag === `v${targetVersion}` || tag === `daemon-v${targetVersion}`);
+    if (conflictingTag) {
+      throw new Error(`Release tag ${conflictingTag} already exists`);
+    }
   }
 
-  const targetTag = `v${targetVersion}`;
-  if (Array.isArray(existingReleaseTags) && existingReleaseTags.some((tag) => String(tag).trim() === targetTag)) {
-    throw new Error(`Release tag ${targetTag} already exists`);
+  let maxExisting = normalizedCurrent;
+  const stableVersions = collectStableReleaseVersions({
+    currentVersion: normalizedCurrent,
+    existingChangelogEntries,
+    existingReleaseTags,
+  });
+  for (const { normalized } of stableVersions) {
+    if (compareVersions(normalized, maxExisting) > 0) {
+      maxExisting = normalized;
+    }
+  }
+
+  if (compareVersions(targetVersion, maxExisting) <= 0) {
+    throw new Error(
+      `Target version ${targetVersion} must be greater than existing release ${maxExisting}`,
+    );
   }
 
   return targetVersion;
@@ -539,6 +581,6 @@ export function formatDryRunSummary({
     ...targetFiles.map((file) => `  - ${file}`),
     `[dry-run] Changelog entry to prepend to ${CHANGELOG_RELATIVE_PATH}:`,
     JSON.stringify(changelogEntry, null, 2),
-    "[dry-run] No files were modified and no git commands were run.",
+    "[dry-run] No files were modified and no git write commands were run.",
   ].join("\n");
 }
