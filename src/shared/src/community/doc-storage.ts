@@ -4,6 +4,7 @@ import {
   deriveDocTitle,
   extractDocExcerpt,
   extractForwardedMessageFromEmbeds,
+  formatAccessDeniedError,
 } from "../index"
 import { scopeForChannel, type ActorVisibilityScope } from "./actor-egress"
 import { parseRawEmbedsArray } from "./decision-card"
@@ -564,7 +565,64 @@ type PageWritableChannel = {
   scope: ActorVisibilityScope
 }
 
-export async function resolvePageDelegation<TPage extends { id: string; ownerUserId: string; botId: string | null }>(
+function evaluateHouseholdBotChannelWrite(
+  res: Awaited<ReturnType<typeof requireMessageSurfaceCommunicationAccessBatch>> extends Map<
+    string,
+    infer V
+  >
+    ? V | undefined
+    : never,
+): { ok: true } | { ok: false; error?: string } {
+  if (res?.ok) {
+    if (res.value.surface === "channel" && res.value.writeBlockedReason === "server_read_only") {
+      return {
+        ok: false,
+        error: formatAccessDeniedError("server_read_only", "This page is read-only"),
+      }
+    }
+    return { ok: true }
+  }
+  return { ok: false, error: res && !res.ok && res.status === 403 ? res.error : undefined }
+}
+
+export async function authorizeHouseholdBotPageMutation(
+  db: Database,
+  pageId: string,
+  botUserId: string,
+): Promise<{ ok: true } | { ok: false; status: 403; error: string }> {
+  if (
+    typeof (db as { select?: unknown })?.select !== "function"
+    || typeof queries.communityPage?.listReadablePageChannels !== "function"
+  ) {
+    return { ok: true }
+  }
+  const channels = await queries.communityPage.listReadablePageChannels(db, pageId, botUserId)
+  const channelIds = [
+    ...new Set(
+      channels
+        .filter((row) => !isForwardedMessageEmbeds(row.messageEmbeds))
+        .map((row) => row.channelId),
+    ),
+  ]
+  if (channelIds.length === 0) return { ok: true }
+  const accessByChannel = await requireMessageSurfaceCommunicationAccessBatch(
+    db,
+    channelIds,
+    botUserId,
+    { enforcePostingPolicy: false },
+  )
+  let deniedError: string | undefined
+  for (const channelId of channelIds) {
+    const check = evaluateHouseholdBotChannelWrite(accessByChannel.get(channelId))
+    if (check.ok) return { ok: true }
+    if (!deniedError && check.error) deniedError = check.error
+  }
+  return { ok: false, status: 403, error: deniedError ?? "This page is read-only" }
+}
+
+export async function resolvePageDelegation<
+  TPage extends { id: string; ownerUserId: string; botId: string | null },
+>(
   db: Database,
   page: TPage,
   linked: ReadablePageRow | null,
@@ -577,6 +635,7 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     canWrite: boolean,
     canManageShare: boolean,
     writableChannels: PageWritableChannel[] = [],
+    writeDeniedError?: string,
   ) => ({
     page,
     canWrite,
@@ -584,8 +643,26 @@ export async function resolvePageDelegation<TPage extends { id: string; ownerUse
     isHousehold,
     visibilityScopes: writableChannels.map((c) => c.scope),
     writableChannels,
+    ...(writeDeniedError ? { writeDeniedError } : {}),
   })
-  if (isHousehold) return makeResult(true, isOwner)
+  if (isOwner) return makeResult(true, true)
+  if (isHousehold) {
+    if (!viewerId) return makeResult(false, false)
+    if (linked && !isForwardedMessageEmbeds(linked.sourceMessageEmbeds)) {
+      const batch = await requireMessageSurfaceCommunicationAccessBatch(
+        db,
+        [linked.channelId],
+        viewerId,
+        { enforcePostingPolicy: false },
+      )
+      const check = evaluateHouseholdBotChannelWrite(batch.get(linked.channelId))
+      return check.ok
+        ? makeResult(true, false)
+        : makeResult(false, false, [], check.error)
+    }
+    const authz = await authorizeHouseholdBotPageMutation(db, page.id, viewerId)
+    return authz.ok ? makeResult(true, false) : makeResult(false, false, [], authz.error)
+  }
   if (!viewerId) return makeResult(false, false)
 
   const candidates = linked
@@ -714,7 +791,11 @@ export async function resolveDocAccess(
   const access = await resolvePageDelegation(resolved.activeDb, resolved.page, resolved.linked, actor)
   return {
     page: access.page,
-    canEdit: resolved.page.type === "dashboard" ? resolved.isHousehold : access.canWrite,
+    canEdit:
+      resolved.page.type === "dashboard"
+        ? resolved.isHousehold && access.canWrite
+        : access.canWrite,
     canManageShare: access.canManageShare,
+    ...(access.writeDeniedError ? { writeDeniedError: access.writeDeniedError } : {}),
   }
 }

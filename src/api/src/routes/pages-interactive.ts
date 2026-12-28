@@ -120,7 +120,7 @@ export const pagesInteractiveRoutes = new Hono<AppEnv>()
     const res = await resolveInteractivePage(c, db, actor)
     if ("error" in res) return res.error
     const { page, canWrite } = res.access
-    if (!canWrite) return json({ error: "This page is view only" }, 403)
+    if (!canWrite) return json({ error: res.access.writeDeniedError ?? "This page is view only" }, 403)
 
     const currentRow = await queries.communityPage.getPageState(db, page.id)
     if ((currentRow?.version ?? 0) !== parsed.data.baseVersion) return conflictJson(page.id, currentRow)

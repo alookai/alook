@@ -432,11 +432,13 @@ describe("hide my bots D1 queries & security invariants", () => {
       botId: "bot_a1",
       hideMyBots: false,
       allowBotInPrivateWithoutOwner: true,
+      botAccessMode: "read_write",
     })
     expect(botRes?.botPreferences.find((b) => b.botId === "bot_a2")).toEqual({
       botId: "bot_a2",
       hideMyBots: true,
       allowBotInPrivateWithoutOwner: false,
+      botAccessMode: "read_write",
     })
 
     // Owner default row and sibling bot_a2 remain hidden & private-restricted.
@@ -524,8 +526,18 @@ describe("hide my bots D1 queries & security invariants", () => {
     expect(
       atomicOverwrite?.botPreferences.sort((a, b) => a.botId.localeCompare(b.botId)),
     ).toEqual([
-      { botId: "bot_a1", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
-      { botId: "bot_a2", hideMyBots: false, allowBotInPrivateWithoutOwner: true },
+      {
+        botId: "bot_a1",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_write",
+      },
+      {
+        botId: "bot_a2",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_write",
+      },
     ])
 
     // P0-1 regression: departed bot stays fail-closed even when owner default has hideMyBots=false!

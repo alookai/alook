@@ -92,6 +92,7 @@ const srvPermCols = (a: AuthAliases) => ({
   anchorCategoryPrivate: col<number | null>(a.cat.private, "k_cat_priv"),
   serverMemberId: col<string | null>(a.sm.id, "k_sm_id"),
   serverMemberRole: col<string | null>(a.sm.role, "k_sm_role"),
+  serverMemberBotAccessMode: col<string | null>(a.sm.botAccessMode, "k_sm_access_mode"),
   botOwnerHideMyBots: sql<boolean | number | null>`
     CASE WHEN ${a.bom.id} IS NULL THEN NULL ELSE ${a.sm.hideMyBots} END
   `.as("k_bo_hide"),
@@ -342,7 +343,13 @@ export async function resolveAndAuthorize(
   }
   const srvHandle = parseNameAndTag(parsed.server);
   if (!srvHandle) return { ok: false, status: 400, code: "invalid_ref", error: "invalid server handle" };
-  return resolveServerRef(db, input.accountId, srvHandle, parsed.channel, parsed.threadRootSeq);
+  return resolveServerRef(
+    db,
+    input.accountId,
+    srvHandle,
+    parsed.channel,
+    parsed.threadRootSeq,
+  );
 }
 
 async function resolveDmRef(

@@ -9,6 +9,7 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../..";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
+import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { resolveAndAuthorize } from "../../../community/kernel/authorize";
@@ -19,10 +20,12 @@ const mapBotPreferenceRow = (row: {
   botId: string;
   hideMyBots: boolean;
   allowBotInPrivateWithoutOwner: boolean;
+  botAccessMode?: string | null;
 }) => ({
   botId: row.botId,
   hideMyBots: Boolean(row.hideMyBots),
   allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
+  botAccessMode: normalizeAccessMode(row.botAccessMode),
 });
 
 export async function setServerBotPreferences(
@@ -33,21 +36,29 @@ export async function setServerBotPreferences(
     botId?: string;
     hideMyBots?: boolean;
     allowBotInPrivateWithoutOwner?: boolean;
+    botAccessMode?: AccessMode;
   },
 ): Promise<{
   hideMyBots: boolean;
   allowBotInPrivateWithoutOwner: boolean;
+  botAccessMode: AccessMode;
   botPreferences: Array<{
     botId: string;
     hideMyBots: boolean;
     allowBotInPrivateWithoutOwner: boolean;
+    botAccessMode: AccessMode;
   }>;
 } | null> {
-  const patch: { hideMyBots?: boolean; allowBotInPrivateWithoutOwner?: boolean } = {};
+  const patch: {
+    hideMyBots?: boolean;
+    allowBotInPrivateWithoutOwner?: boolean;
+    botAccessMode?: AccessMode;
+  } = {};
   if (input.hideMyBots !== undefined) patch.hideMyBots = input.hideMyBots;
   if (input.allowBotInPrivateWithoutOwner !== undefined) {
     patch.allowBotInPrivateWithoutOwner = input.allowBotInPrivateWithoutOwner;
   }
+  if (input.botAccessMode !== undefined) patch.botAccessMode = input.botAccessMode;
   if (Object.keys(patch).length === 0) return null;
 
   const ownerWhere = and(
@@ -63,6 +74,7 @@ export async function setServerBotPreferences(
   const flagCols = {
     hideMyBots: communityServerMember.hideMyBots,
     allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+    botAccessMode: communityServerMember.botAccessMode,
   };
 
   if (input.botId) {
@@ -88,6 +100,7 @@ export async function setServerBotPreferences(
     return {
       hideMyBots: Boolean(ownerRow.hideMyBots),
       allowBotInPrivateWithoutOwner: Boolean(ownerRow.allowBotInPrivateWithoutOwner),
+      botAccessMode: normalizeAccessMode(ownerRow.botAccessMode),
       botPreferences: botRows.map(mapBotPreferenceRow),
     };
   }
@@ -106,6 +119,7 @@ export async function setServerBotPreferences(
   return {
     hideMyBots: Boolean(ownerRow.hideMyBots),
     allowBotInPrivateWithoutOwner: Boolean(ownerRow.allowBotInPrivateWithoutOwner),
+    botAccessMode: normalizeAccessMode(ownerRow.botAccessMode),
     botPreferences: botUpdated.map(mapBotPreferenceRow),
   };
 }

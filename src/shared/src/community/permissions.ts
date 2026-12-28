@@ -3,11 +3,13 @@ import {
   canManageServer,
   evaluateChannelCapability,
   evaluateServerCapability,
+  formatAccessDeniedError,
   normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
   type ServerCapability,
   type ServerCapabilityContext,
+  type WriteBlockedReason,
 } from "../index";
 import { queries, withD1Retry, type Database } from "../db/exports";
 import { runBatchDynamic, runChunkedBatchDynamic } from "../db/batch";
@@ -32,6 +34,8 @@ export interface ChannelAccess {
   member: { role: string | null };
   canManage: boolean;
   canWrite: boolean;
+  canReact: boolean;
+  writeBlockedReason?: WriteBlockedReason | null;
   isCreator: boolean;
   isPrivate: boolean;
 }
@@ -52,6 +56,8 @@ export type MessageSurfaceAccess =
       isPrivate?: boolean;
       parentChannel?: CommunityChannelRow;
       canSend?: boolean;
+      canReact?: boolean;
+      writeBlockedReason?: WriteBlockedReason | null;
     };
 
 export type PrefetchedSurfaceAccessContext = ReturnType<typeof buildMessageSurfaceAccessContext> & {
@@ -206,6 +212,10 @@ export async function requireChannelAccess(
     member: { role: resolved.serverRole ?? null },
     canManage: resolved.canManage,
     canWrite: resolved.canWrite,
+    canReact: resolved.canReact,
+    ...(resolved.writeBlockedReason !== undefined
+      ? { writeBlockedReason: resolved.writeBlockedReason }
+      : {}),
     isCreator: anchor.creatorId === userId,
     isPrivate: resolved.caps.isPrivate,
   });
@@ -278,7 +288,7 @@ function kernelResultToSurfaceAccess(
     return ok({ surface: ch.type, channel, canSend: true });
   }
   if (opts.checkCommunication && opts.enforcePostingPolicy && !resolved.canWrite) {
-    return err(403, "This channel is read-only");
+    return err(403, formatAccessDeniedError(resolved.writeBlockedReason, "This channel is read-only"));
   }
   const parent = opts.parentChannel ?? (resolved.parentChannel ? channelRowFromKernelHead(resolved.parentChannel) : null);
   return ok({
@@ -286,6 +296,10 @@ function kernelResultToSurfaceAccess(
     channel,
     isPrivate: resolved.caps.isPrivate,
     canSend: resolved.canWrite,
+    canReact: resolved.canReact,
+    ...(resolved.writeBlockedReason !== undefined
+      ? { writeBlockedReason: resolved.writeBlockedReason }
+      : {}),
     ...(parent ? { parentChannel: parent } : {}),
   });
 }
@@ -323,13 +337,18 @@ export const requireMessageSurfaceAccess = (
 export function evaluateKernelMessageSurfaceAccess(
   row: RawAuthChannelRow | undefined,
   userId: string,
-  opts?: { computeCanSend?: boolean },
+  opts?: {
+    computeCanSend?: boolean;
+    checkCommunication?: boolean;
+    enforcePostingPolicy?: boolean;
+  },
 ): PermissionResult<MessageSurfaceAccess> {
-  const includeComm = opts?.computeCanSend === true;
+  const checkComm = opts?.checkCommunication === true;
+  const includeComm = checkComm || opts?.computeCanSend === true;
   const res = evaluateResolvedAuthRow(row, userId, { includeCommunicationChecks: includeComm });
   return kernelResultToSurfaceAccess(res, {
-    checkCommunication: false,
-    enforcePostingPolicy: false,
+    checkCommunication: checkComm,
+    enforcePostingPolicy: opts?.enforcePostingPolicy === true,
     includeCanSendOnDm: includeComm,
   });
 }
@@ -451,6 +470,7 @@ export function evaluatePrefetchedMessageSurfaceAccess(
       anchorCategoryPrivate: ctx.anchorCategoryPrivate ? 1 : 0,
       serverMemberId: ctx.serverMemberId,
       serverMemberRole: ctx.serverMemberRole,
+      serverMemberBotAccessMode: ctx.memberAccessMode,
       botOwnerHideMyBots: ctx.isHiddenBot ? 1 : 0,
       permNoneId: ctx.permissionOverride === "perm_none" ? "perm_none" : null,
       permReadId: ctx.permissionOverride === "perm_read" ? "perm_read" : null,

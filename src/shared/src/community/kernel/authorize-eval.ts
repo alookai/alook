@@ -7,7 +7,8 @@ import {
   isChannelPermissionOverrideRelation,
   normalizeChannelBotDefaultPermission,
   normalizeChannelPostingPolicy,
-  resolveChannelPermission,
+  resolveEffectiveChannelAccess,
+  type WriteBlockedReason,
 } from "../../lib/community-capabilities";
 import {
   canManageServer,
@@ -54,6 +55,7 @@ export interface RawAuthChannelRow {
   anchorCategoryPrivate?: number | null;
   serverMemberId?: string | null;
   serverMemberRole?: string | null;
+  serverMemberBotAccessMode?: string | null;
   botOwnerHideMyBots?: boolean | number | null;
   botOwnerAllowInPrivate?: boolean | number | null;
   botOwnerAccessId?: string | null;
@@ -168,6 +170,7 @@ export function evaluateResolvedAuthRow(
     channel: { serverId: ch.serverId, creatorId: ch.creatorId },
     serverMemberId: row.serverMemberId ?? null,
     serverMemberRole: row.serverMemberRole ?? null,
+    serverMemberBotAccessMode: row.serverMemberBotAccessMode ?? null,
     parentId: parent?.id ?? null,
     parentServerId: parent?.serverId ?? null,
     parentCreatorId: parent?.creatorId ?? null,
@@ -203,7 +206,9 @@ export function evaluateResolvedAuthRow(
 
   const okResolved = (fields: {
     canWrite: boolean;
+    canReact?: boolean;
     canManage: boolean;
+    writeBlockedReason?: WriteBlockedReason | null;
     isHiddenBot?: boolean;
     isUnattendedPrivateBot?: boolean;
     dmOtherUserId?: string | null;
@@ -218,7 +223,11 @@ export function evaluateResolvedAuthRow(
       ...(resolvedParentHead ? { parentChannel: resolvedParentHead } : {}),
       canRead: true,
       canWrite: fields.canWrite,
+      canReact: fields.canReact ?? fields.canWrite,
       canManage: fields.canManage,
+      ...(fields.writeBlockedReason !== undefined
+        ? { writeBlockedReason: fields.writeBlockedReason }
+        : {}),
       isBot: isBotAccount,
       isHiddenBot: fields.isHiddenBot ?? false,
       isUnattendedPrivateBot: fields.isUnattendedPrivateBot ?? false,
@@ -271,28 +280,42 @@ export function evaluateResolvedAuthRow(
   }
 
   const role = ctx.serverMemberRole ?? "member";
-  const perm = resolveChannelPermission(
+  const subject = {
+    userId: accountId,
+    role,
+    isBot: ctx.isBot,
+    applyBotDefault: ctx.applyBotDefault,
+  };
+  const effective = resolveEffectiveChannelAccess(
     { postingPolicy: head.postingPolicy, botDefaultPermission: head.botDefaultPermission },
-    { userId: accountId, role, isBot: ctx.isBot, applyBotDefault: ctx.applyBotDefault },
+    subject,
     ctx.permissionOverride,
+    ctx.memberAccessMode,
   );
-  if (perm === "none") return { ok: false, status: 404, code: "not_found", error: "not found" };
+  if (!effective.canRead) {
+    return { ok: false, status: 404, code: "not_found", error: "not found" };
+  }
 
+  const capContext = {
+    isPrivate: false,
+    isCreator: false,
+    isChannelMember: true,
+    postingPolicy: head.postingPolicy,
+    botDefaultPermission: head.botDefaultPermission,
+    permissionOverride: ctx.permissionOverride,
+    memberAccessMode: ctx.memberAccessMode,
+  };
   const canWrite = evaluateChannelCapability(
-    { userId: accountId, role, isBot: ctx.isBot, applyBotDefault: ctx.applyBotDefault },
+    subject,
     ch.parentChannelId ? "channel.reply_thread" : "channel.post",
-    {
-      isPrivate: false,
-      isCreator: false,
-      isChannelMember: true,
-      postingPolicy: head.postingPolicy,
-      botDefaultPermission: head.botDefaultPermission,
-      permissionOverride: ctx.permissionOverride,
-    },
+    capContext,
   );
+  const canReact = evaluateChannelCapability(subject, "channel.react", capContext);
   return okResolved({
     canWrite,
+    canReact,
     canManage: !isBotAccount && (canManageServer(role) || (ctx.anchorCategoryPrivate && isCreator)),
+    writeBlockedReason: effective.writeBlockedReason,
     isHiddenBot: ctx.isHiddenBot,
     isUnattendedPrivateBot,
     serverRole: role,

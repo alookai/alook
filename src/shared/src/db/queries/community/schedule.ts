@@ -5,7 +5,10 @@ import { runBatch, runBatchDynamic } from "../../batch"
 import { chunk } from "../chunk"
 import { jsonTextSet } from "../json-set"
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
+import { communityChannel } from "../../community-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
+import { buildChannelIdAuthQuery } from "../../../community/kernel/authorize"
+import type { RawAuthChannelRow } from "../../../community/kernel/authorize-eval"
 import {
   buildPrivateInboxInsertRow,
   deletePendingPrivateInboxEventsForSource,
@@ -252,22 +255,37 @@ export async function listOwnerScheduleEvents(
   return { events, runsByEvent, latestRunByEvent }
 }
 
-export async function getScheduleEventById(
-  db: Database,
-  ownerUserId: string,
-  eventId: string,
-): Promise<{ event: StoredScheduleEvent; latestRun: StoredScheduleRun | null } | null> {
-  const [rows, latestRunRows] = await runBatch(db, [
+function scheduleEventByIdStatements(db: Database, ownerUserId: string, eventId: string) {
+  return [
     db.select().from(communityScheduleEvent)
-      .where(and(eq(communityScheduleEvent.id, eventId), eq(communityScheduleEvent.ownerUserId, ownerUserId)))
-      .limit(1),
+      .where(and(eq(communityScheduleEvent.id, eventId), eq(communityScheduleEvent.ownerUserId, ownerUserId))).limit(1),
     db.select().from(communityScheduleRun)
-      .where(eq(communityScheduleRun.eventId, eventId))
-      .orderBy(desc(communityScheduleRun.scheduledAtMs))
-      .limit(1),
-  ])
+      .where(eq(communityScheduleRun.eventId, eventId)).orderBy(desc(communityScheduleRun.scheduledAtMs)).limit(1),
+  ] as const
+}
+
+export async function getScheduleEventById(
+  db: Database, ownerUserId: string, eventId: string,
+): Promise<{ event: StoredScheduleEvent; latestRun: StoredScheduleRun | null } | null> {
+  const [rows, latestRunRows] = await runBatch(db, [...scheduleEventByIdStatements(db, ownerUserId, eventId)])
   const row = rows[0]
   return row ? { event: mapEventRow(row), latestRun: latestRunRows[0] ? mapRunRow(latestRunRows[0]) : null } : null
+}
+
+export async function getScheduleEventForBotMutation(
+  db: Database, ownerUserId: string, eventId: string, botUserId: string,
+) {
+  const srcChannelSubq = sql`${communityChannel.id} = (
+    SELECT source_channel_id FROM community_schedule_event WHERE id = ${eventId} AND owner_user_id = ${ownerUserId}
+  )`
+  const [rows, latestRunRows, authRows] = await runBatch(db, [
+    ...scheduleEventByIdStatements(db, ownerUserId, eventId),
+    buildChannelIdAuthQuery(db, botUserId, true, srcChannelSubq),
+  ])
+  const row = rows[0]
+  if (!row) return null
+  const latestRun = latestRunRows[0] ? mapRunRow(latestRunRows[0]) : null
+  return { event: mapEventRow(row), latestRun, sourceAuthRow: authRows[0] as RawAuthChannelRow | undefined }
 }
 
 function buildScheduleEventsByIdsQuery(db: Database, ownerUserId: string, uniqueIds: readonly string[]) {
@@ -398,12 +416,13 @@ export async function updateScheduleEvent(
     ack?: true
     ackResult?: string | null
     nowMs?: number
+    prefetched?: { event: StoredScheduleEvent; latestRun: StoredScheduleRun | null }
   },
 ): Promise<
   | { ok: true; event: StoredScheduleEvent; latestRun: StoredScheduleRun | null }
   | { ok: false; code: "not_found" | "forbidden" | "conflict"; error: string }
 > {
-  const existingFound = await getScheduleEventById(db, ownerUserId, eventId)
+  const existingFound = patch.prefetched ?? (await getScheduleEventById(db, ownerUserId, eventId))
   if (!existingFound) {
     return { ok: false, code: "not_found", error: "schedule event not found" }
   }

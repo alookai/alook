@@ -36,6 +36,7 @@ function selectSubjectFields(a: ReturnType<typeof makeSubjectAliases>, p: string
   return {
     serverMemberId: sql<string | null>`${a.serverMember.id}`.as(`${p}_sm_id`),
     serverMemberRole: sql<string | null>`${a.serverMember.role}`.as(`${p}_sm_role`),
+    serverMemberBotAccessMode: sql<string | null>`${a.serverMember.botAccessMode}`.as(`${p}_sm_access_mode`),
     accessId: sql<string | null>`${a.access.id}`.as(`${p}_access_id`),
     permNoneId: sql<string | null>`${a.permNone.id}`.as(`${p}_perm_none_id`),
     permReadId: sql<string | null>`${a.permRead.id}`.as(`${p}_perm_read_id`),
@@ -73,6 +74,7 @@ function projectPreflightSurfaceContext(
     ...buildMessageSurfaceAccessContext({
       channel, ...meta,
       serverMemberId: s.serverMemberId, serverMemberRole: s.serverMemberRole,
+      serverMemberBotAccessMode: s.serverMemberBotAccessMode,
       selfAccessId: s.accessId, permissionOverride,
       selfIsBot: s.isBot, selfOwnerUserId: s.ownerUserId,
       botOwnerHideMyBots: s.botOwnerHideMyBots, botOwnerAllowInPrivate: s.botOwnerAllowInPrivate,

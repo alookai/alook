@@ -1,4 +1,18 @@
-import { AGENT_EVENT_PROMPT_MAX_LENGTH, CommunityServerOnboardRequestSchema, formatHandle, makeRuntimeConfig, readBoundedJsonRequest, resolveModelConfig, SERVER_SETUP_BODY_MAX_BYTES, ServerSetupDecisionSchema, ServerSetupSubmitSchema, WS_EVENTS } from "@alook/shared"
+import {
+  AGENT_EVENT_PROMPT_MAX_LENGTH,
+  CommunityServerOnboardRequestSchema,
+  formatHandle,
+  isBotAccessMode,
+  makeRuntimeConfig,
+  normalizeBotAccessMode,
+  readBoundedJsonRequest,
+  resolveModelConfig,
+  SERVER_SETUP_BODY_MAX_BYTES,
+  ServerSetupDecisionSchema,
+  ServerSetupSubmitSchema,
+  WS_EVENTS,
+  type BotAccessMode,
+} from "@alook/shared"
 import { advanceCursor } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -7,7 +21,7 @@ import { validateJson } from "../../middleware/validation"
 import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe } from "../../services/fanout"
+import { broadcastDeliveriesSafe, broadcastToUserSafe } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
@@ -161,15 +175,20 @@ function projectServerMyPreferences(row: {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   hideMyBots: boolean
+  botAccessMode?: BotAccessMode | string | null
   botPreferences: ServerOwnedBotPreference[]
 }) {
   return {
     serverId: row.serverId,
     allowBotInPrivateWithoutOwner: Boolean(row.allowBotInPrivateWithoutOwner),
     hideMyBots: Boolean(row.hideMyBots),
+    botAccessMode: normalizeBotAccessMode(row.botAccessMode),
     unattendedPrivateChannels: [],
     memberOwnedBotIds: row.botPreferences.map((bot) => bot.botId),
-    botPreferences: row.botPreferences,
+    botPreferences: row.botPreferences.map((bot) => ({
+      ...bot,
+      botAccessMode: normalizeBotAccessMode(bot.botAccessMode),
+    })),
   }
 }
 
@@ -177,8 +196,18 @@ function parsePreferencesPatchBody(body: {
   botId?: unknown
   allowBotInPrivateWithoutOwner?: unknown
   hideMyBots?: unknown
+  botAccessMode?: unknown
 }):
-  | { ok: true; botId?: string; hasAllow: boolean; hasHide: boolean; allow?: boolean; hide?: boolean }
+  | {
+      ok: true
+      botId?: string
+      hasAllow: boolean
+      hasHide: boolean
+      hasAccessMode: boolean
+      allow?: boolean
+      hide?: boolean
+      botAccessMode?: BotAccessMode
+    }
   | { ok: false; error: string } {
   let botId: string | undefined
   if (body.botId !== undefined) {
@@ -189,8 +218,12 @@ function parsePreferencesPatchBody(body: {
   }
   const hasAllow = body.allowBotInPrivateWithoutOwner !== undefined
   const hasHide = body.hideMyBots !== undefined
-  if (!hasAllow && !hasHide) {
-    return { ok: false, error: "allowBotInPrivateWithoutOwner or hideMyBots is required" }
+  const hasAccessMode = body.botAccessMode !== undefined
+  if (!hasAllow && !hasHide && !hasAccessMode) {
+    return {
+      ok: false,
+      error: "allowBotInPrivateWithoutOwner, hideMyBots, or botAccessMode is required",
+    }
   }
   if (hasAllow && typeof body.allowBotInPrivateWithoutOwner !== "boolean") {
     return { ok: false, error: "allowBotInPrivateWithoutOwner must be a boolean" }
@@ -198,13 +231,21 @@ function parsePreferencesPatchBody(body: {
   if (hasHide && typeof body.hideMyBots !== "boolean") {
     return { ok: false, error: "hideMyBots must be a boolean" }
   }
+  if (hasAccessMode && !isBotAccessMode(body.botAccessMode)) {
+    return {
+      ok: false,
+      error: "botAccessMode must be 'read_write' or 'read_only'",
+    }
+  }
   return {
     ok: true,
     ...(botId ? { botId } : {}),
     hasAllow,
     hasHide,
+    hasAccessMode,
     ...(hasAllow ? { allow: body.allowBotInPrivateWithoutOwner as boolean } : {}),
     ...(hasHide ? { hide: body.hideMyBots as boolean } : {}),
+    ...(hasAccessMode ? { botAccessMode: body.botAccessMode as BotAccessMode } : {}),
   }
 }
 
@@ -270,6 +311,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         serverId,
         allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
         hideMyBots: Boolean(member.hideMyBots),
+        botAccessMode: normalizeBotAccessMode(member.botAccessMode),
         botPreferences,
       }),
       200,
@@ -288,13 +330,14 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       botId?: unknown
       allowBotInPrivateWithoutOwner?: unknown
       hideMyBots?: unknown
+      botAccessMode?: unknown
     }>(c.req.raw)
     if (bodyErr) return bodyErr
 
     const parsed = parsePreferencesPatchBody(body)
     if (!parsed.ok) return c.json({ error: parsed.error }, 400)
 
-    const prevBotPrefs = parsed.hasHide
+    const prevBotPrefs = parsed.hasHide || parsed.hasAccessMode || parsed.hasAllow
       ? await withD1Retry(
           () => queries.communityMember.listOwnedBotPreferencesInServer(db, serverId, authUser.userId),
           { route: "community/servers/my-preferences:prev-owned-bots" },
@@ -307,6 +350,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       ...(parsed.botId ? { botId: parsed.botId } : {}),
       ...(parsed.hasHide ? { hideMyBots: parsed.hide } : {}),
       ...(parsed.hasAllow ? { allowBotInPrivateWithoutOwner: parsed.allow } : {}),
+      ...(parsed.hasAccessMode ? { botAccessMode: parsed.botAccessMode } : {}),
     })
     if (!updated) {
       return c.json(
@@ -315,19 +359,47 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       )
     }
 
+    const prevByBotId = new Map(prevBotPrefs.map((bot) => [bot.botId, bot]))
     if (parsed.hasHide) {
-      const prevHideByBotId = new Map(prevBotPrefs.map((bot) => [bot.botId, bot.hideMyBots]))
-      const changedBotIds = updated.botPreferences
-        .filter((bot) => prevHideByBotId.get(bot.botId) !== bot.hideMyBots)
+      const changedHideBotIds = updated.botPreferences
+        .filter((bot) => prevByBotId.get(bot.botId)?.hideMyBots !== bot.hideMyBots)
         .map((bot) => bot.botId)
       await fanOutVisibilityForBotIds(
         c,
         db,
         serverId,
         authUser.userId,
-        changedBotIds,
+        changedHideBotIds,
         parsed.hide!,
       )
+    }
+
+    if (parsed.hasAccessMode || parsed.hasAllow) {
+      const accessChangedBotIds = updated.botPreferences
+        .filter((bot) => {
+          const prev = prevByBotId.get(bot.botId)
+          return (
+            (parsed.hasAccessMode && prev?.botAccessMode !== bot.botAccessMode)
+            || (parsed.hasAllow
+              && prev?.allowBotInPrivateWithoutOwner !== bot.allowBotInPrivateWithoutOwner)
+          )
+        })
+        .map((bot) => bot.botId)
+      if (accessChangedBotIds.length > 0) {
+        await broadcastDeliveriesSafe(
+          makeFanoutDeps(c, db),
+          accessChangedBotIds.map((botId) => ({
+            userId: botId,
+            event: {
+              type: WS_EVENTS.MEMBER_UPDATE,
+              serverId,
+              memberId: "",
+              userId: botId,
+              changes: {},
+            },
+          })),
+        )
+      }
     }
 
     return c.json(
@@ -336,6 +408,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
           serverId,
           allowBotInPrivateWithoutOwner: updated.allowBotInPrivateWithoutOwner,
           hideMyBots: updated.hideMyBots,
+          botAccessMode: updated.botAccessMode,
           botPreferences: updated.botPreferences,
         }),
         joinedChannels: [],

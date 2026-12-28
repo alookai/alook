@@ -28,6 +28,36 @@ export type ChannelBotDefaultPermission = (typeof CHANNEL_BOT_DEFAULT_PERMISSION
 export const CHANNEL_PERMISSION_OVERRIDE_RELATIONS = ["poster", "perm_read", "perm_none"] as const
 export type ChannelPermissionOverrideRelation = (typeof CHANNEL_PERMISSION_OVERRIDE_RELATIONS)[number]
 
+/**
+ * Server-level access modes (`read_write` | `read_only`) & 3-tier taxonomy (`AccessTier`):
+ * - `read` (allowed under `read_only`): server/channel list, member, channel history,
+ *   inbox pull, WS push, search, forward source read, attachment download,
+ *   page read/list/state get, schedule list.
+ * - `self_state` (allowed under `read_only`): inbox ack, channel read cursor,
+ *   personal notification prefs, server/channel/thread self-leave.
+ * - `write` (blocked `403` under `read_only`): message send, message forward target,
+ *   thread/forum post create, channel rename/delete, attachment upload, emoji, tag,
+ *   mark (set/update/remove), pin, WS typing start, schedule create/update(incl. ack)/delete
+ *   anchored to server, household Page/Doc/Slides/Dashboard/State/Cover/Asset/Archive mutations,
+ *   and governance writes.
+ */
+export const ACCESS_MODES = ["read_write", "read_only"] as const
+export type AccessMode = (typeof ACCESS_MODES)[number]
+export type BotAccessMode = AccessMode
+
+export const ACCESS_TIERS = ["read", "self_state", "write"] as const
+export type AccessTier = (typeof ACCESS_TIERS)[number]
+
+export type WriteBlockedReason = "server_read_only" | "channel_read_only"
+
+export type EffectiveChannelAccess = {
+  channelPermission: ChannelPermission
+  memberAccessMode: AccessMode
+  canRead: boolean
+  canWrite: boolean
+  writeBlockedReason: WriteBlockedReason | null
+}
+
 export type ServerPolicy = {
   invitePolicy: ServerPolicyScope
   privateChannelCreatePolicy: ServerPolicyScope
@@ -78,6 +108,28 @@ export const CHANNEL_CAPABILITIES = [
 ] as const
 export type ChannelCapability = (typeof CHANNEL_CAPABILITIES)[number]
 
+export const CHANNEL_CAPABILITY_ACCESS_TIER = {
+  "channel.read": "read",
+  "channel.post": "write",
+  "channel.react": "write",
+  "channel.reply_thread": "write",
+  "channel.manage": "write",
+  "channel.manage_posting_policy": "write",
+  "channel.add_member": "write",
+  "channel.remove_member": "write",
+} as const satisfies Record<ChannelCapability, AccessTier>
+
+export function isWriteChannelCapability(capability: ChannelCapability): boolean {
+  return CHANNEL_CAPABILITY_ACCESS_TIER[capability] === "write"
+}
+
+export function allowsAccessTier(
+  memberAccessMode: AccessMode | string | null | undefined,
+  tier: AccessTier,
+): boolean {
+  return tier !== "write" || normalizeAccessMode(memberAccessMode) !== "read_only"
+}
+
 export function isServerPolicyScope(value: unknown): value is ServerPolicyScope {
   return typeof value === "string" && (SERVER_POLICY_SCOPES as readonly string[]).includes(value)
 }
@@ -109,6 +161,72 @@ export function isChannelBotDefaultPermission(value: unknown): value is ChannelB
 
 export function isChannelPermissionOverrideRelation(value: unknown): value is ChannelPermissionOverrideRelation {
   return typeof value === "string" && (CHANNEL_PERMISSION_OVERRIDE_RELATIONS as readonly string[]).includes(value)
+}
+
+export function isAccessMode(value: unknown): value is AccessMode {
+  return typeof value === "string" && (ACCESS_MODES as readonly string[]).includes(value)
+}
+
+export const isBotAccessMode = isAccessMode
+
+export function normalizeAccessMode(value?: string | null): AccessMode {
+  return isAccessMode(value) ? value : "read_write"
+}
+
+export const normalizeBotAccessMode = normalizeAccessMode
+
+export function projectMemberAccessMode(input: {
+  isBot?: boolean | number | null
+  botAccessMode?: string | null
+}): AccessMode {
+  const isBot = input.isBot === true || input.isBot === 1
+  return isBot ? normalizeAccessMode(input.botAccessMode) : "read_write"
+}
+
+export function formatAccessDeniedError(
+  reason: WriteBlockedReason | null | undefined,
+  fallback: string,
+): string {
+  switch (reason) {
+    case "server_read_only":
+      return "This bot is set to read-only in this server"
+    case "channel_read_only":
+      return "This channel is read-only"
+    default:
+      return fallback
+  }
+}
+
+export function resolveEffectiveChannelAccess(
+  channel: {
+    postingPolicy?: string | null
+    botDefaultPermission?: string | null
+  },
+  subject: {
+    userId?: string | null
+    role?: CommunityRole | string | null
+    isBot?: boolean
+    applyBotDefault?: boolean
+  },
+  overrideRelation?: string | null,
+  memberAccessMode?: AccessMode | string | null,
+): EffectiveChannelAccess {
+  const channelPermission = resolveChannelPermission(channel, subject, overrideRelation)
+  const normalizedMode = normalizeAccessMode(memberAccessMode)
+  const canRead = channelPermission !== "none"
+  const canWrite = channelPermission === "write" && normalizedMode !== "read_only"
+  const writeBlockedReason: WriteBlockedReason | null = canWrite
+    ? null
+    : normalizedMode === "read_only"
+      ? "server_read_only"
+      : "channel_read_only"
+  return {
+    channelPermission,
+    memberAccessMode: normalizedMode,
+    canRead,
+    canWrite,
+    writeBlockedReason,
+  }
 }
 
 export function normalizeChannelBotDefaultPermission(value?: string | null): ChannelBotDefaultPermission {
@@ -263,6 +381,7 @@ export type ChannelCapabilityContext = {
   postingPolicy?: string | null
   botDefaultPermission?: string | null
   permissionOverride?: string | null
+  memberAccessMode?: AccessMode | string | null
   isAllowedPoster?: boolean
   targetUserId?: string | null
   targetIsCreator?: boolean
@@ -282,22 +401,26 @@ export function evaluateChannelCapability(
 
   const isHuman = !subject.isBot
   const effectiveOverride = context.permissionOverride ?? (context.isAllowedPoster ? "poster" : null)
-  const permission = resolveChannelPermission(
+  const effective = resolveEffectiveChannelAccess(
     {
       postingPolicy: context.postingPolicy,
       botDefaultPermission: context.botDefaultPermission,
     },
     subject,
     effectiveOverride,
+    context.memberAccessMode,
   )
+  if (!allowsAccessTier(effective.memberAccessMode, CHANNEL_CAPABILITY_ACCESS_TIER[capability])) {
+    return false
+  }
 
   switch (capability) {
     case "channel.read":
     case "channel.react":
-      return permission !== "none"
+      return effective.canRead
     case "channel.post":
     case "channel.reply_thread":
-      return permission === "write"
+      return effective.canWrite
     case "channel.manage":
       return isHuman && (isAdmin || (context.isPrivate && context.isCreator))
     case "channel.manage_posting_policy":
@@ -317,6 +440,7 @@ export interface SurfaceAccessRowInput<TChannel extends { serverId: string | nul
   channel: TChannel
   parentChannel?: TChannel | null
   serverMemberId: string | null; serverMemberRole: string | null
+  serverMemberBotAccessMode?: string | null
   parentId?: string | null; parentServerId?: string | null; parentCreatorId?: string | null
   parentPostingPolicy?: string | null; parentBotDefaultPermission?: string | null
   anchorCategoryPrivate: number | boolean | null | undefined
@@ -340,9 +464,14 @@ export function buildMessageSurfaceAccessContext<TChannel extends { serverId: st
     && anchorCreatorId !== input.selfOwnerUserId && input.botOwnerAccessId === null
   const isHiddenBot = isBotFlag && Boolean(input.channel.serverId)
     && (input.botOwnerHideMyBots === true || input.botOwnerHideMyBots === 1)
+  const memberAccessMode = projectMemberAccessMode({
+    isBot: isBotFlag,
+    botAccessMode: input.serverMemberBotAccessMode,
+  })
   return {
     channel: input.channel, parentChannel: parentExists ? (input.parentChannel ?? null) : null,
     serverMemberId: input.serverMemberId, serverMemberRole: input.serverMemberRole,
+    memberAccessMode,
     parentExists, parentServerId: input.parentServerId ?? null, parentCreatorId: input.parentCreatorId ?? null,
     parentPostingPolicy: input.parentPostingPolicy ?? null, parentBotDefaultPermission: input.parentBotDefaultPermission ?? null,
     anchorCategoryPrivate, hasAnchorAccess: input.selfAccessId !== null && !isUnattendedPrivateBot,

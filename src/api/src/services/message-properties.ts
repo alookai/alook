@@ -1,4 +1,16 @@
-import { canManageServer, FORUM_ARCHIVE_TAG, formatHandle, isUniqueConstraintError, MAX_EMOJI_BYTES, MAX_FORUM_TAG_LENGTH, MAX_FORUM_TAGS_PER_POST, supportsMessageProperty, WS_EVENTS, type MessagePropertyEmojiEntry } from "@alook/shared"
+import {
+  canManageServer,
+  formatAccessDeniedError,
+  FORUM_ARCHIVE_TAG,
+  formatHandle,
+  isUniqueConstraintError,
+  MAX_EMOJI_BYTES,
+  MAX_FORUM_TAG_LENGTH,
+  MAX_FORUM_TAGS_PER_POST,
+  supportsMessageProperty,
+  WS_EVENTS,
+  type MessagePropertyEmojiEntry,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { requireReactableSurface } from "./channel-write-guard"
 import type { ApiCommunityOperationResult } from "./create-channels"
@@ -75,7 +87,13 @@ async function authorizeForumTagTarget(
   }
 
   if (requireEdit) {
-    if (!canWrite) return { ok: false, status: 403, error: "This channel is read-only" }
+    if (!canWrite) {
+      return {
+        ok: false,
+        status: 403,
+        error: formatAccessDeniedError(surface.value.writeBlockedReason, "This channel is read-only"),
+      }
+    }
     const mayEdit =
       message.authorId === userId
       || (actorUser?.isBot === false && canManageServer(member?.role ?? null))
@@ -231,7 +249,7 @@ export async function authorizeReaction(
   db: Database,
   messageId: string,
   userId: string,
-  intent: "read-or-remove" | "add" = "read-or-remove",
+  intent: "read" | "add" | "remove" = "read",
 ): Promise<ApiReactionAccessResult> {
   const message = await queries.communityMessage.getMessage(db, messageId)
   if (!message || message.deletedAt) return { ok: false, status: 404, error: "not found" }
@@ -243,6 +261,17 @@ export async function authorizeReaction(
         })
       : await requireMessageSurfaceAccess(db, message.channelId, userId)
   if (!access.ok) return access
+  if (
+    (intent === "add" || intent === "remove")
+    && access.value.surface === "channel"
+    && access.value.canReact === false
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: formatAccessDeniedError(access.value.writeBlockedReason, "This channel is read-only"),
+    }
+  }
 
   const channelType = access.value.channel.type
   const reactable = requireReactableSurface(channelType)
@@ -333,7 +362,7 @@ export async function removeReactionForActor(
 ): Promise<PropertyOpResult<{ emoji: string; changed: boolean }>> {
   const emoji = validateEmoji(input.emoji)
   if (!emoji.ok) return emoji
-  const access = await authorizeReaction(deps.db, input.messageId, input.userId)
+  const access = await authorizeReaction(deps.db, input.messageId, input.userId, "remove")
   if (!access.ok) return access
 
   const removed = await queries.communityReaction.removeReaction(deps.db, {

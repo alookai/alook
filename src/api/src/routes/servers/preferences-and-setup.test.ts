@@ -91,13 +91,22 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
         serverId: "srv_1",
         allowBotInPrivateWithoutOwner: false,
         hideMyBots: true,
+        botAccessMode: "read_only",
         memberOwnedBotIds: ["bot_1"],
-        botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: false }],
+        botPreferences: [
+          {
+            botId: "bot_1",
+            hideMyBots: true,
+            allowBotInPrivateWithoutOwner: false,
+            botAccessMode: "read_only",
+          },
+        ],
       },
       {
         serverId: "srv_2",
         allowBotInPrivateWithoutOwner: true,
         hideMyBots: false,
+        botAccessMode: "read_write",
         memberOwnedBotIds: [],
         botPreferences: [],
       },
@@ -111,14 +120,23 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
           serverId: "srv_1",
           allowBotInPrivateWithoutOwner: false,
           hideMyBots: true,
+          botAccessMode: "read_only",
           unattendedPrivateChannels: [],
           memberOwnedBotIds: ["bot_1"],
-          botPreferences: [{ botId: "bot_1", hideMyBots: true, allowBotInPrivateWithoutOwner: false }],
+          botPreferences: [
+            {
+              botId: "bot_1",
+              hideMyBots: true,
+              allowBotInPrivateWithoutOwner: false,
+              botAccessMode: "read_only",
+            },
+          ],
         },
         {
           serverId: "srv_2",
           allowBotInPrivateWithoutOwner: true,
           hideMyBots: false,
+          botAccessMode: "read_write",
           unattendedPrivateChannels: [],
           memberOwnedBotIds: [],
           botPreferences: [],
@@ -145,7 +163,14 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
   })
 
   it("reads and updates server and per-bot my-preferences", async () => {
-    const initialBotPrefs = [{ botId: "bot_1", hideMyBots: false, allowBotInPrivateWithoutOwner: false }]
+    const initialBotPrefs = [
+      {
+        botId: "bot_1",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: false,
+        botAccessMode: "read_write",
+      },
+    ]
     q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
 
     const getRes = await req.human("GET", "/api/community/servers/srv_1/my-preferences")
@@ -154,15 +179,25 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: false,
       hideMyBots: false,
+      botAccessMode: "read_write",
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_1"],
       botPreferences: initialBotPrefs,
     })
 
-    const updatedBotPrefs = [{ botId: "bot_1", hideMyBots: false, allowBotInPrivateWithoutOwner: true }]
+    const updatedBotPrefs = [
+      {
+        botId: "bot_1",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_write",
+      },
+    ]
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
     q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
       allowBotInPrivateWithoutOwner: true,
       hideMyBots: false,
+      botAccessMode: "read_write",
       botPreferences: updatedBotPrefs,
     })
     const patchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
@@ -173,41 +208,59 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       serverId: "srv_1",
       allowBotInPrivateWithoutOwner: true,
       hideMyBots: false,
+      botAccessMode: "read_write",
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_1"],
       joinedChannels: [],
       botPreferences: updatedBotPrefs,
     })
 
-    // Per-bot PATCH via unified endpoint (optional botId)
+    // Per-bot PATCH via unified endpoint (optional botId) + botAccessMode validation
     const badBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
       body: { botId: "   ", hideMyBots: true },
     })
     expect(badBotRes.status).toBe(400)
 
+    const badModeRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botAccessMode: "write_only" },
+    })
+    expect(badModeRes.status).toBe(400)
+
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(initialBotPrefs)
     q.communityMember.setServerBotPreferences.mockResolvedValueOnce(null)
     const missingBotRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
       body: { botId: "bot_x", hideMyBots: true },
     })
     expect(missingBotRes.status).toBe(404)
 
+    const readOnlyBotPrefs = [
+      {
+        botId: "bot_1",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_only",
+      },
+    ]
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce(updatedBotPrefs)
     q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
       hideMyBots: false,
       allowBotInPrivateWithoutOwner: false,
-      botPreferences: updatedBotPrefs,
+      botAccessMode: "read_write",
+      botPreferences: readOnlyBotPrefs,
     })
     const botPatchRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
-      body: { botId: "bot_1", allowBotInPrivateWithoutOwner: true },
+      body: { botId: "bot_1", allowBotInPrivateWithoutOwner: true, botAccessMode: "read_only" },
     })
     expect(botPatchRes.status).toBe(200)
     await expect(botPatchRes.json()).resolves.toEqual({
       serverId: "srv_1",
       hideMyBots: false,
       allowBotInPrivateWithoutOwner: false,
+      botAccessMode: "read_write",
       unattendedPrivateChannels: [],
       memberOwnedBotIds: ["bot_1"],
       joinedChannels: [],
-      botPreferences: updatedBotPrefs,
+      botPreferences: readOnlyBotPrefs,
     })
   })
 

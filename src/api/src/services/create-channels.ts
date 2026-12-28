@@ -1,4 +1,28 @@
-import { channelCreation, communityChannelResourceFromStorage, CommunityResourceWsEventSchema, evaluateChannelCapability, evaluateServerCapability, formatCanonicalRef, formatHandle, isChannelBotDefaultPermission, isChannelPostingPolicy, isChannelType, isNullableChannelDefaultNotificationLevel, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_TOPIC_LENGTH, normalizeServerPolicy, PARTICIPANT_SOURCE, slugify, WS_EVENTS, type ChannelBotDefaultPermission, type ChannelDefaultNotificationLevel, type ChannelPostingPolicy, type ChannelType, type StoredChannelType } from "@alook/shared"
+import {
+  channelCreation,
+  communityChannelResourceFromStorage,
+  CommunityResourceWsEventSchema,
+  evaluateChannelCapability,
+  evaluateServerCapability,
+  formatAccessDeniedError,
+  formatCanonicalRef,
+  formatHandle,
+  isChannelBotDefaultPermission,
+  isChannelPostingPolicy,
+  isChannelType,
+  isNullableChannelDefaultNotificationLevel,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_CHANNEL_TOPIC_LENGTH,
+  normalizeServerPolicy,
+  PARTICIPANT_SOURCE,
+  slugify,
+  WS_EVENTS,
+  type ChannelBotDefaultPermission,
+  type ChannelDefaultNotificationLevel,
+  type ChannelPostingPolicy,
+  type ChannelType,
+  type StoredChannelType,
+} from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { createWithCollisionPolicy, requireMessageBearingSurface } from "./channel-write-guard"
 import { guardDmOpen } from "./dm-guard"
@@ -333,7 +357,14 @@ export async function createThreadForUser(
       auth.value.canSend !== undefined
         ? auth.value.canSend
         : await canCommunicateInServerChannel(db, channel, actorUserId)
-    if (!canPost) return { ok: false, status: 403, error: "This channel is read-only" }
+    if (!canPost) {
+      const reason = auth.value.surface === "channel" ? auth.value.writeBlockedReason : null
+      return {
+        ok: false,
+        status: 403,
+        error: formatAccessDeniedError(reason, "This channel is read-only"),
+      }
+    }
   }
 
   let name: string

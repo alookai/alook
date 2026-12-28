@@ -176,6 +176,16 @@ export async function useInvite(
         ), ${fallback})`.as(col)
       : sql<number>`${fallback}`.as(col);
 
+  const ownerBotAccessModeSql =
+    ownerUserId && ownerUserId !== userId
+      ? sql<string>`COALESCE((
+          SELECT bot_access_mode
+          FROM community_server_member
+          WHERE server_id = ${communityServerInvite.serverId}
+            AND user_id = ${ownerUserId}
+        ), 'read_write')`.as("bot_access_mode")
+      : sql<string>`'read_write'`.as("bot_access_mode");
+
   const insertMember = db
     .insert(communityServerMember)
     .select(
@@ -188,6 +198,7 @@ export async function useInvite(
           joinedAt: sql<string>`${joinedAt}`.as("joined_at"),
           allowBotInPrivateWithoutOwner: ownerPrefSql("allow_bot_in_private_without_owner", 0),
           hideMyBots: ownerPrefSql("hide_my_bots", 1),
+          botAccessMode: ownerBotAccessModeSql,
         })
         .from(communityServerInvite)
         .where(

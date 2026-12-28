@@ -1,7 +1,11 @@
 import type { BatchItem } from "drizzle-orm/batch";
 import type { ChannelRef } from "../cli-contract";
 import type { NotificationLevelValue } from "../../constants/community";
-import type { ChannelBotDefaultPermission, ChannelPostingPolicy } from "../../lib/community-capabilities";
+import type {
+  ChannelBotDefaultPermission,
+  ChannelPostingPolicy,
+  WriteBlockedReason,
+} from "../../lib/community-capabilities";
 import type { StoredChannelType } from "../../lib/community-roles";
 import type { MessageAuthorRole } from "../../db/community-schema";
 import type { InsertedMessageAuthorProfile } from "../../db/queries/community/message-insert-helpers";
@@ -66,7 +70,9 @@ export interface KernelResolvedChannel {
   parentChannel?: KernelChannelHead;
   canRead: boolean;
   canWrite: boolean;
+  canReact: boolean;
   canManage: boolean;
+  writeBlockedReason?: WriteBlockedReason | null;
   isBot: boolean;
   isHiddenBot: boolean;
   isUnattendedPrivateBot: boolean;
