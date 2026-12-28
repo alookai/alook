@@ -175,7 +175,8 @@ export async function enqueuePrivateInboxEvent(
           )`,
         ),
     )
-  } else if (retentionLimit > 0) {
+  }
+  if (retentionLimit > 0) {
     const isNoiseAuditStatus = input.status === "blocked" || input.status === "ignored"
     const bucketStatusCond = isNoiseAuditStatus
       ? sql`status IN ('blocked', 'ignored')`
@@ -194,7 +195,6 @@ export async function enqueuePrivateInboxEvent(
                   SELECT 1 FROM community_bot_private_inbox WHERE id = ${rowValues.id}
                 ) THEN ${input.sourceKind} ELSE NULL END
                 AND source_id = ${input.sourceId}
-                AND status != 'pending'
                 AND ${bucketStatusCond}
             ) WHERE rn > ${retentionLimit}
           )`,
