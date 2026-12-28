@@ -52,6 +52,7 @@ interface BotDeliveryPayload {
   nonce?: string
   forwardEmbeds?: string
   forwardExtraStatementsForMessage?: (messageId: string) => unknown[]
+  localBotsPromise?: ReturnType<typeof prefetchLocalMachineBotIds>
 }
 
 export interface BotSendOptions {
@@ -60,6 +61,25 @@ export interface BotSendOptions {
   localMachineId?: string
   verifiedBotBinding?: { machineId: string; isActive: boolean }
   authorKind?: "bot" | "human"
+}
+
+function startLocalBotsPrefetch(
+  db: ApiMessageSendDeps["db"],
+  botUserId: string,
+  authorKind: "bot" | "human",
+  options: BotSendOptions,
+): ReturnType<typeof prefetchLocalMachineBotIds> {
+  return prefetchLocalMachineBotIds(db, {
+    machineId: options.localMachineId,
+    ownerUserId: authorKind === "human" ? botUserId : undefined,
+    excludeUserId: botUserId,
+    enabled:
+      authorKind === "human"
+      || Boolean(
+        options.verifiedBotBinding?.isActive
+          && options.verifiedBotBinding.machineId === options.localMachineId,
+      ),
+  })
 }
 
 export async function handleBotSend(
@@ -78,6 +98,7 @@ export async function handleBotSend(
     )
   }
   const body = parsed.data
+  const localBotsPromise = startLocalBotsPrefetch(db, botUserId, authorKind, options)
   const descriptor: ApiMessageTargetDescriptor = {
     ref: body.channel,
     createDmIfMissing: true,
@@ -106,6 +127,7 @@ export async function handleBotSend(
       ackCursors: body.ackCursors,
       skipAlignment: body.skipAlignment,
       nonce: body.nonce,
+      localBotsPromise,
     },
     options,
   )
@@ -154,17 +176,8 @@ async function executeBotMessageDelivery(
   const { db, env } = deps
   const authorKind = options.authorKind ?? "bot"
   const isRealDb = typeof (db as unknown as { select?: unknown })?.select === "function"
-  const localBotsPromise = prefetchLocalMachineBotIds(db, {
-    machineId: options.localMachineId,
-    ownerUserId: authorKind === "human" ? botUserId : undefined,
-    excludeUserId: botUserId,
-    enabled:
-      authorKind === "human"
-      || Boolean(
-        options.verifiedBotBinding?.isActive
-          && options.verifiedBotBinding.machineId === options.localMachineId,
-      ),
-  })
+  const localBotsPromise =
+    body.localBotsPromise ?? startLocalBotsPrefetch(db, botUserId, authorKind, options)
 
   const resolved = body.resolved
   const target = resolved.target

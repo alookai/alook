@@ -1,5 +1,4 @@
 import { mockMessagingKernelFromLegacyQueries } from "../../../test/messaging-kernel-v2/legacy-route-mock"
-import { getChannelCaps } from "@alook/shared/messaging-kernel"
 import { DECISION_CARD_MESSAGE_TYPE, LOCAL_MACHINE_ID_HEADER } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -114,6 +113,7 @@ vi.mock("@alook/shared/db", async () => {
   }
 })
 
+import { getChannelCaps } from "@alook/shared/messaging-kernel"
 import { app } from "../../app"
 
 const SECRET = "forward-bot-test-secret"
