@@ -62,7 +62,7 @@ export function PickerTargetFooterSummary({ target }: { target: ForwardTarget | 
       {target ? (
         <span>
           To <span className="font-semibold text-foreground">{formatPickerTargetLabel(target)}</span>
-          {detail ? ` · ${detail}` : ""}
+          {detail ? <span>{` · ${detail}`}</span> : null}
         </span>
       ) : (
         <span>Select a DM or channel</span>

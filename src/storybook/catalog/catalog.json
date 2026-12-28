@@ -7768,6 +7768,7 @@
       "source": "src/web/src/components/community/shell/share-in-target-picker-dialog.tsx",
       "application": "Web",
       "candidates": [
+        "Icon",
         "LiveShareInTargetPickerDialog",
         "PreviewShareInTargetPickerDialog",
         "ShareInCategoryIcon",
