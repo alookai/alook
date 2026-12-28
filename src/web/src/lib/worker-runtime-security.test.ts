@@ -255,6 +255,53 @@ describe("thin edge Worker runtime", () => {
     expect(response.headers.get("Allow")).toBe("GET, HEAD")
   })
 
+  it("serves /badge routes on the edge worker without touching ASSETS and blocks /__badge-edge-cache", async () => {
+    const assets = makeAssets({ "/404": "<main>404</main>" })
+    const badge = await handler.fetch!(
+      incomingRequest("https://alook.ai/badge/Alook/Join%20us"),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(badge.status).toBe(200)
+    expect(badge.headers.get("Content-Type")).toBe("image/svg+xml; charset=utf-8")
+    expect(badge.headers.get("Cross-Origin-Resource-Policy")).toBe("cross-origin")
+    expect(await badge.text()).toContain('aria-label="Alook: Join us"')
+
+    for (const blockedPath of [
+      "/__badge-edge-cache",
+      "/__badge-edge-cache/",
+      "/__badge-edge-cache/v1?l=Alook&r=Join",
+    ]) {
+      const blocked = await handler.fetch!(
+        incomingRequest(`https://alook.ai${blockedPath}`),
+        { ASSETS: assets },
+        {} as ExecutionContext,
+      )
+      expect(blocked.status).toBe(404)
+      expect(blocked.headers.get("Cache-Control")).toBe("no-store")
+    }
+
+    const postBadge = await handler.fetch!(
+      incomingRequest("https://alook.ai/badge/Alook/Join", { method: "POST" }),
+      { ASSETS: assets },
+      {} as ExecutionContext,
+    )
+    expect(postBadge.status).toBe(405)
+    expect(postBadge.headers.get("Allow")).toBe("GET, HEAD")
+    expect(vi.mocked(assets.fetch)).not.toHaveBeenCalled()
+
+    // Sibling paths /badges and /badge.png must NOT be intercepted by /badge.
+    for (const siblingPath of ["/badges", "/badge.png"]) {
+      const sibling = await handler.fetch!(
+        incomingRequest(`https://alook.ai${siblingPath}`),
+        { ASSETS: assets },
+        {} as ExecutionContext,
+      )
+      expect(sibling.status).toBe(404)
+      expect(await sibling.text()).toContain("404")
+    }
+  })
+
   it("proxies local /api/*, /p/*, /auth/native/*, /c/preview/* and WebSocket upgrades to DEV_API_URL", async () => {
     const seen: Array<{
       url: string
