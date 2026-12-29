@@ -531,7 +531,7 @@ describe("local-resource-guard", () => {
       const lockPath = join(slotDir, "slot-0.lock")
       expect(
         await runGuardCli(["--run", "ok-child", "--", process.execPath, "-e", "process.exit(0)"], {
-          env: { CI: "true" },
+          env: { ...process.env, CI: "true" },
         }),
       ).toEqual({ signal: null, status: 0 })
 
@@ -568,6 +568,7 @@ describe("local-resource-guard", () => {
       }
       delete inProcEnv.CI
       delete inProcEnv.ALOOK_LOCAL_CHECK_SLOT_HELD
+      delete inProcEnv.ALOOK_LOCAL_CHECK_SLOTS
 
       const onSpy = vi.spyOn(process, "on")
       let pendingRun: Promise<{ signal: string | null; status: number | null }> | undefined
@@ -589,6 +590,8 @@ describe("local-resource-guard", () => {
         expect(existsSync(lockPath)).toBe(false)
         expect(process.listeners("SIGTERM")).not.toContain(forwardListener)
       } finally {
+        const fallbackCall = onSpy.mock.calls.find(([event]) => event === "SIGTERM")
+        forwardListener ??= fallbackCall?.[1] as ((sig: NodeJS.Signals) => void) | undefined
         onSpy.mockRestore()
         if (forwardListener && process.listeners("SIGTERM").includes(forwardListener)) {
           forwardListener("SIGTERM")
