@@ -171,10 +171,10 @@ export function InboxDeckCardScrollPreview({
               style={{ opacity: row.opacity }}
             >
               <span
-                className={cn("mt-px size-8 flex-none rounded-full", popoverStyles.rearSilhouetteAvatar)}
+                className={cn("size-8 shrink-0 rounded-full", popoverStyles.rearSilhouetteAvatar)}
                 style={{ "--r-at": row.toneVar } as CSSProperties}
               />
-              <span className="flex min-w-0 flex-1 flex-col gap-1.5 pt-px">
+              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <span
                   className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
                   style={{ width: row.nameWidth, "--r-bi": "var(--r-i)" } as CSSProperties}
