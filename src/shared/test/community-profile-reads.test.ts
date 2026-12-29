@@ -13,7 +13,12 @@ describe("named complete and subset profile reads", () => {
     expect(CommunitySelfProfileReadSchema.shape.avatarVersion.unwrap()).toBe(CommunityResourceProfileSchema.shape.avatarVersion)
     expect(CommunityServerMemberReadSchema.shape.avatar.unwrap()).toBe(CommunityResourceProfileSchema.shape.avatar)
     expect(parseCommunitySelfProfileRead(self, "viewer")).toEqual(self)
+    expect(parseCommunitySelfProfileRead({ ...self, notifyBotMemoryUpdates: false }, "viewer")).toEqual({
+      ...self,
+      notifyBotMemoryUpdates: false,
+    })
     expect(parseCommunityUserCardRead(card, "viewer", "other")).toEqual(card)
+    expect(parseCommunityUserCardRead({ ...card, notifyBotMemoryUpdates: false }, "viewer", "other")).toEqual(card)
     expect(parseCommunityServerMembersRead(page, "server", "viewer", false)).toEqual(page)
     const { total: _total, ...search } = page
     expect(parseCommunityServerMembersRead(search, "server", "viewer", true)).toEqual(search)

@@ -10,6 +10,7 @@ import type { MessageChainRole } from "@/lib/community/messages/message-chain-fo
 import type { InboxTodo } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+import { useOptionalOpenUserSettings } from "@/stores/community/runtime"
 
 const interactivePreviewContent =
   "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[data-message-interactive-surface],[data-genui-surface],[data-genui-preview],[data-genui-error],[data-html-preview],[role=button],[role=link],[role=tab],[role=switch],[role=checkbox],[role=slider],[tabindex]:not([tabindex='-1'])"
@@ -43,6 +44,7 @@ export function InboxMessagePreview({
   onOpenPage,
   resolveUserName,
   defaultExpandMemoryUpdate,
+  onOpenNotificationSettings,
   chainRole,
   paddingTop = MESSAGE_ROW_VERTICAL_PADDING_PX,
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
@@ -71,11 +73,17 @@ export function InboxMessagePreview({
   onOpenPage?: (page: AlookPageOpenTarget) => void
   resolveUserName?: (userId: string) => string
   defaultExpandMemoryUpdate?: boolean
+  onOpenNotificationSettings?: () => void
   chainRole?: MessageChainRole
   paddingTop?: number
   paddingBottom?: number
 }) {
   const hoverCapable = useHoverCapable()
+  const openUserSettings = useOptionalOpenUserSettings()
+  const openNotificationSettings = onOpenNotificationSettings
+    ?? (message.botMemoryUpdate && openUserSettings
+      ? () => openUserSettings("notifications")
+      : undefined)
   const hasQuickActions = Boolean(onToggleReaction || onReact || onCopy || onReply)
   const openMessage = onOpen && ((event: MouseEvent<HTMLDivElement>) => {
     if (isInboxPreviewContentClick(event)) onOpen()
@@ -128,6 +136,7 @@ export function InboxMessagePreview({
           hideAvatar={continuation}
           hideAuthorName={continuation}
           defaultExpandMemoryUpdate={defaultExpandMemoryUpdate}
+          onOpenNotificationSettings={openNotificationSettings}
         />
       </div>
     </div>

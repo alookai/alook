@@ -240,12 +240,16 @@ export {
   AuditLogErrorPayloadSchema,
   HostBotAuditEventFrameSchema,
   BotAuditEventAckFrameSchema,
+  NotificationPreferencesSchema,
+  NotificationPreferencesPatchSchema,
 } from "./schemas";
 
 export type {
   CommunityDaemonActivateResponse,
   CommunityDaemonEnrollAgentResponse,
   SessionErrorFrame,
+  NotificationPreferences,
+  NotificationPreferencesPatch,
 } from "./schemas";
 
 export type {

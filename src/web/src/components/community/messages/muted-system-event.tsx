@@ -1,8 +1,25 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { memo, useMemo, useState, type ReactNode } from "react"
 import type React from "react"
-import { Brain, CalendarDays, Check, ChevronRight, FileText, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, Shield, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
+import {
+  BellOff,
+  Brain,
+  CalendarDays,
+  Check,
+  ChevronRight,
+  FileText,
+  InfoIcon,
+  Link2,
+  MessageSquare,
+  MessagesSquare,
+  Pencil,
+  Shield,
+  UserMinus,
+  UserPlus,
+  Users,
+} from "@/components/icons/lucide"
 import { AlookLogoMark } from "@/components/brand/alook-logo-mark"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
@@ -310,12 +327,14 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   hideActorName = false,
   defaultExpanded = false,
   onOpenProfile,
+  onOpenNotificationSettings,
 }: {
   event: PrivateEventItem
   avatarSize?: number
   hideActorName?: boolean
   defaultExpanded?: boolean
   onOpenProfile?: (name: string, e: React.MouseEvent, discriminator?: string) => void
+  onOpenNotificationSettings?: () => void
 }) {
   const [overrideExpanded, setOverrideExpanded] = useState<boolean | null>(null)
   const expanded = overrideExpanded ?? defaultExpanded
@@ -355,37 +374,53 @@ export const MutedSystemEventRow = memo(function MutedSystemEventRow({
       ) : null}
       {memoryUpdate ? (
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            data-slot="memory-update-trigger"
-            aria-expanded={expanded}
-            onClick={() => setOverrideExpanded((prev) => !(prev ?? defaultExpanded))}
-            className="relative -mx-1 flex min-h-5 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
-          >
-            {showMemoryAvatar ? (
-              <span aria-hidden="true" data-slot="memory-update-avatar" className="inline-flex shrink-0">
-                <Avatar
-                  label={canonicalIdentity?.avatar ?? event.actorAvatar ?? avatarInitial(source)}
-                  seed={event.actorId ?? event.actorAvatarSeed ?? source}
-                  size={16}
-                />
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <button
+              type="button"
+              data-slot="memory-update-trigger"
+              aria-expanded={expanded}
+              onClick={() => setOverrideExpanded((prev) => !(prev ?? defaultExpanded))}
+              className="relative -mx-1 flex min-h-5 min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
+            >
+              {showMemoryAvatar ? (
+                <span aria-hidden="true" data-slot="memory-update-avatar" className="inline-flex shrink-0">
+                  <Avatar
+                    label={canonicalIdentity?.avatar ?? event.actorAvatar ?? avatarInitial(source)}
+                    seed={event.actorId ?? event.actorAvatarSeed ?? source}
+                    size={16}
+                  />
+                </span>
+              ) : (
+                <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
+              )}
+              <span className="min-w-0 truncate">
+                {showSource ? (
+                  <>
+                    <span className="font-medium">{source}</span>{" "}
+                  </>
+                ) : null}
+                {memorySummary}
               </span>
-            ) : (
-              <PrivateEventIcon eventKind={event.eventKind} systemIcon="memory" />
-            )}
-            <span className="min-w-0 truncate">
-              {showSource ? (
-                <>
-                  <span className="font-medium">{source}</span>{" "}
-                </>
-              ) : null}
-              {memorySummary}
-            </span>
-            <ChevronRight
-              aria-hidden
-              className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
-            />
-          </button>
+              <ChevronRight
+                aria-hidden
+                className={`size-3 shrink-0 text-muted-foreground/55 transition-transform duration-150 motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`}
+              />
+            </button>
+            {expanded && onOpenNotificationSettings ? (
+              <button
+                type="button"
+                data-slot="memory-update-mute-button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenNotificationSettings()
+                }}
+                className="relative inline-flex min-h-5 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1 text-xs whitespace-nowrap text-muted-foreground transition-colors before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:before:hidden"
+              >
+                <BellOff isAnimated={false} aria-hidden className="size-3.5 shrink-0" />
+                <span>{m.community_messages_memory_update_mute_notifications()}</span>
+              </button>
+            ) : null}
+          </div>
           {expanded ? <MemoryUpdateEditorialBody update={memoryUpdate} hasAvatar={showMemoryAvatar} /> : null}
         </div>
       ) : (

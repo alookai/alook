@@ -184,6 +184,7 @@ export const tid = {
   settingsMediaCacheSize: "community-settings-media-cache-size",
   settingsMediaCacheClear: "community-settings-media-cache-clear",
   settingsWebNotificationsPanel: "community-settings-web-notifications-panel",
+  settingsBotMemoryNotificationsSwitch: "community-settings-bot-memory-notifications-switch",
   settingsWebNotificationsSwitch: "community-settings-web-notifications-switch",
   settingsWebNotificationsStatus: "community-settings-web-notifications-status",
   analyticsConsentBanner: "analytics-consent-banner",

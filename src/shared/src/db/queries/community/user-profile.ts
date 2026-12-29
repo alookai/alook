@@ -695,6 +695,39 @@ export async function getProfile(db: Database, userId: string) {
   return row ?? null;
 }
 
+export async function getNotifyBotMemoryUpdates(
+  db: Database,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ notifyBotMemoryUpdates: communityUserProfile.notifyBotMemoryUpdates })
+    .from(communityUserProfile)
+    .where(eq(communityUserProfile.userId, userId))
+    .limit(1);
+  return row?.notifyBotMemoryUpdates !== 0;
+}
+
+export async function setNotifyBotMemoryUpdates(
+  db: Database,
+  userId: string,
+  notifyBotMemoryUpdates: boolean,
+): Promise<{ notifyBotMemoryUpdates: boolean }> {
+  const [row] = await db
+    .insert(communityUserProfile)
+    .values({
+      userId,
+      notifyBotMemoryUpdates: notifyBotMemoryUpdates ? 1 : 0,
+    })
+    .onConflictDoUpdate({
+      target: communityUserProfile.userId,
+      set: {
+        notifyBotMemoryUpdates: sql`excluded.notify_bot_memory_updates`,
+      },
+    })
+    .returning({ notifyBotMemoryUpdates: communityUserProfile.notifyBotMemoryUpdates });
+  return { notifyBotMemoryUpdates: row?.notifyBotMemoryUpdates !== 0 };
+}
+
 export async function updateProfile(
   db: Database,
   userId: string,

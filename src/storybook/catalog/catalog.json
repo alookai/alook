@@ -7057,6 +7057,7 @@
       "source": "src/web/src/components/community/settings/web-notification-settings.tsx",
       "application": "Web",
       "candidates": [
+        "BrowserNotificationRow",
         "WebNotificationSettings"
       ],
       "kind": "composition",
@@ -14699,6 +14700,18 @@
       "source": "src/storybook/stories/business/meme-stickers.stories.tsx"
     },
     {
+      "id": "web-business-memory-update-mute--expanded-light",
+      "title": "Web/Business/Memory Update Mute",
+      "name": "Expanded Light",
+      "source": "src/storybook/stories/business/memory-update-mute.stories.tsx"
+    },
+    {
+      "id": "web-business-memory-update-mute--expanded-dark",
+      "title": "Web/Business/Memory Update Mute",
+      "name": "Expanded Dark",
+      "source": "src/storybook/stories/business/memory-update-mute.stories.tsx"
+    },
+    {
       "id": "web-business-embedded-message-blocks--html-preview",
       "title": "Web/Business/Embedded message blocks",
       "name": "Html Preview",
@@ -15825,6 +15838,30 @@
       "title": "Web/Business/User bar machine update",
       "name": "Rail Footer Stacked Dark",
       "source": "src/storybook/stories/business/user-bar-update.stories.tsx"
+    },
+    {
+      "id": "web-business-user-notification-settings--web-light",
+      "title": "Web/Business/User Notification Settings",
+      "name": "Web Light",
+      "source": "src/storybook/stories/business/user-notification-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-user-notification-settings--web-dark",
+      "title": "Web/Business/User Notification Settings",
+      "name": "Web Dark",
+      "source": "src/storybook/stories/business/user-notification-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-user-notification-settings--desktop-single-row-off-light",
+      "title": "Web/Business/User Notification Settings",
+      "name": "Desktop Single Row Off Light",
+      "source": "src/storybook/stories/business/user-notification-settings.stories.tsx"
+    },
+    {
+      "id": "web-business-user-notification-settings--desktop-single-row-off-dark",
+      "title": "Web/Business/User Notification Settings",
+      "name": "Desktop Single Row Off Dark",
+      "source": "src/storybook/stories/business/user-notification-settings.stories.tsx"
     },
     {
       "id": "web-business-web-desktop-download-prompt--desktop-prompt-mac-os",

@@ -175,6 +175,23 @@ describe("CommunityShell actual identity and bootstrap boundary", () => {
     expect(fixtures.fetch).toHaveBeenCalledWith("/api/community/users/me/profile", expect.objectContaining({ signal: expect.any(AbortSignal), authenticationAccount: "user-a" }))
   })
 
+  it("seeds notificationPreferences cache when self-profile includes notifyBotMemoryUpdates", async () => {
+    const normal = fixtures.fetch.getMockImplementation()!
+    fixtures.fetch.mockImplementation((path: string, options: { authenticationAccount?: string }) =>
+      path === "/api/community/users/me/profile"
+        ? Promise.resolve({ ...self("user-a"), notifyBotMemoryUpdates: false })
+        : normal(path, options),
+    )
+    render(tree())
+    await waitFor(() =>
+      expect(
+        registries.get("user-a")?.queryClient.getQueryData(communityKeys.notificationPreferences()),
+      ).toEqual({
+        notifyBotMemoryUpdates: false,
+      }),
+    )
+  })
+
   it("hydrates notification policy at the community root", async () => {
     render(tree())
     await waitFor(() => expect(fixtures.notifications).toHaveBeenCalled())

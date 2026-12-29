@@ -178,7 +178,6 @@
     "src/web/src/components/community/settings/server-settings.tsx": 38,
     "src/web/src/components/community/settings/slug-hint.tsx": 2,
     "src/web/src/components/community/settings/user-settings.tsx": 31,
-    "src/web/src/components/community/settings/web-notification-settings.tsx": 1,
     "src/web/src/components/community/shell/community-account-pending-frame.tsx": 1,
     "src/web/src/components/community/shell/community-connecting-indicator.tsx": 1,
     "src/web/src/components/community/shell/community-panel.tsx": 3,

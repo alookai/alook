@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { InboxPopover } from "./community-inbox-popover"
 import type { InboxTodo, Marked, Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
@@ -2268,6 +2270,68 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(mixedTrigger.textContent).toBe("Evan updated memory")
     expect(mixedTrigger.querySelector('[data-slot="memory-update-avatar"]')?.getAttribute("aria-hidden")).toBe("true")
     expect(mixedCard.querySelector('[data-slot="memory-update-editorial-rail"]')).toBeNull()
+  })
+
+  it("wires Inbox expanded memory Mute notifications to openUserSettings without opening DM", () => {
+    const qc = new QueryClient()
+    const registry = createCommunityDbRegistry(qc, "viewer-1")
+    const openUserSettings = vi.fn()
+    registry.runtime.ui.actions.registerUiHandlers({ openUserSettings })
+    const onOpenDm = vi.fn()
+    const dm = makeUnreadDm({
+      channelId: "dm-mem-mute",
+      otherUserId: "bot-evan",
+      otherUserName: "Evan You",
+      otherUserAvatar: "avatar:beam:bot-evan",
+      lastUnreadSeq: 12,
+      unreadCount: 1,
+    })
+    const mentions: Mention[] = [
+      makeMention("m-mem-mute-1", "dm-mem-mute", {
+        id: "msg-mem-mute-1",
+        seq: 12,
+        authorId: "bot-evan",
+        authorName: "Evan You",
+        createdAt: "2026-12-29T13:20:00.000Z",
+        content: "Updated memory",
+        botMemoryUpdate: {
+          kind: "bot_memory_updated",
+          version: 1,
+          botId: "bot-evan",
+          eventId: "ev-mem-mute-1",
+          occurredAt: "2026-12-29T13:20:00.000Z",
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep mute jump in Inbox." }] }],
+        },
+      }, { server: "", serverId: undefined, channel: "Evan You" }),
+    ]
+
+    const view = render(
+      React.createElement(
+        QueryClientProvider,
+        { client: qc },
+        React.createElement(
+          CommunityDbProvider,
+          { registry },
+          popoverEl({ hasProjectedUnreads: true, unreadDms: [dm], mentions, onOpenDm }),
+        ),
+      ),
+    )
+
+    const card = view.getByTestId(tid.inboxUnreadCard("dm-mem-mute"))
+    const muteBtn = card.querySelector('button[data-slot="memory-update-mute-button"]') as HTMLButtonElement | null
+    expect(muteBtn).not.toBeNull()
+    expect(muteBtn?.textContent).toBe("Mute notifications")
+
+    fireEvent.click(muteBtn!)
+    expect(openUserSettings).toHaveBeenCalledExactlyOnceWith("notifications")
+    expect(onOpenDm).not.toHaveBeenCalled()
+    expect(card.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+
+    fireEvent.click(card.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement)
+    expect(card.querySelector('button[data-slot="memory-update-mute-button"]')).toBeNull()
   })
 
   it("renders dm_thread unread, todo, and marked cards with Bot identity + topic instead of group chat fallback", () => {

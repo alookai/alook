@@ -182,6 +182,8 @@ export const communityKeys = {
   // ── Notification settings ───────────────────────────────────────────────
   notificationSettings: () =>
     [...communityKeys.all, "notification-settings"] as const,
+  notificationPreferences: () =>
+    [...communityKeys.all, "notification-preferences"] as const,
   botMemberships: (botId: string) => [...communityKeys.all, "bot", botId, "memberships"] as const,
   botWebhooks: (botId: string) => [...communityKeys.all, "bot", botId, "webhooks"] as const,
   botWebhookDeliveries: (botId: string, webhookId: string) =>

@@ -30,6 +30,11 @@ describe("@alook/sdk client & domains", () => {
       [me.commitServerRail([]), "PATCH /users/me/server-rail"],
       [me.getChannelDirectory(), "GET /users/me/channel-directory"],
       [me.getNotifications(), "GET /users/me/notifications"],
+      [me.getNotificationPreferences(), "GET /users/me/notifications/preferences"],
+      [
+        me.updateNotificationPreferences({ notifyBotMemoryUpdates: false }),
+        "PATCH /users/me/notifications/preferences",
+      ],
       [me.setNotificationSetting("server", "s1", "mentions"), "PUT /users/me/notifications/server/s1"],
       [me.setNotificationSetting("channel", "c1", null), "DELETE /users/me/notifications/channel/c1"],
       [
@@ -52,6 +57,8 @@ describe("@alook/sdk client & domains", () => {
     const att = calls.find((c) => c.sig.startsWith("GET /users/me/attention?"))
     expect(att?.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER)).toBe("1")
     expect(calls.find((c) => c.sig === "GET /users/me/marks")?.headers.get(COMMUNITY_INBOX_CONTEXT_HEADER)).toBe("1")
+    const prefPatch = calls.find((c) => c.sig === "PATCH /users/me/notifications/preferences")
+    expect(JSON.parse(String(prefPatch?.init?.body))).toEqual({ notifyBotMemoryUpdates: false })
   })
 
   it("routes client.bots core, tasks, audit, marks, and notification endpoints", async () => {

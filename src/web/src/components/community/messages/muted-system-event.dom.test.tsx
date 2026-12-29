@@ -566,4 +566,72 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     fireEvent.click(truncRender.container.querySelector('button[data-slot="memory-update-trigger"]') as HTMLButtonElement)
     expect(truncRender.container.textContent).toContain("Earlier lines shown; remaining changes were truncated.")
   })
+
+  it("renders Mute notifications only when expanded with onOpenNotificationSettings and stops propagation", () => {
+    const queryClient = new QueryClient()
+    const memMsg: Msg = {
+      id: "mem-mute-btn-1",
+      seq: 10,
+      type: "chat",
+      authorId: "bot-elwira",
+      authorName: "Elwira",
+      content: "Updated memory",
+      createdAt: "2026-12-29T08:40:00.000Z",
+      botMemoryUpdate: {
+        kind: "bot_memory_updated",
+        version: 1,
+        botId: "bot-elwira",
+        eventId: "ev-mem-mute-1",
+        occurredAt: "2026-12-29T08:40:00.000Z",
+        memoryChanged: true,
+        addedLines: 1,
+        removedLines: 0,
+        sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep mute in Inbox only." }] }],
+      },
+    }
+
+    // Regular DM message without onOpenNotificationSettings never shows Mute notifications.
+    const dmRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <Message m={{ ...memMsg, grouped: false }} defaultExpandMemoryUpdate />
+      </CommunityTestProvider>,
+    )
+    expect(dmRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+    expect(dmRender.container.querySelector('[data-slot="memory-update-mute-button"]')).toBeNull()
+    dmRender.unmount()
+
+    // With onOpenNotificationSettings, button is hidden while collapsed, shown when expanded, and stops propagation.
+    const onOpenNotificationSettings = vi.fn()
+    const onParentClick = vi.fn()
+    const inboxRender = render(
+      <CommunityTestProvider client={queryClient}>
+        <div onClick={onParentClick}>
+          <Message
+            m={{ ...memMsg, grouped: false }}
+            onOpenNotificationSettings={onOpenNotificationSettings}
+          />
+        </div>
+      </CommunityTestProvider>,
+    )
+    const trigger = inboxRender.container.querySelector(
+      'button[data-slot="memory-update-trigger"]',
+    ) as HTMLButtonElement
+    expect(inboxRender.container.querySelector('[data-slot="memory-update-mute-button"]')).toBeNull()
+
+    fireEvent.click(trigger)
+    const muteButton = inboxRender.container.querySelector(
+      'button[data-slot="memory-update-mute-button"]',
+    ) as HTMLButtonElement | null
+    expect(muteButton).not.toBeNull()
+    expect(muteButton?.textContent).toBe("Mute notifications")
+
+    onParentClick.mockClear()
+    fireEvent.click(muteButton!)
+    expect(onOpenNotificationSettings).toHaveBeenCalledOnce()
+    expect(onParentClick).not.toHaveBeenCalled()
+    expect(inboxRender.container.querySelector('[data-slot="memory-update-editorial-rail"]')).not.toBeNull()
+
+    fireEvent.click(trigger)
+    expect(inboxRender.container.querySelector('[data-slot="memory-update-mute-button"]')).toBeNull()
+  })
 })

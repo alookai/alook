@@ -15,6 +15,7 @@ import {
   mockGetBotBindingWithOwner,
   mockGetFriendUserIds,
   mockGetMessageByAuthorAndNonce,
+  mockGetNotifyBotMemoryUpdates,
   mockGetProfile,
   mockGetResourceProfiles,
   mockInsertBotActivityEventAndPrune,
@@ -1527,6 +1528,99 @@ describe("WebSocketDurableObject", () => {
       expect(mockCreateMessage).not.toHaveBeenCalled()
       expect(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).not.toHaveBeenCalled()
       expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_exp_only"))
+    })
+
+    it("delivers muted memory updates as silent system messages without UNREAD_BUMP while preserving ack", async () => {
+      const { durable, env, ws } = setup()
+      mockGetNotifyBotMemoryUpdates.mockResolvedValueOnce(false)
+      mockGetResourceProfiles.mockResolvedValue([HELPER_BOT_RESOURCE_PROFILE])
+
+      await sendMemoryAudit(
+        durable,
+        ws,
+        {
+          memoryChanged: true,
+          addedLines: 1,
+          removedLines: 0,
+          sections: [{ section: "Facts", changes: [{ op: "added", text: "- Quiet update." }] }],
+        },
+        { eventId: "ev_mem_muted", occurredAt: "2026-12-29T10:00:00.000Z" },
+      )
+
+      expect(mockGetNotifyBotMemoryUpdates).toHaveBeenCalledWith(expect.anything(), "owner_1")
+      expect(mockCreateMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          authorId: "bot_1",
+          authorKind: "bot",
+          channelId: "dm_alert_1",
+          type: "system",
+          clientNonce: "srv:bot-memory:ev_mem_muted",
+          skipAuthorWatermark: true,
+        }),
+      )
+
+      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+      expect(targetedDoNames).toEqual(["user:owner_1"])
+      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
+      expect(payloads.map((p) => p.type)).toEqual(["community:message.create"])
+      expect(payloads[0]?.message?.type).toBe("system")
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_muted"))
+    })
+
+    it("fails open to unread chat delivery when the notification preference lookup errors", async () => {
+      const { durable, env, ws } = setup()
+      mockGetNotifyBotMemoryUpdates.mockRejectedValueOnce(new Error("D1 read timeout"))
+
+      await sendMemoryAudit(
+        durable,
+        ws,
+        { memoryChanged: true, addedLines: 1, removedLines: 0 },
+        { eventId: "ev_mem_pref_err", occurredAt: "2026-12-29T10:05:00.000Z" },
+      )
+
+      expect(mockCreateMessage.mock.calls[0]![1].type).toBeUndefined()
+      const targetedDoNames = (env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
+      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1"])
+      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
+      expect(payloads.map((p) => p.type)).toEqual(["community:message.create", "community:unread.bump"])
+      expect(payloads[0]?.message?.type).toBe("chat")
+      expect(ws.send).toHaveBeenCalledWith(auditAck("ev_mem_pref_err"))
+    })
+
+    it("keeps bot error DM alerts unread even when owner muted bot memory updates", async () => {
+      const { durable, env, ws } = setup()
+      mockGetNotifyBotMemoryUpdates.mockResolvedValue(false)
+      mockInsertBotActivityEventAndPrune.mockResolvedValueOnce({
+        id: "audit_err_muted_mem",
+        createdAt: "2026-12-29T10:10:00.000Z",
+      })
+
+      await sendAudit(
+        durable,
+        ws,
+        {
+          kind: "error",
+          payload: { scope: "runtime", code: "runtime_crash", message: "Crashed", model: "gpt-5.4" },
+        },
+        { eventId: "ev_err_with_mem_muted" },
+      )
+
+      expect(mockGetNotifyBotMemoryUpdates).not.toHaveBeenCalled()
+      expect(mockCreateMessage).toHaveBeenCalledOnce()
+      expect(mockCreateMessage.mock.calls[0]![1].type).toBeUndefined()
+      const payloads = await readStubFetchBodies<{ type: string; message?: { type?: string } }>()
+      expect(payloads.map((p) => p.type)).toEqual([
+        "community:bot.audit_event",
+        "community:message.create",
+        "community:unread.bump",
+      ])
+      expect(payloads[1]?.message?.type).toBe("chat")
+      expect((env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual([
+        "user:owner_1",
+        "user:owner_1",
+        "user:owner_1",
+      ])
     })
   })
 

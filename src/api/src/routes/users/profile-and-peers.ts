@@ -146,6 +146,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         discriminator: viewer.discriminator,
         statusEmoji: profile?.statusEmoji ?? null,
         statusText: profile?.statusText ?? null,
+        ...(isHuman ? { notifyBotMemoryUpdates: profile?.notifyBotMemoryUpdates !== 0 } : {}),
         ...(pendingFirstHumanMessage ? { pendingFirstHumanMessage: pendingFirstHumanMessage.entrySource } : {}),
       }),
       200,
@@ -272,6 +273,8 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       }
     }
 
+    let updatedProfile: Awaited<ReturnType<typeof queries.communityUserProfile.updateProfile>> | undefined
+    let didUpdateHumanProfile = false
     if (actor.kind === "bot" && data.aboutMe !== undefined) {
       await queries.communityUserProfile.updateBotProfileAboutMe(db, userId, data.aboutMe)
     } else if (
@@ -280,7 +283,8 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       || data.statusEmoji !== undefined
       || data.statusText !== undefined
     ) {
-      await queries.communityUserProfile.updateProfile(db, userId, data)
+      updatedProfile = await queries.communityUserProfile.updateProfile(db, userId, data)
+      didUpdateHumanProfile = true
     }
 
     const canonical = await queries.communityUserProfile.getPublicProfileForViewer(
@@ -315,6 +319,12 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
       })
     }
 
+    const notifyBotMemoryUpdates = actor.kind === "human"
+      ? didUpdateHumanProfile
+        ? updatedProfile?.notifyBotMemoryUpdates !== 0
+        : await queries.communityUserProfile.getNotifyBotMemoryUpdates(db, userId)
+      : undefined
+
     const payload = parseCommunitySelfProfileRead(
       {
         id: canonical.id,
@@ -330,6 +340,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
         bannerColor: canonical.bannerColor,
         statusEmoji: canonical.statusEmoji,
         statusText: canonical.statusText,
+        ...(notifyBotMemoryUpdates !== undefined ? { notifyBotMemoryUpdates } : {}),
       },
       userId,
     )

@@ -258,7 +258,7 @@ export class MachineTelemetryCache {
     const existing = this.botProfiles.get(agentId)?.value
     const updated: BotProfileResult = existing
       ? { ...existing, statusEmoji, statusText }
-      : { userId: agentId, aboutMe: "", bannerColor: null, statusEmoji, statusText }
+      : { userId: agentId, aboutMe: "", bannerColor: null, statusEmoji, statusText, notifyBotMemoryUpdates: 1 }
     this.setBotProfile(agentId, updated, nowMs)
   }
 

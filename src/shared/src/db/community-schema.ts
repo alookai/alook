@@ -573,6 +573,7 @@ export const communityUserProfile = sqliteTable("community_user_profile", {
   // no row / null columns means "no status set". See migration 0056.
   statusEmoji: text("status_emoji"),
   statusText: text("status_text").default(""),
+  notifyBotMemoryUpdates: integer("notify_bot_memory_updates").notNull().default(1),
 });
 
 // 18. community_notification_setting

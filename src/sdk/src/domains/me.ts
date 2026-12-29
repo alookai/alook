@@ -2,6 +2,8 @@ import type {
   AccountAttentionSnapshot,
   AccountReadStateSnapshot,
   CommunitySelfProfileRead,
+  NotificationPreferences,
+  NotificationPreferencesPatch,
   ServerRailCommand,
   ServerRailCommitResponse,
 } from "@alook/shared"
@@ -58,6 +60,12 @@ export function createMeDomain(t: AlookTransport) {
       t.patch<ServerRailCommitResponse>(`${BASE}/server-rail`, { commands }, opts),
     getChannelDirectory: <T = unknown>(opts?: Opts) => t.get<T>(`${BASE}/channel-directory`, opts),
     getNotifications: <T = unknown>(opts?: Opts) => t.get<T>(`${BASE}/notifications`, opts),
+    getNotificationPreferences: <T = NotificationPreferences>(opts?: Opts) =>
+      t.get<T>(`${BASE}/notifications/preferences`, opts),
+    updateNotificationPreferences: <T = NotificationPreferences>(
+      body: NotificationPreferencesPatch,
+      opts?: Opts,
+    ) => t.patch<T>(`${BASE}/notifications/preferences`, body, opts),
     setNotificationSetting: (kind: "server" | "channel", id: string, level: string | null, opts?: Opts) => {
       const path = `${BASE}/notifications/${kind}/${enc(id)}`
       return level === null ? t.delete<void>(path, opts) : t.put<void>(path, { level }, opts)
