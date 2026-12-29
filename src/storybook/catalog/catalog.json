@@ -6745,10 +6745,12 @@
       "source": "src/web/src/components/community/settings/server-settings-theme.tsx",
       "application": "Web",
       "candidates": [
+        "GeneralThemePaletteCard",
         "ServerSettingsAdminTheme",
         "ServerSettingsPersonalAppearance",
         "ServerThemeSplitPreview",
         "SplitPreviewPaneContent",
+        "ThemePackOptionCard",
         "ThemePackSwatch"
       ],
       "kind": "composition",
@@ -15054,6 +15056,24 @@
       "title": "Web/Business/Server Settings Channels",
       "name": "Member Bell Menu Channel Default",
       "source": "src/storybook/stories/business/server-settings-channels.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--picker-default-collapsed",
+      "title": "Web/Business/Server Themes",
+      "name": "Picker Default Collapsed",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--picker-partner-expanded",
+      "title": "Web/Business/Server Themes",
+      "name": "Picker Partner Expanded",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
+    },
+    {
+      "id": "web-business-server-themes--picker-mobile",
+      "title": "Web/Business/Server Themes",
+      "name": "Picker Mobile",
+      "source": "src/storybook/stories/business/server-themes.stories.tsx"
     },
     {
       "id": "web-business-service-worker-update-overlay--updating",

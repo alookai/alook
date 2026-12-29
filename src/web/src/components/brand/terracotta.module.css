@@ -1,0 +1,168 @@
+/* Terracotta — warm sand & espresso with clay accent dual-mode server theme pack. */
+
+.theme {
+  color-scheme: light;
+
+  --background: #faf5f0;
+  --app-bg: #faf5f0;
+  --app-frame: #ede0d5;
+  --foreground: #241914;
+  --card: #fffcfa;
+  --card-foreground: #241914;
+  --popover: #fffcfa;
+  --popover-foreground: #241914;
+  --paper: #f6ede6;
+  --settings-frame: #f2e8df;
+
+  --primary: #a64a2b;
+  --primary-foreground: #fffaf6;
+  --secondary: #efe2d7;
+  --secondary-foreground: #241914;
+  --muted: #f0e5dc;
+  --muted-foreground: #634f44;
+  --accent: #ebd9cb;
+  --accent-foreground: #241914;
+  --link: #9c4224;
+  --running-bots-accent: #a64a2b;
+
+  --destructive: oklch(0.55 0.21 25);
+  --destructive-foreground: #ffffff;
+  --warning: oklch(0.55 0.13 72);
+  --approval-pass: oklch(0.48 0.14 155);
+  --status-online: oklch(0.56 0.17 145);
+  --status-offline: #7a6b62;
+  --inbox-unread: #a64a2b;
+  --inbox-unread-foreground: #fffaf6;
+
+  --border: rgba(36, 25, 20, 0.12);
+  --input: rgba(36, 25, 20, 0.17);
+  --ring: #a64a2b;
+  --radius: 0.75rem;
+  --shell-radius: 0.75rem;
+  --shell-edge-width: 1px;
+  --shell-edge-color: rgba(36, 25, 20, 0.12);
+  --surface-base: #faf5f0;
+  --surface-raised: #fffcfa;
+  --surface-recessed: #f3e9e0;
+  --surface-recessed-shadow: none;
+  --surface-hover: #ede0d5;
+  --surface-selected: rgba(166, 74, 43, 0.12);
+  --surface-border: rgba(36, 25, 20, 0.12);
+  --message-date-divider: rgba(36, 25, 20, 0.11);
+  --e1: 0 1px 3px rgba(36, 25, 20, 0.07);
+  --e2: 0 12px 24px -8px rgba(36, 25, 20, 0.14);
+  --shimmer: rgba(36, 25, 20, 0.06);
+  --shimmer-peak: rgba(166, 74, 43, 0.12);
+  --bubble-glow: rgba(166, 74, 43, 0.18);
+
+  --sidebar: #f2e8df;
+  --sidebar-foreground: #241914;
+  --sidebar-primary: #a64a2b;
+  --sidebar-primary-foreground: #fffaf6;
+  --sidebar-accent: rgba(166, 74, 43, 0.12);
+  --sidebar-accent-foreground: #241914;
+  --sidebar-border: rgba(36, 25, 20, 0.1);
+  --sidebar-ring: #a64a2b;
+
+  --code-block-bg: #f4ebe3;
+  --code-block-fg: #241914;
+  --code-block-border: rgba(36, 25, 20, 0.11);
+  --diagram-bg: #f4ebe3;
+  --diagram-surface: #fffcfa;
+  --diagram-border: rgba(36, 25, 20, 0.12);
+  --diagram-text: #241914;
+  --diagram-line: #a64a2b;
+  --forum-tag-text-l: 0.42;
+  --forum-tag-text-c: 0.12;
+  --forum-tag-bg-l: 0.93;
+  --forum-tag-bg-c: 0.03;
+
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.theme[data-theme-mode="dark"] {
+  color-scheme: dark;
+
+  --background: #130e0c;
+  --app-bg: #130e0c;
+  --app-frame: #0d0908;
+  --foreground: #f5ece6;
+  --card: #231a16;
+  --card-foreground: #f5ece6;
+  --popover: #291f1a;
+  --popover-foreground: #f5ece6;
+  --paper: #19120f;
+  --settings-frame: #17110e;
+
+  --primary: #e58562;
+  --primary-foreground: #1a0d08;
+  --secondary: #261c18;
+  --secondary-foreground: #f5ece6;
+  --muted: #1e1613;
+  --muted-foreground: #b7a296;
+  --accent: #2e221c;
+  --accent-foreground: #f5ece6;
+  --link: #f09b7c;
+  --running-bots-accent: #e58562;
+
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: #140908;
+  --warning: oklch(0.76 0.1 75);
+  --approval-pass: oklch(0.8 0.14 155);
+  --status-online: oklch(0.75 0.18 145);
+  --status-offline: #7c6f68;
+  --inbox-unread: #e58562;
+  --inbox-unread-foreground: #1a0d08;
+
+  --border: rgba(245, 236, 230, 0.11);
+  --input: rgba(245, 236, 230, 0.15);
+  --ring: #e58562;
+  --shell-edge-color: rgba(245, 236, 230, 0.11);
+  --surface-base: #130e0c;
+  --surface-raised: #231a16;
+  --surface-recessed: #1c1411;
+  --surface-hover: #2a1f1a;
+  --surface-selected: rgba(229, 133, 98, 0.14);
+  --surface-border: rgba(245, 236, 230, 0.11);
+  --message-date-divider: rgba(245, 236, 230, 0.11);
+  --e1: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --e2: 0 12px 24px -8px rgba(0, 0, 0, 0.55);
+  --shimmer: rgba(245, 236, 230, 0.06);
+  --shimmer-peak: rgba(229, 133, 98, 0.13);
+  --bubble-glow: rgba(229, 133, 98, 0.24);
+
+  --sidebar: #1d1512;
+  --sidebar-foreground: #f5ece6;
+  --sidebar-primary: #e58562;
+  --sidebar-primary-foreground: #1a0d08;
+  --sidebar-accent: rgba(229, 133, 98, 0.14);
+  --sidebar-accent-foreground: #faf3ee;
+  --sidebar-border: rgba(245, 236, 230, 0.09);
+  --sidebar-ring: #e58562;
+
+  --code-block-bg: #19120f;
+  --code-block-fg: #efe5de;
+  --code-block-border: rgba(245, 236, 230, 0.11);
+  --diagram-bg: #19120f;
+  --diagram-surface: #231a16;
+  --diagram-border: rgba(245, 236, 230, 0.12);
+  --diagram-text: #f5ece6;
+  --diagram-line: #e58562;
+  --forum-tag-text-l: 0.82;
+  --forum-tag-text-c: 0.09;
+  --forum-tag-bg-l: 0.24;
+  --forum-tag-bg-c: 0.04;
+}
+
+.theme[data-alook="invite-landing"] {
+  background-color: var(--sidebar);
+}
+
+.theme [data-alook="invite-landing-card"] {
+  border-radius: var(--shell-radius);
+  background-color: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--e2);
+  padding: 2rem 1.75rem;
+}

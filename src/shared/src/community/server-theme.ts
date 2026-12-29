@@ -37,6 +37,11 @@ export const MAX_SERVER_THEME_JSON_BYTES = 2048
 export const KNOWN_SERVER_THEME_PACK_IDS = [
   "technostalgia",
   "clean-warm",
+  "studio",
+  "forest",
+  "terminal",
+  "nordic",
+  "terracotta",
   "shipmas",
   "ai-builders",
 ] as const

@@ -87,7 +87,7 @@
   --sidebar-primary-foreground: var(--tn-paper-raised);
   --sidebar-accent: var(--tn-blue-tint);
   --sidebar-accent-foreground: var(--tn-ink);
-  --sidebar-border: var(--tn-ink);
+  --sidebar-border: var(--tn-line);
   --sidebar-ring: var(--tn-blue);
   --app-bg: var(--background);
   --app-frame: var(--tn-body);

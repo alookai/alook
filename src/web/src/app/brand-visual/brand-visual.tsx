@@ -374,9 +374,13 @@ export function BrandVisual() {
         "data-tn-mode": mode,
       }}
     >
-      <div className={s.modeToggle}>
+      <div className={s.modeToggle} style={{ maxWidth: "calc(100vw - 24px)" }}>
         {THEME_PACKS.length > 1 && (
-          <Tabs value={previewPackId} onValueChange={(v) => setPreviewPackId(v as ThemePackId)}>
+          <Tabs
+            className="max-w-full"
+            value={previewPackId}
+            onValueChange={(v) => setPreviewPackId(v as ThemePackId)}
+          >
             <TabsList scrollable>
               {THEME_PACKS.map((pack) => (
                 <TabsTrigger key={pack.id} value={pack.id}>{pack.label}</TabsTrigger>
