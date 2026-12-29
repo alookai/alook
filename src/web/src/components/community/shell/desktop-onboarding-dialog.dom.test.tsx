@@ -80,6 +80,8 @@ const mocks = vi.hoisted(() => ({
     connect: vi.fn(),
   },
   refreshLocalBridgeStatus: vi.fn(),
+  reprobeLocalBridgeRuntimes: vi.fn(),
+  isLocalBridgeReprobeUnsupported: vi.fn(() => false),
   createBotMutateAsync: vi.fn(),
   apiFetch: vi.fn(),
   toastApiError: vi.fn(),
@@ -138,6 +140,8 @@ vi.mock("@/hooks/community/use-desktop-machine-pair", () => ({
 
 vi.mock("@/lib/community/notifications/desktop-local-bridge", () => ({
   refreshLocalBridgeStatus: (...args: unknown[]) => mocks.refreshLocalBridgeStatus(...args),
+  reprobeLocalBridgeRuntimes: (...args: unknown[]) => mocks.reprobeLocalBridgeRuntimes(...args),
+  isLocalBridgeReprobeUnsupported: () => mocks.isLocalBridgeReprobeUnsupported(),
 }))
 
 vi.mock("@/lib/api/client", async (importOriginal) => ({
@@ -233,6 +237,13 @@ describe("DesktopOnboardingPrompt", () => {
     mocks.preview = false
     resetActivityMocks()
     mocks.sourceOnline = true
+    mocks.reprobeLocalBridgeRuntimes.mockResolvedValue({
+      ok: true,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    mocks.isLocalBridgeReprobeUnsupported.mockReturnValue(false)
     mocks.pair = {
       runtimeCapability: { available: true, reason: null, nodeVersion: "22.12.0" },
       checkingRuntime: false,
@@ -414,10 +425,16 @@ describe("DesktopOnboardingPrompt", () => {
     expect(screen.queryByTestId(tid.desktopOnboardingInstallCard("codex"))).toBeNull()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
-    expect(screen.getByText(/quit and reopen Alook/i)).toBeVisible()
+    expect(
+      screen.getByText(/Click Refresh below to scan for newly installed agents/i),
+    ).toBeVisible()
 
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingRefresh))
-    expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(mocks.reprobeLocalBridgeRuntimes).toHaveBeenCalledWith("machine-empty")
+      expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.getByText("No ready agents found yet.")).toBeVisible()
 
     // Back returns to Step 1 and resets troubleshoot disclosure
     fireEvent.click(screen.getByTestId(tid.desktopOnboardingBack))
@@ -1000,5 +1017,90 @@ describe("DesktopOnboardingPrompt", () => {
     } finally {
       resetDesktopLocalDaemonForTest()
     }
+  })
+
+  it("reprobes local bridge single-flight before refetching, surfaces calm detected-failed agent copy, and falls back on unsupported reprobe", async () => {
+    mocks.pair.connect.mockResolvedValue(null)
+    let resolveReprobe!: (value: {
+      ok: boolean
+      healthyCount: number
+      changed: boolean
+      unsupported: boolean
+    }) => void
+    mocks.reprobeLocalBridgeRuntimes.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveReprobe = resolve
+      }),
+    )
+
+    const { rerender } = renderPrompt()
+    await act(async () => { await Promise.resolve() })
+
+    setOnlineMachine(
+      [
+        { id: "opencode", status: "unhealthy", lastError: "UNKNOWN_spawn_-4094_exe_direct" },
+        { id: "claude", status: "unhealthy", lastError: "not_on_path" },
+      ],
+      "machine-win-0rt",
+    )
+    rerender()
+
+    expectDialogKind("no-agents")
+    expect(
+      screen.getByText(
+        "Found OpenCode, but it couldn't start. Check it in Terminal, then click Refresh.",
+      ),
+    ).toBeVisible()
+    // Never leaks raw error codes or internal jargon.
+    expect(screen.queryByText(/UNKNOWN_spawn/i)).toBeNull()
+    expect(screen.queryByText(/daemon/i)).toBeNull()
+
+    // Clicking Refresh twice coalesces into a single reprobe before refetch.
+    const refreshBtn = screen.getByTestId(tid.desktopOnboardingRefresh)
+    fireEvent.click(refreshBtn)
+    fireEvent.click(refreshBtn)
+    expect(refreshBtn).toBeDisabled()
+    expect(refreshBtn).toHaveTextContent("Refreshing…")
+    expect(mocks.reprobeLocalBridgeRuntimes).toHaveBeenCalledTimes(1)
+    expect(mocks.machines.refetch).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveReprobe({ ok: false, healthyCount: 0, changed: false, unsupported: true })
+      await Promise.resolve()
+    })
+
+    await waitFor(() => {
+      expect(mocks.machines.refetch).toHaveBeenCalledTimes(1)
+      expect(screen.getByText("No ready agents found yet.")).toBeVisible()
+    })
+
+    // Navigating to Step 2 resets inline feedback and shows reopen fallback copy when unsupported.
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingInstallCard("opencode")))
+    expect(screen.queryByText("No ready agents found yet.")).toBeNull()
+    fireEvent.click(screen.getByTestId(tid.desktopOnboardingTroubleshoot))
+    expect(
+      screen.getByText(/reopen Alook and click Refresh/i),
+    ).toBeVisible()
+
+    // Plural detected-failed agents notice renders cleanly.
+    const pluralView = render(
+      <DesktopOnboardingDialog
+        open
+        platform="windows"
+        state={{
+          kind: "no-agents",
+          detectedFailedAgents: ["OpenCode", "Codex CLI"],
+          refreshFeedback: "none-found",
+        }}
+        onRefresh={vi.fn()}
+        onSkip={vi.fn()}
+      />,
+    )
+    expect(
+      screen.getByText(
+        "Found OpenCode, Codex CLI, but they couldn't start. Check them in Terminal, then click Refresh.",
+      ),
+    ).toBeVisible()
+    pluralView.unmount()
   })
 })

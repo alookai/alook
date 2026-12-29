@@ -2,6 +2,7 @@
 
 import { useCallback, useId, useState } from "react"
 import { isDesktop, isTauri } from "@alook/shared"
+import * as m from "#paraglide/messages"
 import { toast } from "sonner"
 import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
@@ -103,6 +104,7 @@ export function DesktopOnboardingDialog({
   const [prevNoAgentsScope, setPrevNoAgentsScope] = useState(noAgentsScope)
   const [installAgentId, setInstallAgentId] = useState<DesktopAgentInstallGuide["id"] | null>(null)
   const [troubleshootOpen, setTroubleshootOpen] = useState(false)
+  const [mutedFeedbackStep, setMutedFeedbackStep] = useState<string | null>(null)
   const [copiedAgentId, setCopiedAgentId] = useTransientState<string>(
     2000,
     `${noAgentsScope}:${installAgentId ?? ""}`,
@@ -111,8 +113,26 @@ export function DesktopOnboardingDialog({
     setPrevNoAgentsScope(noAgentsScope)
     setInstallAgentId(null)
     setTroubleshootOpen(false)
+    setMutedFeedbackStep(null)
     setCopiedAgentId(null)
   }
+  const installStepKey = `${noAgentsScope}:${installAgentId ?? ""}`
+  const detectedFailedAgents = isNoAgents ? (state.detectedFailedAgents ?? []) : []
+  const detectedFailedNotice =
+    detectedFailedAgents.length === 1
+      ? m.community_onboarding_no_agents_detected_failed_one({
+          agent: detectedFailedAgents[0]!,
+        })
+      : detectedFailedAgents.length > 1
+        ? m.community_onboarding_no_agents_detected_failed_many({
+            agents: detectedFailedAgents.join(", "),
+          })
+        : null
+  const showRefreshNone =
+    isNoAgents
+    && state.refreshFeedback === "none-found"
+    && !state.refreshing
+    && mutedFeedbackStep !== installStepKey
   const selectedInstallGuide = isNoAgents && installAgentId
     ? DESKTOP_AGENT_INSTALL_GUIDES.find((guide) => guide.id === installAgentId) ?? null
     : null
@@ -155,6 +175,7 @@ export function DesktopOnboardingDialog({
   const handleBackToInstallList = () => {
     setInstallAgentId(null)
     setTroubleshootOpen(false)
+    setMutedFeedbackStep(`${noAgentsScope}:`)
     setCopiedAgentId(null)
   }
 
@@ -417,6 +438,17 @@ export function DesktopOnboardingDialog({
                     Copied to clipboard
                   </p>
                 ) : null}
+                {detectedFailedNotice ? (
+                  <p
+                    data-slot="desktop-onboarding-detected-notice"
+                    className={cn(
+                      "rounded-lg border border-border/70 bg-muted/35 px-3 py-2",
+                      "text-xs leading-relaxed text-muted-foreground",
+                    )}
+                  >
+                    {detectedFailedNotice}
+                  </p>
+                ) : null}
 
                 <div className="flex flex-col gap-1.5">
                   <Button
@@ -461,7 +493,9 @@ export function DesktopOnboardingDialog({
                         Sign in to the agent once in Terminal before chatting.
                       </li>
                       <li>
-                        If you installed it while Alook was already open, quit and reopen Alook, then click Refresh.
+                        {state.reprobeUnsupported
+                          ? m.community_onboarding_no_agents_troubleshoot_reopen()
+                          : m.community_onboarding_no_agents_troubleshoot_refresh()}
                       </li>
                     </ul>
                   ) : null}
@@ -476,6 +510,7 @@ export function DesktopOnboardingDialog({
                   data-testid={tid.desktopOnboardingRefresh}
                   disabled={state.refreshing}
                   onClick={() => {
+                    setMutedFeedbackStep(null)
                     trackDesktopOnboardingEvent({
                       stage: "no_agents_refresh",
                       target: selectedInstallGuide.id,
@@ -491,8 +526,22 @@ export function DesktopOnboardingDialog({
                       state.refreshing && "animate-spin motion-reduce:animate-none",
                     )}
                   />
-                  <span>{state.refreshing ? "Refreshing…" : "Refresh"}</span>
+                  <span>
+                    {state.refreshing
+                      ? m.community_onboarding_no_agents_refreshing()
+                      : m.community_onboarding_no_agents_refresh()}
+                  </span>
                 </Button>
+                {showRefreshNone ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    data-slot="desktop-onboarding-refresh-status"
+                    className="text-center text-xs text-muted-foreground"
+                  >
+                    {m.community_onboarding_no_agents_refresh_none()}
+                  </p>
+                ) : null}
                 <Button
                   type="button"
                   variant="ghost"
@@ -517,6 +566,18 @@ export function DesktopOnboardingDialog({
                 </DialogDescription>
               </DialogHeader>
 
+              {detectedFailedNotice ? (
+                <p
+                  data-slot="desktop-onboarding-detected-notice"
+                  className={cn(
+                    "rounded-lg border border-border/70 bg-muted/35 px-3 py-2",
+                    "text-xs leading-relaxed text-muted-foreground",
+                  )}
+                >
+                  {detectedFailedNotice}
+                </p>
+              ) : null}
+
               <FieldSet>
                 <RadioGroup
                   value=""
@@ -526,6 +587,7 @@ export function DesktopOnboardingDialog({
                     if (!guide) return
                     setInstallAgentId(guide.id)
                     setTroubleshootOpen(false)
+                    setMutedFeedbackStep(`${noAgentsScope}:${guide.id}`)
                     setCopiedAgentId(null)
                     trackDesktopOnboardingEvent({
                       stage: "no_agents_pick",
@@ -571,7 +633,47 @@ export function DesktopOnboardingDialog({
                 </RadioGroup>
               </FieldSet>
 
-              <div className="flex justify-center">
+              <div className="flex flex-col items-center gap-2">
+                {detectedFailedNotice ? (
+                  <Button
+                    type="button"
+                    size="lg"
+                    className="h-10 w-full"
+                    data-testid={tid.desktopOnboardingRefresh}
+                    disabled={state.refreshing}
+                    onClick={() => {
+                      setMutedFeedbackStep(null)
+                      trackDesktopOnboardingEvent({
+                        stage: "no_agents_refresh",
+                        outcome: "ok",
+                      })
+                      onRefresh?.()
+                    }}
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={cn(
+                        "size-4",
+                        state.refreshing && "animate-spin motion-reduce:animate-none",
+                      )}
+                    />
+                    <span>
+                      {state.refreshing
+                        ? m.community_onboarding_no_agents_refreshing()
+                        : m.community_onboarding_no_agents_refresh()}
+                    </span>
+                  </Button>
+                ) : null}
+                {showRefreshNone ? (
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    data-slot="desktop-onboarding-refresh-status"
+                    className="text-center text-xs text-muted-foreground"
+                  >
+                    {m.community_onboarding_no_agents_refresh_none()}
+                  </p>
+                ) : null}
                 <Button
                   type="button"
                   variant="ghost"

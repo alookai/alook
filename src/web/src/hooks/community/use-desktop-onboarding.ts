@@ -14,6 +14,7 @@ import { hasOtherOpenDialogInDocument } from "@/lib/community/active-dialog"
 import {
   DESKTOP_ONBOARDING_PROGRESS_MILESTONES_SEC,
   DesktopOnboardingButlerError,
+  extractFailedDetectedDesktopAgents,
   extractHealthyDesktopAgents,
   initializeDesktopOnboardingButler,
   markDesktopOnboardingCompleted,
@@ -34,7 +35,11 @@ import {
 } from "@/lib/community/desktop-local-daemon"
 import { dmHref } from "@/lib/community/navigation/community-route"
 import { useCommunityHistoryRouter } from "@/lib/community/navigation/navigation"
-import { refreshLocalBridgeStatus } from "@/lib/community/notifications/desktop-local-bridge"
+import {
+  isLocalBridgeReprobeUnsupported,
+  refreshLocalBridgeStatus,
+  reprobeLocalBridgeRuntimes,
+} from "@/lib/community/notifications/desktop-local-bridge"
 import { communityKeys } from "@/lib/query-keys"
 import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
 
@@ -185,7 +190,13 @@ export function useDesktopOnboarding({
   const autoConnectSignalRef = useRef<AbortSignal | null>(null)
   const connectInFlightRef = useRef(false)
   const retryingRuntimeRef = useRef(false)
+  const refreshInFlightRef = useRef(false)
   const [retryingRuntime, setRetryingRuntime] = useState(false)
+  const [refreshingRuntimes, setRefreshingRuntimes] = useState(false)
+  const [refreshFeedbackScope, setRefreshFeedbackScope] = useState<string | null>(null)
+  const [reprobeUnsupported, setReprobeUnsupported] = useState(() =>
+    isLocalBridgeReprobeUnsupported(),
+  )
   const connectStartedAtRef = useRef<number | null>(null)
   const connectSuccessLoggedRef = useRef(false)
   const connectErrorLoggedRef = useRef<string | null>(null)
@@ -294,6 +305,10 @@ export function useDesktopOnboarding({
     () => extractHealthyDesktopAgents(connectedMachine),
     [connectedMachine],
   )
+  const detectedFailedAgents = useMemo(
+    () => extractFailedDetectedDesktopAgents(connectedMachine),
+    [connectedMachine],
+  )
 
   const connectErrorCode = sessionActive && !connectedMachine
     ? resolveDesktopOnboardingConnectErrorCode({
@@ -354,11 +369,45 @@ export function useDesktopOnboarding({
     setHadConnectedMachine(false)
     setConnectSilentError(null)
     setConnectElapsedSec(0)
+    setRefreshFeedbackScope(null)
   }, [accountId, connectErrorCode, connectedMachine, healthyAgents.length])
 
   const handleRefresh = useCallback(() => {
-    void machinesQuery.refetch()
-  }, [machinesQuery])
+    if (refreshInFlightRef.current) return
+    refreshInFlightRef.current = true
+    setRefreshingRuntimes(true)
+    setRefreshFeedbackScope(null)
+    const currentSignal = source.signal
+    const targetMachineId = connectedMachine?.id ?? null
+    const scopeKey = targetMachineId ? `${accountId}:${targetMachineId}` : null
+    const online = source.online
+
+    void (async () => {
+      try {
+        if (targetMachineId && online) {
+          const reprobe = await reprobeLocalBridgeRuntimes(targetMachineId).catch(() => null)
+          if (currentSignal.aborted) return
+          if (reprobe?.unsupported) {
+            setReprobeUnsupported(true)
+          }
+        }
+        const refetched = await machinesQuery.refetch()
+        if (currentSignal.aborted) return
+        const latestMachines = refetched?.data?.machines ?? machinesQuery.machines
+        const refreshedMachine = targetMachineId
+          ? latestMachines.find((machine) => machine.id === targetMachineId) ?? null
+          : latestMachines.find((machine) => isPresenceOnline(machine.status)) ?? null
+        if (scopeKey && extractHealthyDesktopAgents(refreshedMachine).length === 0) {
+          setRefreshFeedbackScope(scopeKey)
+        }
+      } catch {
+        // Keep refresh fail-open; machinesQuery retains its previous snapshot.
+      } finally {
+        refreshInFlightRef.current = false
+        setRefreshingRuntimes(false)
+      }
+    })()
+  }, [accountId, connectedMachine?.id, machinesQuery, source.online, source.signal])
 
   const handleRetry = useCallback(() => {
     if (retryingRuntimeRef.current || connectInFlightRef.current || connecting || !source.online) return
@@ -525,9 +574,16 @@ export function useDesktopOnboarding({
           error: launchAgentError,
         }
       }
+      const noAgentsScopeKey = `${accountId}:${connectedMachine.id}`
+      const refreshing = refreshingRuntimes || machinesQuery.isFetching
+      const refreshFeedback =
+        !refreshing && refreshFeedbackScope === noAgentsScopeKey ? "none-found" : null
       return {
         kind: "no-agents",
-        refreshing: machinesQuery.isFetching,
+        refreshing,
+        detectedFailedAgents,
+        refreshFeedback,
+        reprobeUnsupported,
       }
     }
     const retrying = connecting || fetchingRuntime || retryingRuntime
@@ -553,12 +609,14 @@ export function useDesktopOnboarding({
       stage: resolveDesktopOnboardingConnectStage(effectiveElapsedSec),
     }
   }, [
+    accountId,
     checkingRuntime,
     connectElapsedSec,
     connectSilentError,
     connectTimedOut,
     connectedMachine,
     connecting,
+    detectedFailedAgents,
     fetchingRuntime,
     hadConnectedMachine,
     healthyAgents,
@@ -566,6 +624,9 @@ export function useDesktopOnboarding({
     launchAgentError,
     launchError,
     machinesQuery.isFetching,
+    refreshFeedbackScope,
+    refreshingRuntimes,
+    reprobeUnsupported,
     retryingRuntime,
     runtimeCapability,
     source.online,

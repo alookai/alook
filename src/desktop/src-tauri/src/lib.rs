@@ -274,6 +274,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         daemon_coordinator::desktop_runtime_boot_retry,
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
+        local_bridge::daemon_local_bridge_reprobe_runtimes,
         commands::set_window_theme,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,

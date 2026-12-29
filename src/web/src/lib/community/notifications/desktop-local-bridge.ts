@@ -13,6 +13,27 @@ export type LocalBridgeStatus = {
   installSource?: string | null
 }
 
+export type LocalBridgeReprobeResult = {
+  ok: boolean
+  healthyCount: number
+  changed: boolean
+  unsupported: boolean
+}
+
+const UNAVAILABLE_REPROBE: LocalBridgeReprobeResult = Object.freeze({
+  ok: false,
+  healthyCount: 0,
+  changed: false,
+  unsupported: false,
+})
+
+const UNSUPPORTED_REPROBE: LocalBridgeReprobeResult = Object.freeze({
+  ok: false,
+  healthyCount: 0,
+  changed: false,
+  unsupported: true,
+})
+
 type CachedStatus = LocalBridgeStatus & {
   checkedAt: number
 }
@@ -31,6 +52,7 @@ let cached: CachedStatus | null = null
 let statusSnapshot: LocalBridgeStatus = UNAVAILABLE_STATUS
 let inFlight: Promise<LocalBridgeStatus> | null = null
 let outdatedBinary = false
+let reprobeUnsupported = false
 let accountSyncOutdated = false
 let lastSyncedAccount: SyncedDesktopAccountSnapshot | null = null
 let accountSyncQueue: Promise<void> = Promise.resolve()
@@ -208,6 +230,55 @@ export async function pushLocalWakesBestEffort(
   }
 }
 
+export function isLocalBridgeReprobeUnsupported(): boolean {
+  return reprobeUnsupported || outdatedBinary
+}
+
+export async function reprobeLocalBridgeRuntimes(
+  machineId: string,
+): Promise<LocalBridgeReprobeResult> {
+  const trimmedId = typeof machineId === "string" ? machineId.trim() : ""
+  if (!isDesktopBridgeRuntime() || !trimmedId) {
+    return UNAVAILABLE_REPROBE
+  }
+  if (reprobeUnsupported || outdatedBinary) {
+    return UNSUPPORTED_REPROBE
+  }
+  try {
+    const result = await tauriInvoke<{
+      ok?: unknown
+      healthyCount?: unknown
+      changed?: unknown
+      unsupported?: unknown
+    }>("daemon_local_bridge_reprobe_runtimes", { machineId: trimmedId })
+    if (result?.unsupported === true) {
+      reprobeUnsupported = true
+      return UNSUPPORTED_REPROBE
+    }
+    if (result?.ok === true) {
+      const healthyCount =
+        typeof result.healthyCount === "number"
+        && Number.isFinite(result.healthyCount)
+        && result.healthyCount >= 0
+          ? Math.floor(result.healthyCount)
+          : 0
+      return {
+        ok: true,
+        healthyCount,
+        changed: result.changed === true,
+        unsupported: false,
+      }
+    }
+    return UNAVAILABLE_REPROBE
+  } catch (error) {
+    if (isOutdatedNativeError(error)) {
+      reprobeUnsupported = true
+      return UNSUPPORTED_REPROBE
+    }
+    return UNAVAILABLE_REPROBE
+  }
+}
+
 export function getSyncedDesktopAccountSnapshot(): SyncedDesktopAccountSnapshot | null {
   if (!isDesktopBridgeRuntime() || accountSyncOutdated) return null
   return lastSyncedAccount
@@ -252,6 +323,7 @@ export function resetDesktopLocalBridgeForTest(): void {
   statusSnapshot = UNAVAILABLE_STATUS
   inFlight = null
   outdatedBinary = false
+  reprobeUnsupported = false
   accountSyncOutdated = false
   lastSyncedAccount = null
   accountSyncQueue = Promise.resolve()
