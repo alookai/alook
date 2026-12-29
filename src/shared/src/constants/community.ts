@@ -95,20 +95,17 @@ export const UNCATEGORIZED_CATEGORY_ID = "__uncategorized__"
 
 export const MESSAGE_PREVIEW_LENGTH = 120
 
+const MESSAGE_PREVIEW_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
 export function truncateMessagePreview(text: string): string {
   if (text.length <= MESSAGE_PREVIEW_LENGTH) return text
-  let end = MESSAGE_PREVIEW_LENGTH - 1
-  const lastIncluded = text.charCodeAt(end - 1)
-  const firstExcluded = text.charCodeAt(end)
-  if (
-    lastIncluded >= 0xd800
-    && lastIncluded <= 0xdbff
-    && firstExcluded >= 0xdc00
-    && firstExcluded <= 0xdfff
-  ) {
-    end -= 1
+  let prefixEnd = 0
+  for (const { segment, index } of MESSAGE_PREVIEW_SEGMENTER.segment(text)) {
+    const endOffset = index + segment.length
+    if (endOffset > MESSAGE_PREVIEW_LENGTH - 1) break
+    prefixEnd = endOffset
   }
-  return `${text.slice(0, end)}…`
+  return `${text.slice(0, prefixEnd)}…`
 }
 
 export const DEFAULT_INBOX_PAGE_SIZE = 100

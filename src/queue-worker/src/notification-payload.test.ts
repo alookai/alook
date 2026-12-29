@@ -11,11 +11,13 @@ function target(overrides: Partial<{
   seq?: number
   authorName: string
   content: string
-  conversationKind: "dm" | "group_dm" | "channel" | "thread"
+  conversationKind: "dm" | "dm_thread" | "group_dm" | "group_dm_thread" | "channel" | "thread"
   serverName: string | null
   channelName: string | null
   parentChannelName: string | null
-  attachments: Array<{ name: string; contentType: string | null }>
+  attachments: Array<{ name: string; contentType: string | null; displayMode?: string | null }>
+  serverSetup?: { requestId: string; name: string }
+  botTrigger?: { requestId: string; targetName: string; action: "create" | "update" | "delete" }
 }> = {}) {
   return {
     messageId: "message-1",
@@ -181,5 +183,32 @@ describe("mobile notification payload", () => {
     expect(payload.body.length).toBeLessThanOrEqual(120)
     expect(payload.body).not.toContain("�")
     expect(payload.body.endsWith("…")).toBe(true)
+  })
+
+  it("forwards serverSetup and botTrigger, renders stickers cleanly, and formats dm_thread titles", async () => {
+    const setupPayload = await buildPushNotificationPayload(target({
+      conversationKind: "channel",
+      serverName: "Studio",
+      channelName: "general",
+      content: '{"raw":"ignored"}',
+      serverSetup: { requestId: "ss_1", name: "Engineering" },
+    }), "user-1")
+    expect(setupPayload.body).toBe("Alice: Server setup request: Engineering")
+
+    const triggerPayload = await buildPushNotificationPayload(target({
+      conversationKind: "dm",
+      content: '{"raw":"ignored"}',
+      botTrigger: { requestId: "bt_1", targetName: "Daily Digest", action: "create" },
+    }), "user-1")
+    expect(triggerPayload.body).toBe("Trigger request: Daily Digest")
+
+    const stickerPayload = await buildPushNotificationPayload(target({
+      conversationKind: "dm_thread",
+      channelName: "Release prep",
+      content: "",
+      attachments: [{ name: "raw_meme_42.webp", contentType: "image/webp", displayMode: "sticker" }],
+    }), "user-1")
+    expect(stickerPayload.title).toBe("Alice · Release prep")
+    expect(stickerPayload.body).toBe("Sticker")
   })
 })

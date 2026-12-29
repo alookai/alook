@@ -185,7 +185,7 @@ describe("DM sidechat shared schemas, kernel, and DB queries", () => {
     const m1 = await sendMsg("th_active", "owner_u", "hello @Cecilia#7971", { mentions: [{ userId: "bot_u", kind: "mention" }] })
     expect([m2.seq, m1.seq]).toEqual([1, 2])
     const msgId = m1.id
-    expect((await notificationTarget.getPushNotificationTarget(db, msgId))?.conversationKind).toBe("dm")
+    expect((await notificationTarget.getPushNotificationTarget(db, msgId))?.conversationKind).toBe("dm_thread")
     await attachment.createAttachment(db, {
       id: "att_1", uploaderId: "owner_u", filename: "a.txt",
       contentType: "text/plain", size: 4, r2Key: "k/a.txt", createdAt: NOW,

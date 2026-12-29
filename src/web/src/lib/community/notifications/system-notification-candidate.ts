@@ -5,7 +5,6 @@ import {
 } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
-import { formatDirectThreadTitle } from "@/lib/community/channels/dm-cache"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
@@ -115,7 +114,7 @@ export function buildSystemNotificationCandidate(
   const copy = buildCommunityNotificationCopy({
     conversationKind: create.serverId
       ? (conversation?.conversationKind === "thread" ? "thread" : "channel")
-      : (isDmThread ? "dm" : directKind),
+      : (isDmThread ? "dm_thread" : directKind),
     authorName: create.message.authorName,
     content: create.message.content,
     attachments: create.message.attachments,
@@ -129,10 +128,7 @@ export function buildSystemNotificationCandidate(
     channelName: conversation?.channelName,
     parentChannelName: conversation?.parentChannelName,
   })
-  const title = isDmThread
-    ? formatDirectThreadTitle(copy.title, conversation?.channelName, true)
-    : copy.title
-  return { viewerUserId, ...copy, title, target }
+  return { viewerUserId, ...copy, target }
 }
 
 export async function resolveSystemNotificationCandidate(

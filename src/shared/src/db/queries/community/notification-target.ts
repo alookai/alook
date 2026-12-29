@@ -11,6 +11,8 @@ import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
 import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
+import { ATTACHMENT_DISPLAY_MODE_STICKER } from "../../../constants/community";
+import type { CommunityNotificationConversationKind } from "../../../lib/community-notification-copy";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import { dedupNonEmptyIds, runBatch, runChunkedBatchDynamic } from "../../batch";
 import type { Database } from "../..";
@@ -22,7 +24,7 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   seq?: number;
   authorName: string;
   content: string;
-  conversationKind: "dm" | "group_dm" | "group_dm_thread" | "channel" | "thread";
+  conversationKind: CommunityNotificationConversationKind;
   serverName: string | null;
   channelName: string | null;
   parentChannelName: string | null;
@@ -83,7 +85,13 @@ function buildPushNotificationTargetQueries(db: Database, messageId: string) {
     .limit(1);
 
   const attachmentsQuery = db
-    .select({ id: communityAttachment.id, name: communityAttachment.filename, contentType: communityAttachment.contentType, sizeBytes: communityAttachment.size })
+    .select({
+      id: communityAttachment.id,
+      name: communityAttachment.filename,
+      contentType: communityAttachment.contentType,
+      sizeBytes: communityAttachment.size,
+      displayMode: communityAttachment.displayMode,
+    })
     .from(communityAttachment)
     .innerJoin(communityMessageAttachment, eq(communityMessageAttachment.attachmentId, communityAttachment.id))
     .where(eq(communityMessageAttachment.messageId, messageId))
@@ -116,12 +124,22 @@ function mapPushNotificationTarget(
       : message.channelType === "group_dm"
         ? "group_dm"
         : message.parentChannelId
-          ? (message.channelServerId ? "thread" : message.parentChannelType === "dm" ? "dm" : "group_dm_thread")
+          ? (
+              message.channelServerId
+                ? "thread"
+                : message.parentChannelType === "dm"
+                  ? "dm_thread"
+                  : "group_dm_thread"
+            )
           : "channel",
     serverName: message.serverName,
     channelName: message.channelName,
     parentChannelName: message.parentChannelName,
-    attachments,
+    attachments: attachments.map(({ displayMode, ...rest }) =>
+      displayMode === ATTACHMENT_DISPLAY_MODE_STICKER
+        ? { ...rest, displayMode }
+        : rest
+    ),
     ...(message.friendshipId ? { approval: { friendshipId: message.friendshipId } } : {}),
     ...(message.requestId ? { botCreation: { requestId: message.requestId } } : {}),
     ...(message.serverSetupRequestId ? { serverSetup: { requestId: message.serverSetupRequestId, name: message.serverSetupSpec?.name ?? "" } } : {}),
