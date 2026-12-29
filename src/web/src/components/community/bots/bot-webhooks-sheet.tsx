@@ -36,11 +36,9 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import {
-  useBotWebhookDeliveries,
-  useBotWebhooks,
-} from "@/hooks/community/use-bot-webhooks"
+import { useBotWebhooks } from "@/hooks/community/use-bot-webhooks"
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { ApiError, isAbortError } from "@/lib/errors"
@@ -59,9 +57,10 @@ import {
   WeChatQrStage,
 } from "./bot-trigger-shared"
 import { ImPairingPanel, ImPairingSection } from "./bot-im-pairing-panel"
+import { BotLocalTriggerCreateCard } from "./bot-local-trigger-create-card"
+import { BotTriggerHistoryPanel } from "./bot-trigger-history-panel"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
 import {
-  BotTriggerHistoryList,
   BotTriggersListPanel,
   effectiveWebhookProvider,
   formatDeliveryError,
@@ -91,6 +90,7 @@ const control = TRIGGER_CONTROL_CLASS
 type SheetView =
   | { kind: "list" }
   | { kind: "choose"; category: BotTriggerCategory }
+  | { kind: "local" }
   | { kind: "create"; provider: BotWebhookProvider }
   | { kind: "edit"; webhook: BotWebhookSummary; initialError?: string }
   | { kind: "pair"; webhookId: string; fallbackWebhook: BotWebhookSummary }
@@ -883,32 +883,6 @@ function TriggerForm({
   )
 }
 
-function TriggerHistoryPanel({
-  botId,
-  webhook,
-  allowingSenderKey,
-  onAllowSender,
-}: {
-  botId: string
-  webhook: BotWebhookSummary
-  allowingSenderKey: string | null
-  onAllowSender: (webhook: BotWebhookSummary, senderId: string) => Promise<void>
-}) {
-  const deliveriesQuery = useBotWebhookDeliveries(botId, webhook.id, true)
-  return (
-    <BotTriggerHistoryList
-      webhook={webhook}
-      deliveries={deliveriesQuery.deliveries}
-      isLoading={deliveriesQuery.isPending && !deliveriesQuery.data}
-      isError={deliveriesQuery.isError}
-      isRefreshing={deliveriesQuery.isFetching}
-      allowingSenderKey={allowingSenderKey}
-      onRefresh={() => { void deliveriesQuery.refetch() }}
-      onAllowSender={onAllowSender}
-    />
-  )
-}
-
 export function BotWebhooksSheet({
   bot,
   open,
@@ -984,6 +958,25 @@ function BotWebhooksSheetContent({
   const openView = (next: SheetView) => {
     setActionError(null)
     setView(next)
+  }
+
+  const openLocalTrigger = () => {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "bot_triggers.local_option_open",
+      surface: "bot_triggers_sheet",
+      target: "local_trigger",
+    })
+    openView({ kind: "local" })
+  }
+
+  const returnToChooser = (category: BotTriggerCategory) => {
+    if (triggersByCategory[category].length === 0) {
+      setSelectedTab(category)
+      setView({ kind: "list" })
+    } else {
+      setView({ kind: "choose", category })
+    }
   }
 
   const openConfirm = (kind: "rotate" | "delete", webhook: BotWebhookSummary) => {
@@ -1109,7 +1102,14 @@ function BotWebhooksSheetContent({
             category={view.category}
             canGoBack
             onSelect={(provider) => setView({ kind: "create", provider })}
+            onSelectLocalTrigger={view.category === "webhook" ? openLocalTrigger : undefined}
             onCancel={() => setView({ kind: "list" })}
+          />
+        ) : view.kind === "local" ? (
+          <BotLocalTriggerCreateCard
+            bot={bot}
+            onBack={() => returnToChooser("webhook")}
+            onCloseSheet={() => onOpenChange(false)}
           />
         ) : view.kind === "create" ? (
           <TriggerForm
@@ -1118,15 +1118,7 @@ function BotWebhooksSheetContent({
             provider={view.provider}
             pending={webhooksApi.creating || webhooksApi.connectingEmail}
             onDirtyChange={setFormDirty}
-            onChangeProvider={() => {
-              const category = BOT_WEBHOOK_PROVIDER_META[view.provider].category
-              if (triggersByCategory[category].length === 0) {
-                setSelectedTab(category)
-                setView({ kind: "list" })
-              } else {
-                setView({ kind: "choose", category })
-              }
-            }}
+            onChangeProvider={() => returnToChooser(BOT_WEBHOOK_PROVIDER_META[view.provider].category)}
             onCancel={() => setView({ kind: "list" })}
             onSubmitCreate={async (input, emailConnect) => {
               const created = await webhooksApi.createWebhook(input)
@@ -1263,12 +1255,13 @@ function BotWebhooksSheetContent({
                     disabled={atLimit}
                     disabledReason={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
                     onSelect={(provider) => openView({ kind: "create", provider })}
+                    onSelectLocalTrigger={activeTab === "webhook" ? openLocalTrigger : undefined}
                     onCancel={() => setView({ kind: "list" })}
                   />
                 )}
                 renderFilterBadges={(webhook) => <BotWebhookFilterBadges webhook={webhook} />}
                 renderHistory={(webhook) => (
-                  <TriggerHistoryPanel
+                  <BotTriggerHistoryPanel
                     botId={bot.id}
                     webhook={webhook}
                     allowingSenderKey={webhooksApi.allowingSenderKey}
