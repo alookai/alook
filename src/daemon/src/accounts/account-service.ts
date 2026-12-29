@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
+  agyAppDataDir,
   agyConfiguredGeminiDir,
   getObservedCodexAccountEmail,
   readEnvCaseInsensitive,
@@ -31,6 +32,7 @@ import {
   ACCOUNT_POOLS,
   AccountStoreError,
   DEFAULT_ACCOUNT_ID,
+  isSafeContainedPath,
   type AccountPool,
   type AccountStore,
   type AccountSwitchReason,
@@ -38,6 +40,18 @@ import {
 
 const DEFAULT_AGY_STATUS_TTL_MS = 60_000;
 const MAX_EMAIL_CACHE_ENTRIES = 32;
+const CLAUDE_CUSTOM_AUTH_ENV_KEYS = [
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+] as const;
+const CLAUDE_GATEWAY_FLAG_ENV_KEYS = [
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+] as const;
+const TRUTHY_ENV_FLAG_RE = /^(?:1|true|yes|on)$/i;
 
 function fileStatSig(filePath: string): string {
   try {
@@ -51,8 +65,8 @@ function fileStatSig(filePath: string): string {
 
 export class MachineAccountsService {
   private readonly statCache = new Map<string, { sig: string; value: unknown }>();
-  private agyStatusCache: { geminiRoot: string; email?: string; fetchedAt: number } | null = null;
-  private agyStatusInFlight: { geminiRoot: string; promise: Promise<string | undefined> } | null = null;
+  private agyStatusCache: { cacheKey: string; email?: string; fetchedAt: number } | null = null;
+  private agyStatusInFlight: { cacheKey: string; promise: Promise<string | undefined> } | null = null;
   private readonly pendingListProbes = new Set<string>();
 
   constructor(private readonly opts: {
@@ -78,8 +92,14 @@ export class MachineAccountsService {
     return this.opts.agyStatusTtlMs ?? DEFAULT_AGY_STATUS_TTL_MS;
   }
 
-  private resolveAgyGeminiRoot(env: NodeJS.ProcessEnv): string {
-    return resolveHomeSubdir(agyConfiguredGeminiDir(env), this.opts.store.hostHomeDir, ".gemini");
+  private resolveAgyLocation(env: NodeJS.ProcessEnv): {
+    geminiRoot: string;
+    appDataDir: string;
+    cacheKey: string;
+  } {
+    const geminiRoot = resolveHomeSubdir(agyConfiguredGeminiDir(env), this.opts.store.hostHomeDir, ".gemini");
+    const appDataDir = agyAppDataDir(env);
+    return { geminiRoot, appDataDir, cacheKey: `${geminiRoot}\0${appDataDir}` };
   }
 
   private readCachedByStat<T>(key: string, paths: readonly string[], read: () => T, missing: T): T {
@@ -93,10 +113,16 @@ export class MachineAccountsService {
     return value;
   }
 
-  private readAgyFileEmailCached(geminiRoot: string): string | undefined {
-    const cliDir = join(geminiRoot, "antigravity-cli");
+  private readAgyFileEmailCached(geminiRoot: string, appDataDir: string): string | undefined {
+    const cliDir = resolve(geminiRoot, appDataDir);
+    if (!isSafeContainedPath(geminiRoot, cliDir)) return undefined;
     const paths = AGY_TOKEN_SLOTS.map((slot) => join(cliDir, slot));
-    return this.readCachedByStat(`agy:${geminiRoot}`, paths, () => readAgyTokenSlots(geminiRoot).email, undefined);
+    return this.readCachedByStat(
+      `agy:${geminiRoot}\0${appDataDir}`,
+      paths,
+      () => readAgyTokenSlots(geminiRoot, appDataDir).email,
+      undefined,
+    );
   }
 
   private emitSnapshotUpdate(): void {
@@ -107,32 +133,32 @@ export class MachineAccountsService {
   }
 
   private refreshDefaultAgyEmail(
-    geminiRoot: string,
+    cacheKey: string,
     env: NodeJS.ProcessEnv,
     opts: { force?: boolean; emitOnChange?: boolean } = {},
   ): Promise<string | undefined> {
     if (!this.opts.coordinator.isPoolInstalled("agy")) return Promise.resolve(undefined);
     const cached = this.agyStatusCache;
     const isFresh = Boolean(
-      cached && cached.geminiRoot === geminiRoot && this.now() - cached.fetchedAt < this.agyStatusTtlMs(),
+      cached && cached.cacheKey === cacheKey && this.now() - cached.fetchedAt < this.agyStatusTtlMs(),
     );
     if (!opts.force && isFresh) return Promise.resolve(cached!.email);
-    if (this.agyStatusInFlight?.geminiRoot === geminiRoot) return this.agyStatusInFlight.promise;
-    const prevEmail = cached?.geminiRoot === geminiRoot ? cached.email : undefined;
+    if (this.agyStatusInFlight?.cacheKey === cacheKey) return this.agyStatusInFlight.promise;
+    const prevEmail = cached?.cacheKey === cacheKey ? cached.email : undefined;
     const reader = this.opts.readDefaultAgyEmail ?? ((e) => this.opts.loginManager.readDefaultAgyLoginEmail(e));
     const task = (async () => reader(env))()
       .then((raw) => sanitizeAccountEmail(raw))
       .catch(() => undefined)
       .then((email) => {
-        if (this.resolveAgyGeminiRoot(this.readEnv()) !== geminiRoot) return email;
-        this.agyStatusCache = { geminiRoot, ...(email ? { email } : {}), fetchedAt: this.now() };
+        if (this.resolveAgyLocation(this.readEnv()).cacheKey !== cacheKey) return email;
+        this.agyStatusCache = { cacheKey, ...(email ? { email } : {}), fetchedAt: this.now() };
         if (opts.emitOnChange && email !== prevEmail) this.emitSnapshotUpdate();
         return email;
       })
       .finally(() => {
         if (this.agyStatusInFlight?.promise === task) this.agyStatusInFlight = null;
       });
-    this.agyStatusInFlight = { geminiRoot, promise: task };
+    this.agyStatusInFlight = { cacheKey, promise: task };
     return task;
   }
 
@@ -143,9 +169,8 @@ export class MachineAccountsService {
 
     if (pool === "claude") {
       if (
-        readEnvCaseInsensitive(env, "ANTHROPIC_API_KEY")
-        || readEnvCaseInsensitive(env, "ANTHROPIC_AUTH_TOKEN")
-        || readEnvCaseInsensitive(env, "ANTHROPIC_BASE_URL")
+        CLAUDE_CUSTOM_AUTH_ENV_KEYS.some((key) => Boolean(readEnvCaseInsensitive(env, key)))
+        || CLAUDE_GATEWAY_FLAG_ENV_KEYS.some((key) => TRUTHY_ENV_FLAG_RE.test(readEnvCaseInsensitive(env, key) ?? ""))
       ) {
         return undefined;
       }
@@ -171,18 +196,18 @@ export class MachineAccountsService {
       return sanitizeAccountEmail(getObservedCodexAccountEmail(codexHome));
     }
 
-    const geminiRoot = this.resolveAgyGeminiRoot(env);
-    const fileEmail = this.readAgyFileEmailCached(geminiRoot);
+    const { geminiRoot, appDataDir, cacheKey } = this.resolveAgyLocation(env);
+    const fileEmail = this.readAgyFileEmailCached(geminiRoot, appDataDir);
     if (fileEmail) return fileEmail;
     const cached = this.agyStatusCache;
     const fresh = Boolean(
-      cached && cached.geminiRoot === geminiRoot && this.now() - cached.fetchedAt < this.agyStatusTtlMs(),
+      cached && cached.cacheKey === cacheKey && this.now() - cached.fetchedAt < this.agyStatusTtlMs(),
     );
     if (fresh) return cached!.email;
     if (opts.triggerAsyncAgy !== false && this.opts.coordinator.isPoolInstalled("agy")) {
-      void this.refreshDefaultAgyEmail(geminiRoot, env, { emitOnChange: true });
+      void this.refreshDefaultAgyEmail(cacheKey, env, { emitOnChange: true });
     }
-    return cached?.geminiRoot === geminiRoot ? cached.email : undefined;
+    return cached?.cacheKey === cacheKey ? cached.email : undefined;
   }
 
   private probeMissingActiveAndDefaultQuotas(): void {
@@ -313,10 +338,10 @@ export class MachineAccountsService {
         case "list":
           if (op.refreshQuota) {
             const env = this.readEnv();
-            const geminiRoot = this.resolveAgyGeminiRoot(env);
-            const agyRefresh = this.readAgyFileEmailCached(geminiRoot)
+            const { geminiRoot, appDataDir, cacheKey } = this.resolveAgyLocation(env);
+            const agyRefresh = this.readAgyFileEmailCached(geminiRoot, appDataDir)
               ? Promise.resolve(undefined)
-              : this.refreshDefaultAgyEmail(geminiRoot, env, { force: true });
+              : this.refreshDefaultAgyEmail(cacheKey, env, { force: true });
             await Promise.all([
               ...ACCOUNT_POOLS.map((p) => coordinator.refreshPoolQuotas(p, { force: true })),
               agyRefresh,

@@ -101,13 +101,18 @@ export class AccountAutoSwitchCoordinator {
     return Object.keys(patch.env).length > 0 ? applyAccountEnvToBase(baseEnv, patch) : null;
   }
 
+  private customHostHome(): string | undefined {
+    return resolve(this.opts.store.hostHomeDir) !== resolve(homedir())
+      ? this.opts.store.hostHomeDir
+      : undefined;
+  }
+
   buildQuotaReadOptions(pool: AccountPool, accountId: string | null): QuotaReadOptions {
     const baseEnv = sanitizeChildEnv(process.env);
     if (!accountId || accountId === DEFAULT_ACCOUNT_ID) {
       const env = this.resolveDefaultQuotaEnv(pool, baseEnv) ?? baseEnv;
-      return resolve(this.opts.store.hostHomeDir) !== resolve(homedir())
-        ? { env, home: this.opts.store.hostHomeDir }
-        : { env };
+      const home = this.customHostHome();
+      return home ? { env, home } : { env };
     }
     if (pool === "agy") assertAgyIsolationSupported(this.opts.getAgyVersion);
     return {
@@ -128,7 +133,13 @@ export class AccountAutoSwitchCoordinator {
     const activeId = this.opts.store.getActiveAccount(pool).accountId;
     if (!activeId) {
       const env = this.resolveDefaultQuotaEnv(pool, sanitizeChildEnv(process.env));
-      return env ? { kind: "active", accountId: null, readOptions: { env } } : { kind: "active", accountId: null };
+      const home = this.customHostHome();
+      const readOptions: QuotaReadOptions | undefined = env || home
+        ? { ...(env ? { env } : {}), ...(home ? { home } : {}) }
+        : undefined;
+      return readOptions
+        ? { kind: "active", accountId: null, readOptions }
+        : { kind: "active", accountId: null };
     }
     try { return { kind: "active", accountId: activeId, readOptions: this.buildQuotaReadOptions(pool, activeId) }; }
     catch { return { kind: "blocked" }; }

@@ -281,6 +281,20 @@ describe("default account email credential readers", () => {
     );
     expect(readAgyTokenSlots(dir)).toEqual({ found: true, email: "jwt@agy.test" });
 
+    // P1-1: custom appDataDir and traversal guard
+    mkdirSync(join(dir, "sessions", "custom"), { recursive: true });
+    writeFileSync(
+      join(dir, "sessions", "custom", "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.custom", email: "custom-slot@agy.test" }),
+    );
+    expect(readAgyTokenSlots(dir, "sessions/custom")).toEqual({ found: true, email: "custom-slot@agy.test" });
+    const outsideDir = makeTmp();
+    writeFileSync(
+      join(outsideDir, "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.escape", email: "escape@agy.test" }),
+    );
+    expect(readAgyTokenSlots(dir, `../${outsideDir.split(/[/\\]/).pop()}`)).toEqual({ found: false });
+
     // P1-3: regular file blocking parent dir (ENOTDIR) returns safely without throwing
     const blockedDir = makeTmp();
     writeFileSync(join(blockedDir, "antigravity-cli"), "not-a-directory");
@@ -333,5 +347,76 @@ describe("default account email credential readers", () => {
       readDefaultAgyLoginEmail: async () => "hook@agy.test",
     });
     await expect(customMgr.readDefaultAgyLoginEmail({})).resolves.toBe("hook@agy.test");
+
+    // P1-1: AGY_APP_DATA_DIR alone and combined with GEMINI_HOME match agy/quota.ts flags
+    const statusCalls: Array<{ cmd: string; args: string[]; shell: boolean }> = [];
+    const statusSpy = vi.fn(async (cmd: string, args: string[], opts: { shell: boolean }) => {
+      statusCalls.push({ cmd, args, shell: opts.shell });
+      return { stdout: "Signed in as slotted@agy.test (active)\n", stderr: "" };
+    });
+    const slottedMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      platform: "darwin",
+      resolveCommand: () => "/usr/local/bin/agy",
+      execStatusCommand: statusSpy,
+    });
+    await expect(slottedMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: "sessions/custom" }))
+      .resolves.toBe("slotted@agy.test");
+    expect(statusCalls.at(-1)).toEqual({
+      cmd: "/usr/local/bin/agy",
+      args: ["--gemini_dir", join(dir, ".gemini"), "--app_data_dir", "sessions/custom", "login", "--status"],
+      shell: false,
+    });
+    await expect(slottedMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/g", AGY_APP_DATA_DIR: "sessions/custom" }))
+      .resolves.toBe("slotted@agy.test");
+    expect(statusCalls.at(-1)).toEqual({
+      cmd: "/usr/local/bin/agy",
+      args: ["--gemini_dir", join(dir, "g"), "--app_data_dir", "sessions/custom", "login", "--status"],
+      shell: false,
+    });
+
+    // P1-2: Windows .cmd shim metacharacter fail-closed & spaced command/arg quoting
+    const winExecSpy = vi.fn(async (cmd: string, args: string[], opts: { shell: boolean }) => ({
+      stdout: `Signed in as win@agy.test (${cmd} ${args.join(" ")} shell=${String(opts.shell)})\n`,
+      stderr: "",
+    }));
+    const winMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      platform: "win32",
+      resolveCommand: () => "C:\\Program Files\\Antigravity\\agy.cmd",
+      execStatusCommand: winExecSpy,
+    });
+    await expect(winMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/bad&calc.exe" })).resolves.toBeUndefined();
+    await expect(winMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: "slot|whoami" })).resolves.toBeUndefined();
+    await expect(winMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: 'bad"quote' })).resolves.toBeUndefined();
+    expect(winExecSpy).not.toHaveBeenCalled();
+
+    const unsafeCmdWinMgr = new AccountLoginManager({
+      store,
+      hostHomeDir: dir,
+      platform: "win32",
+      resolveCommand: () => "C:\\tools\\agy&calc.cmd",
+      execStatusCommand: winExecSpy,
+    });
+    await expect(unsafeCmdWinMgr.readDefaultAgyLoginEmail({ AGY_APP_DATA_DIR: "safe" })).resolves.toBeUndefined();
+    expect(winExecSpy).not.toHaveBeenCalled();
+
+    await expect(winMgr.readDefaultAgyLoginEmail({
+      GEMINI_HOME: "~/My Gemini",
+      AGY_APP_DATA_DIR: "my app data",
+    })).resolves.toBe("win@agy.test");
+    expect(winExecSpy).toHaveBeenCalledTimes(1);
+    expect(winExecSpy.mock.calls[0]?.[0]).toBe('"C:\\Program Files\\Antigravity\\agy.cmd"');
+    expect(winExecSpy.mock.calls[0]?.[1]).toEqual([
+      "--gemini_dir",
+      `"${join(dir, "My Gemini")}"`,
+      "--app_data_dir",
+      '"my app data"',
+      "login",
+      "--status",
+    ]);
+    expect(winExecSpy.mock.calls[0]?.[2]).toMatchObject({ shell: true });
   });
 });

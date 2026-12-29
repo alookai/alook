@@ -562,6 +562,45 @@ describe("MachineAccountsService & WS contract", () => {
     expect(service.resolveDefaultAccountEmail("agy")).toBe("alt-dir@agy.test");
     env = { GEMINI_DIR: altAgyDir };
     expect(service.resolveDefaultAccountEmail("agy")).toBe("alt-dir@agy.test");
+    // P1-1: AGY_APP_DATA_DIR alone, combined with GEMINI_HOME, cache separation, and traversal guard
+    mkdirSync(join(geminiDir, "sessions", "slot-a"), { recursive: true });
+    writeFileSync(
+      join(geminiDir, "sessions", "slot-a", "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.slota", email: "slot-a@agy.test" }),
+    );
+    env = { AGY_APP_DATA_DIR: "sessions/slot-a" };
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("slot-a@agy.test");
+
+    mkdirSync(join(altAgyDir, "sessions", "slot-b"), { recursive: true });
+    writeFileSync(
+      join(altAgyDir, "sessions", "slot-b", "antigravity-oauth-token-unified"),
+      JSON.stringify({ access_token: "ya29.slotb", email: "slot-b@agy.test" }),
+    );
+    env = { GEMINI_HOME: altAgyDir, AGY_APP_DATA_DIR: "sessions/slot-b" };
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("slot-b@agy.test");
+
+    // Traversal AGY_APP_DATA_DIR is rejected without leaking outside geminiRoot
+    env = { AGY_APP_DATA_DIR: "../custom-claude" };
+    expect(service.resolveDefaultAccountEmail("agy", { triggerAsyncAgy: false })).toBeUndefined();
+
+    // Keychain AGY status cache separates entries when AGY_APP_DATA_DIR changes
+    let resolveSlotKeychainA!: (email: string | undefined) => void;
+    let resolveSlotKeychainB!: (email: string | undefined) => void;
+    agyReader
+      .mockImplementationOnce(() => new Promise<string | undefined>((r) => { resolveSlotKeychainA = r; }))
+      .mockImplementationOnce(() => new Promise<string | undefined>((r) => { resolveSlotKeychainB = r; }));
+    env = { AGY_APP_DATA_DIR: "kc-slot-a" };
+    expect(service.resolveDefaultAccountEmail("agy")).toBeUndefined();
+    resolveSlotKeychainA("kc-a@agy.test");
+    await vi.waitFor(() => {
+      expect(service.resolveDefaultAccountEmail("agy", { triggerAsyncAgy: false })).toBe("kc-a@agy.test");
+    });
+    env = { AGY_APP_DATA_DIR: "kc-slot-b" };
+    expect(service.resolveDefaultAccountEmail("agy")).toBeUndefined();
+    resolveSlotKeychainB("kc-b@agy.test");
+    await vi.waitFor(() => {
+      expect(service.resolveDefaultAccountEmail("agy", { triggerAsyncAgy: false })).toBe("kc-b@agy.test");
+    });
     env = {};
     const forced = await service.handleManage({
       type: "accounts:manage",
@@ -570,15 +609,25 @@ describe("MachineAccountsService & WS contract", () => {
     });
     expect(forced.snapshot.pools.find((p) => p.poolId === "agy")?.accounts[0]?.email).toBe("file@agy.test");
 
-    // Claude mtime invalidation, CLAUDE_CONFIG_DIR override, and ANTHROPIC_API_KEY suppression
+    // Claude mtime invalidation, CLAUDE_CONFIG_DIR override, and custom-auth / cloud-gateway suppression
     writeFileSync(claudeFile, JSON.stringify({ oauthAccount: { emailAddress: "updated@claude.test" } }));
     const futureDate = new Date(Date.now() + 5_000);
     utimesSync(claudeFile, futureDate, futureDate);
     expect(service.resolveDefaultAccountEmail("claude")).toBe("updated@claude.test");
     env = { CLAUDE_CONFIG_DIR: customClaudeDir };
     expect(service.resolveDefaultAccountEmail("claude")).toBe("custom@claude.test");
-    env = { ANTHROPIC_API_KEY: "sk-ant-key" };
-    expect(service.resolveDefaultAccountEmail("claude")).toBeUndefined();
+    for (const suppressedEnv of [
+      { ANTHROPIC_API_KEY: "sk-ant-key" },
+      { CLAUDE_CODE_OAUTH_TOKEN: "oauth-tok" },
+      { CLAUDE_CODE_USE_BEDROCK: "1" },
+      { CLAUDE_CODE_USE_VERTEX: "true" },
+      { CLAUDE_CODE_USE_FOUNDRY: "1" },
+    ]) {
+      env = suppressedEnv;
+      expect(service.resolveDefaultAccountEmail("claude")).toBeUndefined();
+    }
+    env = { CLAUDE_CODE_USE_BEDROCK: "0" };
+    expect(service.resolveDefaultAccountEmail("claude")).toBe("updated@claude.test");
 
     // Codex OPENAI_API_KEY suppression (env & auth.json) and Keychain RPC fallback when auth.json is absent
     env = { OPENAI_API_KEY: "sk-openai-key" };

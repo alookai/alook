@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
+import { agyAppDataDir, claudeKeychainServiceName, decodeMacKeychainSecret } from "@alook/agent-driver/host";
 import { ACCOUNT_EMAIL_RE, type MachineAccountsErrorCode } from "@alook/shared";
 import { writePrivateFileAtomic } from "./account-env.js";
 import { isSafeContainedPath, lstatIfExists } from "./account-store.js";
@@ -203,8 +203,11 @@ function extractAgyCredObject(parsed: Record<string, unknown>): { valid: boolean
   return { valid: true, ...(email ? { email } : {}) };
 }
 
-export function readAgyTokenSlots(dir: string): { found: boolean; email?: string } {
-  const cliDir = join(dir, "antigravity-cli");
+export function readAgyTokenSlots(
+  dir: string,
+  appDataDir = agyAppDataDir({}),
+): { found: boolean; email?: string } {
+  const cliDir = resolve(dir, appDataDir.trim() || agyAppDataDir({}));
   for (const name of AGY_TOKEN_SLOTS) {
     const slotPath = join(cliDir, name);
     if (!isSafeCredentialFile(dir, slotPath)) continue;

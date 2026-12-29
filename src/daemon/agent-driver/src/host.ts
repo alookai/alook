@@ -19,13 +19,20 @@ export {
   scrubDriverErrorMessage as scrubAgentDriverDiagnosticText,
 } from "./internal/errors.js";
 export { killProcessTree, spawnAgentProcess } from "./internal/kill-tree.js";
-export { resolveClaudeCommand, resolveCliBinary, resolveSpawnSpec, scrubbedProbeEnv } from "./internal/probe.js";
+export {
+  assertSafeWindowsShellArgs,
+  quoteWindowsShimCommand,
+  resolveClaudeCommand,
+  resolveCliBinary,
+  resolveSpawnSpec,
+  scrubbedProbeEnv,
+} from "./internal/probe.js";
 export { resolveCodexCommand } from "./adapters/codex/command.js";
 export { resolveCodexHomeRootFromEnv } from "./adapters/codex/home.js";
 export { getObservedCodexAccountEmail } from "./adapters/codex/normalizer.js";
 export { readEnvCaseInsensitive } from "./internal/utils.js";
 export { agySpawnSpec } from "./adapters/agy/probe.js";
-export { agyConfiguredGeminiDir, isAgyVersionAtLeast } from "./adapters/agy/execution.js";
+export { agyAppDataDir, agyConfiguredGeminiDir, isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { classifyDevinRateLimitError } from "./adapters/devin/rate-limit.js";
 export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
