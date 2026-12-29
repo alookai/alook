@@ -121,6 +121,7 @@ describe("landing feature navigation", () => {
     try {
       const features = dom.window.document.querySelector('section[aria-label="Explore Alook features"]')
       expect(features).not.toBeNull()
+      expect(features!.querySelector("h2")?.textContent).toBe("Built to be agent\u2011native")
       const tabs = features!.querySelector('[role="tablist"][aria-label="Features"]')
       expect(tabs).not.toBeNull()
       expect(Array.from(tabs!.querySelectorAll('[role="tab"]'), tab => tab.textContent).sort())
@@ -132,7 +133,7 @@ describe("landing feature navigation", () => {
       expect(panels).toHaveLength(1)
       const panel = panels[0]
       expect(panel.getAttribute("aria-labelledby")).toBe(selected[0].id)
-      expect(panel.querySelector("h2")?.textContent).toBe("Chat with shared agents")
+      expect(panel.querySelector("h3")?.textContent).toBe("Chat with shared agents")
       const links = panel.querySelectorAll("a")
       expect(links).toHaveLength(1)
       expect(links[0].textContent).toBe("Share your agent")

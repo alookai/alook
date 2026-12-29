@@ -12,6 +12,7 @@
 }
 
 .galleryFrame {
+  --motion-shell-border-width: 0;
   overflow: hidden;
   border-radius: var(--gallery-frame-radius);
 }
@@ -29,13 +30,14 @@
 }
 
 .stage {
-  background: var(--background);
+  background: transparent;
   position: relative;
   width: 100%;
   aspect-ratio: 1120 / 660;
   overflow: hidden;
   pointer-events: none;
   border-radius: var(--motion-frame-radius);
+  clip-path: inset(0 round var(--motion-frame-radius));
   box-shadow: none;
   contain: layout paint;
   isolation: isolate;
@@ -94,9 +96,7 @@
 .productShell {
   overflow: hidden;
   border: var(--motion-shell-border-width, 1px) solid color-mix(in oklch, var(--border), var(--foreground) 20%);
-  border-radius: var(--motion-frame-radius);
   background: var(--app-bg);
-  clip-path: inset(0 round var(--motion-frame-radius));
 }
 
 .productShell :global([data-slot="rail-tasks-glyph"]) {

@@ -1,6 +1,7 @@
 import { aroundEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { LandingFeatureGallery } from "./landing-feature-gallery"
+import styles from "./landing-feature-gallery.module.css"
 const { duration } = vi.hoisted(() => ({ duration: vi.fn(() => 1000) }))
 vi.mock("./landing-shell-motion-timeline", () => ({ sceneDurationMs: duration }))
 
@@ -128,21 +129,25 @@ describe("feature gallery", () => {
   it.each([false, true])("supports arrow keys with a feature title and CTA for signed-in=%s", async isLoggedIn => {
     render(<LandingFeatureGallery isLoggedIn={isLoggedIn} />)
     await show()
-    expect(screen.getByRole("heading")).toHaveTextContent("Chat with shared agents")
+    const sectionHeading = screen.getByRole("heading", { level: 2 })
+    expect(sectionHeading).toHaveTextContent("Built to be agent\u2011native")
+    expect(sectionHeading.textContent?.trim().endsWith(".")).toBe(false)
+    expect(screen.getByText("Features")).toBeVisible()
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Chat with shared agents")
     expect(screen.getByRole("link", { name: "Share your agent" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     const tab = screen.getByRole("tab", { name: "Collaboration" })
     act(() => tab.focus())
     fireEvent.keyDown(tab, { key: "End" })
     await advance(50)
     expect(screen.getByRole("tab", { name: "Slack & Telegram" })).toHaveFocus()
-    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Reach your agent from any chat")
     expect(screen.getByRole("link", { name: "Connect a chat app" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     fireEvent.keyDown(screen.getByRole("tab", { name: "Slack & Telegram" }), { key: "ArrowRight" })
     await advance(50)
     expect(tab).toHaveFocus()
     await advance()
     expect(tab).toHaveAttribute("aria-selected", "true")
-    expect(screen.getByRole("heading")).toHaveTextContent("Chat with shared agents")
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Chat with shared agents")
     expect(screen.getByRole("link", { name: "Share your agent" })).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     fireEvent.click(screen.getByRole("tab", { name: "Free and local" }))
     expect(screen.getByRole("link", { name: /All 9 agents/ })).toHaveAttribute("href", "/agents")
@@ -206,19 +211,26 @@ describe("feature gallery", () => {
     ])
 
     fireEvent.click(screen.getByRole("tab", { name: "Automation" }))
-    expect(screen.getByRole("heading")).toHaveTextContent("Agents jump in when things happen")
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Agents jump in when things happen")
     expect(screen.getByText("Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.")).toBeInTheDocument()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("automation")
 
     fireEvent.click(screen.getByRole("tab", { name: "Schedules" }))
-    expect(screen.getByRole("heading")).toHaveTextContent("Wake up to finished work")
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Wake up to finished work")
     expect(screen.getByText("Ask your agent for daily check-ins or overnight tasks, and get results on time.")).toBeInTheDocument()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("schedules")
 
     fireEvent.click(screen.getByRole("tab", { name: "Slack & Telegram" }))
-    expect(screen.getByRole("heading")).toHaveTextContent("Reach your agent from any chat")
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent("Reach your agent from any chat")
     expect(screen.getByText("Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.")).toBeInTheDocument()
     expect(screen.getByTestId("active-feature")).toHaveTextContent("chat-apps")
+  })
+
+  it("renders clipped poster frame before the live scene mounts", () => {
+    const { container } = render(<LandingFeatureGallery isLoggedIn={false} />)
+    const poster = container.querySelector(`.${styles.poster}`)
+    expect(poster).not.toBeNull()
+    expect(poster?.querySelectorAll("img")).toHaveLength(2)
   })
 
   it("suppresses post-drag tab clicks and cleans up tray drag on pointercancel or direct lostpointercapture", () => {
