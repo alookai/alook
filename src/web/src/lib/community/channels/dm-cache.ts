@@ -1,4 +1,4 @@
-import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared"
+import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared/constants/community"
 import type { QueryClient } from "@tanstack/react-query"
 import type { DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

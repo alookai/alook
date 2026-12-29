@@ -854,9 +854,10 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await expect(rt2.createClone("bot-1", "Over limit")).rejects.toMatchObject({ code: "clone_limit_reached" });
       expect(fetchCalls).toBe(0);
 
-      const pendingCreate = rt3.createClone("bot-1", `${"a".repeat(99)}😀tail`);
+      const emojiPurpose = `${"a".repeat(99)}😀tail`;
+      const pendingCreate = rt3.createClone("bot-1", emojiPurpose);
       await vi.waitFor(() => expect(fetchCalls).toBe(1));
-      expect(lastThreadName).toBe("a".repeat(99));
+      expect(lastThreadName).toBe(emojiPurpose);
       const closingPromise = rt3.closeAll();
       releaseFetch();
       await expect(pendingCreate).rejects.toMatchObject({ status: 503, code: "daemon_stopping" });
