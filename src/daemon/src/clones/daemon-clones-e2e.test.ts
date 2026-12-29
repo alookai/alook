@@ -1781,6 +1781,24 @@ describe("createDaemon — merge local clones working status and token usage int
     currentWs().pushFrame({ type: "agent:stop", agentId: "bot-parent" });
     await vi.waitFor(() => expect(cross2.session.stopped).toBe(true));
 
+    // Resume bot-parent so proxy local-clone writes pass the write fence while cross2 stays hibernated
+    const parentSessionsBeforeResume = sessions.filter((s) => !s.isClone).length;
+    currentWs().pushFrame({
+      type: "agent:wake",
+      agentId: "bot-parent",
+      launchId: "launch-parent-resume",
+      config: makeRuntimeConfig({
+        runtime: "claude",
+        model: { kind: "named", name: "claude-haiku-4-5" },
+        runtimeConfigRevision: 2,
+      }),
+      unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
+    });
+    await vi.waitFor(() =>
+      expect(sessions.filter((s) => !s.isClone).length).toBeGreaterThan(parentSessionsBeforeResume),
+    );
+    sessions.filter((s) => !s.isClone).at(-1)!.finishTurn();
+
     // 6. Definitive ENOENT spawn failure on codex-cli marks runtime unhealthy host-wide
     failNextCodexOpenWithEnoent = true;
     const failedCreate = await proxyFetch("clones", {

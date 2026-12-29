@@ -170,7 +170,13 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
     )
     expect(
       wakeTypingLeak.violations.filter((v) => v.detail.includes('"call:resolveWakeTypingTargets"')),
-    ).toHaveLength(4)
+    ).toHaveLength(2)
+    expect(
+      wakeTypingLeak.violations.filter((v) => v.detail.includes('"call:isTracked"')),
+    ).toHaveLength(1)
+    expect(
+      wakeTypingLeak.violations.filter((v) => v.detail.includes('"arg:deliverWakeTyping:stop"')),
+    ).toHaveLength(2)
   })
 
   it("rejects non-conditional guard reads (e.g. console.log) and missing options in PR #2952 gate functions", () => {

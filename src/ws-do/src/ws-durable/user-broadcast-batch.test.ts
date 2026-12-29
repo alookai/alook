@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
+  SDK_WS_SESSION_PREFIX,
   WS_EVENTS,
   type CommunityWsEvent,
 } from "@alook/shared"
@@ -733,5 +734,88 @@ describe("user-broadcast-batch", () => {
     expect(removeRes?.status).toBe(200)
     expect(storageDelete).toHaveBeenCalledTimes(1)
     expect(storagePut).not.toHaveBeenCalled()
+  })
+
+  it(
+    "P1-1: broadcasts non-empty removedBotIds even when bot is absent from byBotId while deduping batch repeats",
+    async () => {
+    const humanFrames: string[] = []
+    const sdkFrames: string[] = []
+    const humanWs = makeUserSocket("u_owner", humanFrames)
+    const sdkWs = {
+      ...makeUserSocket("u_owner", sdkFrames),
+      deserializeAttachment: () => ({
+        type: "user",
+        authenticated: true,
+        userId: "u_owner",
+        sessionId: `${SDK_WS_SESSION_PREFIX}code_1`,
+        sessionValidUntil: Date.now() + 60_000,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }),
+    } as unknown as WebSocket
+    const storagePut = vi.fn(async () => {})
+    const storageDelete = vi.fn(async () => true)
+    const context = {
+      ctx: {
+        getWebSockets: () => [humanWs, sdkWs],
+        storage: {
+          get: vi.fn(async () => undefined),
+          put: storagePut,
+          delete: storageDelete,
+        },
+      },
+      env: { DB: {} as D1Database },
+      log: makeLog(),
+      channelAccessCache: new ChannelAccessCache(),
+      ownedBotRuntime: createOwnedBotRuntimeState(),
+    } as unknown as WsDurableContext
+
+    // Single broadcast for an already-inactive or offline-created bot absent from byBotId.
+    const singleReq = createInternalCommunityUserBroadcastRequest(
+      "u_owner",
+      JSON.stringify(makeRuntimeEvent("bot_inactive", ["bot_inactive"])),
+    )
+    const singleRes = await handleUserFetch(context, singleReq, new URL(singleReq.url))
+    expect(singleRes?.status).toBe(200)
+    await expect(singleRes!.json()).resolves.toEqual({ sent: 2 })
+    expect(humanFrames).toHaveLength(1)
+    expect(sdkFrames).toHaveLength(1)
+    expect(JSON.parse(humanFrames[0]!)).toMatchObject({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [],
+      removedBotIds: ["bot_inactive"],
+    })
+    expect(JSON.parse(sdkFrames[0]!)).toMatchObject({
+      type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+      bots: [],
+      removedBotIds: ["bot_inactive"],
+    })
+    expect(storagePut).not.toHaveBeenCalled()
+    expect(storageDelete).not.toHaveBeenCalledWith("owned-bot-runtime")
+
+    // Batch with duplicate absent removedBotIds + an SDK-blocked event delivers removedBotIds once to SDK
+    // while proving sdkWs truly took the sdkTargets branch (blocked event delivered only to humanWs).
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const blockedEvent = JSON.stringify({
+      type: WS_EVENTS.BOT_CONTEXT_USAGE,
+      bots: [{ botId: "bot_offline", contextUsage: null }],
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+    })
+    const batchReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify(makeRuntimeEvent("bot_offline", ["bot_offline"])),
+      JSON.stringify(makeRuntimeEvent("bot_offline", ["bot_offline"])),
+      blockedEvent,
+    ])
+    const batchRes = await handleUserFetch(context, batchReq, new URL(batchReq.url))
+    expect(batchRes?.status).toBe(200)
+    await expect(batchRes!.json()).resolves.toEqual({ sent: 3 })
+    expect(humanFrames.map((raw) => JSON.parse(raw))).toEqual([
+      expect.objectContaining({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: ["bot_offline"] }),
+      expect.objectContaining({ type: WS_EVENTS.BOT_CONTEXT_USAGE }),
+    ])
+    expect(sdkFrames.map((raw) => JSON.parse(raw))).toEqual([
+      expect.objectContaining({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: ["bot_offline"] }),
+    ])
   })
 })

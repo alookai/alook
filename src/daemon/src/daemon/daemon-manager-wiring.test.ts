@@ -1181,4 +1181,60 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(clearMemoryTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
     expect(markLocallyStopped).toHaveBeenCalledExactlyOnceWith("bot-rm");
   });
+
+  it("createSidechatWakeRouter handles fallback runtime seeding, non-owner wakes, and error/false fencing", async () => {
+    const { createSidechatWakeRouter } = await import("./daemon-manager-wiring.js");
+    const ensureBotRuntime = vi.fn(async () => { throw new Error("offline"); });
+    const seedBotRuntimeFallback = vi.fn();
+    const wakeOrCreateSidechatClone = vi.fn<() => Promise<boolean>>();
+    let isOwner = false;
+    let runtimePresent = false;
+    const router = createSidechatWakeRouter({
+      botSync: {
+        getBot: () => (runtimePresent
+          ? { name: "B", discriminator: "0001", runtime: "claude" }
+          : { name: "B", discriminator: "0001" }),
+        ensureBotRuntime,
+        seedBotRuntimeFallback,
+      },
+      localClones: { wakeOrCreateSidechatClone },
+      isOwnerDmWake: () => isOwner,
+    });
+    const wakeCmd = {
+      type: "agent:wake" as const,
+      agentId: "bot-1",
+      launchId: "l-1",
+      config: {
+        version: 1 as const,
+        runtime: "claude" as const,
+        model: { kind: "default" as const },
+        mode: { kind: "default" as const },
+      },
+      unreadNotice: { kind: "unread_notice" as const, channelId: "ch_1", channel: "/.dm/gus#1813/#1", latestSeq: 1 },
+    };
+
+    // 1. Non-owner DM wake returns false immediately.
+    expect(await router(wakeCmd, () => "ok")).toBe(false);
+    expect(ensureBotRuntime).not.toHaveBeenCalled();
+
+    // 2. Missing runtime triggers ensureBotRuntime -> catches -> seeds fallback; !routed throws when alive.
+    isOwner = true;
+    wakeOrCreateSidechatClone.mockResolvedValueOnce(false);
+    await expect(router(wakeCmd, () => "ok")).rejects.toThrow(/Sidechat clone unavailable/);
+    expect(ensureBotRuntime).toHaveBeenCalledWith("bot-1");
+    expect(seedBotRuntimeFallback).toHaveBeenCalledTimes(1);
+
+    // 3. !routed returns false when fence tripped to stopped mid-await.
+    runtimePresent = true;
+    let status: "ok" | "stopped" = "ok";
+    wakeOrCreateSidechatClone.mockImplementationOnce(async () => {
+      status = "stopped";
+      return false;
+    });
+    expect(await router(wakeCmd, () => status)).toBe(false);
+
+    // 4. Genuine error while fence is still ok rethrows cleanly.
+    wakeOrCreateSidechatClone.mockRejectedValueOnce(new Error("clone_disk_full"));
+    await expect(router(wakeCmd, () => "ok")).rejects.toThrow("clone_disk_full");
+  });
 });

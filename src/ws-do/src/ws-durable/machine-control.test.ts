@@ -1127,4 +1127,50 @@ describe("on-demand model discovery dispatch", () => {
       agentEventFrame,
     ])
   })
+
+  it("P2-2: clears wakeTyping and emits TYPING_STOP on <60s fast-reconnect socket eviction", async () => {
+    const { durable, getWebSockets } = createDO()
+    const existingWs = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+    getWebSockets.mockReturnValue([existingWs])
+    const typingBodies: Array<Record<string, unknown>> = []
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      if (new URL(req.url).pathname === "/room/typing") {
+        typingBodies.push((await req.json()) as Record<string, unknown>)
+      }
+      return new Response("ok")
+    })
+    try {
+      await durable.fetch(new Request("http://internal/forward-agent-wake", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "agent:wake",
+          agentId: "bot_2",
+          launchId: "l_bot_2",
+          unreadNotice: { channelId: "ch_2", channel: "/s/c", latestSeq: 1 },
+        }),
+      }))
+      typingBodies.length = 0
+      mockHashCredential.mockResolvedValueOnce("cred_hash")
+      mockFindCredentialByHash.mockResolvedValueOnce({
+        credentialId: "cred_1",
+        userId: "u_1",
+        machineId: "cm_1",
+        credentialHash: "cred_hash",
+        doName: "do_1",
+      })
+      mockGetMachineByIdForUser.mockResolvedValueOnce({ id: "cm_1", status: "online" })
+
+      const upgradeRes = await durable.fetch(new Request("http://internal/ws", {
+        headers: { Upgrade: "websocket", Authorization: "Bearer cmk_live_token" },
+      }))
+      expect(upgradeRes.status).toBe(101)
+      expect(existingWs.close).toHaveBeenCalledWith(1000, "Superseded")
+      expect(typingBodies).toContainEqual(expect.objectContaining({
+        event: expect.objectContaining({ type: "community:typing.stop", channelId: "ch_2", userId: "bot_2" }),
+      }))
+    } finally {
+      mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
+    }
+  })
 })

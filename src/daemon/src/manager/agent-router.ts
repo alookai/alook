@@ -15,6 +15,7 @@ import {
 } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
+import type { BotWriteFence, BotWriteFenceStatus, BotWriteFenceToken } from "../daemon/daemon-bot-sync.js";
 import { LocalMachineService } from "../daemon/local-machine-service.js";
 import type { AgentProcessManager } from "./manager-runtime.js";
 import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
@@ -75,7 +76,11 @@ export interface AgentRouterOpts {
     modelSeenGeneration?: (agentId: string) => number;
     releaseInFlight?: (agentId: string, launchId?: string, retryable?: boolean) => void;
   };
-  routeWakeToClone?: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => Promise<boolean>;
+  routeWakeToClone?: (
+    cmd: Extract<HostCommand, { type: "agent:wake" }>,
+    checkFence?: () => BotWriteFenceStatus,
+  ) => Promise<boolean>;
+  botWriteFence?: BotWriteFence;
 
   runtimeReport: HostReadyRuntime[];
   machineService?: LocalMachineService;
@@ -384,22 +389,64 @@ export class AgentRouter {
     return Boolean(runtime && !this.isRuntimeHealthy(runtime) && this.opts.ensureRuntimeHealthy);
   }
 
+  private captureCommandFence(agentId: AgentId): BotWriteFenceToken {
+    if (this.opts.botWriteFence) return this.opts.botWriteFence.capture(agentId);
+    const modelSeenGen = this.opts.channel.modelSeenGeneration?.(agentId);
+    return { botId: agentId, lifecycleEpoch: 0, ...(modelSeenGen !== undefined ? { modelSeenGen } : {}) };
+  }
+
+  private checkCommandFence(
+    fence: BotWriteFenceToken,
+    opts?: { requireCached?: boolean; checkModelSeen?: boolean; requireNotStopped?: boolean },
+  ): BotWriteFenceStatus {
+    if (this.opts.botWriteFence) {
+      return this.opts.botWriteFence.check(fence, {
+        requireCached: opts?.requireCached ?? true,
+        requireNotStopped: opts?.requireNotStopped,
+        checkModelSeen: opts?.checkModelSeen,
+      });
+    }
+    if (opts?.checkModelSeen && fence.modelSeenGen !== undefined) {
+      const currentModelSeenGen = this.opts.channel.modelSeenGeneration?.(fence.botId);
+      if (currentModelSeenGen !== undefined && currentModelSeenGen !== fence.modelSeenGen) {
+        return "stopped";
+      }
+    }
+    return "ok";
+  }
+
   private async runRestartCommand(
     agentId: AgentId,
     launchId: string,
     opName: "agent:reset" | "agent:model_switch",
     run: () => Promise<void>,
     requestedRuntime?: string,
+    capturedFence?: BotWriteFenceToken,
   ): Promise<void> {
     this.log.info(`${opName} received`, { agentId, launchId });
+    const fence = capturedFence ?? this.captureCommandFence(agentId);
+    const checkRestartFence = (requireCached = true): boolean => {
+      const status = this.checkCommandFence(fence, {
+        requireCached,
+        checkModelSeen: false,
+        requireNotStopped: true,
+      });
+      if (status === "removed") throw new UnknownBotError(agentId);
+      return status === "ok";
+    };
     try {
+      if (capturedFence && !checkRestartFence(false)) return;
       await this.opts.onBeforeAgent?.(agentId);
+      if (!checkRestartFence()) return;
       if (this.needsRuntimeSelfHeal(requestedRuntime)) {
         await this.opts.ensureRuntimeHealthy!(requestedRuntime);
+        if (!checkRestartFence()) return;
       }
       await run();
-      this.running.add(agentId);
-      this.scheduleReadyFrameResend();
+      if (this.checkCommandFence(fence, { checkModelSeen: false, requireNotStopped: true }) === "ok") {
+        this.running.add(agentId);
+        this.scheduleReadyFrameResend();
+      }
       this.log.info(`${opName} ok`, { agentId });
     } catch (err) {
       if (err instanceof UnknownRuntimeError) {
@@ -434,24 +481,35 @@ export class AgentRouter {
 
   private async deliverAgentEvent(
     cmd: Extract<HostCommand, { type: "agent:event" }>,
+    fence: BotWriteFenceToken,
   ): Promise<void> {
+    const isEventAlive = (requireCached = true): boolean =>
+      this.checkCommandFence(fence, {
+        requireCached,
+        checkModelSeen: false,
+        requireNotStopped: true,
+      }) === "ok";
     try {
+      if (!isEventAlive(false)) return;
       await this.opts.onBeforeAgent?.(
         cmd.agentId,
         cmd.seedMemoryMd !== undefined ? { seedMemoryMd: cmd.seedMemoryMd } : undefined,
       );
+      if (!isEventAlive()) return;
       if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
         await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
+        if (!isEventAlive()) return;
       }
       const sanitizedConfig = sanitizeRemoteRuntimeConfig(cmd.config);
+      const prompt = cmd.includeRecentContext && this.opts.appendRecentContext
+        ? await this.opts.appendRecentContext(cmd.prompt, sanitizedConfig)
+        : cmd.prompt;
+      if (!isEventAlive()) return;
       this.opts.manager.register(cmd.agentId, {
         runtimeConfig: sanitizedConfig,
         launchId: cmd.launchId,
       });
       this.running.add(cmd.agentId);
-      const prompt = cmd.includeRecentContext && this.opts.appendRecentContext
-        ? await this.opts.appendRecentContext(cmd.prompt, sanitizedConfig)
-        : cmd.prompt;
       this.opts.manager.deliver(cmd.agentId, {
         id: `${cmd.agentId}:event:${cmd.launchId}`,
         text: prompt,
@@ -467,8 +525,9 @@ export class AgentRouter {
   private enqueueAgentEvent(
     cmd: Extract<HostCommand, { type: "agent:event" }>,
   ): Promise<void> {
+    const fence = this.captureCommandFence(cmd.agentId);
     const previous = this.pendingAgentEvents.get(cmd.agentId) ?? Promise.resolve();
-    const pending = previous.then(() => this.deliverAgentEvent(cmd));
+    const pending = previous.then(() => this.deliverAgentEvent(cmd, fence));
     this.pendingAgentEvents.set(cmd.agentId, pending);
     void pending.finally(() => {
       if (this.pendingAgentEvents.get(cmd.agentId) === pending) {
@@ -513,34 +572,43 @@ export class AgentRouter {
           latestSeq: cmd.unreadNotice.latestSeq,
         });
         try {
-          const wakeEpoch = this.opts.channel.modelSeenGeneration?.(cmd.agentId);
+          const fence = this.captureCommandFence(cmd.agentId);
           await this.pendingAgentEvents.get(cmd.agentId);
-          const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
-          const beforeStatus = agentSnapshot?.status ?? "unregistered";
-          await this.opts.onBeforeAgent?.(cmd.agentId);
-          if (this.opts.routeWakeToClone && (await this.opts.routeWakeToClone(cmd))) {
-            await this.opts.channel.reportWakeAck?.({ agentId: cmd.agentId, launchId: cmd.launchId, status: "ok" });
-            this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
-            return;
-          }
-          if (wakeEpoch !== undefined && this.opts.channel.modelSeenGeneration?.(cmd.agentId) !== wakeEpoch) {
-            await this.opts.channel.reportWakeAck?.({
-              agentId: cmd.agentId,
-              launchId: cmd.launchId,
-              status: "ok",
+          const checkWakeFence = async (requireCached = true): Promise<boolean> => {
+            const status = this.checkCommandFence(fence, {
+              requireCached,
+              checkModelSeen: true,
+              requireNotStopped: true,
             });
-            return;
-          }
-          if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
-            await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
-            if (wakeEpoch !== undefined && this.opts.channel.modelSeenGeneration?.(cmd.agentId) !== wakeEpoch) {
+            if (status === "removed") throw new UnknownBotError(cmd.agentId);
+            if (status === "stopped") {
               await this.opts.channel.reportWakeAck?.({
                 agentId: cmd.agentId,
                 launchId: cmd.launchId,
                 status: "ok",
               });
-              return;
+              return false;
             }
+            return true;
+          };
+          if (!(await checkWakeFence(false))) return;
+          const agentSnapshot = this.opts.manager.snapshot?.().agents?.[cmd.agentId];
+          const beforeStatus = agentSnapshot?.status ?? "unregistered";
+          await this.opts.onBeforeAgent?.(cmd.agentId);
+          if (!(await checkWakeFence())) return;
+          if (
+            this.opts.routeWakeToClone
+            && (await this.opts.routeWakeToClone(cmd, () =>
+              this.checkCommandFence(fence, { checkModelSeen: true, requireNotStopped: true })))
+          ) {
+            await this.opts.channel.reportWakeAck?.({ agentId: cmd.agentId, launchId: cmd.launchId, status: "ok" });
+            this.opts.channel.releaseInFlight?.(cmd.agentId, cmd.launchId, false);
+            return;
+          }
+          if (!(await checkWakeFence())) return;
+          if (this.needsRuntimeSelfHeal(cmd.config?.runtime)) {
+            await this.opts.ensureRuntimeHealthy!(cmd.config.runtime);
+            if (!(await checkWakeFence())) return;
           }
           const isDoorbellReplay = cmd.launchId.startsWith("doorbell-");
           this.opts.manager.register(cmd.agentId, {
@@ -649,27 +717,19 @@ export class AgentRouter {
             rewakePrompt: REWAKE_PROMPT,
           }), cmd.config?.runtime);
         break;
-      case "machine:reset_all":
-        // Batch reset every agent the server packed into `resets` (the machine's
-        // full binding set — see the server-side enumerate; NOT filtered to
-        // running, so bound-but-idle agents get cold-started). Each entry runs
-        // through the SAME `runRestartCommand` path as a single `agent:reset`,
-        // so it inherits (a) the `onBeforeAgent` botsById ownership gate — a
-        // foreign/cross-owner agentId throws UnknownBotError → that entry gets a
-        // `bot_unknown` ack and is NOT reset — and (b) per-entry try/catch, so
-        // one failure never aborts the rest of the batch. Sequential await keeps
-        // the restart orchestration (stop→forget→respawn) from interleaving
-        // across agents. One frame, not fan-out (owner-triggered "reset this
-        // machine").
-        for (const r of cmd.resets) {
+      case "machine:reset_all": {
+        const fences = cmd.resets.map((r) => this.captureCommandFence(r.agentId));
+        for (let i = 0; i < cmd.resets.length; i += 1) {
+          const r = cmd.resets[i]!;
           await this.runRestartCommand(r.agentId, r.launchId, "agent:reset", () =>
             this.opts.manager.resetSession(r.agentId, {
               runtimeConfig: sanitizeRemoteRuntimeConfig(r.config),
               launchId: r.launchId,
               rewakePrompt: REWAKE_PROMPT,
-            }), r.config?.runtime);
+            }), r.config?.runtime, fences[i]);
         }
         break;
+      }
       case "agent:nap":
         await this.opts.channel.reportWakeAck?.({
           agentId: cmd.agentId, launchId: cmd.launchId, status: "error",

@@ -7,9 +7,19 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CredentialBroker, type InternalRegistration } from "./credential-broker.js";
 import { startCredentialProxy } from "./credential-proxy.js";
-import { LOCAL_TRIGGERS_PATH } from "./local-paths.js";
+import {
+  LOCAL_CLONES_PATH,
+  LOCAL_COMPUTER_PATH,
+  LOCAL_MAIL_PATH,
+  LOCAL_MEMORY_COMMIT_PATH,
+  LOCAL_PII_PATH,
+  LOCAL_TRIGGERS_PATH,
+} from "./local-paths.js";
+import { EmailOutboundRateLimiter } from "./proxy-local-mail.js";
+import { handleLocalOnlyRoute, tryHandleLocalFirstRoute } from "./proxy-local-routes.js";
 import { handleLocalTriggersRoute } from "./proxy-local-triggers.js";
-import type { MatchedProxyRoute } from "./route-policy.js";
+import { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
+import { matchProxyRoute, type MatchedProxyRoute } from "./route-policy.js";
 import { LocalTriggerManager } from "../triggers/manager.js";
 
 const NOOP_SRC = "export default () => null;";
@@ -267,6 +277,448 @@ describe("CredentialProxy local triggers routes", () => {
       });
       expect(writeHead).not.toHaveBeenCalled();
       expect(end).not.toHaveBeenCalled();
+    }
+  });
+
+  it(
+    "P1-4 & P1-B: assertLocalWriteAlive fences local.triggers, pii, clones, mail (incl. post-PII), and computer",
+    async () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-lt-p14-"));
+    const localTriggers = new LocalTriggerManager({
+      stateRootDir: dir,
+      workdirFor: (agentId) => join(dir, "bots", agentId),
+      deliverWake: async () => false,
+    });
+    try {
+      const makePausedReq = (method: string, url: string, payload: string, authHeader: string) => {
+        const chunks = [Buffer.from(payload)];
+        let releaseBody!: () => void;
+        const gate = new Promise<void>((resolve) => { releaseBody = resolve; });
+        const stream = new Readable({
+          async read() {
+            await gate;
+            if (chunks.length > 0) this.push(chunks.shift()!);
+            else this.push(null);
+          },
+        });
+        return {
+          req: Object.assign(stream, {
+            method,
+            url,
+            headers: { authorization: authHeader, "content-type": "application/json" },
+          }),
+          releaseBody,
+        };
+      };
+      const makeCapturedRes = () => {
+        let status = 0;
+        let raw = "";
+        const res = Object.assign(new EventEmitter(), {
+          destroyed: false,
+          writableEnded: false,
+          headersSent: false,
+          writeHead: vi.fn((code: number) => {
+            status = code;
+            res.headersSent = true;
+            return res;
+          }),
+          end: vi.fn((chunk?: string) => {
+            if (chunk) raw += chunk;
+            res.writableEnded = true;
+          }),
+        });
+        return { res, getStatus: () => status, getBody: () => JSON.parse(raw) as Record<string, unknown> };
+      };
+      const runRoute = (opts: {
+        method: string;
+        pathname: string;
+        payload: string;
+        agentId: string;
+        broker: { check: ReturnType<typeof vi.fn>; upstreamBaseUrl?: string };
+        botWriteFence?: {
+          capture: (botId: string) => { botId: string; lifecycleEpoch: number };
+          check: (
+            token: { botId: string; lifecycleEpoch: number },
+            opts?: { requireNotStopped?: boolean },
+          ) => "ok" | "stopped" | "removed";
+        };
+        memoryCommit?: unknown;
+        piiProxy?: unknown;
+        clonesService?: unknown;
+        imConnectorManager?: unknown;
+        computerController?: unknown;
+      }) => {
+        const { req, releaseBody } = makePausedReq(opts.method, opts.pathname, opts.payload, "Bearer v_tok");
+        const cap = makeCapturedRes();
+        const matched = matchProxyRoute(opts.method, opts.pathname, opts.pathname)!;
+        const done = handleLocalOnlyRoute({
+          req: req as unknown as IncomingMessage,
+          res: cap.res as unknown as ServerResponse,
+          method: opts.method,
+          requestUrl: new URL(`http://127.0.0.1${opts.pathname}`),
+          matched,
+          broker: opts.broker as unknown as CredentialBroker,
+          memoryCommit: opts.memoryCommit as never,
+          memoryCommitResetError: undefined,
+          piiProxy: opts.piiProxy as never,
+          clonesService: opts.clonesService as never,
+          localTriggers,
+          pullSendAlignmentGuard: new PullSendAlignmentGuard(),
+          computerController: (
+            opts.computerController ?? { execute: vi.fn(), dispose: vi.fn(), isInitialized: () => false }
+          ) as never,
+          imConnectorManager: opts.imConnectorManager as never,
+          emailRateLimiter: new EmailOutboundRateLimiter(),
+          botWriteFence: opts.botWriteFence,
+        });
+        return { done, releaseBody, cap };
+      };
+      const makeReg = (agentId: string) => ({
+        agentId,
+        launchId: "l_1",
+        runnerKey: "rk_1",
+        capabilities: new Set(["read", "send"]),
+      }) as unknown as InternalRegistration;
+
+      // 1. Voucher revoked mid-body-read on local.triggers.add -> 401, no disk dir or timer!
+      let voucherLive = true;
+      const broker1 = {
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        check: vi.fn(() => voucherLive
+          ? { ok: true as const, reg: makeReg("bot_revoked") }
+          : { ok: false as const, status: 401, error: "voucher revoked", code: "voucher_revoked" }),
+      };
+      const trigPayload = JSON.stringify({ name: "leak", intervalSec: 60, source: NOOP_SRC, start: true });
+      const r1 = runRoute({
+        method: "POST",
+        pathname: LOCAL_TRIGGERS_PATH,
+        payload: trigPayload,
+        agentId: "bot_revoked",
+        broker: broker1,
+      });
+      await Promise.resolve();
+      voucherLive = false;
+      await localTriggers.purgeAgent("bot_revoked");
+      r1.releaseBody();
+      await r1.done;
+      expect(r1.cap.getStatus()).toBe(401);
+      expect(r1.cap.getBody().code).toBe("voucher_revoked");
+      expect(existsSync(join(dir, "local-triggers", "bot_revoked"))).toBe(false);
+      expect(localTriggers.activeTriggerCount()).toBe(0);
+
+      // 2. botWriteFence trips mid-body-read across ALL mutating sibling local proxy routes -> 403 bot_inactive!
+      let epoch = 0;
+      const fence = {
+        capture: (botId: string) => ({ botId, lifecycleEpoch: epoch }),
+        check: (token: { botId: string; lifecycleEpoch: number }) => (
+          token.lifecycleEpoch === epoch ? ("ok" as const) : ("stopped" as const)
+        ),
+      };
+      const liveBroker = {
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        check: vi.fn(() => ({ ok: true as const, reg: makeReg("bot_fenced") })),
+      };
+      const piiLocalSpy = vi.fn();
+      const createCloneSpy = vi.fn();
+      const sendCloneMsgSpy = vi.fn();
+      const createDraftSpy = vi.fn();
+      const sendDirectSpy = vi.fn();
+      const computerExecSpy = vi.fn();
+
+      const cases: Array<{ pathname: string; payload: string; extra: Record<string, unknown> }> = [
+        { pathname: LOCAL_TRIGGERS_PATH, payload: trigPayload, extra: {} },
+        {
+          pathname: LOCAL_PII_PATH,
+          payload: JSON.stringify({ action: "add", name: "x", kind: "regex", pattern: "foo" }),
+          extra: { piiProxy: { local: piiLocalSpy } },
+        },
+        {
+          pathname: LOCAL_CLONES_PATH,
+          payload: JSON.stringify({ purpose: "leak" }),
+          extra: { clonesService: { createClone: createCloneSpy, sendMessage: sendCloneMsgSpy } },
+        },
+        {
+          pathname: `${LOCAL_CLONES_PATH}/messages`,
+          payload: JSON.stringify({ channel: "/.local/clones", text: "hi" }),
+          extra: { clonesService: { createClone: createCloneSpy, sendMessage: sendCloneMsgSpy } },
+        },
+        {
+          pathname: `${LOCAL_MAIL_PATH}/drafts`,
+          payload: JSON.stringify({ to: ["a@example.com"], subject: "s", text: "body" }),
+          extra: {
+            imConnectorManager: {
+              resolveGmailConnector: () => ({
+                triggerConfig: { enabled: true, triggerId: "t1" },
+                getAccountEmail: () => "bot@example.com",
+                resolveOutboundTarget: () => ({
+                  ok: true,
+                  target: { to: ["a@example.com"], cc: [], bcc: [], subject: "s" },
+                }),
+                createDraft: createDraftSpy,
+              }),
+            },
+          },
+        },
+        {
+          pathname: LOCAL_COMPUTER_PATH,
+          payload: JSON.stringify({ op: "run", params: { code: "return 1" } }),
+          extra: { computerController: { execute: computerExecSpy, dispose: vi.fn(), isInitialized: () => false } },
+        },
+      ];
+      for (const c of cases) {
+        const r = runRoute({
+          method: "POST",
+          pathname: c.pathname,
+          payload: c.payload,
+          agentId: "bot_fenced",
+          broker: liveBroker,
+          botWriteFence: fence,
+          ...c.extra,
+        });
+        await Promise.resolve();
+        epoch += 1;
+        r.releaseBody();
+        await r.done;
+        expect(r.cap.getStatus()).toBe(403);
+        expect(r.cap.getBody().code).toBe("bot_inactive");
+      }
+      expect(localTriggers.activeTriggerCount()).toBe(0);
+      expect(piiLocalSpy).not.toHaveBeenCalled();
+      expect(createCloneSpy).not.toHaveBeenCalled();
+      expect(sendCloneMsgSpy).not.toHaveBeenCalled();
+      expect(createDraftSpy).not.toHaveBeenCalled();
+      expect(computerExecSpy).not.toHaveBeenCalled();
+
+      // 3. POST /__alook/local/mail/send fenced AFTER await enforceEmailPii -> 403 bot_inactive, no sendDirect!
+      let releasePii!: () => void;
+      let piiGated = false;
+      const mailSend = runRoute({
+        method: "POST",
+        pathname: `${LOCAL_MAIL_PATH}/send`,
+        payload: JSON.stringify({ to: ["a@example.com"], subject: "s", text: "clean text" }),
+        agentId: "bot_fenced",
+        broker: liveBroker,
+        botWriteFence: fence,
+        piiProxy: {
+          filterWithResult: vi.fn(async (_botId: string, text: string) => {
+            if (!piiGated) {
+              piiGated = true;
+              await new Promise<void>((resolve) => { releasePii = resolve; });
+            }
+            return { text, blocked: false, triggeredFilters: [] };
+          }),
+          local: vi.fn(),
+        },
+        imConnectorManager: {
+          resolveGmailConnector: () => ({
+            triggerConfig: { enabled: true, triggerId: "t1" },
+            getAccountEmail: () => "bot@example.com",
+            resolveOutboundTarget: () => ({
+              ok: true,
+              target: { to: ["a@example.com"], cc: [], bcc: [], subject: "s" },
+            }),
+            canAutoSendTo: () => true,
+            sendDirect: sendDirectSpy,
+          }),
+        },
+      });
+      await Promise.resolve();
+      mailSend.releaseBody();
+      await vi.waitFor(() => expect(releasePii).toBeTypeOf("function"));
+      epoch += 1;
+      releasePii();
+      await mailSend.done;
+      expect(mailSend.cap.getStatus()).toBe(403);
+      expect(mailSend.cap.getBody().code).toBe("bot_inactive");
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 4. P2-2: local_first external-send routes (WeChat + email reply ref) fence on botWriteFence!
+      const localExtSendSpy = vi.fn(async () => ({
+        ok: true as const,
+        response: {
+          state: "sent" as const,
+          externalRef: "ext_wx_1",
+          platform: "wechat" as const,
+          messageId: "m_wx_1",
+        },
+      }));
+      const extMatched = matchProxyRoute(
+        "POST",
+        "/api/community/messages/external-send",
+        "/api/community/messages/external-send",
+      )!;
+      const extToken1 = fence.capture("bot_fenced");
+      epoch += 1;
+      const extCap1 = makeCapturedRes();
+      const handledWx = await tryHandleLocalFirstRoute({
+        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
+        res: extCap1.res as unknown as ServerResponse,
+        method: "POST",
+        pathname: "/api/community/messages/external-send",
+        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
+        matched: extMatched,
+        reg: makeReg("bot_fenced"),
+        broker: liveBroker as unknown as CredentialBroker,
+        upstream: new URL("http://127.0.0.1:1"),
+        upstreamClient: {} as never,
+        upstreamAgent: {} as never,
+        upstreamTimeoutMs: 5_000,
+        selfMachineId: "cm_1",
+        machineService: undefined,
+        selfUploads: undefined,
+        localExternalSend: localExtSendSpy,
+        emailRateLimiter: new EmailOutboundRateLimiter(),
+        botWriteFence: fence,
+        writeFenceToken: extToken1,
+        extFiltered: {
+          body: Buffer.from("{}"),
+          externalRef: "ext_wx_1",
+          text: "hi wx",
+          attachments: [],
+        },
+        emitProxyRequestObservation: vi.fn(),
+      });
+      expect(handledWx).toBe(true);
+      expect(extCap1.getStatus()).toBe(403);
+      expect(extCap1.getBody().code).toBe("bot_inactive");
+      expect(localExtSendSpy).not.toHaveBeenCalled();
+
+      // 4b. local_first email reply ref (ext_gm_*) fenced AFTER await enforceEmailPii -> 403, no sendDirect!
+      const extToken2 = fence.capture("bot_fenced");
+      let releaseExtPii!: () => void;
+      let extPiiGated = false;
+      const extCap2 = makeCapturedRes();
+      const extMailDone = tryHandleLocalFirstRoute({
+        req: { headers: { authorization: "Bearer v_tok" } } as unknown as IncomingMessage,
+        res: extCap2.res as unknown as ServerResponse,
+        method: "POST",
+        pathname: "/api/community/messages/external-send",
+        requestUrl: new URL("http://127.0.0.1/api/community/messages/external-send"),
+        matched: extMatched,
+        reg: makeReg("bot_fenced"),
+        broker: liveBroker as unknown as CredentialBroker,
+        upstream: new URL("http://127.0.0.1:1"),
+        upstreamClient: {} as never,
+        upstreamAgent: {} as never,
+        upstreamTimeoutMs: 5_000,
+        selfMachineId: "cm_1",
+        machineService: undefined,
+        selfUploads: undefined,
+        piiProxy: {
+          filterWithResult: vi.fn(async (_botId: string, text: string) => {
+            if (!extPiiGated) {
+              extPiiGated = true;
+              await new Promise<void>((resolve) => { releaseExtPii = resolve; });
+            }
+            return { text, blocked: false, triggeredFilters: [] };
+          }),
+          local: vi.fn(),
+        },
+        localExternalSend: localExtSendSpy,
+        imConnectorManager: {
+          resolveGmailConnector: () => ({
+            triggerConfig: { enabled: true, triggerId: "t1" },
+            getAccountEmail: () => "bot@example.com",
+            resolveOutboundTarget: () => ({
+              ok: true,
+              target: { to: ["a@example.com"], cc: [], bcc: [], subject: "Re: hi" },
+            }),
+            canAutoSendTo: () => true,
+            sendDirect: sendDirectSpy,
+          }),
+        } as never,
+        emailRateLimiter: new EmailOutboundRateLimiter(),
+        botWriteFence: fence,
+        writeFenceToken: extToken2,
+        extFiltered: {
+          body: Buffer.from("{}"),
+          externalRef: "ext_gm_msg123",
+          text: "reply body",
+          attachments: [],
+        },
+        emitProxyRequestObservation: vi.fn(),
+      });
+      await vi.waitFor(() => expect(releaseExtPii).toBeTypeOf("function"));
+      epoch += 1;
+      releaseExtPii();
+      expect(await extMailDone).toBe(true);
+      expect(extCap2.getStatus()).toBe(403);
+      expect(extCap2.getBody().code).toBe("bot_inactive");
+      expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 5. P1-2: Pre-switch write fence blocks ALL non-GET local_only routes (incl. body-less recover/delete/stop
+      //    and memoryCommit) while stopped, without blocking read-only GET routes.
+      const recoverSpy = vi.fn();
+      const deleteSpy = vi.fn();
+      const commitSpy = vi.fn(() => ({ no: 1, reset: false }));
+      const addedForFence = localTriggers.add("bot_fenced", {
+        name: "Stop/Delete fence",
+        intervalSec: 60,
+        source: "export default () => ({ fire: false });",
+        start: false,
+      });
+      const stoppedFence = {
+        capture: (botId: string) => ({ botId, lifecycleEpoch: epoch }),
+        check: (_t: { botId: string; lifecycleEpoch: number }, opts?: { requireNotStopped?: boolean }) =>
+          (opts?.requireNotStopped ? ("stopped" as const) : ("ok" as const)),
+      };
+      for (const [method, pathname] of [
+        ["POST", "/__alook/local/clones/Bot%230001%231111/recover"],
+        ["DELETE", "/__alook/local/clones/Bot%230001%231111"],
+        ["POST", `/__alook/local/triggers/${addedForFence.id}/stop`],
+        ["DELETE", `/__alook/local/triggers/${addedForFence.id}`],
+        ["POST", LOCAL_MEMORY_COMMIT_PATH],
+      ] as const) {
+        const blocked = runRoute({
+          method,
+          pathname,
+          payload: "",
+          agentId: "bot_fenced",
+          broker: liveBroker,
+          botWriteFence: stoppedFence,
+          memoryCommit: commitSpy,
+          clonesService: { recover: recoverSpy, delete: deleteSpy },
+        });
+        await blocked.done;
+        expect(blocked.cap.getStatus()).toBe(403);
+        expect(blocked.cap.getBody().code).toBe("bot_inactive");
+      }
+      expect(recoverSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      // Mid-body memoryCommit fence: bot stopped while streaming commit JSON -> 403, memoryCommit not called.
+      const commitMidBody = runRoute({
+        method: "POST",
+        pathname: LOCAL_MEMORY_COMMIT_PATH,
+        payload: JSON.stringify({ log: "hello", reset: false }),
+        agentId: "bot_fenced",
+        broker: liveBroker,
+        botWriteFence: fence,
+        memoryCommit: commitSpy,
+      });
+      await Promise.resolve();
+      epoch += 1;
+      commitMidBody.releaseBody();
+      await commitMidBody.done;
+      expect(commitMidBody.cap.getStatus()).toBe(403);
+      expect(commitMidBody.cap.getBody().code).toBe("bot_inactive");
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      // GET local_only route remains allowed even when stoppedFence returns "stopped".
+      const getAllowed = runRoute({
+        method: "GET",
+        pathname: "/__alook/local/triggers",
+        payload: "",
+        agentId: "bot_fenced",
+        broker: liveBroker,
+        botWriteFence: stoppedFence,
+      });
+      await getAllowed.done;
+      expect(getAllowed.cap.getStatus()).toBe(200);
+    } finally {
+      await localTriggers.stopAll();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

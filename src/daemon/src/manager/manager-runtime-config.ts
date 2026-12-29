@@ -277,8 +277,10 @@ function forceAccountRollover(
   const agent = host.state.agents[agentId];
   if (!agent || agent.resetting) return;
   host.pendingAccountRollover.delete(agentId);
-  const hadActiveWork = agent.turnActive || agent.sessionActivity?.status === "running";
-  const releasedUnread = releasePendingUnreadForRollover(host, agentId, session);
+  const hadActiveWork = agent.turnActive || agent.status === "starting" || agent.sessionActivity?.status === "running";
+  const releasedUnread =
+    releasePendingUnreadForRollover(host, agentId, session)
+    || (!owner.hasEstablished && owner.initialUnreadLaunchId !== null && owner.pendingDeliverySpans.size === 0);
   if (hadActiveWork) enqueueAccountSwitchRecoveryIfIdle(host, agentId, releasedUnread);
   void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
 }
@@ -367,11 +369,24 @@ export function prepareLocalReset(
   onResetPersisted?: () => void,
 ): () => Promise<void> {
   const owner = host.activeSpawnState.get(agentId);
-  if (!owner || !host.runtimeConfigs.has(agentId) || owner.launchIdSnapshot !== launchId || owner.superseded || host.shuttingDown) {
+  if (
+    !owner
+    || !host.runtimeConfigs.has(agentId)
+    || owner.launchIdSnapshot !== launchId
+    || owner.superseded
+    || owner.terminationSemantics !== null
+    || host.shuttingDown
+  ) {
     throw new Error("commit: the calling session is no longer current");
   }
   return async () => {
-    if (host.activeSpawnState.get(agentId) !== owner || owner.launchIdSnapshot !== launchId || owner.superseded || host.shuttingDown) {
+    if (
+      host.activeSpawnState.get(agentId) !== owner
+      || owner.launchIdSnapshot !== launchId
+      || owner.superseded
+      || owner.terminationSemantics !== null
+      || host.shuttingDown
+    ) {
       throw new Error("commit: the calling session was replaced; reset skipped");
     }
     const runtimeConfig = host.runtimeConfigs.get(agentId);

@@ -6,7 +6,8 @@ import { buildBotHostConfig } from "../clones/runtime.js";
 import type { CredentialBroker } from "../credentials/index.js";
 import type { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
 import type { Logger } from "../logger.js";
-import { UnknownRuntimeError } from "../manager/agent-router.js";
+import { UnknownBotError, UnknownRuntimeError, type AgentRouterOpts } from "../manager/agent-router.js";
+import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import {
   AgentRouter,
@@ -17,7 +18,7 @@ import {
   type UnreadDeliveryContext,
 } from "../manager/index.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
-import { DM_SERVER, parseRef } from "../server/contract.js";
+import { DM_SERVER, parseRef, type HostCommand } from "../server/contract.js";
 import type { WsControlChannel } from "../server/ws-control-channel.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 import type { MemoryReminder } from "../memory/size-reminder.js";
@@ -395,6 +396,52 @@ export function isVerifiedOwnerDmThreadRef(channelRef: string, ownerHandle: stri
   return parseRef(channelRef.trim()).channel.toLowerCase() === cleanOwner;
 }
 
+export function createSidechatWakeRouter(args: {
+  botSync: Pick<DaemonBotSyncController, "getBot" | "ensureBotRuntime" | "seedBotRuntimeFallback">;
+  localClones: Pick<LocalCloneRuntime, "wakeOrCreateSidechatClone">;
+  isOwnerDmWake: (cmd: Extract<HostCommand, { type: "agent:wake" }>) => boolean;
+}): NonNullable<AgentRouterOpts["routeWakeToClone"]> {
+  return async (cmd, checkFence) => {
+    if (!args.isOwnerDmWake(cmd)) return false;
+    const isAlive = (): boolean => {
+      const status = checkFence?.() ?? "ok";
+      if (status === "removed") throw new UnknownBotError(cmd.agentId);
+      return status === "ok";
+    };
+    if (!isAlive()) return false;
+    if (!args.botSync.getBot(cmd.agentId)?.runtime) {
+      try {
+        await args.botSync.ensureBotRuntime(cmd.agentId);
+      } catch {
+        // Fall back to sanitized cmd.config below if runtime is still absent.
+      }
+      if (!isAlive()) return false;
+      if (!args.botSync.getBot(cmd.agentId)?.runtime && cmd.config?.runtime) {
+        args.botSync.seedBotRuntimeFallback(cmd.agentId, sanitizeRemoteRuntimeConfig(cmd.config));
+      }
+    }
+    const { channelId, channel: chRef, latestSeq, channelName } = cmd.unreadNotice;
+    let routed: boolean;
+    try {
+      routed = await args.localClones.wakeOrCreateSidechatClone(
+        cmd.agentId,
+        channelId!,
+        chRef,
+        latestSeq,
+        channelName,
+      );
+    } catch (err) {
+      if (!isAlive()) return false;
+      throw err;
+    }
+    if (!routed) {
+      if (!isAlive()) return false;
+      throw new Error(`Sidechat clone unavailable for bot ${cmd.agentId}`);
+    }
+    return routed;
+  };
+}
+
 export function createDaemonRouter(args: {
   opts: Pick<
     CreateDaemonOptions,
@@ -452,6 +499,7 @@ export function createDaemonRouter(args: {
     warmExplicitModels: opts.warmExplicitModels ?? Boolean(opts.discoverModels),
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
     ...(args.routeWakeToClone ? { routeWakeToClone: args.routeWakeToClone } : {}),
+    ...(args.botSync.writeFence ? { botWriteFence: args.botSync.writeFence } : {}),
     onBeforeAgent: async (agentId, options) => {
       await args.botSync.ensureBotEnrolled(agentId);
       args.ensureAgentWorkdir?.(agentId, options?.seedMemoryMd);

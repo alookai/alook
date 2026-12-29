@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-import { prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
+import { combineAbortSignals, prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
 import { appendFallbackPathDir } from "./spawn-env.js";
 import type { ClaudeConfig } from "../contract.js";
 import type { AdapterLaunchContext } from "./adapter.js";
@@ -509,5 +509,51 @@ describe("prepareCliTransport", () => {
     expect(spawnEnv).not.toHaveProperty("Path");
     expect(injectedEnv).not.toHaveProperty("Path");
     expect(injectedEnv).not.toHaveProperty("MY_SECRET_KEY");
+  });
+
+  it("aborts before or during mkdir when abortSignal is aborted", async () => {
+    const wd = mkTmp();
+    const ac = new AbortController();
+    ac.abort();
+    const ctx = baseCtx(wd, { abortSignal: ac.signal });
+    await expect(prepareCliTransport(ctx, {}, undefined, "linux")).rejects.toThrow(/aborted/i);
+    expect(fs.existsSync(path.join(wd, ".alook"))).toBe(false);
+
+    const wd2 = mkTmp();
+    const ac2 = new AbortController();
+    const origMkdir = fs.promises.mkdir.bind(fs.promises);
+    const mkdirSpy = vi.spyOn(fs.promises, "mkdir").mockImplementationOnce(async (...args) => {
+      const res = await origMkdir(...args);
+      ac2.abort();
+      return res;
+    });
+    try {
+      await expect(
+        prepareCliTransport(baseCtx(wd2, { abortSignal: ac2.signal }), {}, undefined, "linux"),
+      ).rejects.toThrow(/aborted/i);
+      expect(fs.existsSync(path.join(wd2, ".alook", "proxy-config.json"))).toBe(false);
+    } finally {
+      mkdirSpy.mockRestore();
+    }
+  });
+
+  it("combineAbortSignals handles missing signals and propagates aborts from either signal", () => {
+    const a = new AbortController();
+    const b = new AbortController();
+    expect(combineAbortSignals(undefined, undefined)).toBeUndefined();
+    expect(combineAbortSignals(undefined, b.signal)).toBe(b.signal);
+    expect(combineAbortSignals(a.signal, undefined)).toBe(a.signal);
+
+    const both1 = combineAbortSignals(a.signal, b.signal)!;
+    expect(both1.aborted).toBe(false);
+    a.abort();
+    expect(both1.aborted).toBe(true);
+
+    const c = new AbortController();
+    const d = new AbortController();
+    const both2 = combineAbortSignals(c.signal, d.signal)!;
+    expect(both2.aborted).toBe(false);
+    d.abort();
+    expect(both2.aborted).toBe(true);
   });
 });

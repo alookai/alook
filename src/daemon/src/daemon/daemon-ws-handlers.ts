@@ -71,6 +71,16 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
         throw new Error("Daemon manager not ready for external IM delivery");
       }
       const botSync = deps.getBotSync();
+      const fence = botSync.writeFence?.capture(botId);
+      const checkImFence = (): "ok" | "stopped" => {
+        if (deps.isStopping()) throw new Error(`Bot ${botId} is not bound to this machine`);
+        if (fence && botSync.writeFence) {
+          const status = botSync.writeFence.check(fence);
+          if (status === "removed") throw new Error(`Bot ${botId} is not bound to this machine`);
+          if (status === "stopped") return "stopped";
+        }
+        return "ok";
+      };
       const skipHydration = Boolean(botSync.getBot(botId)) && hasLiveOrStartingSession(manager, botId);
       if (!skipHydration) {
         try {
@@ -79,14 +89,17 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
           if (!botSync.getBot(botId) || !manager.agentRuntimeConfig?.(botId)) throw err;
         }
       }
-      if (deps.isStopping() || !botSync.getBot(botId)) {
+      if (checkImFence() === "stopped") return;
+      if (!botSync.getBot(botId)) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
       await botSync.enrollAgent(botId);
+      if (checkImFence() === "stopped") return;
       const botMeta = botSync.getBot(botId);
-      if (deps.isStopping() || !botMeta) {
+      if (!botMeta) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
+      botSync.clearBotStopped?.(botId);
       if (
         registerInactiveBotForDelivery(
           manager,
@@ -456,15 +469,22 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (command.type !== "pii:manage") return;
     void (async () => {
       try {
+        const fence = botSync.writeFence?.capture(command.botId);
         const bots = await botSync.listMyBotsHttp(true);
         const bound = bots.some((bot) => bot.id === command.botId);
+        const fenceStatus = fence
+          ? botSync.writeFence.check(fence, { requireCached: false })
+          : "ok";
+        const result = !bound || fenceStatus === "removed"
+          ? { status: "error" as const, code: "PII_BOT_NOT_FOUND" as const }
+          : deps.isStopping() || fenceStatus === "stopped"
+            ? { status: "error" as const, code: "PII_UNAVAILABLE" as const }
+            : await localPiiStore.manage(command.botId, command.operation);
         channel.reportPiiResult({
           type: "pii_result",
           botId: command.botId,
           requestId: command.requestId,
-          result: bound
-            ? await localPiiStore.manage(command.botId, command.operation)
-            : { status: "error", code: "PII_BOT_NOT_FOUND" },
+          result,
         });
       } catch {
         channel.reportPiiResult({
@@ -493,15 +513,27 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         const requiresActive =
           command.operation.action === "runNow"
           || (command.operation.action === "setEnabled" && command.operation.enabled);
+        const fence = botSync.writeFence?.capture(command.botId);
         const bots = await botSync.listMyBotsHttp(true);
         const matched = bots.find((bot) => bot.id === command.botId);
+        const deletedMidAwait = Boolean(fence && botSync.writeFence?.wasDeletedSince?.(fence));
+        const cacheReady = botSync.isBotCacheReady?.() ?? false;
+        const fenceStatus = fence
+          ? botSync.writeFence.check(fence, { requireCached: cacheReady })
+          : "ok";
         const isInactive = matched?.isActive === false
-          || (matched?.isActive === undefined && !botSync.hasBot(command.botId));
-        const result: LocalTriggerRpcResult = !matched
+          || (matched?.isActive === undefined && !botSync.hasBot(command.botId))
+          || fenceStatus !== "ok";
+        const result: LocalTriggerRpcResult = !matched || deletedMidAwait
           ? { status: "error", code: "BOT_NOT_FOUND" }
-          : requiresActive && isInactive
-            ? { status: "error", code: "BOT_INACTIVE" }
-            : await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation);
+          : deps.isStopping()
+            ? { status: "error", code: "TRIGGER_UNAVAILABLE" }
+            : requiresActive && isInactive
+              ? { status: "error", code: "BOT_INACTIVE" }
+              : await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation);
+        if (requiresActive && result.status === "complete") {
+          botSync.clearBotStopped?.(command.botId);
+        }
         channel.reportLocalTriggersResult({
           type: "local_triggers_result",
           botId: command.botId,
@@ -586,12 +618,14 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   channel.onCommand((cmd) => {
     if (cmd.type === "machine:reset_all") {
       for (const reset of cmd.resets) {
+        botSync.clearBotStopped?.(reset.agentId);
         inboxAckBeacons.clearAgent(reset.agentId);
         void deps.getLocalClones?.()?.onBotCommand(reset.agentId, "model_switch");
       }
       return;
     }
     if (cmd.type === "agent:reset") {
+      botSync.clearBotStopped?.(cmd.agentId);
       inboxAckBeacons.clearAgent(cmd.agentId);
       recovery.bumpServerWakeEpoch(cmd.agentId);
       const current = deps.getManager?.()?.agentRuntimeConfig(cmd.agentId);
@@ -601,6 +635,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       return;
     }
     if (cmd.type === "agent:model_switch") {
+      botSync.clearBotStopped?.(cmd.agentId);
       deps.invalidateAgentUnreadBoundary(cmd.agentId, true);
       recovery.bumpServerWakeEpoch(cmd.agentId);
       void deps.getLocalClones?.()?.onBotCommand(cmd.agentId, "model_switch");
@@ -614,6 +649,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       return;
     }
     if (cmd.type === "agent:wake" || cmd.type === "agent:event") {
+      botSync.clearBotStopped?.(cmd.agentId);
       recovery.bumpServerWakeEpoch(cmd.agentId);
       return;
     }
@@ -625,6 +661,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
+      botSync.markBotStopped?.(agentId);
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
       deps.getLivenessReminder?.()?.clearAgent(agentId);
       deps.onBotStopped?.(agentId);

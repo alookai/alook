@@ -24,11 +24,9 @@ import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import {
   AgentProcessManager,
-  UnknownBotError,
   type AgentRouter,
   type SessionFactory,
 } from "../manager/index.js";
-import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
 import { MemoryReminder } from "../memory/size-reminder.js";
@@ -49,6 +47,7 @@ import {
   createDaemonManagerOptions,
   createDaemonRouter,
   createEffectiveActivitySync,
+  createSidechatWakeRouter,
   isDmThreadRef,
   isVerifiedOwnerDmThreadRef,
   startDaemonStatusWriter,
@@ -615,6 +614,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localMachineService,
     localClones: localClones.runtime,
     localTriggers,
+    botWriteFence: botSync.writeFence,
     localPiiStore,
     imConnectorManager,
     localFollowService: followSync.localFollowService,
@@ -803,38 +803,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ensureAgentWorkdir: (agentId, seedMemoryMd) =>
       ensureAgentWorkdirAndSeedMemory(workingDirectoryBase, agentId, seedMemoryMd, log),
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
-    routeWakeToClone: async (cmd) => {
-      if (!isOwnerDmWake(cmd)) return false;
-      const assertCloneWakeTargetActive = () => {
-        if (stopping) throw new Error("Daemon is stopping");
-        if (!botSync.hasBot(cmd.agentId)) throw new UnknownBotError(cmd.agentId);
-      };
-      assertCloneWakeTargetActive();
-      if (!botSync.getBot(cmd.agentId)?.runtime) {
-        try {
-          await botSync.ensureBotRuntime(cmd.agentId);
-        } catch {
-          // Fall back to sanitized cmd.config below if runtime is still absent.
-        }
-        assertCloneWakeTargetActive();
-        if (!botSync.getBot(cmd.agentId)?.runtime && cmd.config?.runtime) {
-          botSync.seedBotRuntimeFallback(cmd.agentId, sanitizeRemoteRuntimeConfig(cmd.config));
-        }
-      }
-      const { channelId, channel, latestSeq, channelName } = cmd.unreadNotice;
-      const routed = await localClones.runtime.wakeOrCreateSidechatClone(
-        cmd.agentId,
-        channelId!,
-        channel,
-        latestSeq,
-        channelName,
-      );
-      if (!routed) {
-        assertCloneWakeTargetActive();
-        throw new Error(`Sidechat clone unavailable for bot ${cmd.agentId}`);
-      }
-      return routed;
-    },
+    routeWakeToClone: createSidechatWakeRouter({
+      botSync,
+      localClones: localClones.runtime,
+      isOwnerDmWake,
+    }),
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,

@@ -2162,4 +2162,140 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       await mgr.stopAll();
     }),
   );
+
+  it(
+    "P2-3 & P1-A & P1-C: writeFence SSOT, stoppedBots clearing on IM wake, and onDeliverImEvent async fencing",
+    async () => {
+    const resumedBatches: Array<readonly string[]> = [];
+    let modelSeenGen = 1;
+    const botSync = createDaemonBotSync({
+      serverUrl: "http://daemon-bot-sync.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: taggedStubLogger(),
+      timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<typeof createTimelineRecorder>,
+      isStopping: () => false,
+      getBroker: () => null,
+      getManager: () => null,
+      getChannel: () => ({ modelSeenGeneration: () => modelSeenGen } as never),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      onBotsReady: (botIds) => {
+        resumedBatches.push([...botIds]);
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) {
+        return jsonRes({ runnerKey: "crk_im_fence" });
+      }
+      return jsonRes({
+        bots: [
+          { id: "bot-stopped", name: "Stopped", discriminator: "0001", runtime: "claude" },
+          { id: "bot-running", name: "Running", discriminator: "0002", runtime: "claude" },
+        ],
+      });
+    }));
+
+    await botSync.refreshBotCache();
+    expect(resumedBatches).toEqual([["bot-stopped", "bot-running"]]);
+
+    // 1. agent:stop -> refreshBotCache excludes bot-stopped from onBotsReady and requireNotStopped trips.
+    botSync.markBotStopped("bot-stopped");
+    await botSync.refreshBotCache();
+    expect(resumedBatches).toEqual([
+      ["bot-stopped", "bot-running"],
+      ["bot-running"],
+    ]);
+    const stoppedFence = botSync.writeFence.capture("bot-stopped");
+    expect(botSync.writeFence.check(stoppedFence, { requireNotStopped: true })).toBe("stopped");
+    expect(botSync.writeFence.check(stoppedFence, { checkModelSeen: false })).toBe("ok");
+
+    // 2. Clearing stoppedBots re-enables bot-stopped; modelSeenGen only fences when checkModelSeen=true.
+    botSync.clearBotStopped("bot-stopped");
+    modelSeenGen = 2;
+    expect(botSync.writeFence.check(stoppedFence, { checkModelSeen: true })).toBe("stopped");
+    expect(botSync.writeFence.check(stoppedFence, { checkModelSeen: false })).toBe("ok");
+    modelSeenGen = 1;
+    expect(botSync.writeFence.check(stoppedFence, { checkModelSeen: true })).toBe("ok");
+
+    // 3. wasDeletedSince distinguishes deleted vs deactivated bot:removed.
+    const preDeactivate = botSync.writeFence.capture("bot-running");
+    botSync.handleBotFrame({ type: "bot:removed", botId: "bot-running" });
+    expect(botSync.writeFence.check(preDeactivate, { requireCached: false })).toBe("removed");
+    expect(botSync.writeFence.wasDeletedSince?.(preDeactivate)).toBe(false);
+    const preDelete = botSync.writeFence.capture("bot-running");
+    botSync.handleBotFrame({ type: "bot:removed", botId: "bot-running", reason: "deleted" });
+    expect(botSync.writeFence.wasDeletedSince?.(preDelete)).toBe(true);
+    await botSync.refreshBotCache();
+    expect(resumedBatches[2]).toEqual(["bot-stopped", "bot-running"]);
+
+    // 4. P1-A & P1-C: onDeliverImEvent clears stoppedBots on legitimate wake, returns cleanly on mid-await
+    //    agent:stop, and throws not bound on mid-await bot:removed.
+    const delivered: Array<{ botId: string; text: string }> = [];
+    const fakeManager = {
+      snapshot: () => ({ agents: {} }),
+      hasLiveSession: () => false,
+      register: vi.fn(),
+      deliver: vi.fn((botId: string, msg: { text: string }) => {
+        delivered.push({ botId, text: msg.text });
+        return true;
+      }),
+    } as unknown as AgentProcessManager;
+    const imMgr = createDaemonImConnectorManager({
+      stateRootDir: "/tmp/alook-im-fence-test",
+      serverUrl: "http://daemon-bot-sync.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: taggedStubLogger(),
+      isStopping: () => false,
+      getChannel: () => null,
+      getManager: () => fakeManager,
+      getRouter: () => null,
+      getBotSync: () => botSync,
+    });
+    const deliverIm = (imMgr as unknown as {
+      opts: { onDeliverImEvent: (botId: string, line: string) => Promise<void> };
+    }).opts.onDeliverImEvent;
+
+    // 4a. Stopped BEFORE IM arrives -> external IM is a legitimate wake, delivers & clears stoppedBots.
+    botSync.markBotStopped("bot-stopped");
+    await deliverIm("bot-stopped", "[IM] wake after stop");
+    expect(delivered).toEqual([{ botId: "bot-stopped", text: "[IM] wake after stop" }]);
+    const postImFence = botSync.writeFence.capture("bot-stopped");
+    expect(botSync.writeFence.check(postImFence, { requireNotStopped: true })).toBe("ok");
+    await botSync.refreshBotCache();
+    expect(resumedBatches[3]).toEqual(["bot-stopped", "bot-running"]);
+
+    // 4b. Mid-await agent:stop during enrollAgent -> returns cleanly without delivering or clearing stoppedBots.
+    let releaseEnroll!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) {
+        return await new Promise<Response>((resolve) => { releaseEnroll = resolve; });
+      }
+      return jsonRes({
+        bots: [
+          { id: "bot-stopped", name: "Stopped", discriminator: "0001", runtime: "claude" },
+          { id: "bot-running", name: "Running", discriminator: "0002", runtime: "claude" },
+        ],
+      });
+    }));
+    const imStopP = deliverIm("bot-running", "[IM] raced by stop");
+    await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
+    botSync.markBotStopped("bot-running");
+    releaseEnroll(jsonRes({ runnerKey: "crk_raced_stop" }));
+    await expect(imStopP).resolves.toBeUndefined();
+    expect(delivered).toHaveLength(1);
+    expect(
+      botSync.writeFence.check(botSync.writeFence.capture("bot-running"), { requireNotStopped: true }),
+    ).toBe("stopped");
+
+    // 4c. Mid-await bot:removed during ensureBotRuntime -> throws not bound.
+    let releaseBots!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(async () => await new Promise<Response>((resolve) => { releaseBots = resolve; })));
+    emitBotAdded(botSync, "bot-rm-im", "RmIm", "0009");
+    const imRmP = deliverIm("bot-rm-im", "[IM] raced by remove");
+    await vi.waitFor(() => expect(releaseBots).toBeTypeOf("function"));
+    botSync.handleBotFrame({ type: "bot:removed", botId: "bot-rm-im" });
+    releaseBots(jsonRes({ bots: [{ id: "bot-rm-im", name: "RmIm", discriminator: "0009", runtime: "claude" }] }));
+    await expect(imRmP).rejects.toThrow(/not bound to this machine/);
+  });
 });

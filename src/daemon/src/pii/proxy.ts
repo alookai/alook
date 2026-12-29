@@ -280,10 +280,12 @@ export async function handleLocalPii(
   botId: string,
   pii?: PiiProxy,
   log?: PiiLogSink,
+  assertWriteAlive?: () => boolean,
 ): Promise<void> {
   try {
     if (!pii) throw new PiiError("PII_UNAVAILABLE");
     const input = request.method === "GET" ? { action: "list" } : await readJson(request);
+    if (request.method !== "GET" && assertWriteAlive && !assertWriteAlive()) return;
     const parsed = PiiLocalRequestSchema.safeParse(input);
     if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
     const snapshot = await pii.local(botId, parsed.data);

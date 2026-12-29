@@ -412,6 +412,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     // standing/system prompt is separate: it reaches Codex via the
     // core-materialized AGENTS.md, auto-read from cwd.)
     queueMicrotask(() => {
+      if (ctx.abortSignal?.aborted) return;
       proc.stdin?.write(
         jsonRpcRequest(
           "initialize",

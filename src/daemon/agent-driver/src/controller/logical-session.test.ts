@@ -2434,7 +2434,11 @@ describe("logical-session terminal facts", () => {
     const starting = session.start(userMsg("one"));
     await Promise.resolve();
     await expect(session.stop(OWNER_STOP)).resolves.toMatchObject({ status: "accepted" });
-    await expect(session.closed).resolves.toMatchObject({ outcome: "stopped" });
+    // ProcessLane.stop() waits for in-flight spawnPromise (P1-6), so an unresolved spawnGate past the stop
+    // deadline reports forced while still killing the late child once spawn settles.
+    await expect(session.closed).resolves.toMatchObject({
+      outcome: backend === "claude" ? "forced" : "stopped",
+    });
     gate.resolve();
     await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
     if (backend === "pi") expect(driver.sdkHandle!.dispose).toHaveBeenCalledOnce();
@@ -3026,5 +3030,22 @@ describe("LogicalAgentSession generic transient cold-start retry", () => {
     expect(await starting).toEqual({ status: "rejected", reason: "closed" });
     expect(Date.now() - startedAt).toBeLessThan(2_000);
     expect(cancelledLanes).toHaveLength(1);
+  });
+
+  it("aborts openLane launchCtx.abortSignal on stop() and settles cleanly when openLane rejects", async () => {
+    let openSignal: AbortSignal | undefined;
+    let rejectOpen!: (err: Error) => void;
+    const { session, driver } = makeSession("claude");
+    driver.openLane = async (ctx) => {
+      openSignal = ctx.abortSignal;
+      return await new Promise((_, reject) => { rejectOpen = reject; });
+    };
+    const starting = session.start(userMsg("abort-open"));
+    await vi.waitFor(() => expect(openSignal).toBeDefined());
+    const stopP = session.stop(OWNER_STOP);
+    expect(openSignal?.aborted).toBe(true);
+    rejectOpen(Object.assign(new Error("CLI transport preparation aborted"), { code: "ABORT_ERR" }));
+    await expect(stopP).resolves.toMatchObject({ status: "accepted" });
+    await expect(starting).resolves.toEqual({ status: "rejected", reason: "closed" });
   });
 });

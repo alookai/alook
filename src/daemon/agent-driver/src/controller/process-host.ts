@@ -20,6 +20,7 @@ import type {
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
 } from "../contract.js";
+import { combineAbortSignals } from "../internal/cli-transport.js";
 import { killProcessTree, SESSION_STOP_GRACE_MS } from "../internal/kill-tree.js";
 
 const DEFAULT_PROMPT_ADMISSION_TIMEOUT_MS = 60_000;
@@ -57,11 +58,13 @@ export interface ProcessAdapterPrimitives<Id extends string, Config> {
 
 export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendConfig> implements RuntimeLane {
   private readonly events = new EventEmitter();
+  private readonly spawnAbort = new AbortController();
   private process: SpawnedProcessHandle | null = null;
   private started = false;
   private requestedStopReason?: string;
   private admissionSequence = 0;
   private activeTerminalReceipt?: string;
+  private spawnPromise?: Promise<SpawnedProcess>;
   private stopPromise?: Promise<void>;
   private pendingInterrupt?: PendingInterrupt;
   private pendingPromptAdmission?: {
@@ -103,25 +106,43 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       return { ok: false, reason: "runtime_error", error: "runtime session already started" };
     }
     this.started = true;
+    if (this.requestedStopReason) {
+      return { ok: false, reason: "closed", error: "runtime lane stopped before spawn" };
+    }
     const launchCtx: AdapterLaunchContext<Id, Config> = {
       ...this.ctx,
       prompt: input.text,
       config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
+      abortSignal: combineAbortSignals(this.ctx.abortSignal, this.spawnAbort.signal),
     };
     const pendingAuthority = !input.terminalOwner && this.requiresAuthoritativeOwner()
       ? this.admitPrompt(undefined, `${this.driver.id}:process:${this.ctx.launchId}`)
       : undefined;
     let spawned: SpawnedProcess;
+    let spawnPromise: Promise<SpawnedProcess> | undefined;
     try {
-      spawned = await this.driver.spawn(launchCtx);
+      spawnPromise = this.driver.spawn(launchCtx).then((result) => {
+        this.process = result.process;
+        this.attachProcess(result.process);
+        return result;
+      });
+      this.spawnPromise = spawnPromise;
+      spawned = await spawnPromise;
     } catch (error) {
+      if (this.requestedStopReason) {
+        return { ok: false, reason: "closed", error: "runtime lane stopped during spawn" };
+      }
       this.settlePendingInterrupt(false);
       this.settlePendingPrompt({ ok: false, reason: "runtime_error", error: String(error) });
       throw error;
+    } finally {
+      if (spawnPromise && this.spawnPromise === spawnPromise) this.spawnPromise = undefined;
     }
     const { process: proc } = spawned;
-    this.process = proc;
-    this.attachProcess(proc);
+    if (this.requestedStopReason) {
+      await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 }).catch(() => {});
+      return { ok: false, reason: "closed", error: "runtime lane stopped during spawn" };
+    }
     this.dispatchPendingInterrupt(proc);
     this.armPendingPromptTimeout();
     if (this.driver.execution.lifetime === "session" && !this.writableStdin(proc)) {
@@ -221,17 +242,19 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
   }
 
   stop(opts: LaneStopInput = {}): Promise<void> {
+    this.requestedStopReason ??= opts.reason ?? "requested_stop";
+    this.spawnAbort.abort();
     this.settlePendingInterrupt(false);
     this.settlePendingPrompt({ ok: false, reason: "closed", error: "runtime lane stopped before command admission" });
-    if (!this.process) return Promise.resolve();
+    if (!this.process && !this.spawnPromise) return Promise.resolve();
     this.stopPromise ??= this.stopProcess(opts);
     return this.stopPromise;
   }
 
   private async stopProcess(opts: LaneStopInput): Promise<void> {
+    await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
     if (!proc) return;
-    this.requestedStopReason = opts?.reason;
     const pid = proc.pid;
     if (pid) {
       await killProcessTree(pid, { graceMs: opts?.forceAfterMs ?? SESSION_STOP_GRACE_MS });

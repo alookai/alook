@@ -1354,6 +1354,9 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
     let releaseStopHold!: () => void;
     const stopHoldGate = new Promise<void>((r) => { releaseStopHold = r; });
     let stopHoldEntered = false;
+    let releaseCommitStop!: () => void;
+    const commitStopGate = new Promise<void>((r) => { releaseCommitStop = r; });
+    let commitStopEntered = false;
 
     const h = createHarness({
       runtimes: {
@@ -1363,6 +1366,9 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
         bot_throw_int: "agy",
         bot_undef_int: "agy",
         bot_driver_stopping: "agy",
+        bot_starting_nonunread: "agy",
+        bot_starting_unread: "agy",
+        bot_commit_stop: "agy",
       },
       active: { agy: "acc_1" },
       extra: {
@@ -1390,6 +1396,14 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
           s.stop = async (req) => {
             stopHoldEntered = true;
             await stopHoldGate;
+            return origStop(req);
+          };
+        }
+        if (agentId === "bot_commit_stop") {
+          const origStop = s.stop.bind(s);
+          s.stop = async (req) => {
+            commitStopEntered = true;
+            await commitStopGate;
             return origStop(req);
           };
         }
@@ -1488,6 +1502,66 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       dsSession.snapshot = () => ({ ...origSnap(), state: "stopping" });
       await new Promise((r) => setTimeout(r, 60));
       expect(starts.filter((x) => x.id === "bot_driver_stopping")).toHaveLength(1);
+
+      // (f) P2-4: forceAccountRollover while status==="starting" with a non-unread initial message
+      //     (e.g. schedule/local trigger) classifies hadActiveWork=true and enqueues recovery on new account.
+      h.mgr.register("bot_starting_nonunread", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_starting_nonunread", { id: "sched-1", text: "scheduled cron task" });
+      await vi.waitFor(() => expect(h.sessions.bot_starting_nonunread).toHaveLength(1));
+      expect(h.mgr.snapshot().agents.bot_starting_nonunread.status).toBe("starting");
+
+      h.active.agy = "acc_8";
+      await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 25 });
+      await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_starting_nonunread")).toHaveLength(2));
+      expect(starts.filter((x) => x.id === "bot_starting_nonunread")[1]).toEqual(expect.objectContaining({
+        id: "bot_starting_nonunread",
+        pinned: "acc_8",
+        text: expect.stringContaining("interrupted (account_switch)"),
+      }));
+
+      // (g) P2-4: forceAccountRollover while status==="starting" with an initialUnreadLaunchId and no
+      //     pendingDeliverySpans yet (async prepareUnreadDelivery window) treats releasedUnread=true so it
+      //     does NOT enqueue a duplicate synthetic account_switch recovery message.
+      h.mgr.register("bot_starting_unread", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        launchId: "launch_start_unread",
+      });
+      h.mgr.deliver("bot_starting_unread", {
+        id: "w-start-unread-1",
+        text: "initial unread wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch_start_unread",
+      });
+      await vi.waitFor(() => expect(h.sessions.bot_starting_unread).toHaveLength(1));
+      expect(h.mgr.snapshot().agents.bot_starting_unread.status).toBe("starting");
+
+      h.active.agy = "acc_9";
+      await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 25 });
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_starting_unread.status).toBe("idle"));
+      await new Promise((r) => setTimeout(r, 40));
+      expect(starts.filter((x) => x.id === "bot_starting_unread")).toHaveLength(1);
+
+      // (h) P2-5: prepareLocalReset rejects synchronously AND inside returned async callback when
+      //     owner.terminationSemantics !== null (mid-stop local commit reset must not respawn stopped bot).
+      h.mgr.register("bot_commit_stop", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "agy" }),
+        launchId: "launch_commit_stop",
+      });
+      h.mgr.deliver("bot_commit_stop", { id: "cs-1", text: "commit turn" });
+      await vi.waitFor(() => expect(h.sessions.bot_commit_stop).toHaveLength(1));
+      h.sessions.bot_commit_stop[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_commit_stop.turnId).toBe("test-turn"));
+
+      const resetFn = h.mgr.prepareLocalReset("bot_commit_stop", "launch_commit_stop");
+      const stopCommitP = h.mgr.stop("bot_commit_stop");
+      await vi.waitFor(() => expect(commitStopEntered).toBe(true));
+      expect(() => h.mgr.prepareLocalReset("bot_commit_stop", "launch_commit_stop")).toThrow(
+        /no longer current/,
+      );
+      await expect(resetFn()).rejects.toThrow(/reset skipped/);
+      releaseCommitStop();
+      await stopCommitP;
+      expect(starts.filter((x) => x.id === "bot_commit_stop")).toHaveLength(1);
     } finally {
       await h.mgr.stopAll().catch(() => {});
     }

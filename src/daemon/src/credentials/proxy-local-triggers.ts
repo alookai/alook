@@ -15,6 +15,7 @@ export interface LocalTriggersRouteContext {
   matched: MatchedProxyRoute;
   reg: InternalRegistration;
   localTriggers: LocalTriggerManager | undefined;
+  assertWriteAlive?: () => boolean;
 }
 
 const BODY_ERRORS = {
@@ -42,7 +43,7 @@ function opt<T extends "boolean" | "number" | "string">(
 }
 
 export async function handleLocalTriggersRoute(ctx: LocalTriggersRouteContext): Promise<void> {
-  const { req, res, requestUrl, matched, reg, localTriggers } = ctx;
+  const { req, res, requestUrl, matched, reg, localTriggers, assertWriteAlive } = ctx;
   if (!localTriggers) {
     req.resume();
     return writeJson(res, 503, { error: "Local triggers service unavailable", code: "trigger_unavailable" });
@@ -64,6 +65,7 @@ export async function handleLocalTriggersRoute(ctx: LocalTriggersRouteContext): 
     if (route === "local.triggers.delete") return noBody(200, await localTriggers.delete(reg.agentId, id));
 
     const b = await readJsonBody(req, route === "local.triggers.start" || route === "local.triggers.test");
+    if (assertWriteAlive && !assertWriteAlive()) return;
     if (route === "local.triggers.add") {
       return writeJson(res, 201, {
         trigger: localTriggers.add(reg.agentId, {

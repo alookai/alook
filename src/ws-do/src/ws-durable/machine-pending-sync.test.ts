@@ -91,6 +91,11 @@ const PRESERVE_EXISTING_FLAGS = {
   preserveExistingContextUsage: true,
 }
 
+const PRESERVE_IDLE_FLAGS = {
+  preserveExistingClones: "idle_only",
+  preserveExistingContextUsage: true,
+}
+
 function mockNonRuntime503() {
   mockStubFetch.mockImplementation(async (req: Request) => {
     if (new URL(req.url).pathname === "/owned-bot-runtime") {
@@ -571,7 +576,7 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
       op?: string
       bots?: Array<{
         botId: string
-        preserveExistingClones?: boolean
+        preserveExistingClones?: boolean | "idle_only"
         preserveExistingContextUsage?: boolean
       }>
     }> = []
@@ -618,12 +623,12 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
         bots: [
           expect.objectContaining({
             botId: "bot-1",
-            ...PRESERVE_EXISTING_FLAGS,
+            ...PRESERVE_IDLE_FLAGS,
           }),
         ],
       }))
 
-      // Steady-state ready#3 preserves clones & context.
+      // Steady-state ready#3 preserves idle clones & context.
       runtimeBodies.length = 0
       await sendWsJson(durable, ws2, makeReadyFrame({ runningAgents: [], daemonVersion: "0.2.0" }))
       expect(runtimeBodies[0]).toEqual(expect.objectContaining({
@@ -631,7 +636,7 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
         bots: [
           expect.objectContaining({
             botId: "bot-1",
-            ...PRESERVE_EXISTING_FLAGS,
+            ...PRESERVE_IDLE_FLAGS,
           }),
         ],
       }))
@@ -671,7 +676,10 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
       }))
       await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-active"], daemonVersion: "0.2.0" }))
       expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-active")).toMatchObject(PRESERVE_EXISTING_FLAGS)
-      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject(PRESERVE_EXISTING_FLAGS)
+      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject({
+        preserveExistingClones: false,
+        preserveExistingContextUsage: false,
+      })
 
       runtimeBodies.length = 0
       failRuntime = false
@@ -709,8 +717,8 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
       await sendAgentActivity(wokenDo, wokenWs, "bot-active", "idle")
       runtimeBodies.length = 0
       await sendWsJson(wokenDo, wokenWs, makeReadyFrame({ runningAgents: [], daemonVersion: "0.2.0" }))
-      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-active")).toMatchObject(PRESERVE_EXISTING_FLAGS)
-      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject(PRESERVE_EXISTING_FLAGS)
+      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-active")).toMatchObject(PRESERVE_IDLE_FLAGS)
+      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject(PRESERVE_IDLE_FLAGS)
     }
   })
 

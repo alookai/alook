@@ -5,6 +5,7 @@ import type {
   AdapterEvent, AdapterLaunchContext, LaneAdmission, LaneInterruptInput, LaneSendInput,
   LaneStartInput, LaneStopInput, RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "../../internal/adapter.js";
+import { combineAbortSignals } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { createDurableEventState, fetchHistoryPages, processDurableEvent, type DurableEventHost } from "./service-durable-events.js";
@@ -41,6 +42,7 @@ type ServiceLaneBridge = ServiceTransportConfig & CompatibilityProbeHost & Sessi
 
 export class OpenCodeServiceLane implements RuntimeLane {
   protected readonly events = new EventEmitter();
+  private readonly spawnAbort = new AbortController();
   private readonly fetchFn: typeof fetch;
   private readonly password: string;
   private readonly requestControllers = new Set<AbortController>();
@@ -138,6 +140,7 @@ export class OpenCodeServiceLane implements RuntimeLane {
 
   stop(input: LaneStopInput = {}): Promise<void> {
     this.requestedStopReason ??= input.reason ?? "requested_stop";
+    this.spawnAbort.abort();
     this.ready = false;
     this.stopping = true;
     this.activeRoot = null;
@@ -324,7 +327,10 @@ export class OpenCodeServiceLane implements RuntimeLane {
       activePollMs: this.options.activePollMs ?? ACTIVE_POLL_MS,
       workingDirectory: this.ctx.workingDirectory,
       factory: this.factory,
-      ctx: this.ctx,
+      ctx: {
+        ...this.ctx,
+        abortSignal: combineAbortSignals(this.ctx.abortSignal, this.spawnAbort.signal),
+      },
       options: this.options,
       processState: this.processState,
       durableState: this.durableState,

@@ -18,7 +18,11 @@ import {
   mockStubFetch,
   resetHarness,
 } from "./test-harness"
-import { broadcastWakeTyping } from "./machine-wake-typing"
+import {
+  broadcastWakeTyping,
+  getWakeTypingSeq,
+  reconcileWakeTypingFromReady,
+} from "./machine-wake-typing"
 import { sendPresenceSnapshot } from "./presence-typing"
 import { broadcastBotStatusUpdate, broadcastBotStatusUpdates, filterPresenceSnapshotBots } from "./ws-actor-egress"
 
@@ -751,24 +755,19 @@ describe("Hide My Bots WS-DO security regression suite", () => {
         await sendActivity({ state: "idle", mainState: "idle" })
         expect(readStops()).toEqual([])
 
-        // 6. /force-close revokes/closes sockets BEFORE emitStop D1 await and emits fail-closed TYPING_STOP.
+        // 6. /force-close revokes/closes sockets and emits fail-closed TYPING_STOP via cached route with 0 D1 calls.
         await sendWake("ch_force_closed")
         await sendWake("gdm_hidden_no_owner")
         await sendActivity({ state: "running", mainState: "running" })
         dispatches.length = 0
-        let releaseForceCloseLookup!: (v: Map<string, string | null>) => void
-        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
-          () => new Promise<Map<string, string | null>>((resolve) => { releaseForceCloseLookup = resolve }),
-        )
-        const forceCloseP = durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
-        await vi.waitFor(() => expect(releaseForceCloseLookup).toBeTypeOf("function"))
+        mockResolveHiddenBotChannelKeys.mockClear()
+        await durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
         expect(machineWs.close).toHaveBeenCalledWith(1008, "Revoked")
         expect((machineWs.deserializeAttachment() as { authenticated?: boolean }).authenticated).toBe(false)
+        expect(mockResolveHiddenBotChannelKeys).not.toHaveBeenCalled()
         const concurrentWakeResp = await sendWake("ch_concurrent_after_revoke")
         expect(concurrentWakeResp.status).toBe(200)
         await expect(concurrentWakeResp.json()).resolves.toEqual({ attempted: 0, sent: 0 })
-        releaseForceCloseLookup(new Map<string, string | null>([["bot_1\u0000gdm_hidden_no_owner", null]]))
-        await forceCloseP
         expect(readStops()).toEqual([{
           doName: "room:channel:ch_force_closed",
           url: "http://internal/room/typing",
@@ -809,13 +808,21 @@ describe("Hide My Bots WS-DO security regression suite", () => {
           },
         }])
 
-        // 8. Transient D1 failure during TYPING_STOP target resolution is swallowed non-fatally.
-        await sendWake("ch_stop_err")
+        // 8. TYPING_STOP uses cached route and succeeds even if D1 is unavailable.
+        await sendWake("ch_stop_cached")
         await sendActivity({ state: "running", mainState: "running" })
-        mockResolveHiddenBotChannelKeys.mockRejectedValueOnce(new Error("d1 transient"))
+        mockResolveHiddenBotChannelKeys.mockClear()
         dispatches.length = 0
         await expect(sendActivity({ state: "idle", mainState: "idle" })).resolves.toBeUndefined()
-        expect(readStops()).toEqual([])
+        expect(mockResolveHiddenBotChannelKeys).not.toHaveBeenCalled()
+        expect(readStops()).toEqual([{
+          doName: "room:channel:ch_stop_cached",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_stop_cached", userId: "bot_1" },
+          },
+        }])
       } finally {
         vi.useRealTimers()
       }
@@ -906,28 +913,82 @@ describe("Hide My Bots WS-DO security regression suite", () => {
         env.WS_DO.get = origGet
       }
 
-      // (c) Slow Turn-1 emitStop does NOT cancel a newer Turn-2 wake's TYPING_START.
+      // (c) Turn-2 wake re-tracks the channel cleanly even if Turn-1 stop is in flight on typingFanoutChains.
       {
         const { dispatches: cDispatches, restore: restoreC } = spyWsDoDispatches(env)
         mockResolveHiddenBotChannelKeys.mockResolvedValue(new Map())
         await sendWake("ch_turn_overlap")
         await sendActivity("running")
         cDispatches.length = 0
-        let releaseTurn1StopLookup!: (val: Map<string, string | null>) => void
-        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
-          () => new Promise<Map<string, string | null>>((resolve) => { releaseTurn1StopLookup = resolve }),
-        )
-        const turn1StopP = sendActivity("idle")
-        await vi.waitFor(() => expect(releaseTurn1StopLookup).toBeTypeOf("function"))
-
-        // Turn 2 wakes the same channel while Turn 1's stop D1 lookup is still in flight.
+        await sendActivity("idle")
         await sendWake("ch_turn_overlap")
-        expect(cDispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_START))).toBe(true)
-
-        releaseTurn1StopLookup(new Map())
-        await turn1StopP
-        expect(cDispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_STOP))).toBe(false)
+        const types = cDispatches
+          .filter((d) => d.url.endsWith("/room/typing"))
+          .map((d) => (JSON.parse(d.body) as { event?: { type?: string } }).event?.type)
+        expect(types).toEqual([WS_EVENTS.TYPING_STOP, WS_EVENTS.TYPING_START])
         restoreC()
+      }
+
+      // (d) P2-1 (both halves): lastReadyReconcile fences stale in-flight wake (wakeSeq <= maxWakeSeq,
+      //     even when !store.bots.has(bot)) without falsely dropping a newer in-flight wake (wakeSeq > maxWakeSeq).
+      {
+        const wsDoCtx = makeWsDoContext(durable, env)
+        const { dispatches: dDispatches, restore: restoreD } = spyWsDoDispatches(env)
+        // Half 1: bot_stale not in store.bots yet; wakeSeq <= maxWakeSeq resolves after ready reconcile -> suppressed!
+        let releaseStale!: (val: Map<string, string | null>) => void
+        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+          () => new Promise<Map<string, string | null>>((resolve) => { releaseStale = resolve }),
+        )
+        const staleWakeP = broadcastWakeTyping(wsDoCtx, [
+          { type: "agent:wake", agentId: "bot_stale", unreadNotice: { channelId: "ch_stale_inflight" } },
+        ])
+        await vi.waitFor(() => expect(releaseStale).toBeTypeOf("function"))
+        const staleReadySeq = getWakeTypingSeq((durable as unknown as { ctx: DurableObjectState }).ctx)
+        await reconcileWakeTypingFromReady(wsDoCtx, {
+          runningAgents: [],
+          runningMainAgents: [],
+          maxWakeSeq: staleReadySeq,
+        })
+        releaseStale(new Map())
+        await staleWakeP
+        expect(dDispatches.some((d) => d.body.includes("ch_stale_inflight"))).toBe(false)
+
+        // Half 2: bot_newer has ch_old (<= readySeq); ch_newer (> readySeq) is in-flight during ready reconcile ->
+        // ch_old receives TYPING_STOP while ch_newer is NOT dropped and still emits TYPING_START!
+        dDispatches.length = 0
+        mockResolveHiddenBotChannelKeys.mockResolvedValueOnce(new Map())
+        await broadcastWakeTyping(wsDoCtx, [
+          { type: "agent:wake", agentId: "bot_newer", unreadNotice: { channelId: "ch_old_tracked" } },
+        ])
+        const newerReadySeq = getWakeTypingSeq((durable as unknown as { ctx: DurableObjectState }).ctx)
+        dDispatches.length = 0
+        let releaseNewer!: (val: Map<string, string | null>) => void
+        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+          () => new Promise<Map<string, string | null>>((resolve) => { releaseNewer = resolve }),
+        )
+        const newerWakeP = broadcastWakeTyping(wsDoCtx, [
+          { type: "agent:wake", agentId: "bot_newer", unreadNotice: { channelId: "ch_newer_inflight" } },
+        ])
+        await vi.waitFor(() => expect(releaseNewer).toBeTypeOf("function"))
+        await reconcileWakeTypingFromReady(wsDoCtx, {
+          runningAgents: [],
+          runningMainAgents: [],
+          maxWakeSeq: newerReadySeq,
+        })
+        releaseNewer(new Map())
+        await newerWakeP
+        const newerEvents = dDispatches
+          .filter((d) => d.url.endsWith("/room/typing"))
+          .map((d) => (JSON.parse(d.body) as { event?: { type?: string; channelId?: string } }).event)
+        expect(newerEvents).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.TYPING_STOP,
+          channelId: "ch_old_tracked",
+        }))
+        expect(newerEvents).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.TYPING_START,
+          channelId: "ch_newer_inflight",
+        }))
+        restoreD()
       }
     },
   )
@@ -1026,6 +1087,60 @@ describe("Hide My Bots WS-DO security regression suite", () => {
             JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle", mainState: "idle" }),
           )
           assertRoutedTyping(WS_EVENTS.TYPING_STOP)
+
+          // P2-1 (R2 cached-route SSOT): even AFTER real softDeleteBot removes memberships/bindings in SQLite,
+          // bot:removed and force-close deliver TYPING_STOP via cached channel_room / owner_unicast routes with 0 D1 calls!
+          await sendWake("ch_hidden_srv")
+          await sendWake("ch_open_srv")
+          await sendWake("gdm_nonfriend")
+          await sendWake("gdm_no_owner")
+          dispatches.length = 0
+          const deleted = await realDb.queries.communityBot.softDeleteBot(migrated.db, "bot_1", "owner_u")
+          expect(deleted).toBe(true)
+          mockResolveHiddenBotChannelKeys.mockClear()
+          await durable.fetch(new Request("http://internal/push", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type: "bot:removed", botId: "bot_1", reason: "deleted" }),
+          }))
+          expect(mockResolveHiddenBotChannelKeys).not.toHaveBeenCalled()
+          assertRoutedTyping(WS_EVENTS.TYPING_STOP)
+
+          // Same guarantee for /force-close (machine deletion) after real softDeleteBot of a second bot!
+          migrated.sqlite.exec(`
+            INSERT INTO user (id, name, email, isBot, ownerUserId, deletedAt, discriminator) VALUES
+              ('bot_2', 'Stealth2', 'bot2@t.test', 1, 'owner_u', NULL, '6012');
+            INSERT INTO community_server_member (
+              id, server_id, user_id, role, hide_my_bots,
+              allow_bot_in_private_without_owner, bot_access_mode, joined_at
+            ) VALUES
+              ('sm_hb2', 'srv_hidden', 'bot_2', 'member', 1, 0, 'read_write', '${stamp}'),
+              ('sm_ob2', 'srv_open', 'bot_2', 'member', 0, 0, 'read_write', '${stamp}');
+          `)
+          const sendWake2 = (channelId: string) =>
+            durable.fetch(new Request("http://internal/forward-agent-wake", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                type: "agent:wake",
+                agentId: "bot_2",
+                config: { agentName: "Stealth2", agentHandle: "@Stealth2#6012" },
+                unreadNotice: { channelId },
+              }),
+            }))
+          await sendWake2("ch_hidden_srv")
+          await sendWake2("ch_open_srv")
+          dispatches.length = 0
+          expect(await realDb.queries.communityBot.softDeleteBot(migrated.db, "bot_2", "owner_u")).toBe(true)
+          mockResolveHiddenBotChannelKeys.mockClear()
+          await durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+          expect(mockResolveHiddenBotChannelKeys).not.toHaveBeenCalled()
+          const fcStops = dispatches.filter((d) => d.body.includes(WS_EVENTS.TYPING_STOP))
+          expect(fcStops.some((d) => d.doName === "room:channel:ch_open_srv" && d.body.includes("bot_2"))).toBe(true)
+          expect(fcStops.some((d) => d.doName === "room:channel:ch_hidden_srv")).toBe(false)
+          expect(fcStops.some((d) =>
+            d.doName === "user:owner_u" && d.body.includes("ch_hidden_srv") && d.body.includes("bot_2"),
+          )).toBe(true)
         } finally {
           restore()
         }

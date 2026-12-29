@@ -255,7 +255,7 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
   }),
   ...sites("src/ws-do/src/ws-durable/machine-wake-typing.ts", {
     "broadcastWakeTyping#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
-    "emitStop#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
+    "emitStop#deliverWakeTyping": s(["arg:deliverWakeTyping:stop"]),
     "deliverWakeTyping#typing-start-emit": s([]),
     "deliverWakeTyping#room-typing-fetch": s([]),
   }),
@@ -328,7 +328,7 @@ export const BOT_WAKE_GATE_GUARD_RULES: readonly BotWakeGateGuardRule[] = [
     "call:resolveWakeTypingTargets",
   ]),
   gate("src/ws-do/src/ws-durable/machine-wake-typing.ts", "emitStop", [
-    "call:resolveWakeTypingTargets",
+    "call:isTracked", "arg:deliverWakeTyping:stop",
   ]),
   gate("src/api/src/services/webhooks/bot-webhook-ingest.ts", "ingestBotWebhookInner", [
     "call:hashBotWebhookToken", "call:getBotWebhookByTokenHash", "cond:enabled",

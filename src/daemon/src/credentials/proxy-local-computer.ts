@@ -517,6 +517,7 @@ export async function handleLocalComputerRoute(
     onOpTelemetry?: (event: DaemonOpEvent) => void;
     log?: PiiLogSink;
     onPiiError?: (error: unknown) => void;
+    assertWriteAlive?: () => boolean;
   },
 ): Promise<void> {
   const fail = (status: number, code: string, error: string, extra?: Record<string, unknown>) =>
@@ -536,6 +537,7 @@ export async function handleLocalComputerRoute(
 
   const raw = await readBoundedRawBody(req, LOCAL_COMPUTER_BODY_MAX_BYTES);
   if (res.destroyed || res.writableEnded) return;
+  if (deps?.assertWriteAlive && !deps.assertWriteAlive()) return;
   if (!raw.ok) {
     if (raw.reason === "too_large") fail(413, "invalid_argument", "Computer command payload exceeds size limit.");
     return;
@@ -567,6 +569,7 @@ export async function handleLocalComputerRoute(
           return;
         }
       }
+      if (deps.assertWriteAlive && !deps.assertWriteAlive()) return;
     }
     if (!deps?.remoteTunnel) return fail(503, "tunnel_unavailable", "remote machine E2EE tunnel unavailable");
 

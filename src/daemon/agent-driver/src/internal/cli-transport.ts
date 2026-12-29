@@ -76,6 +76,12 @@ const DEFAULT_CLI_CONFIG: CliTransportConfig = {
   stateDirName: ".alook",
 };
 
+export function combineAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return AbortSignal.any([a, b]);
+}
+
 /**
  * Prepare the launch transport for a runtime child process.
  *
@@ -111,8 +117,14 @@ export async function prepareCliTransport(
   cli: CliTransportConfig = DEFAULT_CLI_CONFIG,
   platform: NodeJS.Platform = process.platform,
 ): Promise<PreparedCliTransport> {
+  if (ctx.abortSignal?.aborted) {
+    throw Object.assign(new Error("CLI transport preparation aborted"), { code: "ABORT_ERR" });
+  }
   const stateDir = resolveTransportStateDir(ctx, cli);
   await fs.promises.mkdir(stateDir, { recursive: true });
+  if (ctx.abortSignal?.aborted) {
+    throw Object.assign(new Error("CLI transport preparation aborted"), { code: "ABORT_ERR" });
+  }
   assertNonSymlinkDir(stateDir);
   const hostCliPath = cli.hostCliPath ?? ctx.prepared.executablePath;
   const resource = ctx.prepared.environmentLayers;

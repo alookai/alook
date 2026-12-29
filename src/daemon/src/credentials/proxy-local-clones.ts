@@ -303,8 +303,9 @@ export async function handleClonesManageRoute(params: {
   matched: MatchedProxyRoute;
   reg: InternalRegistration;
   clonesService?: LocalCloneRuntime;
+  assertWriteAlive?: () => boolean;
 }): Promise<void> {
-  const { req, res, method, requestUrl, matched, reg, clonesService } = params;
+  const { req, res, method, requestUrl, matched, reg, clonesService, assertWriteAlive } = params;
   const rawMachine = requestUrl.searchParams.get("machine")?.trim();
   if (rawMachine !== undefined && rawMachine !== "self") {
     req.resume();
@@ -323,6 +324,7 @@ export async function handleClonesManageRoute(params: {
   const isCreate = matched.spec.id === "local.clones.create" && method === "POST";
   const body = isCreate ? await readStrictJsonObject(req, res) : (req.resume(), undefined);
   if (isCreate && !body) return;
+  if (isCreate && assertWriteAlive && !assertWriteAlive()) return;
   try {
     switch (matched.spec.id) {
       case "local.clones.list":
@@ -382,13 +384,25 @@ export async function handleClonesChatRoute(params: {
   reg: InternalRegistration;
   clonesService?: LocalCloneRuntime;
   pullSendAlignmentGuard: PullSendAlignmentGuard;
+  assertWriteAlive?: () => boolean;
 }): Promise<void> {
-  const { req, res, method, requestUrl, matched, reg, clonesService, pullSendAlignmentGuard } = params;
+  const {
+    req,
+    res,
+    method,
+    requestUrl,
+    matched,
+    reg,
+    clonesService,
+    pullSendAlignmentGuard,
+    assertWriteAlive,
+  } = params;
   const sender = reg.clone ? { isMain: false, cloneHandle: reg.clone.cloneHandle } : { isMain: true };
 
   if (matched.spec.id === "local.clones.messages" && method === "POST") {
     const body = await readStrictJsonObject(req, res, LOCAL_CLONES_CHAT_HTTP_MAX_BYTES);
     if (!body) return;
+    if (assertWriteAlive && !assertWriteAlive()) return;
     const target = parseLocalClonesThread(typeof body.channel === "string" ? body.channel : "");
     if (!target.ok) {
       writeJson(res, target.status, {
@@ -445,6 +459,7 @@ export async function handleClonesChatRoute(params: {
     const actorKey = localAlignmentActorKey(reg);
     await pullSendAlignmentGuard.waitForInFlightPulls(actorKey);
     if (res.destroyed || res.writableEnded) return;
+    if (assertWriteAlive && !assertWriteAlive()) return;
     const guard = pullSendAlignmentGuard.checkSend(actorKey, {
       channel: target.threadSeq === null ? LOCAL_CLONES_REF : `${LOCAL_CLONES_REF}/#${target.threadSeq}`,
     });

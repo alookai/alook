@@ -522,19 +522,27 @@ export async function handleActivityFrame(
     },
   })
   if ((boundActivityBinding as { isActive: boolean } | null)?.isActive && !isAborted()) {
-    if (shouldClearPendingStatus || failedBroadcastStatus !== null) {
+    const activitySync = context.machineRuntimeSync
+    const needsPendingSyncUpdate =
+      shouldClearPendingStatus
+      || failedBroadcastStatus !== null
+      || Boolean(
+        activitySync
+        && (!activitySync.pendingSyncHydrated || activitySync.pendingClearStaleBotIds.has(agentId)),
+      )
+    if (needsPendingSyncUpdate) {
       try {
         await hydrateMachinePendingSync(context)
         const sync = context.machineRuntimeSync
         if (!isAborted() && sync) {
-          let changed = false
+          let changed = sync.pendingClearStaleBotIds.delete(agentId)
           if (failedBroadcastStatus !== null) {
             setPendingStatusUpdate(sync, agentId, failedBroadcastStatus)
             changed = true
-          } else {
+          } else if (shouldClearPendingStatus) {
             const removedCleared = sync.pendingClearedStatusBotIds.delete(agentId)
             const removedStatus = sync.pendingStatusUpdates.delete(agentId)
-            changed = removedCleared || removedStatus
+            changed = changed || removedCleared || removedStatus
           }
           if (changed) await persistMachinePendingSync(context)
         }

@@ -19,6 +19,7 @@ export async function handleLocalMemoryCommit(
   identity: { agentId: string; launchId: string },
   commit: ((identity: { agentId: string; launchId: string }, input: { log: string; reset: boolean }) => LocalCommitResult) | undefined,
   onResetError?: (agentId: string, error: unknown) => void,
+  assertWriteAlive?: () => boolean,
 ): Promise<void> {
   const json = (status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
@@ -34,6 +35,7 @@ export async function handleLocalMemoryCommit(
       if (size > MEMORY_COMMIT_MAX_BYTES * 6 + 256) throw new Error("commit: request too large");
       chunks.push(bytes);
     }
+    if (assertWriteAlive && !assertWriteAlive()) return;
     const input = validateMemoryCommit(JSON.parse(Buffer.concat(chunks).toString("utf8")));
     if (res.destroyed) return;
     const result = commit(identity, input);
