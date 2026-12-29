@@ -47,6 +47,9 @@ export type AnalyticsTimerMeta = {
   entrySource?: string
   preserve?: string
   matchId?: string
+  /** When true, reuse an already-active pointerdown timer for the same (name, matchId) so startedAt stays at pointerdown. */
+  preservePointerDown?: boolean
+  pointerDown?: boolean
 }
 export type AnalyticsTimerPhase = "chunk_ready" | "fetch_start" | "fetch_ready"
 type PendingTimer = {
@@ -57,6 +60,7 @@ type PendingTimer = {
   target?: string
   entrySource?: string
   matchId?: string
+  pointerDown?: boolean
   chunkReadyAt?: number
   fetchStartAt?: number
   fetchReadyAt?: number
@@ -344,6 +348,19 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
       return cur.token
     }
+    if (
+      meta?.preservePointerDown
+      && cur?.pointerDown
+      && cur.name === name
+      && (!meta.matchId || !cur.matchId || cur.matchId === meta.matchId)
+      && now - cur.startedAt <= 2_500
+    ) {
+      cur.pointerDown = false
+      if (meta.surface) cur.surface = meta.surface
+      if (meta.target) cur.target = meta.target
+      if (meta.matchId && !cur.matchId) cur.matchId = meta.matchId
+      return cur.token
+    }
     cancelPendingRaf(key)
     pendingTimers.delete(key)
     while (pendingTimers.size >= MAX_PENDING_TIMERS) pendingTimers.delete(pendingTimers.keys().next().value!)
@@ -356,6 +373,7 @@ export function startAnalyticsTimer(key: string, name: string, meta?: AnalyticsT
       target: meta?.target,
       entrySource: meta?.entrySource,
       matchId: meta?.matchId,
+      pointerDown: meta?.pointerDown,
     })
     return token
   } catch {
@@ -374,7 +392,7 @@ export function markAnalyticsTimerPhase(
   const now = analyticsNowMs()
   if (phase === "chunk_ready") {
     entry.chunkReadyAt ??= now
-    if (entry.target === "cold") entry.coldChunk = true
+    if (entry.target === "cold" || entry.target === "cold_chunk") entry.coldChunk = true
     return
   }
   if (phase === "fetch_start") {
@@ -396,6 +414,14 @@ export function cancelAnalyticsTimer(key: string, token?: number): void {
   cancelPendingRaf(key)
 }
 
+export function cancelPointerDownAnalyticsTimer(key: string, token: number): void {
+  const cur = pendingTimers.get(key)
+  if (cur?.token === token && cur.pointerDown) {
+    pendingTimers.delete(key)
+    if (pendingRafs.get(key)?.token === token) cancelPendingRaf(key)
+  }
+}
+
 export function failAnalyticsTimer(key: string, error: unknown, token?: number): boolean {
   try {
     const entry = pendingTimers.get(key)
@@ -413,7 +439,8 @@ function emitTimerPhaseSpans(
   paintStartAt: number | undefined,
   worstFrameValue: number | undefined,
 ): void {
-  if ((!entry.coldChunk && !entry.coldFetch) || !isUiPerfTelemetryAllowed()) return
+  if (!isUiPerfTelemetryAllowed()) return
+  if (!entry.coldChunk && !entry.coldFetch && paintStartAt === undefined) return
   if (entry.coldChunk && entry.chunkReadyAt !== undefined) {
     trackAnalyticsEvent({
       kind: "operation",
@@ -442,8 +469,30 @@ function emitTimerPhaseSpans(
   }
   if (paintStartAt !== undefined) {
     const uiStartAt = entry.coldFetch
-      ? (entry.fetchReadyAt ?? paintStartAt)
-      : (entry.chunkReadyAt ?? paintStartAt)
+      ? (entry.fetchReadyAt ?? entry.chunkReadyAt ?? entry.startedAt)
+      : entry.coldChunk
+        ? (entry.chunkReadyAt ?? entry.startedAt)
+        : entry.startedAt
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ui.span.render",
+      outcome: "ok",
+      surface: entry.name,
+      target: "render",
+      entrySource: entry.entrySource,
+      durationMs: Math.max(0, paintStartAt - uiStartAt),
+      value: 1,
+    })
+    trackAnalyticsEvent({
+      kind: "operation",
+      name: "ui.span.paint_gpu",
+      outcome: "ok",
+      surface: entry.name,
+      target: "paint_gpu",
+      entrySource: entry.entrySource,
+      durationMs: Math.max(0, endAt - paintStartAt),
+      ...(worstFrameValue !== undefined ? { value: worstFrameValue } : {}),
+    })
     trackAnalyticsEvent({
       kind: "operation",
       name: "ui.span.ui_paint",

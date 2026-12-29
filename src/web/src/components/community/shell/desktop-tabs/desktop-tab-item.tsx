@@ -28,6 +28,7 @@ import {
 import { IconButton } from "@/components/ui/icon-button"
 import type { TabKind } from "@/lib/community/navigation/tab-route-key"
 import { cn } from "@/lib/utils"
+import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
 import styles from "./desktop-tab-bar.module.css"
 
 type DesktopTabHomeSection = "root" | "friends" | "machines" | "bots" | "schedule" | "privacy"
@@ -250,6 +251,11 @@ export function DesktopTabItem({
           <TooltipTrigger ref={hintTrigger} render={<button type="button" />}
           aria-current={tab.active ? "page" : undefined}
           data-slot="desktop-tab-trigger"
+          onPointerDown={(event) => {
+            if (!tab.active && isPrimaryUnmodifiedPointerDown(event)) {
+              startPointerDownAnalyticsTimer("nav", "channel.switch", { surface: "desktop_tab" })
+            }
+          }}
           onClick={() => onSelect(tab.id)}
           onMouseDown={(event) => {
             if (event.button === 1 && canClose) {

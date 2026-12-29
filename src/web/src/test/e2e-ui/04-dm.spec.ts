@@ -252,7 +252,7 @@ test.describe("direct messages", () => {
     const alice = await asUser("alice")
     const bob = await asUser("bob")
     await alice.page.goto(`/c/me/${dmId}`)
-    await bob.page.goto("/c/me")
+    await gotoAfterUserWsAuth(bob.page, "/c/me")
     await alice.page.waitForURL(new RegExp(dmId), { timeout: 20_000 , waitUntil: "commit" })
 
     const body = `dm hello ${Date.now()}`
@@ -304,7 +304,7 @@ test.describe("direct messages", () => {
     }
     await expect.poll(() => bobProxy.connectionFrames.some((frame) => frame.type === "auth.ok")).toBe(true)
     await carol.page.goto("/c/me/friends")
-    const bobRow = carol.page.getByRole("button").filter({ hasText: userName("bob") })
+    const bobRow = carol.page.locator("main").getByRole("button").filter({ hasText: userName("bob") })
     await expect(bobRow).toHaveCount(1)
     await bobRow.click({ button: "right" })
     const blockResponse = carol.page.waitForResponse((response) => response.request().method() === "POST"

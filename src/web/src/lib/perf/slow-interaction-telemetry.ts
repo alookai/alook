@@ -8,6 +8,7 @@ import {
 } from "@/lib/analytics-foundation"
 
 const SLOW_INTERACTION_THRESHOLD_MS = 150
+export const MAX_SLOW_INTERACTION_MS = 60_000
 export const MAX_SLOW_INTERACTIONS_PER_SESSION = 15
 export const SLOW_INTERACTION_COOLDOWN_MS = 1_000
 
@@ -30,10 +31,14 @@ const DISCRETE_INTERACTION_TYPES = new Set<string>([
 
 let sessionEmittedCount = 0
 let lastEmittedAt = Number.NEGATIVE_INFINITY
+let lastHiddenAt = Number.NEGATIVE_INFINITY
+let lastVisibleAt = Number.NEGATIVE_INFINITY
 
 export function resetSlowInteractionTelemetryForTests(): void {
   sessionEmittedCount = 0
   lastEmittedAt = Number.NEGATIVE_INFINITY
+  lastHiddenAt = Number.NEGATIVE_INFINITY
+  lastVisibleAt = Number.NEGATIVE_INFINITY
 }
 
 function resolveRouteSurface(): "community" | "public" {
@@ -47,14 +52,26 @@ function sanitizeInteractionType(rawName: unknown): string {
     : "other"
 }
 
-function isValidSlowInteraction(entry: PerformanceEntry): boolean {
+function isValidSlowInteraction(entry: PerformanceEntry, now: number): boolean {
   const duration = entry.duration
   if (
     typeof duration !== "number"
     || !Number.isFinite(duration)
+    || duration <= 0
     || duration < SLOW_INTERACTION_THRESHOLD_MS
+    || duration >= MAX_SLOW_INTERACTION_MS
   ) {
     return false
+  }
+  if (lastHiddenAt > Number.NEGATIVE_INFINITY) {
+    const startTime = entry.startTime
+    const hasStartTime = typeof startTime === "number" && Number.isFinite(startTime) && startTime > 0
+    if (hasStartTime) {
+      if (startTime <= lastHiddenAt && startTime + duration >= lastHiddenAt) return false
+      if (lastVisibleAt > Number.NEGATIVE_INFINITY && startTime <= lastVisibleAt) return false
+    } else if (lastVisibleAt > Number.NEGATIVE_INFINITY && now - lastVisibleAt < duration) {
+      return false
+    }
   }
   if ("interactionId" in entry) {
     const id = (entry as PerformanceEntry & { interactionId?: unknown }).interactionId
@@ -71,7 +88,28 @@ export function attachSlowInteractionTelemetry(): () => void {
   if (!Array.isArray(supported) || !supported.includes("event")) return () => {}
 
   let observer: PerformanceObserver | null = null
+  let listenersBound = false
+  const markHidden = () => {
+    lastHiddenAt = analyticsNowMs()
+  }
+  const onVisibilityChange = () => {
+    if (typeof document === "undefined") return
+    if (document.visibilityState === "hidden") markHidden()
+    else if (document.visibilityState === "visible" && lastHiddenAt > Number.NEGATIVE_INFINITY) {
+      lastVisibleAt = analyticsNowMs()
+    }
+  }
   const disconnect = () => {
+    if (listenersBound) {
+      listenersBound = false
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange)
+        document.removeEventListener("freeze", markHidden)
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pagehide", markHidden)
+      }
+    }
     if (!observer) return
     try {
       observer.disconnect()
@@ -80,6 +118,16 @@ export function attachSlowInteractionTelemetry(): () => void {
   }
 
   try {
+    if (typeof document !== "undefined") {
+      if (document.visibilityState === "hidden") markHidden()
+      document.addEventListener("visibilitychange", onVisibilityChange)
+      document.addEventListener("freeze", markHidden)
+      listenersBound = true
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", markHidden)
+      listenersBound = true
+    }
     observer = new PerformanceObserver((list) => {
       if (!isUiPerfTelemetryAllowed()) {
         disconnect()
@@ -91,14 +139,14 @@ export function attachSlowInteractionTelemetry(): () => void {
         return
       }
 
+      const now = analyticsNowMs()
       let slowest: PerformanceEntry | null = null
       for (const entry of list.getEntries()) {
-        if (!isValidSlowInteraction(entry)) continue
+        if (!isValidSlowInteraction(entry, now)) continue
         if (!slowest || entry.duration > slowest.duration) slowest = entry
       }
       if (!slowest) return
 
-      const now = analyticsNowMs()
       if (now - lastEmittedAt < SLOW_INTERACTION_COOLDOWN_MS) return
       lastEmittedAt = now
       sessionEmittedCount += 1

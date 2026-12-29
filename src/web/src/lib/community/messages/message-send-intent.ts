@@ -1,4 +1,5 @@
 import { isBuiltinMemeUrl } from "@alook/shared"
+import { finishAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isAbortError } from "@/lib/errors"
 import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "@/lib/community/messages/message-send-input"
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
@@ -64,6 +65,11 @@ export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStr
     for (const url of createdPreviewUrls) URL.revokeObjectURL(url)
     return undefined
   }
+  startAnalyticsTimer("message.send_optimistic", "message.send_optimistic", {
+    surface: scope.kind,
+    target: input.attachments?.length ? "media" : "text",
+  })
+  finishAnalyticsTimer("message.send_optimistic", { afterPaint: true })
   return nonce
 }
 

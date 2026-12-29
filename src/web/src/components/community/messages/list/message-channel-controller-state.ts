@@ -7,6 +7,7 @@ import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
 
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -265,6 +266,10 @@ export function useMessageChannelController({
   const jumpToSeq = useCallback((seq: number) => {
     source.capture()()
     const message = actionContext.get().messageIds.map(getMessage).find((item) => item?.seq === seq)
+    startAnalyticsTimer("anchor.jump", "anchor.jump", {
+      surface: serverId ? "channel" : "dm",
+      target: message ? "in_window" : "context_sheet",
+    })
     if (message) setScrollTargetId(message.id)
     else setContextTarget({ serverId, channelId, label: channelName, seq })
   }, [source, actionContext, getMessage, setScrollTargetId, setContextTarget, serverId, channelId, channelName])
@@ -286,6 +291,10 @@ export function useMessageChannelController({
     if (target.messageId) {
       source.capture()()
       const message = getMessage(target.messageId)
+      startAnalyticsTimer("anchor.jump", "anchor.jump", {
+        surface: serverId ? "channel" : "dm",
+        target: message ? "in_window" : "context_sheet",
+      })
       if (message) setScrollTargetId(message.id)
       else setContextTarget({ serverId, channelId, label: channelName, messageId: target.messageId })
     }

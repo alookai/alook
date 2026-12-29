@@ -5,7 +5,17 @@ import { community_bots_local_triggers_reload } from "#paraglide/messages/commun
 import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_load_failed"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
-import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
+import {
+  failAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  peekAnalyticsTimerToken,
+  startAnalyticsTimer,
+  trackDailyActivePing,
+} from "@/lib/analytics-foundation"
+import {
+  useFinishAnalyticsTimerOnPaint,
+  useStartAnalyticsTimerOnce,
+} from "@/hooks/community/use-analytics-timer"
 import { hydratePendingFirstHumanMessageActivation } from "@/lib/product-analytics"
 import { webSdk } from "@/lib/alook-sdk"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
@@ -125,7 +135,11 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
   const [desktopBootBlocking, setDesktopBootBlocking] = useState(desktopHostEnabled)
   const runtimeBootBlocking = desktopHostEnabled && desktopBootBlocking
   const [stallRetry, setStallRetry] = useState(0)
-  const bootMeasuredRef = useRef(false)
+  useStartAnalyticsTimerOnce(onlineAccount, "app.boot", "app.boot", {
+    surface: "community",
+    target: hasCanonicalSelf ? "warm" : "cold",
+    matchId: viewerId,
+  })
   const { isSuccess, isFetching, isError, error: selfProfileError, fetchStatus, refetch } = useQuery({
     queryKey: communityKeys.selfProfile(),
     queryFn: async ({ signal }) => {
@@ -139,8 +153,6 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         timeoutController.abort(new DOMException("Timed out loading your profile", "TimeoutError"))
       }, SELF_PROFILE_FETCH_TIMEOUT_MS)
       try {
-        const measureBoot = !bootMeasuredRef.current
-        bootMeasuredRef.current = true
         const loadProfile = () => loadAndSeedProfiles(
           async (origin) => parseCommunitySelfProfileRead(
             await webSdk.me.getProfile<unknown>({ ...origin, signal: timeoutController.signal }),
@@ -164,12 +176,16 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
             },
           }], registry, timeoutController.signal,
         )
-        const profile = measureBoot
-          ? await measureAnalyticsOperation("app.boot", loadProfile, {
-              surface: "community",
-              target: hasCanonicalSelf ? "warm" : "cold",
-            })
-          : await loadProfile()
+        if (!peekAnalyticsTimerToken("app.boot", viewerId)) {
+          startAnalyticsTimer("app.boot", "app.boot", {
+            surface: "community",
+            target: hasCanonicalSelf ? "warm" : "cold",
+            matchId: viewerId,
+          })
+        }
+        markAnalyticsTimerPhase("app.boot", "fetch_start", viewerId)
+        const profile = await loadProfile()
+        markAnalyticsTimerPhase("app.boot", "fetch_ready", viewerId)
         const published = canonicalSelfProfileSchema.parse(registry?.collections.profiles.get(viewerId))
         if (published.id !== viewerId) throw new Error("Self profile publication mismatch")
         trackDailyActivePing(profile.id)
@@ -186,8 +202,13 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         }
         return { id: profile.id }
       } catch (error) {
-        if (timedOut) throw new DOMException("Timed out loading your profile", "TimeoutError")
-        throw error
+        const effectiveError = timedOut
+          ? new DOMException("Timed out loading your profile", "TimeoutError")
+          : error
+        if (timedOut || isAbortError(effectiveError) || !(effectiveError instanceof BusinessSchemaMismatch)) {
+          failAnalyticsTimer("app.boot", effectiveError)
+        }
+        throw effectiveError
       } finally {
         clearTimeout(timer)
         signal.removeEventListener("abort", onSignalAbort)
@@ -219,6 +240,10 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
     },
   }
   useCommunityBootStageSignal("profile_bootstrap", !runtimeBootBlocking && bootstrapFailed, selfReady)
+  useFinishAnalyticsTimerOnPaint("app.boot", !runtimeBootBlocking && selfReady, viewerId, {
+    matchId: viewerId,
+    waiting: !selfReady && isFetching,
+  })
   useOnlineErrorSurfaceTelemetry(
     !runtimeBootBlocking && !selfReady && bootstrapFailed,
     "community_shell_bootstrap",

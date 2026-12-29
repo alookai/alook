@@ -8,6 +8,7 @@ import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { useScopedMentionRoster } from "@/components/community/messages/composer/use-scoped-mention-roster"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { finishAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isAbortError } from "@/lib/errors"
 import { runWithAutoReloadBlocker } from "@/lib/service-worker/auto-reload-guard"
 import type { MentionContext } from "@/lib/community/messages/mention-extension"
@@ -112,6 +113,11 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType) => {
         const replyToId = replyingTo?.id
         const nonce = generateReplyNonce()
+        startAnalyticsTimer("inbox.reply_optimistic", "inbox.reply_optimistic", {
+          surface: "inbox",
+          target: attachments && attachments.length > 0 ? "media" : "text",
+        })
+        finishAnalyticsTimer("inbox.reply_optimistic", { afterPaint: true })
         setErrorMessage(null)
         onCancelReply?.()
         const options: InboxChannelReplyOptions = {

@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { startAnalyticsTimer } from "@/lib/analytics-foundation"
+import { startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -31,18 +32,43 @@ export function resolveChannelSwitchTarget(
   return "cold"
 }
 
+function buildChannelSwitchMeta(
+  queryClient: QueryClient | null | undefined,
+  surface: ChannelSwitchSurface,
+  channelId: string,
+  options?: { kind?: "channel" | "dm" | "forum"; registry?: CommunityDbRegistry | null },
+) {
+  const isForum = options?.registry?.collections.channels.get(channelId)?.type === "forum"
+  const kind = options?.kind ?? (isForum ? "forum" : undefined)
+  const resolvedSurface = surface === "channel" && kind === "forum" ? "forum" : surface
+  return {
+    surface: resolvedSurface,
+    target: resolveChannelSwitchTarget(queryClient, channelId, kind),
+    matchId: channelId,
+  }
+}
+
+export function startChannelSwitchPointerDownTimer(
+  queryClient: QueryClient | null | undefined,
+  surface: ChannelSwitchSurface,
+  channelId: string,
+  options?: { kind?: "channel" | "dm" | "forum"; registry?: CommunityDbRegistry | null },
+): number {
+  return startPointerDownAnalyticsTimer(
+    "nav",
+    "channel.switch",
+    buildChannelSwitchMeta(queryClient, surface, channelId, options),
+  )
+}
+
 export function startChannelSwitchTimer(
   queryClient: QueryClient | null | undefined,
   surface: ChannelSwitchSurface,
   channelId: string,
   options?: { kind?: "channel" | "dm" | "forum"; registry?: CommunityDbRegistry | null },
 ): void {
-  const isForum = options?.registry?.collections.channels.get(channelId)?.type === "forum"
-  const kind = options?.kind ?? (isForum ? "forum" : undefined)
-  const resolvedSurface = surface === "channel" && kind === "forum" ? "forum" : surface
   startAnalyticsTimer("nav", "channel.switch", {
-    surface: resolvedSurface,
-    target: resolveChannelSwitchTarget(queryClient, channelId, kind),
-    matchId: channelId,
+    ...buildChannelSwitchMeta(queryClient, surface, channelId, options),
+    preservePointerDown: true,
   })
 }

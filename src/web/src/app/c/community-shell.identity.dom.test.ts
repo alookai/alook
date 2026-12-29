@@ -628,6 +628,12 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
     view.rerender(tree())
     await waitFor(() => expect(selfProfileCalls()).toHaveLength(1))
     await waitFor(() => expect(view.getByText("content")).toBeDefined())
+    // app.boot now measures real first-paint E2E via double-rAF + breakdown spans.
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      })
+    })
     flushAnalyticsEvents()
     expect(sendBeacon).toHaveBeenCalledTimes(1)
     const payload = JSON.parse(await (sendBeacon.mock.calls[0]?.[1] as Blob).text()) as { events: Array<Record<string, unknown>> }
@@ -637,6 +643,24 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
       surface: "community",
       target: "cold",
       outcome: "ok",
+    }))
+    expect(payload.events).toContainEqual(expect.objectContaining({
+      kind: "operation",
+      name: "ui.span.fetch",
+      surface: "app.boot",
+      target: "fetch",
+    }))
+    expect(payload.events).toContainEqual(expect.objectContaining({
+      kind: "operation",
+      name: "ui.span.render",
+      surface: "app.boot",
+      target: "render",
+    }))
+    expect(payload.events).toContainEqual(expect.objectContaining({
+      kind: "operation",
+      name: "ui.span.paint_gpu",
+      surface: "app.boot",
+      target: "paint_gpu",
     }))
   } finally {
     view.unmount()

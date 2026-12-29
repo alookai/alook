@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/react"
 import type { EditorView } from "@tiptap/pm/view"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isImeConfirming } from "@/lib/ime"
 import {
   createSuggestionCaretRectResolver,
@@ -44,6 +45,7 @@ export type SuggestionBridgeOptions<
   ) => void
   onDismiss?: () => void
   onExitCleanup?: () => void
+  analyticsSurface?: "mention" | "channel_ref"
 }
 
 export function createSuggestionBridge<
@@ -62,6 +64,7 @@ export function createSuggestionBridge<
     invokeCommand,
     onDismiss,
     onExitCleanup,
+    analyticsSurface,
   } = options
 
   return () => {
@@ -100,6 +103,7 @@ export function createSuggestionBridge<
 
     const dismiss = () => {
       clearRectAnchor()
+      if (analyticsSurface) cancelAnalyticsTimer("autocomplete.open")
       onDismiss?.()
       if (queryRef) queryRef.current = ""
       setPopup(emptyState)
@@ -108,6 +112,12 @@ export function createSuggestionBridge<
     return {
       onStart: (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
         if (!eligible(props.editor)) return
+        if (analyticsSurface) {
+          startAnalyticsTimer("autocomplete.open", "autocomplete.open", {
+            surface: analyticsSurface,
+            target: "warm",
+          })
+        }
         const query = props.query ?? ""
         if (queryRef) queryRef.current = query
         setPopup({
@@ -181,6 +191,7 @@ export function createSuggestionBridge<
       onExit: ({ editor }: { editor: Editor }) => {
         if (editorRef.current !== editor) return
         clearRectAnchor()
+        if (analyticsSurface) cancelAnalyticsTimer("autocomplete.open")
         onExitCleanup?.()
         if (queryRef) queryRef.current = ""
         setPopup(emptyState)

@@ -219,6 +219,7 @@ export function buildCommunityChannelRefExtension(opts: {
         onExitCleanup: () => {
           intentSessionActive = false
         },
+        analyticsSurface: "channel_ref",
       }),
     },
   })

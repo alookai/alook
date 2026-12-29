@@ -7,8 +7,27 @@ import {
   finishAnalyticsTimer,
   markAnalyticsTimerPhase,
   peekAnalyticsTimerToken,
+  startAnalyticsTimer,
   trackAnalyticsEvent,
+  type AnalyticsTimerMeta,
 } from "@/lib/analytics-foundation"
+
+export function useStartAnalyticsTimerOnce(
+  enabled: boolean,
+  key: string,
+  name: string,
+  meta: AnalyticsTimerMeta,
+): void {
+  const startedRef = useRef(false)
+  const { surface, target, entrySource, matchId } = meta
+  useLayoutEffect(() => {
+    if (!enabled || startedRef.current) return
+    startedRef.current = true
+    if (!peekAnalyticsTimerToken(key, matchId)) {
+      startAnalyticsTimer(key, name, { surface, target, entrySource, matchId })
+    }
+  }, [enabled, entrySource, key, matchId, name, surface, target])
+}
 
 export function useAnalyticsOpenTimer(key: string, open: boolean, enabled = true): void {
   const prev = useRef(false)

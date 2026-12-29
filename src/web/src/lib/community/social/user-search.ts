@@ -1,5 +1,6 @@
 import { CommunityUserSearchReadSchema, type CommunityUserSearchRead } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
+import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
 import { webSdk } from "@/lib/alook-sdk"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -27,5 +28,10 @@ export async function searchCommunityUsers(
   query: string, client: QueryClient, options?: UserSearchOptions, token?: CommunityLiveSnapshotToken,
 ): Promise<UserSearchWindow> {
   const auxiliaryReadEpoch = await getCommunityDbRegistry(client)?.captureAuxiliaryReadEpoch()
-  return { ids: await searchCommunityUserIds(query, client, options, token), observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
+  const ids = await measureAnalyticsOperation(
+    "search.query",
+    () => searchCommunityUserIds(query, client, options, token),
+    { surface: "users", target: "cold" },
+  )
+  return { ids, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
 }

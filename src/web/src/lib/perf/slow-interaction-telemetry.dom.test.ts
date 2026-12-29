@@ -3,6 +3,7 @@ import { parseAnalyticsEvent } from "@alook/shared/analytics"
 import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import {
   attachSlowInteractionTelemetry,
+  MAX_SLOW_INTERACTION_MS,
   MAX_SLOW_INTERACTIONS_PER_SESSION,
   resetSlowInteractionTelemetryForTests,
   SLOW_INTERACTION_COOLDOWN_MS,
@@ -11,6 +12,7 @@ import {
 type FakeEntry = {
   name: string
   duration: number
+  startTime?: number
   interactionId?: number
   target?: { id?: string; textContent?: string }
 }
@@ -223,5 +225,53 @@ describe("slow-interaction-telemetry (ui.slow_interaction)", () => {
     vi.stubGlobal("PerformanceObserver", ThrowingObserver)
     expect(() => attachSlowInteractionTelemetry()()).not.toThrow()
     expect(throwDisconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it("drops >=60s clock-skew/suspend spikes (86.4M ms, 682.9s) and visibility-crossing entries while keeping normal slow interactions", async () => {
+    const detach = attachSlowInteractionTelemetry()
+
+    // Non-positive, non-finite, ceiling-boundary, Web 682,928ms, and iOS 86,400,000ms spikes MUST be dropped.
+    emitEntries([
+      { name: "keydown", duration: 0, interactionId: 101 },
+      { name: "keydown", duration: -25, interactionId: 102 },
+      { name: "keydown", duration: Number.NaN, interactionId: 103 },
+      { name: "keydown", duration: Number.POSITIVE_INFINITY, interactionId: 104 },
+      { name: "keydown", duration: MAX_SLOW_INTERACTION_MS, interactionId: 105 },
+      { name: "keydown", duration: 682_928, interactionId: 106 },
+      { name: "keydown", duration: 86_400_000, interactionId: 107 },
+      { name: "keyup", duration: 86_400_000, interactionId: 108 },
+    ])
+    expect(await analytics.flushAndRead()).toEqual([])
+
+    // Legitimate slow interactions (184ms, 2176ms) in foreground MUST still be reported.
+    emitEntries([{ name: "keydown", duration: 184, interactionId: 109 }])
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 10)
+    emitEntries([{ name: "click", duration: 2_176, interactionId: 110 }])
+
+    // Background suspend + resume: an entry started before hide or spanning resume MUST be dropped.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 10)
+    const beforeHide = performance.now()
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+    vi.advanceTimersByTime(12_000)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+
+    // Entry spanning the background window (with startTime) and entry without startTime whose duration spans resume -> dropped.
+    emitEntries([
+      { name: "keydown", startTime: beforeHide - 5, duration: 12_250, interactionId: 111 },
+      { name: "keyup", duration: 5_000, interactionId: 112 },
+    ])
+    // A fresh interaction after resuming foreground reports normally.
+    vi.advanceTimersByTime(SLOW_INTERACTION_COOLDOWN_MS + 500)
+    emitEntries([{ name: "click", startTime: performance.now() - 250, duration: 250, interactionId: 113 }])
+
+    const events = await analytics.flushAndRead()
+    expect(events.map((e) => [e.target, e.durationMs])).toEqual([
+      ["keydown", 184],
+      ["click", 2176],
+      ["click", 250],
+    ])
+    detach()
   })
 })

@@ -7,6 +7,7 @@ import { channelMembershipKey } from "@/lib/community-db/schema"
 import { resolveCommunityModulePlan } from "./community-route"
 import { parsePositiveSeqParam } from "../messages/messages"
 import { systemNotificationHref } from "../notifications/system-notification-route"
+import { isPrimaryUnmodifiedPointerDown, startPointerDownAnalyticsTimer } from "@/lib/perf/pointerdown-timer"
 
 function isGroupDmSideThreadRow(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
@@ -97,8 +98,29 @@ export function threadWarmProps(
   return {
     onPointerEnter: warm,
     onFocus: warm,
-    onPointerDown: (event: { pointerType: string }) => {
+    onPointerDown: (event: {
+      pointerType: string
+      button?: number
+      metaKey?: boolean
+      ctrlKey?: boolean
+      shiftKey?: boolean
+      altKey?: boolean
+      defaultPrevented?: boolean
+    }) => {
       if (event.pointerType === "touch") warm()
+      if (
+        !disabled
+        && isPrimaryUnmodifiedPointerDown({
+          button: event.button ?? 0,
+          metaKey: Boolean(event.metaKey),
+          ctrlKey: Boolean(event.ctrlKey),
+          shiftKey: Boolean(event.shiftKey),
+          altKey: Boolean(event.altKey),
+          defaultPrevented: Boolean(event.defaultPrevented),
+        })
+      ) {
+        startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: threadId })
+      }
     },
   }
 }

@@ -38,6 +38,7 @@ const ERROR_OVERLAY_TEXTS = [
 type StabilityTrackers = {
   pageErrors: string[]
   serverErrors: string[]
+  clientErrors: string[]
   consoleErrors: string[]
   inflightVersionChecks: number
   navigating: boolean
@@ -47,6 +48,7 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
   const trackers: StabilityTrackers = {
     pageErrors: [],
     serverErrors: [],
+    clientErrors: [],
     consoleErrors: [],
     inflightVersionChecks: 0,
     navigating: false,
@@ -68,8 +70,11 @@ function attachStabilityTrackers(page: Page): StabilityTrackers {
     trackers.pageErrors.push(error.message)
   })
   page.on("response", (response) => {
-    if (response.status() >= 500) {
-      trackers.serverErrors.push(`${response.status()} ${response.request().method()} ${response.url()}`)
+    const status = response.status()
+    if (status >= 500) {
+      trackers.serverErrors.push(`${status} ${response.request().method()} ${response.url()}`)
+    } else if (status >= 400 && status < 500) {
+      trackers.clientErrors.push(`${status} ${response.request().method()} ${response.url()}`)
     }
   })
   page.on("console", (message) => {
@@ -431,6 +436,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -483,6 +489,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -576,6 +583,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -687,6 +695,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 
@@ -729,8 +738,13 @@ test.describe("Mobile WebKit real touch core stability", () => {
       const release = new Promise<void>((resolve) => { releaseUpload = resolve })
       const handler: Parameters<Page["route"]>[1] = async (route) => {
         if (route.request().method() === "POST") {
+          // Fetch immediately while WebKit's multipart/form-data body buffer is intact,
+          // then hold the response so the upload stays genuinely in-flight across WS reconnect.
+          const response = await route.fetch()
           resolveArrived()
           await release
+          await route.fulfill({ response })
+          return
         }
         await route.continue()
       }
@@ -881,6 +895,7 @@ test.describe("Mobile WebKit real touch core stability", () => {
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])
     expect(trackers.serverErrors).toEqual([])
+    expect(trackers.clientErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
 })

@@ -112,9 +112,10 @@ describe("inbox-open-telemetry", () => {
 
     flushAnalyticsEvents()
     const events = payloads.flatMap((batch) => batch.events)
-    expect(events).toHaveLength(3)
+    const openEvents = events.filter((event) => event.name === "inbox.open")
+    expect(openEvents).toHaveLength(3)
 
-    expect(events[0]).toMatchObject({
+    expect(openEvents[0]).toMatchObject({
       kind: "operation",
       name: "inbox.open",
       surface: "desktop",
@@ -123,7 +124,7 @@ describe("inbox-open-telemetry", () => {
       durationMs: 196,
       value: 120,
     })
-    expect(events[1]).toMatchObject({
+    expect(openEvents[1]).toMatchObject({
       kind: "operation",
       name: "inbox.open",
       surface: "mobile",
@@ -131,7 +132,7 @@ describe("inbox-open-telemetry", () => {
       outcome: "error",
       value: ANALYTICS_PUBLIC_MAX_VALUE,
     })
-    expect(events[2]).toMatchObject({
+    expect(openEvents[2]).toMatchObject({
       kind: "operation",
       name: "inbox.open",
       surface: "desktop",
@@ -140,6 +141,19 @@ describe("inbox-open-telemetry", () => {
       durationMs: 118,
       value: 102,
     })
+    // Warm open emits render + paint_gpu + ui_paint; error open emits 0 spans; cold_messages emits fetch + render + paint_gpu + ui_paint.
+    expect(events.map((event) => [event.name, event.surface, event.target])).toEqual([
+      ["inbox.open", "desktop", "warm"],
+      ["ui.span.render", "inbox.open", "render"],
+      ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
+      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
+      ["inbox.open", "mobile", "cold_chunk"],
+      ["inbox.open", "desktop", "cold_messages"],
+      ["ui.span.fetch", "inbox.open", "fetch"],
+      ["ui.span.render", "inbox.open", "render"],
+      ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
+      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
+    ])
     for (const event of events) {
       expect(Object.keys(event).sort()).not.toContain("channelId")
       expect(Object.keys(event).sort()).not.toContain("serverId")
@@ -286,7 +300,14 @@ describe("inbox-open-telemetry", () => {
     expect(disconnectSpy).toHaveBeenCalledTimes(1)
     flushAnalyticsEvents()
     const events = payloads.flatMap((batch) => batch.events)
-    expect(events).toHaveLength(1)
+    expect(events.map((e) => [e.name, e.surface, e.target])).toEqual([
+      ["inbox.open", "desktop", "cold_chunk"],
+      ["ui.span.chunk", "inbox.open", "chunk"],
+      ["ui.span.fetch", "inbox.open", "fetch"],
+      ["ui.span.render", "inbox.open", "render"],
+      ["ui.span.paint_gpu", "inbox.open", "paint_gpu"],
+      ["ui.span.ui_paint", "inbox.open", "ui_paint"],
+    ])
     expect(events[0]).toMatchObject({
       name: "inbox.open",
       target: "cold_chunk",
@@ -427,7 +448,7 @@ describe("inbox-open-telemetry", () => {
     unreadsHook.unmount()
 
     flushAnalyticsEvents()
-    const events = payloads.flatMap((batch) => batch.events)
+    const events = payloads.flatMap((batch) => batch.events).filter((event) => event.name === "inbox.open")
     expect(events).toHaveLength(5)
     expect(events[0]).toMatchObject({ name: "inbox.open", target: "cold_messages", outcome: "error" })
     expect(events[1]).toMatchObject({ name: "inbox.open", target: "warm", outcome: "cancelled" })

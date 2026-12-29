@@ -3,6 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
+import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
@@ -544,9 +545,15 @@ export function useMessageListController({
     if (jumpClearTimerRef.current !== null) clearTimeout(jumpClearTimerRef.current)
     if (jumpVisibilityFrameRef.current !== null) window.cancelAnimationFrame(jumpVisibilityFrameRef.current)
     let attempts = 0
+    let lastScrollTop = scrollRef.current?.scrollTop ?? 0
+    let jumpMeasured = false
     const armClear = () => {
       if (!active) return
       jumpVisibilityFrameRef.current = null
+      if (!jumpMeasured) {
+        jumpMeasured = true
+        finishAnalyticsTimer("anchor.jump", { afterPaint: true })
+      }
       const timeout = window.setTimeout(() => {
         if (!active) return
         setJumped((value) => (value === id ? null : value))
@@ -562,8 +569,19 @@ export function useMessageListController({
         const rootRect = root.getBoundingClientRect()
         const rowRect = row.getBoundingClientRect()
         if (rowRect.bottom > rootRect.top && rowRect.top < rootRect.bottom) {
-          armClear()
-          return
+          if (!jumpMeasured) {
+            jumpMeasured = true
+            finishAnalyticsTimer("anchor.jump", { afterPaint: true })
+          }
+          const st = root.scrollTop
+          const settled = Math.abs(st - lastScrollTop) <= 1
+          lastScrollTop = st
+          if (settled) {
+            armClear()
+            return
+          }
+        } else {
+          lastScrollTop = root.scrollTop
         }
       }
       attempts += 1

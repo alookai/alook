@@ -845,7 +845,7 @@ export function useMessageListVirtualizer({
         { sizes: premeasuredSizes, scrollWidth: viewport.width, scrollVisible: true },
         { remeasuring: true, beforeMeasure: firstBucketRestore ? () => virtualizer.resizeItem(firstBucketRestore.index, firstBucketRestore.size) : undefined },
       )
-      flushTotalSizeNotification(virtualizer)
+      flushTotalSizeNotification(virtualizer, scrollBridgeControlRef.current?.getMode() !== "following")
       return
     }
 

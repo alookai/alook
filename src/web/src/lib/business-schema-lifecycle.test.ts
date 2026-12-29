@@ -1621,4 +1621,21 @@ describe("business-schema-lifecycle (/version.json SSOT)", () => {
     await vi.advanceTimersByTimeAsync(15_000)
     expect(hThrow.storage.has(TIMING_KEY)).toBe(false)
   })
+
+  it("drops stale upgrade.recovery dynamic analytics imports across reset so hidden/pagehide never fires an extra fetch", async () => {
+    const h1 = setupHarness({ initialVersion: "503" })
+    requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1)
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(businessSchemaLifecycle.get().phase).toBe("failed")
+    // Reset immediately before any queued dynamic import microtask flushes into analytics-foundation.
+    resetBusinessSchemaLifecycleForTests()
+    const h2 = setupHarness({ initialVersion: "503" })
+    await Promise.resolve()
+    await Promise.resolve()
+    h2.setVisibility("hidden")
+    h2.dispatchWindow("pagehide")
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(h1.fetchMock.mock.calls.some(([url]) => String(url).includes("/api/analytics/events"))).toBe(false)
+    expect(h2.fetchMock.mock.calls.some(([url]) => String(url).includes("/api/analytics/events"))).toBe(false)
+  })
 })

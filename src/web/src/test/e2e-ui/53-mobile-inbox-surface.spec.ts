@@ -808,6 +808,9 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     // flank/lower-corner clicks advance cards, and outside clicks still dismiss Inbox cleanly.
     const deckScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await waitForElementMotion(deckScroll)
+    await bob.page.evaluate(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    }))
     const outsideX = desktopBox!.x + desktopBox!.width + 80
     const outsideY = desktopBox!.y + desktopBox!.height * 0.5
     await bob.page.mouse.move(outsideX, outsideY)

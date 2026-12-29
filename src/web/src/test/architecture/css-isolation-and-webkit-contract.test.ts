@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -61,23 +61,201 @@ interface ParsedRule {
 const FORBIDDEN_FIELDSET_DISPLAY = new Set(["flex", "inline-flex", "grid", "inline-grid"])
 const ROUTE_ROOT_GLOBAL_RE = /^:global\(\s*(?:html|body)\[data-[a-z0-9-]+(?:=[^\]]+)?\]\s*\)/i
 const MAX_INLINE_CSS_RASTER_URI_BYTES = 10 * 1024
+const MAX_INLINE_CSS_SVG_URI_BYTES = 4 * 1024
+const MAX_PUBLIC_RASTER_BYTES = 100 * 1024
 const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi
+const CSS_IMAGE_SET_RE = /(?:(?:-webkit-)?image-set)\s*\(([^)]*)\)/gi
+const CSS_QUOTED_STRING_RE = /"([^"]*)"|'([^']*)'/g
 const EXTERNAL_RASTER_URL_RE = /^(?!data:)[^?#]*\.(?:png|jpe?g|webp|gif|avif)(?:[?#].*)?$/i
 const INLINE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|avif)(?:;[^,]*)?,[\s\S]+$/i
+const INLINE_SVG_DATA_URI_RE = /^data:image\/svg\+xml(?:;[^,]*)?,[\s\S]+$/i
+const INLINE_STYLE_IMAGE_PROPS = new Set([
+  "backgroundImage",
+  "background",
+  "maskImage",
+  "WebkitMaskImage",
+  "mask",
+  "WebkitMask",
+])
+const BLOG_SRC_ROOT = path.resolve(SRC_ROOT, "../blog/src")
+const PUBLIC_ROOT = path.resolve(SRC_ROOT, "../public")
+const REPO_ROOT = path.resolve(SRC_ROOT, "../../..")
+
+// Frozen large raster allowlist in src/web/public (exact monotonic byte caps; net-new rasters must stay <= 100 KiB).
+const LARGE_PUBLIC_RASTER_ALLOWLIST: Readonly<Record<string, number>> = {
+  "contact/gus-photo.jpeg": 155 * 1024,
+  "landing/values/attention.webp": 125 * 1024,
+  "landing/values/context.webp": 150 * 1024,
+  "landing/values/flows.webp": 115 * 1024,
+  "social/readme-card-58c75311e5ba.png": 220 * 1024,
+  "social/readme-card-5bd18df22853.png": 225 * 1024,
+}
+
+// Legacy/convention public assets not referenced by literal path in source (must never grow).
+const FROZEN_UNREFERENCED_PUBLIC_ASSETS = new Set<string>([
+  "social/readme-card-58c75311e5ba.png",
+])
+
+// Prefixes dynamically constructed via template literals (e.g., `/landing/posters/${scene}-dark.webp`).
+const DYNAMIC_PUBLIC_IMAGE_PREFIXES = [
+  "landing/posters/",
+  "landing/people/",
+  "download/character-",
+  "providers/",
+] as const
+
 const normSel = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function checkCssImageCandidate(raw: string, file: string, sourceKind: "url" | "image-set"): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (EXTERNAL_RASTER_URL_RE.test(trimmed)) {
+    return `${file}: external raster ${sourceKind}(${trimmed})`
+  }
+  if (INLINE_RASTER_DATA_URI_RE.test(trimmed)) {
+    const bytes = Buffer.byteLength(trimmed, "utf8")
+    if (bytes > MAX_INLINE_CSS_RASTER_URI_BYTES) {
+      return `${file}: inline raster data URI ${bytes}B exceeds ${MAX_INLINE_CSS_RASTER_URI_BYTES}B`
+    }
+  }
+  if (INLINE_SVG_DATA_URI_RE.test(trimmed)) {
+    const bytes = Buffer.byteLength(trimmed, "utf8")
+    if (bytes > MAX_INLINE_CSS_SVG_URI_BYTES) {
+      return `${file}: inline svg data URI ${bytes}B exceeds ${MAX_INLINE_CSS_SVG_URI_BYTES}B`
+    }
+  }
+  return null
+}
 
 function findCssRasterTextureViolations(css: string, file: string): string[] {
   const hits: string[] = []
-  for (const match of stripCssComments(css).matchAll(CSS_URL_RE)) {
-    const raw = (match[1] ?? match[2] ?? match[3] ?? "").trim()
-    if (!raw) continue
-    if (EXTERNAL_RASTER_URL_RE.test(raw)) {
-      hits.push(`${file}: external raster url(${raw})`)
-    } else if (INLINE_RASTER_DATA_URI_RE.test(raw)) {
-      const bytes = Buffer.byteLength(raw, "utf8")
-      if (bytes > MAX_INLINE_CSS_RASTER_URI_BYTES) {
-        hits.push(`${file}: inline raster data URI ${bytes}B exceeds ${MAX_INLINE_CSS_RASTER_URI_BYTES}B`)
+  const stripped = stripCssComments(css)
+  for (const match of stripped.matchAll(CSS_URL_RE)) {
+    const raw = match[1] ?? match[2] ?? match[3] ?? ""
+    const hit = checkCssImageCandidate(raw, file, "url")
+    if (hit) hits.push(hit)
+  }
+  for (const match of stripped.matchAll(CSS_IMAGE_SET_RE)) {
+    // Strip nested url(...) inside image-set(...) so only bare quoted strings are inspected here.
+    const body = (match[1] ?? "").replace(CSS_URL_RE, "")
+    for (const qm of body.matchAll(CSS_QUOTED_STRING_RE)) {
+      const raw = qm[1] ?? qm[2] ?? ""
+      const hit = checkCssImageCandidate(raw, file, "image-set")
+      if (hit) hits.push(hit)
+    }
+  }
+  return hits
+}
+
+function collectStaticStringSegments(expr: ts.Expression): string[] {
+  const unwrapped = unwrapTsExpression(expr)
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return [unwrapped.text]
+  }
+  if (ts.isTemplateExpression(unwrapped)) {
+    return [unwrapped.head.text, ...unwrapped.templateSpans.map((span) => span.literal.text)]
+  }
+  if (ts.isConditionalExpression(unwrapped)) {
+    return [
+      ...collectStaticStringSegments(unwrapped.whenTrue),
+      ...collectStaticStringSegments(unwrapped.whenFalse),
+    ]
+  }
+  return []
+}
+
+function findJsxInlineStyleImageViolations(sf: ts.SourceFile, fileRel: string): string[] {
+  const hits: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const styleInit = getJsxAttribute(node.attributes, "style")?.initializer
+      const obj = styleInit && ts.isJsxExpression(styleInit) && styleInit.expression
+        ? unwrapTsExpression(styleInit.expression)
+        : null
+      if (obj && ts.isObjectLiteralExpression(obj)) {
+        for (const prop of obj.properties) {
+          if (!ts.isPropertyAssignment(prop)) continue
+          const propName = ts.isIdentifier(prop.name)
+            ? prop.name.text
+            : ts.isStringLiteral(prop.name)
+              ? prop.name.text
+              : null
+          if (!propName || !INLINE_STYLE_IMAGE_PROPS.has(propName)) continue
+          for (const segment of collectStaticStringSegments(prop.initializer)) {
+            hits.push(...findCssRasterTextureViolations(segment, `${fileRel} style.${propName}`))
+          }
+        }
       }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return hits
+}
+
+function walkFiles(dir: string, out: string[] = []): string[] {
+  if (!existsSync(dir)) return out
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) walkFiles(full, out)
+    else out.push(full)
+  }
+  return out
+}
+
+function collectPublicAssetViolations(): string[] {
+  const hits: string[] = []
+  const publicImages = walkFiles(PUBLIC_ROOT)
+    .map((abs) => ({
+      abs,
+      rel: path.relative(PUBLIC_ROOT, abs).replaceAll("\\", "/"),
+    }))
+    .filter(({ rel }) => !rel.startsWith("fonts/") && /\.(?:png|jpe?g|webp|gif|avif|svg|ico)$/i.test(rel))
+    .sort((a, b) => a.rel.localeCompare(b.rel))
+
+  const publicSet = new Set(publicImages.map((img) => img.rel))
+  for (const allowed of Object.keys(LARGE_PUBLIC_RASTER_ALLOWLIST)) {
+    if (!publicSet.has(allowed)) hits.push(`stale LARGE_PUBLIC_RASTER_ALLOWLIST entry: ${allowed}`)
+  }
+  for (const allowed of FROZEN_UNREFERENCED_PUBLIC_ASSETS) {
+    if (!publicSet.has(allowed)) hits.push(`stale FROZEN_UNREFERENCED_PUBLIC_ASSETS entry: ${allowed}`)
+  }
+
+  const refCorpusRoots = [
+    SRC_ROOT,
+    BLOG_SRC_ROOT,
+    path.join(REPO_ROOT, "src/storybook/stories"),
+    path.join(REPO_ROOT, "src/benchmark/src"),
+    path.join(REPO_ROOT, "src/app/test"),
+  ]
+  const corpusChunks: string[] = []
+  for (const metaFile of ["_headers", "manifest.json", "_redirects"]) {
+    const full = path.join(PUBLIC_ROOT, metaFile)
+    if (existsSync(full)) corpusChunks.push(readFileSync(full, "utf8"))
+  }
+  for (const root of refCorpusRoots) {
+    for (const file of walkFiles(root)) {
+      if (/\.(?:ts|tsx|js|jsx|mjs|cjs|css|json|md|mdx|html)$/i.test(file)) {
+        corpusChunks.push(readFileSync(file, "utf8"))
+      }
+    }
+  }
+  const corpus = corpusChunks.join("\n")
+
+  for (const { abs, rel } of publicImages) {
+    const isRaster = /\.(?:png|jpe?g|webp|gif|avif)$/i.test(rel)
+    if (isRaster) {
+      const size = statSync(abs).size
+      const cap = LARGE_PUBLIC_RASTER_ALLOWLIST[rel] ?? MAX_PUBLIC_RASTER_BYTES
+      if (size > cap) {
+        hits.push(`public/${rel}: ${size}B exceeds raster budget ${cap}B`)
+      }
+    }
+    const isDynamicPrefix = DYNAMIC_PUBLIC_IMAGE_PREFIXES.some((prefix) => rel.startsWith(prefix))
+    if (isDynamicPrefix || FROZEN_UNREFERENCED_PUBLIC_ASSETS.has(rel)) continue
+    const base = path.basename(rel)
+    if (!corpus.includes(rel) && !corpus.includes(base)) {
+      hits.push(`public/${rel}: unreferenced asset (remove or wire reference)`)
     }
   }
   return hits
@@ -262,6 +440,13 @@ describe("CSS cross-surface isolation and WebKit layout compatibility contracts"
     rel: path.relative(SRC_ROOT, abs).replaceAll("\\", "/"),
     css: readFileSync(abs, "utf8"),
   }))
+  const blogCssFiles = existsSync(BLOG_SRC_ROOT)
+    ? listCssFiles(BLOG_SRC_ROOT).map((abs) => ({
+        rel: `blog/src/${path.relative(BLOG_SRC_ROOT, abs).replaceAll("\\", "/")}`,
+        css: readFileSync(abs, "utf8"),
+      }))
+    : []
+  const allCssFiles = [...cssFiles, ...blogCssFiles]
 
   it("forbids text-wrap and max-width leaks inside globals.css @layer base", () => {
     const globals = cssFiles.find((f) => f.rel === "app/globals.css")!
@@ -317,20 +502,51 @@ describe("CSS cross-surface isolation and WebKit layout compatibility contracts"
     assertMonotonicRatchet(classTilde, CLASS_TILDE_SELECTOR_RATCHET, "[class~=]")
   })
 
-  it("forbids external raster url() and caps inline raster data URIs at <=10 KiB across all CSS files", () => {
-    expect(cssFiles.flatMap((f) => findCssRasterTextureViolations(f.css, f.rel))).toEqual([])
+  it("forbids external raster url()/image-set(), caps inline raster (<=10 KiB) & SVG (<=4 KiB) data URIs across web+blog CSS and TSX inline styles, and enforces public/ asset budgets", () => {
+    expect(blogCssFiles.length).toBeGreaterThan(0)
+    expect(allCssFiles.flatMap((f) => findCssRasterTextureViolations(f.css, f.rel))).toEqual([])
+    expect(
+      walkProductionTs(SRC_ROOT).flatMap((rel) => findJsxInlineStyleImageViolations(parseTs(rel), rel)),
+    ).toEqual([])
+    expect(
+      existsSync(BLOG_SRC_ROOT)
+        ? walkProductionTs(BLOG_SRC_ROOT, [], BLOG_SRC_ROOT).flatMap((rel) => {
+            const full = path.join(BLOG_SRC_ROOT, rel)
+            return findJsxInlineStyleImageViolations(
+              parseTsFixture(readFileSync(full, "utf8"), full),
+              `blog/src/${rel}`,
+            )
+          })
+        : [],
+    ).toEqual([])
+    expect(collectPublicAssetViolations()).toEqual([])
+
     const okInline = `.a { background-image: url("data:image/png;base64,${"A".repeat(100)}"); }`
     const overInline = `.a { background-image: url("data:image/png;base64,${"A".repeat(10 * 1024)}"); }`
     const svgInline = '.a { mask-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22/%3E"); }'
+    const overSvgInline = `.a { background-image: url("data:image/svg+xml,${"A".repeat(4 * 1024)}"); }`
     const externalCss = [
       '.a { background: url("/foo.png"); }',
       ".b { background: url('./foo.webp?v=1'); }",
       '.c { background: url("https://example.com/a.jpg#frag"); }',
-      "/* url('/ignored.png') */",
+      '.d { background-image: image-set("/foo.webp" 1x, "/foo@2x.png" 2x); }',
+      ".e { background-image: -webkit-image-set('/bar.avif' 1x); }",
+      "/* url('/ignored.png') image-set('/ignored.webp' 1x) */",
     ].join("\n")
     expect(findCssRasterTextureViolations(okInline, "fixture.css")).toEqual([])
     expect(findCssRasterTextureViolations(svgInline, "fixture.css")).toEqual([])
     expect(findCssRasterTextureViolations(overInline, "fixture.css")).toHaveLength(1)
-    expect(findCssRasterTextureViolations(externalCss, "fixture.css")).toHaveLength(3)
+    expect(findCssRasterTextureViolations(overSvgInline, "fixture.css")).toHaveLength(1)
+    expect(findCssRasterTextureViolations(externalCss, "fixture.css")).toHaveLength(6)
+
+    const badTsx = parseTsFixture(
+      [
+        'export const A = () => <div style={{ backgroundImage: `url("/leak.png")`, maskImage: `image-set("/m.webp" 1x)` }} />',
+        `export const B = () => <div style={{ backgroundImage: "url('data:image/svg+xml,${"A".repeat(4 * 1024)}')" }} />`,
+        'export const Good = () => <div style={{ backgroundImage: "radial-gradient(circle, red, blue)" }} />',
+      ].join("\n"),
+      "fixture.tsx",
+    )
+    expect(findJsxInlineStyleImageViolations(badTsx, "fixture.tsx")).toHaveLength(3)
   })
 })

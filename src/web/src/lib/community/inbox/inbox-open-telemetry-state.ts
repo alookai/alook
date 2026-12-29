@@ -46,7 +46,10 @@ export function cancelInboxOpenTelemetry(): void {
 
 export function beginInboxOpenTelemetry(surface: InboxOpenSurface, coldChunk: boolean): number {
   if (activeOpen) cancelInboxOpenTelemetry()
-  const token = startAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, { surface })
+  const token = startAnalyticsTimer(INBOX_OPEN_TIMER_KEY, EVENT_NAME, {
+    surface,
+    target: coldChunk ? "cold_chunk" : "warm",
+  })
   if (!token) return 0
   const now = analyticsNowMs()
   activeOpen = {

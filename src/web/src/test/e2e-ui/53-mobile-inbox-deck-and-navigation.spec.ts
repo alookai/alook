@@ -430,7 +430,7 @@ test.describe("mobile Inbox deck and navigation", () => {
     expect(openStart.rearSlotTransition).toContain("opacity")
     expect(openStart.rearSlotDuration).toContain("0.25s")
 
-    await bob.page.waitForTimeout(320)
+    await expect.poll(async () => (await readMotionState()).keyboardTransitioning, { timeout: 2_000 }).toBeNull()
     const openAnimatingEnd = await readMotionState()
     expect(openAnimatingEnd.keyboardTransitioning).toBeNull()
     expect(openAnimatingEnd.rearSlotDuration).toBe("0s")
@@ -485,7 +485,7 @@ test.describe("mobile Inbox deck and navigation", () => {
     const closeMid = await readMotionState()
     expect(closeMid.unreadCard!.height).toBeLessThanOrEqual(rest.unreadCard!.height + GEOMETRY_EPSILON)
 
-    await bob.page.waitForTimeout(240)
+    await expect.poll(async () => (await readMotionState()).keyboardTransitioning, { timeout: 2_000 }).toBeNull()
     const closeAnimatingEnd = await readMotionState()
     expect(closeAnimatingEnd.keyboardTransitioning).toBeNull()
     expect(closeAnimatingEnd.rearSlotDuration).toBe("0s")
@@ -615,15 +615,18 @@ test.describe("mobile Inbox deck and navigation", () => {
       const endX = direction === "next" ? box!.x + box!.width * 0.15 : box!.x + box!.width * 0.85
       const y = box!.y + box!.height * 0.5
       const steps = 6
+      const t0 = Date.now() / 1000
 
       await input.send("Input.dispatchTouchEvent", {
         type: "touchStart",
+        timestamp: t0,
         touchPoints: [{ x: startX, y, id: 1 }],
       })
       for (let step = 1; step <= steps; step += 1) {
         const x = startX + ((endX - startX) * step) / steps
         await input.send("Input.dispatchTouchEvent", {
           type: "touchMove",
+          timestamp: t0 + step * 0.016,
           touchPoints: [{ x, y, id: 1 }],
         })
         if (injectBubbledLostCapture && step === 3) {
@@ -639,6 +642,7 @@ test.describe("mobile Inbox deck and navigation", () => {
       }
       await input.send("Input.dispatchTouchEvent", {
         type: "touchEnd",
+        timestamp: t0 + (steps + 1) * 0.016,
         touchPoints: [],
       })
     }

@@ -193,6 +193,7 @@ export function buildCommunityMentionExtension(opts: {
             onSearchMembersRef?.current?.("")
           }
         },
+        analyticsSurface: "mention",
       }),
     },
   })

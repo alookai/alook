@@ -89,10 +89,15 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     expect(await analytics.flushAndRead()).toEqual([])
     expect(raf.rafQueue.size).toBe(1)
 
-    // rAF 2 runs -> emits primary E2E with worstFrameMs = max(18, 29) = 29.
+    // rAF 2 runs -> emits primary E2E with worstFrameMs = max(18, 29) = 29 + warm breakdown spans.
     raf.flushNext(29)
     const events = await analytics.flushAndRead()
-    expect(events).toHaveLength(1)
+    expect(events.map((e) => e.name)).toEqual([
+      "channel.switch",
+      "ui.span.render",
+      "ui.span.paint_gpu",
+      "ui.span.ui_paint",
+    ])
     expect(events[0]).toMatchObject({
       kind: "operation",
       name: "channel.switch",
@@ -139,6 +144,8 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     expect(events.map((e) => e.name)).toEqual([
       "channel.switch",
       "ui.span.fetch",
+      "ui.span.render",
+      "ui.span.paint_gpu",
       "ui.span.ui_paint",
     ])
     for (const evt of events) {
@@ -160,14 +167,30 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     })
     expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(180)
     expect(Number(events[1]?.durationMs)).toBeLessThan(200)
-    // ui_paint captures 50ms React render + 36ms double-rAF paint, while value stays 22ms worst paint frame.
+    // render captures the 50ms React render work; paint_gpu captures the 36ms double-rAF paint.
     expect(events[2]).toMatchObject({
+      name: "ui.span.render",
+      surface: "channel.switch",
+      target: "render",
+      value: 1,
+    })
+    expect(Number(events[2]?.durationMs)).toBeGreaterThanOrEqual(50)
+    expect(Number(events[2]?.durationMs)).toBeLessThan(70)
+    expect(events[3]).toMatchObject({
+      name: "ui.span.paint_gpu",
+      surface: "channel.switch",
+      target: "paint_gpu",
+      value: 22,
+    })
+    expect(Number(events[3]?.durationMs)).toBeGreaterThanOrEqual(36)
+    // ui_paint captures 50ms React render + 36ms double-rAF paint, while value stays 22ms worst paint frame.
+    expect(events[4]).toMatchObject({
       name: "ui.span.ui_paint",
       surface: "channel.switch",
       target: "ui_paint",
       value: 22,
     })
-    expect(Number(events[2]?.durationMs)).toBeGreaterThanOrEqual(86)
+    expect(Number(events[4]?.durationMs)).toBeGreaterThanOrEqual(86)
     view.unmount()
 
     // Consent denied -> phase sub-spans are suppressed cleanly.
@@ -222,6 +245,8 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     expect(events.map((e) => e.name)).toEqual([
       "quick_switcher.open",
       "ui.span.chunk",
+      "ui.span.render",
+      "ui.span.paint_gpu",
       "ui.span.ui_paint",
     ])
     for (const evt of events) {
@@ -229,7 +254,8 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     }
     expect(Number(events[0]?.durationMs)).toBeGreaterThanOrEqual(101)
     expect(Number(events[1]?.durationMs)).toBeGreaterThanOrEqual(65)
-    expect(Number(events[2]?.durationMs)).toBeGreaterThanOrEqual(36)
+    expect(Number(events[3]?.durationMs)).toBeGreaterThanOrEqual(36)
+    expect(Number(events[4]?.durationMs)).toBeGreaterThanOrEqual(36)
 
     // Disabling while open cancels an active timer cleanly.
     startAnalyticsTimer("quick_switcher.open", "quick_switcher.open", {
@@ -274,7 +300,7 @@ describe("use-analytics-timer double-rAF post-paint & phase spans", () => {
     raf.flushNext(10)
     raf.flushNext(14)
     const restartedEvents = await analytics.flushAndRead()
-    expect(restartedEvents).toHaveLength(1)
+    expect(restartedEvents.filter((e) => e.name === "quick_switcher.open")).toHaveLength(1)
     expect(restartedEvents[0]).toMatchObject({
       name: "quick_switcher.open",
       value: 14,

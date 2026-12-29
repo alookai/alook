@@ -1,10 +1,12 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
-
 const trackUpgradeRecovery = (target: string, outcome: "ok" | "error" | "timeout", errorCode?: string, durationMs?: number) => {
-  void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => trackAnalyticsEvent({
-    kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode, ...(durationMs !== undefined ? { durationMs } : {}),
-  })).catch(() => {})
+  const generation = discoverGeneration
+  void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => (
+    generation === discoverGeneration && trackAnalyticsEvent({
+      kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode, ...(durationMs !== undefined ? { durationMs } : {}),
+    })
+  )).catch(() => {})
 }
 import {
   BUSINESS_UPDATE_BUDGET_PARAM, BUSINESS_UPDATE_MARKER, MAX_CROSS_BUILD_ATTEMPTS, UPDATE_ATTEMPT_STORAGE_KEY,

@@ -24,7 +24,13 @@ import { preloadAlookSlidesSheetSurface } from "@/components/community/pages/alo
 import { preloadAlookDashboardSheetSurface } from "@/components/community/pages/alook-dashboard-sheet-lazy"
 import tn from "@/components/brand/technostalgia-community"
 import { cn } from "@/lib/utils"
-import { LazyOpenArtifactSheet, preloadOpenArtifactSheet, startPageOpenTimer } from "./open-artifact-lazy"
+import {
+  LazyOpenArtifactSheet,
+  preloadOpenArtifactSheet,
+  startPageOpenPointerDownTimer,
+  startPageOpenTimer,
+} from "./open-artifact-lazy"
+import { isPrimaryUnmodifiedPointerDown } from "@/lib/perf/pointerdown-timer"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -222,9 +228,12 @@ export function OpenArtifactCard({
       data-has-cover={coverUrl === null ? "false" : (isError ? "false" : "true")}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
-      onPointerDown={() => {
+      onPointerDown={(event) => {
         cancelPrefetch()
         triggerImmediatePrefetch()
+        if (onOpen && !disabled && isPrimaryUnmodifiedPointerDown(event)) {
+          startPageOpenPointerDownTimer(page)
+        }
       }}
       onFocus={schedulePrefetch}
       onBlur={cancelPrefetch}

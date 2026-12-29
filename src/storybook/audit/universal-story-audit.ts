@@ -39,6 +39,12 @@ import {
   type ThemePackParityViolation,
   type ThemePackParityViolationKind,
 } from "./theme-pack-parity-audit"
+import {
+  checkGroupResponsiveParity,
+  checkTabsTriggerInlineCountBaseline,
+  type LayoutParityViolation,
+  type LayoutParityViolationKind,
+} from "./layout-parity-audit"
 
 export {
   checkKeyboardFocusGeometry,
@@ -68,6 +74,10 @@ export {
   checkThemePackParity,
   type ThemePackParityViolation,
   type ThemePackParityViolationKind,
+  checkGroupResponsiveParity,
+  checkTabsTriggerInlineCountBaseline,
+  type LayoutParityViolation,
+  type LayoutParityViolationKind,
 }
 
 export type VirtualRowOverlapViolation = {
@@ -135,6 +145,7 @@ export type GeometryAuditResult = {
   touchTargetSampled: number
   inputFontSampled: number
   themePackParityViolations: ThemePackParityViolation[]
+  layoutParityViolations: LayoutParityViolation[]
 }
 
 export type ThemeParityResult = {
@@ -641,6 +652,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
   const keyboardFocusViolations: KeyboardFocusGeometryViolation[] = []
   const touchTargetViolations: TouchTargetViolation[] = []
   const themePackParityViolations: ThemePackParityViolation[] = []
+  const layoutParityViolations: LayoutParityViolation[] = []
   let hitTestSampled = 0
   let keyboardFocusSampled = 0
   let keyboardFocusVisibleMatched = 0
@@ -661,6 +673,10 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     stagesChecked.push(stage)
     virtualRowOverlaps.push(...checkVirtualRowOverlaps(root, stage))
     actionBarViolations.push(...checkActionBarBounds(root, stage))
+    layoutParityViolations.push(
+      ...checkGroupResponsiveParity(root, stage),
+      ...checkTabsTriggerInlineCountBaseline(root, stage),
+    )
     if (!options.skipHorizontalOverflowCheck) {
       const overflow = checkRootHorizontalOverflow(stage, root)
       if (overflow) horizontalOverflows.push(overflow)
@@ -967,6 +983,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       touchTargetSampled,
       inputFontSampled,
       themePackParityViolations,
+      layoutParityViolations,
     },
     runtime,
     performance: performanceMetrics,

@@ -14,6 +14,7 @@ import { messagePreviewText } from "@alook/shared"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import { useOptionalDesktopTabActions } from "@/contexts/community/desktop-tabs"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
+import { cancelAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { isImeConfirming } from "@/lib/ime"
 import {
   Bot,
@@ -308,6 +309,7 @@ function QuickSwitcherPaletteBody({
   onClose: () => void
 }) {
   const [query, setQuery] = useState("")
+  const [querySeq, setQuerySeq] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
   const [inputFocused, setInputFocused] = useState(true)
   const [navigatingList, setNavigatingList] = useState(false)
@@ -343,6 +345,12 @@ function QuickSwitcherPaletteBody({
   )
 
   useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, visibleResultsKey)
+  useFinishAnalyticsTimerOnPaint(
+    "search.query",
+    isFilteredQuery && querySeq > 0,
+    String(querySeq),
+    { matchId: String(querySeq) },
+  )
 
   const registerOptionNode = useCallback((id: string, node: HTMLElement | null) => {
     if (node) optionNodesRef.current.set(id, node)
@@ -412,7 +420,19 @@ function QuickSwitcherPaletteBody({
             onBlur={() => setInputFocused(false)}
             onMouseDown={() => setNavigatingList(false)}
             onChange={(event) => {
-              setQuery(event.target.value)
+              const nextValue = event.target.value
+              setQuery(nextValue)
+              if (nextValue.trim().length > 0) {
+                const nextSeq = querySeq + 1
+                setQuerySeq(nextSeq)
+                startAnalyticsTimer("search.query", "search.query", {
+                  surface: "quick_switcher",
+                  target: "warm",
+                  matchId: String(nextSeq),
+                })
+              } else {
+                cancelAnalyticsTimer("search.query")
+              }
               setActiveIndex(0)
               setNavigatingList(false)
             }}

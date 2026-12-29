@@ -296,19 +296,24 @@ test.describe("mobile Inbox deck and navigation", () => {
       const startX = box!.x + box!.width * 0.82
       const endX = box!.x + box!.width * 0.12
       const y = box!.y + box!.height * 0.5
+      // Supply monotonic 60fps CDP timestamps so CI IPC latency never dilutes flick velocity.
+      const t0 = Date.now() / 1000
       await input.send("Input.dispatchTouchEvent", {
         type: "touchStart",
+        timestamp: t0,
         touchPoints: [{ x: startX, y, id: 1 }],
       })
       for (let step = 1; step <= 4; step += 1) {
         const x = startX + ((endX - startX) * step) / 4
         await input.send("Input.dispatchTouchEvent", {
           type: "touchMove",
+          timestamp: t0 + step * 0.016,
           touchPoints: [{ x, y, id: 1 }],
         })
       }
       await input.send("Input.dispatchTouchEvent", {
         type: "touchEnd",
+        timestamp: t0 + 5 * 0.016,
         touchPoints: [],
       })
     }
