@@ -676,7 +676,10 @@ describe("WebSocketDurableObject — machine pending sync and force-close fencin
       }))
       await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-active"], daemonVersion: "0.2.0" }))
       expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-active")).toMatchObject(PRESERVE_EXISTING_FLAGS)
-      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject(PRESERVE_IDLE_FLAGS)
+      expect(runtimeBodies[0]?.bots?.find((b) => b.botId === "bot-idle")).toMatchObject({
+        preserveExistingClones: false,
+        preserveExistingContextUsage: false,
+      })
 
       runtimeBodies.length = 0
       failRuntime = false
