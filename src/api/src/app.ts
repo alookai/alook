@@ -33,6 +33,7 @@ import { notificationsDevicesRoutes } from "./routes/notifications-devices"
 import { pagesRoutes } from "./routes/pages"
 import { publicPagesRoutes } from "./routes/public-pages"
 import { publicShareRoutes } from "./routes/public-share"
+import { publicThemePacksRoutes } from "./routes/public-theme-packs"
 import {
   daemonLatestVersionRoutes,
   desktopUpdateRoutes,
@@ -77,6 +78,7 @@ const apiApp = new Hono<AppEnv>()
   .route("/community/memes", memesRoutes)
   .route("/community/billing", billingRoutes)
   .route("/public/pages", publicPagesRoutes)
+  .route("/public/theme-packs", publicThemePacksRoutes)
   .route("/stripe", stripeWebhookRoutes)
   .route("/webhooks", webhooksRoutes)
   .route("/daemon", daemonLatestVersionRoutes)
