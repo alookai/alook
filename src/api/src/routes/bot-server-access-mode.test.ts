@@ -432,11 +432,19 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     expect(
       (
         await callRo("POST", "/api/community/channels", {
-          parentMessageId: "msg_open_1",
+          type: "thread",
+          messageId: "msg_open_1",
           name: "blocked-thread",
         })
       ).status,
     ).toBe(403)
+    await expectRoBlocked("POST", "/api/community/servers/resolve/categories?server=Lab%231001", {
+      name: "BlockedCat",
+    })
+    await expectRoBlocked("POST", "/api/community/channels", {
+      server: "Lab#1001",
+      name: "blocked-ch",
+    })
     await expectRoBlocked("PATCH", "/api/community/channels/resolve?ref=%2FLab%231001%2Fgeneral%2F%231", {
       name: "renamed",
     })
@@ -710,7 +718,8 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       expect(
         (
           await callRw("POST", "/api/community/channels", {
-            parentMessageId: "msg_admin_1",
+            type: "thread",
+            messageId: "msg_admin_1",
             name: "blocked-thread",
           })
         ).status,
@@ -953,6 +962,60 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
             && JSON.stringify(r.body).includes('"reason":"deleted"'),
         ),
       ).toBe(true)
+
+      // 5. Real-SQLite bot category & private channel creation
+      // (exercises countServerCategories, countServerChannels, createChannelMembers, Hide My Bots)
+      const catRes = await callRw("POST", "/api/community/servers/resolve/categories?server=Lab%231001", {
+        name: "Bot Private Ops",
+        private: true,
+      })
+      expect(catRes.status).toBe(201)
+      const chRes = await callRw("POST", "/api/community/channels", {
+        server: "Lab#1001",
+        name: "bot-oncall",
+        type: "forum",
+        category: "Bot Private Ops",
+        members: ["Member#0002"],
+      })
+      expect(chRes.status).toBe(201)
+      const chJson = (await chRes.json()) as {
+        channel: { id: string }
+        members?: string[]
+      }
+      expect(chJson.members).toEqual(["BotRW#0012", "Member#0002", "Owner#0001"])
+      const createdChannelId = chJson.channel.id
+      const memberRows = store.sqlite
+        .prepare("SELECT user_id, added_by FROM community_channel_member WHERE channel_id = ? ORDER BY user_id")
+        .all(createdChannelId) as Array<{ user_id: string; added_by: string | null }>
+      expect(memberRows).toEqual([
+        { user_id: "bot_rw", added_by: "owner" },
+        { user_id: "member", added_by: "owner" },
+        { user_id: "owner", added_by: "owner" },
+      ])
+
+      // 6. Real-SQLite Hide My Bots zero-oracle: visible restricted other-owner bot -> 403,
+      // but once other owner sets hide_my_bots = 1 (with allow_bot_in_private_without_owner = 0), -> 201
+      const visibleBotRes = await callRw("POST", "/api/community/channels", {
+        server: "Lab#1001",
+        name: "vis-bot-blocked",
+        category: "Bot Private Ops",
+        members: ["BotOther#0013"],
+      })
+      expect(visibleBotRes.status).toBe(403)
+      store.sqlite.exec(`
+        UPDATE community_server_member
+        SET hide_my_bots = 1, allow_bot_in_private_without_owner = 0
+        WHERE server_id = 'srv' AND user_id IN ('member', 'bot_other');
+      `)
+      const hiddenBotRes = await callRw("POST", "/api/community/channels", {
+        server: "Lab#1001",
+        name: "hidden-bot-ok",
+        category: "Bot Private Ops",
+        members: ["BotOther#0013"],
+      })
+      expect(hiddenBotRes.status).toBe(201)
+      const hiddenJson = (await hiddenBotRes.json()) as { members?: string[] }
+      expect(hiddenJson.members).toEqual(["BotOther#0013", "BotRW#0012", "Owner#0001"])
     },
   )
 })

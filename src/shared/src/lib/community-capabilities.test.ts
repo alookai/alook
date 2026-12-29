@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   MAX_SERVER_THEME_JSON_BYTES,
   buildMessageSurfaceAccessContext,
+  canBotInheritServerCreate,
   evaluateChannelCapability,
   evaluateServerCapability,
   isValidServerTheme,
@@ -115,6 +116,51 @@ describe("community-capabilities", () => {
     ).toBe(false)
     expect(evaluateServerCapability(owner, "server.delete")).toBe(true)
     expect(evaluateServerCapability(admin, "server.delete")).toBe(false)
+  })
+
+  it("enforces owner/admin bot server-creation inheritance rules", () => {
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: "member",
+        botAccessMode: "read_write",
+        ownerRole: "owner",
+      }),
+    ).toEqual({ ok: true })
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: "member",
+        botAccessMode: null,
+        ownerRole: "admin",
+      }),
+    ).toEqual({ ok: true })
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: null,
+        botAccessMode: "read_write",
+        ownerRole: "owner",
+      }),
+    ).toEqual({ ok: false, reason: "not_member" })
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: "member",
+        botAccessMode: "read_only",
+        ownerRole: "owner",
+      }),
+    ).toEqual({ ok: false, reason: "server_read_only" })
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: "member",
+        botAccessMode: "read_write",
+        ownerRole: "member",
+      }),
+    ).toEqual({ ok: false, reason: "owner_not_admin" })
+    expect(
+      canBotInheritServerCreate({
+        botMemberRole: "member",
+        botAccessMode: "read_write",
+        ownerRole: null,
+      }),
+    ).toEqual({ ok: false, reason: "owner_not_admin" })
   })
 
   it("enforces zero admin bypass on private channels and read-only posting policy", () => {

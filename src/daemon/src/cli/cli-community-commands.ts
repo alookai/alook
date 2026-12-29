@@ -2,13 +2,27 @@ import type { Command } from "commander";
 import type { AckFailure } from "../server/contract.js";
 import {
   DM_SERVER,
+  GROUP_SERVER,
   formatRef,
   isLocalRef,
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
-import { MAX_THREAD_NAME_LENGTH } from "@alook/shared/constants/community";
+import {
+  CHANNEL_BOT_DEFAULT_PERMISSIONS,
+  CHANNEL_POSTING_POLICIES,
+} from "@alook/shared/community-capabilities";
+import {
+  MAX_CATEGORY_NAME_LENGTH,
+  MAX_CHANNEL_NAME_LENGTH,
+  MAX_CHANNEL_TOPIC_LENGTH,
+  MAX_INITIAL_CHANNEL_MEMBERS,
+  MAX_THREAD_NAME_LENGTH,
+  NOTIFICATION_LEVEL_VALUES,
+} from "@alook/shared/constants/community";
+import { parseNameAndTag } from "@alook/shared/lib/discriminator";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
+import { CHANNEL_TYPES } from "@alook/shared/utils/community-roles";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
 import { buildAckCursorsForMessages } from "../manager/unread-delivery.js";
@@ -135,8 +149,7 @@ async function cmdServerList(opts: Record<string, unknown>): Promise<unknown> {
 async function cmdServerMember(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
-  const server = opts.server as string;
-  if (!server) throw new CliError("server member: --server <name#discriminator> is required");
+  const server = normalizeServerHandleOption(opts.server, "server member");
   let limit: number | undefined;
   if (opts.limit !== undefined) {
     limit = Number(opts.limit);
@@ -168,26 +181,25 @@ async function cmdServerJoin(opts: Record<string, unknown>): Promise<unknown> {
 async function cmdServerLeave(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
-  const server = opts.server as string;
-  if (!server) throw new CliError("server leave: --server <name#NNNN> is required");
+  const server = normalizeServerHandleOption(opts.server, "server leave");
   return await api.leaveServer({ agentId: agent, server });
 }
 
 async function cmdChannelList(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const agent = agentId(opts);
-  const server = typeof opts.server === "string" ? opts.server.trim() : undefined;
+  const rawServer = typeof opts.server === "string" ? opts.server.trim() : undefined;
   const channel = typeof opts.channel === "string" ? opts.channel.trim() : undefined;
-  if (opts.server !== undefined && !server) {
+  if (opts.server !== undefined && !rawServer) {
     throw new CliError("channel list: --server cannot be empty");
   }
   if (opts.channel !== undefined && !channel) {
     throw new CliError("channel list: --channel cannot be empty");
   }
-  if (server && channel) {
+  if (rawServer && channel) {
     throw new CliError("channel list: --server and --channel are mutually exclusive");
   }
-  if (server && opts.limit !== undefined) {
+  if (rawServer && opts.limit !== undefined) {
     throw new CliError("channel list: --limit cannot be combined with --server");
   }
   let limit: number | undefined;
@@ -209,7 +221,11 @@ async function cmdChannelList(opts: Record<string, unknown>): Promise<unknown> {
     }
     return await api.listChannels({ agentId: agent, channel, ...(limit !== undefined ? { limit } : {}) });
   }
-  if (server) {
+  if (rawServer) {
+    const stripped = rawServer.startsWith("/") ? rawServer.slice(1) : rawServer;
+    const server = stripped === DM_SERVER || stripped === GROUP_SERVER
+      ? stripped
+      : normalizeServerHandleOption(rawServer, "channel list");
     return await api.listChannels({ agentId: agent, server });
   }
   return await api.listChannels({ agentId: agent, ...(limit !== undefined ? { limit } : {}) });
@@ -289,6 +305,136 @@ async function cmdChannelRename(opts: Record<string, unknown>): Promise<unknown>
     );
   }
   return await api.renameChannel({ agentId: agent, channel, name });
+}
+
+function normalizeServerHandleOption(raw: unknown, cmdName: string): string {
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (!trimmed) throw new CliError(`${cmdName}: --server <name#NNNN> is required`);
+  const normalized = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+  if (normalized.includes("/")) {
+    throw new CliError(`${cmdName}: --server must be a server handle like "demo#1234", not a channel ref`);
+  }
+  if (!parseNameAndTag(normalized)) {
+    throw new CliError(`${cmdName}: invalid --server handle "${trimmed}", expected name#NNNN`);
+  }
+  return normalized;
+}
+
+function parseEnumOption<T extends string>(
+  raw: unknown,
+  allowed: readonly T[],
+  cmdName: string,
+  flag: string,
+): T | undefined {
+  if (raw === undefined) return undefined;
+  const value = String(raw).trim();
+  if (!(allowed as readonly string[]).includes(value)) {
+    const formatted = allowed.length === 2
+      ? `'${allowed[0]}' or '${allowed[1]}'`
+      : `${allowed.slice(0, -1).map((item) => `'${item}'`).join(", ")}, or '${allowed.at(-1)}'`;
+    throw new CliError(`${cmdName}: ${flag} must be ${formatted}`);
+  }
+  return value as T;
+}
+
+function parseMemberHandlesOption(rawList: unknown, cmdName: string): string[] | undefined {
+  if (!Array.isArray(rawList) || rawList.length === 0) return undefined;
+  const handles: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawList) {
+    for (const part of String(entry).split(",")) {
+      const normalized = part.trim().replace(/^@/, "");
+      if (!normalized) {
+        throw new CliError(`${cmdName}: --members entries must be non-empty handles in name#NNNN format`);
+      }
+      if (!parseNameAndTag(normalized)) {
+        throw new CliError(`${cmdName}: invalid member handle "${part.trim()}", expected name#NNNN`);
+      }
+      const key = normalized.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+      if (!seen.has(key)) {
+        seen.add(key);
+        handles.push(normalized);
+        if (handles.length > MAX_INITIAL_CHANNEL_MEMBERS) {
+          throw new CliError(`${cmdName}: at most ${MAX_INITIAL_CHANNEL_MEMBERS} initial members can be added at once`);
+        }
+      }
+    }
+  }
+  return handles.length > 0 ? handles : undefined;
+}
+
+async function cmdCategoryCreate(opts: Record<string, unknown>): Promise<unknown> {
+  const api = getApi();
+  const agent = agentId(opts);
+  const server = normalizeServerHandleOption(opts.server, "category create");
+  const name = (typeof opts.name === "string" ? opts.name : "").trim();
+  if (!name || name.length > MAX_CATEGORY_NAME_LENGTH) {
+    throw new CliError(`category create: --name must be 1-${MAX_CATEGORY_NAME_LENGTH} characters`);
+  }
+  return await api.createCategory({
+    agentId: agent,
+    server,
+    name,
+    ...(opts.private === true ? { private: true } : {}),
+  });
+}
+
+async function cmdChannelCreate(opts: Record<string, unknown>): Promise<unknown> {
+  const api = getApi();
+  const agent = agentId(opts);
+  const server = normalizeServerHandleOption(opts.server, "channel create");
+  const name = (typeof opts.name === "string" ? opts.name : "").trim();
+  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
+    throw new CliError(`channel create: --name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`);
+  }
+  const type = parseEnumOption(opts.type, CHANNEL_TYPES, "channel create", "--type");
+  let category: string | undefined;
+  if (opts.category !== undefined) {
+    const trimmedCategory = String(opts.category).trim();
+    if (!trimmedCategory || trimmedCategory.length > MAX_CATEGORY_NAME_LENGTH) {
+      throw new CliError(`channel create: --category must be 1-${MAX_CATEGORY_NAME_LENGTH} characters`);
+    }
+    category = trimmedCategory;
+  }
+  let topic: string | undefined;
+  if (opts.topic !== undefined) {
+    const rawTopic = String(opts.topic);
+    if (rawTopic.length > MAX_CHANNEL_TOPIC_LENGTH) {
+      throw new CliError(`channel create: --topic must be ≤ ${MAX_CHANNEL_TOPIC_LENGTH} characters`);
+    }
+    topic = rawTopic;
+  }
+  const members = parseMemberHandlesOption(opts.members, "channel create");
+  const postingPolicy = parseEnumOption(
+    opts.postingPolicy,
+    CHANNEL_POSTING_POLICIES,
+    "channel create",
+    "--posting-policy",
+  );
+  const botDefaultPermission = parseEnumOption(
+    opts.botPermission,
+    CHANNEL_BOT_DEFAULT_PERMISSIONS,
+    "channel create",
+    "--bot-permission",
+  );
+  const defaultNotificationLevel = parseEnumOption(
+    opts.notifications,
+    NOTIFICATION_LEVEL_VALUES,
+    "channel create",
+    "--notifications",
+  );
+  return await api.createChannel({
+    agentId: agent,
+    server,
+    name,
+    ...(type !== undefined ? { type } : {}),
+    ...(category !== undefined ? { category } : {}),
+    ...(topic !== undefined ? { topic } : {}),
+    ...(members !== undefined ? { members } : {}),
+    ...(postingPolicy !== undefined ? { postingPolicy } : {}),
+    ...(botDefaultPermission !== undefined ? { botDefaultPermission } : {}),
+    ...(defaultNotificationLevel !== undefined ? { defaultNotificationLevel } : {}),
+  });
 }
 
 async function cmdChannelHistory(opts: Record<string, unknown>): Promise<unknown> {
@@ -406,10 +552,42 @@ export function registerCommunityCommands(program: Command): void {
     .option("--server <handle>", "server name#NNNN handle (from `server list`)")
     .action(jsonAction(cmdServerLeave));
 
+  const category = silentCommand(
+    program,
+    "category",
+    "create categories in a server (create)",
+  );
+
+  silentCommand(
+    category,
+    "create",
+    "create a public or private category in an existing server "
+    + "(requires you to be a writable member and your owner to have role owner/admin)",
+  )
+    .option("--server <handle>", "server name#NNNN handle (from `server list`)")
+    .option("--name <name>", `category name (1-${MAX_CATEGORY_NAME_LENGTH} characters)`)
+    .option("--private", "create a private category (channels inside are visible only to their members)")
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Strictly additive: you can create categories, not rename, reorder, or delete them.",
+        "  - Requires you to be a writable member of the server and your owner to have role `owner` or `admin`.",
+        "",
+        "Examples:",
+        '  alook category create --server "demo#1234" --name "Engineering"',
+        '  alook category create --server "demo#1234" --name "Ops" --private',
+      ].join("\n"),
+    )
+    .action(jsonAction(cmdCategoryCreate));
+
   const channel = silentCommand(
     program,
     "channel",
-    "list recent conversations, server/DM/group/work channels, or child posts/threads (list), page message history (history), inspect rosters/clones (member), rename side threads (rename), or leave conversations (leave)",
+    "list recent conversations, server/DM/group/work channels, or child posts/threads (list), "
+    + "page message history (history), inspect rosters/clones (member), "
+    + "create server channels (create), rename side threads (rename), or leave conversations (leave)",
   );
 
   silentCommand(
@@ -480,6 +658,54 @@ export function registerCommunityCommands(program: Command): void {
       ].join("\n"),
     )
     .action(jsonAction(cmdChannelMember));
+
+  silentCommand(
+    channel,
+    "create",
+    "create a text or forum channel in an existing server "
+    + "(requires you to be a writable member and your owner to have role owner/admin)",
+  )
+    .option("--server <handle>", "server name#NNNN handle (from `server list`)")
+    .option(
+      "--name <name>",
+      `channel name (1-${MAX_CHANNEL_NAME_LENGTH} characters; spaces become hyphens, / and # are stripped)`,
+    )
+    .option("--type <type>", "channel type: text (default) or forum")
+    .option("--category <name>", "existing category name in the server (private categories create private channels)")
+    .option("--topic <text>", `optional channel topic (up to ${MAX_CHANNEL_TOPIC_LENGTH} characters)`)
+    .option(
+      "--members <handles>",
+      `initial member handles for private channels (comma-separated or repeatable, `
+      + `max ${MAX_INITIAL_CHANNEL_MEMBERS}, e.g. "Alice#0001,Bob#0002"; `
+      + "you and your owner are added automatically)",
+      (value: string, prev: string[]) => [...prev, value],
+      [],
+    )
+    .option("--posting-policy <policy>", "posting policy: everyone (default) or admins_only")
+    .option("--bot-permission <perm>", "default bot permission: write (default), read, or none")
+    .option(
+      "--notifications <level>",
+      "default notification level: all, mentions, or nothing (default: server default)",
+    )
+    .addHelpText(
+      "after",
+      [
+        "",
+        "Notes:",
+        "  - Strictly additive: you can create channels, not delete, reorder, or rename top-level channels.",
+        "  - Private channels require a private `--category`; "
+        + "you and your owner are added and `members` handles are returned.",
+        "  - `--members` is only valid for private channels (use `name#NNNN` handles from `server member`).",
+        "  - To create a brand-new server instead, use `platform server --setup` (owner DM approval card).",
+        "",
+        "Examples:",
+        '  alook channel create --server "demo#1234" --name "backend" '
+        + '--category "Engineering" --topic "Backend engineering"',
+        '  alook channel create --server "demo#1234" --name "bugs" --type forum --category "Engineering"',
+        '  alook channel create --server "demo#1234" --name "oncall" --category "Ops" --members "Alice#0001,Bob#0002"',
+      ].join("\n"),
+    )
+    .action(jsonAction(cmdChannelCreate));
 
   silentCommand(
     channel,

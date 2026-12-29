@@ -68,6 +68,14 @@ export async function listServerCategoryRows(db: Database, serverId: string) {
     .orderBy(asc(communityCategory.position), asc(communityCategory.id));
 }
 
+export async function countServerCategories(db: Database, serverId: string): Promise<number> {
+  const rows = await db
+    .select({ cnt: count() })
+    .from(communityCategory)
+    .where(eq(communityCategory.serverId, serverId));
+  return rows[0]?.cnt ?? 0;
+}
+
 export async function createCategory(
   db: Database,
   data: { serverId: string; name: string; private?: boolean; creatorId?: string }

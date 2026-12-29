@@ -75,6 +75,16 @@ function stubApi(over: Partial<ServerApi> = {}): ServerApi {
   return {
     listServers: async () => ({ servers: [] }),
     listChannels: async () => ({ groups: [] }),
+    createCategory: async (req) => ({
+      server: req.server,
+      category: { name: req.name, private: Boolean(req.private) },
+    }),
+    createChannel: async (req) => ({
+      ref: `/${req.server}/${req.name}`,
+      name: req.name,
+      type: req.type ?? "text",
+      visibility: "public",
+    }),
     channelMember: async () => ({ visibility: "public", hint: "" }),
     leaveChannel: async (req) => ({ left: req.channel, scope: "channel" }),
     renameChannel: async (req) => ({ channel: req.channel, name: req.name }),
@@ -1059,40 +1069,47 @@ describe("server list", () => {
 });
 
 describe("server member", () => {
-  it("prints {success:{members, cursor, hasMore}} from a stubbed listMembers", async () => {
+  it("prints {success:{members, cursor, hasMore}} and strips optional leading slash on --server", async () => {
     const payload = {
       members: [{ handle: "gustavo#4821", role: "owner", online: true, status: { emoji: "🍜", text: "lunch" } }],
       cursor: "2026-01-01T00:00:00Z|sm_1",
       hasMore: true,
     };
     const listMembersSpy = vi.fn(async () => payload);
-    const env = await runCli(["server", "member", "--server", "Design Studio", "--limit", "1", "--cursor", "c0"], { listMembers: listMembersSpy });
+    const env = await runCli(
+      ["server", "member", "--server", "/Design Studio#0042", "--limit", "1", "--cursor", "c0"],
+      { listMembers: listMembersSpy },
+    );
     expect(env).toEqual({ success: payload });
     // limit coerced to a number; opaque cursor round-tripped verbatim.
-    expect(listMembersSpy).toHaveBeenCalledWith(expect.objectContaining({ server: "Design Studio", limit: 1, cursor: "c0" }));
+    expect(listMembersSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ server: "Design Studio#0042", limit: 1, cursor: "c0" }),
+    );
   });
 
   it("rejects a non-positive-integer --limit with a clear error, listMembers never called", async () => {
     const listMembersSpy = vi.fn(async () => ({ members: [], hasMore: false }));
-    expect(await runCli(["server", "member", "--server", "Design Studio#0042", "--limit", "abc"], { listMembers: listMembersSpy }))
-      .toEqual({ error: "server member: --limit must be a positive integer" });
+    expect(
+      await runCli(
+        ["server", "member", "--server", "Design Studio#0042", "--limit", "abc"],
+        { listMembers: listMembersSpy },
+      ),
+    ).toEqual({ error: "server member: --limit must be a positive integer" });
     expect(listMembersSpy).not.toHaveBeenCalled();
   });
 
   it("missing --server → error, listMembers never called", async () => {
     const listMembersSpy = vi.fn(async () => ({ members: [], hasMore: false }));
     expect(await runCli(["server", "member"], { listMembers: listMembersSpy }))
-      .toEqual({ error: "server member: --server <name#discriminator> is required" });
+      .toEqual({ error: "server member: --server <name#NNNN> is required" });
     expect(listMembersSpy).not.toHaveBeenCalled();
   });
 
-  it("surfaces an invalid-handle error verbatim as {error: <message>}", async () => {
-    const message = "invalid server handle, expected name#0042";
-    const env = await runCli(["server", "member", "--server", "studio"], {
-      listMembers: async () => { throw new Error(message); },
-    });
-    expect(env).toEqual({ error: message });
-    expect("hint" in env).toBe(false);
+  it("rejects invalid --server handle before calling listMembers", async () => {
+    const listMembersSpy = vi.fn(async () => ({ members: [], hasMore: false }));
+    expect(await runCli(["server", "member", "--server", "studio"], { listMembers: listMembersSpy }))
+      .toEqual({ error: 'server member: invalid --server handle "studio", expected name#NNNN' });
+    expect(listMembersSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -1150,16 +1167,21 @@ describe("server join", () => {
 });
 
 describe("server leave", () => {
-  it("prints the exact success envelope and forwards the handle", async () => {
+  it("prints the exact success envelope and normalizes optional leading slash on --server", async () => {
     const leaveServer = vi.fn(async (req: { server: string }) => ({ left: req.server, scope: "server" as const }));
-    const env = await runCli(["server", "leave", "--server", "Alook#5620"], { leaveServer: leaveServer as ServerApi["leaveServer"] });
+    const env = await runCli(["server", "leave", "--server", "/Alook#5620"], {
+      leaveServer: leaveServer as ServerApi["leaveServer"],
+    });
     expect(env).toEqual({ success: { left: "Alook#5620", scope: "server" } });
     expect(leaveServer).toHaveBeenCalledWith(expect.objectContaining({ server: "Alook#5620" }));
   });
 
-  it("requires --server before calling the API", async () => {
+  it("requires valid --server before calling the API", async () => {
     const leaveServer = vi.fn();
-    expect(await runCli(["server", "leave"], { leaveServer })).toEqual({ error: "server leave: --server <name#NNNN> is required" });
+    expect(await runCli(["server", "leave"], { leaveServer }))
+      .toEqual({ error: "server leave: --server <name#NNNN> is required" });
+    expect(await runCli(["server", "leave", "--server", "bad"], { leaveServer }))
+      .toEqual({ error: 'server leave: invalid --server handle "bad", expected name#NNNN' });
     expect(leaveServer).not.toHaveBeenCalled();
   });
 
@@ -1186,27 +1208,29 @@ describe("channel list", () => {
       },
     ];
     const listChannelsSpy = vi.fn(async () => ({ groups }));
-    const env = await runCli(["channel", "list", "--server", "srv_8fk2"], { listChannels: listChannelsSpy });
+    const env = await runCli(["channel", "list", "--server", "demo-workspace#1234"], {
+      listChannels: listChannelsSpy,
+    });
     expect(env).toEqual({ success: { groups } });
-    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: "srv_8fk2" }));
+    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: "demo-workspace#1234" }));
   });
 
-  it("--server accepts a handle and passes it straight through unmodified", async () => {
+  it("--server accepts handles with or without leading slash", async () => {
     const listChannelsSpy = vi.fn(async () => ({ groups: [] }));
-    await runCli(["channel", "list", "--server", "Design Studio#0042"], { listChannels: listChannelsSpy });
+    await runCli(["channel", "list", "--server", "/Design Studio#0042"], { listChannels: listChannelsSpy });
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: "Design Studio#0042" }));
   });
 
-  it("surfaces an invalid-handle error verbatim as {error: <message>}", async () => {
-    const message = "invalid server handle, expected name#0042";
-    expect(await runCli(["channel", "list", "--server", "studio"], {
-      listChannels: async () => { throw new Error(message); },
-    })).toEqual({ error: message });
+  it("rejects invalid --server handle before calling API", async () => {
+    const listChannelsSpy = vi.fn(async () => ({ groups: [] }));
+    expect(await runCli(["channel", "list", "--server", "studio"], { listChannels: listChannelsSpy }))
+      .toEqual({ error: 'channel list: invalid --server handle "studio", expected name#NNNN' });
+    expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 
   it("--server matching no server surfaces a readable error", async () => {
-    expect((await runCli(["channel", "list", "--server", "Nope"], {
-      listChannels: async () => { throw new Error("server not found: Nope"); },
+    expect((await runCli(["channel", "list", "--server", "Nope#9999"], {
+      listChannels: async () => { throw new Error("server not found: Nope#9999"); },
     })).error).toContain("server not found");
   });
 
@@ -1218,10 +1242,13 @@ describe("channel list", () => {
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ limit: 10 }));
   });
 
-  it("supports --server .dm and --channel <ref>", async () => {
+  it("supports --server .dm, /.dm, and --channel <ref>", async () => {
     const listChannelsSpy = vi.fn(async () => ({ channels: [] }));
     await runCli(["channel", "list", "--server", ".dm"], { listChannels: listChannelsSpy });
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: ".dm" }));
+
+    await runCli(["channel", "list", "--server", "/.dm"], { listChannels: listChannelsSpy });
+    expect(listChannelsSpy).toHaveBeenLastCalledWith(expect.objectContaining({ server: ".dm" }));
 
     await runCli(["channel", "list", "--channel", "/demo#1234/issues", "--limit", "25"]);
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/demo#1234/issues", limit: 25 }));
@@ -1251,6 +1278,8 @@ describe("channel list", () => {
     }));
     await runCli(["channel", "list", "--server", ".group"], { listChannels: listChannelsSpy });
     expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: ".group" }));
+    await runCli(["channel", "list", "--server", "/.group"], { listChannels: listChannelsSpy });
+    expect(listChannelsSpy).toHaveBeenLastCalledWith(expect.objectContaining({ server: ".group" }));
   });
 
   it("supports /.group/<id> across message send, channel history, channel member, channel leave, and message property", async () => {
@@ -1281,8 +1310,11 @@ describe("channel list", () => {
   });
 
   it("empty channel list → {success:{groups:[]}}, not an error", async () => {
-    expect(await runCli(["channel", "list", "--server", "srv_1"], { listChannels: async () => ({ groups: [] }) }))
-      .toEqual({ success: { groups: [] } });
+    expect(
+      await runCli(["channel", "list", "--server", "demo#1234"], {
+        listChannels: async () => ({ groups: [] }),
+      }),
+    ).toEqual({ success: { groups: [] } });
   });
 });
 
@@ -1413,6 +1445,183 @@ describe("channel rename", () => {
       hint: 'strip the trailing #3: use --channel "/demo#1234/general/#12"',
     });
     expect(renameChannel).not.toHaveBeenCalled();
+  });
+});
+
+describe("category create", () => {
+  it("creates public and private categories and normalizes optional leading slash on --server", async () => {
+    const createCategory = vi.fn(async (req: { server: string; name: string; private?: boolean }) => ({
+      server: req.server,
+      category: { name: req.name, private: Boolean(req.private) },
+    }));
+    expect(
+      await runCli(["category", "create", "--server", "/Alook#5620", "--name", "  Engineering  "], {
+        createCategory: createCategory as ServerApi["createCategory"],
+      }),
+    ).toEqual({ success: { server: "Alook#5620", category: { name: "Engineering", private: false } } });
+    expect(createCategory).toHaveBeenCalledWith(
+      expect.objectContaining({ server: "Alook#5620", name: "Engineering" }),
+    );
+
+    expect(
+      await runCli(["category", "create", "--server", "Alook#5620", "--name", "Ops", "--private"], {
+        createCategory: createCategory as ServerApi["createCategory"],
+      }),
+    ).toEqual({ success: { server: "Alook#5620", category: { name: "Ops", private: true } } });
+    expect(createCategory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ server: "Alook#5620", name: "Ops", private: true }),
+    );
+  });
+
+  it.each([
+    [["--name", "Engineering"], "category create: --server <name#NNNN> is required"],
+    [
+      ["--server", "/demo#1234/general", "--name", "Eng"],
+      'category create: --server must be a server handle like "demo#1234", not a channel ref',
+    ],
+    [["--server", "demo", "--name", "Eng"], 'category create: invalid --server handle "demo", expected name#NNNN'],
+    [["--server", "/demo", "--name", "Eng"], 'category create: invalid --server handle "/demo", expected name#NNNN'],
+    [["--server", "demo#1234", "--name", "   "], "category create: --name must be 1-100 characters"],
+    [["--server", "demo#1234", "--name", "a".repeat(101)], "category create: --name must be 1-100 characters"],
+  ])("validates flags for %j before calling API", async (args, error) => {
+    const createCategory = vi.fn();
+    expect(await runCli(["category", "create", ...args], { createCategory })).toEqual({ error });
+    expect(createCategory).not.toHaveBeenCalled();
+  });
+
+  it("prints helpful -h output for category create", async () => {
+    const { out } = await runHelp(["category", "create", "--help"]);
+    expect(out).toContain("Usage: alook category create");
+    expect(out).toContain("--private");
+    expect(out).toContain("owner");
+  });
+});
+
+describe("channel create", () => {
+  it("creates text and forum channels with category, topic, members, and policies", async () => {
+    const createChannel = vi.fn(async (req: Parameters<NonNullable<ServerApi["createChannel"]>>[0]) => ({
+      ref: `/${req.server}/${req.name.toLowerCase()}`,
+      name: req.name.toLowerCase(),
+      type: req.type ?? "text",
+      visibility: req.members ? ("private" as const) : ("public" as const),
+      ...(req.category ? { category: req.category } : {}),
+      ...(req.topic ? { topic: req.topic } : {}),
+    }));
+    const env = await runCli(
+      [
+        "channel",
+        "create",
+        "--server",
+        "/Alook#5620",
+        "--name",
+        "oncall",
+        "--type",
+        "forum",
+        "--category",
+        "Ops",
+        "--topic",
+        "Oncall alerts",
+        "--members",
+        "@Alice#0001,Bob#0002,Üser#0003",
+        "--members",
+        "alice#0001,üser#0003",
+        "--posting-policy",
+        "admins_only",
+        "--bot-permission",
+        "read",
+        "--notifications",
+        "mentions",
+      ],
+      { createChannel: createChannel as ServerApi["createChannel"] },
+    );
+    expect(env).toEqual({
+      success: {
+        ref: "/Alook#5620/oncall",
+        name: "oncall",
+        type: "forum",
+        visibility: "private",
+        category: "Ops",
+        topic: "Oncall alerts",
+      },
+    });
+    expect(createChannel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        server: "Alook#5620",
+        name: "oncall",
+        type: "forum",
+        category: "Ops",
+        topic: "Oncall alerts",
+        members: ["Alice#0001", "Bob#0002", "Üser#0003", "üser#0003"],
+        postingPolicy: "admins_only",
+        botDefaultPermission: "read",
+        defaultNotificationLevel: "mentions",
+      }),
+    );
+  });
+
+  it.each([
+    [["--name", "dev"], "channel create: --server <name#NNNN> is required"],
+    [
+      ["--server", "/demo#1234/general", "--name", "dev"],
+      'channel create: --server must be a server handle like "demo#1234", not a channel ref',
+    ],
+    [["--server", "demo#1234", "--name", ""], "channel create: --name must be 1-100 characters"],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--type", "voice"],
+      "channel create: --type must be 'text' or 'forum'",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--category", "  "],
+      "channel create: --category must be 1-100 characters",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--topic", "x".repeat(1025)],
+      "channel create: --topic must be ≤ 1024 characters",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--members", "bad-handle"],
+      'channel create: invalid member handle "bad-handle", expected name#NNNN',
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--members", ","],
+      "channel create: --members entries must be non-empty handles in name#NNNN format",
+    ],
+    [
+      [
+        "--server",
+        "demo#1234",
+        "--name",
+        "dev",
+        "--members",
+        Array.from({ length: 101 }, (_, i) => `U${i}#${String(i).padStart(4, "0")}`).join(","),
+      ],
+      "channel create: at most 100 initial members can be added at once",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--posting-policy", "none"],
+      "channel create: --posting-policy must be 'everyone' or 'admins_only'",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--bot-permission", "admin"],
+      "channel create: --bot-permission must be 'write', 'read', or 'none'",
+    ],
+    [
+      ["--server", "demo#1234", "--name", "dev", "--notifications", "quiet"],
+      "channel create: --notifications must be 'all', 'mentions', or 'nothing'",
+    ],
+  ])("validates flags for %j before calling API", async (args, error) => {
+    const createChannel = vi.fn();
+    expect(await runCli(["channel", "create", ...args], { createChannel })).toEqual({ error });
+    expect(createChannel).not.toHaveBeenCalled();
+  });
+
+  it("prints helpful -h output for channel create", async () => {
+    const { out } = await runHelp(["channel", "create", "--help"]);
+    expect(out).toContain("Usage: alook channel create");
+    expect(out).toContain("--category");
+    expect(out).toContain("--members");
+    expect(out).toContain("max 100");
+    expect(out).toContain("default: server default");
   });
 });
 

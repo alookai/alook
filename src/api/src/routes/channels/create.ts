@@ -1,6 +1,7 @@
-import { communityChannelResourceFromStorage } from "@alook/shared"
+import { communityChannelResourceFromStorage, readBoundedTextRequest } from "@alook/shared"
 import { Hono } from "hono"
 import { requireCommunityActor } from "../../middleware/auth"
+import { recordAnalyticsEvent } from "../../services/analytics"
 import {
   createDmForUser,
   createDmThreadForOwnerBot,
@@ -9,8 +10,11 @@ import {
 } from "../../services/create-channels"
 import { getPrimaryDb } from "../../services/db"
 import { withIdempotency } from "../../services/idempotency"
+import { checkRateLimit } from "../../services/rate-limit"
 import type { AppEnv } from "../../types"
-import { makeDispatchDeps, makeFanoutDeps } from "../route-helpers"
+import { makeDispatchDeps, makeFanoutDeps, rateLimitExceededResponse } from "../route-helpers"
+
+const CHANNEL_CREATE_BODY_MAX_BYTES = 256 * 1024
 
 export const channelCreateRoutes = new Hono<AppEnv>().post(
   "/",
@@ -19,49 +23,84 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
     const actor = c.get("actor")!
     const actorUserId = actor.userId
 
+    const raw = await readBoundedTextRequest(c.req.raw, CHANNEL_CREATE_BODY_MAX_BYTES)
+    if (!raw.ok) {
+      if (raw.reason === "oversized") {
+        await c.req.raw.body?.cancel?.().catch(() => undefined)
+        return c.json({ error: "request body too large" }, 413)
+      }
+      return c.json({ error: "invalid request body" }, 400)
+    }
+
+    let body: {
+      type?: unknown
+      serverId?: unknown
+      server?: unknown
+      name?: unknown
+      categoryId?: unknown
+      category?: unknown
+      topic?: unknown
+      postingPolicy?: unknown
+      botDefaultPermission?: unknown
+      defaultNotificationLevel?: unknown
+      memberIds?: unknown
+      members?: unknown
+      userId?: unknown
+      messageId?: unknown
+      parentChannelId?: unknown
+      botId?: unknown
+    }
+    try {
+      const parsed: unknown = JSON.parse(raw.text)
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("invalid body")
+      }
+      body = parsed as typeof body
+    } catch {
+      return c.json({ error: "invalid request body" }, 400)
+    }
+
+    if (body.type === "text" || body.type === "forum" || body.type === undefined) {
+      if (actor.kind === "human" && actor.isSdk) {
+        return c.json(
+          { error: "forbidden: creating server channels requires sign-in session" },
+          403,
+        )
+      }
+      if (actor.kind === "bot" && (!actor.ownerUserId || actor.ownerUserId === actorUserId)) {
+        return c.json({ error: "admin permission required" }, 403)
+      }
+      const creatorId = actor.kind === "bot" ? actor.ownerUserId : actorUserId
+      const rate = await checkRateLimit(c.env, "community:spaceCreate", creatorId)
+      if (!rate.allowed) {
+        return rateLimitExceededResponse(
+          rate.retryAfterSec,
+          "Too many category or channel creations. Please try again later.",
+        )
+      }
+    }
+
+    const idempotencyKey = c.req.raw.headers.get("idempotency-key")
+    const idempotencyReq = idempotencyKey !== null
+      ? new Request(c.req.raw.url, {
+          method: c.req.raw.method,
+          headers: { "idempotency-key": idempotencyKey },
+          body: raw.text,
+        })
+      : c.req.raw
+
     return withIdempotency(
-      c.req.raw,
+      idempotencyReq,
       {
         resolveDb: () => getPrimaryDb(c.env.DB),
         userId: actorUserId,
         routeScope: "/api/community/channels",
       },
       async () => {
-        let body: {
-          type?: unknown
-          serverId?: unknown
-          name?: unknown
-          categoryId?: unknown
-          topic?: unknown
-          postingPolicy?: unknown
-          botDefaultPermission?: unknown
-          defaultNotificationLevel?: unknown
-          memberIds?: unknown
-          userId?: unknown
-          messageId?: unknown
-          parentChannelId?: unknown
-          botId?: unknown
-        }
-        try {
-          const parsed: unknown = await c.req.raw.json()
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-            throw new Error("invalid body")
-          }
-          body = parsed as typeof body
-        } catch {
-          const isBot = actor.kind === "bot"
-          return Response.json(
-            { error: isBot ? "forbidden: creating channels is not available to bots" : "invalid request body" },
-            { status: isBot ? 403 : 400 },
-          )
-        }
         const isDmThread =
           body.type === "thread"
           && body.messageId === undefined
           && (body.parentChannelId !== undefined || body.botId !== undefined)
-        if (actor.kind === "bot" && !isDmThread) {
-          return Response.json({ error: "forbidden: creating channels is not available to bots" }, { status: 403 })
-        }
 
         const db = getPrimaryDb(c.env.DB)
         const fanoutDeps = makeFanoutDeps(c, db)
@@ -70,33 +109,60 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
           case "text":
           case "forum":
           case undefined: {
-            if (actor.kind === "human" && actor.isSdk) {
-              return Response.json(
-                { error: "forbidden: creating server channels requires sign-in session" },
-                { status: 403 },
-              )
-            }
-            if (typeof body.serverId !== "string" || !body.serverId) {
+            if (actor.kind === "human" && (typeof body.serverId !== "string" || !body.serverId)) {
               return Response.json({ error: "serverId is required" }, { status: 400 })
             }
             const result = await createServerChannelForUser(fanoutDeps, {
-              serverId: body.serverId,
+              serverId: typeof body.serverId === "string" ? body.serverId : undefined,
+              ...(actor.kind === "bot" && body.server !== undefined
+                ? { serverHandle: body.server }
+                : {}),
               actorUserId,
+              actorKind: actor.kind,
+              ...(actor.kind === "bot" ? { ownerUserId: actor.ownerUserId } : {}),
               name: body.name,
               type: body.type,
               categoryId: body.categoryId,
+              ...(body.category !== undefined ? { categoryName: body.category } : {}),
               topic: body.topic,
               postingPolicy: body.postingPolicy,
               botDefaultPermission: body.botDefaultPermission,
               defaultNotificationLevel: body.defaultNotificationLevel,
               memberIds: body.memberIds,
+              ...(body.members !== undefined ? { memberHandles: body.members } : {}),
             })
             if (!result.ok) {
               return Response.json({ error: result.error }, { status: result.status })
             }
+            recordAnalyticsEvent(c.env, {
+              kind: "feature",
+              name: "channel.create",
+              actorId: actor.kind === "bot" ? actor.ownerUserId : actor.userId,
+              surface: actor.kind === "bot" ? "bot_cli" : "server",
+              target: `${result.value.type}_${result.isPrivate ? "private" : "public"}`,
+              outcome: "ok",
+            })
+            if (actor.kind === "bot") {
+              return Response.json(
+                {
+                  channel: result.value,
+                  visibility: result.isPrivate ? "private" : "public",
+                  ...(result.ref ? { ref: result.ref } : {}),
+                  ...(result.categoryName ? { category: result.categoryName } : {}),
+                  ...(result.memberHandles ? { members: result.memberHandles } : {}),
+                },
+                { status: 201 },
+              )
+            }
             return Response.json({ channel: result.value }, { status: 201 })
           }
           case "dm": {
+            if (actor.kind === "bot") {
+              return Response.json(
+                { error: "forbidden: creating DMs is not available to bots" },
+                { status: 403 },
+              )
+            }
             const result = await createDmForUser({ db }, { actorUserId, peerUserId: body.userId })
             if (!result.ok) {
               return Response.json({ error: result.error }, { status: result.status })
@@ -111,6 +177,12 @@ export const channelCreateRoutes = new Hono<AppEnv>().post(
               return Response.json(
                 res.value.ref ? { ...channel, ref: res.value.ref } : channel,
                 { status: 201 },
+              )
+            }
+            if (actor.kind === "bot") {
+              return Response.json(
+                { error: "forbidden: creating channels is not available to bots" },
+                { status: 403 },
               )
             }
             if (typeof body.messageId !== "string" || !body.messageId) {

@@ -130,6 +130,7 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("message property -h");
     expect(mainRendered).toContain("reminders on");
     expect(mainRendered).toContain("message send|forward");
+    expect(mainRendered).toContain("`category create` | `channel list|history|member|create|leave|rename`");
     expect(mainRendered).toContain("--machine <cm_id>");
     expect(mainRendered).not.toContain("clone --machine");
 
@@ -382,11 +383,14 @@ describe("buildCliSystemPrompt", () => {
       "local.triggers.detail:GET", "local.triggers.update:PATCH", "local.triggers.delete:DELETE",
       "local.triggers.start:POST", "local.triggers.stop:POST", "local.triggers.test:POST",
       "machines.discoverModels:POST", "messages.externalSend:POST", "messages.forward:POST",
-      "channels.attachments.download:POST", "channels.members:DELETE", "channels.participants.self:DELETE",
+      "channels.attachments.download:POST",
+      "channels.members:DELETE",
+      "channels.participants.self:DELETE",
+      "channels.create:POST",
       "users.inbox.snapshot:GET", "users.inbox.snapshot:POST", "users.profile:GET", "users.profile:PATCH", "users.avatar:POST",
       "users.notifications.list:GET", "users.notifications.channel:PUT", "users.notifications.channel:DELETE",
       "users.notifications.server:PUT", "users.notifications.server:DELETE",
-      "servers.leave:POST", "servers.list:POST", "invites.join:POST",
+      "servers.categories.create:POST", "servers.leave:POST", "servers.list:POST", "invites.join:POST",
       "friends.list:GET", "friends.blocked:GET", "friends.request:POST", "friends.remove:DELETE",
       "bots.me.webhooks.list:GET", "bots.me.webhooks.deliveries:GET", "bots.me.webhooks.test:POST", "bots.me.webhooks.imQr:GET",
       "bots.triggerRequests:POST", "platform.feedback:POST",

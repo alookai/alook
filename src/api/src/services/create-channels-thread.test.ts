@@ -173,6 +173,7 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     env = makeApiEnv(TEST_SECRET, {
       wsFetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.includes("/rate-limit/check")) return Response.json({ allowed: true })
         wsBroadcasts.push({ url, body: typeof init?.body === "string" ? init.body : "" })
         return Response.json({ ok: true, sent: 1 })
       }),

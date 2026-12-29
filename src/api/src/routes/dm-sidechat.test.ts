@@ -129,7 +129,7 @@ describe("DM sidechat pure-reuse API routes", () => {
     ["inactive bot actor -> 401", "inactiveBot", { type: "thread", botId: "bot_off", name: "No" }, 401, null],
     ["bot non-DM-thread create -> 403", "bot", { type: "text", serverId: "s1", name: "nope" }, 403, null],
     ["human JSON null body -> 400", "owner", null, 400, null],
-    ["bot JSON primitive body -> 403", "bot", 123, 403, null],
+    ["bot JSON primitive body -> 400", "bot", 123, 400, null],
     ["bot with soft-deleted owner -> 401", "deletedOwnerBot", { type: "thread", botId: "bot_del", name: "Ghost" }, 401, null],
   ])("POST /api/community/channels matrix: %s", async (_label, who, payload, status, expectedRef) => {
     const headers =

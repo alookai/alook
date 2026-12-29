@@ -188,7 +188,7 @@ function cliCommandsSection(): string {
     "",
     "- **Messaging & Inbox**: `inbox pull` | `message send|forward` | `message attachment upload|download` "
       + "| `message property list|set|remove` | `message mark list` | `mail accounts|list|read|draft|send`",
-    "- **Spaces & People**: `server list|member|join|leave` | `channel list|history|member|leave|rename` | `friend request|list|remove`",
+    "- **Spaces & People**: `server list|member|join|leave` | `category create` | `channel list|history|member|create|leave|rename` | `friend request|list|remove`",
     "- **Rich Content & Schedule**: `page preview|upload|asset|read|write|state|list|delete` | `schedule list|create|update|delete`",
     "- **Platform, Privacy & Self**: `platform machine|bot|server|trigger|feedback` | `pii list|add` | `setting profile|notification` | `clone list|create|delete|recover` | `computer schema|run`",
   ].join("\n");

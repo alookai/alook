@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityCategory,
@@ -8,10 +8,12 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
-import { runBatch } from "../../batch";
+import { runAtomicBatch, runBatch } from "../../batch";
+import { chunk, maxRowsPerInsert } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { ROLES } from "../../../lib/community-roles";
 import { normalizeChannelBotDefaultPermission } from "../../../lib/community-capabilities";
 import { createBotOwnerMemberJoinPlan } from "./channel-readable-sql";
@@ -359,4 +361,61 @@ export async function listPublicServerTargetedRecipientUserIds(
       ),
   ]);
   return [...new Set([...botRows.map((r) => r.userId), ...pushRows.map((r) => r.userId)])];
+}
+
+export async function countServerChannels(db: Database, serverId: string): Promise<number> {
+  const rows = await db
+    .select({ cnt: count() })
+    .from(communityChannel)
+    .where(and(eq(communityChannel.serverId, serverId), isNull(communityChannel.parentChannelId)));
+  return rows[0]?.cnt ?? 0;
+}
+
+export async function isChannelMember(
+  db: Database,
+  channelId: string,
+  userId: string,
+  relation: string = "access",
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: communityChannelMember.id })
+    .from(communityChannelMember)
+    .where(
+      and(
+        eq(communityChannelMember.channelId, channelId),
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, relation),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function createChannelMembers(
+  db: Database,
+  data: { channelId: string; userIds: readonly string[]; addedBy?: string | null },
+): Promise<void> {
+  const uniqueIds = [...new Set(data.userIds.filter((id) => id.length > 0))];
+  if (uniqueIds.length === 0) return;
+  const batches = chunk(uniqueIds, maxRowsPerInsert(7)).map((ids) =>
+    db
+      .insert(communityChannelMember)
+      .values(
+        ids.map((userId) => ({
+          channelId: data.channelId,
+          userId,
+          addedBy: data.addedBy ?? null,
+          relation: "access",
+          source: PARTICIPANT_SOURCE.ADDED,
+        })),
+      )
+      .onConflictDoNothing({
+        target: [
+          communityChannelMember.channelId,
+          communityChannelMember.userId,
+          communityChannelMember.relation,
+        ],
+      }),
+  );
+  await runAtomicBatch(db, batches);
 }

@@ -14,8 +14,11 @@ import {
   isNullableChannelDefaultNotificationLevel,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
+  MAX_CHANNELS_PER_SERVER,
+  MAX_INITIAL_CHANNEL_MEMBERS,
   MAX_THREAD_NAME_LENGTH,
   normalizeServerPolicy,
+  parseNameAndTag,
   PARTICIPANT_SOURCE,
   slugify,
   truncateChannelTitle,
@@ -43,33 +46,75 @@ import {
   requireChannelMember,
   requireMessageSurfaceAccess,
   requireServerMember,
+  resolveBotServerCreateTarget,
 } from "./permissions"
+
+const foldAsciiCase = (value: string) => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase())
 
 export type ApiCommunityOperationResult<T, EStatus extends number = number> =
   | { ok: true; value: T }
   | { ok: false; status: EStatus; error: string }
 
+type ApiCreateServerChannelResult =
+  | {
+      ok: true
+      value: ReturnType<typeof communityChannelResourceFromStorage>
+      isPrivate: boolean
+      ref?: string
+      categoryName?: string
+      memberHandles?: string[]
+    }
+  | { ok: false; status: number; error: string }
+
 export async function createServerChannelForUser(
   deps: ApiFanoutDeps,
   params: {
-    serverId: string
+    serverId?: string
+    serverHandle?: unknown
     actorUserId: string
+    actorKind?: "human" | "bot"
+    ownerUserId?: string
     name?: unknown
     type?: unknown
     categoryId?: unknown
+    categoryName?: unknown
     topic?: unknown
     postingPolicy?: unknown
     botDefaultPermission?: unknown
     defaultNotificationLevel?: unknown
     memberIds?: unknown
+    memberHandles?: unknown
   },
-): Promise<ApiCommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
+): Promise<ApiCreateServerChannelResult> {
   const { db } = deps
-  const { serverId, actorUserId } = params
+  const { actorUserId } = params
+  const isBot = params.actorKind === "bot"
 
-  const auth = await requireServerMember(db, serverId, actorUserId)
-  if (!auth.ok) return { ok: false, status: auth.status, error: auth.error }
-  const member = auth.value
+  let serverId: string
+  let creatorUserId: string
+  let effectiveRole: string | null
+
+  if (isBot) {
+    const target = await resolveBotServerCreateTarget(db, {
+      serverId: params.serverId,
+      serverHandle: params.serverHandle,
+      botUserId: actorUserId,
+      ownerUserId: params.ownerUserId,
+    })
+    if (!target.ok) return { ok: false, status: target.status, error: target.error }
+    serverId = target.serverId
+    creatorUserId = params.ownerUserId!
+    effectiveRole = target.ownerRole
+  } else {
+    if (!params.serverId) {
+      return { ok: false, status: 400, error: "serverId is required" }
+    }
+    serverId = params.serverId
+    const auth = await requireServerMember(db, serverId, actorUserId)
+    if (!auth.ok) return { ok: false, status: auth.status, error: auth.error }
+    creatorUserId = actorUserId
+    effectiveRole = auth.value.role
+  }
 
   if (!params.name || typeof params.name !== "string") {
     return { ok: false, status: 400, error: "name is required" }
@@ -136,7 +181,17 @@ export async function createServerChannelForUser(
     }
     defaultNotificationLevel = params.defaultNotificationLevel
   }
-  const categoryId = typeof params.categoryId === "string" ? params.categoryId : undefined
+  if (
+    params.categoryId !== undefined
+    && params.categoryId !== null
+    && params.categoryName !== undefined
+  ) {
+    return { ok: false, status: 400, error: "category and categoryId are mutually exclusive" }
+  }
+  if (params.memberIds !== undefined && params.memberHandles !== undefined) {
+    return { ok: false, status: 400, error: "members and memberIds are mutually exclusive" }
+  }
+
   let initialMemberIds: string[] = []
   if (params.memberIds !== undefined) {
     if (
@@ -149,17 +204,87 @@ export async function createServerChannelForUser(
         error: "memberIds must be an array of non-empty user IDs",
       }
     }
+    if (params.memberIds.length > MAX_INITIAL_CHANNEL_MEMBERS) {
+      return {
+        ok: false,
+        status: 400,
+        error: `at most ${MAX_INITIAL_CHANNEL_MEMBERS} initial members can be added at once`,
+      }
+    }
     initialMemberIds = [
-      ...new Set(params.memberIds.map((id) => id.trim()).filter((id) => id !== actorUserId)),
+      ...new Set(
+        params.memberIds
+          .map((id) => id.trim())
+          .filter((id) => id !== creatorUserId && (!isBot || id !== actorUserId)),
+      ),
     ]
   }
 
+  const parsedMemberHandles: Array<{ raw: string; name: string; discriminator: string }> = []
+  if (params.memberHandles !== undefined) {
+    if (
+      !Array.isArray(params.memberHandles)
+      || !params.memberHandles.every((handle) => typeof handle === "string" && handle.trim().length > 0)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: "members must be an array of handles in name#0042 format",
+      }
+    }
+    if (params.memberHandles.length > MAX_INITIAL_CHANNEL_MEMBERS) {
+      return {
+        ok: false,
+        status: 400,
+        error: `at most ${MAX_INITIAL_CHANNEL_MEMBERS} initial members can be added at once`,
+      }
+    }
+    for (const rawItem of params.memberHandles) {
+      const normalized = rawItem.trim().replace(/^@/, "")
+      const parsed = parseNameAndTag(normalized)
+      if (!parsed) {
+        return {
+          ok: false,
+          status: 400,
+          error: `invalid member handle "${rawItem.trim()}", expected name#0042`,
+        }
+      }
+      parsedMemberHandles.push({ raw: normalized, ...parsed })
+    }
+  }
+
+  let resolvedCategoryId: string | undefined =
+    typeof params.categoryId === "string" && params.categoryId ? params.categoryId : undefined
+  let resolvedCategoryName: string | undefined
   let isPrivateCategory = false
-  if (categoryId) {
-    const category = await queries.communityCategory.getCategory(db, categoryId)
+  if (params.categoryName !== undefined) {
+    if (typeof params.categoryName !== "string" || !params.categoryName.trim()) {
+      return { ok: false, status: 400, error: "category must be a non-empty string" }
+    }
+    const targetName = params.categoryName.trim()
+    const categories = await queries.communityCategory.listCategoriesByServer(db, serverId)
+    const exact = categories.find((cat) => cat.name === targetName)
+    let matched = exact
+    if (!matched) {
+      const lower = targetName.toLowerCase()
+      const ciMatches = categories.filter((cat) => cat.name.toLowerCase() === lower)
+      if (ciMatches.length > 1) {
+        return { ok: false, status: 409, error: `category name is ambiguous: ${targetName}` }
+      }
+      matched = ciMatches[0]
+    }
+    if (!matched) {
+      return { ok: false, status: 404, error: `category not found: ${targetName}` }
+    }
+    resolvedCategoryId = matched.id
+    resolvedCategoryName = matched.name
+    isPrivateCategory = !!matched.private
+  } else if (resolvedCategoryId) {
+    const category = await queries.communityCategory.getCategory(db, resolvedCategoryId)
     if (!category || category.serverId !== serverId) {
       return { ok: false, status: 404, error: "category not found" }
     }
+    resolvedCategoryName = category.name
     isPrivateCategory = !!category.private
   }
 
@@ -168,7 +293,7 @@ export async function createServerChannelForUser(
     return { ok: false, status: 404, error: "server not found" }
   }
   const canCreate = evaluateServerCapability(
-    { userId: actorUserId, role: member.role },
+    { userId: creatorUserId, role: effectiveRole },
     isPrivateCategory ? "server.create_private_channel" : "server.create_public_channel",
     { policy: normalizeServerPolicy(serverRow) },
   )
@@ -181,7 +306,7 @@ export async function createServerChannelForUser(
     || (defaultNotificationLevel !== undefined && defaultNotificationLevel !== null)
   ) {
     const canSetPolicy = evaluateChannelCapability(
-      { userId: actorUserId, role: member.role },
+      { userId: creatorUserId, role: effectiveRole },
       "channel.manage_posting_policy",
       { isPrivate: isPrivateCategory, isCreator: true, isChannelMember: true },
     )
@@ -190,14 +315,44 @@ export async function createServerChannelForUser(
     }
   }
 
-  if (initialMemberIds.length > 0) {
-    if (!isPrivateCategory) {
-      return {
-        ok: false,
-        status: 400,
-        error: "memberIds is only supported for private channels",
+  if (!isPrivateCategory && (parsedMemberHandles.length > 0 || initialMemberIds.length > 0)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `${parsedMemberHandles.length > 0 ? "members" : "memberIds"} is only supported for private channels`,
+    }
+  }
+  const foundHandleByUserId = new Map<string, string>()
+  if (parsedMemberHandles.length > 0) {
+    const foundMembers = await queries.communityMember.findServerMembersByHandles(
+      db,
+      serverId,
+      parsedMemberHandles.map(({ name: handleName, discriminator }) => ({
+        name: handleName,
+        discriminator,
+      })),
+    )
+    const foundByKey = new Map(
+      foundMembers.map((row) => [
+        `${foldAsciiCase(row.userName)}\0${row.discriminator}`,
+        row.userId,
+      ]),
+    )
+    for (const row of foundMembers) {
+      foundHandleByUserId.set(row.userId, formatHandle(row.userName, row.discriminator))
+    }
+    const resolvedIds: string[] = []
+    for (const h of parsedMemberHandles) {
+      const uid = foundByKey.get(`${foldAsciiCase(h.name)}\0${h.discriminator}`)
+      if (!uid) {
+        return { ok: false, status: 400, error: `user is not a member of this server: ${h.raw}` }
+      }
+      if (uid !== creatorUserId && (!isBot || uid !== actorUserId)) {
+        resolvedIds.push(uid)
       }
     }
+    initialMemberIds = [...new Set(resolvedIds)]
+  } else if (initialMemberIds.length > 0) {
     const existingMembers = await queries.communityMember.getMembersByUserIds(
       db,
       serverId,
@@ -207,13 +362,19 @@ export async function createServerChannelForUser(
     if (initialMemberIds.some((id) => !validIds.has(id))) {
       return { ok: false, status: 400, error: "user is not a member of this server" }
     }
+  }
+
+  if (isPrivateCategory && initialMemberIds.length > 0) {
+    const plannedMemberUserIds = isBot
+      ? [creatorUserId, actorUserId, ...initialMemberIds]
+      : [creatorUserId, ...initialMemberIds]
     const restrictedBots = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(
       db,
       {
         serverId,
-        channelCreatorId: actorUserId,
+        channelCreatorId: creatorUserId,
         candidateUserIds: initialMemberIds,
-        plannedMemberUserIds: [actorUserId, ...initialMemberIds],
+        plannedMemberUserIds,
       },
     )
     if (restrictedBots.size > 0) {
@@ -225,19 +386,28 @@ export async function createServerChannelForUser(
     }
   }
 
+  const channelCount = await queries.communityChannel.countServerChannels(db, serverId)
+  if (channelCount >= MAX_CHANNELS_PER_SERVER) {
+    return {
+      ok: false,
+      status: 409,
+      error: `channel limit reached (max ${MAX_CHANNELS_PER_SERVER} per server)`,
+    }
+  }
+
   const effectiveType: StoredChannelType = type === "forum" ? "forum" : "text"
   const createResult = await createWithCollisionPolicy(channelCreation(effectiveType), {
     attempt: () =>
       queries.communityChannel.createChannel(db, {
         serverId,
-        categoryId: categoryId || null,
+        categoryId: resolvedCategoryId || null,
         name,
         type,
         topic,
         ...(postingPolicy ? { postingPolicy } : {}),
         ...(botDefaultPermission ? { botDefaultPermission } : {}),
         ...(defaultNotificationLevel !== undefined ? { defaultNotificationLevel } : {}),
-        creatorId: actorUserId,
+        creatorId: creatorUserId,
       }),
     onReject: () => ({ status: 409, error: "a channel with this name already exists" }),
   })
@@ -246,21 +416,31 @@ export async function createServerChannelForUser(
   }
   const row = createResult.value
 
+  let resolvedMemberHandles: string[] | undefined
   if (isPrivateCategory) {
-    await Promise.all([
-      queries.communityChannel.createChannelMember(db, {
-        channelId: row.id,
-        userId: actorUserId,
-        addedBy: actorUserId,
-      }),
-      ...initialMemberIds.map((memberUserId) =>
-        queries.communityChannel.createChannelMember(db, {
-          channelId: row.id,
-          userId: memberUserId,
-          addedBy: actorUserId,
-        }),
-      ),
-    ])
+    const privateMemberIds = [
+      ...new Set([creatorUserId, ...(isBot ? [actorUserId] : []), ...initialMemberIds]),
+    ]
+    await queries.communityChannel.createChannelMembers(db, {
+      channelId: row.id,
+      userIds: privateMemberIds,
+      addedBy: creatorUserId,
+    })
+    if (isBot) {
+      const missingIds = privateMemberIds.filter((id) => !foundHandleByUserId.has(id))
+      if (missingIds.length > 0) {
+        const users = await queries.user.getUsersByIds(db, missingIds)
+        for (const u of users) {
+          if (u.name && u.discriminator) {
+            foundHandleByUserId.set(u.id, formatHandle(u.name, u.discriminator))
+          }
+        }
+      }
+      const handles = privateMemberIds
+        .map((id) => foundHandleByUserId.get(id))
+        .filter((h): h is string => Boolean(h))
+      resolvedMemberHandles = [...new Set(handles)].sort((a, b) => a.localeCompare(b))
+    }
   }
 
   const channel = communityChannelResourceFromStorage(row)
@@ -276,7 +456,22 @@ export async function createServerChannelForUser(
     await fanOutToServerMembers(deps, serverId, event)
   }
 
-  return { ok: true, value: channel }
+  const ref = serverRow.discriminator
+    ? (formatCanonicalRef({
+        type: effectiveType,
+        serverHandle: formatHandle(serverRow.name, serverRow.discriminator),
+        name: row.name,
+      }) ?? undefined)
+    : undefined
+
+  return {
+    ok: true,
+    value: channel,
+    isPrivate: isPrivateCategory,
+    ...(ref ? { ref } : {}),
+    ...(resolvedCategoryName ? { categoryName: resolvedCategoryName } : {}),
+    ...(resolvedMemberHandles ? { memberHandles: resolvedMemberHandles } : {}),
+  }
 }
 
 export async function createDmForUser(

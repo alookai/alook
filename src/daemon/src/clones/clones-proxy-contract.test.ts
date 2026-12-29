@@ -917,7 +917,14 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     await call(badRefClone.voucher, "POST", "/api/community/users/me/inbox/pull", { ack: "zz99" });
     expect(seen.at(-1)?.body.ackCursors).toBeUndefined();
     seen.length = 0;
-    expect((await call(boundVch, "POST", "/api/community/channels", { type: "thread", name: "x" })).status).toBe(404);
+    expect((await call(boundVch, "POST", "/api/community/channels", { type: "thread", name: "x" })).status).toBe(403);
+    const catRes = await call(
+      boundVch,
+      "POST",
+      "/api/community/servers/resolve/categories?server=Lab%230001",
+      { name: "x" },
+    );
+    expect(catRes.status).toBe(403);
     expect((await call(boundVch, "DELETE", "/api/community/channels/ch_dm_42")).status).toBe(404);
     expect(seen).toHaveLength(0);
 

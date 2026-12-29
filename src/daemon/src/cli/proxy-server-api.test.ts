@@ -881,6 +881,10 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
           aboutMe: "bio",
           id: "page_1",
           etag: "etag_1",
+          category: { name: "Engineering", private: false },
+          channel: { name: "backend", type: "text" },
+          ref: "/Studio#0042/backend",
+          visibility: "public",
         }));
       });
 
@@ -929,6 +933,21 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         renameChannel: (c) =>
           run("renameChannel", () =>
             c.renameChannel({ agentId: "a1", channel: "/Studio#0042/general/#1", name: "Topic" }),
+          ),
+        createCategory: (c) =>
+          run("createCategory", () =>
+            c.createCategory!({ agentId: "a1", server: "Studio#0042", name: "Engineering", private: false }),
+          ),
+        createChannel: (c) =>
+          run("createChannel", () =>
+            c.createChannel!({
+              agentId: "a1",
+              server: "Studio#0042",
+              name: "backend",
+              type: "text",
+              category: "Engineering",
+              topic: "Backend work",
+            }),
           ),
         inboxPull: (c) => run("inboxPull", () => c.inboxPull({ agentId: "a1", max: 10 })),
         inboxSnapshot: (c) => run("inboxSnapshot", () => c.inboxSnapshot({ agentId: "a1" })),
@@ -1038,9 +1057,11 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
         "PATCH schedule.events.item": "piiJsonStrings",
         "DELETE schedule.events.item": null,
         "POST invites.join": null,
+        "POST servers.categories.create": "piiJsonStrings",
         "POST servers.leave": null,
         "DELETE channels.members": null,
         "DELETE channels.participants.self": null,
+        "POST channels.create": "piiJsonStrings",
         "PATCH channels.rename": "piiJsonStrings",
         "POST users.inbox.pull": null,
         "POST users.inbox.ack": null,
@@ -1090,5 +1111,118 @@ describe("createProxyServerApi → route-policy exhaustive contract", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("createCategory and createChannel call canonical REST routes and project ID-free envelopes", async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (url.includes("/categories")) {
+        return new Response(
+          JSON.stringify({
+            server: "Studio#0042",
+            category: { id: "cat_1", serverId: "srv_1", name: "Ops", position: 1, private: true, creatorId: "u_1" },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ref: "/Studio#0042/oncall",
+          visibility: "private",
+          category: "Ops",
+          members: ["Alice#0001", "Helper#0005", "Owner#0001"],
+          channel: {
+            id: "ch_1",
+            serverId: "srv_1",
+            name: "oncall",
+            type: "forum",
+            topic: "Oncall alerts",
+            creatorId: "u_1",
+          },
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const api = createProxyServerApi({ proxyUrl: "http://127.0.0.1:9999", voucher: "v_tok", fetchImpl });
+
+    const catRes = await api.createCategory({ server: "Studio#0042", name: "Ops", private: true });
+    expect(catRes).toEqual({ server: "Studio#0042", category: { name: "Ops", private: true } });
+    expect(calls[0]).toEqual({
+      url: "http://127.0.0.1:9999/api/community/servers/resolve/categories?server=Studio%230042",
+      method: "POST",
+      body: { name: "Ops", private: true },
+    });
+
+    const chRes = await api.createChannel({
+      server: "Studio#0042",
+      name: "oncall",
+      type: "forum",
+      category: "Ops",
+      topic: "Oncall alerts",
+      members: ["Alice#0001"],
+      postingPolicy: "admins_only",
+      botDefaultPermission: "read",
+      defaultNotificationLevel: "mentions",
+    });
+    expect(chRes).toEqual({
+      ref: "/Studio#0042/oncall",
+      name: "oncall",
+      type: "forum",
+      visibility: "private",
+      category: "Ops",
+      topic: "Oncall alerts",
+      members: ["Alice#0001", "Helper#0005", "Owner#0001"],
+    });
+    expect(calls[1]).toEqual({
+      url: "http://127.0.0.1:9999/api/community/channels",
+      method: "POST",
+      body: {
+        server: "Studio#0042",
+        name: "oncall",
+        type: "forum",
+        category: "Ops",
+        topic: "Oncall alerts",
+        members: ["Alice#0001"],
+        postingPolicy: "admins_only",
+        botDefaultPermission: "read",
+        defaultNotificationLevel: "mentions",
+      },
+    });
+
+    for (const badResponse of [
+      () => new Response(JSON.stringify({}), { status: 201 }),
+      () => new Response("null", { status: 200, headers: { "content-type": "application/json" } }),
+      () => new Response(null, { status: 204 }),
+    ]) {
+      const badFetch = vi.fn(async () => badResponse()) as unknown as typeof fetch;
+      const badApi = createProxyServerApi({
+        proxyUrl: "http://127.0.0.1:9999",
+        voucher: "v_tok",
+        fetchImpl: badFetch,
+      });
+      await expect(badApi.createCategory({ server: "Studio#0042", name: "Ops" })).rejects.toThrow(
+        "createCategory: upstream response missing category",
+      );
+      await expect(badApi.createChannel({ server: "Studio#0042", name: "oncall" })).rejects.toThrow(
+        "createChannel: upstream response missing channel",
+      );
+    }
+
+    const { matchProxyRoute } = await import("../credentials/route-policy");
+    expect(
+      matchProxyRoute(
+        "POST",
+        "/api/community/servers/resolve/categories",
+        "/api/community/servers/resolve/categories?server=Studio%230042",
+      )?.auditOperation,
+    ).toBe("createCategory");
+    expect(matchProxyRoute("POST", "/api/community/channels")?.auditOperation).toBe("createChannel");
   });
 });

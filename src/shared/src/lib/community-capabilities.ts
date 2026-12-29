@@ -126,6 +126,24 @@ export function allowsAccessTier(
   return tier !== "write" || normalizeAccessMode(memberAccessMode) !== "read_only"
 }
 
+type BotServerCreateDenyReason = "not_member" | "server_read_only" | "owner_not_admin"
+
+/**
+ * Additive-only server category/channel creation inheritance for bots:
+ * a bot may create categories or channels on server `S` iff the bot itself
+ * is an active, writable member of `S` and its owner is an active `owner`/`admin` of `S`.
+ */
+export function canBotInheritServerCreate(input: {
+  botMemberRole?: string | null
+  botAccessMode?: AccessMode | string | null
+  ownerRole?: string | null
+}): { ok: true } | { ok: false; reason: BotServerCreateDenyReason } {
+  if (!isMemberRole(input.botMemberRole)) return { ok: false, reason: "not_member" }
+  if (!allowsAccessTier(input.botAccessMode, "write")) return { ok: false, reason: "server_read_only" }
+  if (!canManageServer(input.ownerRole)) return { ok: false, reason: "owner_not_admin" }
+  return { ok: true }
+}
+
 export function isServerPolicyScope(value: unknown): value is ServerPolicyScope {
   return typeof value === "string" && (SERVER_POLICY_SCOPES as readonly string[]).includes(value)
 }
