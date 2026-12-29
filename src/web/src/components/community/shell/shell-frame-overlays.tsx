@@ -95,6 +95,8 @@ function areOverlaysPropsEqual(prev: ShellFrameOverlaysProps, next: ShellFrameOv
   const a = prev.controller
   const b = next.controller
   if (a === b) return true
+  const aPending = a.friendAction && "pending" in a.friendAction ? a.friendAction.pending : undefined
+  const bPending = b.friendAction && "pending" in b.friendAction ? b.friendAction.pending : undefined
   return (
     a.currentUser === b.currentUser
     && a.profile === b.profile
@@ -103,12 +105,12 @@ function areOverlaysPropsEqual(prev: ShellFrameOverlaysProps, next: ShellFrameOv
     && a.forwardedPreview === b.forwardedPreview
     && a.activePage === b.activePage
     && a.editingProfile === b.editingProfile
-    && a.pendingAvatarCrop?.src === b.pendingAvatarCrop?.src
+    && a.pendingAvatarCrop?.imageSrc === b.pendingAvatarCrop?.imageSrc
     && a.userSettingsDiscardDialog?.open === b.userSettingsDiscardDialog?.open
     && a.userSettingsProps.initialTab === b.userSettingsProps.initialTab
     && a.canMessage === b.canMessage
     && a.friendAction?.status === b.friendAction?.status
-    && a.friendAction?.pending === b.friendAction?.pending
+    && aPending === bPending
     && a.profileHiddenScope === b.profileHiddenScope
     && a.profileMaskedStatus === b.profileMaskedStatus
   )
