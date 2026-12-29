@@ -29,6 +29,9 @@ const mocks = vi.hoisted(() => ({
   startChat: vi.fn(),
   routerPush: vi.fn(),
   navigatePath: vi.fn(),
+  machinesRefetch: vi.fn(),
+  botsRefetch: vi.fn(),
+  hoverCapable: false,
 }))
 
 vi.mock("@/stores/community/ws", () => ({
@@ -59,7 +62,7 @@ vi.mock("@/hooks/community/use-bots", () => ({
     isError: mocks.botsError,
     error: mocks.botsError ? new Error("boom") : null,
     isFetching: false,
-    refetch: vi.fn(),
+    refetch: mocks.botsRefetch,
   }),
 }))
 
@@ -67,7 +70,7 @@ vi.mock("@/hooks/community/use-machines", () => ({
   useMachines: () => ({
     machines: mocks.machines,
     isPending: mocks.machinesPending,
-    refetch: vi.fn(),
+    refetch: mocks.machinesRefetch,
   }),
 }))
 
@@ -84,7 +87,7 @@ vi.mock("@/hooks/community/use-start-bot-chat", () => ({
 }))
 
 vi.mock("@/hooks/use-hover-capable", () => ({
-  useHoverCapable: () => false,
+  useHoverCapable: () => mocks.hoverCapable,
 }))
 
 vi.mock("@/components/avatar", () => ({
@@ -142,6 +145,9 @@ describe("BotLocalTriggersView", () => {
     mocks.startChat.mockReset()
     mocks.routerPush.mockReset()
     mocks.navigatePath.mockReset()
+    mocks.machinesRefetch.mockReset()
+    mocks.botsRefetch.mockReset()
+    mocks.hoverCapable = false
   })
 
   it("formats local trigger intervals in plain human units", () => {
@@ -260,5 +266,42 @@ describe("BotLocalTriggersView", () => {
     mocks.machines = []
     view.rerender(<BotLocalTriggersView embedded />)
     expect(screen.getByText("Could not confirm this machine’s status.")).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(mocks.machinesRefetch).toHaveBeenCalledTimes(1)
+
+    mocks.machinesPending = true
+    view.rerender(<BotLocalTriggersView embedded />)
+    mocks.machinesPending = false
+
+    mocks.botsPending = true
+    view.rerender(<BotLocalTriggersView />)
+    expect(screen.getByLabelText("Loading bots")).toBeVisible()
+
+    mocks.botsPending = false
+    mocks.botsError = true
+    view.rerender(<BotLocalTriggersView />)
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(mocks.botsRefetch).toHaveBeenCalledTimes(1)
+
+    mocks.botsError = false
+    mocks.hoverCapable = true
+    mocks.machines = [{ id: "mach-1", status: "offline" }]
+    mocks.liveState.machineOffline = true
+    mocks.liveState.unavailable = "Machine is offline."
+    mocks.liveState.error = "Sync failed."
+    mocks.liveState.triggers = [
+      makeTrigger({ id: "lt_due", nextRunAt: new Date(Date.now() - 10_000).toISOString() }),
+      makeTrigger({ id: "lt_soon", nextRunAt: new Date(Date.now() + 30_000).toISOString() }),
+      makeTrigger({ id: "lt_hours", nextRunAt: new Date(Date.now() + 3 * 3_600_000).toISOString() }),
+      makeTrigger({ id: "lt_days", nextRunAt: new Date(Date.now() + 3 * 86_400_000).toISOString() }),
+    ]
+    view.rerender(<BotLocalTriggersView embedded />)
+    expect(screen.getByText("Sync failed.")).toBeVisible()
+    expect(screen.getByText("Due now")).toBeVisible()
+    expect(screen.getByText("Next <1m")).toBeVisible()
+    expect(screen.getByText("Next in 3h")).toBeVisible()
+    expect(screen.getByText("Next in 3d")).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Reconnect machine" }))
+    expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/machines?reconnect=mach-1")
   })
 })

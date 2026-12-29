@@ -145,5 +145,41 @@ describe("useBotLocalTriggers", () => {
     })
     await waitFor(() => expect(deletedElsewhere.result.current.triggers).toEqual([]))
     expect(deletedElsewhere.result.current.error).toBeUndefined()
+
+    mocks.runLocalTriggersOperation.mockRejectedValueOnce(new ApiError("MACHINE_OFFLINE", 409))
+    const midOffline = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
+      wrapper: makeWrapper(),
+    })
+    await waitFor(() =>
+      expect(midOffline.result.current.unavailable).toBe(
+        "Machine is offline. Reconnect to view local triggers.",
+      ),
+    )
+
+    mocks.runLocalTriggersOperation.mockRejectedValueOnce(new Error("boom"))
+    const listFail = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
+      wrapper: makeWrapper(),
+    })
+    await waitFor(() =>
+      expect(listFail.result.current.error).toBe(
+        "Could not load local triggers. Reload to try again.",
+      ),
+    )
+
+    mocks.runLocalTriggersOperation
+      .mockResolvedValueOnce({ triggers: [sampleTrigger] })
+      .mockRejectedValueOnce(new Error("mutate_failed"))
+    const mutateFail = renderHook(() => useBotLocalTriggers("bot-1", "mach-1", true), {
+      wrapper: makeWrapper(),
+    })
+    await waitFor(() => expect(mutateFail.result.current.triggers).toEqual([sampleTrigger]))
+    await act(async () => {
+      expect(await mutateFail.result.current.setEnabled("lt_build_1", false)).toBe(false)
+    })
+    await waitFor(() =>
+      expect(mutateFail.result.current.error).toBe(
+        "Could not confirm the change. Reload to refresh the list.",
+      ),
+    )
   })
 })

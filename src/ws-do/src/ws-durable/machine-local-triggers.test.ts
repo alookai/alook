@@ -13,6 +13,8 @@ vi.mock("@alook/shared/db", async (original) => ({
   },
 }))
 
+import { handleMachineControlFetch, type MachineControlHooks } from "./machine-control"
+import { handleCommunityMachineMessage } from "./machine-frames"
 import {
   handleLocalTriggersResultFrame,
   waitForLocalTriggers,
@@ -114,5 +116,57 @@ describe("machine local triggers sync RPC", () => {
     })
 
     await expect(waiting).resolves.toEqual({ ok: false, code: "timeout" })
+  })
+
+  it("handles POST /local-triggers through machine-control and local_triggers_result via machine-frames", async () => {
+    const sent: string[] = []
+    const ws = {
+      readyState: 1,
+      send: vi.fn((payload: string) => {
+        sent.push(payload)
+      }),
+      deserializeAttachment: () => ({
+        type: "community-machine",
+        authenticated: true,
+        localTriggers: true,
+        userId: "owner",
+        machineId: "machine-1",
+        credentialHash: "synthetic-hash",
+      }),
+    }
+    const ctrlCtx = {
+      env: { DB: {} },
+      log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+      ctx: {
+        getWebSockets: () => [ws],
+        storage: { get: vi.fn(async () => identity) },
+      },
+    } as unknown as WsDurableContext
+
+    const ctrlHooks = {} as MachineControlHooks
+    const badReq = new Request("https://do.internal/local-triggers", {
+      method: "POST",
+      body: JSON.stringify({ type: "bad" }),
+    })
+    const badRes = await handleMachineControlFetch(ctrlCtx, badReq, new URL(badReq.url), ctrlHooks)
+    expect(badRes?.status).toBe(400)
+
+    const goodReq = new Request("https://do.internal/local-triggers", {
+      method: "POST",
+      body: JSON.stringify(command),
+    })
+    const pendingRes = handleMachineControlFetch(ctrlCtx, goodReq, new URL(goodReq.url), ctrlHooks)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(JSON.parse(sent[0]!)).toEqual(command)
+
+    await handleCommunityMachineMessage(
+      ctrlCtx,
+      ws as unknown as WebSocket,
+      okFrame,
+      {} as never,
+    )
+    const res = await pendingRes
+    expect(res?.status).toBe(200)
+    await expect(res?.json()).resolves.toEqual({ ok: true, frame: okFrame })
   })
 })

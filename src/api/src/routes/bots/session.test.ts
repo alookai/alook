@@ -169,6 +169,64 @@ describe("community bots session, pii, and diagnostics routes", () => {
       error: { message: "LOCAL_TRIGGERS_TIMEOUT" },
     })
 
+    const offlineWs = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({ ok: false, code: "machine_offline" }, 409),
+    })
+    expect(offlineWs.status).toBe(409)
+
+    const badFrame = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({ ok: true, frame: { invalid: true } }),
+    })
+    expect(badFrame.status).toBe(503)
+    await expect(badFrame.json()).resolves.toMatchObject({
+      error: { message: "LOCAL_TRIGGERS_UNAVAILABLE" },
+    })
+
+    const wsThrows = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: makeApiEnv(SECRET, {
+        wsFetch: vi.fn(async () => {
+          throw new Error("ws down")
+        }),
+      }),
+    })
+    expect(wsThrows.status).toBe(503)
+
+    const invalidDaemon = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({
+        ok: true,
+        frame: {
+          type: "local_triggers_result",
+          botId: "bot-1",
+          requestId: "lt_inv",
+          result: { status: "error", code: "INVALID_REQUEST" },
+        },
+      }),
+    })
+    expect(invalidDaemon.status).toBe(400)
+
+    const unavailableDaemon = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+      env: envWithWs({
+        ok: true,
+        frame: {
+          type: "local_triggers_result",
+          botId: "bot-1",
+          requestId: "lt_unavail",
+          result: { status: "error", code: "TRIGGER_UNAVAILABLE" },
+        },
+      }),
+    })
+    expect(unavailableDaemon.status).toBe(503)
+
     const notFound = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
       headers: { Origin: "https://alook.ai" },
       body: { operation: { action: "delete", triggerId: "lt_abcdef" } },
