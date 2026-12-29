@@ -138,18 +138,24 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
   const controls = samplerControls.get(entry)
   controls?.stopTick()
 
+  const recordFrameDelta = (now: number) => {
+    const delta = now - entry.lastFrameAt
+    if (delta > entry.worstFrameMs) entry.worstFrameMs = delta
+    entry.lastFrameAt = now
+  }
+
+  const isInvalidSample = (now: number) =>
+    (typeof document !== "undefined" && document.visibilityState === "hidden")
+    || now - entry.startedAt >= MAX_INBOX_OPEN_SAMPLE_MS
+
   const flush = () => {
     if (getActiveInboxOpen() !== entry) return
     const now = analyticsNowMs()
-    if (
-      (typeof document !== "undefined" && document.visibilityState === "hidden")
-      || now - entry.startedAt >= MAX_INBOX_OPEN_SAMPLE_MS
-    ) {
+    if (isInvalidSample(now)) {
       cancelInboxOpenTelemetry()
       return
     }
-    const finalDelta = now - entry.lastFrameAt
-    if (finalDelta > entry.worstFrameMs) entry.worstFrameMs = finalDelta
+    recordFrameDelta(now)
     const target: InboxOpenTarget = entry.coldChunk
       ? "cold_chunk"
       : entry.coldMessages
@@ -167,11 +173,22 @@ export function completeInboxOpenTelemetry(outcome: AnalyticsEventOutcome = "ok"
   }
 
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-    const id = window.requestAnimationFrame(() => {
+    const firstId = window.requestAnimationFrame(() => {
       controls?.setFinishRaf(null)
-      flush()
+      if (getActiveInboxOpen() !== entry) return
+      const now = analyticsNowMs()
+      if (isInvalidSample(now)) {
+        cancelInboxOpenTelemetry()
+        return
+      }
+      recordFrameDelta(now)
+      const secondId = window.requestAnimationFrame(() => {
+        controls?.setFinishRaf(null)
+        flush()
+      })
+      controls?.setFinishRaf(secondId)
     })
-    controls?.setFinishRaf(id)
+    controls?.setFinishRaf(firstId)
   } else {
     flush()
   }
