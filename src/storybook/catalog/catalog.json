@@ -12940,6 +12940,12 @@
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
     },
     {
+      "id": "web-business-boterrorcard--owner-can-edit",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Owner Can Edit",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
       "id": "web-business-boterrorcard--short-without-model",
       "title": "Web/Business/BotErrorCard",
       "name": "Short Without Model",

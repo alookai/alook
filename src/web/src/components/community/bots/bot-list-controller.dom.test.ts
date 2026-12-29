@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   pathname: "/c/me/bots",
   target: "mac1" as string | null,
   audit: null as string | null,
+  edit: null as string | null,
   bots: [] as BotSummary[],
   botsDataReady: true,
   botsObserved: true,
@@ -91,11 +92,19 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => {
     mocks.hookOrder.push("searchParams")
     return {
-      get: (key: string) => key === "machineId" ? mocks.target : key === "audit" ? mocks.audit : mocks.billingReturn,
+      get: (key: string) =>
+        key === "machineId"
+          ? mocks.target
+          : key === "audit"
+            ? mocks.audit
+            : key === "edit"
+              ? mocks.edit
+              : mocks.billingReturn,
       toString: () => {
         const params = new URLSearchParams()
         if (mocks.target) params.set("machineId", mocks.target)
         if (mocks.audit) params.set("audit", mocks.audit)
+        if (mocks.edit) params.set("edit", mocks.edit)
         return params.toString()
       },
     }
@@ -291,6 +300,7 @@ describe("useBotListController", () => {
     mocks.hookOrder.length = 0
     mocks.target = "mac1"
     mocks.audit = null
+    mocks.edit = null
     mocks.bots = [bot("b1", "mac1")]
     mocks.botsDataReady = true
     mocks.botsObserved = true
@@ -813,6 +823,101 @@ describe("useBotListController", () => {
 
     act(() => latest.onActivityOpenChangeComplete(false, generation))
     expect(latest.activityBot).toBeNull()
+  })
+
+  it("opens EditBotSheet for an owned ?edit=<botId> deep link after bots resolve and cleans URL on close", () => {
+    mocks.edit = "b1"
+    mocks.botsDataReady = false
+    mocks.botsLoading = true
+    const renderer = render()
+    expect(latest.editOpen).toBe(false)
+    expect(latest.editingBot).toBeNull()
+    expect(mocks.replace).not.toHaveBeenCalled()
+
+    mocks.botsLoading = false
+    mocks.botsDataReady = true
+    act(() => renderer.rerender(React.createElement(Probe)))
+    expect(latest.editOpen).toBe(true)
+    expect(latest.editingBot?.id).toBe("b1")
+    expect(mocks.replace).not.toHaveBeenCalled()
+
+    act(() => latest.setEditOpen(false))
+    expect(latest.editOpen).toBe(false)
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/bots?machineId=mac1")
+
+    // Once URL clears, navigating back to ?edit=b1 re-opens EditBotSheet cleanly
+    mocks.edit = null
+    act(() => renderer.rerender(React.createElement(Probe)))
+    mocks.edit = "b1"
+    act(() => renderer.rerender(React.createElement(Probe)))
+    expect(latest.editOpen).toBe(true)
+    expect(latest.editingBot?.id).toBe("b1")
+  })
+
+  it.each([true, false])(
+    "holds a missing restored ?edit target until botsObserved resolves, present=%s",
+    (present) => {
+      mocks.edit = "b2"
+      mocks.botsObserved = false
+      const renderer = render()
+      expect(latest.editOpen).toBe(false)
+      expect(mocks.replace).not.toHaveBeenCalled()
+
+      mocks.botsObserved = true
+      if (present) mocks.bots = [...mocks.bots, bot("b2", "mac1")]
+      act(() => renderer.rerender(React.createElement(Probe)))
+      expect(latest.editOpen).toBe(present)
+      if (present) {
+        expect(latest.editingBot?.id).toBe("b2")
+        expect(mocks.replace).not.toHaveBeenCalled()
+      } else {
+        expect(latest.editingBot).toBeNull()
+        expect(mocks.replace).toHaveBeenCalledWith("/c/me/bots?machineId=mac1")
+      }
+    },
+  )
+
+  it("fails closed on non-owned ?edit=<botId> and preserves machineId", () => {
+    mocks.edit = "foreign"
+    render()
+    expect(latest.editOpen).toBe(false)
+    expect(latest.editingBot).toBeNull()
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/bots?machineId=mac1")
+  })
+
+  it("closes URL-opened EditBotSheet on Back without closing manual menu edits", () => {
+    mocks.edit = "b1"
+    const renderer = render()
+    expect(latest.editOpen).toBe(true)
+    expect(latest.editingBot?.id).toBe("b1")
+
+    mocks.edit = null
+    act(() => renderer.rerender(React.createElement(Probe)))
+    expect(latest.editOpen).toBe(false)
+
+    // Manual Edit menu click (no ?edit= in URL) stays open across rerenders
+    act(() => {
+      latest.setEditingBot(mocks.bots[0]!)
+      latest.setEditOpen(true)
+    })
+    expect(latest.editOpen).toBe(true)
+    act(() => renderer.rerender(React.createElement(Probe)))
+    expect(latest.editOpen).toBe(true)
+  })
+
+  it("prioritizes ?edit over ?audit when both params appear together and closes when bot disappears", () => {
+    mocks.audit = "b1"
+    mocks.edit = "b1"
+    const renderer = render()
+    expect(latest.editOpen).toBe(true)
+    expect(latest.editingBot?.id).toBe("b1")
+    expect(latest.activityOpen).toBe(false)
+
+    mocks.bots = []
+    act(() => renderer.rerender(React.createElement(Probe)))
+    expect(latest.editOpen).toBe(false)
+    expect(latest.editingBot).toBeNull()
+    expect(mocks.replace).toHaveBeenLastCalledWith("/c/me/bots?machineId=mac1&audit=b1")
   })
 
   it("clears a normally consumed target after exactly 2000ms", () => {

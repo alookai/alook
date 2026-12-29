@@ -35,6 +35,7 @@ export const tid = {
   botTriggerQrStatus: "community-bot-trigger-qr-status",
   botErrorCard: "community-bot-error-card",
   botErrorCardOpen: "community-bot-error-card-open",
+  botErrorCardEdit: "community-bot-error-card-edit",
   botErrorCardCopy: "community-bot-error-card-copy",
   botErrorFold: "community-bot-error-fold",
   messageChainFold: "community-message-chain-fold",

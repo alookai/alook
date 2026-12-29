@@ -189,6 +189,10 @@ export function botErrorActivityHref(botId: string): string {
   return `/c/me/bots?audit=${encodeURIComponent(botId)}`;
 }
 
+export function botErrorEditHref(botId: string): string {
+  return `/c/me/bots?edit=${encodeURIComponent(botId)}`;
+}
+
 export type BotErrorAlertDisposition = "suppress" | "transient" | "actionable";
 
 export interface BotErrorAlertClassification {
