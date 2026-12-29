@@ -1685,3 +1685,103 @@ main.page > .footer {
     line-height: 1.15;
   }
 }
+
+/* 3D stamped gold / nocturnal brushed brass badge for landing Download CTAs. */
+.goldBadge {
+  --gold-hi: #fff3c4;
+  --gold-top: #f8dd82;
+  --gold-bg: #e5b646;
+  --gold-lo: #ca9324;
+  --gold-side: #92620f;
+  --gold-fg: #3b2404;
+
+  isolation: isolate;
+  height: auto;
+  padding: 3.5px 9px;
+  border: 0;
+  border-radius: 999px;
+  background-color: var(--gold-bg);
+  background-image:
+    linear-gradient(115deg, transparent 18%, rgb(255 252 232 / 46%) 38%, rgb(255 252 232 / 12%) 52%, transparent 66%),
+    linear-gradient(180deg, var(--gold-top) 0%, var(--gold-bg) 56%, var(--gold-lo) 100%);
+  color: var(--gold-fg);
+  font-weight: 700;
+  rotate: -1.5deg;
+  text-shadow: 0 1px 0 rgb(255 246 205 / 68%);
+  box-shadow:
+    inset 0 1px 0 var(--gold-hi),
+    inset 0 -1.5px 0 rgb(118 74 8 / 38%),
+    inset 0 0 0 0.5px rgb(138 92 16 / 45%),
+    0 2px 0 var(--gold-side),
+    0 3px 4px -1px rgb(35 22 4 / 38%),
+    0 6px 10px -3px rgb(35 22 4 / 26%);
+  transition: translate 90ms ease-out;
+}
+
+.goldBadge::before {
+  position: absolute;
+  z-index: -1;
+  top: 1.5px;
+  right: 5px;
+  left: 5px;
+  height: 46%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgb(255 253 240 / 78%), rgb(255 253 240 / 6%));
+  content: "";
+  pointer-events: none;
+}
+
+:global(.alook-tn[data-tn-mode="dark"]) .goldBadge,
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .goldBadge,
+:global(.dark) .goldBadge {
+  --gold-hi: rgb(255 236 176 / 68%);
+  --gold-top: #5e4416;
+  --gold-bg: #3b290c;
+  --gold-lo: #231705;
+  --gold-side: #966d24;
+  --gold-edge: rgb(246 208 112 / 56%);
+  --gold-fg: #ffe49c;
+
+  background-color: var(--gold-bg);
+  background-image:
+    linear-gradient(115deg, transparent 16%, rgb(255 228 148 / 22%) 38%, rgb(255 228 148 / 6%) 54%, transparent 68%),
+    radial-gradient(110% 140% at 50% 115%, rgb(245 194 78 / 34%), transparent 60%),
+    linear-gradient(180deg, var(--gold-top) 0%, var(--gold-bg) 56%, var(--gold-lo) 100%);
+  color: var(--gold-fg);
+  text-shadow:
+    0 -1px 0 rgb(0 0 0 / 68%),
+    0 0 8px rgb(255 215 112 / 32%);
+  box-shadow:
+    inset 0 1px 0 var(--gold-hi),
+    inset 0 -1.5px 0 rgb(0 0 0 / 55%),
+    inset 0 0 0 0.75px var(--gold-edge),
+    0 2px 0 var(--gold-side),
+    0 4px 6px -1px rgb(0 0 0 / 85%),
+    0 3px 12px -1px rgb(240 185 68 / 34%);
+}
+
+:global(.alook-tn[data-tn-mode="dark"]) .goldBadge::before,
+:global([data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"])) .goldBadge::before,
+:global(.dark) .goldBadge::before {
+  background: linear-gradient(180deg, rgb(255 238 182 / 28%), rgb(255 238 182 / 0%));
+}
+
+.goldBadgeAttached {
+  position: absolute;
+  top: -12px;
+  right: 12px;
+  z-index: 10;
+  font-size: 0.6875rem;
+  line-height: 1;
+  letter-spacing: -0.025em;
+}
+
+a:active + .goldBadgeAttached {
+  translate: 0 var(--tn-key-depth);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goldBadge {
+    transition: none;
+  }
+}

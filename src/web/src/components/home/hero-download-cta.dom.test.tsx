@@ -235,7 +235,12 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(downloadCta).not.toHaveAttribute("data-size")
     expect(downloadCta.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
     expect(within(downloadCta).getByTestId("hero-download-size")).toHaveTextContent("38 MB")
-    expect(within(hero).getByTestId("hero-desktop-benefit-note")).toHaveTextContent("Less setup")
+    const benefitBadge = within(hero).getByTestId("hero-desktop-benefit-note")
+    expect(benefitBadge).toHaveTextContent("Less setup")
+    expect(benefitBadge).toHaveAttribute("data-slot", "gold-badge")
+    expect(benefitBadge).toHaveAttribute("data-variant", "gold")
+    expect(benefitBadge).toHaveClass("pointer-events-none")
+    expect(downloadCta).toHaveAttribute("aria-describedby", benefitBadge.id)
     expect(webCta).toHaveTextContent(isLoggedIn ? "Open Web App" : "Use Web")
     expect(webCta).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     expect(within(hero).queryByRole("link", { name: "View on GitHub" })).toBeNull()
@@ -295,6 +300,57 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     fireEvent.click(cta)
     expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
       surface: "blog_mid",
+      platform: "macos",
+      delivery: "direct_installer",
+    })
+  })
+
+  it("attaches a golden benefit badge when provided and keeps a bare anchor when omitted", () => {
+    mocks.downloadEnvironment = { platform: "macos", architecture: "arm64" }
+    mocks.catalogInstallers = SAMPLE_INSTALLERS
+
+    const { container, rerender } = render(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="blog_end"
+          testId="bare-download-cta"
+          fallbackLabel="Download Desktop"
+        />
+      </div>,
+    )
+
+    const bareLink = screen.getByTestId("bare-download-cta")
+    expect(bareLink.parentElement).toBe(container.firstElementChild)
+    expect(bareLink).not.toHaveAttribute("aria-describedby")
+    expect(container.querySelector('[data-slot="gold-badge"]')).toBeNull()
+
+    rerender(
+      <div onClick={(event) => event.preventDefault()}>
+        <HeroDownloadCta
+          surface="closing"
+          testId="badged-download-cta"
+          fallbackLabel="Download Desktop"
+          benefitBadge="Less setup"
+          benefitBadgeTestId="custom-gold-badge"
+          wrapperClassName="custom-cta-wrap"
+        />
+      </div>,
+    )
+
+    const badgedLink = screen.getByTestId("badged-download-cta")
+    const badge = screen.getByTestId("custom-gold-badge")
+    expect(badgedLink.parentElement?.tagName).toBe("SPAN")
+    expect(badgedLink.parentElement).toHaveClass("custom-cta-wrap")
+    expect(badge).toHaveTextContent("Less setup")
+    expect(badge).toHaveAttribute("data-slot", "gold-badge")
+    expect(badge).toHaveAttribute("data-variant", "gold")
+    expect(badge).toHaveClass("pointer-events-none")
+    expect(badge.id).not.toBe("")
+    expect(badgedLink).toHaveAttribute("aria-describedby", badge.id)
+
+    fireEvent.click(badgedLink)
+    expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+      surface: "closing",
       platform: "macos",
       delivery: "direct_installer",
     })

@@ -1,9 +1,10 @@
 "use client"
 
-import { useState } from "react"
+import { useId, useState, type ReactNode } from "react"
 import * as m from "#paraglide/messages"
 import { ArrowDown } from "lucide-react"
 import { SiAndroid, SiApple, SiLinux } from "@icons-pack/react-simple-icons"
+import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { useDownloadCatalog } from "@/hooks/use-download-catalog"
 import { useDownloadEnvironment } from "@/hooks/use-download-environment"
@@ -177,6 +178,10 @@ export function HeroDownloadCta({
   surface = "hero",
   size,
   testId = "hero-download-cta",
+  benefitBadge,
+  benefitBadgeClassName,
+  benefitBadgeTestId,
+  wrapperClassName,
   className,
   highlight = true,
   onMouseEnter,
@@ -186,11 +191,16 @@ export function HeroDownloadCta({
   surface?: DesktopDownloadSurface
   size?: "default" | "sm" | "lg"
   testId?: string
+  benefitBadge?: ReactNode
+  benefitBadgeClassName?: string
+  benefitBadgeTestId?: string
+  wrapperClassName?: string
   className?: string
   highlight?: boolean
   onMouseEnter?: () => void
   onMouseLeave?: () => void
 }) {
+  const badgeId = useId()
   const environment = useDownloadEnvironment()
   const [catalogRequested, setCatalogRequested] = useState(false)
   const { catalog } = useDownloadCatalog(catalogRequested && needsDirectInstallerCatalog(environment))
@@ -202,9 +212,10 @@ export function HeroDownloadCta({
     }
   }
 
-  return (
+  const link = (
     <a
       href={href}
+      aria-describedby={benefitBadge ? badgeId : undefined}
       onClick={() => trackDesktopDownloadClicked({
         surface,
         platform: environment.platform,
@@ -223,5 +234,21 @@ export function HeroDownloadCta({
       <span>{label}</span>
       <InstallerSizeBadge sizeLabel={sizeLabel} />
     </a>
+  )
+
+  if (!benefitBadge) return link
+
+  return (
+    <span className={cn("relative inline-flex", wrapperClassName)}>
+      {link}
+      <Badge
+        id={badgeId}
+        variant="gold"
+        data-testid={benefitBadgeTestId}
+        className={cn("pointer-events-none select-none", benefitBadgeClassName)}
+      >
+        {benefitBadge}
+      </Badge>
+    </span>
   )
 }

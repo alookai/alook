@@ -50,8 +50,12 @@ describe("landing closing funnel entrance", () => {
     expect(mocks.capture).toHaveBeenCalledWith({ cta_name: isLoggedIn ? "closing_open_app" : "closing_get_started" }, expect.objectContaining({ type: "click", button: 0 }))
 
     if (!isLoggedIn) {
-      expect(closing).toHaveTextContent("Less setup")
+      const closingBadge = within(closing).getByTestId("landing-closing-benefit-note")
+      expect(closingBadge).toHaveTextContent("Less setup")
+      expect(closingBadge).toHaveAttribute("data-slot", "gold-badge")
+      expect(closingBadge).toHaveAttribute("data-variant", "gold")
       const downloadBtn = within(closing).getByTestId("landing-closing-download")
+      expect(downloadBtn).toHaveAttribute("aria-describedby", closingBadge.id)
       fireEvent.click(downloadBtn)
       expect(mocks.trackDownload).toHaveBeenCalledWith(expect.objectContaining({
         surface: "closing",

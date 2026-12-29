@@ -161,6 +161,7 @@ export function LandingPageShell({
         primaryCtaMode={primaryCtaMode}
         primaryCtaLabel={primaryCtaMode === "download" ? LANDING_HERO.downloadCta : ctaLabel}
         desktopBenefitNote={primaryCtaMode === "download" ? LANDING_HERO.desktopBenefitNote : undefined}
+        desktopBenefitBadgeClassName={cn(styles.goldBadge, styles.goldBadgeAttached)}
         webCtaLabel={isLoggedIn ? LANDING_HERO.webCtaLoggedIn : LANDING_HERO.webCtaLoggedOut}
         secondaryCta={null}
         ctaFootnote={heroTrustPoints && heroTrustPoints.length > 0 ? (
@@ -284,17 +285,16 @@ export function LandingPageShell({
               </span>
             ))}
             {primaryCtaMode === "download" && !isLoggedIn ? (
-              <div className="relative z-2 mt-6 flex flex-col items-center gap-1.5">
-                <p className="text-xs font-medium leading-none tracking-tight text-(--landing-text-muted)">
-                  {LANDING_HERO.desktopBenefitNote}
-                </p>
-                <HeroDownloadCta
-                  surface="closing"
-                  testId="landing-closing-download"
-                  fallbackLabel={LANDING_HERO.downloadCta}
-                  className="h-12 min-w-56 px-5 text-base sm:px-7"
-                />
-              </div>
+              <HeroDownloadCta
+                surface="closing"
+                testId="landing-closing-download"
+                fallbackLabel={LANDING_HERO.downloadCta}
+                benefitBadge={LANDING_HERO.desktopBenefitNote}
+                benefitBadgeClassName={cn(styles.goldBadge, styles.goldBadgeAttached)}
+                benefitBadgeTestId="landing-closing-benefit-note"
+                wrapperClassName="relative z-2 mt-6"
+                className="h-12 min-w-56 px-5 text-base sm:px-7"
+              />
             ) : (
               <DocumentNavigationLink
                 href={isLoggedIn ? "/c/me" : "/sign-in"}
