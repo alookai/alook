@@ -490,6 +490,16 @@ export async function handleReadyFrame(
 
     const summary = await summaryWithOverlay(context, machine)
 
+    const botsLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
+    const filterBotsAtLifecycleSeq = <T extends { id: string }>(
+      bots: readonly T[],
+    ): T[] => {
+      if (botsLifecycleSeq === undefined) return [...bots]
+      return bots.filter(
+        (bot) => (context.telemetryCache?.getAgentLifecycleGeneration(bot.id) ?? 0) <= botsLifecycleSeq,
+      )
+    }
+
     let boundBots: ReadonlyArray<{ id: string }> | undefined
     try {
       boundBots = await withD1Retry(
@@ -525,6 +535,7 @@ export async function handleReadyFrame(
     if (!stillSupersededByNewerReady) {
       context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
       if (boundBots !== undefined) {
+        const liveBoundBots = filterBotsAtLifecycleSeq(boundBots)
         const runningAgentSet = new Set(ready.runningAgents)
         const runningMainAgentSet = ready.runningMainAgents !== undefined
           ? new Set(ready.runningMainAgents)
@@ -533,7 +544,7 @@ export async function handleReadyFrame(
         ownedRuntimeSynced = await notifyUserOwnedBotRuntime(context, identity.userId, {
           op: "replace_machine",
           machineId: machine.id,
-          bots: boundBots.map((bot) => {
+          bots: liveBoundBots.map((bot) => {
             const latestActivitySeq = sync?.latestActivitySeqByBotId.get(bot.id) ?? 0
             const hasNewerActivity = readySeq > 0 && latestActivitySeq > readySeq
             const hasLiveActivitySinceConnect =
@@ -579,6 +590,9 @@ export async function handleReadyFrame(
     // Runtime status/lastError drift is machine metadata drift and must reach
     // open clients even when the runtime set and versions are unchanged.
     if (shouldBroadcastPresence) {
+      const liveBoundBots = boundBots !== undefined
+        ? filterBotsAtLifecycleSeq(boundBots)
+        : undefined
       const published = await publishMachinePresence(
         context,
         identity.userId,
@@ -587,7 +601,7 @@ export async function handleReadyFrame(
           machine: summary,
         },
         becameOnline,
-        boundBots,
+        liveBoundBots,
         () => !isForceClosed(),
       )
       if (published && !isForceClosed() && sync?.pendingOnlinePresenceBroadcast) {

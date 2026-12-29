@@ -153,6 +153,7 @@ import {
   fanOutBotsPresenceUpdate,
   fanOutMachineDisconnect,
   fanOutMaskedBotProfileToViewerIfHidden,
+  fanOutServerAddableMembersInvalidation,
   fanOutServerBotVisibilityToggle,
 } from "./bot-fanout"
 
@@ -236,11 +237,36 @@ describe("fanOutServerBotVisibilityToggle", () => {
 
     mocks.listMemberUserIds.mockResolvedValueOnce(["u_owner", "u_member"])
     await fanOutServerBotVisibilityToggle(deps, "srv_a", [sampleBot], false)
-    expect(mocks.broadcastSplitBotProfileUpdate).toHaveBeenCalledWith(deps, sampleBot, {
-      visible: ["u_owner", "u_member"],
-      hiddenOnly: [],
-    })
+    expect(mocks.broadcastSplitBotProfileUpdate).toHaveBeenCalledWith(
+      deps,
+      { ...sampleBot, serverId: "srv_a" },
+      {
+        visible: ["u_owner", "u_member"],
+        hiddenOnly: [],
+      },
+    )
     expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+  })
+
+  it("fanOutServerAddableMembersInvalidation skips empty recipients and isolates errors", async () => {
+    mocks.listMemberUserIds.mockResolvedValueOnce(["u_owner"])
+    await fanOutServerAddableMembersInvalidation(deps, "srv_a", "u_owner")
+    expect(mocks.broadcastToUsers).not.toHaveBeenCalled()
+
+    mocks.listMemberUserIds.mockResolvedValueOnce(["u_owner", "u_peer"])
+    await fanOutServerAddableMembersInvalidation(deps, "srv_a", "u_owner")
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(deps, ["u_peer"], {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId: "srv_a",
+      memberId: "",
+      changes: {},
+    })
+
+    vi.clearAllMocks()
+    mocks.listMemberUserIds.mockRejectedValueOnce(new Error("d1_err"))
+    await expect(
+      fanOutServerAddableMembersInvalidation(deps, "srv_a", "u_owner"),
+    ).resolves.toBeUndefined()
   })
 
   it("fanOutMaskedBotProfileToViewerIfHidden skips non-bots/owners and swallows lookup errors safely", async () => {

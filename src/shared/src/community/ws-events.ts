@@ -445,8 +445,17 @@ const communityIdentityUpdateSchema = CommunityResourceProfileSchema.pick({ avat
   avatarVersion: CommunityResourceProfileSchema.shape.avatarVersion.refine(version => version > 0),
 })
 
-const communityProfileUpdateSchema = CommunityResourceProfileSchema.pick({ name: true, discriminator: true, aboutMe: true, bannerColor: true, kind: true, ownerUserId: true }).required().extend({
-  type: z.literal("community:profile.update"), userId: string,
+const communityProfileUpdateSchema = CommunityResourceProfileSchema.pick({
+  name: true,
+  discriminator: true,
+  aboutMe: true,
+  bannerColor: true,
+  kind: true,
+  ownerUserId: true,
+}).required().extend({
+  type: z.literal("community:profile.update"),
+  userId: string,
+  serverId: string.optional(),
 })
 
 const communityMachineCreatedSchema = z.strictObject({

@@ -3,6 +3,7 @@ import {
   communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
+  communityFriendship,
   communityMessage,
   communityMessageMark,
   communityServer,
@@ -139,8 +140,13 @@ export async function listBotChannelFollowsForMachine(
           eq(communityChannel.archived, 0),
           channelReadableSql(communityBotChannelFollow.botId, channel),
           or(
-            ne(communityChannel.type, "dm"),
-            dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
+            and(ne(communityChannel.type, "dm"), ne(communityChannel.type, "thread")),
+            isNotNull(communityChannel.serverId),
+            dmPeerReadableSql(
+              db,
+              communityBotChannelFollow.botId,
+              sql`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+            ),
           ),
         ),
       ),
@@ -194,24 +200,7 @@ export async function listBotChannelFollowsForMachine(
       maxInParams(4),
     );
 
-  const [dmMemberRows, parentChannels, parentMessages, channelMarkRows, openerMarkRows] = await Promise.all([
-    chunkedIn(dmChannelIds, (ids) =>
-      db
-        .select({
-          channelId: communityChannelMember.channelId,
-          userId: communityChannelMember.userId,
-          name: user.name,
-          discriminator: user.discriminator,
-        })
-        .from(communityChannelMember)
-        .innerJoin(user, eq(user.id, communityChannelMember.userId))
-        .where(
-          and(
-            inArray(communityChannelMember.channelId, ids),
-            eq(communityChannelMember.relation, "access"),
-          ),
-        ),
-    ),
+  const [parentChannels, parentMessages, channelMarkRows, openerMarkRows] = await Promise.all([
     chunkedIn(parentChannelIds, (ids) =>
       db
         .select({
@@ -233,6 +222,13 @@ export async function listBotChannelFollowsForMachine(
     queryFollowingMarks(followedChannelIds, communityMessageMark.channelId),
     queryFollowingMarks(parentMessageIds, communityMessageMark.messageId),
   ]);
+
+  const allDmChannelIds = [
+    ...new Set([
+      ...dmChannelIds,
+      ...parentChannels.filter((p) => p.type === "dm").map((p) => p.id),
+    ]),
+  ];
 
   const marksByBotChannel = new Map<string, typeof channelMarkRows>();
   const allBlockerIds = new Set<string>();
@@ -261,7 +257,24 @@ export async function listBotChannelFollowsForMachine(
       ].filter((id): id is string => Boolean(id)),
     ),
   ];
-  const [servers, blockerUsers] = await Promise.all([
+  const [dmMemberRows, servers, blockerUsers] = await Promise.all([
+    chunkedIn(allDmChannelIds, (ids) =>
+      db
+        .select({
+          channelId: communityChannelMember.channelId,
+          userId: communityChannelMember.userId,
+          name: user.name,
+          discriminator: user.discriminator,
+        })
+        .from(communityChannelMember)
+        .innerJoin(user, eq(user.id, communityChannelMember.userId))
+        .where(
+          and(
+            inArray(communityChannelMember.channelId, ids),
+            eq(communityChannelMember.relation, "access"),
+          ),
+        ),
+    ),
     chunkedIn(serverIds, (ids) =>
       db
         .select({
@@ -314,6 +327,15 @@ export async function listBotChannelFollowsForMachine(
       if (parent && parent.archived === 0 && rootSeq !== undefined) {
         if (parent.type === "group_dm") {
           ref = formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq });
+        } else if (parent.type === "dm") {
+          const peer = dmMembersByChannel.get(parent.id)?.find((m) => m.userId !== row.botId);
+          if (peer) {
+            ref = formatCanonicalRef({
+              type: "thread",
+              peerSegment: formatHandle(peer.name, peer.discriminator),
+              rootSeq,
+            });
+          }
         } else if (parent.serverId) {
           const serverHandle = serverHandleById.get(parent.serverId);
           if (serverHandle) {
@@ -595,7 +617,9 @@ async function listProjectedSideThreadFollows(
   db: Database,
   parentRows: ReadonlyArray<ChannelScopedFollowingBotRow & { channelType: string | null }>,
 ): Promise<ChannelScopedFollowingBotRow[]> {
-  const eligible = parentRows.filter((row) => row.channelType === "text" || row.channelType === "group_dm");
+  const eligible = parentRows.filter(
+    (row) => row.channelType === "text" || row.channelType === "group_dm" || row.channelType === "dm",
+  );
   if (eligible.length === 0) return [];
   const parentByKey = new Map<string, ChannelScopedFollowingBotRow>();
   for (const { channelType: _channelType, ...row } of eligible) parentByKey.set(`${row.id}:${row.channelId}`, row);
@@ -694,6 +718,8 @@ export async function listFollowingBotsForUserDms(
     followUpdatedAt: communityBotChannelFollow.updatedAt,
   };
   const parentChannel = aliasedTable(communityChannel, "dm_follow_parent");
+  const dmBlockOut = aliasedTable(communityFriendship, "dm_thr_block_out");
+  const dmBlockIn = aliasedTable(communityFriendship, "dm_thr_block_in");
   const childChannelRef = {
     id: communityChannel.id,
     type: communityChannel.type,
@@ -746,12 +772,33 @@ export async function listFollowingBotsForUserDms(
       .crossJoin(communityBotChannelFollow)
       .crossJoin(user)
       .crossJoin(communityBotBinding)
+      .leftJoin(
+        dmBlockOut,
+        and(
+          eq(parentChannel.type, "dm"),
+          eq(dmBlockOut.requesterId, communityBotChannelFollow.botId),
+          eq(dmBlockOut.addresseeId, viewerUserId),
+          eq(dmBlockOut.status, "blocked"),
+        ),
+      )
+      .leftJoin(
+        dmBlockIn,
+        and(
+          eq(parentChannel.type, "dm"),
+          sql`+${dmBlockIn.requesterId} = ${viewerUserId}`,
+          eq(dmBlockIn.addresseeId, communityBotChannelFollow.botId),
+          eq(dmBlockIn.status, "blocked"),
+        ),
+      )
       .where(
         and(
           eq(communityChannelMember.userId, viewerUserId),
           eq(communityChannelMember.relation, "access"),
           eq(parentChannel.id, communityChannelMember.channelId),
-          eq(parentChannel.type, "group_dm"),
+          or(
+            eq(parentChannel.type, "group_dm"),
+            eq(parentChannel.type, "dm"),
+          ),
           eq(parentChannel.archived, 0),
           eq(communityChannel.parentChannelId, parentChannel.id),
           eq(communityChannel.type, "thread"),
@@ -765,6 +812,8 @@ export async function listFollowingBotsForUserDms(
           isNull(user.deletedAt),
           eq(communityBotBinding.isActive, true),
           channelReadableSql(communityBotChannelFollow.botId, childChannelRef),
+          isNull(dmBlockOut.id),
+          isNull(dmBlockIn.id),
         ),
       ),
   ]);

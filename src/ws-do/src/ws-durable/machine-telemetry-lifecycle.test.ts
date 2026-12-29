@@ -2,11 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   cleanupHarness,
   createConnectedMachineDO,
+  makeMachineTransition,
+  makeReadyFrame,
   mockD1Batch,
   mockGetBotBinding,
+  mockGetBotBindingWithOwner,
   mockGetFriendUserIds,
   mockGetProfile,
+  mockInsertBotActivityEventAndPrune,
+  mockListBotsForMachine,
+  mockListServerIdsForUser,
   mockStubFetch,
+  mockUpsertMachineByMachineId,
   mockWithD1Retry,
   readStubFetchBodies,
   readStubFetchCalls,
@@ -14,6 +21,9 @@ import {
   sendWsJson,
 } from "./test-harness"
 import { MachineTelemetryCache } from "./telemetry-cache"
+import { publishMachinePresence, renewMachineBotsPresence } from "./machine-presence"
+import { WS_EVENTS } from "@alook/shared"
+import type { WsDurableContext } from "./internal"
 
 const BOT_BINDING = { machineId: "cm_1", runtime: "codex-cli" }
 const IDLE_PROFILE = { statusEmoji: "💤", statusText: "Idle" }
@@ -319,5 +329,192 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
     expect(stoppingBroadcasts.some((b) => b.event?.statusText === "Wrapping up")).toBe(false)
     expect(await sendState("running")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "working" })])
     expect(await sendState("idle")).toEqual([expect.objectContaining({ op: "upsert_bot", state: "idle" })])
+  })
+
+  it(
+    "fences listBotsForMachine behind lifecycleSeq across machine-ready, presence, and renewal (A1-P1-6)",
+    async () => {
+    // 1. machine-ready: bot:removed mid-listBotsForMachine excludes removed bot from runtime & presence.
+    const { durable, ws } = createConnectedMachineDO()
+    mockUpsertMachineByMachineId.mockResolvedValueOnce(
+      makeMachineTransition({
+        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-29T00:00:00.000Z" },
+        priorLastSeenAt: null,
+        priorStatus: "offline",
+      }),
+    )
+    let resolveReadyBots!: (
+      bots: Array<{ id: string; name: string; discriminator: string; description: string }>,
+    ) => void
+    mockListBotsForMachine.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveReadyBots = resolve
+    }))
+    mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+    mockStubFetch.mockClear()
+
+    const readyPromise = sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+    await vi.waitFor(() => expect(resolveReadyBots).toBeTypeOf("function"))
+    await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "bot:removed", botId: "bot-rm" }),
+    }))
+    mockStubFetch.mockClear()
+    resolveReadyBots([
+      { id: "bot-keep", name: "Keep", discriminator: "0001", description: "" },
+      { id: "bot-rm", name: "Removed", discriminator: "0002", description: "" },
+    ])
+    await readyPromise
+
+    const runtimeOps = await readStubFetchBodies<{
+      op?: string
+      bots?: Array<{ botId: string }>
+    }>("/owned-bot-runtime")
+    const replaceOp = runtimeOps.find((op) => op.op === "replace_machine")
+    expect(replaceOp?.bots?.map((b) => b.botId)).toEqual(["bot-keep"])
+    const roomSyncs = await readStubFetchBodies<{ userIds?: string[] }>("/room/presence-sync")
+    expect(roomSyncs.flatMap((r) => r.userIds ?? [])).not.toContain("bot-rm")
+
+    // 2. publishMachinePresence & renewMachineBotsPresence filter mid-flight bot:removed too.
+    const cache = new MachineTelemetryCache()
+    const env = (durable as unknown as { env: WsDurableContext["env"] }).env
+    const ctx = (durable as unknown as { ctx: WsDurableContext["ctx"] }).ctx
+    const presenceCtx = {
+      ctx,
+      env,
+      log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      telemetryCache: cache,
+      machineRuntimeSync: {
+        pendingOnlinePresenceBroadcast: false,
+        pendingOwnedBotRuntimeSync: false,
+        pendingStatusUpdates: new Map(),
+        pendingClearedStatusBotIds: new Set(),
+        latestReadySeq: 0,
+        latestOfflineSeq: 0,
+        latestActivitySeqByBotId: new Map(),
+        firstReadySeqBySocket: new WeakMap(),
+        forceCloseGen: 0,
+        rpcQueue: Promise.resolve(),
+      },
+      subrequestBatchSize: 4,
+    } as unknown as WsDurableContext
+
+    let resolvePresBots!: (
+      bots: Array<{ id: string; name: string; discriminator: string; description: string }>,
+    ) => void
+    mockListBotsForMachine.mockImplementationOnce(() => new Promise((resolve) => {
+      resolvePresBots = resolve
+    }))
+    mockStubFetch.mockClear()
+    const presPromise = publishMachinePresence(
+      presenceCtx,
+      "user-1",
+      {
+        type: WS_EVENTS.MACHINE_STATUS,
+        machineId: "cm_1",
+        status: "online",
+        lastSeenAt: "2026-12-29T00:00:00.000Z",
+      },
+      true,
+    )
+    await vi.waitFor(() => expect(resolvePresBots).toBeTypeOf("function"))
+    cache.invalidateAgent("bot-rm-pres", { lifecycle: true })
+    resolvePresBots([
+      { id: "bot-ok-pres", name: "Ok", discriminator: "0001", description: "" },
+      { id: "bot-rm-pres", name: "Rm", discriminator: "0002", description: "" },
+    ])
+    await presPromise
+    const presRuntime = await readStubFetchBodies<{
+      op?: string
+      bots?: Array<{ botId: string }>
+    }>("/owned-bot-runtime")
+    expect(presRuntime.find((r) => r.op === "replace_machine")?.bots?.map((b) => b.botId)).toEqual([
+      "bot-ok-pres",
+    ])
+
+    let resolveRenewServers!: (servers: string[]) => void
+    mockListBotsForMachine.mockResolvedValueOnce([
+      { id: "bot-ok-renew", name: "Ok", discriminator: "0001", description: "" },
+      { id: "bot-rm-renew", name: "Rm", discriminator: "0002", description: "" },
+    ])
+    mockListServerIdsForUser.mockImplementationOnce(() => Promise.resolve(["srv_1"]))
+    mockListServerIdsForUser.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveRenewServers = resolve
+    }))
+    mockStubFetch.mockClear()
+    const renewPromise = renewMachineBotsPresence(presenceCtx, "cm_1")
+    await vi.waitFor(() => expect(resolveRenewServers).toBeTypeOf("function"))
+    cache.invalidateAgent("bot-rm-renew", { lifecycle: true })
+    resolveRenewServers(["srv_1"])
+    await renewPromise
+    const renewBodies = await readStubFetchBodies<{ userId?: string; userIds?: string[] }>(
+      "/room/presence-renew",
+    )
+    const renewedIds = renewBodies.flatMap((b) => (b.userId ? [b.userId] : (b.userIds ?? [])))
+    expect(renewedIds).toEqual(["bot-ok-renew"])
+  })
+
+  it("fences setBotBindingWithOwner and handleAuditFrame behind generation and lifecycle (A1-P2-4)", async () => {
+    const cache = new MachineTelemetryCache()
+    const ownerBinding = {
+      machineId: "cm_1",
+      runtime: "codex-cli",
+      ownerUserId: "user-1",
+      name: "BotAud",
+      discriminator: "0001",
+      isActive: true,
+    }
+    const gen0 = cache.getAgentGeneration("bot-aud")
+    cache.setBotBindingWithOwner("cm_1", "bot-aud", ownerBinding, 1_000, gen0)
+    expect(cache.getBotBindingWithOwner("cm_1", "bot-aud", 1_000)).toEqual(ownerBinding)
+    cache.invalidateAgent("bot-aud", { lifecycle: true })
+    cache.setBotBindingWithOwner("cm_1", "bot-aud", ownerBinding, 1_000, gen0)
+    expect(cache.getBotBindingWithOwner("cm_1", "bot-aud", 1_000)).toBeUndefined()
+
+    const { durable, ws } = createConnectedMachineDO()
+    let resolveAuditBinding!: (
+      binding: {
+        machineId: string
+        runtime: string
+        ownerUserId: string
+        name: string
+        discriminator: string
+      } | null,
+    ) => void
+    mockGetBotBindingWithOwner.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveAuditBinding = resolve
+    }))
+    mockInsertBotActivityEventAndPrune.mockResolvedValue({
+      id: "aud_1",
+      createdAt: "2026-12-29T00:00:00.000Z",
+    })
+    ws.send.mockClear()
+    mockStubFetch.mockClear()
+    const auditPromise = sendWsJson(durable, ws, {
+      type: "bot_audit_event",
+      agentId: "bot-aud-race",
+      eventId: "ev_aud_1",
+      event: { kind: "tool_call", payload: { name: "read_file" } },
+    })
+    await vi.waitFor(() => expect(resolveAuditBinding).toBeTypeOf("function"))
+    await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "bot:removed", botId: "bot-aud-race" }),
+    }))
+    ws.send.mockClear()
+    mockStubFetch.mockClear()
+    resolveAuditBinding({
+      machineId: "cm_1",
+      runtime: "codex-cli",
+      ownerUserId: "user-1",
+      name: "AudBot",
+      discriminator: "0001",
+    })
+    await auditPromise
+
+    expect(mockInsertBotActivityEventAndPrune).not.toHaveBeenCalled()
+    expect(await readStubFetchCalls("/community-broadcast")).toHaveLength(0)
+    expect(ws.send).not.toHaveBeenCalled()
   })
 })

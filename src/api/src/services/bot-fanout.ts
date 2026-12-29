@@ -107,7 +107,7 @@ export async function fanOutServerBotVisibilityToggle(
     await Promise.all(
       bots.map(async (bot) => {
         if (!nextHide) {
-          await broadcastSplitBotProfileUpdate(deps, bot, {
+          await broadcastSplitBotProfileUpdate(deps, { ...bot, serverId }, {
             visible: memberUserIds,
             hiddenOnly: [],
           })
@@ -151,6 +151,34 @@ export async function fanOutServerBotVisibilityToggle(
     log.warn("fanout_server_bot_visibility_toggle_failed", {
       serverId,
       count: bots.length,
+      errorCategory: error instanceof Error ? error.name : "NonError",
+    })
+  }
+}
+
+export async function fanOutServerAddableMembersInvalidation(
+  deps: ApiFanoutDeps,
+  serverId: string,
+  excludeUserId?: string,
+): Promise<void> {
+  try {
+    const memberUserIds = await withD1Retry(
+      () => queries.communityMember.listMemberUserIds(deps.db, serverId),
+      { route: "bot-fanout:server-addable-members-invalidation" },
+    )
+    const recipients = excludeUserId
+      ? memberUserIds.filter((uid) => uid !== excludeUserId)
+      : memberUserIds
+    if (recipients.length === 0) return
+    await broadcastToUsers(deps, recipients, {
+      type: WS_EVENTS.MEMBER_UPDATE,
+      serverId,
+      memberId: "",
+      changes: {},
+    })
+  } catch (error) {
+    log.warn("fanout_server_addable_members_invalidation_failed", {
+      serverId,
       errorCategory: error instanceof Error ? error.name : "NonError",
     })
   }

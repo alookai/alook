@@ -97,6 +97,7 @@ vi.mock("../../src/db/queries/community/server", () => ({
 
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention"
 import { AccountAttentionProjectionSchema } from "../../src/community/attention"
+import { buildDecisionCardEmbed } from "../../src/community/decision-card"
 
 describe("account attention snapshot", () => {
   beforeEach(() => {
@@ -343,5 +344,124 @@ describe("account attention snapshot", () => {
     ])
     expect(snapshot.items.filter((entry) => entry.kind === "mention")).toEqual([])
     expect(() => AccountAttentionProjectionSchema.parse(snapshot)).not.toThrow()
+  })
+
+  it("canonicalizes custom bot avatars across DMs, friends, mentions, questions, and group DMs", async () => {
+    mocks.channels.mockResolvedValue([{
+      channelId: "c1",
+      serverId: "s1",
+      parentChannelId: null,
+      lastUnreadSeq: 2,
+      unreadCount: 1,
+      lastAttentionSeq: 2,
+      mentionCount: 1,
+    }])
+    mocks.mentionScopes.mockResolvedValue([])
+    mocks.mentions.mockResolvedValue([{
+      mention: { id: "m1", kind: "mention" },
+      message: {
+        id: "msg1",
+        channelId: "c1",
+        type: "message",
+        seq: 2,
+        content: "hi",
+        createdAt: "2026-09-27T00:00:02.000Z",
+      },
+      author: {
+        id: "bot_mention",
+        name: "BotM",
+        discriminator: "1001",
+        image: "/api/community/bots/bot_mention/avatar",
+        avatarVersion: 3,
+      },
+    }])
+    mocks.dms.mockResolvedValue([{
+      channelId: "dm_1",
+      otherUserId: "bot_dm",
+      otherUserName: "BotDm",
+      otherUserDiscriminator: "1002",
+      otherUserImage: "/api/community/bots/bot_dm/avatar",
+      otherUserAvatarVersion: 5,
+      lastMessageAt: "2026-09-27T00:00:03.000Z",
+      lastUnreadSeq: 1,
+    }])
+    mocks.friends.mockResolvedValue([
+      {
+        id: "fr_1",
+        userId: "bot_fr",
+        name: "BotFr",
+        discriminator: "1003",
+        image: "/api/community/bots/bot_fr/avatar",
+        avatarVersion: 2,
+        createdAt: "2026-09-27T00:00:04.000Z",
+      },
+      {
+        id: "fr_2",
+        userId: "human_no_img",
+        name: "HumanNoImg",
+        discriminator: "1004",
+        image: null,
+        avatarVersion: 0,
+        createdAt: "2026-09-27T00:00:01.000Z",
+      },
+    ])
+    mocks.questions.mockResolvedValue([{
+      id: "q_msg_1",
+      channelId: "c1",
+      seq: 3,
+      content: "Approve?",
+      embeds: JSON.stringify([
+        buildDecisionCardEmbed(
+          {
+            summary: "Check",
+            questions: [{ question: "Proceed?", options: [{ label: "Yes" }, { label: "No" }] }],
+          },
+          [{ userId: "viewer", handle: "@viewer#0001" }],
+        ),
+      ]),
+      createdAt: "2026-09-27T00:00:05.000Z",
+      authorId: "bot_q",
+      authorName: "BotQ",
+      authorDiscriminator: "1005",
+      authorImage: "/api/community/bots/bot_q/avatar",
+      authorAvatarVersion: 4,
+    }])
+    mocks.groupDmIds.mockResolvedValue(["gdm_1"])
+    mocks.groupDms.mockResolvedValue([{
+      channelId: "gdm_1",
+      lastUnreadSeq: 1,
+      lastMessageAt: "2026-09-27T00:00:06.000Z",
+    }])
+    mocks.groupDmSummaries.mockResolvedValue([{
+      id: "gdm_1",
+      channel: { id: "gdm_1", name: "Crew", creatorId: "viewer" },
+      memberCount: 2,
+      memberPreviews: [{
+        userId: "bot_gdm",
+        name: "BotGdm",
+        discriminator: "1006",
+        image: "/api/community/bots/bot_gdm/avatar",
+        avatarVersion: 6,
+      }],
+      lastMessageAt: "2026-09-27T00:00:06.000Z",
+      createdAt: "2026-09-27T00:00:00.000Z",
+    }])
+
+    const snapshot = await getAccountAttentionProjection(mockDb, "viewer", 20)
+    expect(JSON.stringify(snapshot)).not.toContain("/api/community/bots/")
+    expect(snapshot.included.dms).toEqual([
+      expect.objectContaining({
+        id: "dm_1",
+        userId: "bot_dm",
+        avatar: "/api/community/users/bot_dm/avatar?v=5",
+      }),
+    ])
+    const byId = new Map(snapshot.included.profiles.map((p) => [p.userId, p]))
+    expect(byId.get("bot_dm")?.avatar).toBe("/api/community/users/bot_dm/avatar?v=5")
+    expect(byId.get("bot_fr")?.avatar).toBe("/api/community/users/bot_fr/avatar?v=2")
+    expect(byId.get("human_no_img")?.avatar).toBeNull()
+    expect(byId.get("bot_mention")?.avatar).toBe("/api/community/users/bot_mention/avatar?v=3")
+    expect(byId.get("bot_q")?.avatar).toBe("/api/community/users/bot_q/avatar?v=4")
+    expect(byId.get("bot_gdm")?.avatar).toBe("/api/community/users/bot_gdm/avatar?v=6")
   })
 })

@@ -778,4 +778,65 @@ describe("communityBotFollow queries (real migrations)", () => {
       sqlite.close()
     }
   })
+
+  it("includes readable DM threads and excludes blocked DM threads in machine sync and DM hydration", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      const now = "2026-12-04T07:00:00.000Z"
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId, createdAt, updatedAt) VALUES
+          ('peer_blk', 'BlockedPeer', 'pblk@example.test', '7777', 0, NULL, '${now}', '${now}');
+        INSERT INTO community_channel (id, server_id, name, type, created_at) VALUES
+          ('dm_owner', NULL, NULL, 'dm', '${now}'),
+          ('dm_blk', NULL, NULL, 'dm', '${now}');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_dmo_1', 'dm_owner', 'owner_1', 'access', '${now}'),
+          ('cm_dmo_2', 'dm_owner', 'bot_1', 'access', '${now}'),
+          ('cm_dmb_1', 'dm_blk', 'peer_blk', 'access', '${now}'),
+          ('cm_dmb_2', 'dm_blk', 'bot_1', 'access', '${now}');
+        INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at)
+        VALUES ('fr_blk_dm', 'peer_blk', 'bot_1', 'blocked', 'peer_blk', '${now}', '${now}');
+        INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+          ('msg_dm_root', 'dm_owner', 'owner_1', 'DM root', 4, '${now}'),
+          ('msg_dm_proj', 'dm_owner', 'owner_1', 'DM proj root', 9, '${now}'),
+          ('msg_dmb_root', 'dm_blk', 'peer_blk', 'Blocked DM root', 2, '${now}');
+        INSERT INTO community_channel (
+          id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at
+        ) VALUES
+          ('thr_dm_ok', NULL, 'dm_owner', 'msg_dm_root', 'Owner DM Thread', 'thread', 0, '${now}'),
+          ('thr_dm_proj', NULL, 'dm_owner', 'msg_dm_proj', 'Projected DM Thread', 'thread', 0, '${now}'),
+          ('thr_dm_blk', NULL, 'dm_blk', 'msg_dmb_root', 'Blocked DM Thread', 'thread', 0, '${now}');
+      `)
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "dm_owner", serverId: null, now })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "thr_dm_ok", serverId: null, now })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "thr_dm_blk", serverId: null, now })
+      await markQueries.markMessage(db, {
+        userId: "bot_1",
+        channelId: "dm_owner",
+        messageId: "msg_dm_proj",
+        following: true,
+      })
+
+      const machineSync = await q.listBotChannelFollowsForMachine(db, "machine_1")
+      const refs = (machineSync.bot_1 ?? []).map((entry) => entry.channel).sort()
+      expect(refs).toEqual(["/.dm/Gus#1813", "/.dm/Gus#1813/#4"])
+
+      const dmUiRows = await q.listFollowingBotsForUserDms(db, "owner_1")
+      expect(dmUiRows.map((row) => `${row.channelId}:${row.id}`).sort()).toEqual([
+        "dm_owner:bot_1",
+        "thr_dm_ok:bot_1",
+        "thr_dm_proj:bot_1",
+      ])
+
+      // Blocking the DM peer excludes both the parent DM and its child threads from DM hydration.
+      sqlite.exec(`
+        INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at)
+        VALUES ('fr_blk_own', 'owner_1', 'bot_1', 'blocked', 'owner_1', '${now}', '${now}');
+      `)
+      expect(await q.listFollowingBotsForUserDms(db, "owner_1")).toEqual([])
+    } finally {
+      sqlite.close()
+    }
+  })
 })

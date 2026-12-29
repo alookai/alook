@@ -336,7 +336,9 @@ export async function flushPendingMachineOnlineSync(
   }
   if (sync?.pendingOwnedBotRuntimeSync && shouldContinue()) {
     try {
-      const bots = await queries.communityBot.listBotsForMachine(createDb(context.env.DB), machineId)
+      const botsLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
+      const rawBots = await queries.communityBot.listBotsForMachine(createDb(context.env.DB), machineId)
+      const bots = filterBotsAtLifecycleSeq(context, rawBots, botsLifecycleSeq)
       if (shouldContinue()) {
         await syncIdleMachineOwnedBotRuntime(context, userId, machineId, bots, shouldContinue)
       }
@@ -345,6 +347,28 @@ export async function flushPendingMachineOnlineSync(
     }
   }
   return false
+}
+
+function filterBotsAtLifecycleSeq<T extends { id: string }>(
+  context: WsDurableContext,
+  bots: readonly T[],
+  lifecycleSeq: number | undefined,
+): T[] {
+  if (lifecycleSeq === undefined) return [...bots]
+  return bots.filter(
+    (bot) => (context.telemetryCache?.getAgentLifecycleGeneration(bot.id) ?? 0) <= lifecycleSeq,
+  )
+}
+
+function filterBotIdsAtLifecycleSeq(
+  context: WsDurableContext,
+  botIds: readonly string[],
+  lifecycleSeq: number | undefined,
+): string[] {
+  if (lifecycleSeq === undefined) return [...botIds]
+  return botIds.filter(
+    (botId) => (context.telemetryCache?.getAgentLifecycleGeneration(botId) ?? 0) <= lifecycleSeq,
+  )
 }
 
 export async function publishMachinePresence(
@@ -356,6 +380,7 @@ export async function publishMachinePresence(
   shouldContinue?: () => boolean,
 ): Promise<boolean> {
   if (shouldContinue && !shouldContinue()) return false
+  const botsLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
   // Presence effects require the same admitted event as private owner delivery.
   const normalized = validateCommunityWsEvent(payload)
   if (!normalized.ok) {
@@ -380,16 +405,22 @@ export async function publishMachinePresence(
     })
   }
   try {
-    const bots = prefetchedBots
+    const rawBots = prefetchedBots
       ?? await queries.communityBot.listBotsForMachine(createDb(context.env.DB), status.machineId)
+    const bots = filterBotsAtLifecycleSeq(context, rawBots, botsLifecycleSeq)
     if (shouldContinue && !shouldContinue()) return false
     if (event.type === WS_EVENTS.MACHINE_STATUS && status.online) {
       context.telemetryCache?.clearBotRuntimeForMachine(status.machineId)
       runtimeOk = await syncIdleMachineOwnedBotRuntime(context, userId, status.machineId, bots, shouldContinue)
       if (shouldContinue && !shouldContinue()) return false
     }
-    if (bots.length === 0) return ownerNotified && runtimeOk
-    const batchOk = await publishBotPresenceBatch(context, bots.map((bot) => bot.id), status.online)
+    const liveBots = filterBotsAtLifecycleSeq(context, bots, botsLifecycleSeq)
+    if (liveBots.length === 0) return ownerNotified && runtimeOk
+    const batchOk = await publishBotPresenceBatch(
+      context,
+      liveBots.map((bot) => bot.id),
+      status.online,
+    )
     return ownerNotified && runtimeOk && batchOk
   } catch (err) {
     if (
@@ -419,15 +450,17 @@ export async function renewMachineBotsPresence(
 ): Promise<boolean> {
   try {
     const db = createDb(context.env.DB)
-    const bots = await queries.communityBot.listBotsForMachine(db, machineId)
+    const botsLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
+    const rawBots = await queries.communityBot.listBotsForMachine(db, machineId)
+    const bots = filterBotsAtLifecycleSeq(context, rawBots, botsLifecycleSeq)
     if (bots.length === 0) return true
 
     let allOk = true
     const botIds = bots.map((bot) => bot.id)
-    const serverEntries = groupBotIdsByServer(
-      botIds,
-      await queries.communityMember.listServerIdsForUsers(db, botIds),
-    )
+    const serverIdsByUser = await queries.communityMember.listServerIdsForUsers(db, botIds)
+    const liveBotIds = filterBotIdsAtLifecycleSeq(context, botIds, botsLifecycleSeq)
+    if (liveBotIds.length === 0) return true
+    const serverEntries = groupBotIdsByServer(liveBotIds, serverIdsByUser)
     if (serverEntries.length === 0) return allOk
 
     await settleInBatches(serverEntries, async ([serverId, serverBotIds]) => {

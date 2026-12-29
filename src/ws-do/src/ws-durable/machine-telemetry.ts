@@ -688,6 +688,21 @@ export async function handleAuditFrame(
     })
     return true
   }
+  const startForceCloseGen = context.machineRuntimeSync?.forceCloseGen ?? 0
+  const startGen = context.telemetryCache?.getAgentGeneration(frame.agentId)
+  const startLifecycleGen = context.telemetryCache?.getAgentLifecycleGeneration(frame.agentId)
+  const isAborted = (): boolean => {
+    const sync = context.machineRuntimeSync
+    if (sync && sync.forceCloseGen !== startForceCloseGen) return true
+    if (
+      startLifecycleGen !== undefined
+      && context.telemetryCache?.getAgentLifecycleGeneration(frame.agentId) !== startLifecycleGen
+    ) {
+      return true
+    }
+    return false
+  }
+  if (isAborted()) return true
   const db = createDb(context.env.DB)
   const auditNowMs = Date.now()
   await handleFrameForBoundBot(context, {
@@ -696,19 +711,27 @@ export async function handleAuditFrame(
     machineId: identity.machineId,
     writeCategory: "ws_frame_dropped_write",
     resolveBinding: async () => {
+      if (isAborted()) return null
       const cached = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, frame.agentId, auditNowMs)
       if (cached) return cached
       const fetched = await withD1Retry(
         () => queries.communityBot.getBotBindingWithOwner(db, frame.agentId),
         { route: "ws-do:bot-audit-binding" },
       )
-      if (fetched && fetched.machineId === identity.machineId) {
-        context.telemetryCache?.setBotBindingWithOwner(identity.machineId, frame.agentId, fetched, auditNowMs)
+      if (fetched && fetched.machineId === identity.machineId && !isAborted()) {
+        context.telemetryCache?.setBotBindingWithOwner(
+          identity.machineId,
+          frame.agentId,
+          fetched,
+          auditNowMs,
+          startGen,
+        )
       }
       return fetched
     },
-    isMatch: (binding) => binding.machineId === identity.machineId,
+    isMatch: (binding) => binding.machineId === identity.machineId && !isAborted(),
     write: async (binding) => {
+      if (isAborted()) return
       if (frame.event.kind === "memory_updated") {
         const outcome = await deliverBotMemoryUpdateDmMessage(context, db, {
           ownerUserId: binding.ownerUserId,
@@ -719,7 +742,7 @@ export async function handleAuditFrame(
           payload: frame.event.payload,
           occurredAt: frame.occurredAt ?? null,
         })
-        if (outcome !== "failed" && frame.eventId) {
+        if (outcome !== "failed" && frame.eventId && !isAborted()) {
           ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
         }
         return
@@ -748,6 +771,7 @@ export async function handleAuditFrame(
         },
         extraStatements,
       )
+      if (isAborted()) return
       if (inserted) {
         await notifyUserDO(context, binding.ownerUserId, {
           type: WS_EVENTS.BOT_AUDIT_EVENT,
@@ -759,6 +783,7 @@ export async function handleAuditFrame(
           launchId: frame.launchId ?? null,
           createdAt: inserted.createdAt,
         }).catch(() => { })
+        if (isAborted()) return
         if (frame.event.kind === "tool_call" || frame.event.kind === "cli_invocation") {
           await recordBotHealthyActivity(context, frame.agentId)
         } else if (frame.event.kind === "error") {
@@ -776,7 +801,7 @@ export async function handleAuditFrame(
           })
         }
       }
-      if (frame.eventId) {
+      if (frame.eventId && !isAborted()) {
         ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))
       }
     },
