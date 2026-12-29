@@ -187,10 +187,13 @@ export async function flushPendingClearedStatuses(
   let droppedAny = false
   if (sync) {
     for (const [botId, status] of [...sync.pendingStatusUpdates.entries()]) {
-      if (
-        opts.dropBotIds?.has(botId)
-        && !isBotActivityActive(status.statusEmoji, status.statusText)
-      ) {
+      const isActive = isBotActivityActive(status.statusEmoji, status.statusText)
+      const dropForReady = opts.dropBotIds !== undefined && (
+        opts.dropBotIds.has(botId)
+          ? !isActive
+          : isActive && !opts.deferBotIds?.has(botId)
+      )
+      if (dropForReady) {
         sync.pendingStatusUpdates.delete(botId)
         droppedAny = true
       } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
@@ -235,6 +238,14 @@ export async function flushPendingClearedStatuses(
       context.telemetryCache?.invalidateAgent(botUserId)
     }
   }
+  const lifecycleGens = context.telemetryCache
+    ? new Map(
+        statusUpdates.map(({ botUserId }) => [
+          botUserId,
+          context.telemetryCache!.getAgentLifecycleGeneration(botUserId),
+        ]),
+      )
+    : null
   let ok = true
   if (statusUpdates.length > 0 && opts.shouldContinue()) {
     try {
@@ -259,6 +270,13 @@ export async function flushPendingClearedStatuses(
       }
     } else if (extraUpdates.length > 0) {
       for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+        const snapGen = lifecycleGens?.get(botUserId)
+        if (
+          snapGen !== undefined
+          && context.telemetryCache?.getAgentLifecycleGeneration(botUserId) !== snapGen
+        ) {
+          continue
+        }
         setPendingStatusUpdate(sync, botUserId, { statusEmoji, statusText })
         changed = true
       }

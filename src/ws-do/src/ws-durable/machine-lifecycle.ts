@@ -287,8 +287,9 @@ async function runMarkIdentityOffline(
       db,
       identity.machineId,
     )
-    if (clearedBots.length > 0 && sync) {
+    if (sync && (clearedBots.length > 0 || sync.pendingStatusUpdates.size > 0)) {
       if (isForceClosed()) return true
+      sync.pendingStatusUpdates.clear()
       for (const { botUserId } of clearedBots) {
         addPendingClearedStatusBotId(sync, botUserId)
       }

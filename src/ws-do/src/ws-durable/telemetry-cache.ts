@@ -156,6 +156,10 @@ export class MachineTelemetryCache {
     return Math.max(this.clearSeq, this.agentGenerations.get(agentId) ?? 0)
   }
 
+  getLifecycleSeq(): number {
+    return this.invalidationSeq
+  }
+
   getAgentLifecycleGeneration(agentId: string): number {
     return Math.max(this.lifecycleClearSeq, this.agentLifecycleGenerations.get(agentId) ?? 0)
   }

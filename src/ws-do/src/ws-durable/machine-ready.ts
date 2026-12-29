@@ -466,17 +466,25 @@ export async function handleReadyFrame(
       const reconcileRunningAgents = supersededActivityBotIds.size > 0
         ? [...new Set([...ready.runningAgents, ...supersededActivityBotIds])]
         : ready.runningAgents
+      const reconcileLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
       const activityChanges = await queries.communityMachine.reconcileBotActivityFromRunningAgents(
         db,
         machine.id,
         reconcileRunningAgents,
       )
       if (isForceClosed()) return true
+      const liveActivityChanges = reconcileLifecycleSeq === undefined
+        ? activityChanges
+        : activityChanges.filter(
+            ({ botUserId }) =>
+              (context.telemetryCache?.getAgentLifecycleGeneration(botUserId) ?? 0)
+              <= reconcileLifecycleSeq,
+          )
       await flushPendingClearedStatuses(context, identity.userId, {
         shouldContinue: () => !isForceClosed(),
         dropBotIds: new Set(ready.runningAgents),
         deferBotIds: supersededActivityBotIds,
-        extraUpdates: activityChanges,
+        extraUpdates: liveActivityChanges,
       })
     }
 

@@ -1549,4 +1549,189 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
     expect(bounded.pendingStatusUpdates.has("bot-0")).toBe(false)
     expect(bounded.pendingStatusUpdates.has(`bot-${MAX_PENDING_CLEARED_STATUS_BOT_IDS + 3}`)).toBe(true)
   })
+
+  it("fences bot:removed mid-reconcile and mid-flush broadcast failure via lifecycle generation", async () => {
+    const startMs = Date.UTC(2026, 11, 28, 19, 10, 0)
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+
+    // Part A: bot:removed arrives while reconcileBotActivityFromRunningAgents is in flight.
+    const midReconcile = setupReadyRace("hash-removed-mid-reconcile", true)
+    midReconcile.ws.serializeAttachment({
+      ...(midReconcile.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    midReconcile.setLiveSockets([midReconcile.ws])
+    mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult())
+    let releaseReconcile!: () => void
+    mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        releaseReconcile = () => resolve([
+          { botUserId: "bot-del-reconcile", statusEmoji: "💤", statusText: "Idle" },
+          { botUserId: "bot-keep-reconcile", statusEmoji: "💤", statusText: "Idle" },
+        ])
+      }),
+    )
+    mockStubFetch.mockResolvedValue(
+      new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }),
+    )
+    mockStubFetch.mockClear()
+
+    const readyA = sendWsJson(midReconcile.durable, midReconcile.ws, makeReadyFrame({ runningAgents: [] }))
+    await vi.waitFor(() => expect(releaseReconcile).toBeTypeOf("function"))
+    await midReconcile.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-del-reconcile", reason: "deleted" }),
+      }),
+    )
+    releaseReconcile()
+    await readyA
+
+    const reconcileUpdates = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(reconcileUpdates).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-keep-reconcile",
+      statusEmoji: "💤",
+      statusText: "Idle",
+    }))
+    expect(reconcileUpdates.some((b) => b.userId === "bot-del-reconcile")).toBe(false)
+    expect(midReconcile.store.has("machine_pending_sync")).toBe(false)
+
+    // Part B: bot:removed arrives while flushPendingClearedStatuses broadcast fails -> never re-queued.
+    const midFlush = setupReadyRace("hash-removed-mid-flush", true)
+    midFlush.ws.serializeAttachment({
+      ...(midFlush.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    midFlush.setLiveSockets([midFlush.ws])
+    mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult())
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([
+      { botUserId: "bot-del-bcast", statusEmoji: "💤", statusText: "Idle" },
+      { botUserId: "bot-keep-bcast", statusEmoji: "💤", statusText: "Idle" },
+    ])
+    let releaseBroadcastFail!: () => void
+    let broadcastIntercepted = false
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      const isBroadcast =
+        path === "/room/server-broadcast"
+        || path === "/community-broadcast"
+        || path === "/community-broadcast-batch"
+      if (isBroadcast && !broadcastIntercepted) {
+        broadcastIntercepted = true
+        await new Promise<void>((resolve) => { releaseBroadcastFail = resolve })
+        return new Response("room down", { status: 503 })
+      }
+      if (isBroadcast) return new Response("room down", { status: 503 })
+      return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
+    })
+
+    const readyB = sendWsJson(midFlush.durable, midFlush.ws, makeReadyFrame({ runningAgents: [] }))
+    await vi.waitFor(() => expect(releaseBroadcastFail).toBeTypeOf("function"))
+    await midFlush.durable.fetch(
+      new Request("http://internal/push", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "bot:removed", botId: "bot-del-bcast", reason: "deleted" }),
+      }),
+    )
+    releaseBroadcastFail()
+    await readyB
+
+    expect(
+      (midFlush.store.get("machine_pending_sync") as Record<string, unknown>)?.pendingStatusUpdates,
+    ).toEqual({
+      "bot-keep-bcast": { statusEmoji: "💤", statusText: "Idle" },
+    })
+  })
+
+  it("drops stale pendingStatusUpdates on offline teardown and non-running ready snapshots", async () => {
+    const startMs = Date.UTC(2026, 11, 28, 19, 20, 0)
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+
+    // Part A: offline teardown clears pendingStatusUpdates and only flushes (null, null) clears.
+    const offline = setupReadyRace("hash-offline-drop-pending", true)
+    offline.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-stale-working": { statusEmoji: "⚡", statusText: "Working on it" },
+        "bot-stale-idle": { statusEmoji: "💤", statusText: "Idle" },
+      },
+    })
+    mockMarkMachineOffline.mockReset()
+    mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
+    mockClearBotActivityPresetsOnDisconnect.mockReset()
+    mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
+      { botUserId: "bot-cleared-offline", statusEmoji: null, statusText: null },
+    ])
+    mockStubFetch.mockResolvedValue(
+      new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }),
+    )
+    mockStubFetch.mockClear()
+
+    offline.setLiveSockets([])
+    await offline.durable.webSocketClose(offline.ws as unknown as WebSocket, 1006, "drop", false)
+
+    const offlineUpdates = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(offlineUpdates).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-cleared-offline",
+      statusEmoji: null,
+      statusText: null,
+    }))
+    expect(offlineUpdates.some((b) => b.userId === "bot-stale-working")).toBe(false)
+    expect(offlineUpdates.some((b) => b.userId === "bot-stale-idle")).toBe(false)
+    expect(offline.store.has("machine_pending_sync")).toBe(false)
+
+    // Part B: authoritative ready with empty runningAgents drops stale Working, flushes Idle.
+    const readyNonRunning = setupReadyRace("hash-ready-drop-stale-working", true)
+    readyNonRunning.ws.serializeAttachment({
+      ...(readyNonRunning.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    readyNonRunning.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-stopped-working": { statusEmoji: "⚡", statusText: "Working on it" },
+        "bot-stopped-idle": { statusEmoji: "💤", statusText: "Idle" },
+      },
+    })
+    readyNonRunning.setLiveSockets([readyNonRunning.ws])
+    mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult())
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+    mockStubFetch.mockClear()
+
+    await sendWsJson(
+      readyNonRunning.durable,
+      readyNonRunning.ws,
+      makeReadyFrame({ runningAgents: [] }),
+    )
+
+    const readyUpdates = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(readyUpdates).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-stopped-idle",
+      statusEmoji: "💤",
+      statusText: "Idle",
+    }))
+    expect(readyUpdates.some((b) => b.userId === "bot-stopped-working")).toBe(false)
+    expect(readyNonRunning.store.has("machine_pending_sync")).toBe(false)
+  })
 })

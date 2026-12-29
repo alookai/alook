@@ -559,8 +559,22 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockReconcileBotActivityFromRunningAgents).toHaveBeenCalledWith(expect.anything(), "cm_1", [])
       expect(await readStatusUpdates()).toEqual(expect.arrayContaining([
-        { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_1", statusEmoji: "💤", statusText: "Idle" },
-        { schemaVersion: BUSINESS_SCHEMA_VERSION, type: "community:status.update", userId: "bot_2", statusEmoji: "💤", statusText: "Idle" },
+        {
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+          type: "community:status.update",
+          userId: "bot_1",
+          statusEmoji: "💤",
+          statusText: "Idle",
+          isBot: true,
+        },
+        {
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+          type: "community:status.update",
+          userId: "bot_2",
+          statusEmoji: "💤",
+          statusText: "Idle",
+          isBot: true,
+        },
       ]))
     })
 
@@ -611,6 +625,7 @@ describe("WebSocketDurableObject", () => {
         userId: "bot_1",
         statusEmoji: "⚡",
         statusText: "Working on it",
+        isBot: true,
       })
     })
   })
