@@ -1,5 +1,7 @@
 "use client"
 
+import { common_copy_prompt } from "#paraglide/messages/common_copy_prompt"
+import { common_prompt_copied } from "#paraglide/messages/common_prompt_copied"
 import { Check, Copy } from "@/components/icons/lucide";
 import { IconButton } from "./icon-button"
 
@@ -31,6 +33,16 @@ export function PromptCopyPreview({ value, label, onCopy, onManualCopy, copied =
         selection?.addRange(range)
       }
     }}>{displayed}</p>
-    <IconButton type="button" variant="ghost" size="icon" tooltip={copied ? "Prompt copied" : "Copy prompt"} aria-label="Copy prompt" className="absolute top-2 right-2 size-11" onClick={onCopy}>{copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}</IconButton>
+    <IconButton
+      type="button"
+      variant="ghost"
+      size="icon"
+      tooltip={copied ? common_prompt_copied() : common_copy_prompt()}
+      aria-label={common_copy_prompt()}
+      className="absolute top-2 right-2 size-11"
+      onClick={onCopy}
+    >
+      {copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}
+    </IconButton>
   </div>
 }

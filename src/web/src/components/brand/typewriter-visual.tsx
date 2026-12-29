@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
+import { home_typewriter_explore_aria } from "#paraglide/messages/home_typewriter_explore_aria";
 import { useTypewriterPaperEntrance } from "@/hooks/use-typewriter-paper-entrance";
 import { TypewriterWorkspaceArt } from "./typewriter-workspace-art";
 
@@ -185,7 +186,7 @@ export function TypewriterVisual({
           <Link
             href={paperHref}
             prefetch={false}
-            aria-label="Explore the Alook workspace"
+            aria-label={home_typewriter_explore_aria()}
             className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             draggable={false}
           >

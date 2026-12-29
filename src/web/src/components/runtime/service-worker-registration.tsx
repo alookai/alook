@@ -2,6 +2,7 @@
 
 import { Component, Suspense, lazy, useCallback, useEffect, useRef, type ErrorInfo, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
+import * as m from "#paraglide/messages"
 import { useSelector } from "@tanstack/react-store"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import {
@@ -132,16 +133,20 @@ function renderOverlayFallback(phase: "updating" | "failed", showReload: boolean
   if (phase === "failed") {
     return (
       <>
-        <p className="text-sm font-medium">Couldn&apos;t finish updating</p>
-        <button type="button" className={buttonClass} onClick={retryBusinessSchemaUpdate}>Try again</button>
+        <p className="text-sm font-medium">{m.errors_update_failed()}</p>
+        <button type="button" className={buttonClass} onClick={retryBusinessSchemaUpdate}>
+          {m.common_action_try_again()}
+        </button>
       </>
     )
   }
   return (
     <>
-      <p className="text-sm font-medium text-muted-foreground">Updating…</p>
+      <p className="text-sm font-medium text-muted-foreground">{m.errors_updating()}</p>
       {showReload && (
-        <button type="button" className={buttonClass} onClick={reloadBusinessSchemaUpdate}>Reload now</button>
+        <button type="button" className={buttonClass} onClick={reloadBusinessSchemaUpdate}>
+          {m.errors_reload_now()}
+        </button>
       )}
     </>
   )

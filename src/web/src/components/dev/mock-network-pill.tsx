@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useRef, useEffect, useCallback } from "react";
+import * as m from "#paraglide/messages";
 
 export function MockNetworkPill() {
   const delayMs = process.env.NEXT_PUBLIC_MOCK_NETWORK_DELAY_MS || "300";
@@ -79,7 +80,7 @@ export function MockNetworkPill() {
         whiteSpace: "nowrap",
       }}
     >
-      Mock Network — {delayMs}ms delay
+      {m.common_mock_network_pill({ delayMs })}
     </div>
   );
 }

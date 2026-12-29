@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import * as m from "#paraglide/messages"
 import { ChevronLeft, Plus } from "@/components/icons/lucide";
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { HOME_TAB_COLUMN_CLASS } from "@/components/community/home-tab-layout"
@@ -145,10 +146,24 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
       onBlock={(id) => setRemovedFriends((rows) => new Set([...rows, id]))} onSendRequest={({ userId }) => { setRemovedFriends((rows) => { const next = new Set(rows); next.delete(userId); return next }); setFriendTab("all") }} />
       : page === "bots" ? renderBotListView({ onBack }, controller, emptyOverlays)
       : <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-6 sm:hidden"><Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back"><ChevronLeft className="size-5" /></Button><span className="text-base font-semibold">Machines</span></header>
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-6 sm:hidden">
+          <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label={m.common_action_back()}>
+            <ChevronLeft className="size-5" />
+          </Button>
+          <span className="text-base font-semibold">{m.home_preview_machines_heading()}</span>
+        </header>
         <ScrollArea className="min-h-0 flex-1" contentClassName="flex flex-col gap-6 p-6">
           <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
-            <header className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="flex min-w-0 flex-col gap-1"><h1 className="text-xl font-medium">Machines</h1><p className="text-sm text-muted-foreground">Your computers connected to Alook.</p></div><Button onClick={openPanel("Connect a machine")}><Plus className="size-4" />Connect machine</Button></header>
+            <header className="flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h1 className="text-xl font-medium">{m.home_preview_machines_heading()}</h1>
+                <p className="text-sm text-muted-foreground">{m.home_demo_machines_subline()}</p>
+              </div>
+              <Button onClick={openPanel("Connect a machine")}>
+                <Plus className="size-4" />
+                {m.home_demo_connect_machine_short()}
+              </Button>
+            </header>
             <div className="flex flex-col gap-3">{machines.map((machine) => <MachineCard key={machine.id} machine={machine} onDelete={() => setMachines((rows) => rows.filter((row) => row.id !== machine.id))} onReconnect={() => setMachines((rows) => rows.map((row) => ({ ...row, status: "online" })))} />)}</div>
           </div>
         </ScrollArea>
@@ -156,12 +171,73 @@ export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }:
     <Sheet open={panel !== null} onOpenChange={(open) => { if (!open) setPanel(null) }}>
       <SheetContent><SheetHeader><SheetTitle>{panel}</SheetTitle></SheetHeader>
         <div className="flex flex-col gap-4 p-6">
-          {panel === "Create bot" || panel === "Edit bot" ? <><label className="flex flex-col gap-2 text-sm">Name<Input value={name} onChange={(event) => setName(event.target.value)} /></label><label className="flex flex-col gap-2 text-sm">Description<Input value={description} onChange={(event) => setDescription(event.target.value)} /></label><p className="text-sm text-muted-foreground">{runtimeLabel(editingBot?.runtime ?? BOTS[0].runtime)} · {MACHINE.displayName}</p><Button onClick={saveBot}>Save</Button></>
-          : panel === "Delete bot" ? <><p>Delete {editingBot?.name} from My Bots?</p><Button variant="destructive" onClick={() => { setBots((rows) => rows.filter((row) => row.id !== editingBot?.id)); setPanel(null) }}>Delete</Button></>
-          : panel === "Activity" ? <><p className="text-sm text-muted-foreground">{editingBot?.name} · Today</p><p>Reviewed the shared design in Alook / design-review.</p><p>Answered Shelly’s question in Side Projects / coffee-map.</p><Button onClick={() => { if (editingBot) onDm(editingBot.id); setPanel(null) }}>Open conversation</Button></>
-          : panel === "Connect a machine" ? <><p>Connect your computer to run agents with your local tools and projects.</p><Button onClick={() => { setMachines([MACHINE]); setPanel(null) }}>Connect MacBook Pro</Button></>
-          : panel?.startsWith("Reset") ? <><p>The next message starts a fresh session. Your conversations stay in the room.</p><Button onClick={() => setPanel(null)}>Reset session</Button></>
-          : <><p className="text-sm leading-relaxed">Your agents run on your computer. Invite them into a server so your friends can ask questions and work with them in the same conversation.</p><Button onClick={() => setPanel(null)}>Done</Button></>}
+          {panel === "Create bot" || panel === "Edit bot" ? (
+            <>
+              <label className="flex flex-col gap-2 text-sm">
+                {m.legal_privacy_personal_item_name()}
+                <Input value={name} onChange={(event) => setName(event.target.value)} />
+              </label>
+              <label className="flex flex-col gap-2 text-sm">
+                {m.home_demo_field_description()}
+                <Input value={description} onChange={(event) => setDescription(event.target.value)} />
+              </label>
+              <p className="text-sm text-muted-foreground">
+                {runtimeLabel(editingBot?.runtime ?? BOTS[0].runtime)} · {MACHINE.displayName}
+              </p>
+              <Button onClick={saveBot}>{m.tools_codex_save_prefix().trim()}</Button>
+            </>
+          ) : panel === "Delete bot" ? (
+            <>
+              <p>{m.home_demo_delete_bot_confirm({ name: editingBot?.name ?? "" })}</p>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setBots((rows) => rows.filter((row) => row.id !== editingBot?.id))
+                  setPanel(null)
+                }}
+              >
+                {m.community_bots_local_triggers_delete_action()}
+              </Button>
+            </>
+          ) : panel === "Activity" ? (
+            <>
+              <p className="text-sm text-muted-foreground">
+                {m.home_demo_activity_today({ name: editingBot?.name ?? "" })}
+              </p>
+              <p>{m.home_demo_activity_item_design()}</p>
+              <p>{m.home_demo_activity_item_coffee()}</p>
+              <Button
+                onClick={() => {
+                  if (editingBot) onDm(editingBot.id)
+                  setPanel(null)
+                }}
+              >
+                {m.home_demo_open_conversation()}
+              </Button>
+            </>
+          ) : panel === "Connect a machine" ? (
+            <>
+              <p>{m.home_demo_connect_computer_desc()}</p>
+              <Button
+                onClick={() => {
+                  setMachines([MACHINE])
+                  setPanel(null)
+                }}
+              >
+                {m.home_demo_connect_macbook()}
+              </Button>
+            </>
+          ) : panel?.startsWith("Reset") ? (
+            <>
+              <p>{m.home_demo_reset_session_desc()}</p>
+              <Button onClick={() => setPanel(null)}>{m.home_demo_reset_session_action()}</Button>
+            </>
+          ) : (
+            <>
+              <p className="text-sm leading-relaxed">{m.home_demo_agents_computer_desc()}</p>
+              <Button onClick={() => setPanel(null)}>{m.common_action_done()}</Button>
+            </>
+          )}
         </div>
       </SheetContent>
     </Sheet>

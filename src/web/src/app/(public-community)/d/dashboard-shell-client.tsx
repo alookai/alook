@@ -4,6 +4,7 @@ import "@/app/community-utilities.css"
 import "@/components/brand/technostalgia-community.css"
 import { useState } from "react"
 import { usePathname } from "next/navigation"
+import * as m from "#paraglide/messages"
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   DashboardSurfaceState,
@@ -85,7 +86,7 @@ export function DashboardShellClient() {
   if (!hydrated) {
     return (
       <div className="relative min-h-dvh bg-background">
-        <PageLoadingOverlay compact label="Opening Dashboard…" />
+        <PageLoadingOverlay compact label={m.community_pages_opening_dashboard()} />
       </div>
     )
   }

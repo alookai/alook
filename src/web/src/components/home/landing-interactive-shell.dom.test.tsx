@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as analyticsFoundation from "@/lib/analytics-foundation"
 import { fireEvent, render, screen, setupUser } from "@/test/react-dom-harness"
 import LandingInteractiveShell from "./landing-interactive-shell"
+import { WorkspaceHome } from "./landing-workspace-home"
 import {
   DEMO_CHANNELS,
   DEMO_MESSAGES,
@@ -309,5 +310,70 @@ describe("interactive landing workspace", () => {
     if (nestedThreadButtons[1]) await user.click(nestedThreadButtons[1])
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("heading", { name: "Thread" })).toBeNull()
+  })
+
+  it("exercises WorkspaceHome machine and bot sheet panels end to end", async () => {
+    const user = setupUser()
+    const onDm = vi.fn()
+    const view = render(
+      <WorkspaceHome
+        page="machines"
+        onBack={() => {}}
+        onDm={onDm}
+        onOpenProfile={() => {}}
+        onMachines={() => {}}
+      />,
+    )
+
+    // Machines -> Connect machine sheet
+    await user.click(screen.getByRole("button", { name: "Connect machine" }))
+    expect(screen.getByText(/Connect your computer to run agents/i)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Connect MacBook Pro" }))
+    expect(screen.queryByRole("button", { name: "Connect MacBook Pro" })).toBeNull()
+
+    // Switch to My Bots -> Create bot, Help/Done, and Bot menu actions (Activity, Reset, Delete)
+    view.rerender(
+      <WorkspaceHome
+        page="bots"
+        onBack={() => {}}
+        onDm={onDm}
+        onOpenProfile={() => {}}
+        onMachines={() => {}}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Create bot" }))
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Scout" } })
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Release watcher" } })
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    expect(screen.getByText("Scout")).toBeVisible()
+
+    const helpButton = screen.getByRole("button", { name: "How bots work" })
+    await user.click(helpButton)
+    expect(screen.getByText(/Your agents run on your computer/i)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Done" }))
+
+    // Open Alli's action menu -> Activity -> Open conversation
+    const openBotMenu = async () => {
+      const triggers = screen.getAllByRole("button", { name: /Actions|More/i })
+      await user.click(triggers[0])
+    }
+    await openBotMenu()
+    await user.click(await screen.findByRole("menuitem", { name: /View activity/i }))
+    expect(screen.getByText(/Reviewed the shared design/i)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Open conversation" }))
+    expect(onDm).toHaveBeenCalled()
+
+    // Reset session sheet
+    await openBotMenu()
+    await user.click(await screen.findByRole("menuitem", { name: /Restart/i }))
+    expect(screen.getByText(/The next message starts a fresh session/i)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Reset session" }))
+
+    // Delete bot sheet
+    await openBotMenu()
+    await user.click(await screen.findByRole("menuitem", { name: /Delete/i }))
+    expect(screen.getByText(/from My Bots\?/i)).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Delete" }))
   })
 })

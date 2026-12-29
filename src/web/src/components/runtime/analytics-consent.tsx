@@ -4,6 +4,11 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
+import { legal_analytics_ahrefs_title } from "#paraglide/messages/legal_analytics_ahrefs_title"
+import { legal_analytics_eyebrow } from "#paraglide/messages/legal_analytics_eyebrow"
+import { legal_analytics_google_ads_note } from "#paraglide/messages/legal_analytics_google_ads_note"
+import { legal_analytics_heading } from "#paraglide/messages/legal_analytics_heading"
+import { legal_analytics_save_error } from "#paraglide/messages/legal_analytics_save_error"
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
@@ -345,7 +350,7 @@ export function AnalyticsConsent() {
       {allowed ? (
         <iframe
           key={pathname}
-          title="Ahrefs analytics"
+          title={legal_analytics_ahrefs_title()}
           data-testid={publicTid.ahrefsAnalyticsFrame}
           className="hidden"
           hidden aria-hidden="true"
@@ -374,18 +379,18 @@ export function AnalyticsPreferenceControl() {
     >
       <div className="min-w-0 flex-1">
         <p className="m-0 mb-1 font-sans text-xs leading-snug font-semibold tracking-widest text-muted-foreground">
-          PRIVACY · BROWSER PREFERENCE
+          {legal_analytics_eyebrow()}
         </p>
         <h2 className="m-0 font-sans text-3xl leading-tight font-semibold tracking-normal text-foreground">
-          Measurement choices
+          {legal_analytics_heading()}
         </h2>
         <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-muted-foreground">
-          {ready ? status : "Reading this browser’s choice…"}. Google Ads measures whether an ad
-          led to a new Alook account. Choose Only necessary to turn off optional measurement.
+          {ready ? status : "Reading this browser’s choice…"}
+          {legal_analytics_google_ads_note()}
         </p>
         {error ? (
           <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-destructive" role="alert">
-            Couldn’t save this choice. Try again.
+            {legal_analytics_save_error()}
           </p>
         ) : null}
       </div>

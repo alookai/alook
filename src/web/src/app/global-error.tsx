@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { isTauri } from "@alook/shared/mode"
 import { useReportClientError } from "@/hooks/use-client-error-telemetry"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -65,10 +66,10 @@ export default function GlobalError({
           }}
         >
           <h1 style={{ margin: "0 0 8px", fontSize: "18px", fontWeight: 600, lineHeight: 1.35 }}>
-            Something went wrong
+            {m.errors_global_title()}
           </h1>
           <p style={{ margin: "0 0 20px", fontSize: "14px", lineHeight: 1.55, color: "#5c534a" }}>
-            An unexpected error occurred while loading the application. You can try again or return home.
+            {m.errors_global_body()}
           </p>
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
             <button
@@ -95,7 +96,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              Try again
+              {m.common_action_try_again()}
             </button>
             <button
               type="button"
@@ -112,7 +113,7 @@ export default function GlobalError({
                 cursor: "pointer",
               }}
             >
-              Reload
+              {m.community_bots_local_triggers_reload()}
             </button>
             {/* Hard navigation is intentional in global-error because RootLayout/Router context may be unavailable. */}
             <a
@@ -131,7 +132,7 @@ export default function GlobalError({
                 textDecoration: "none",
               }}
             >
-              Go home
+              {m.common_go_home()}
             </a>
           </div>
         </main>

@@ -214,6 +214,10 @@
       "types": "./.cache/paraglide/messages.d.ts",
       "default": "./.cache/paraglide/messages.js"
     },
+    "#paraglide/messages/*": {
+      "types": "./.cache/paraglide/messages/*.d.ts",
+      "default": "./.cache/paraglide/messages/*.js"
+    },
     "#paraglide/runtime": {
       "types": "./.cache/paraglide/runtime.d.ts",
       "default": "./.cache/paraglide/runtime.js"

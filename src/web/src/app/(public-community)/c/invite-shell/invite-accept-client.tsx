@@ -3,6 +3,7 @@
 import "@/app/community-utilities.css"
 import { createStore } from "@tanstack/react-store";
 import { useCallback, useEffect, useState } from "react"
+import * as m from "#paraglide/messages"
 import { useQuery, useMutation } from "@tanstack/react-query"
 import { z } from "zod"
 import { useAutoReloadBlocker, useAutoReloadCleanlinessProbe } from "@/hooks/use-auto-reload-blocker"
@@ -217,11 +218,11 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
               onClick={() => { void query.refetch() }}
             >
               <RefreshCw aria-hidden className="size-4" />
-              <span>Try again</span>
+              <span>{m.common_action_try_again()}</span>
             </Button>
           ) : null}
           <Button variant="secondary" onClick={() => router.push("/c/me")}>
-            Back to Alook
+            {m.community_social_invite_back_alook()}
           </Button>
         </div>
       </Shell>
@@ -247,7 +248,9 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         </div>
       )}
 
-      <p data-alook="invite-landing-eyebrow" className="mt-5 text-xs font-medium text-muted-foreground">You&apos;re invited to join</p>
+      <p data-alook="invite-landing-eyebrow" className="mt-5 text-xs font-medium text-muted-foreground">
+        {m.community_social_invite_eyebrow()}
+      </p>
       <h1 data-alook="invite-landing-title" className="mt-1 font-brand text-4xl leading-tight font-bold">{info?.serverName}</h1>
 
       {info?.serverDescription && (
@@ -256,7 +259,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
 
       {info?.inviter && (
         <div className="mt-4 flex items-center gap-1.5 text-sm text-muted-foreground">
-          <span>Invited by</span>
+          <span>{m.community_social_invite_by()}</span>
           <Avatar label={info.inviter.avatar} seed={info.inviter.id} size={20} />
           <span className="font-medium text-foreground">{info.inviter.name}</span>
         </div>
@@ -272,8 +275,14 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         <div className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
           {info.memberPreview.length > 0 && (
             <div className="flex items-center -space-x-1.5">
-              {info.memberPreview.map((m) => (
-                <Avatar key={m.id} label={m.avatar} seed={m.id} size={20} ringColor="var(--background)" />
+              {info.memberPreview.map((member) => (
+                <Avatar
+                  key={member.id}
+                  label={member.avatar}
+                  seed={member.id}
+                  size={20}
+                  ringColor="var(--background)"
+                />
               ))}
               {info.memberCount > info.memberPreview.length && (
                 <span className="z-10 grid h-5 min-w-5 place-items-center rounded-full bg-muted px-1 pb-1 text-[0.825rem] font-bold leading-none text-muted-foreground ring-2 ring-background">
@@ -288,7 +297,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         </div>
       )}
 
-      <p className="mt-3 text-xs text-muted-foreground">Free to join · leave anytime</p>
+      <p className="mt-3 text-xs text-muted-foreground">{m.community_social_invite_reassurance()}</p>
     </Shell>
   )
 }

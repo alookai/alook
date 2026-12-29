@@ -1,5 +1,8 @@
 "use client"
 
+import { common_action_try_again } from "#paraglide/messages/common_action_try_again"
+import { community_bots_local_triggers_reload } from "#paraglide/messages/community_bots_local_triggers_reload"
+import { errors_profile_load_failed } from "#paraglide/messages/errors_profile_load_failed"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
 import { measureAnalyticsOperation, trackDailyActivePing } from "@/lib/analytics-foundation"
@@ -45,7 +48,7 @@ import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { CommunitySessionPendingFrame } from "@/components/community/shell/community-session-pending-frame"
 
 const LazyDesktopRuntimeBootHost = createPreloadableLazy(
-  () => import("@/components/community/shell/desktop-runtime-boot-host").then(m => m.DesktopRuntimeBootHost),
+  () => import("@/components/community/shell/desktop-runtime-boot-host").then(mod => mod.DesktopRuntimeBootHost),
   undefined,
   { label: "desktop runtime" },
 ).Component
@@ -284,15 +287,21 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
       {runtimeBootBlocking ? null : !selfReady ? (
         <CommunitySessionPendingFrame pathname={pathname}>
           {bootstrapFailed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
-            <p>Could not load your profile.</p>
+            <p>{errors_profile_load_failed()}</p>
             {projection.isError
-              ? <Button size="lg" onClick={handleReload}>Reload</Button>
+              ? <Button size="lg" onClick={handleReload}>{community_bots_local_triggers_reload()}</Button>
               : stalled && !isError
                 ? <div className="flex items-center gap-2">
-                    <Button size="lg" onClick={handleRetry}>Try again</Button>
-                    <Button size="lg" variant="outline" onClick={handleReload}>Reload</Button>
+                    <Button size="lg" onClick={handleRetry}>{common_action_try_again()}</Button>
+                    <Button size="lg" variant="outline" onClick={handleReload}>
+                      {community_bots_local_triggers_reload()}
+                    </Button>
                   </div>
-                : <Button size="lg" disabled={isFetching} onClick={handleRetry}>Try again</Button>}
+                : (
+                  <Button size="lg" disabled={isFetching} onClick={handleRetry}>
+                    {common_action_try_again()}
+                  </Button>
+                )}
           </div> : undefined}
         </CommunitySessionPendingFrame>
       ) : (

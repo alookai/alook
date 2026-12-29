@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import Link from "next/link";
+import * as m from "#paraglide/messages";
 import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent";
 import { LandingFooter } from "@/components/home/landing-footer";
@@ -74,12 +75,12 @@ export default function ChangelogPage() {
 
       <main className={styles.main}>
         <header className={styles.hero}>
-          <p className={styles.eyebrow}>Changelog</p>
+          <p className={styles.eyebrow}>{m.nav_changelog()}</p>
           <h1>
-            Product <HandAccent>changelog</HandAccent>
+            {m.nav_footer_col_product()} <HandAccent>changelog</HandAccent>
           </h1>
           <p className={styles.subline}>
-            Recent Alook releases across web, desktop, mobile, and the local agent connector.
+            {m.changelog_subline()}
           </p>
           <div className={styles.heroLinks}>
             <a
@@ -88,17 +89,17 @@ export default function ChangelogPage() {
               rel="noopener noreferrer"
               className={styles.heroLink}
             >
-              All releases on GitHub
+              {m.changelog_all_releases()}
               <ArrowUpRight className="size-4" aria-hidden="true" />
             </a>
             <Link href="/download" className={styles.heroLink}>
-              Download latest
+              {m.changelog_download_latest()}
               <ArrowUpRight className="size-4" aria-hidden="true" />
             </Link>
           </div>
         </header>
 
-        <section className={styles.timeline} aria-label="Release history">
+        <section className={styles.timeline} aria-label={m.changelog_timeline_aria()}>
           {CHANGELOG_ENTRIES.map((entry, index) => (
             <article key={entry.version} id={entry.version} className={styles.entry}>
               <div className={styles.meta}>
@@ -106,7 +107,7 @@ export default function ChangelogPage() {
                   <Badge variant="secondary" className={styles.versionBadge}>
                     {entry.version}
                   </Badge>
-                  {index === 0 ? <Badge variant="outline">Latest</Badge> : null}
+                  {index === 0 ? <Badge variant="outline">{m.home_release_latest_badge()}</Badge> : null}
                 </div>
                 <time dateTime={entry.date} className={styles.date}>
                   {formatChangelogDate(entry.date)}
@@ -117,7 +118,7 @@ export default function ChangelogPage() {
                   rel="noopener noreferrer"
                   className={styles.releaseLink}
                 >
-                  Release notes
+                  {m.changelog_release_notes()}
                   <ArrowUpRight className="size-3.5" aria-hidden="true" />
                 </a>
               </div>
@@ -146,15 +147,15 @@ export default function ChangelogPage() {
         </section>
 
         <div className={styles.footerStrip}>
-          <span>Explore more:</span>
+          <span>{m.changelog_explore_more()}</span>
           <Link href="/download" className={styles.inlineLink}>
-            Download
+            {m.nav_download()}
           </Link>
           <Link href="/security" className={styles.inlineLink}>
-            Security &amp; Self-Hosting
+            {m.security_breadcrumb_title()}
           </Link>
           <Link href="/pricing" className={styles.inlineLink}>
-            Pricing
+            {m.nav_pricing()}
           </Link>
         </div>
       </main>
