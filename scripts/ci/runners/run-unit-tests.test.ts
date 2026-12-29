@@ -379,6 +379,17 @@ describe("native unit selection boundary", () => {
       expect(existsSync(resolve(relPath))).toBe(true)
     }
     expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts"))).toBe(true)
+    for (const astSpec of [
+      "scripts/ci/contracts/canonical-ref-contract.test.ts",
+      "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+      "scripts/ci/contracts/vitest-fake-timers-idb-contract.test.ts",
+      "scripts/ci/contracts/vitest-mock-import-order-contract.test.ts",
+      "scripts/ci/contracts/web-icon-button-tooltip-contract.test.ts",
+      "scripts/ci/contracts/web-sdk-transport-contract.test.ts",
+      "scripts/ci/contracts/workers-stream-and-r2-contract.test.ts",
+    ]) {
+      expect(isNoCoverageCiContractSpec(spec("ci-scripts", astSpec)), astSpec).toBe(true)
+    }
     expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/runners/run-unit-tests.test.ts"))).toBe(false)
     expect(isNoCoverageCiContractSpec(spec("ci-scripts", "scripts/ci/contracts/workflow-contract.test.ts"))).toBe(false)
     expect(isNoCoverageCiContractSpec(spec("web-node", "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts"))).toBe(false)

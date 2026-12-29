@@ -10,11 +10,27 @@ export const WEB_SDK_EXEMPT_FILES = new Set([
 ])
 
 const FORBIDDEN_API_RE = /\/api\/(?:community(?:\/|$)|ws\/token(?:$|[/?#]))/
+const RAW_FORBIDDEN_API_RE = /\/api\/(?:community|ws\/token)/
+const ESCAPE_RE =
+  /\\(?:u|x|[0-7]|\r?\n|[\r\u2028\u2029])|(?:["'][^"'\n]*|`[^`]*)\\[^nrtbfv0'"`\\]/
+const CALLEE_RE =
+  /\b(?:fetch|apiFetch|fetchRaw|fetchResponse|sendBeacon|get|post|put|patch|delete|request|open)\b/
+const SLASH1_RE = /\/(?:api\/|api(?=["'`$])|ap(?=["'`$])|a(?=["'`$])|(?=["'`$]))/
+const SLASH2_RE = /(?:\/api|(?<=["'`}])(?:api|pi|i|))\/(?:c|w|(?=["'`$]))/
 const DIRECT = new Set(["fetch", "apiFetch"])
 const WS_CTOR = "WebSocket"
 const MEMBER = new Set([
   "fetch", "apiFetch", "fetchRaw", "fetchResponse", "sendBeacon", "get", "post", "put", "patch", "delete",
 ])
+
+export function mayContainWebSdkTransportTarget(source: string): boolean {
+  if (source.includes(WS_CTOR) || ESCAPE_RE.test(source)) return true
+  if (!CALLEE_RE.test(source)) return false
+  if (RAW_FORBIDDEN_API_RE.test(source)) return true
+  return (source.includes("+") || source.includes("${"))
+    && SLASH1_RE.test(source)
+    && SLASH2_RE.test(source)
+}
 
 const isWebProdFile = (rel: string) =>
   rel.startsWith("src/web/src/") && !rel.startsWith("src/web/src/test/") && !rel.startsWith("src/web/src/app/api/")
@@ -126,8 +142,13 @@ function propKeyName(name: ts.PropertyName): string | null {
   return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null
 }
 
-export function scanFileCommunityFetches(file: string, source: string) {
+export function scanFileCommunityFetches(
+  file: string,
+  source: string,
+  options?: { skipPreFilter?: boolean },
+) {
   if (WEB_SDK_EXEMPT_FILES.has(file)) return []
+  if (!options?.skipPreFilter && !mayContainWebSdkTransportTarget(source)) return []
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
   const aliases = new Map(collectImportAliases(sf))
   const wsAliases = new Set<string>()
