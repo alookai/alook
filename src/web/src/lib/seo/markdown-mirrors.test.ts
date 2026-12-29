@@ -33,6 +33,7 @@ import {
   buildPricingMd,
   buildSecurityMd,
   createAgentRuntimeMarkdownResponse,
+  createCampaignMarkdownResponse,
   createCompareMarkdownResponse,
   createMarkdownResponse,
 } from "./markdown-mirrors";
@@ -180,5 +181,20 @@ describe("markdown mirror builders and static-export routes", () => {
     expect(buildDiscordAlternativeMd("http://localhost:3000")).toContain(
       "http://localhost:3000/discord-alternative",
     );
+  });
+
+  it("renders createCampaignMarkdownResponse for chatgpt-group-chat with retirement opener, 3-step setup, and guide link", async () => {
+    const res = createCampaignMarkdownResponse("chatgpt-group-chat");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toContain("text/markdown");
+    expect(res.headers.get("Link")).toBe('<https://alook.ai/chatgpt-group-chat>; rel="canonical"');
+    const body = await res.text();
+    const chatgptPillar = CAMPAIGN_PILLAR_CONTENT["chatgpt-group-chat"];
+    expect(body).toContain("July 2026");
+    expect(body).toContain(`## ${chatgptPillar.setupSteps!.heading}`);
+    for (const step of chatgptPillar.setupSteps!.steps) {
+      expect(body).toContain(`**${step.step} (${step.title})**`);
+    }
+    expect(body).toContain("https://alook.ai/blog/chatgpt-group-chat-retired-alternatives");
   });
 });

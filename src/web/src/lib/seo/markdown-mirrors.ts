@@ -491,19 +491,6 @@ function buildPillarMirrorMd({
   ].join("\n");
 }
 
-function buildCampaignLandingMd(variant: CampaignLandingVariant): string {
-  const page = CAMPAIGN_LANDING_PAGES[variant];
-  return buildPillarMirrorMd({
-    title: page.meta.title,
-    description: page.meta.description,
-    path: page.path,
-    highlightsHeading: m.seo_md_campaign_highlights_heading(),
-    values: page.values,
-    pillar: CAMPAIGN_PILLAR_CONTENT[variant],
-    siteUrl: MARKDOWN_SITE_URL,
-  });
-}
-
 export function buildDiscordAlternativeMd(siteUrl: string = MARKDOWN_SITE_URL): string {
   return buildPillarMirrorMd({
     title: DISCORD_ALTERNATIVE_META_TITLE,
@@ -519,7 +506,15 @@ export function buildDiscordAlternativeMd(siteUrl: string = MARKDOWN_SITE_URL): 
 export function createCampaignMarkdownResponse(variant: CampaignLandingVariant): Response {
   const page = CAMPAIGN_LANDING_PAGES[variant];
   return createMarkdownResponse(
-    buildCampaignLandingMd(variant),
+    buildPillarMirrorMd({
+      title: page.meta.title,
+      description: page.meta.description,
+      path: page.path,
+      highlightsHeading: m.seo_md_campaign_highlights_heading(),
+      values: page.values,
+      pillar: CAMPAIGN_PILLAR_CONTENT[variant],
+      siteUrl: MARKDOWN_SITE_URL,
+    }),
     `${MARKDOWN_SITE_URL}${page.path}`,
   );
 }
