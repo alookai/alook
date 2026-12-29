@@ -341,6 +341,7 @@ describe("useNativeMobileBack", () => {
   it.each(["blur", "visibilitychange", "pagehide"] as const)(
     "clears stale IME composition state on %s when compositionend is missed",
     (eventKind) => {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android WebView")
       const replacePath = vi.fn()
       const input = document.createElement("input")
       input.dataset.nativeBackTestLayer = "true"
