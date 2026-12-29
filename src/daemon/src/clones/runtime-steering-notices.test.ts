@@ -908,4 +908,99 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await runtime.closeAll();
     }
   });
+
+  it(
+    "Round 13 P1-3: hibernateAgentClones rolls back clone/workspace/Owner DM while preserving soft-delete",
+    async () => {
+    const deletedChannels: string[] = [];
+    let dmSeq = 0;
+    const ownerDmFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        dmSeq += 1;
+        const id = dmSeq === 1 ? "ch_dm_cancel" : "ch_dm_soft";
+        return new Response(JSON.stringify({ id, ref: `/.dm/gus#1813/#${dmSeq}` }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (init?.method === "DELETE") {
+        deletedChannels.push(url.split("/").pop() ?? "");
+        return new Response(null, { status: 204 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    let releaseOpen!: () => void;
+    let openedWorkDir = "";
+    let openedHandle = "";
+    const changedAgents: string[] = [];
+    const { runtime } = createTestRuntime("alook-r13-cancel-", {
+      mainAgent: { handle: "Main#1234", name: "Main", runnerKey: "rk_1" },
+      upstream: "http://127.0.0.1:9999",
+      runtimeOpts: {
+        idleTimeoutMs: undefined,
+        stuckTurnTimeoutMs: undefined,
+        onClonesChanged: (id) => { changedAgents.push(id); },
+        ownerDmHttp: { fetchImpl: ownerDmFetch, retryDelaysMs: [] },
+        openSession: async (req) => {
+          openedWorkDir = req.workingDirectory;
+          openedHandle = req.clone.handle;
+          await new Promise<void>((resolve) => { releaseOpen = resolve; });
+          return new FakeCloneSession();
+        },
+      },
+    });
+
+    try {
+      // 1. agent:stop -> hibernateAgentClones during openSession MUST roll back active clone,
+      //    workspace dir, and Owner DM thread, and emit onClonesChanged.
+      const createP1 = runtime.createClone("bot-1", "Cancelled during openSession");
+      await vi.waitFor(() => expect(openedHandle).not.toBe(""));
+      const cancelledHandle = openedHandle;
+      const cancelledWorkDir = openedWorkDir;
+      expect(fs.existsSync(cancelledWorkDir)).toBe(true);
+      expect(runtime.store.getClone("bot-1", cancelledHandle)).not.toBeNull();
+
+      const hibP = runtime.hibernateAgentClones("bot-1");
+      releaseOpen();
+      await expect(createP1).rejects.toMatchObject({ status: 409, code: "clone_cancelled" });
+      await hibP;
+
+      expect(runtime.store.listClones("bot-1")).toHaveLength(0);
+      expect(runtime.store.hasAnyPersistedClone("bot-1", cancelledHandle)).toBe(false);
+      expect(fs.existsSync(cancelledWorkDir)).toBe(false);
+      expect(changedAgents).toContain("bot-1");
+      await vi.waitFor(() => expect(deletedChannels).toContain("ch_dm_cancel"));
+      expect(runtime.store.listPendingOwnerDmDeletes("bot-1")).toEqual([]);
+
+      // 2. Concurrent soft-delete (deleteClone with preserveOwnerDm) during openSession MUST
+      //    preserve soft-deleted record, workspace dir, and Owner DM so recoverClone works.
+      openedHandle = "";
+      openedWorkDir = "";
+      releaseOpen = undefined as unknown as () => void;
+      const createP2 = runtime.createClone("bot-1", "Soft-deleted during openSession");
+      await vi.waitFor(() => expect(openedHandle).not.toBe(""));
+      const softHandle = openedHandle;
+      const softWorkDir = openedWorkDir;
+
+      const delP = runtime.deleteClone("bot-1", softHandle, { preserveOwnerDm: true });
+      releaseOpen();
+      await expect(createP2).rejects.toMatchObject({ status: 409, code: "clone_cancelled" });
+      await delP;
+
+      expect(runtime.store.getClone("bot-1", softHandle)).toBeNull();
+      expect(runtime.store.getDeletedClone("bot-1", softHandle)).not.toBeNull();
+      expect(fs.existsSync(softWorkDir)).toBe(true);
+      expect(deletedChannels).not.toContain("ch_dm_soft");
+      expect(runtime.store.listPendingOwnerDmDeletes("bot-1")).toEqual([]);
+
+      const recovered = await runtime.recoverClone("bot-1", softHandle);
+      expect(recovered.handle).toBe(softHandle);
+      expect(runtime.store.getClone("bot-1", softHandle)).not.toBeNull();
+    } finally {
+      await runtime.closeAll();
+    }
+  },
+  );
 });

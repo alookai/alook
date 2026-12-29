@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonImDeliveryReport, ImStatusFrame } from "../server/contract.js";
 import { ImConnectorManager } from "./im-connector-manager.js";
-import { decryptIlinkMedia, encryptIlinkMedia, parseIlinkAesKey } from "./wechat-ilink-adapter.js";
+import {
+  WeChatIlinkAdapter,
+  decryptIlinkMedia,
+  encryptIlinkMedia,
+  parseIlinkAesKey,
+} from "./wechat-ilink-adapter.js";
 
 const jsonRes = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -638,5 +643,192 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
     }
+  });
+
+  it(
+    "Round 13 P1-2: fences WeChat multi-chunk send, context_token retry, CDN upload, and onReportDelivery",
+    async () => {
+    // Helper that creates a linked WeChat manager with one inbound reply ref.
+    const setupLinked = async (opts: {
+      onSendMessage?: (call: number, body: any) => Response | Promise<Response>;
+      onOther?: (url: string, init?: RequestInit) => Response | Promise<Response> | undefined;
+    }) => {
+      const fetchImpl = createIlinkFetch({
+        qrCode: "qr_r13",
+        confirmed: { bot_token: "wx_r13_tok", ilink_bot_id: "r13@im.bot" },
+        onGetUpdates: async (call) => {
+          if (call === 1) {
+            return jsonRes({
+              ret: 0,
+              get_updates_buf: "cur_r13_1",
+              msgs: [makeTextMsg("m_r13", "gus_wx", "ctx_r13", "hi")],
+            });
+          }
+          await new Promise((r) => setTimeout(r, 80));
+          return jsonRes({ ret: 0, get_updates_buf: "cur_r13_1", msgs: [] });
+        },
+        onSendMessage: opts.onSendMessage,
+        onOther: opts.onOther,
+      });
+      const env = createTestManager({ fetchImpl });
+      env.manager.syncTriggers([makeTrigger({ triggerId: "bwh_wx_r13", allowedSenders: ["gus_wx"] })]);
+      await env.manager.handleCommand({
+        type: "im:qr_start",
+        requestId: "req_r13",
+        botId: "bot_1",
+        triggerId: "bwh_wx_r13",
+        provider: "wechat",
+      });
+      await vi.waitFor(() => expect(env.delivered).toHaveLength(1), { timeout: 2000 });
+      const ref = JSON.parse(env.delivered[0]!.line).ref as string;
+      return { ...env, ref };
+    };
+
+    const twoChunks = `${"a".repeat(1500)}\n\n${"b".repeat(1500)}`;
+
+    // 1. agent:stop (isWriteAlive -> false) during stale context_token -2 response aborts tokenless retry,
+    //    skips chunk 2, and never emits outbound onReportDelivery.
+    let alive = true;
+    let sendCount1 = 0;
+    const env1 = await setupLinked({
+      onSendMessage: async () => {
+        sendCount1 += 1;
+        alive = false;
+        return jsonRes({ errcode: -2, errmsg: "prepare failed" });
+      },
+    });
+    const res1 = await env1.manager.sendExternalReply("bot_1", env1.ref, twoChunks, [], {
+      isWriteAlive: () => alive,
+    });
+    expect(res1).toMatchObject({ ok: false, status: 403 });
+    expect(sendCount1).toBe(1);
+    expect(env1.reports.filter((r) => r.direction === "outbound")).toHaveLength(0);
+
+    // 2. im:config_sync(delete) during chunk 1 aborts chunk 2 and suppresses outbound onReportDelivery.
+    let sendCount2 = 0;
+    let triggerDelete!: () => void;
+    const env2 = await setupLinked({
+      onSendMessage: async () => {
+        sendCount2 += 1;
+        triggerDelete();
+        return jsonRes({ ret: 0 });
+      },
+    });
+    triggerDelete = () => {
+      void env2.manager.handleCommand({
+        type: "im:config_sync",
+        action: "delete",
+        botId: "bot_1",
+        triggerId: "bwh_wx_r13",
+        provider: "wechat",
+      });
+    };
+    const res2 = await env2.manager.sendExternalReply("bot_1", env2.ref, twoChunks);
+    expect(res2).toMatchObject({ ok: false, status: 409 });
+    expect(sendCount2).toBe(1);
+    expect(env2.reports.filter((r) => r.direction === "outbound")).toHaveLength(0);
+
+    // 3. stopAndPurgeBot(bot, true) during getuploadurl halts CDN upload & media sendmessage + 0 outbound reports.
+    let sendCount3 = 0;
+    let cdnUploads3 = 0;
+    let triggerPurge!: () => void;
+    const env3 = await setupLinked({
+      onSendMessage: async () => {
+        sendCount3 += 1;
+        return jsonRes({ ret: 0 });
+      },
+      onOther: (url) => {
+        if (url.includes("/ilink/bot/getuploadurl")) {
+          triggerPurge();
+          return jsonRes({ ret: 0, upload_param: "up_p1" });
+        }
+        if (url.includes("/upload?")) {
+          cdnUploads3 += 1;
+          return new Response("ok", { status: 200, headers: { "x-encrypted-param": "enc_1" } });
+        }
+        return undefined;
+      },
+    });
+    triggerPurge = () => env3.manager.stopAndPurgeBot("bot_1", true);
+    const res3 = await env3.manager.sendExternalReply("bot_1", env3.ref, "caption", [
+      { bytes: new Uint8Array([1, 2, 3]), filename: "a.png", contentType: "image/png", size: 3 },
+      { bytes: new Uint8Array([4, 5, 6]), filename: "b.png", contentType: "image/png", size: 3 },
+    ]);
+    expect(res3).toMatchObject({ ok: false, status: 409 });
+    expect(sendCount3).toBe(1); // Only initial text chunk before getuploadurl; 0 media sends
+    expect(cdnUploads3).toBe(0);
+    expect(env3.reports.filter((r) => r.direction === "outbound")).toHaveLength(0);
+
+    // 4. im:config_sync(enabled: false) mid-chunk stops remaining chunks cleanly.
+    let sendCount4 = 0;
+    let triggerPause!: () => void;
+    const env4 = await setupLinked({
+      onSendMessage: async () => {
+        sendCount4 += 1;
+        triggerPause();
+        return jsonRes({ ret: 0 });
+      },
+    });
+    triggerPause = () => {
+      void env4.manager.handleCommand({
+        type: "im:config_sync",
+        action: "upsert",
+        botId: "bot_1",
+        triggerId: "bwh_wx_r13",
+        provider: "wechat",
+        enabled: false,
+      });
+    };
+    const res4 = await env4.manager.sendExternalReply("bot_1", env4.ref, twoChunks);
+    expect(res4).toMatchObject({ ok: false, status: 409 });
+    expect(sendCount4).toBe(1);
+
+    // 5. Pre-send isWriteAlive=false rejects immediately without calling fetchImpl or onReportDelivery.
+    const res5 = await env4.manager.sendExternalReply("bot_1", env4.ref, "short", [], {
+      isWriteAlive: () => false,
+    });
+    expect(res5).toMatchObject({ ok: false, status: 403 });
+    expect(sendCount4).toBe(1);
+
+    // 6. In-flight sendmessage & getuploadurl aborted by stopAndPurgeBot return 409 stopped (not 502).
+    let abortOnSend!: () => void;
+    const env6 = await setupLinked({
+      onSendMessage: () => {
+        abortOnSend();
+        throw new Error("aborted");
+      },
+    });
+    abortOnSend = () => env6.manager.stopAndPurgeBot("bot_1", false);
+    const res6 = await env6.manager.sendExternalReply("bot_1", env6.ref, "abort text");
+    expect(res6).toMatchObject({ ok: false, status: 409 });
+
+    let abortOnCdn!: () => void;
+    const env7 = await setupLinked({
+      onSendMessage: () => jsonRes({ ret: 0 }),
+      onOther: (url) => {
+        if (url.includes("/ilink/bot/getuploadurl")) {
+          abortOnCdn();
+          throw new Error("aborted");
+        }
+        return undefined;
+      },
+    });
+    abortOnCdn = () => env7.manager.stopAndPurgeBot("bot_1", false);
+    const res7 = await env7.manager.sendExternalReply("bot_1", env7.ref, "ok", [
+      { bytes: new Uint8Array([1, 2]), filename: "x.png", contentType: "image/png", size: 2 },
+    ]);
+    expect(res7).toMatchObject({ ok: false, status: 409 });
+
+    // 7. Adapter stop() followed by start() resets stopAbort cleanly.
+    const restartAdapter = new WeChatIlinkAdapter(rootDir, makeTrigger({ triggerId: "bwh_wx_restart" }), {
+      onStatus: () => {},
+      onInboundMessage: async () => {},
+      onBlockedMessage: async () => {},
+    });
+    restartAdapter.stop(false);
+    expect(restartAdapter.isStopped).toBe(true);
+    restartAdapter.start();
+    expect(restartAdapter.isStopped).toBe(false);
+    restartAdapter.stop(false);
   });
 });

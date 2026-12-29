@@ -522,7 +522,11 @@ export class LocalCloneRuntime {
       record = this.store.createClone(agentId, main.handle, cleanPurpose, override, ownerDm);
       await launchCloneSession(this.lifecycleHost, { agentId, record, isCreate: true, initialPendingWake: false });
     } catch (err) {
-      if (ownerDm && (this.closing || Boolean(this.opts.resolveMainAgent(agentId)))) {
+      if (
+        ownerDm
+        && (this.closing || Boolean(this.opts.resolveMainAgent(agentId)))
+        && !this.store.findByOwnerDmChannelId(agentId, ownerDm.channelId)
+      ) {
         this.store.addPendingOwnerDmDelete(agentId, ownerDm.channelId);
         if (!this.closing) void this.drainPendingOwnerDmDeletes(agentId);
       }
@@ -609,6 +613,7 @@ export class LocalCloneRuntime {
       const cancelledInFlight = Boolean(inFlight && !inFlight.cancelled);
       if (inFlight) {
         inFlight.cancelled = true;
+        if (isSoft) inFlight.preservedBySoftDelete = true;
         inFlight.rewakeAfterCancel = false;
       }
       const entry = this.entries.get(key);
