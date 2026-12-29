@@ -10,6 +10,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import { createRequire } from "node:module"
 import { constants, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -883,5 +884,15 @@ describe("local-resource-guard", () => {
       symlinkSync(target, link)
       expect(isMainEntry(pathToFileURL(target).href, link, "darwin")).toBe(true)
     })
+  })
+
+  it("loads synchronously via CommonJS require(esm) without top-level await", () => {
+    const req = createRequire(import.meta.url)
+    const loaded = req("./local-resource-guard.mjs") as {
+      withLocalCheckSlot?: unknown
+      isMainEntry?: unknown
+    }
+    expect(typeof loaded.withLocalCheckSlot).toBe("function")
+    expect(typeof loaded.isMainEntry).toBe("function")
   })
 })

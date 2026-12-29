@@ -131,9 +131,10 @@ describe("build-blog local resource guard", () => {
     })
   })
 
-  it("releases the slot on asset validation failure, build failure, signal, and CLI error", async () => {
+  it("releases the slot on validation/build/post-build failure, signal, and CLI error", async () => {
     await withTempSlotDir(async (slotDir) => {
       const lockPath = join(slotDir, "slot-0.lock")
+      const failEnv: Record<string, string | undefined> = { ALOOK_LOCAL_GUARD_MEMORY: "0" }
       const stageShared = vi.fn()
       const execute = vi.fn(() => ({ status: 0, signal: null }))
       const validateBuild = vi.fn()
@@ -144,7 +145,7 @@ describe("build-blog local resource guard", () => {
         const validationFail = await runBuildBlog({
           blogDir: "/tmp/alook-web/blog",
           webRoot: "/tmp/alook-web",
-          env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+          env: failEnv,
           slotDir,
           slots: 1,
           ensureMessages: () => {},
@@ -159,6 +160,7 @@ describe("build-blog local resource guard", () => {
         expect(process.exitCode).toBe(1)
         expect(stageShared).not.toHaveBeenCalled()
         expect(execute).not.toHaveBeenCalled()
+        expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
         expect(existsSync(lockPath)).toBe(false)
       } finally {
         process.exitCode = prevExitCode
@@ -168,7 +170,7 @@ describe("build-blog local resource guard", () => {
       const buildFail = await runBuildBlog({
         blogDir: "/tmp/alook-web/blog",
         webRoot: "/tmp/alook-web",
-        env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+        env: failEnv,
         slotDir,
         slots: 1,
         ensureMessages: () => {},
@@ -181,11 +183,13 @@ describe("build-blog local resource guard", () => {
         setExitCode: (c) => codes.push(c),
       })
       expect(buildFail).toBe(2)
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
+      expect(existsSync(lockPath)).toBe(false)
 
       const signalFail = await runBuildBlog({
         blogDir: "/tmp/alook-web/blog",
         webRoot: "/tmp/alook-web",
-        env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+        env: failEnv,
         slotDir,
         slots: 1,
         ensureMessages: () => {},
@@ -201,13 +205,14 @@ describe("build-blog local resource guard", () => {
       expect(codes).toEqual([2, 1])
       expect(validateBuild).not.toHaveBeenCalled()
       expect(stageStaticOutput).not.toHaveBeenCalled()
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
       expect(existsSync(lockPath)).toBe(false)
 
       await expect(
         runBuildBlog({
           blogDir: "/tmp/alook-web/blog",
           webRoot: "/tmp/alook-web",
-          env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+          env: failEnv,
           slotDir,
           slots: 1,
           ensureMessages: () => {},
@@ -217,6 +222,29 @@ describe("build-blog local resource guard", () => {
           execute: () => ({ error: new Error("ENOENT blog next"), status: null, signal: null }),
         }),
       ).rejects.toThrow("ENOENT blog next")
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
+      expect(existsSync(lockPath)).toBe(false)
+
+      await expect(
+        runBuildBlog({
+          blogDir: "/tmp/alook-web/blog",
+          webRoot: "/tmp/alook-web",
+          env: failEnv,
+          slotDir,
+          slots: 1,
+          ensureMessages: () => {},
+          validateAssets: (_content, _pub, io) => io.exit(0),
+          stageSharedAssets: () => {},
+          resolveNextBin: () => "/fake/next",
+          execute: () => ({ status: 0, signal: null }),
+          validateBuild: () => {
+            throw new Error("rendered validation failed")
+          },
+          stageStaticOutput,
+        }),
+      ).rejects.toThrow("rendered validation failed")
+      expect(stageStaticOutput).not.toHaveBeenCalled()
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
       expect(existsSync(lockPath)).toBe(false)
 
       const cliErrors: string[] = []

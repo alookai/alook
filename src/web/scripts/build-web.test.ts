@@ -105,15 +105,16 @@ describe("build-web local resource guard", () => {
     })
   })
 
-  it("releases the slot on non-zero exit, signal termination, and spawn error", async () => {
+  it("releases the slot on non-zero exit, signal termination, spawn error, and post-build throw", async () => {
     await withTempSlotDir(async (slotDir) => {
       const lockPath = join(slotDir, "slot-0.lock")
+      const failEnv: Record<string, string | undefined> = { ALOOK_LOCAL_GUARD_MEMORY: "0" }
       const codes: number[] = []
       const postBuild = vi.fn(async () => {})
 
       const exitFail = await runBuildWeb({
         webRoot: "/tmp/alook-web",
-        env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+        env: failEnv,
         slotDir,
         slots: 1,
         ensureMessages: () => {},
@@ -123,11 +124,12 @@ describe("build-web local resource guard", () => {
         setExitCode: (c) => codes.push(c),
       })
       expect(exitFail).toBe(2)
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
       expect(existsSync(lockPath)).toBe(false)
 
       const signalFail = await runBuildWeb({
         webRoot: "/tmp/alook-web",
-        env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+        env: failEnv,
         slotDir,
         slots: 1,
         ensureMessages: () => {},
@@ -139,12 +141,13 @@ describe("build-web local resource guard", () => {
       expect(signalFail).toBe(1)
       expect(codes).toEqual([2, 1])
       expect(postBuild).not.toHaveBeenCalled()
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
       expect(existsSync(lockPath)).toBe(false)
 
       await expect(
         runBuildWeb({
           webRoot: "/tmp/alook-web",
-          env: { ALOOK_LOCAL_GUARD_MEMORY: "0" },
+          env: failEnv,
           slotDir,
           slots: 1,
           ensureMessages: () => {},
@@ -153,6 +156,24 @@ describe("build-web local resource guard", () => {
           postBuild,
         }),
       ).rejects.toThrow("ENOENT next")
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
+      expect(existsSync(lockPath)).toBe(false)
+
+      await expect(
+        runBuildWeb({
+          webRoot: "/tmp/alook-web",
+          env: failEnv,
+          slotDir,
+          slots: 1,
+          ensureMessages: () => {},
+          resolveNextBin: () => "/fake/next",
+          execute: () => ({ status: 0, signal: null }),
+          postBuild: async () => {
+            throw new Error("budget exceeded")
+          },
+        }),
+      ).rejects.toThrow("budget exceeded")
+      expect(failEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
       expect(existsSync(lockPath)).toBe(false)
 
       const cliErrors: unknown[] = []
