@@ -1,13 +1,21 @@
 use crate::current_listener::CurrentListener;
+use crate::file_save::{
+    ensure_non_symlink_dir, ensure_regular_single_link_path, ensure_single_link_handle,
+};
 use crate::native_command_guard::guard;
 use crate::native_oauth::{Exchange, Proof, Record, Registration, Snapshot};
-use serde::Serialize;
-use std::sync::{Arc, Mutex};
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 use tauri_plugin_deep_link::DeepLinkExt;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_store::{Store, StoreExt};
+use zeroize::Zeroizing;
+
+const MAX_OAUTH_STORE_BYTES: u64 = 64 * 1024;
 
 const MAX_PENDING_BRIDGE_URLS: usize = 16;
 
@@ -45,10 +53,126 @@ impl PendingUrlBuffer {
     }
 }
 
+#[derive(Deserialize)]
+struct StoredOauthEnvelope {
+    record: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct StoredOauthRecord<'a> {
+    record: &'a Record,
+}
+
 pub struct NativeOauthState {
     record: Mutex<Record>,
-    store: Arc<Store<tauri::Wry>>,
+    store_path: PathBuf,
     notifications: Mutex<CurrentListener<Channel<NativeOauthSignal>>>,
+}
+
+fn random_temp_suffix() -> Result<String, &'static str> {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).map_err(|_| "store_unavailable")?;
+    let mut out = String::with_capacity(16);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+fn atomic_replace_file(from: &Path, to: &Path) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+        let dst: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(src.as_ptr()),
+                PCWSTR(dst.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|_| "store_unavailable")
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(from, to).map_err(|_| "store_unavailable")
+    }
+}
+
+fn read_oauth_record_file(path: &Path, time: u64) -> Result<Option<Record>, &'static str> {
+    match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("store_unavailable"),
+        Ok(_) => {}
+    }
+    ensure_regular_single_link_path(path).map_err(|_| "store_unavailable")?;
+    let file = fs::File::open(path).map_err(|_| "store_unavailable")?;
+    ensure_single_link_handle(&file, path).map_err(|_| "store_unavailable")?;
+    let len = file.metadata().map_err(|_| "store_unavailable")?.len();
+    if len == 0 {
+        return Ok(None);
+    }
+    if len > MAX_OAUTH_STORE_BYTES {
+        return Err("store_unavailable");
+    }
+    let mut buf = Zeroizing::new(Vec::with_capacity(len as usize));
+    file.take(MAX_OAUTH_STORE_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "store_unavailable")?;
+    if buf.len() as u64 > MAX_OAUTH_STORE_BYTES {
+        return Err("store_unavailable");
+    }
+    let Ok(envelope) = serde_json::from_slice::<StoredOauthEnvelope>(&buf) else {
+        return Ok(None);
+    };
+    Ok(Record::restore(envelope.record, time).ok())
+}
+
+fn write_oauth_record_atomic(path: &Path, record: &Record) -> Result<(), &'static str> {
+    let parent = path.parent().ok_or("store_unavailable")?;
+    ensure_non_symlink_dir(parent).map_err(|_| "store_unavailable")?;
+    if fs::symlink_metadata(path).is_ok() {
+        ensure_regular_single_link_path(path).map_err(|_| "store_unavailable")?;
+    }
+    let payload = Zeroizing::new(
+        serde_json::to_vec(&StoredOauthRecord { record }).map_err(|_| "store_unavailable")?,
+    );
+    let tmp_path = parent.join(format!(".native-oauth.{}.tmp", random_temp_suffix()?));
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let write_res = (|| {
+        let mut tmp_file = options.open(&tmp_path).map_err(|_| "store_unavailable")?;
+        ensure_single_link_handle(&tmp_file, &tmp_path).map_err(|_| "store_unavailable")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tmp_file
+                .set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|_| "store_unavailable")?;
+        }
+        tmp_file
+            .write_all(&payload)
+            .map_err(|_| "store_unavailable")?;
+        tmp_file.sync_all().map_err(|_| "store_unavailable")?;
+        drop(tmp_file);
+        atomic_replace_file(&tmp_path, path)?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_res
 }
 
 fn oauth_failure_telemetry_message(stage: &str, code: &str) -> String {
@@ -109,22 +233,8 @@ impl NativeOauthState {
             report_oauth_failure("store", "store_unavailable");
             "store_unavailable"
         })?;
-        commit_record(&mut current, now(), action, |next, prior| {
-            self.store.set(
-                "record",
-                serde_json::to_value(next).map_err(|_| {
-                    report_oauth_failure("store", "store_unavailable");
-                    "store_unavailable"
-                })?,
-            );
-            if self.store.save().is_err() {
-                self.store.set(
-                    "record",
-                    serde_json::to_value(prior).map_err(|_| {
-                        report_oauth_failure("store", "store_unavailable");
-                        "store_unavailable"
-                    })?,
-                );
+        commit_record(&mut current, now(), action, |next, _prior| {
+            if write_oauth_record_atomic(&self.store_path, next).is_err() {
                 report_oauth_failure("store", "store_unavailable");
                 return Err("store_unavailable");
             }
@@ -381,26 +491,15 @@ fn run_optional_deep_link_registration<E: std::fmt::Display>(
 
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let path = app.path().app_data_dir()?.join("native-oauth.json");
-    std::fs::create_dir_all(path.parent().ok_or("store_unavailable")?)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .mode(0o600)
-            .open(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    let store = app.store_builder(path).disable_auto_save().build()?;
-    let record = store
-        .get("record")
-        .and_then(|value| Record::restore(value, now()).ok())
-        .map(Ok)
-        .unwrap_or_else(Record::new)?;
+    let parent = path.parent().ok_or("store_unavailable")?;
+    ensure_non_symlink_dir(parent)?;
+    let record = match read_oauth_record_file(&path, now())? {
+        Some(restored) => restored,
+        None => Record::new()?,
+    };
     let state = NativeOauthState {
         record: Mutex::new(record),
-        store,
+        store_path: path,
         notifications: Mutex::new(CurrentListener::default()),
     };
     state.transact(|_| Ok(()))?;
@@ -760,5 +859,55 @@ mod tests {
         assert_eq!(msg, "Native OAuth open_start failed: browser_unavailable");
         assert!(!msg.contains("://"));
         report_oauth_failure("open_start", "browser_unavailable");
+    }
+
+    #[test]
+    fn oauth_store_persists_atomically_with_0600_compat_and_rejects_links() {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).unwrap();
+        let dir = std::env::temp_dir().join(format!("alook-oauth-store-{:x?}", bytes));
+        let path = dir.join("native-oauth.json");
+        let time = 1_000_000;
+
+        let mut record = Record::new().unwrap();
+        let reg = record.prepare("github", "/c/me", "macos", time).unwrap();
+        write_oauth_record_atomic(&path, &record).unwrap();
+
+        // Stored envelope remains compatible with {"record": ...} readers and enforces 0o600 on Unix.
+        let raw = fs::read_to_string(&path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(parsed.get("record").is_some());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::symlink_metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        let restored = read_oauth_record_file(&path, time).unwrap().unwrap();
+        assert_eq!(
+            restored.snapshot().unwrap().attempt_id,
+            reg.attempt_id
+        );
+
+        // Hardlinked store target must be rejected on both read and write.
+        let hard_alias = dir.join("hard-alias.json");
+        fs::hard_link(&path, &hard_alias).unwrap();
+        assert!(read_oauth_record_file(&path, time).is_err());
+        assert!(write_oauth_record_atomic(&path, &record).is_err());
+        fs::remove_file(&hard_alias).unwrap();
+
+        // Symlinked store target must be rejected on both read and write.
+        #[cfg(unix)]
+        {
+            let sym_path = dir.join("sym-oauth.json");
+            std::os::unix::fs::symlink(&path, &sym_path).unwrap();
+            assert!(read_oauth_record_file(&sym_path, time).is_err());
+            assert!(write_oauth_record_atomic(&sym_path, &record).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

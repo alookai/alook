@@ -1,5 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::http::HeaderMap;
 use tauri::WebviewWindow;
+
+pub(crate) const MAIN_FRAME_IPC_GUARD_SCRIPT: &str = r#";(function(){if(window.top!==window){try{if(window.__TAURI_INTERNALS__){Object.defineProperty(window.__TAURI_INTERNALS__,'invoke',{value:function(){return Promise.reject('untrusted_caller');},writable:false,configurable:false});}}catch(_){}return;}var internals=window.__TAURI_INTERNALS__;if(!internals||typeof internals.invoke!=='function')return;var origInvoke=internals.invoke;var guardedInvoke=function(cmd,args,options){if(window.top!==window)return Promise.reject('untrusted_caller');return origInvoke.call(this,cmd,args,options);};try{Object.defineProperty(internals,'invoke',{value:guardedInvoke,writable:false,configurable:false});}catch(_){internals.invoke=guardedInvoke;}})();"#;
 
 pub(crate) struct MainWindowTaint {
     tainted: AtomicBool,
@@ -193,6 +196,128 @@ pub(crate) fn caller_allowed_with_taint(
         return false;
     }
     caller_allowed(label, url, development)
+}
+
+fn url_allowed_for_command(command: &str, url: &url::Url, development: bool) -> bool {
+    if command == "native_geometry_snapshot" {
+        return crate::webview_recovery::navigation_allowed(url, development)
+            && !is_denied_content_path(url.path());
+    }
+    crate::app_origin::is_trusted_app_origin(url, development)
+        && !is_denied_content_path(url.path())
+}
+
+fn is_recovery_origin(url: &url::Url) -> bool {
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "" | "/")
+    {
+        return false;
+    }
+    (url.scheme() == crate::webview_recovery::SCHEME
+        && url.host_str() == Some("localhost")
+        && url.port().is_none())
+        || (matches!(url.scheme(), "http" | "https")
+            && url.host_str() == Some("alook-recovery.localhost")
+            && url.port().is_none())
+}
+
+fn origin_header_allowed(command: &str, raw_origin: &str, development: bool) -> bool {
+    let trimmed = raw_origin.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let Ok(origin_url) = url::Url::parse(trimmed) else {
+        return false;
+    };
+    if !origin_url.username().is_empty()
+        || origin_url.password().is_some()
+        || origin_url.query().is_some()
+        || origin_url.fragment().is_some()
+        || !matches!(origin_url.path(), "" | "/")
+    {
+        return false;
+    }
+    if command == "native_geometry_snapshot" {
+        return crate::app_origin::is_trusted_app_origin(&origin_url, development)
+            || is_recovery_origin(&origin_url);
+    }
+    crate::app_origin::is_trusted_app_origin(&origin_url, development)
+}
+
+fn sec_fetch_dest_allowed(raw_dest: &str) -> bool {
+    let normalized = raw_dest.trim().to_ascii_lowercase();
+    !matches!(
+        normalized.as_str(),
+        "iframe" | "frame" | "fencedframe" | "object" | "embed"
+    )
+}
+
+pub(crate) fn invoke_request_allowed(
+    label: &str,
+    command: &str,
+    url: &url::Url,
+    headers: &HeaderMap,
+    development: bool,
+    main_tainted: bool,
+) -> bool {
+    if label != "main" || main_tainted || !url_allowed_for_command(command, url, development) {
+        return false;
+    }
+    for origin in headers.get_all("origin") {
+        let Ok(value) = origin.to_str() else {
+            return false;
+        };
+        if !origin_header_allowed(command, value, development) {
+            return false;
+        }
+    }
+    for referer in headers.get_all("referer") {
+        let Ok(value) = referer.to_str() else {
+            return false;
+        };
+        let Ok(referer_url) = url::Url::parse(value.trim()) else {
+            return false;
+        };
+        if !url_allowed_for_command(command, &referer_url, development) {
+            return false;
+        }
+    }
+    for dest in headers.get_all("sec-fetch-dest") {
+        let Ok(value) = dest.to_str() else {
+            return false;
+        };
+        if !sec_fetch_dest_allowed(value) {
+            return false;
+        }
+    }
+    true
+}
+
+pub(crate) fn guard_invoke<F>(invoke: tauri::ipc::Invoke<tauri::Wry>, handler: &F) -> bool
+where
+    F: Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + ?Sized,
+{
+    let label = invoke.message.webview_ref().label().to_owned();
+    let command = invoke.message.command().to_owned();
+    let Ok(url) = invoke.message.webview_ref().url() else {
+        invoke.resolver.reject("untrusted_caller");
+        return true;
+    };
+    if !invoke_request_allowed(
+        &label,
+        &command,
+        &url,
+        invoke.message.headers(),
+        crate::app_origin::is_dev_mode(),
+        is_main_window_tainted(),
+    ) {
+        invoke.resolver.reject("untrusted_caller");
+        return true;
+    }
+    handler(invoke)
 }
 
 pub fn guard(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -464,5 +589,159 @@ mod tests {
             taint.observe_page_load(&bad_url, false);
             assert!(taint.is_tainted(), "expected taint for {bad}");
         }
+    }
+
+    #[test]
+    fn invoke_request_guard_enforces_frame_origin_referer_and_fetch_dest() {
+        use tauri::http::{HeaderMap, HeaderValue};
+
+        let app_url = url::Url::parse("https://alook.ai/c/channels/ch_1").unwrap();
+        let recovery_url = url::Url::parse("alook-recovery://localhost/bootstrap").unwrap();
+
+        let mut ok_headers = HeaderMap::new();
+        ok_headers.insert("origin", HeaderValue::from_static("https://alook.ai"));
+        ok_headers.insert(
+            "referer",
+            HeaderValue::from_static("https://alook.ai/c/channels/ch_1"),
+        );
+        ok_headers.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
+        assert!(super::invoke_request_allowed(
+            "main",
+            "file_save_begin",
+            &app_url,
+            &ok_headers,
+            false,
+            false
+        ));
+
+        // Opaque sandboxed iframe origin ("null") must fail closed.
+        let mut null_origin = HeaderMap::new();
+        null_origin.insert("origin", HeaderValue::from_static("null"));
+        assert!(!super::invoke_request_allowed(
+            "main",
+            "file_save_begin",
+            &app_url,
+            &null_origin,
+            false,
+            false
+        ));
+
+        // Subframe fetch destination must fail closed.
+        for bad_dest in ["iframe", "frame", "fencedframe", "object", "embed"] {
+            let mut dest_headers = HeaderMap::new();
+            dest_headers.insert("sec-fetch-dest", HeaderValue::from_static(bad_dest));
+            assert!(
+                !super::invoke_request_allowed(
+                    "main",
+                    "file_save_begin",
+                    &app_url,
+                    &dest_headers,
+                    false,
+                    false
+                ),
+                "expected rejection for sec-fetch-dest={bad_dest}"
+            );
+        }
+
+        // Same-origin denied content subframes in Referer must fail closed.
+        for bad_ref in [
+            "https://alook.ai/p/share-token",
+            "https://alook.ai/c/preview/att_1",
+            "https://alook.ai/api/attachments/1",
+            "https://evil.example/c/channels/ch_1",
+        ] {
+            let mut ref_headers = HeaderMap::new();
+            ref_headers.insert("referer", HeaderValue::from_str(bad_ref).unwrap());
+            assert!(
+                !super::invoke_request_allowed(
+                    "main",
+                    "file_save_begin",
+                    &app_url,
+                    &ref_headers,
+                    false,
+                    false
+                ),
+                "expected rejection for referer={bad_ref}"
+            );
+        }
+
+        // Recovery geometry snapshot accepts pathless recovery Origin headers while app commands
+        // and spoofed/opaque origins stay rejected.
+        let empty = HeaderMap::new();
+        assert!(super::invoke_request_allowed(
+            "main",
+            "native_geometry_snapshot",
+            &recovery_url,
+            &empty,
+            false,
+            false
+        ));
+        for recovery_origin in [
+            "alook-recovery://localhost",
+            "http://alook-recovery.localhost",
+            "https://alook-recovery.localhost",
+        ] {
+            let mut rec_headers = HeaderMap::new();
+            rec_headers.insert("origin", HeaderValue::from_static(recovery_origin));
+            assert!(
+                super::invoke_request_allowed(
+                    "main",
+                    "native_geometry_snapshot",
+                    &recovery_url,
+                    &rec_headers,
+                    false,
+                    false
+                ),
+                "expected native_geometry_snapshot to accept pathless recovery origin {recovery_origin}"
+            );
+            assert!(
+                !super::invoke_request_allowed(
+                    "main",
+                    "file_save_begin",
+                    &app_url,
+                    &rec_headers,
+                    false,
+                    false
+                ),
+                "expected non-recovery command to reject recovery origin {recovery_origin}"
+            );
+        }
+        for bad_recovery_origin in [
+            "alook-recovery://evil.example",
+            "alook-recovery://localhost:8080",
+            "alook-recovery://user@localhost",
+            "http://alook-recovery.localhost:8080",
+            "null",
+        ] {
+            let mut bad_headers = HeaderMap::new();
+            bad_headers.insert("origin", HeaderValue::from_static(bad_recovery_origin));
+            assert!(
+                !super::invoke_request_allowed(
+                    "main",
+                    "native_geometry_snapshot",
+                    &recovery_url,
+                    &bad_headers,
+                    false,
+                    false
+                ),
+                "expected rejection for spoofed origin {bad_recovery_origin}"
+            );
+        }
+        assert!(!super::invoke_request_allowed(
+            "main",
+            "file_save_begin",
+            &recovery_url,
+            &empty,
+            false,
+            false
+        ));
+        assert!(!super::invoke_request_allowed(
+            "main",
+            "native_geometry_snapshot",
+            &recovery_url,
+            &null_origin,
+            false,
+            false
+        ));
     }
 }

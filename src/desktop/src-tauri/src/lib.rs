@@ -124,6 +124,7 @@ pub fn run() {
     let builder = builder
         .manage(file_save_runtime::FileSaveState::default())
         .manage(window_lifecycle::WindowLifecycleState::default())
+        .append_invoke_initialization_script(native_command_guard::MAIN_FRAME_IPC_GUARD_SCRIPT)
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
@@ -179,7 +180,8 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         .manage(mobile_system_notification_runtime::MobilePushListenerState::default())
         .plugin(tauri_plugin_file_save::init())
         .plugin(tauri_plugin_mobile_push::init());
-    builder = builder.invoke_handler(tauri::generate_handler![
+    let mobile_handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
         file_save_runtime::file_save_begin,
         file_save_runtime::file_save_write_chunk,
         file_save_runtime::file_save_commit,
@@ -224,10 +226,26 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         native_oauth_runtime::native_oauth_finish,
         native_oauth_runtime::native_oauth_cancel,
     ]);
+    builder = builder.invoke_handler(move |invoke| {
+        native_command_guard::guard_invoke(invoke, &*mobile_handler)
+    });
 
     builder = builder.setup(|app| {
         startup_log::mark(startup_log::Phase::SetupEnter);
         startup_log::install(app.handle());
+        if app.get_webview_window("main").is_none() {
+            if let Some(config) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+            {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .build()?;
+            }
+        }
         window_lifecycle::register_app_handle(app.handle());
         if file_save_runtime::setup(app.handle()).is_err() {
             eprintln!("file save storage unavailable");
@@ -287,7 +305,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         });
     }
 
-    builder = builder.invoke_handler(tauri::generate_handler![
+    let desktop_handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
         file_save_runtime::file_save_begin,
         file_save_runtime::file_save_write_chunk,
         file_save_runtime::file_save_commit,
@@ -341,6 +360,9 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         system_notifications::desktop_system_notification_clear_viewer,
         system_notifications::desktop_system_notification_unlisten,
     ]);
+    builder = builder.invoke_handler(move |invoke| {
+        native_command_guard::guard_invoke(invoke, &*desktop_handler)
+    });
 
     builder = builder.setup(|app| {
         startup_log::mark(startup_log::Phase::SetupEnter);
@@ -568,7 +590,7 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             main.profile_identifier = Some(commands::QA_NOTIFICATION_STORE_ID);
         }
     }
-    #[cfg(all(desktop, not(windows)))]
+    #[cfg(not(windows))]
     if let Some(main) = context
         .config_mut()
         .app

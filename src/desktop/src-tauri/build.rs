@@ -31,8 +31,158 @@ fn configure_apple_team_id() {
     }
 }
 
+const LOCAL_RECOVERY_CAPABILITY_ALLOWLIST: &[&str] = &[
+    "native-caption",
+    "native-geometry",
+    "native-geometry-windows",
+];
+
+fn validate_manifest_contracts() {
+    println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=capabilities");
+
+    let config_raw =
+        std::fs::read_to_string("tauri.conf.json").expect("tauri.conf.json must be readable");
+    let config: serde_json::Value =
+        serde_json::from_str(&config_raw).expect("tauri.conf.json must be valid JSON");
+
+    assert_eq!(
+        config.get("identifier").and_then(|v| v.as_str()),
+        Some("ai.alook.desktop"),
+        "tauri.conf.json identifier must remain ai.alook.desktop"
+    );
+    assert_eq!(
+        config
+            .get("build")
+            .and_then(|b| b.get("frontendDist"))
+            .and_then(|v| v.as_str()),
+        Some("alook-recovery://localhost/bootstrap"),
+        "tauri.conf.json frontendDist must remain alook-recovery://localhost/bootstrap"
+    );
+
+    let app = config
+        .get("app")
+        .expect("tauri.conf.json must define app configuration");
+    assert_eq!(
+        app.get("macOSPrivateApi").and_then(|v| v.as_bool()),
+        Some(false),
+        "tauri.conf.json must set app.macOSPrivateApi = false"
+    );
+
+    let main_window = app
+        .get("windows")
+        .and_then(|w| w.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find(|w| w.get("label").and_then(|l| l.as_str()) == Some("main"))
+        })
+        .expect("tauri.conf.json must define main window");
+    assert_eq!(
+        main_window
+            .get("dragDropEnabled")
+            .and_then(|v| v.as_bool()),
+        Some(false),
+        "main window must set dragDropEnabled = false"
+    );
+    assert_eq!(
+        main_window.get("visible").and_then(|v| v.as_bool()),
+        Some(false),
+        "main window must start with visible = false"
+    );
+
+    let security = app
+        .get("security")
+        .expect("tauri.conf.json must define app.security");
+    let csp = security
+        .get("csp")
+        .and_then(|v| v.as_str())
+        .expect("tauri.conf.json must define non-null app.security.csp");
+    for required in [
+        "default-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+        "object-src 'none'",
+    ] {
+        assert!(
+            csp.contains(required),
+            "app.security.csp missing required directive: {required}"
+        );
+    }
+    for forbidden in ["'unsafe-inline'", "'unsafe-eval'", "*"] {
+        assert!(
+            !csp.contains(forbidden),
+            "app.security.csp must not contain {forbidden}"
+        );
+    }
+
+    let mut caps_by_id = std::collections::HashMap::<String, (String, serde_json::Value)>::new();
+    for entry in std::fs::read_dir("capabilities").expect("capabilities dir must be readable") {
+        let entry = entry.expect("capability entry must be readable");
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".json") {
+            continue;
+        }
+        println!("cargo:rerun-if-changed=capabilities/{name}");
+        if name.ends_with("-dev.json") {
+            continue;
+        }
+        let raw = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed reading capability {name}: {e}"));
+        let parsed: serde_json::Value = serde_json::from_str(&raw)
+            .unwrap_or_else(|e| panic!("invalid JSON in capability {name}: {e}"));
+        let id = parsed
+            .get("identifier")
+            .and_then(|v| v.as_str())
+            .unwrap_or_else(|| panic!("capability {name} missing identifier"))
+            .to_owned();
+        caps_by_id.insert(id, (name.to_owned(), parsed));
+    }
+
+    let prod_caps = security
+        .get("capabilities")
+        .and_then(|c| c.as_array())
+        .expect("app.security.capabilities must be an array");
+    for cap_id_val in prod_caps {
+        let cap_id = cap_id_val
+            .as_str()
+            .expect("production capabilities must be identifier strings");
+        let (file_name, cap) = caps_by_id
+            .get(cap_id)
+            .unwrap_or_else(|| panic!("production capability {cap_id} not found in capabilities/"));
+        let local = cap.get("local").and_then(|v| v.as_bool()).unwrap_or(true);
+        if local {
+            assert!(
+                LOCAL_RECOVERY_CAPABILITY_ALLOWLIST.contains(&cap_id),
+                "production capability {cap_id} ({file_name}) must set local = false"
+            );
+        }
+        let serialized = serde_json::to_string(cap).unwrap();
+        for forbidden in [
+            "http://localhost",
+            "http://127.0.0.1",
+            "shell:",
+            "opener:default",
+            "opener:allow-default-urls",
+            "opener:allow-open-path",
+            "opener:allow-reveal-item-in-dir",
+            "file:",
+            "javascript:",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "production capability {cap_id} ({file_name}) must not contain {forbidden}"
+            );
+        }
+    }
+}
+
 fn main() {
     configure_apple_team_id();
+    validate_manifest_contracts();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         println!("cargo:rerun-if-changed=src/startup_log_ios.c");
         let ios_minimum =
@@ -86,9 +236,13 @@ fn main() {
             "local_preview_open",
             "local_preview_close",
             "set_window_theme",
+            "set_unread_badge",
             "close_splashscreen",
             "desktop_clipboard_write_image",
             "desktop_system_idle_snapshot",
+            "computer_permissions_status",
+            "computer_permissions_open_settings",
+            "computer_permissions_reset",
             "desktop_tab_close_listen",
             "desktop_tab_close_unlisten",
             "desktop_window_set_maximize_rect",
@@ -115,6 +269,7 @@ fn main() {
             "mobile_system_notification_clear_viewer",
             "mobile_system_notification_listen",
             "mobile_system_notification_unlisten",
+            "trigger_mobile_haptic",
             "window_lifecycle_listen",
             "window_lifecycle_unlisten",
             "native_oauth_snapshot",

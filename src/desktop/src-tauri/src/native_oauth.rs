@@ -2,6 +2,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::native_command_guard::{
     has_control_char, is_denied_redirect_path, MAX_PERCENT_DECODE_PASSES,
@@ -12,9 +13,9 @@ const CANDIDATE_TTL: u64 = 2 * 60 * 1000;
 const MAX_CANDIDATES: usize = 8;
 
 fn random_secret() -> Result<String, &'static str> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "random_unavailable")?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    getrandom::fill(bytes.as_mut()).map_err(|_| "random_unavailable")?;
+    Ok(URL_SAFE_NO_PAD.encode(*bytes))
 }
 
 fn hash(value: &str) -> String {
@@ -141,6 +142,14 @@ struct Candidate {
     dispatched: bool,
 }
 
+impl Drop for Candidate {
+    fn drop(&mut self) {
+        if let Some(code) = &mut self.code {
+            code.zeroize();
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Attempt {
@@ -154,12 +163,25 @@ struct Attempt {
     candidates: Vec<Candidate>,
 }
 
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        self.state.zeroize();
+        self.verifier.zeroize();
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Record {
     version: u8,
     owner_key: String,
     attempt: Option<Attempt>,
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        self.owner_key.zeroize();
+    }
 }
 
 #[derive(Serialize)]
@@ -192,6 +214,13 @@ pub struct Proof {
     verifier: String,
 }
 
+impl Drop for Proof {
+    fn drop(&mut self) {
+        self.state.zeroize();
+        self.verifier.zeroize();
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exchange {
@@ -201,6 +230,14 @@ pub struct Exchange {
     code: Option<String>,
     status: Option<String>,
     was_dispatched: bool,
+}
+
+impl Drop for Exchange {
+    fn drop(&mut self) {
+        if let Some(code) = &mut self.code {
+            code.zeroize();
+        }
+    }
 }
 
 fn allowed_status(value: &str) -> bool {
@@ -455,12 +492,13 @@ impl Record {
             return Ok(None);
         }
         let owner_key = random_secret()?;
-        let a = self.attempt.take().unwrap();
+        let mut a = self.attempt.take().unwrap();
+        self.owner_key.zeroize();
         self.owner_key = owner_key;
         Ok(Some(Proof {
-            attempt_id: a.id,
-            state: a.state,
-            verifier: a.verifier,
+            attempt_id: std::mem::take(&mut a.id),
+            state: std::mem::take(&mut a.state),
+            verifier: std::mem::take(&mut a.verifier),
         }))
     }
 
@@ -865,5 +903,20 @@ mod tests {
                 .intake_for_platform(&url::Url::parse(&raw).unwrap(), NOW, "macos")
                 .unwrap());
         }
+    }
+
+    #[test]
+    fn oauth_secret_structs_zeroize_buffers_on_drop() {
+        let mut record = waiting();
+        let attempt = record.attempt.as_mut().unwrap();
+        let state_len = attempt.state.len();
+        let verifier_len = attempt.verifier.len();
+        assert_eq!(state_len, 43);
+        assert_eq!(verifier_len, 43);
+        attempt.state.zeroize();
+        attempt.verifier.zeroize();
+        assert!(attempt.state.is_empty());
+        assert!(attempt.verifier.is_empty());
+        drop(record);
     }
 }

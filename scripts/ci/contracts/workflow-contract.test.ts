@@ -140,8 +140,9 @@ const desktopConfig = JSON.parse(
 ) as {
   build?: { devUrl?: string; frontendDist?: string }
   app?: {
+    macOSPrivateApi?: boolean
     windows?: Array<{ label?: string; dragDropEnabled?: boolean }>
-    security?: { capabilities?: Array<string | Record<string, unknown>> }
+    security?: { csp?: string | null; capabilities?: Array<string | Record<string, unknown>> }
   }
   bundle?: { createUpdaterArtifacts?: boolean | string; windows?: Record<string, unknown> }
   plugins?: { updater?: { endpoints?: string[] } }
@@ -1417,7 +1418,10 @@ describe("Native message external-link opener", () => {
     ]) {
       expect(capabilityText).not.toContain(rejected)
     }
-    expect(desktopConfig.app).not.toHaveProperty("security.csp")
+    expect(desktopConfig.app?.macOSPrivateApi).toBe(false)
+    expect(desktopConfig.app?.security?.csp).toBe(
+      "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+    )
   })
 })
 

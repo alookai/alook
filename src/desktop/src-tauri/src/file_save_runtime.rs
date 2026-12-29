@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+use crate::file_save::{ensure_regular_single_link_path, ensure_single_link_handle};
 use crate::{
     file_save::{Ack, Begin, Chunk, Commit, Receipt, Transfer},
     native_command_guard,
@@ -26,6 +28,14 @@ pub struct FileSaveState {
     session: Mutex<Session>,
     ready: AtomicBool,
 }
+struct ActiveExport {
+    attempt_id: String,
+    generation: u64,
+    cancelled: Arc<AtomicBool>,
+    #[allow(dead_code)]
+    publish_guard: Arc<Mutex<()>>,
+}
+
 #[derive(Default)]
 struct Session {
     generation: u64,
@@ -33,7 +43,7 @@ struct Session {
     writing: Option<(String, Arc<AtomicBool>)>,
     transfer: Option<Transfer>,
     recent_attempts: VecDeque<String>,
-    exporting: Option<(String, Arc<AtomicBool>, Arc<Mutex<()>>)>,
+    exporting: Option<ActiveExport>,
 }
 impl Session {
     fn is_busy(&self) -> bool {
@@ -41,6 +51,114 @@ impl Session {
             || self.writing.is_some()
             || self.transfer.is_some()
             || self.exporting.is_some()
+    }
+
+    fn clear_export_if_matches(&mut self, attempt_id: &str, generation: u64) -> bool {
+        if self
+            .exporting
+            .as_ref()
+            .is_some_and(|e| e.attempt_id == attempt_id && e.generation == generation)
+        {
+            self.exporting = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn retire_active(&mut self, clear_export_slot: bool) -> Option<String> {
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(transfer) = self.transfer.take() {
+            transfer.cancelled.store(true, Ordering::Release);
+        }
+        if let Some((_, cancelled)) = &self.writing {
+            cancelled.store(true, Ordering::Release);
+        }
+        if clear_export_slot {
+            self.exporting.take().map(|active| {
+                active.cancelled.store(true, Ordering::Release);
+                active.attempt_id
+            })
+        } else {
+            self.exporting.as_ref().map(|active| {
+                active.cancelled.store(true, Ordering::Release);
+                active.attempt_id.clone()
+            })
+        }
+    }
+
+    fn cancel_attempt(&mut self, attempt_id: &str, clear_export_slot: bool) -> bool {
+        if self
+            .transfer
+            .as_ref()
+            .is_some_and(|t| t.metadata.attempt_id == attempt_id)
+        {
+            if let Some(transfer) = self.transfer.take() {
+                transfer.cancelled.store(true, Ordering::Release);
+            }
+        }
+        if let Some((id, cancelled)) = &self.writing {
+            if id == attempt_id {
+                cancelled.store(true, Ordering::Release);
+            }
+        }
+        if self
+            .exporting
+            .as_ref()
+            .is_some_and(|e| e.attempt_id == attempt_id)
+        {
+            if clear_export_slot {
+                if let Some(active) = self.exporting.take() {
+                    active.cancelled.store(true, Ordering::Release);
+                }
+            } else if let Some(active) = &self.exporting {
+                active.cancelled.store(true, Ordering::Release);
+            }
+            true
+        } else {
+            false
+        }
+    }
+}
+
+struct StartingResetGuard<'a> {
+    session: &'a Mutex<Session>,
+    armed: bool,
+}
+impl Drop for StartingResetGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Ok(mut guard) = self.session.lock() {
+                guard.starting = false;
+            }
+        }
+    }
+}
+
+struct WritingResetGuard<'a> {
+    session: &'a Mutex<Session>,
+    armed: bool,
+}
+impl Drop for WritingResetGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Ok(mut guard) = self.session.lock() {
+                guard.writing = None;
+            }
+        }
+    }
+}
+
+struct ExportResetGuard<'a> {
+    session: &'a Mutex<Session>,
+    attempt_id: String,
+    generation: u64,
+}
+impl Drop for ExportResetGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.session.lock() {
+            guard.clear_export_if_matches(&self.attempt_id, self.generation);
+        }
     }
 }
 fn root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -65,19 +183,9 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
 }
 pub fn retire(app: &AppHandle) {
     let mobile_cancel_id = if let Ok(mut state) = app.state::<FileSaveState>().session.lock() {
-        state.generation = state.generation.wrapping_add(1);
-        if let Some(transfer) = state.transfer.take() {
-            transfer.cancelled.store(true, Ordering::Release);
-        }
-        if let Some((_, cancelled)) = &state.writing {
-            cancelled.store(true, Ordering::Release);
-        }
-        if let Some((id, cancelled, _publish_guard)) = &state.exporting {
-            cancelled.store(true, Ordering::Release);
-            Some(id.clone())
-        } else {
-            None
-        }
+        // Clear desktop export slot immediately so an orphaned native save dialog cannot
+        // permanently block future saves; the cancelled flag prevents any late file write.
+        state.retire_active(cfg!(desktop))
     } else {
         None
     };
@@ -110,6 +218,10 @@ pub async fn file_save_begin(
         session.starting = true;
         session.generation
     };
+    let mut starting_guard = StartingResetGuard {
+        session: &state.session,
+        armed: true,
+    };
     let app = window.app_handle().clone();
     let ready = state.ready.load(Ordering::Acquire);
     let created = tauri::async_runtime::spawn_blocking(move || {
@@ -127,6 +239,7 @@ pub async fn file_save_begin(
 
     let mut session = state.session.lock().map_err(|_| "Save state unavailable")?;
     session.starting = false;
+    starting_guard.armed = false;
     let transfer = created?;
     if session.generation != generation {
         drop(transfer);
@@ -164,6 +277,10 @@ pub async fn file_save_write_chunk(
         ));
         (transfer, session.generation)
     };
+    let mut writing_guard = WritingResetGuard {
+        session: &state.session,
+        armed: true,
+    };
     let written = tauri::async_runtime::spawn_blocking(move || {
         let result = transfer.write(payload);
         (transfer, result)
@@ -173,6 +290,7 @@ pub async fn file_save_write_chunk(
 
     let mut session = state.session.lock().map_err(|_| "Save state unavailable")?;
     session.writing = None;
+    writing_guard.armed = false;
     let (transfer, result) = written?;
     if session.generation != generation || transfer.cancelled.load(Ordering::Acquire) {
         drop(transfer);
@@ -199,30 +317,7 @@ pub async fn file_save_cancel(
     let exporting = {
         let state = app.state::<FileSaveState>();
         let mut session = state.session.lock().map_err(|_| "Save state unavailable")?;
-        if session
-            .transfer
-            .as_ref()
-            .is_some_and(|t| t.metadata.attempt_id == attempt_id)
-        {
-            if let Some(transfer) = session.transfer.take() {
-                transfer.cancelled.store(true, Ordering::Release);
-            }
-        }
-        if let Some((id, cancelled)) = &session.writing {
-            if id == &attempt_id {
-                cancelled.store(true, Ordering::Release);
-            }
-        }
-        if let Some((id, cancelled, _publish_guard)) = &session.exporting {
-            if id == &attempt_id {
-                cancelled.store(true, Ordering::Release);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        }
+        session.cancel_attempt(&attempt_id, cfg!(desktop))
     };
     #[cfg(mobile)]
     if exporting {
@@ -323,7 +418,7 @@ async fn commit_internal(
     #[cfg(mobile)] action: TransferAction,
 ) -> Result<Receipt, String> {
     native_command_guard::guard(&window)?;
-    let transfer = {
+    let (transfer, attempt_id, generation) = {
         let state = app.state::<FileSaveState>();
         let mut session = state.session.lock().map_err(|_| "Save state unavailable")?;
         if session
@@ -340,12 +435,21 @@ async fn commit_internal(
             }
         }
         let transfer = session.transfer.take().ok_or("No active save")?;
-        session.exporting = Some((
-            transfer.metadata.attempt_id.clone(),
-            transfer.cancelled.clone(),
-            transfer.publish_guard.clone(),
-        ));
-        transfer
+        let attempt_id = transfer.metadata.attempt_id.clone();
+        let generation = session.generation;
+        session.exporting = Some(ActiveExport {
+            attempt_id: attempt_id.clone(),
+            generation,
+            cancelled: transfer.cancelled.clone(),
+            publish_guard: transfer.publish_guard.clone(),
+        });
+        (transfer, attempt_id, generation)
+    };
+    let state_ref = app.state::<FileSaveState>();
+    let _export_guard = ExportResetGuard {
+        session: &state_ref.session,
+        attempt_id,
+        generation,
     };
     let sealed = tauri::async_runtime::spawn_blocking(move || {
         let mut transfer = transfer;
@@ -355,7 +459,7 @@ async fn commit_internal(
     .await
     .map_err(|_| "File write failed".to_string());
 
-    let result = match sealed {
+    match sealed {
         Err(error) => Err(error),
         Ok((_transfer, Err(error))) => Err(error),
         Ok((transfer, Ok(()))) => {
@@ -365,11 +469,7 @@ async fn commit_internal(
             let exported = export(&app, &window, &transfer).await;
             exported.map(|destination| transfer.receipt(destination))
         }
-    };
-    if let Ok(mut session) = app.state::<FileSaveState>().session.lock() {
-        session.exporting = None;
     }
-    result
 }
 #[cfg(mobile)]
 fn map_plugin_error(code: &str) -> String {
@@ -485,7 +585,12 @@ fn copy_desktop(
     crate::file_save_journal::prepare(journal, &partial, &crate::file_save_journal::Disk)?;
     let mut created = false;
     let result = (|| {
+        ensure_regular_single_link_path(source).map_err(|_| "Invalid save source")?;
         let mut input = fs::File::open(source).map_err(|_| "File read failed")?;
+        ensure_single_link_handle(&input, source).map_err(|_| "Invalid save source")?;
+        if fs::symlink_metadata(target).is_ok() {
+            ensure_regular_single_link_path(target).map_err(|_| "Invalid save destination")?;
+        }
         let mut options = fs::OpenOptions::new();
         options.create_new(true).write(true);
         #[cfg(unix)]
@@ -495,6 +600,7 @@ fn copy_desktop(
         }
         let mut output = options.open(&partial).map_err(|_| "File write failed")?;
         created = true;
+        ensure_single_link_handle(&output, &partial).map_err(|_| "File write failed")?;
         let mut buffer = [0u8; 65_536];
         loop {
             if cancelled.load(Ordering::Acquire) {
@@ -509,11 +615,16 @@ fn copy_desktop(
                 .map_err(|_| "File write failed")?;
         }
         output.sync_all().map_err(|_| "File write failed")?;
+        ensure_single_link_handle(&output, &partial).map_err(|_| "File publish failed")?;
         drop(output);
         let _publication = publish_guard.lock().map_err(|_| "Save state unavailable")?;
         if cancelled.load(Ordering::Acquire) {
             return Ok(None);
         }
+        if fs::symlink_metadata(target).is_ok() {
+            ensure_regular_single_link_path(target).map_err(|_| "Invalid save destination")?;
+        }
+        ensure_regular_single_link_path(&partial).map_err(|_| "File publish failed")?;
         fs::rename(&partial, target).map_err(|_| "File publish failed")?;
         Ok(Some("desktop".into()))
     })();
@@ -599,14 +710,97 @@ mod tests {
         let cancelled = Arc::new(AtomicBool::new(false));
         let _held = publish_guard.lock().unwrap();
         let mut session = Session {
-            exporting: Some((ID.to_string(), cancelled.clone(), publish_guard.clone())),
+            generation: 1,
+            exporting: Some(ActiveExport {
+                attempt_id: ID.to_string(),
+                generation: 1,
+                cancelled: cancelled.clone(),
+                publish_guard: publish_guard.clone(),
+            }),
             ..Session::default()
         };
         assert!(session.is_busy());
-        if let Some((_, flag, _)) = session.exporting.as_ref() {
-            flag.store(true, Ordering::Release);
-        }
-        session.generation = session.generation.wrapping_add(1);
+        assert!(session.cancel_attempt(ID, true));
         assert!(cancelled.load(Ordering::Acquire));
+        assert!(!session.is_busy());
+    }
+
+    #[test]
+    fn desktop_export_rejects_hardlinked_source_or_target() {
+        let root = fixture();
+        let source = root.join("source");
+        let source_link = root.join("source-hardlink");
+        let target = root.join("target");
+        let target_link = root.join("target-hardlink");
+        fs::write(&source, b"payload").unwrap();
+        fs::hard_link(&source, &source_link).unwrap();
+        assert!(copy_desktop(
+            &source,
+            &target,
+            ID,
+            &AtomicBool::new(false),
+            &Mutex::new(()),
+            &root
+        )
+        .is_err());
+        fs::remove_file(&source_link).unwrap();
+
+        fs::write(&target, b"existing").unwrap();
+        fs::hard_link(&target, &target_link).unwrap();
+        assert!(copy_desktop(
+            &source,
+            &target,
+            ID,
+            &AtomicBool::new(false),
+            &Mutex::new(()),
+            &root
+        )
+        .is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"existing");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn orphaned_export_unblocks_new_save_and_late_cleanup_does_not_clobber_active_slot() {
+        let session_mutex = Mutex::new(Session {
+            generation: 1,
+            exporting: Some(ActiveExport {
+                attempt_id: ID.to_string(),
+                generation: 1,
+                cancelled: Arc::new(AtomicBool::new(false)),
+                publish_guard: Arc::new(Mutex::new(())),
+            }),
+            ..Session::default()
+        });
+
+        let late_guard = ExportResetGuard {
+            session: &session_mutex,
+            attempt_id: ID.to_string(),
+            generation: 1,
+        };
+
+        // Retiring (e.g. navigation while dialog is orphaned) marks cancelled and frees session.
+        {
+            let mut session = session_mutex.lock().unwrap();
+            let retired_id = session.retire_active(true);
+            assert_eq!(retired_id.as_deref(), Some(ID));
+            assert!(!session.is_busy());
+            // Start a newer export on generation 2.
+            session.exporting = Some(ActiveExport {
+                attempt_id: "00000000-0000-4000-8000-000000000002".to_string(),
+                generation: 2,
+                cancelled: Arc::new(AtomicBool::new(false)),
+                publish_guard: Arc::new(Mutex::new(())),
+            });
+        }
+
+        // Dropping the late guard from generation 1 MUST NOT clear generation 2's active export.
+        drop(late_guard);
+        let session = session_mutex.lock().unwrap();
+        assert!(session.is_busy());
+        assert_eq!(
+            session.exporting.as_ref().map(|e| (e.attempt_id.as_str(), e.generation)),
+            Some(("00000000-0000-4000-8000-000000000002", 2))
+        );
     }
 }
