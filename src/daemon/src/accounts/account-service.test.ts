@@ -552,6 +552,17 @@ describe("MachineAccountsService & WS contract", () => {
       JSON.stringify({ access_token: "ya29.tok", email: "file@agy.test" }),
     );
     expect(service.resolveDefaultAccountEmail("agy")).toBe("file@agy.test");
+    const altAgyDir = join(root, "alt-agy-dir");
+    mkdirSync(join(altAgyDir, "antigravity-cli"), { recursive: true });
+    writeFileSync(
+      join(altAgyDir, "antigravity-cli", "antigravity-oauth-token"),
+      JSON.stringify({ access_token: "ya29.alt", email: "alt-dir@agy.test" }),
+    );
+    env = { AGY_GEMINI_DIR: altAgyDir };
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("alt-dir@agy.test");
+    env = { GEMINI_DIR: altAgyDir };
+    expect(service.resolveDefaultAccountEmail("agy")).toBe("alt-dir@agy.test");
+    env = {};
     const forced = await service.handleManage({
       type: "accounts:manage",
       requestId: "req_force_agy_file",

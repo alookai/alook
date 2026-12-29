@@ -1,6 +1,7 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import {
+  agyConfiguredGeminiDir,
   getObservedCodexAccountEmail,
   readEnvCaseInsensitive,
   resolveCodexHomeRootFromEnv,
@@ -78,7 +79,7 @@ export class MachineAccountsService {
   }
 
   private resolveAgyGeminiRoot(env: NodeJS.ProcessEnv): string {
-    return resolveHomeSubdir(readEnvCaseInsensitive(env, "GEMINI_HOME"), this.opts.store.hostHomeDir, ".gemini");
+    return resolveHomeSubdir(agyConfiguredGeminiDir(env), this.opts.store.hostHomeDir, ".gemini");
   }
 
   private readCachedByStat<T>(key: string, paths: readonly string[], read: () => T, missing: T): T {

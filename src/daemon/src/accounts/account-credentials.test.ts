@@ -323,6 +323,8 @@ describe("default account email credential readers", () => {
         resolveCommand: () => fakeAgy,
       });
       await expect(okBinMgr.readDefaultAgyLoginEmail({ GEMINI_HOME: "~/g" })).resolves.toBe("cli@agy.test");
+      await expect(okBinMgr.readDefaultAgyLoginEmail({ AGY_GEMINI_DIR: "~/g" })).resolves.toBe("cli@agy.test");
+      await expect(okBinMgr.readDefaultAgyLoginEmail({ GEMINI_DIR: "~/g" })).resolves.toBe("cli@agy.test");
     }
 
     const customMgr = new AccountLoginManager({

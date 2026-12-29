@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { EventEmitter } from "node:events";
 import {
-  agySpawnSpec, isAgyVersionAtLeast, killProcessTree, readEnvCaseInsensitive,
+  agyConfiguredGeminiDir, agySpawnSpec, isAgyVersionAtLeast, killProcessTree,
   resolveClaudeCommand, resolveCliBinary, resolveCodexCommand,
   resolveSpawnSpec, scrubbedProbeEnv, spawnAgentProcess,
 } from "@alook/agent-driver/host";
@@ -177,7 +177,7 @@ export class AccountLoginManager {
 
   async readDefaultAgyLoginEmail(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
     if (this.opts.readDefaultAgyLoginEmail) return this.opts.readDefaultAgyLoginEmail(env);
-    const rawGeminiHome = readEnvCaseInsensitive(env, "GEMINI_HOME");
+    const rawGeminiHome = agyConfiguredGeminiDir(env);
     if (!rawGeminiHome && resolve(this.hostHomeDir) !== resolve(homedir())) return undefined;
     const args = rawGeminiHome
       ? [

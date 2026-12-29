@@ -25,7 +25,7 @@ export { resolveCodexHomeRootFromEnv } from "./adapters/codex/home.js";
 export { getObservedCodexAccountEmail } from "./adapters/codex/normalizer.js";
 export { readEnvCaseInsensitive } from "./internal/utils.js";
 export { agySpawnSpec } from "./adapters/agy/probe.js";
-export { isAgyVersionAtLeast } from "./adapters/agy/execution.js";
+export { agyConfiguredGeminiDir, isAgyVersionAtLeast } from "./adapters/agy/execution.js";
 export { classifyDevinRateLimitError } from "./adapters/devin/rate-limit.js";
 export { detectInstallMethod, detectRuntimeInstallInfo, type RuntimeInstallInfo } from "./sdk.js";
 export type {
