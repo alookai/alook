@@ -1,9 +1,11 @@
+import * as m from "#paraglide/messages"
+
 export const MARKETING_SITE_LINKS = [
-  { href: "/usecases", label: "Use Cases", usesDocumentNavigation: true },
-  { href: "/download", label: "Download", usesDocumentNavigation: false },
-  { href: "/pricing", label: "Pricing", usesDocumentNavigation: false },
-  { href: "/blog", label: "Blog", usesDocumentNavigation: true },
-  { href: "/contact", label: "Contact", usesDocumentNavigation: false },
+  { href: "/usecases", label: m.nav_use_cases(), usesDocumentNavigation: true },
+  { href: "/download", label: m.nav_download(), usesDocumentNavigation: false },
+  { href: "/pricing", label: m.nav_pricing(), usesDocumentNavigation: false },
+  { href: "/blog", label: m.nav_blog(), usesDocumentNavigation: true },
+  { href: "/contact", label: m.nav_contact(), usesDocumentNavigation: false },
 ] as const
 
 type MarketingSiteLink = {
@@ -14,40 +16,40 @@ type MarketingSiteLink = {
 
 export const MARKETING_FOOTER_COLUMNS = [
   {
-    title: "Product",
+    title: m.nav_footer_col_product(),
     links: [
-      { href: "/download", label: "Download", usesDocumentNavigation: false },
-      { href: "/pricing", label: "Pricing", usesDocumentNavigation: false },
-      { href: "/agents", label: "Agents", usesDocumentNavigation: false },
-      { href: "/security", label: "Security", usesDocumentNavigation: false },
-      { href: "/changelog", label: "Changelog", usesDocumentNavigation: false },
+      { href: "/download", label: m.nav_download(), usesDocumentNavigation: false },
+      { href: "/pricing", label: m.nav_pricing(), usesDocumentNavigation: false },
+      { href: "/agents", label: m.nav_agents(), usesDocumentNavigation: false },
+      { href: "/security", label: m.nav_security(), usesDocumentNavigation: false },
+      { href: "/changelog", label: m.nav_changelog(), usesDocumentNavigation: false },
     ],
   },
   {
-    title: "Solutions",
+    title: m.nav_footer_col_solutions(),
     links: [
-      { href: "/multiplayer-ai", label: "Multiplayer AI", usesDocumentNavigation: false },
-      { href: "/chatgpt-group-chat", label: "ChatGPT Group Chat", usesDocumentNavigation: false },
-      { href: "/claude-group-chat", label: "Claude Group Chat", usesDocumentNavigation: false },
-      { href: "/discord-alternative", label: "Discord Alternative", usesDocumentNavigation: false },
+      { href: "/multiplayer-ai", label: m.nav_multiplayer_ai(), usesDocumentNavigation: false },
+      { href: "/chatgpt-group-chat", label: m.nav_chatgpt_group_chat(), usesDocumentNavigation: false },
+      { href: "/claude-group-chat", label: m.nav_claude_group_chat(), usesDocumentNavigation: false },
+      { href: "/discord-alternative", label: m.nav_discord_alternative(), usesDocumentNavigation: false },
     ],
   },
   {
-    title: "Resources",
+    title: m.nav_footer_col_resources(),
     links: [
-      { href: "/usecases", label: "Use Cases", usesDocumentNavigation: true },
-      { href: "/tutorials", label: "Tutorials", usesDocumentNavigation: true },
-      { href: "/blog", label: "Blog", usesDocumentNavigation: true },
-      { href: "/compare", label: "Compare", usesDocumentNavigation: false },
-      { href: "/tools", label: "Free Tools", usesDocumentNavigation: false },
+      { href: "/usecases", label: m.nav_use_cases(), usesDocumentNavigation: true },
+      { href: "/tutorials", label: m.nav_tutorials(), usesDocumentNavigation: true },
+      { href: "/blog", label: m.nav_blog(), usesDocumentNavigation: true },
+      { href: "/compare", label: m.nav_compare(), usesDocumentNavigation: false },
+      { href: "/tools", label: m.nav_free_tools(), usesDocumentNavigation: false },
     ],
   },
   {
-    title: "Company",
+    title: m.nav_footer_col_company(),
     links: [
-      { href: "/contact", label: "Contact", usesDocumentNavigation: false },
-      { href: "/privacy", label: "Privacy Policy", usesDocumentNavigation: false },
-      { href: "/terms", label: "Terms of Service", usesDocumentNavigation: false },
+      { href: "/contact", label: m.nav_contact(), usesDocumentNavigation: false },
+      { href: "/privacy", label: m.legal_privacy_title(), usesDocumentNavigation: false },
+      { href: "/terms", label: m.legal_terms_title(), usesDocumentNavigation: false },
     ],
   },
 ] as const

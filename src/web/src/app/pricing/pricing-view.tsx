@@ -51,7 +51,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
       <PublicSiteHeader currentPath="/pricing" />
 
       <main className={styles.main}>
-        <p className={styles.eyebrow}>{m.pricing_eyebrow()}</p>
+        <p className={styles.eyebrow}>{m.nav_pricing()}</p>
         <h1>
           {m.pricing_heading_prefix()}
           <HandAccent>{m.pricing_heading_accent()}</HandAccent>

@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+
 export type JsonLdObject = Readonly<Record<string, unknown>> & {
   readonly "@context": string
 }
@@ -63,7 +65,7 @@ export function buildRootPillarSchema({
         dateModified,
       },
       buildBreadcrumbSchema([
-        { name: "Home", item: "https://alook.ai/" },
+        { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
         { name: breadcrumbLabel, item: url },
       ]),
     ],

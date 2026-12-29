@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import * as m from "#paraglide/messages";
 import { SITE_OG_IMAGE, SITE_OG_IMAGE_URL, SITE_URL } from "./site-metadata";
 
 type PublicPageMetadata = {
@@ -28,7 +29,7 @@ export function buildPublicPageMetadata({
     },
     openGraph: {
       type: "website",
-      siteName: "Alook",
+      siteName: m.brand_name(),
       title,
       description,
       url,

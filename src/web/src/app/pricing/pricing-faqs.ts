@@ -25,6 +25,6 @@ export const PRICING_FAQS = [
     question: m.pricing_faq_privacy_q(),
     answer: m.pricing_faq_privacy_a(),
     linkHref: "/security",
-    linkLabel: m.pricing_faq_privacy_link_label(),
+    linkLabel: m.common_security_self_hosting(),
   },
 ] as const;

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type CSSProperties } from "react"
+import * as m from "#paraglide/messages"
 import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
@@ -95,7 +96,7 @@ export function TestimonialSticker({
           </div>
           <span className={styles.handle}>@{post.handle}</span>
           <blockquote lang={post.lang ?? "en"}>{post.quote}</blockquote>
-          {!loopCopy && <span className="sr-only"> (on X, new tab)</span>}
+          {!loopCopy && <span className="sr-only">{m.home_testimonials_source_sr()}</span>}
         </div>
       </PaperSticker>
     </a>
@@ -118,8 +119,11 @@ export function LandingTestimonials({
     <section ref={sectionRef} id="testimonials" tabIndex={-1} aria-labelledby="testimonials-heading" className={styles.section}>
       <div className={styles.container}>
         <div className={styles.intro}>
-          <h2 id="testimonials-heading">What people say about <HandAccent>Alook</HandAccent></h2>
-          <p>From the community, in their own words.</p>
+          <h2 id="testimonials-heading">
+            {m.home_testimonials_heading_prefix()}
+            <HandAccent>{m.brand_name()}</HandAccent>
+          </h2>
+          <p>{m.home_testimonials_subline()}</p>
         </div>
       </div>
       <div ref={wallRef} data-motion-paused={isPlaying ? undefined : "true"} className={`${styles.wall} scrollbar-none`}>

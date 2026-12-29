@@ -56,30 +56,51 @@ function collectPublicFiles(target: string, files: string[] = []): string[] {
   return files
 }
 
-function extractStaticText(expr: ts.Expression): string | undefined {
+const MESSAGES_EN_PATH = resolve(REPO_ROOT, "src/web/messages/en.json")
+
+function loadMessageCatalog(): Readonly<Record<string, string>> {
+  const raw = JSON.parse(readFileSync(MESSAGES_EN_PATH, "utf8")) as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== "$schema" && typeof v === "string") out[k] = v
+  }
+  return out
+}
+
+function extractStaticText(expr: ts.Expression, messages?: Readonly<Record<string, string>>): string | undefined {
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text
   if (ts.isTemplateExpression(expr)) {
     const tail = expr.templateSpans[expr.templateSpans.length - 1]?.literal.text ?? ""
     return tail ? `\${expr}${tail}` : undefined
   }
-  if (ts.isParenthesizedExpression(expr)) return extractStaticText(expr.expression)
+  if (ts.isParenthesizedExpression(expr)) return extractStaticText(expr.expression, messages)
+  if (
+    messages
+    && ts.isCallExpression(expr)
+    && ts.isPropertyAccessExpression(expr.expression)
+    && ts.isIdentifier(expr.expression.expression)
+    && expr.expression.expression.text === "m"
+  ) {
+    const value = messages[expr.expression.name.text]
+    if (typeof value === "string") return value
+  }
   return undefined
 }
 
-function extractJsxText(children: ts.NodeArray<ts.JsxChild>): string {
+function extractJsxText(children: ts.NodeArray<ts.JsxChild>, messages?: Readonly<Record<string, string>>): string {
   const parts: string[] = []
   for (const child of children) {
     if (ts.isJsxText(child)) {
       const text = child.text.replace(/\s+/g, " ")
       if (text.trim()) parts.push(text)
     } else if (ts.isJsxElement(child)) {
-      const nested = extractJsxText(child.children)
+      const nested = extractJsxText(child.children, messages)
       if (nested) parts.push(nested)
     } else if (ts.isJsxFragment(child)) {
-      const nested = extractJsxText(child.children)
+      const nested = extractJsxText(child.children, messages)
       if (nested) parts.push(nested)
     } else if (ts.isJsxExpression(child) && child.expression) {
-      const lit = extractStaticText(child.expression)
+      const lit = extractStaticText(child.expression, messages)
       if (lit !== undefined) parts.push(lit)
       else parts.push("${expr}")
     }
@@ -92,7 +113,11 @@ function getPropertyName(name: ts.PropertyName): string | undefined {
   return undefined
 }
 
-function findTrailingHeadingPeriodViolations(filePath: string, content: string): string[] {
+function findTrailingHeadingPeriodViolations(
+  filePath: string,
+  content: string,
+  messages?: Readonly<Record<string, string>>,
+): string[] {
   const sf = ts.createSourceFile(
     filePath,
     content,
@@ -107,7 +132,7 @@ function findTrailingHeadingPeriodViolations(filePath: string, content: string):
   }
 
   const checkHeadingValue = (node: ts.Node, label: string, expr: ts.Expression): void => {
-    const staticText = extractStaticText(expr)
+    const staticText = extractStaticText(expr, messages)
     if (staticText && hasForbiddenTrailingPeriod(staticText)) {
       report(node, label, staticText)
     }
@@ -117,7 +142,7 @@ function findTrailingHeadingPeriodViolations(filePath: string, content: string):
     if (ts.isJsxElement(node)) {
       const tag = node.openingElement.tagName.getText(sf)
       if (HEADING_TAGS.has(tag)) {
-        const text = extractJsxText(node.children)
+        const text = extractJsxText(node.children, messages)
         if (hasForbiddenTrailingPeriod(text)) report(node, `<${tag}>`, text)
       }
     } else if (ts.isPropertyAssignment(node)) {
@@ -152,8 +177,9 @@ describe("public pages no trailing heading period contract", () => {
     const relPaths = files.map((file) => relative(REPO_ROOT, file).replaceAll("\\", "/"))
     expect(files.length).toBeGreaterThan(0)
 
+    const messages = loadMessageCatalog()
     const violations = files.flatMap((file, i) =>
-      findTrailingHeadingPeriodViolations(relPaths[i], readFileSync(file, "utf8")),
+      findTrailingHeadingPeriodViolations(relPaths[i], readFileSync(file, "utf8"), messages),
     )
 
     const changelogPath = resolve(REPO_ROOT, "src/web/src/lib/changelog.json")
@@ -212,5 +238,25 @@ describe("public pages no trailing heading period contract", () => {
       }
     `)
     expect(good).toEqual([])
+
+    const paraglideBad = findTrailingHeadingPeriodViolations(
+      "synthetic-paraglide.tsx",
+      `
+        export const View = () => <h2>{m.bad_title()}</h2>
+        export const LANDING_VALUES = [{ title: m.bad_value() }]
+      `,
+      { bad_title: "Ship faster.", bad_value: "Own your work." },
+    )
+    expect(paraglideBad).toHaveLength(2)
+
+    const paraglideGood = findTrailingHeadingPeriodViolations(
+      "synthetic-paraglide-good.tsx",
+      `
+        export const View = () => <h2>{m.good_title()}</h2>
+        export const LANDING_VALUES = [{ title: m.good_value() }]
+      `,
+      { good_title: "Ship faster", good_value: "Own your work" },
+    )
+    expect(paraglideGood).toEqual([])
   })
 })

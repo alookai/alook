@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useLandingShellBotAnnotation } from "@/hooks/home/use-landing-shell-bot-annotation"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import styles from "./landing-interactive-demo-frame.module.css"
@@ -50,8 +51,12 @@ export function LandingShellBotAnnotation({
         <path className={styles.botAnnotationArrowHead} pathLength={1} d={headD} />
       </svg>
       <div ref={labelRef} className={styles.botAnnotationLabel} style={{ left: `${labelLeft.toFixed(1)}px`, top: `${labelTop.toFixed(1)}px` }}>
-        <span className={styles.botAnnotationTitle}>Alli is your<br />local agent!</span>
-        <span className={styles.botAnnotationHint}>click to inspect</span>
+        <span className={styles.botAnnotationTitle}>
+          {m.home_demo_annotation_line1()}
+          <br />
+          {m.home_demo_annotation_line2()}
+        </span>
+        <span className={styles.botAnnotationHint}>{m.home_demo_annotation_hint()}</span>
       </div>
     </div>
   )

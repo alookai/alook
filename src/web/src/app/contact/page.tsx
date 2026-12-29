@@ -31,7 +31,7 @@ export default function ContactPage() {
           className={`${landing.closingCta} ${styles.sheet}`}
           aria-labelledby="contact-heading"
         >
-          <p className={styles.kicker}>{m.contact_kicker()}</p>
+          <p className={styles.kicker}>{m.nav_contact()}</p>
           <h1 id="contact-heading">
             {m.contact_heading_prefix()}
             <HandAccent>{m.contact_heading_accent()}</HandAccent>

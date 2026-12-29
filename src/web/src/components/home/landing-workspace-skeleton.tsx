@@ -1,9 +1,10 @@
+import * as m from "#paraglide/messages"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import styles from "./landing-interactive-shell.module.css"
 
 export function LandingWorkspaceSkeleton() {
-  return <div className={styles.workspaceSkeleton} role="status" aria-label="Loading Alook workspace">
+  return <div className={styles.workspaceSkeleton} role="status" aria-label={m.home_demo_loading_aria()}>
     <SkeletonGroup className={styles.skeletonLayout} aria-hidden="true">
       <div className={styles.skeletonRail}>
         <div className={styles.skeletonRailTop}>

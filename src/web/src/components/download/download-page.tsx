@@ -61,7 +61,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
         <div className={styles.heroCopy}>
           <p className={styles.eyebrow}>{m.download_hero_eyebrow()}</p>
           <h1 id="download-heading">
-            {m.download_hero_heading_prefix()}
+            {m.nav_download()}{" "}
             <HandAccent>{m.brand_name()}</HandAccent>{" "}
             <br />
             {m.download_hero_heading_suffix()}

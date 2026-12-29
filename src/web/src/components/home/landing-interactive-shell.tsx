@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
+import * as m from "#paraglide/messages"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
@@ -285,7 +286,12 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
     ? undefined
     : resolveCommunityUserBarClearancePx(breakpoint)
 
-  return <CommunityShellLayout breakpoint={breakpoint} surface={surface} testId="landing-interactive-shell" label="Alook workspace"
+  return (
+    <CommunityShellLayout
+      breakpoint={breakpoint}
+      surface={surface}
+      testId="landing-interactive-shell"
+      label={m.home_demo_workspace_title()}
     shellThemeScope={shellThemeScope} serverThemeScope={activeServerThemeScope} userBarClearancePx={userBarClearancePx}
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]}
       view={homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId}
@@ -326,7 +332,64 @@ function InteractiveShell({ shellThemeScope, serverThemeMap }: { shellThemeScope
       {profile && <ProfileCard key={profile.id} data={profileData(profile.id)} secondaryCard={DEMO_PROFILES.get(profile.id)?.kind === "bot" ? <LandingBotLog key={profile.id} botId={profile.id} /> : undefined} x={profile.x} y={profile.y} bp={breakpoint} onClose={() => setProfile(null)} canMessage={profile.id !== "demo-gus"}
         onMessage={(id, text) => { messagePerson(id); if (text.trim()) setMessages((items) => { const target = DEMO_DMS.find((item) => item.userId === id)?.id ?? `demo-dm-${id.slice(5)}`; return { ...items, [target]: [...(items[target] ?? []), { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", content: text, createdAt: new Date().toISOString() }] } }); setProfile(null) }}
         onOpenOwnerProfile={(owner) => setProfile({ ...profile, id: owner.id })} />}
-      <Sheet open={membersOpen} onOpenChange={setMembersOpen}><SheetContent><SheetHeader><SheetTitle>Members</SheetTitle></SheetHeader><MemberList members={activeMembers} onOpenProfile={openProfile} /></SheetContent></Sheet>
-      <Sheet open={!!thread} onOpenChange={(open) => { if (!open) setThread(null) }}><SheetContent className="flex flex-col p-0"><SheetHeader className="p-4"><SheetTitle>Thread</SheetTitle></SheetHeader>{thread && <ConversationFooterSlotProvider><MessageList channel="Thread" kind="thread" messages={[thread, ...(threadMessages[thread.id] ?? [])]} onOpenThread={() => {}} onOpenProfile={openProfile} viewerUserId="demo-gus" /><ConversationFooterShell><Composer channel="Thread" context="channel" members={members} sendContract="accepted" autoFocus={false} onAcceptSend={(text) => { if (!text.trim()) return false; setThreadMessages((items) => ({ ...items, [thread.id]: [...(items[thread.id] ?? []), { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", content: text, createdAt: new Date().toISOString() }] })); return true }} /></ConversationFooterShell></ConversationFooterSlotProvider>}</SheetContent></Sheet>
+      <Sheet open={membersOpen} onOpenChange={setMembersOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>{m.home_demo_members_title()}</SheetTitle>
+          </SheetHeader>
+          <MemberList members={activeMembers} onOpenProfile={openProfile} />
+        </SheetContent>
+      </Sheet>
+      <Sheet
+        open={!!thread}
+        onOpenChange={(open) => {
+          if (!open) setThread(null)
+        }}
+      >
+        <SheetContent className="flex flex-col p-0">
+          <SheetHeader className="p-4">
+            <SheetTitle>{m.home_demo_thread_title()}</SheetTitle>
+          </SheetHeader>
+          {thread && (
+            <ConversationFooterSlotProvider>
+              <MessageList
+                channel={m.home_demo_thread_title()}
+                kind="thread"
+                messages={[thread, ...(threadMessages[thread.id] ?? [])]}
+                onOpenThread={() => {}}
+                onOpenProfile={openProfile}
+                viewerUserId="demo-gus"
+              />
+              <ConversationFooterShell>
+                <Composer
+                  channel={m.home_demo_thread_title()}
+                  context="channel"
+                  members={members}
+                  sendContract="accepted"
+                  autoFocus={false}
+                  onAcceptSend={(text) => {
+                    if (!text.trim()) return false
+                    setThreadMessages((items) => ({
+                      ...items,
+                      [thread.id]: [
+                        ...(items[thread.id] ?? []),
+                        {
+                          id: crypto.randomUUID(),
+                          type: "chat",
+                          authorId: "demo-gus",
+                          content: text,
+                          createdAt: new Date().toISOString(),
+                        },
+                      ],
+                    }))
+                    return true
+                  }}
+                />
+              </ConversationFooterShell>
+            </ConversationFooterSlotProvider>
+          )}
+        </SheetContent>
+      </Sheet>
     </ThemeScopeProvider>} />
+  )
 }

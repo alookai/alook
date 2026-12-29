@@ -1,13 +1,14 @@
 "use client"
 
 import { useRef } from "react"
+import * as m from "#paraglide/messages"
 import { useDemoIframeReady } from "@/hooks/home/use-demo-iframe-ready"
 import { useViewportGate } from "@/hooks/use-viewport-gate"
 import { LandingWorkspaceSkeleton } from "./landing-workspace-skeleton"
 import styles from "./embedded-mock-shell.module.css"
 
 export function EmbeddedMockShell({
-  title = "Interactive Alook workspace",
+  title = m.home_demo_embedded_title(),
   caption,
   className,
 }: {

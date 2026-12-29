@@ -1,6 +1,7 @@
 "use client"
 
 import { lazy, Suspense, useState, type ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import styles from "./landing-page.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Card } from "@/components/ui/card"
@@ -8,7 +9,7 @@ import { serializeJsonLd } from "@/lib/seo/json-ld"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
 
 const FaqConnectMachineReplay = lazy(() => import("./faq-connect-machine-replay"))
-const CONNECT_REPLAY_QUESTION = "How do I get started with Alook?"
+const CONNECT_REPLAY_QUESTION = m.home_faq_get_started_q()
 
 export type LandingFaqItem = {
   question: string
@@ -83,9 +84,9 @@ export function HomepageFaq() {
   return (
     <FaqSectionFrame
       schemaJson={FAQ_PAGE_SCHEMA_JSON}
-      kicker="Alook, in plain terms"
-      heading={<>Questions, <HandAccent>answered</HandAccent></>}
-      description="What runs where, who stays in control, and how Alook fits beside the tools you already use."
+      kicker={m.home_faq_kicker()}
+      heading={<>{m.common_faq_heading_prefix()}<HandAccent>{m.common_faq_heading_accent()}</HandAccent></>}
+      description={m.home_faq_description()}
     >
       <HomepageFaqList />
     </FaqSectionFrame>
@@ -124,7 +125,7 @@ export function HomepageFaqList() {
                       <div
                         className="mb-8 aspect-1120/660 w-full rounded-lg border border-border bg-background/60"
                         role="status"
-                        aria-label="Loading Connect a machine replay"
+                        aria-label={m.home_faq_replay_loading_aria()}
                       />
                     }
                   >

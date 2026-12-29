@@ -24,7 +24,9 @@ export function SignInTermsNotice() {
       >
         {m.legal_terms_title()}
       </a>
-      {m.auth_terms_and()}
+      {" "}
+      {m.common_and()}
+      {" "}
       <a
         href="/privacy"
         target="_blank"

@@ -54,8 +54,62 @@ vi.mock("@/components/community/shell/user-bar/user-bar", () => ({
     </div>
   ),
 }))
-vi.mock("@/components/community/messages/composer/composer", () => ({ Composer: ({ onAcceptSend }: { onAcceptSend: (text: string) => boolean }) => <button onClick={() => onAcceptSend("A local test message")}>Send test message</button> }))
-vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: ({ onOpenProfile, messages, unreadCount, onJumpToPresent, typingUsers, onScrollRoot, newDividerBefore }: { onOpenProfile?: OpenProfile; newDividerBefore?: string; onScrollRoot?: (el: HTMLDivElement | null) => void; typingUsers?: string[]; messages: { id: string; content: string }[]; unreadCount?: number; onJumpToPresent?: () => void }) => <div ref={onScrollRoot} data-testid="mock-message-scroll"><button onClick={(event) => onOpenProfile?.("Alli", event, undefined, "demo-alli")}>Open Alli profile</button><span data-testid="new-divider">{newDividerBefore}</span><span data-testid="typing-names">{typingUsers?.join(", ")}</span>{messages.map((message) => <p key={message.id}>{message.content}</p>)}{(unreadCount ?? 0) > 0 && <button onClick={onJumpToPresent}>Catch up {unreadCount}</button>}</div> }))
+vi.mock("@/components/community/messages/composer/composer", () => ({
+  Composer: ({
+    channel,
+    onAcceptSend,
+  }: {
+    channel?: string
+    onAcceptSend: (text: string) => boolean
+  }) => (
+    <>
+      <button onClick={() => onAcceptSend("A local test message")}>
+        {channel === "Thread" ? "Send thread reply" : "Send test message"}
+      </button>
+      {channel === "Thread" && (
+        <button onClick={() => onAcceptSend("   ")}>Send empty thread reply</button>
+      )}
+    </>
+  ),
+}))
+vi.mock("@/components/community/messages/list/message-list", () => ({
+  MessageList: ({
+    onOpenProfile,
+    onOpenThread,
+    messages,
+    unreadCount,
+    onJumpToPresent,
+    typingUsers,
+    onScrollRoot,
+    newDividerBefore,
+  }: {
+    onOpenProfile?: OpenProfile
+    onOpenThread?: (id: string) => void
+    newDividerBefore?: string
+    onScrollRoot?: (el: HTMLDivElement | null) => void
+    typingUsers?: string[]
+    messages: { id: string; content: string }[]
+    unreadCount?: number
+    onJumpToPresent?: () => void
+  }) => (
+    <div ref={onScrollRoot} data-testid="mock-message-scroll">
+      <button onClick={(event) => onOpenProfile?.("Alli", event, undefined, "demo-alli")}>
+        Open Alli profile
+      </button>
+      {onOpenThread && messages[0] && (
+        <button onClick={() => onOpenThread(messages[0].id)}>Open first thread</button>
+      )}
+      <span data-testid="new-divider">{newDividerBefore}</span>
+      <span data-testid="typing-names">{typingUsers?.join(", ")}</span>
+      {messages.map((message) => (
+        <p key={message.id}>{message.content}</p>
+      ))}
+      {(unreadCount ?? 0) > 0 && (
+        <button onClick={onJumpToPresent}>Catch up {unreadCount}</button>
+      )}
+    </div>
+  ),
+}))
 
 beforeEach(() => { viewport.breakpoint = "desktop"; vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} }) })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -241,5 +295,19 @@ describe("interactive landing workspace", () => {
     await user.click(launchCrewRow)
     expect(screen.getByTestId("community-group-dm-header-count")).toHaveTextContent("4 / 32")
     expect(screen.getByText(DEMO_MESSAGES["demo-group-launch"]!.at(-1)!.content!)).toBeVisible()
+  })
+
+  it("opens the Thread sheet, sends a reply, ignores empty sends, and closes cleanly", async () => {
+    const user = setupUser()
+    render(<LandingInteractiveShell />)
+    await user.click(screen.getByRole("button", { name: "Open first thread" }))
+    expect(await screen.findByRole("heading", { name: "Thread" })).toBeVisible()
+    await user.click(screen.getByRole("button", { name: "Send empty thread reply" }))
+    await user.click(screen.getByRole("button", { name: "Send thread reply" }))
+    expect(await screen.findByText("A local test message")).toBeVisible()
+    const nestedThreadButtons = screen.getAllByRole("button", { name: "Open first thread" })
+    if (nestedThreadButtons[1]) await user.click(nestedThreadButtons[1])
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("heading", { name: "Thread" })).toBeNull()
   })
 })

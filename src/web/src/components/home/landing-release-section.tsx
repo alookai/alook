@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight, ChevronRight } from "lucide-react"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { HandAccent } from "@/components/brand/hand-accent"
@@ -149,25 +150,31 @@ function LandingReleaseHeatmap({
         <p className="m-0 inline-flex items-baseline gap-1.5 text-foreground">
           <span className={cn(heatmapStyles.countValue, "leading-none tabular-nums")}>{windowData.totalReleases}</span>
           <span className="text-sm font-medium leading-tight text-muted-foreground">
-            {windowData.totalReleases === 1 ? "release" : "releases"} in {dayCount}{"\u00A0"}days
+            {windowData.totalReleases === 1
+              ? m.home_release_count_in_days_one({ days: dayCount })
+              : m.home_release_count_in_days_other({ days: dayCount })}
           </span>
         </p>
         <span className="whitespace-nowrap font-mono text-xs leading-tight tabular-nums text-muted-foreground">
-          {windowData.activeDays}{"\u00A0"}active{"\u00A0"}{windowData.activeDays === 1 ? "day" : "days"}
+          {windowData.activeDays === 1
+            ? m.home_release_active_days_one({ count: windowData.activeDays })
+            : m.home_release_active_days_other({ count: windowData.activeDays })}
         </span>
       </div>
       <div className={heatmapStyles.bezel}>
         <div
           role="group"
-          aria-label={`Release activity over the past ${dayCount} days (${windowData.rangeLabel})`}
+          aria-label={m.home_release_heatmap_aria({ days: dayCount, range: windowData.rangeLabel })}
           className={heatmapStyles.grid}
         >
           {windowData.days.map((day, index) => {
             const isSelected = selectedDate === day.date
             const rangeText = day.versionRange ?? formatVersionRange(day.versions)
             const releaseText = day.count === 0
-              ? "No releases"
-              : `${day.count} ${day.count === 1 ? "release" : "releases"} (${rangeText})`
+              ? m.home_release_none_short()
+              : day.count === 1
+                ? m.home_release_day_count_range_one({ count: day.count, range: rangeText })
+                : m.home_release_day_count_range_other({ count: day.count, range: rangeText })
             return (
               <Button
                 key={day.date}
@@ -191,11 +198,11 @@ function LandingReleaseHeatmap({
       </div>
       <div className="mt-2 flex justify-end font-mono text-xs leading-tight text-muted-foreground" aria-hidden="true">
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span>Less</span>
+          <span>{m.home_release_legend_less()}</span>
           <span className="inline-flex items-center gap-1">
             {([0, 1, 2, 3] as const).map((lvl) => <span key={lvl} className={heatmapStyles.swatch} data-level={lvl} />)}
           </span>
-          <span>More</span>
+          <span>{m.home_release_legend_more()}</span>
         </span>
       </div>
     </div>
@@ -224,7 +231,11 @@ function ReleaseRow({ entry }: { entry: LandingReleaseEntry }) {
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2">
             <span className="font-medium">{leadTitle}</span>
-            {extraCount > 0 ? <span className="whitespace-nowrap text-muted-foreground"> +{extraCount} more</span> : null}
+            {extraCount > 0 ? (
+              <span className="whitespace-nowrap text-muted-foreground">
+                {` ${m.home_release_extra_highlights({ count: extraCount })}`}
+              </span>
+            ) : null}
           </span>
           <span className="mt-1 block font-mono text-xs text-muted-foreground tabular-nums sm:hidden">{entry.version}</span>
         </span>
@@ -313,7 +324,7 @@ export function LandingReleaseSection({
   return (
     <section
       ref={sectionRef}
-      aria-label="Recently shipped"
+      aria-label={m.home_release_section_aria()}
       data-testid="landing-release-section"
       className="bg-(--landing-section-bg) py-12"
       onKeyDown={(event) => {
@@ -323,9 +334,9 @@ export function LandingReleaseSection({
       <div className={containerClassName}>
         <div className={cn("grid gap-6 lg:grid-cols-12", heatmapStyles.sectionGrid)}>
           <div className="flex flex-col justify-start lg:col-span-5">
-            <p className="font-mono text-xs text-muted-foreground">Changelog</p>
+            <p className="font-mono text-xs text-muted-foreground">{m.nav_changelog()}</p>
             <h2 className={cn("mt-2 text-balance text-foreground", heatmapStyles.heading)}>
-              Recently <HandAccent>shipped</HandAccent>
+              {m.home_release_heading_prefix()}<HandAccent>{m.home_release_heading_accent()}</HandAccent>
             </h2>
             <LandingReleaseHeatmap
               windowData={windowData}
@@ -335,7 +346,7 @@ export function LandingReleaseSection({
             />
             <div className={cn("pt-6", heatmapStyles.ctaWrap)}>
               <p className="text-balance text-base font-medium leading-snug text-foreground">
-                We use Alook to ship Alook — and we ship a lot.
+                {m.home_release_tagline()}
               </p>
               <DocumentNavigationLink
                 href={isLoggedIn ? "/c/me" : "/sign-in"}
@@ -350,7 +361,7 @@ export function LandingReleaseSection({
                   )
                 }
               >
-                <span>{isLoggedIn ? "Open Alook" : "Ship with Alook"}</span>
+                <span>{isLoggedIn ? m.common_open_alook() : m.home_release_cta_ship()}</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </DocumentNavigationLink>
             </div>
@@ -364,8 +375,10 @@ export function LandingReleaseSection({
                     <span className="text-sm font-bold tracking-tight text-foreground">{selectedLabel}</span>
                     <span className="font-mono text-xs tabular-nums text-muted-foreground">
                       {selectedCount === 0
-                        ? "No releases"
-                        : `${selectedCount} ${selectedCount === 1 ? "release" : "releases"}`}
+                        ? m.home_release_none_short()
+                        : selectedCount === 1
+                          ? m.home_release_day_count_one({ count: selectedCount })
+                          : m.home_release_day_count_other({ count: selectedCount })}
                     </span>
                   </div>
                   <Button
@@ -375,7 +388,7 @@ export function LandingReleaseSection({
                     data-testid="landing-release-back-latest"
                     onClick={handleBackToLatest}
                   >
-                    Back to latest
+                    {m.home_release_back_latest()}
                   </Button>
                 </div>
                 {selectedEntries.length > 0 ? (
@@ -384,7 +397,7 @@ export function LandingReleaseSection({
                   </ul>
                 ) : needsFullEntries && loadFailed ? (
                   <div className="flex flex-wrap items-center gap-3 px-1 py-7 text-sm text-muted-foreground">
-                    <span>{`Couldn't load releases for ${selectedLabel}.`}</span>
+                    <span>{m.home_release_day_load_error({ date: selectedLabel })}</span>
                     <Button
                       type="button"
                       variant="ghost"
@@ -392,16 +405,16 @@ export function LandingReleaseSection({
                       data-testid="landing-release-retry"
                       onClick={warmEntries}
                     >
-                      Try again
+                      {m.common_action_try_again()}
                     </Button>
                   </div>
                 ) : needsFullEntries ? (
                   <p className="px-1 py-7 text-sm leading-relaxed text-muted-foreground">
-                    Loading releases…
+                    {m.home_release_loading()}
                   </p>
                 ) : (
                   <p className="px-1 py-7 text-sm leading-relaxed text-muted-foreground">
-                    No releases shipped on {selectedLabel}.
+                    {m.home_release_day_empty({ date: selectedLabel })}
                   </p>
                 )}
               </div>
@@ -427,11 +440,17 @@ export function LandingReleaseSection({
                             >
                               <span className="inline-flex items-baseline gap-2">
                                 <span className="font-mono text-sm font-bold tracking-tight text-foreground tabular-nums sm:text-base">{entry.version}</span>
-                                <span className="text-xs font-medium text-primary">Latest</span>
+                                <span className="text-xs font-medium text-primary">
+                                  {m.home_release_latest_badge()}
+                                </span>
                               </span>
                               <span className="mt-1 block text-base font-semibold leading-snug">
                                 <span>{leadTitle}</span>
-                                {extraCount > 0 ? <span className="whitespace-nowrap text-sm font-normal text-muted-foreground"> +{extraCount} more</span> : null}
+                                {extraCount > 0 ? (
+                                  <span className="whitespace-nowrap text-sm font-normal text-muted-foreground">
+                                    {` ${m.home_release_extra_highlights({ count: extraCount })}`}
+                                  </span>
+                                ) : null}
                               </span>
                             </Link>
                             <Link
@@ -441,7 +460,7 @@ export function LandingReleaseSection({
                               data-testid="landing-release-featured"
                               className={cn(buttonVariants({ variant: "outline", size: "sm" }), "shrink-0 gap-1.5")}
                             >
-                              <span>Try latest</span>
+                              <span>{m.home_release_try_latest()}</span>
                               <ArrowRight className="size-3.5" aria-hidden="true" />
                             </Link>
                           </div>
@@ -459,7 +478,7 @@ export function LandingReleaseSection({
               data-testid="landing-release-explore-more"
               className="group mt-6 -ml-3 inline-flex min-h-11 items-center gap-1.5 self-start rounded-lg px-3 text-sm font-medium text-primary transition-colors duration-150 hover:bg-accent/50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring motion-reduce:transition-none"
             >
-              <span>Explore more</span>
+              <span>{m.home_release_explore_more()}</span>
               <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
             </Link>
           </div>

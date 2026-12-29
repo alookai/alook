@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, type ComponentPropsWithRef } from "react"
+import * as m from "#paraglide/messages"
 import { LoaderCircle } from "lucide-react";
 
 export function DocumentNavigationLink({ children, className, onClick, ...props }: ComponentPropsWithRef<"a">) {
@@ -27,7 +28,18 @@ export function DocumentNavigationLink({ children, className, onClick, ...props 
         setPending(true)
       }}>
       <span className="contents" style={{ visibility: pending ? "hidden" : undefined }}>{children}</span>
-      {pending && <span className="absolute inset-0 flex items-center justify-center gap-2 tracking-normal whitespace-nowrap" role="status"><LoaderCircle aria-hidden="true" className="size-[1em] shrink-0 animate-spin motion-reduce:animate-none" />Opening…</span>}
+      {pending && (
+        <span
+          className="absolute inset-0 flex items-center justify-center gap-2 tracking-normal whitespace-nowrap"
+          role="status"
+        >
+          <LoaderCircle
+            aria-hidden="true"
+            className="size-[1em] shrink-0 animate-spin motion-reduce:animate-none"
+          />
+          <span>{m.common_state_opening()}</span>
+        </span>
+      )}
     </a>
   )
 }

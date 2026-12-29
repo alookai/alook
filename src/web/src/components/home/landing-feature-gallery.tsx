@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { buttonVariants } from "@/components/ui/button"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { StepSlide } from "@/components/ui/step-slide"
@@ -21,15 +22,89 @@ class FeatureSceneFallback extends Component<{ children: ReactNode; fallback: Re
 }
 
 const FeatureScene = lazy(() => import("./landing-feature-scene"))
-const features: { id: string; tab: string; title: string; accent: string; description: string; cta: string; secondaryLink?: { href: string; label: string }; scene: LandingScene }[] = [
-  { id: "product", description: "Bring teammates and their agents into one chat, so everyone works together.", title: "Chat with shared agents", accent: "shared agents", cta: "Share your agent", tab: "Collaboration", scene: "server" },
-  { id: "ownership", description: "Free for everyone, no extra token fees, and private details stay on your device.", title: "Run agents on your computer", accent: "your computer", cta: "Connect your agent", secondaryLink: { href: "/agents", label: "All 9 agents" }, tab: "Free and local", scene: "machine" },
-  { id: "reach", description: "Send a task from your phone and check the result while your agent works on your computer.", title: "Control your agent from anywhere", accent: "anywhere", cta: "Work anywhere", tab: "Remote control", scene: "server" },
-  { id: "identity", description: "Give your agent one profile across rooms, so everyone knows who they’re talking to.", title: "One agent, every room", accent: "every room", cta: "Invite your agent", tab: "Agent identity", scene: "identity" },
-  { id: "continuity", description: "Come back after a break without repeating yourself. Your agent remembers earlier chats and picks right back up.", title: "Continue earlier conversations", accent: "earlier conversations", cta: "Start a task", tab: "Memory", scene: "continuity" },
-  { id: "automation", description: "Just ask your agent to watch GitHub, Linear, Stripe, or Sentry for you.", title: "Agents jump in when things happen", accent: "things happen", cta: "Connect your tools", tab: "Automation", scene: "automation" },
-  { id: "schedules", description: "Ask your agent for daily check-ins or overnight tasks, and get results on time.", title: "Wake up to finished work", accent: "finished work", cta: "Schedule a task", tab: "Schedules", scene: "schedules" },
-  { id: "chat-apps", description: "Message your Alook agent from Slack, Telegram, Feishu, or WeChat whenever you’re away.", title: "Reach your agent from any chat", accent: "any chat", cta: "Connect a chat app", tab: "Slack & Telegram", scene: "chat-apps" },
+const features: {
+  id: string
+  tab: string
+  title: string
+  accent: string
+  description: string
+  cta: string
+  secondaryLink?: { href: string; label: string }
+  scene: LandingScene
+}[] = [
+  {
+    id: "product",
+    description: m.home_feature_product_desc(),
+    title: m.home_feature_product_title(),
+    accent: m.home_feature_product_accent(),
+    cta: m.home_feature_product_cta(),
+    tab: m.home_feature_product_tab(),
+    scene: "server",
+  },
+  {
+    id: "ownership",
+    description: m.home_feature_ownership_desc(),
+    title: m.home_feature_ownership_title(),
+    accent: m.home_feature_ownership_accent(),
+    cta: m.home_action_connect_agent(),
+    secondaryLink: { href: "/agents", label: m.home_feature_ownership_all_agents() },
+    tab: m.home_feature_ownership_tab(),
+    scene: "machine",
+  },
+  {
+    id: "reach",
+    description: m.home_feature_reach_desc(),
+    title: m.home_feature_reach_title(),
+    accent: m.home_feature_reach_accent(),
+    cta: m.home_feature_reach_cta(),
+    tab: m.home_feature_reach_tab(),
+    scene: "server",
+  },
+  {
+    id: "identity",
+    description: m.home_feature_identity_desc(),
+    title: m.home_feature_identity_title(),
+    accent: m.home_feature_identity_accent(),
+    cta: m.home_feature_identity_cta(),
+    tab: m.home_feature_identity_tab(),
+    scene: "identity",
+  },
+  {
+    id: "continuity",
+    description: m.home_feature_continuity_desc(),
+    title: m.home_feature_continuity_title(),
+    accent: m.home_feature_continuity_accent(),
+    cta: m.home_feature_continuity_cta(),
+    tab: m.home_feature_continuity_tab(),
+    scene: "continuity",
+  },
+  {
+    id: "automation",
+    description: m.home_feature_automation_desc(),
+    title: m.home_feature_automation_title(),
+    accent: m.home_feature_automation_accent(),
+    cta: m.home_feature_automation_cta(),
+    tab: m.home_feature_automation_tab(),
+    scene: "automation",
+  },
+  {
+    id: "schedules",
+    description: m.home_feature_schedules_desc(),
+    title: m.home_feature_schedules_title(),
+    accent: m.home_feature_schedules_accent(),
+    cta: m.home_feature_schedules_cta(),
+    tab: m.home_feature_schedules_tab(),
+    scene: "schedules",
+  },
+  {
+    id: "chat-apps",
+    description: m.home_feature_chat_apps_desc(),
+    title: m.home_feature_chat_apps_title(),
+    accent: m.home_feature_chat_apps_accent(),
+    cta: m.home_feature_chat_apps_cta(),
+    tab: m.home_feature_chat_apps_tab(),
+    scene: "chat-apps",
+  },
 ]
 
 export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
@@ -150,7 +225,12 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
     setSelected(index)
   }
 
-  return <section ref={gallerySection} id="product" className={`${styles.section} ${current.id === "ownership" ? styles.dark : ""}`} aria-label="Explore Alook features"
+  return (
+    <section
+      ref={gallerySection}
+      id="product"
+      className={`${styles.section} ${current.id === "ownership" ? styles.dark : ""}`}
+      aria-label={m.home_features_section_aria()}
     onMouseEnter={() => { setNearViewport(true); setHovered(true) }} onMouseLeave={() => setHovered(false)}
     onFocusCapture={() => { setNearViewport(true); setFocused(true) }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
     <div className={styles.container} data-testid={publicTid.landingMainContainer}>
@@ -198,7 +278,10 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
               suppressClick.current = false
             }
           }}>
-          <TabsList deferIndicator={!nearViewport} className="w-max max-w-none flex-nowrap" aria-label="Features"
+          <TabsList
+            deferIndicator={!nearViewport}
+            className="w-max max-w-none flex-nowrap"
+            aria-label={m.home_features_tabs_aria()}
             // Arrow keys, Home and End select the tab they move focus to (DESIGN.md). Not
             // activateOnFocus: a mouse press that starts a tray drag must not change the tab.
             onKeyDown={event => { keyboardMove.current = ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) }}>
@@ -246,6 +329,7 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
       </StepSlide>
     </div>
   </section>
+  )
 }
 
 function SceneReady({ onReady, children }: { onReady: (ready: boolean) => void; children: ReactNode }) {
@@ -254,15 +338,15 @@ function SceneReady({ onReady, children }: { onReady: (ready: boolean) => void; 
 }
 
 const FEATURE_POSTER_ALT: Record<LandingScene, string> = {
-  server: "Alook shared workspace channel with teammates and local AI agents collaborating in one thread",
-  machine: "Alook Machines screen connecting a local computer and AI agents",
-  identity: "Alook agent profile card showing a persistent handle, bio, and status across rooms",
-  continuity: "Alook channel thread where an agent recalls earlier context to continue a task",
-  provider: "Alook AI agent selector connecting local tools like Claude Code, Codex, and Cursor",
-  spaces: "Alook server and channel list organizing team projects, forums, and direct messages",
-  automation: "Alook triggers sheet connecting GitHub, Linear, Stripe, and Sentry events directly into a team channel",
-  schedules: "Alook schedule agenda showing daily check-ins and overnight agent tasks with completed results",
-  "chat-apps": "Alook messaging bridge connecting Slack, Telegram, Feishu, and WeChat to an agent with shared memory",
+  server: m.home_poster_alt_server(),
+  machine: m.home_poster_alt_machine(),
+  identity: m.home_poster_alt_identity(),
+  continuity: m.home_poster_alt_continuity(),
+  provider: m.home_poster_alt_provider(),
+  spaces: m.home_poster_alt_spaces(),
+  automation: m.home_poster_alt_automation(),
+  schedules: m.home_poster_alt_schedules(),
+  "chat-apps": m.home_poster_alt_chat_apps(),
 }
 
 function FeaturePoster({ scene }: { scene: LandingScene }) {

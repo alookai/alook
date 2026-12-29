@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef, type CSSProperties, type ReactNode, type RefObject } from "react"
+import * as m from "#paraglide/messages"
 import { useTheme } from "next-themes"
 import { useElementScale } from "@/hooks/use-element-scale"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -76,7 +77,7 @@ export function LandingReachFrame({
       data-testid="landing-reach-motion"
       data-beat={beat}
       role="img"
-      aria-label="The same Alook room updating on desktop and mobile"
+      aria-label={m.home_reach_frame_aria()}
     >
       <div className={styles.canvas} style={{ "--reach-scale": scale } as CSSProperties}>
         <div className={styles.desktopShell} data-slot="laptop-mockup-card" data-variant="starlight" data-testid="landing-laptop-mockup">
