@@ -12,14 +12,13 @@ import {
   clearAgentCloneEventMaps,
   clearCloneTokenCounter,
   clearEntryTimers,
-  consumeCloneRateLimitRecovery,
   emitCloneTurnEnd,
   handleCloneSessionEvent,
   isCloneEntryWorking,
   type ActiveCloneEntry,
   type CloneEventHost,
 } from "./runtime-events.js";
-import { tryActiveAccountId, usesManagedAccountPool } from "../accounts/account-env.js";
+import { tryActiveAccountId } from "../accounts/account-env.js";
 import { isCloneAccountMismatch } from "./jsonl-log.js";
 import { LocalClonesError, type LocalCloneRecord, type LocalClonesStore } from "./store.js";
 import {
@@ -104,6 +103,7 @@ export interface CloneLifecycleHost {
   readonly clearEpochs: Map<string, number>;
   readonly inactivityDeleteMs: number;
   readonly maxLifetimeMs: number;
+  readonly accountRolloverGraceMs?: number;
   readonly eventHost: CloneEventHost;
   isClosing: () => boolean;
   entryKey: (agentId: string, handle: string) => string;
@@ -424,6 +424,17 @@ export async function wakeOrCreateSidechatCloneInHost(
   return true;
 }
 
+export function resolveCloneEffectiveBackend(
+  clone: LocalCloneRecord,
+  main: MainAgentCloneContext,
+): { backendId: string | undefined; hasCustomEndpoint: boolean } {
+  const backendId = clone.override?.backendId ?? main.backendId;
+  const hasCustomEndpoint = Boolean(
+    main.hasCustomEndpoint && (!clone.override || clone.override.backendId === main.backendId),
+  );
+  return { backendId, hasCustomEndpoint };
+}
+
 export async function launchCloneSession(
   host: CloneLifecycleHost,
   params: {
@@ -479,10 +490,8 @@ export async function launchCloneSession(
       },
     });
 
-    const effectiveBackendId = record.override?.backendId ?? main.backendId;
-    const effectiveHasCustomEndpoint = Boolean(
-      main.hasCustomEndpoint && (!record.override || record.override.backendId === main.backendId),
-    );
+    const { backendId: effectiveBackendId, hasCustomEndpoint: effectiveHasCustomEndpoint } =
+      resolveCloneEffectiveBackend(record, main);
     const preLaunchAccountId = effectiveBackendId
       ? tryActiveAccountId(
           host.activeAccountIdFor,
@@ -856,83 +865,6 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
     }
     host.onClonesChanged?.(agentId);
   }
-}
-
-export interface CloneRolloverResult {
-  rolledOver: number;
-  deferred: number;
-  recovered: number;
-}
-
-function hibernateEntryForRollover(
-  host: CloneLifecycleHost,
-  entry: ActiveCloneEntry,
-  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
-  forceRewake = false,
-): void {
-  entry.pendingAccountRollover = false;
-  entry.discardTokenReminder = true;
-  const shouldRewake = entry.dirty || forceRewake;
-  host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
-  clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
-  void hibernateEntry(entry).then(() => {
-    if (shouldRewake && !host.isClosing() && host.store.getClone(entry.agentId, entry.handle)) {
-      host.wakeClone(entry.agentId, entry.handle);
-    }
-  });
-}
-
-export function rolloverIdleCloneSessions(
-  host: CloneLifecycleHost,
-  backends: readonly BuiltinBackendId[],
-  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
-): CloneRolloverResult {
-  if (host.isClosing() || backends.length === 0) return { rolledOver: 0, deferred: 0, recovered: 0 };
-  const targets = new Set<string>(backends);
-  let rolledOver = 0;
-  let deferred = 0;
-  let recovered = 0;
-  for (const entry of [...host.entries.values()]) {
-    const bid = entry.backendId ?? undefined;
-    if (entry.stopping || !usesManagedAccountPool(bid, targets, null, entry.hasCustomEndpoint)) continue;
-    if (entry.steeringInFlight || isCloneEntryWorking(entry)) {
-      entry.pendingAccountRollover = true;
-      deferred += 1;
-      continue;
-    }
-    const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
-    if (recover) recovered += 1;
-    hibernateEntryForRollover(host, entry, hibernateEntry, recover);
-    rolledOver += 1;
-  }
-  const now = Date.now();
-  for (const [key, rec] of [...(host.eventHost.rateLimitRecovery?.entries() ?? [])]) {
-    if (rec.phase !== "pending_switch" || host.entries.has(key)) continue;
-    if (!usesManagedAccountPool(rec.backendId, targets, null, rec.hasCustomEndpoint)) continue;
-    const clone = host.store.getClone(rec.agentId, rec.handle);
-    const expiryAt = clone ? computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs) : null;
-    if (!clone || !host.resolveMainAgent(rec.agentId) || (expiryAt !== null && now >= expiryAt)) {
-      host.eventHost.rateLimitRecovery?.delete(key);
-      continue;
-    }
-    rec.phase = "pending_prompt";
-    host.store.setCloneExternalSessionId(rec.agentId, rec.handle, null);
-    clearCloneTokenCounter(host.eventHost, rec.agentId, rec.handle);
-    host.wakeClone(rec.agentId, rec.handle);
-    recovered += 1;
-  }
-  return { rolledOver, deferred, recovered };
-}
-
-export function handleCloneIdleRollover(
-  host: CloneLifecycleHost,
-  entry: ActiveCloneEntry,
-  hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
-): boolean {
-  if (!entry.pendingAccountRollover) return false;
-  const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
-  hibernateEntryForRollover(host, entry, hibernateEntry, recover);
-  return true;
 }
 
 export async function wipeAgentInHost(

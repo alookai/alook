@@ -15,6 +15,7 @@ import {
   recoveryEffects,
   sessionBlocksIdleCleanup,
   syncExecutionProjection,
+  syncRecoveryAttempted,
 } from "./policy-state-helpers.js";
 
 export function onQueueDelivery(
@@ -186,6 +187,7 @@ export function onRuntimeConfigApplied(
     || agent.inbox.length === 0
   ) return { state, effects: [] };
   const messages = drainInbox(agent);
+  syncRecoveryAttempted(agent, messages);
   agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
   return commit(state, agent, messages.map((message) => ({
     type: "send" as const,

@@ -177,8 +177,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       if (stopping) return;
       const backends = poolToBackends(pool);
       for (const b of backends) telemetryRef?.applyAccountSwitchedQuota(b, cachedObservation);
-      const clones = localClonesRef?.runtime.rolloverIdleSessions(backends);
-      const bots = await managerRef?.rolloverBackendSessions(backends, { immediate: reason === "auto_rate_limit" });
+      const rolloverOpts = { immediate: reason === "auto_rate_limit" };
+      const clones = localClonesRef?.runtime.rolloverIdleSessions(backends, rolloverOpts);
+      const bots = await managerRef?.rolloverBackendSessions(backends, rolloverOpts);
       log.info("account_switched", {
         pool, reason, immediateBots: bots?.immediate ?? 0,
         deferredBots: bots?.deferred ?? 0, recoveredClones: clones?.recovered ?? 0,
@@ -406,13 +407,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         hasWorkingClones: localClonesRef?.runtime.hasWorkingClones(agentId) ?? false,
       };
     },
-    deliver: (agentId, message) => (
-      !botSync.hasBot(agentId)
-        ? false
-        : hasLiveOrStartingSession(managerRef, agentId)
-          ? deliverToRegisteredAgent(managerRef!, agentId, message)
-          : recovery.deliverLocalMessage(agentId, message)
-    ),
+    deliver: (agentId, message) => {
+      if (!botSync.hasBot(agentId)) return false;
+      const ephemeralMsg = { ...message, ephemeral: true };
+      return hasLiveOrStartingSession(managerRef, agentId)
+        ? deliverToRegisteredAgent(managerRef!, agentId, ephemeralMsg)
+        : recovery.deliverLocalMessage(agentId, ephemeralMsg);
+    },
     onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
     onLog: (level, msg, fields) => log[level](msg, fields),
     ...opts.runningLivenessClock,

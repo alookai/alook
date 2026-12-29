@@ -56,6 +56,7 @@ export interface CloneManagedSession {
   readonly midTurnDelivery?: "steer" | "safe_boundary_queue" | "next_turn_queue";
   onEvent(listener: (event: CloneSessionEvent) => void): () => void;
   send(input: { text: string; steer?: boolean }): Promise<void | { delivered: boolean; commandId?: string }>;
+  interrupt?(reason: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -533,6 +534,13 @@ export function adaptDaemonSessionForClone(
       started = true;
       return { delivered: true };
     },
+    ...(typeof session.interrupt === "function"
+      ? {
+          async interrupt(reason: string) {
+            await session.interrupt({ requestId: randomUUID(), reason });
+          },
+        }
+      : {}),
     async close() {
       try {
         await session.stop({ reason: "owner_request", forceAfterMs: 2_000 });

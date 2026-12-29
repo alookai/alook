@@ -819,6 +819,14 @@ export class LocalClonesStore {
     return state ? this.collectUnreadEntries(state, memberHandle, isMain, true).length > 0 : false;
   }
 
+  hasUndeliveredForClone(agentId: string, cloneHandle: string): boolean {
+    const state = this.agents.get(agentId);
+    if (!state) return false;
+    const cloud = state.cloudUnread.get(memberKey(cloneHandle, false));
+    return this.collectUnreadEntries(state, cloneHandle, false, false).length > 0
+      || Boolean(cloud && cloud.latestSeq > cloud.admittedSeq);
+  }
+
   checkAlignment(
     agentId: string,
     memberHandle: string,
@@ -983,13 +991,9 @@ export class LocalClonesStore {
       pendingOwnerDmDeletesFilePath(this.stateDir, agentId),
     ];
     this.agents.delete(agentId);
-    for (const file of paths) {
-      try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
-    }
+    for (const file of paths) { try { fs.rmSync(file, { force: true }); } catch {} }
   }
 
   /** Clears in-memory active clones on daemon shutdown while keeping persisted JSONL histories intact. */
-  closeAll(): void {
-    this.agents.clear();
-  }
+  closeAll(): void { this.agents.clear(); }
 }

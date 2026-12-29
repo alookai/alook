@@ -317,7 +317,7 @@ export function createDaemonLocalCloneRuntime(
     async onBotCommand(agentId: string, command: BotCloneCommand): Promise<void> {
       switch (command) {
         case "stop":
-          await runtime.hibernateAgentClones(agentId);
+          await runtime.hibernateAgentClones(agentId, { clearRecovery: true });
           return;
         case "model_switch":
           await runtime.hibernateAgentClones(agentId, { skipPinned: true });

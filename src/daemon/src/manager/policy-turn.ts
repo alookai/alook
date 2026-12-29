@@ -17,6 +17,7 @@ import {
   sameIdentity,
   sessionBlocksIdleCleanup,
   syncExecutionProjection,
+  syncRecoveryAttempted,
 } from "./policy-state-helpers.js";
 
 export function onSessionActivity(
@@ -239,6 +240,7 @@ export function onTurnCompleted(
     : [{ type: "clear_stall_recovery", agentId, sessionId: clearedStallSessionId }];
   if (agent.status === "running" && agent.inbox.length > 0 && !agent.resetting) {
     const messages = drainInbox(agent);
+    syncRecoveryAttempted(agent, messages);
     agent.pendingRealWork = hasRealWork(messages);
     return commit(state, agent, [
       ...clearEffects,

@@ -71,7 +71,10 @@ export class AgentProcessManager {
   private readonly appliedRuntimeConfigs = new Map<string, RuntimeConfig>();
   private readonly pendingRuntimeConfigUpdates = new Map<string, RuntimeConfig>();
   private readonly pendingAccountRollover = new Set<string>();
-  private readonly accountRolloverTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly accountRolloverTimers = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; deadlineAt: number }
+  >();
   private readonly runtimeConfigApplyRunning = new Set<string>();
   private readonly resumeSessions = new Map<string, string>();
   private readonly launchIds = new Map<string, string>();

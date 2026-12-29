@@ -40,6 +40,13 @@ export function hasRealWork(messages: readonly AgentMsg[]): boolean {
   return messages.some((message) => !message.memoryMaintenance);
 }
 
+export function syncRecoveryAttempted(agent: AgentState, messages: readonly AgentMsg[]): void {
+  const nonEphemeral = messages.filter((m) => !m.ephemeral);
+  if (nonEphemeral.length > 0) {
+    agent.recoveryAttempted = nonEphemeral.every((m) => m.recovery === true);
+  }
+}
+
 export function freshAgent(agentId: string): AgentState {
   return {
     agentId,

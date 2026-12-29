@@ -192,14 +192,14 @@ export function clearInMemoryRolloverSession(host: ManagerRuntimeHost, agentId: 
 }
 
 export function clearAccountRolloverTimer(host: ManagerRuntimeHost, agentId: string): void {
-  const timer = host.accountRolloverTimers.get(agentId);
-  if (!timer) return;
-  clearTimeout(timer);
+  const armed = host.accountRolloverTimers.get(agentId);
+  if (!armed) return;
+  clearTimeout(armed.timer);
   host.accountRolloverTimers.delete(agentId);
 }
 
 export function clearAllAccountRolloverTimers(host: ManagerRuntimeHost): void {
-  for (const timer of host.accountRolloverTimers.values()) clearTimeout(timer);
+  for (const armed of host.accountRolloverTimers.values()) clearTimeout(armed.timer);
   host.accountRolloverTimers.clear();
 }
 
@@ -239,7 +239,7 @@ export function enqueueAccountSwitchRecoveryIfIdle(
   const agent = host.state.agents[agentId];
   if (!agent || agent.recoveryAttempted) return;
   const hasQueued = hasQueuedAlready
-    || agent.inbox.length > 0
+    || agent.inbox.some((m) => !m.ephemeral)
     || agent.pendingAdmissions.some((entry) => entry.requeueOnFailure);
   if (!hasQueued) {
     host.enqueueRewake(agentId, interruptedTurnMessage(agentId, "account_switch", host.now()));
@@ -288,17 +288,21 @@ export function scheduleBusyAccountRollover(
   session: DaemonAgentSession,
   options?: RolloverBackendSessionsOptions,
 ): void {
-  clearAccountRolloverTimer(host, agentId);
   if (host.shuttingDown || host.sessions.get(agentId) !== session) return;
   const defaultDelay = options?.immediate
     ? Math.min(host.opts.accountRolloverGraceMs, ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS)
     : host.opts.accountRolloverGraceMs;
   const delayMs = Math.max(0, options?.graceMs ?? defaultDelay);
-  const timer = setTimeout(() => {
-    forceAccountRollover(host, agentId, session);
-  }, delayMs);
-  timer.unref?.();
-  host.accountRolloverTimers.set(agentId, timer);
+  const deadlineAt = host.now() + delayMs;
+  const existing = host.accountRolloverTimers.get(agentId);
+  if (!existing || deadlineAt < existing.deadlineAt) {
+    clearAccountRolloverTimer(host, agentId);
+    const timer = setTimeout(() => {
+      forceAccountRollover(host, agentId, session);
+    }, delayMs);
+    timer.unref?.();
+    host.accountRolloverTimers.set(agentId, { timer, deadlineAt });
+  }
   if (options?.immediate && typeof session.interrupt === "function") {
     try {
       void Promise.resolve(
