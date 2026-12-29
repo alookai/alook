@@ -120,7 +120,7 @@ describe("schedule client mapping", () => {
           sourceMessage: {
             id: "msg_revoked",
             accessible: false,
-            status: "no_access",
+            status: "inaccessible",
             ref: null,
             channelRef: null,
             seq: null,

@@ -10,6 +10,7 @@ import { requestNativeBack } from "@/components/ui/native-back-layer"
 import {
   clearMermaidSvgCache,
   MESSAGE_BLOCK_EXPANDED_STORAGE_KEY,
+  useMermaidDiagram,
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { sanitizeMermaidSvg } from "@/lib/mermaid-svg-sanitizer"
@@ -1568,5 +1569,32 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
       expect(btn.className).not.toContain("focus-visible:bg-white/10")
     }
     view.unmount()
+  })
+
+  it("returns plain-language diagram errors when Mermaid plugin is missing or rejects", async () => {
+    function MermaidProbe({ plugin }: { plugin: DiagramPlugin | undefined }) {
+      const { error } = useMermaidDiagram(plugin, "graph LR\nA-->B")
+      return <div data-testid="mermaid-error">{error ?? ""}</div>
+    }
+
+    clearMermaidSvgCache()
+    const missing = renderCommunity(<MermaidProbe plugin={undefined} />)
+    expect(missing.getByTestId("mermaid-error")).toHaveTextContent("Diagrams aren't available right now.")
+    missing.unmount()
+
+    const failingPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: vi.fn(),
+        render: vi.fn().mockRejectedValue(new Error("syntax error")),
+      }),
+    } as unknown as DiagramPlugin
+    const failed = renderCommunity(<MermaidProbe plugin={failingPlugin} />)
+    await waitFor(() => {
+      expect(failed.getByTestId("mermaid-error")).toHaveTextContent("Couldn't display this diagram.")
+    })
+    failed.unmount()
   })
 })

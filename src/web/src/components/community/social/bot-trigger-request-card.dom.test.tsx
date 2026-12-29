@@ -1024,4 +1024,10 @@ describe("BotTriggerRequestCard", () => {
     fireEvent.click(screen.getByTestId(tid.botTriggerApprove))
     expect(screen.getByText("Check the details you entered and try again.")).toBeInTheDocument()
   })
+
+  it("shows computer setup hint for non-owners on approved email triggers", () => {
+    const approvedGmail = approvedPayload(gmailRequest({ requestId: "req-gmail-nonowner" }), "trig-gmail-1")
+    renderCard(approvedGmail, "msg-gmail-nonowner", "other-viewer")
+    expect(screen.getByText("Finish connecting Gmail from your computer.")).toBeInTheDocument()
+  })
 })

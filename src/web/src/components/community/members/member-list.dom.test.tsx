@@ -614,6 +614,7 @@ describe("MemberList deferred scroll-element attachment", () => {
               unitLabel: "Launch Crew",
               unitKind,
               onLeave: vi.fn(),
+              onRemove: vi.fn(),
             }}
           />
         </CurrentUserProvider>
