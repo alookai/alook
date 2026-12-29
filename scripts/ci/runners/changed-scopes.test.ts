@@ -875,10 +875,13 @@ describe("canonical execution plan", () => {
     for (const guardedPiiRouteFile of [
       "src/daemon/src/credentials/credential-proxy.ts",
       "src/daemon/src/credentials/proxy-attachment-transport.ts",
+      "src/daemon/src/credentials/proxy-body-helpers.ts",
       "src/daemon/src/credentials/route-policy.ts",
       "src/daemon/src/credentials/proxy-ack-rewrite.ts",
       "src/daemon/src/pii/proxy.ts",
       "src/daemon/src/pii/attachment-filter.ts",
+      "src/shared/src/community/slide-markdown.ts",
+      "src/shared/src/community/slide-theme-css.ts",
     ]) {
       const piiPlan = plan([guardedPiiRouteFile])
       expect(piiPlan.full, guardedPiiRouteFile).toBe(false)

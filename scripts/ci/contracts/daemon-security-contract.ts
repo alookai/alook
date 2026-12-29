@@ -1,11 +1,6 @@
 import ts from "typescript"
 import {
-  canonicalCallee,
-  collectImportAliases,
-  lineOf,
-  propName,
-  scriptKindFor,
-  unwrap,
+  canonicalCallee, collectImportAliases, lineOf, propName, scriptKindFor, unwrap,
 } from "./ast-scan-helpers"
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
@@ -27,19 +22,20 @@ export interface DaemonSecurityViolation {
 }
 
 const pushV = (
-  out: DaemonSecurityViolation[],
-  file: string,
-  sf: ts.SourceFile,
-  node: ts.Node | null,
-  rule: DaemonSecurityRule,
-  detail: string,
+  out: DaemonSecurityViolation[], file: string, sf: ts.SourceFile,
+  node: ts.Node | null, rule: DaemonSecurityRule, detail: string,
 ) => out.push({ file, line: node ? lineOf(sf, node) : 1, rule, detail })
 
-const calleeName = (expr: ts.Expression): string | null => {
+const EMPTY_ALIASES: ReadonlyMap<string, string> = new Map()
+const calleeName = (expr: ts.Expression): string | null => canonicalCallee(expr, EMPTY_ALIASES)
+const isIdent = (expr: ts.Expression, name: string): boolean => {
   const u = unwrap(expr)
-  return ts.isIdentifier(u) ? u.text : ts.isPropertyAccessExpression(u) ? u.name.text : null
+  return ts.isIdentifier(u) && u.text === name
 }
-
+const isMemberExpr = (expr: ts.Expression, obj: string, prop: string): boolean => {
+  const u = unwrap(expr)
+  return ts.isPropertyAccessExpression(u) && u.name.text === prop && isIdent(u.expression, obj)
+}
 const parseSource = (relPath: string, source: string) =>
   ts.createSourceFile(relPath, source, ts.ScriptTarget.Latest, true, scriptKindFor(relPath))
 
@@ -49,6 +45,15 @@ function walkAst(root: ts.Node, fn: (node: ts.Node) => boolean | void): void {
     ts.forEachChild(node, visit)
   }
   visit(root)
+}
+
+function walkWithLoop(root: ts.Node, fn: (node: ts.Node, inLoop: boolean) => void): void {
+  const visit = (node: ts.Node, inLoop: boolean) => {
+    fn(node, inLoop)
+    const next = inLoop || ts.isWhileStatement(node) || ts.isForStatement(node) || ts.isDoStatement(node)
+    ts.forEachChild(node, (c) => visit(c, next))
+  }
+  visit(root, false)
 }
 
 function findFunctionByName(sf: ts.SourceFile, targetName: string): ts.FunctionLikeDeclaration | null {
@@ -61,9 +66,7 @@ function findFunctionByName(sf: ts.SourceFile, targetName: string): ts.FunctionL
     }
     if (
       ts.isVariableDeclaration(node)
-      && ts.isIdentifier(node.name)
-      && node.name.text === targetName
-      && node.initializer
+      && ts.isIdentifier(node.name) && node.name.text === targetName && node.initializer
     ) {
       const init = unwrap(node.initializer)
       if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) found = init
@@ -115,50 +118,152 @@ function isModuleLoad(expr: ts.Expression, specs: ReadonlySet<string>): boolean 
     || (ts.isIdentifier(u.expression) && u.expression.text === "require")
 }
 
-function findLocalBinding(
+interface ModuleBindings { direct: Map<string, string>; namespaces: Set<string> }
+interface BindingLookupOpts {
+  specs?: ReadonlySet<string>
+  bindings?: ModuleBindings
+  allowPromises?: boolean
+  requireImmutable?: boolean
+}
+
+function bindingTargetMentions(node: ts.Node, name: string): boolean {
+  const u = ts.isExpression(node) ? unwrap(node) : node
+  if (ts.isIdentifier(u)) return u.text === name
+  if (ts.isObjectLiteralExpression(u)) {
+    return u.properties.some((p) =>
+      (ts.isShorthandPropertyAssignment(p) && p.name.text === name)
+      || (ts.isPropertyAssignment(p) && bindingTargetMentions(p.initializer, name))
+      || (ts.isSpreadAssignment(p) && bindingTargetMentions(p.expression, name)),
+    )
+  }
+  if (ts.isArrayLiteralExpression(u)) return u.elements.some((el) => bindingTargetMentions(el, name))
+  return false
+}
+
+const isAssignmentOp = (kind: ts.SyntaxKind) =>
+  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
+
+function isReassignedInScope(scope: ts.Node, name: string): boolean {
+  let mutated = false
+  walkAst(scope, (n) => {
+    if (mutated) return false
+    const isAssign = ts.isBinaryExpression(n)
+      && isAssignmentOp(n.operatorToken.kind)
+      && bindingTargetMentions(n.left, name)
+    const isIncDec = (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
+      && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)
+      && isIdent(n.operand, name)
+    const isForTarget = (ts.isForInStatement(n) || ts.isForOfStatement(n))
+      && !ts.isVariableDeclarationList(n.initializer) && bindingTargetMentions(n.initializer, name)
+    if (isAssign || isIncDec || isForTarget) {
+      mutated = true
+      return false
+    }
+  })
+  return mutated
+}
+
+function enclosingFunctionOrFile(node: ts.Node): ts.Node {
+  for (let cur: ts.Node | undefined = node; cur; cur = cur.parent) {
+    if (ts.isFunctionLike(cur) || ts.isSourceFile(cur)) return cur
+  }
+  return node
+}
+
+function walkPriorVarStmts(
   fromNode: ts.Node,
-  name: string,
-  dynSpecs?: ReadonlySet<string>,
-): { expr?: ts.Expression; imported?: string } | undefined {
+  fn: (stmt: ts.VariableStatement, block: ts.Block | ts.SourceFile) => boolean | void,
+): void {
   for (let cur: ts.Node | undefined = fromNode.parent; cur; cur = cur.parent) {
     if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue
     for (let i = cur.statements.length - 1; i >= 0; i -= 1) {
       const stmt = cur.statements[i]!
-      if (stmt.pos >= fromNode.pos || !ts.isVariableStatement(stmt)) continue
-      for (const decl of stmt.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name) && decl.name.text === name) {
-          return decl.initializer ? { expr: unwrap(decl.initializer) } : {}
-        }
-        if (
-          ts.isObjectBindingPattern(decl.name)
-          && decl.initializer
-          && dynSpecs
-          && isModuleLoad(decl.initializer, dynSpecs)
-        ) {
-          for (const el of decl.name.elements) {
-            if (ts.isIdentifier(el.name) && el.name.text === name) {
-              const orig = el.propertyName && ts.isIdentifier(el.propertyName)
-                ? el.propertyName.text
-                : el.name.text
-              return { imported: orig }
-            }
-          }
+      if (stmt.pos < fromNode.pos && ts.isVariableStatement(stmt) && fn(stmt, cur) === true) return
+    }
+  }
+}
+
+function collectAssignedExprs(fromNode: ts.Node, name: string): ts.Expression[] {
+  const out: ts.Expression[] = []
+  walkPriorVarStmts(fromNode, (stmt, cur) => {
+    const decl = stmt.declarationList.declarations.find((d) => ts.isIdentifier(d.name) && d.name.text === name)
+    if (!decl) return
+    if (decl.initializer) out.push(unwrap(decl.initializer))
+    const scope = (stmt.declarationList.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) !== 0
+      ? cur
+      : enclosingFunctionOrFile(cur)
+    walkAst(scope, (n) => {
+      if (ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, name)) {
+        out.push(unwrap(n.right))
+      }
+    })
+    return true
+  })
+  return out
+}
+
+function isModuleNamespaceExpr(
+  expr: ts.Expression,
+  fromNode: ts.Node,
+  bindings: ModuleBindings,
+  specs: ReadonlySet<string>,
+  allowPromises: boolean,
+  depth = 0,
+): boolean {
+  if (depth > 3) return false
+  const u = unwrap(expr)
+  if (isModuleLoad(u, specs)) return true
+  if (ts.isIdentifier(u)) {
+    if (bindings.namespaces.has(u.text)) return true
+    const local = findLocalBinding(fromNode, u.text, { specs, bindings, allowPromises, requireImmutable: false })
+    if (allowPromises && local?.imported === "promises") return true
+    return local?.expr ? isModuleNamespaceExpr(local.expr, fromNode, bindings, specs, allowPromises, depth + 1) : false
+  }
+  if (allowPromises && ts.isPropertyAccessExpression(u) && u.name.text === "promises") {
+    return isModuleNamespaceExpr(u.expression, fromNode, bindings, specs, false, depth + 1)
+  }
+  return false
+}
+
+function findLocalBinding(
+  fromNode: ts.Node,
+  name: string,
+  opts: BindingLookupOpts = {},
+): { expr?: ts.Expression; imported?: string } | undefined {
+  const { specs, bindings, allowPromises = false, requireImmutable = true } = opts
+  let result: { expr?: ts.Expression; imported?: string } | undefined
+  walkPriorVarStmts(fromNode, (stmt, cur) => {
+    const isConst = (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0
+    const isLet = (stmt.declarationList.flags & ts.NodeFlags.Let) !== 0
+    const isMut = () =>
+      requireImmutable && !isConst && isReassignedInScope(isLet ? cur : enclosingFunctionOrFile(cur), name)
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && decl.name.text === name) {
+        result = isMut() ? {} : decl.initializer ? { expr: unwrap(decl.initializer) } : {}
+        return true
+      }
+      if (ts.isObjectBindingPattern(decl.name) && decl.initializer && specs) {
+        const isNs = bindings
+          ? isModuleNamespaceExpr(decl.initializer, stmt, bindings, specs, allowPromises)
+          : isModuleLoad(decl.initializer, specs)
+        if (!isNs) continue
+        const el = decl.name.elements.find((e) => ts.isIdentifier(e.name) && e.name.text === name)
+        if (el && ts.isIdentifier(el.name)) {
+          const orig = el.propertyName && ts.isIdentifier(el.propertyName) ? el.propertyName.text : el.name.text
+          result = isMut() ? {} : { imported: orig }
+          return true
         }
       }
     }
-  }
-  return undefined
-}
-
-interface ModuleBindings {
-  direct: Map<string, string>
-  namespaces: Set<string>
+  })
+  return result
 }
 
 function collectModuleBindings(
   sf: ts.SourceFile,
   specs: ReadonlySet<string>,
   filterNames?: ReadonlySet<string>,
+  namespaceExports?: ReadonlySet<string>,
 ): ModuleBindings {
   const direct = new Map<string, string>()
   const namespaces = new Set<string>()
@@ -172,7 +277,8 @@ function collectModuleBindings(
       for (const el of b.elements) {
         if (el.isTypeOnly) continue
         const orig = el.propertyName?.text ?? el.name.text
-        if (!filterNames || filterNames.has(orig)) direct.set(el.name.text, orig)
+        if (namespaceExports?.has(orig)) namespaces.add(el.name.text)
+        else if (!filterNames || filterNames.has(orig)) direct.set(el.name.text, orig)
       }
     }
   }
@@ -192,7 +298,9 @@ function resolveBoundMember(
   const u = unwrap(expr)
   const allow = (n: string) => (!allowed || allowed.has(n) ? n : null)
   if (ts.isIdentifier(u)) {
-    const local = findLocalBinding(fromNode, u.text, specs)
+    const local = findLocalBinding(fromNode, u.text, {
+      specs, bindings, allowPromises: allowPromisesSubprop, requireImmutable: false,
+    })
     if (local?.imported) return allow(local.imported)
     if (local?.expr) {
       return resolveBoundMember(local.expr, fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
@@ -200,14 +308,7 @@ function resolveBoundMember(
     return bindings.direct.get(u.text) ?? null
   }
   if (ts.isPropertyAccessExpression(u)) {
-    let base = unwrap(u.expression)
-    if (allowPromisesSubprop && ts.isPropertyAccessExpression(base) && base.name.text === "promises") {
-      base = unwrap(base.expression)
-    }
-    const localBase = ts.isIdentifier(base) ? findLocalBinding(fromNode, base.text, specs)?.expr : undefined
-    const isNs = isModuleLoad(base, specs)
-      || (ts.isIdentifier(base) && bindings.namespaces.has(base.text))
-      || Boolean(localBase && isModuleLoad(localBase, specs))
+    const isNs = isModuleNamespaceExpr(u.expression, fromNode, bindings, specs, allowPromisesSubprop)
     return isNs ? allow(u.name.text) : null
   }
   if (
@@ -239,16 +340,13 @@ export function inspectTunnelReqAuth(relPath: string, source: string): DaemonSec
 
   const handlerFn = findFunctionByName(sf, "handleRemoteComputerTunnelReq")
   if (handlerFn) {
-    const botCalls = findCallNodes(handlerFn, new Set(["isAllowedRemoteBot"]), aliases)
-    const peerCalls = findCallNodes(handlerFn, new Set(["isAllowedPeerMachine"]), aliases)
     const earliest = findCallNodes(handlerFn, decryptCallsSet, aliases)[0]?.getStart()
-    if (!botCalls[0]) pushV(violations, relPath, sf, handlerFn, rule, "Missing isAllowedRemoteBot guard.")
-    if (!peerCalls[0]) pushV(violations, relPath, sf, handlerFn, rule, "Missing isAllowedPeerMachine guard.")
-    if (earliest !== undefined && botCalls[0] && botCalls[0].getStart() > earliest) {
-      pushV(violations, relPath, sf, handlerFn, rule, "isAllowedRemoteBot must run BEFORE tunnel decryption.")
-    }
-    if (earliest !== undefined && peerCalls[0] && peerCalls[0].getStart() > earliest) {
-      pushV(violations, relPath, sf, handlerFn, rule, "isAllowedPeerMachine must run BEFORE tunnel decryption.")
+    for (const guard of ["isAllowedRemoteBot", "isAllowedPeerMachine"] as const) {
+      const call = findCallNodes(handlerFn, new Set([guard]), aliases)[0]
+      if (!call) pushV(violations, relPath, sf, handlerFn, rule, `Missing ${guard} guard.`)
+      else if (earliest !== undefined && call.getStart() > earliest) {
+        pushV(violations, relPath, sf, handlerFn, rule, `${guard} must run BEFORE tunnel decryption.`)
+      }
     }
     const mentions = (t: string) => t.includes("isAllowedRemoteBot") || t.includes("isAllowedPeerMachine")
     walkAst(handlerFn, (node) => {
@@ -269,14 +367,8 @@ export function inspectTunnelReqAuth(relPath: string, source: string): DaemonSec
 
   walkAst(sf, (node) => {
     if (!ts.isStringLiteral(node) || node.text !== "machine:tunnel_req") return
-    let cb: ts.SignatureDeclaration | null = null
-    for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
-      if (ts.isFunctionLike(cur)) {
-        cb = cur
-        break
-      }
-    }
-    if (!cb) return
+    const cb = enclosingFunctionOrFile(node.parent)
+    if (!ts.isFunctionLike(cb)) return
     const direct = findCallNodes(cb, decryptCallsSet, aliases)
     if (direct.length > 0) {
       const bot = findCallNodes(cb, new Set(["isAllowedRemoteBot"]), aliases)[0]
@@ -395,22 +487,17 @@ export function inspectRemoteTransferFileRead(relPath: string, source: string): 
     pushV(violations, relPath, sf, null, rule, "Expected readBinaryFileForTransfer in remote-transfer.ts.")
     return violations
   }
-  let hasNoFollow = false
+  const hasNoFollow = nodeMentionsIdent(readFn, "O_NOFOLLOW")
   let hasOpen = false
   let hasLoopRead = false
   let hasMaxBytes = false
-  const inspect = (node: ts.Node, inLoop: boolean) => {
-    if (ts.isIdentifier(node) && node.text === "O_NOFOLLOW") hasNoFollow = true
-    if (ts.isPropertyAccessExpression(node) && node.name.text === "O_NOFOLLOW") hasNoFollow = true
+  walkWithLoop(readFn, (node, inLoop) => {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       if (node.expression.name.text === "open") hasOpen = true
       if (inLoop && node.expression.name.text === "read") hasLoopRead = true
     }
     if (inLoop && ts.isBinaryExpression(node) && node.getText(sf).includes("maxBytes")) hasMaxBytes = true
-    const next = inLoop || ts.isWhileStatement(node) || ts.isForStatement(node) || ts.isDoStatement(node)
-    ts.forEachChild(node, (c) => inspect(c, next))
-  }
-  inspect(readFn, false)
+  })
   if (!hasNoFollow || !hasOpen) {
     pushV(violations, relPath, sf, readFn, rule, "readBinaryFileForTransfer must open with O_NOFOLLOW.")
   }
@@ -425,6 +512,7 @@ export function inspectRemoteTransferFileRead(relPath: string, source: string): 
 // ---------------------------------------------------------------------------
 
 const FS_SPECS = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"])
+const FS_NS_EXPORTS = new Set(["promises"])
 const UNSAFE_TRIGGER_FS = new Set([
   "readFile", "readFileSync", "writeFile", "writeFileSync",
   "appendFile", "appendFileSync", "createReadStream", "createWriteStream",
@@ -468,53 +556,35 @@ function assignedVarName(expr: ts.Node): string | null {
   return null
 }
 
-function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFile): boolean {
+function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFile, method = "openSync"): boolean {
   const fdVar = assignedVarName(openCall)
   if (!fdVar) return false
-  let scope: ts.Node = sf
-  for (let p: ts.Node | undefined = openCall.parent; p; p = p.parent) {
-    if (ts.isFunctionLike(p)) {
-      scope = p
-      break
-    }
-  }
+  const scope = enclosingFunctionOrFile(openCall)
   let reassignedAt = Number.POSITIVE_INFINITY
   walkAst(scope, (n) => {
     const start = n.getStart(sf)
     if (
-      start > openCall.end
-      && ts.isBinaryExpression(n)
-      && n.operatorToken.kind === ts.SyntaxKind.EqualsToken
-      && ts.isIdentifier(unwrap(n.left))
-      && (unwrap(n.left) as ts.Identifier).text === fdVar
-    ) {
-      reassignedAt = Math.min(reassignedAt, start)
-    }
+      start > openCall.end && ts.isBinaryExpression(n)
+      && isAssignmentOp(n.operatorToken.kind) && isIdent(n.left, fdVar)
+    ) reassignedAt = Math.min(reassignedAt, start)
   })
   const fstatVars = new Map<string, number>()
   const isFileRecvs: Array<{ recv: ts.Expression; pos: number }> = []
   let directOk = false
   walkAst(scope, (n) => {
-    if (directOk) return false
-    if (!ts.isCallExpression(n)) return
+    if (directOk || !ts.isCallExpression(n)) return directOk ? false : undefined
     const start = n.getStart(sf)
     if (start <= openCall.end) return
     const name = calleeName(n.expression)
-    if (
-      start < reassignedAt
-      && (name === "fstat" || name === "fstatSync")
-      && n.arguments[0]
-      && nodeMentionsIdent(n.arguments[0], fdVar)
-    ) {
+    const isFdFstat = (name === "fstat" || name === "fstatSync")
+      && Boolean(n.arguments[0] && nodeMentionsIdent(n.arguments[0], fdVar))
+    const isHandleStat = method === "open" && isMemberExpr(n.expression, fdVar, "stat")
+    if (start < reassignedAt && (isFdFstat || isHandleStat)) {
       let p: ts.Node = n
       while (p.parent && (ts.isAwaitExpression(p.parent) || ts.isParenthesizedExpression(p.parent))) p = p.parent
       if (
-        p.parent
-        && ts.isPropertyAccessExpression(p.parent)
-        && p.parent.name.text === "isFile"
-        && p.parent.parent
-        && ts.isCallExpression(p.parent.parent)
-        && p.parent.parent.expression === p.parent
+        p.parent && ts.isPropertyAccessExpression(p.parent) && p.parent.name.text === "isFile"
+        && p.parent.parent && ts.isCallExpression(p.parent.parent) && p.parent.parent.expression === p.parent
       ) {
         directOk = true
         return false
@@ -532,7 +602,7 @@ function openCallChecksFstatIsFile(openCall: ts.CallExpression, sf: ts.SourceFil
 
 export function inspectTriggersRegularFileIo(relPath: string, source: string): DaemonSecurityViolation[] {
   const sf = parseSource(relPath, source)
-  const bindings = collectModuleBindings(sf, FS_SPECS)
+  const bindings = collectModuleBindings(sf, FS_SPECS, undefined, FS_NS_EXPORTS)
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "triggers-nofollow-regular-file-io"
 
@@ -542,7 +612,7 @@ export function inspectTriggersRegularFileIo(relPath: string, source: string): D
     if (method && UNSAFE_TRIGGER_FS.has(method)) {
       pushV(violations, relPath, sf, node, rule, `Raw fs.${method}() is forbidden in triggers/.`)
     } else if (method && OPEN_FS.has(method)) {
-      if (!exprMentionsFlag(node.arguments[1], node, "O_NOFOLLOW") || !openCallChecksFstatIsFile(node, sf)) {
+      if (!exprMentionsFlag(node.arguments[1], node, "O_NOFOLLOW") || !openCallChecksFstatIsFile(node, sf, method)) {
         pushV(violations, relPath, sf, node, rule, `fs.${method}() must pass O_NOFOLLOW + fstatSync(fd).isFile().`)
       }
     }
@@ -561,7 +631,7 @@ export function inspectPrivateFileHelpers(
   )[],
 ): DaemonSecurityViolation[] {
   const sf = parseSource(relPath, source)
-  const bindings = collectModuleBindings(sf, FS_SPECS)
+  const bindings = collectModuleBindings(sf, FS_SPECS, undefined, FS_NS_EXPORTS)
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "triggers-nofollow-regular-file-io"
 
@@ -572,15 +642,11 @@ export function inspectPrivateFileHelpers(
       continue
     }
     const calls: Array<{ name: string; node: ts.CallExpression; inLoop: boolean }> = []
-    const walk = (n: ts.Node, inLoop: boolean) => {
-      if (ts.isCallExpression(n)) {
-        const name = calleeName(n.expression)
-        if (name) calls.push({ name, node: n, inLoop })
-      }
-      const next = inLoop || ts.isWhileStatement(n) || ts.isForStatement(n) || ts.isDoStatement(n)
-      ts.forEachChild(n, (c) => walk(c, next))
-    }
-    walk(fn, false)
+    walkWithLoop(fn, (n, inLoop) => {
+      if (!ts.isCallExpression(n)) return
+      const name = calleeName(n.expression)
+      if (name) calls.push({ name, node: n, inLoop })
+    })
 
     if (
       fnName === "readBoundedRegularFileUtf8"
@@ -594,7 +660,7 @@ export function inspectPrivateFileHelpers(
     const allOpensSafe = openCalls.length > 0 && openCalls.every((c) =>
       exprMentionsFlag(c.node.arguments[1], c.node, "O_NOFOLLOW")
       && exprMentionsFlag(c.node.arguments[1], c.node, extraFlag)
-      && openCallChecksFstatIsFile(c.node, sf),
+      && openCallChecksFstatIsFile(c.node, sf, c.name),
     )
     if (isWriteExcl) {
       if (!allOpensSafe) {
@@ -620,63 +686,98 @@ const WORKER_SPECS = new Set(["worker_threads", "node:worker_threads"])
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
 const WORKER_NAMES = new Set(["Worker"])
 
+function extractObjectProp(
+  optsArg: ts.Expression | undefined,
+  callNode: ts.Node,
+  targetProp: string,
+): ts.Expression | undefined {
+  const raw = optsArg ? unwrap(optsArg) : undefined
+  const candidate = raw && ts.isIdentifier(raw) ? findLocalBinding(callNode, raw.text)?.expr : raw
+  const obj = candidate && ts.isObjectLiteralExpression(candidate) ? candidate : undefined
+  let propExpr: ts.Expression | undefined
+  for (const prop of obj?.properties ?? []) {
+    if (ts.isPropertyAssignment(prop)) {
+      const name = propName(prop.name)
+      propExpr = name === targetProp ? prop.initializer : name === undefined ? undefined : propExpr
+    } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === targetProp) {
+      propExpr = prop.name
+    } else if (ts.isSpreadAssignment(prop)) {
+      propExpr = undefined
+    }
+  }
+  return propExpr
+}
+
+function localScrubberWrapperSafe(
+  fn: ts.FunctionLikeDeclaration,
+  sf: ts.SourceFile,
+  allowed: ReadonlySet<string>,
+  requireRedactPatterns: boolean,
+  depth: number,
+): boolean {
+  if (!fn.body) return false
+  if (!ts.isBlock(fn.body)) return exprUsesScrubber(fn.body, fn, sf, allowed, requireRedactPatterns, depth + 1)
+  const returns: Array<{ expr: ts.Expression; node: ts.ReturnStatement }> = []
+  let mutatesProps = false
+  walkAst(fn.body, (n) => {
+    if (n !== fn && ts.isFunctionLike(n)) return false
+    if (ts.isReturnStatement(n) && n.expression) returns.push({ expr: n.expression, node: n })
+    const propAssign = ts.isBinaryExpression(n) && isAssignmentOp(n.operatorToken.kind)
+      && (ts.isPropertyAccessExpression(unwrap(n.left)) || ts.isElementAccessExpression(unwrap(n.left)))
+    if (propAssign || (ts.isCallExpression(n) && isMemberExpr(n.expression, "Object", "assign"))) mutatesProps = true
+  })
+  return !mutatesProps && returns.length > 0
+    && returns.every((r) => exprUsesScrubber(r.expr, r.node, sf, allowed, requireRedactPatterns, depth + 1))
+}
+
 function exprUsesScrubber(
   expr: ts.Expression | undefined,
   fromNode: ts.Node,
+  sf: ts.SourceFile,
   allowed: ReadonlySet<string>,
+  requireRedactPatterns = false,
   depth = 0,
 ): boolean {
   if (!expr || depth > 4) return false
   const u = unwrap(expr)
   if (ts.isCallExpression(u)) {
     const name = calleeName(u.expression)
-    return Boolean(name && allowed.has(name))
-  }
-  return ts.isIdentifier(u)
-    ? exprUsesScrubber(findLocalBinding(fromNode, u.text)?.expr, fromNode, allowed, depth + 1)
-    : false
-}
-
-function extractEnvProp(optsArg: ts.Expression | undefined, callNode: ts.Node): ts.Expression | undefined {
-  const raw = optsArg ? unwrap(optsArg) : undefined
-  const obj = raw && ts.isObjectLiteralExpression(raw)
-    ? raw
-    : raw && ts.isIdentifier(raw)
-      ? (() => {
-          const init = findLocalBinding(callNode, raw.text)?.expr
-          return init && ts.isObjectLiteralExpression(init) ? init : undefined
-        })()
-      : undefined
-  let envExpr: ts.Expression | undefined
-  for (const prop of obj?.properties ?? []) {
-    if (ts.isPropertyAssignment(prop)) {
-      const name = propName(prop.name)
-      envExpr = name === "env" ? prop.initializer : name === undefined ? undefined : envExpr
-    } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "env") {
-      envExpr = prop.name
-    } else if (ts.isSpreadAssignment(prop)) {
-      envExpr = undefined
+    if (name && allowed.has(name)) {
+      if (!requireRedactPatterns) return true
+      const redact = extractObjectProp(u.arguments[1], u, "redactPatterns")
+      const uRedact = redact ? unwrap(redact) : undefined
+      return Boolean(
+        uRedact && !isIdent(uRedact, "undefined")
+        && !(ts.isArrayLiteralExpression(uRedact) && uRedact.elements.length === 0),
+      )
     }
+    const fn = ts.isIdentifier(unwrap(u.expression)) && name ? findFunctionByName(sf, name) : null
+    return fn ? localScrubberWrapperSafe(fn, sf, allowed, requireRedactPatterns, depth) : false
   }
-  return envExpr
+  if (!ts.isIdentifier(u)) return false
+  const init = findLocalBinding(fromNode, u.text)?.expr
+  return exprUsesScrubber(init, fromNode, sf, allowed, requireRedactPatterns, depth + 1)
 }
 
 export function inspectUserRunnerEnvScrub(
   relPath: string,
   source: string,
   allowedScrubbers: ReadonlySet<string>,
+  options: { workerOnly?: boolean; requireRedactPatterns?: boolean } = {},
 ): DaemonSecurityViolation[] {
   const sf = parseSource(relPath, source)
   const childBindings = collectModuleBindings(sf, CHILD_SPECS, CHILD_METHODS)
   const workerBindings = collectModuleBindings(sf, WORKER_SPECS, WORKER_NAMES)
   const allowedSpawnKinds = new Set([...CHILD_METHODS, "spawnAgentProcess"])
-  for (const stmt of sf.statements) {
-    if (!ts.isImportDeclaration(stmt) || stmt.importClause?.isTypeOnly) continue
-    const named = stmt.importClause?.namedBindings
-    if (named && ts.isNamedImports(named)) {
+  if (!options.workerOnly) {
+    for (const stmt of sf.statements) {
+      const clause = ts.isImportDeclaration(stmt) && !stmt.importClause?.isTypeOnly ? stmt.importClause : null
+      const named = clause?.namedBindings
+      if (!named || !ts.isNamedImports(named)) continue
       for (const el of named.elements) {
-        const orig = el.propertyName?.text ?? el.name.text
-        if (!el.isTypeOnly && orig === "spawnAgentProcess") childBindings.direct.set(el.name.text, "spawnAgentProcess")
+        if (!el.isTypeOnly && (el.propertyName?.text ?? el.name.text) === "spawnAgentProcess") {
+          childBindings.direct.set(el.name.text, "spawnAgentProcess")
+        }
       }
     }
   }
@@ -685,18 +786,21 @@ export function inspectUserRunnerEnvScrub(
   const scrubberList = [...allowedScrubbers].join(" / ")
 
   walkAst(sf, (node) => {
-    if (ts.isCallExpression(node)) {
+    if (!options.workerOnly && ts.isCallExpression(node)) {
       const kind = resolveBoundMember(node.expression, node, childBindings, CHILD_SPECS, allowedSpawnKinds)
       if (!kind) return
       const optsArg = kind === "exec" || kind === "execSync"
         ? node.arguments[1]
         : (node.arguments[2] ?? (node.arguments.length === 2 ? node.arguments[1] : undefined))
-      if (!exprUsesScrubber(extractEnvProp(optsArg, node), node, allowedScrubbers)) {
-        pushV(violations, relPath, sf, node, rule, `${kind}() must scrub env via ${scrubberList}.`)
+      const envExpr = extractObjectProp(optsArg, node, "env")
+      if (!exprUsesScrubber(envExpr, node, sf, allowedScrubbers, options.requireRedactPatterns)) {
+        const suffix = options.requireRedactPatterns ? " with explicit redactPatterns" : ""
+        pushV(violations, relPath, sf, node, rule, `${kind}() must scrub env via ${scrubberList}${suffix}.`)
       }
     } else if (ts.isNewExpression(node)) {
       const worker = resolveBoundMember(node.expression, node, workerBindings, WORKER_SPECS, WORKER_NAMES)
-      if (worker && !exprUsesScrubber(extractEnvProp(node.arguments?.[1], node), node, allowedScrubbers)) {
+      const envExpr = extractObjectProp(node.arguments?.[1], node, "env")
+      if (worker && !exprUsesScrubber(envExpr, node, sf, allowedScrubbers, options.requireRedactPatterns)) {
         pushV(violations, relPath, sf, node, rule, `new Worker() must scrub env via ${scrubberList}.`)
       }
     }
@@ -712,24 +816,14 @@ export function inspectComputerDriverFactoryRedaction(relPath: string, source: s
   walkAst(sf, (node) => {
     if (!ts.isCallExpression(node) || calleeName(node.expression) !== "createComputerDriver") return
     foundCall = true
-    const opts = node.arguments[0] ? unwrap(node.arguments[0]) : undefined
-    let hasEffectiveAlookRedact = false
-    if (opts && ts.isObjectLiteralExpression(opts)) {
-      for (const prop of opts.properties) {
-        if (ts.isPropertyAssignment(prop) && propName(prop.name) === "redactEnvPatterns") {
-          const val = unwrap(prop.initializer)
-          hasEffectiveAlookRedact = ts.isArrayLiteralExpression(val)
-            && val.elements.some((el) => ts.isRegularExpressionLiteral(el) && el.text.toUpperCase().includes("ALOOK_"))
-        } else if (ts.isSpreadAssignment(prop)) {
-          hasEffectiveAlookRedact = false
-        }
-      }
-    }
-    if (!hasEffectiveAlookRedact) {
-      pushV(
-        violations, relPath, sf, node, rule,
-        "createComputerDriver() must set redactEnvPatterns after ...overrides.",
-      )
+    const prop = extractObjectProp(node.arguments[0], node, "redactEnvPatterns")
+    const val = prop ? unwrap(prop) : undefined
+    const ok = Boolean(
+      val && ts.isArrayLiteralExpression(val)
+      && val.elements.some((el) => ts.isRegularExpressionLiteral(el) && el.text.toUpperCase().includes("ALOOK_")),
+    )
+    if (!ok) {
+      pushV(violations, relPath, sf, node, rule, "createComputerDriver() must set redactEnvPatterns after spread.")
     }
   })
   if (!foundCall) pushV(violations, relPath, sf, null, rule, `Expected createComputerDriver() in ${relPath}.`)
@@ -740,17 +834,13 @@ export function inspectComputerDriverFactoryRedaction(relPath: string, source: s
 // Rule C: setTimeout 32-bit overflow guard (MAX_TIMEOUT_MS = 2_147_483_647)
 // ---------------------------------------------------------------------------
 
-const LONG_DELAY_PROP_RE = /(?:interval|retention|ttl|lifetime|expiry|inactivity|schedule|delay|sleep|idle)/i
+const LONG_DELAY_PROP_RE =
+  /(?:interval|retention|ttl|lifetime|expiry|inactivity|schedule|delay|sleep|idle|nextDue|dueAt|backoff|cooldown)/i
 
-function isSetTimeoutCallee(expr: ts.Expression): boolean {
-  const u = unwrap(expr)
-  if (ts.isIdentifier(u) && u.text === "setTimeout") return true
-  if (ts.isPropertyAccessExpression(u) && u.name.text === "setTimeout") {
-    const base = unwrap(u.expression)
-    return ts.isIdentifier(base) && (base.text === "globalThis" || base.text === "global")
-  }
-  return false
-}
+const isSetTimeoutCallee = (expr: ts.Expression): boolean =>
+  isIdent(expr, "setTimeout")
+  || isMemberExpr(expr, "globalThis", "setTimeout")
+  || isMemberExpr(expr, "global", "setTimeout")
 
 function evalConstNumber(expr: ts.Expression, fromNode: ts.Node, depth = 0): number | null {
   if (depth > 5) return null
@@ -766,13 +856,14 @@ function evalConstNumber(expr: ts.Expression, fromNode: ts.Node, depth = 0): num
     const l = evalConstNumber(u.left, fromNode, depth + 1)
     const r = evalConstNumber(u.right, fromNode, depth + 1)
     if (l === null || r === null) return null
-    const op = u.operatorToken.kind
-    if (op === ts.SyntaxKind.AsteriskToken) return l * r
-    if (op === ts.SyntaxKind.PlusToken) return l + r
-    if (op === ts.SyntaxKind.MinusToken) return l - r
-    if (op === ts.SyntaxKind.SlashToken) return r !== 0 ? l / r : null
-    if (op === ts.SyntaxKind.AsteriskAsteriskToken) return l ** r
-    return null
+    switch (u.operatorToken.kind) {
+      case ts.SyntaxKind.AsteriskToken: return l * r
+      case ts.SyntaxKind.PlusToken: return l + r
+      case ts.SyntaxKind.MinusToken: return l - r
+      case ts.SyntaxKind.SlashToken: return r !== 0 ? l / r : null
+      case ts.SyntaxKind.AsteriskAsteriskToken: return l ** r
+      default: return null
+    }
   }
   if (ts.isIdentifier(u)) {
     const init = findLocalBinding(fromNode, u.text)?.expr
@@ -785,19 +876,13 @@ function isClampedDelay(expr: ts.Expression, fromNode: ts.Node, depth = 0): bool
   if (depth > 4) return false
   const u = unwrap(expr)
   if (ts.isCallExpression(u)) {
-    const callee = unwrap(u.expression)
-    if (ts.isIdentifier(callee) && callee.text === "clampTimeoutMs") return true
-    if (
-      ts.isPropertyAccessExpression(callee)
-      && ts.isIdentifier(unwrap(callee.expression))
-      && (unwrap(callee.expression) as ts.Identifier).text === "Math"
-      && callee.name.text === "min"
-    ) {
+    if (isIdent(u.expression, "clampTimeoutMs")) return true
+    if (isMemberExpr(u.expression, "Math", "min")) {
       return u.arguments.some((arg) => {
         const a = unwrap(arg)
         const c = evalConstNumber(a, fromNode, depth + 1)
         return (c !== null && c >= 0 && c <= MAX_SAFE_TIMEOUT_MS)
-          || (ts.isIdentifier(a) && a.text === "MAX_TIMEOUT_MS")
+          || isIdent(a, "MAX_TIMEOUT_MS")
           || (ts.isCallExpression(a) && calleeName(a.expression) === "maxTimerDelayMs")
       })
     }
@@ -817,6 +902,13 @@ function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.S
   let risk: string | null = null
   walkAst(u, (n) => {
     if (risk || (ts.isCallExpression(n) && isClampedDelay(n, fromNode, depth + 1))) return false
+    if (ts.isExpression(n)) {
+      const c = evalConstNumber(n, fromNode, depth + 1)
+      if (c !== null && c > MAX_SAFE_TIMEOUT_MS) {
+        risk = `unclamped constant > ${MAX_SAFE_TIMEOUT_MS}ms (${n.getText(sf)})`
+        return false
+      }
+    }
     if (ts.isBinaryExpression(n)) {
       const op = n.operatorToken.kind
       if (op === ts.SyntaxKind.AsteriskAsteriskToken) risk = "unclamped exponential (**) delay"
@@ -829,17 +921,25 @@ function findUnclampedArithRisk(expr: ts.Expression, fromNode: ts.Node, sf: ts.S
       } else if (op === ts.SyntaxKind.MinusToken && /\b(?:Date\.now|nowMs|now)\s*\(\s*\)/.test(n.right.getText(sf))) {
         risk = `unclamped timestamp diff (${n.getText(sf)})`
       }
-    } else if (
-      ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
-      && ts.isIdentifier(unwrap(n.expression.expression))
-      && (unwrap(n.expression.expression) as ts.Identifier).text === "Math"
-      && n.expression.name.text === "pow"
-    ) {
+    } else if (ts.isCallExpression(n) && isMemberExpr(n.expression, "Math", "pow")) {
       risk = "unclamped Math.pow() delay"
     }
     return risk ? false : undefined
   })
   return risk
+}
+
+function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, sf: ts.SourceFile, depth = 0): boolean {
+  if (depth > 3) return false
+  const u = unwrap(expr)
+  if (isClampedDelay(u, fromNode, depth)) return false
+  if (
+    ts.isPropertyAccessExpression(u)
+    && LONG_DELAY_PROP_RE.test(u.name.text)
+    && /\b(?:config|opts|options|host|record|this)\b/.test(u.expression.getText(sf))
+  ) return true
+  const init = ts.isIdentifier(u) ? findLocalBinding(fromNode, u.text)?.expr : undefined
+  return init ? isConfigLongDelay(init, fromNode, sf, depth + 1) : false
 }
 
 export function inspectSetTimeoutOverflowGuard(
@@ -870,11 +970,10 @@ export function inspectSetTimeoutOverflowGuard(
     if (constVal !== null && constVal > MAX_SAFE_TIMEOUT_MS) {
       pushV(violations, relPath, sf, node, rule, `setTimeout delay (${constVal}ms) exceeds ${MAX_SAFE_TIMEOUT_MS}ms.`)
     } else if (!isClampedDelay(delay, node)) {
-      const arith = findUnclampedArithRisk(delay, node, sf)
       const uDelay = unwrap(delay)
-      const isConfigProp = ts.isPropertyAccessExpression(uDelay)
-        && LONG_DELAY_PROP_RE.test(uDelay.name.text)
-        && /\b(?:config|opts|options|host|record|this)\b/.test(uDelay.expression.getText(sf))
+      const candidates = ts.isIdentifier(uDelay) ? [delay, ...collectAssignedExprs(node, uDelay.text)] : [delay]
+      const arith = candidates.map((c) => findUnclampedArithRisk(c, node, sf)).find(Boolean)
+      const isConfigProp = candidates.some((c) => isConfigLongDelay(c, node, sf))
       if (arith) pushV(violations, relPath, sf, node, rule, `Raw setTimeout with ${arith}; clamp via clampTimeoutMs().`)
       else if (isConfigProp) {
         pushV(violations, relPath, sf, node, rule, `Raw setTimeout(${delay.getText(sf)}); clamp it.`)

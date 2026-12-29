@@ -28,25 +28,22 @@ const COMPUTER_DRIVER_FACTORY_PATH = "src/daemon/src/cli/computer-driver-factory
 const EMAIL_ROOT = "src/daemon/src/im/email"
 const TRIGGERS_ROOT = "src/daemon/src/triggers"
 
-const DAEMON_STRICT_ENV_FILES = [
-  "src/daemon/src/triggers/runner.ts",
-  "src/daemon/src/pii/evaluator.ts",
-  "src/daemon/src/credentials/computer-host-ops.ts",
-  "src/daemon/src/credentials/computer-script-runner.ts",
-  "src/daemon/src/cli/computer-driver-factory.ts",
-  "src/daemon/src/accounts/account-login.ts",
-  "src/daemon/src/accounts/account-store.ts",
+const DAEMON_STRICT_ENV_DIRS = [
+  "src/daemon/src/triggers",
+  "src/daemon/src/pii",
+  "src/daemon/src/credentials",
+  "src/daemon/src/accounts",
+] as const
+
+const AGENT_DRIVER_STRICT_FILES = [
   "src/daemon/agent-driver/src/internal/probe.ts",
   "src/daemon/agent-driver/src/internal/discovery-process.ts",
   "src/daemon/agent-driver/src/internal/local-data.ts",
   "src/daemon/agent-driver/src/provider-quota.ts",
 ] as const
 
-const COMPUTER_DRIVER_ENV_FILES = [
-  "src/daemon/computer-driver/src/host-process.ts",
-  "src/daemon/computer-driver/src/providers/macos.ts",
-  "src/daemon/computer-driver/src/providers/macos-uds-host.ts",
-] as const
+const AGENT_ADAPTER_PROBE_RE = /(?:^|\/)(?:probe|quota|recent-context|catalog-probe)\.ts$/
+const COMPUTER_DRIVER_ROOT = "src/daemon/computer-driver/src"
 
 const DAEMON_STRICT_SCRUBBERS = new Set(["scrubbedProbeEnv", "buildTriggerChildEnv", "scrubStrictChildEnv"])
 const COMPUTER_DRIVER_SCRUBBERS = new Set(["sanitizeChildEnv"])
@@ -116,13 +113,35 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
   })
 
   it("Rule B: enforces strict env scrubbing (ALOOK_*, LD_*, DYLD_*, NODE_OPTIONS) for user runners", () => {
-    const daemonViolations = DAEMON_STRICT_ENV_FILES.flatMap((rel) =>
-      inspectUserRunnerEnvScrub(rel, readFileSync(resolve(REPO_ROOT, rel), "utf8"), DAEMON_STRICT_SCRUBBERS),
+    const daemonDirFiles = walkRepoFiles(REPO_ROOT, [...DAEMON_STRICT_ENV_DIRS], isProdTs)
+    const adapterFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/agent-driver/src/adapters"], isProdTs)
+      .filter((f) => AGENT_ADAPTER_PROBE_RE.test(f.file))
+    expect(daemonDirFiles.length).toBeGreaterThanOrEqual(10)
+    expect(adapterFiles.length).toBeGreaterThanOrEqual(6)
+
+    const strictTargets = [
+      ...daemonDirFiles,
+      ...adapterFiles,
+      ...[COMPUTER_DRIVER_FACTORY_PATH, ...AGENT_DRIVER_STRICT_FILES].map((file) => ({
+        file,
+        source: readFileSync(resolve(REPO_ROOT, file), "utf8"),
+      })),
+    ]
+    const daemonViolations = strictTargets.flatMap((f) =>
+      inspectUserRunnerEnvScrub(f.file, f.source, DAEMON_STRICT_SCRUBBERS),
     )
     expect(daemonViolations).toEqual([])
 
-    const cdViolations = COMPUTER_DRIVER_ENV_FILES.flatMap((rel) =>
-      inspectUserRunnerEnvScrub(rel, readFileSync(resolve(REPO_ROOT, rel), "utf8"), COMPUTER_DRIVER_SCRUBBERS),
+    const allDaemonFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/src"], isProdTs)
+    const workerViolations = allDaemonFiles.flatMap((f) =>
+      inspectUserRunnerEnvScrub(f.file, f.source, DAEMON_STRICT_SCRUBBERS, { workerOnly: true }),
+    )
+    expect(workerViolations).toEqual([])
+
+    const cdFiles = walkRepoFiles(REPO_ROOT, [COMPUTER_DRIVER_ROOT], isProdTs)
+    expect(cdFiles.length).toBeGreaterThanOrEqual(3)
+    const cdViolations = cdFiles.flatMap((f) =>
+      inspectUserRunnerEnvScrub(f.file, f.source, COMPUTER_DRIVER_SCRUBBERS, { requireRedactPatterns: true }),
     )
     expect(cdViolations).toEqual([])
 
@@ -291,12 +310,13 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
   })
 
   it("catches synthetic fail-red violations for Rules A (triggers), B (runner env), and C (setTimeout)", () => {
-    // Rule A negative: raw fs ops, openSync without O_NOFOLLOW, stat() instead of fstatSync(),
+    // Rule A negative: raw fs ops, fs.promises alias/binding, destructuring from namespace,
+    // mutable let flags reassignment, openSync without O_NOFOLLOW, stat() instead of fstatSync(),
     // second unsafe openSync hiding behind a safe one, and renamed/missing private helper
     const badTriggerIo = `
       import * as fs from "node:fs"
-      import { readFileSync, writeFileSync, openSync, fstatSync } from "node:fs"
-      export function loadUnsafe(p: string, p2: string) {
+      import { promises as fsp, readFileSync, writeFileSync, openSync, fstatSync } from "node:fs"
+      export async function loadUnsafe(p: string, p2: string) {
         const a = readFileSync(p, "utf8")
         writeFileSync(p, "x", { mode: 0o600 })
         const fd1 = openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
@@ -310,7 +330,16 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         let fd5 = openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
         fd5 = openSync(p2, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
         if (!fstatSync(fd5).isFile()) return null
-        return [a, fd1, fd2, fd3, fd4, fd5]
+        await fsp.readFile(p, "utf8")
+        const fspLocal = fs.promises
+        await fspLocal.readFile(p, "utf8")
+        const { readFileSync: rfs } = fs
+        rfs(p, "utf8")
+        let flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+        flags = fs.constants.O_RDONLY
+        const fd6 = openSync(p, flags)
+        if (!fstatSync(fd6).isFile()) return null
+        return [a, fd1, fd2, fd3, fd4, fd5, fd6]
       }
     `
     expect(
@@ -324,6 +353,10 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
       { line: 12, rule: "triggers-nofollow-regular-file-io" },
       { line: 14, rule: "triggers-nofollow-regular-file-io" },
       { line: 15, rule: "triggers-nofollow-regular-file-io" },
+      { line: 18, rule: "triggers-nofollow-regular-file-io" },
+      { line: 20, rule: "triggers-nofollow-regular-file-io" },
+      { line: 22, rule: "triggers-nofollow-regular-file-io" },
+      { line: 25, rule: "triggers-nofollow-regular-file-io" },
     ])
 
     const badHelper = `
@@ -341,23 +374,31 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     ).toEqual(["triggers-nofollow-regular-file-io", "triggers-nofollow-regular-file-io"])
 
     const okTriggerIo = `
+      import * as fs from "node:fs"
       import { constants, fstatSync, openSync, closeSync } from "node:fs"
       import { readPrivateRegularFile } from "../cli/private-json-file.js"
-      export function loadSafe(p: string) {
+      export async function loadSafe(p: string) {
         const fd = openSync(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
         try {
           if (!fstatSync(fd).isFile()) return null
         } finally {
           closeSync(fd)
         }
+        const fh = await fs.promises.open(p, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+        try {
+          if (!(await fh.stat()).isFile()) return null
+        } finally {
+          await fh.close()
+        }
         return readPrivateRegularFile(p, 1024)
       }
     `
     expect(inspectTriggersRegularFileIo("src/daemon/src/triggers/ok-io.ts", okTriggerIo)).toEqual([])
 
-    // Rule B negative: raw process.env, weak sanitizeChildEnv, spread overwrite,
-    // namespace wt.Worker, and dynamic require/import of child_process & worker_threads
+    // Rule B negative: raw process.env, weak sanitizeChildEnv, spread overwrite, namespace destructuring,
+    // mutable let env reassignment, namespace wt.Worker, dynamic require/import, computer-driver redactPatterns
     const badRunnerEnv = `
+      import * as cp from "node:child_process"
       import { spawn, execFile } from "node:child_process"
       import * as wt from "node:worker_threads"
       import { spawnAgentProcess } from "@alook/agent-driver/host"
@@ -375,22 +416,63 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         new wt.Worker("1+1", { eval: true })
         require("node:child_process").spawn(cmd, [], { env: process.env })
         const dynWt = await import("node:worker_threads")
-        return new dynWt.Worker("1+1", { eval: true })
+        new dynWt.Worker("1+1", { eval: true })
+        const { spawn: sp } = cp
+        sp(cmd, [], { env: process.env })
+        let env = scrubStrictChildEnv()
+        env = process.env
+        return spawn(cmd, [], { env })
       }
     `
     expect(
       inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-env.ts", badRunnerEnv, DAEMON_STRICT_SCRUBBERS)
         .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
-      { line: 11, rule: "user-runner-strict-env-scrub" },
       { line: 12, rule: "user-runner-strict-env-scrub" },
       { line: 13, rule: "user-runner-strict-env-scrub" },
       { line: 14, rule: "user-runner-strict-env-scrub" },
       { line: 15, rule: "user-runner-strict-env-scrub" },
       { line: 16, rule: "user-runner-strict-env-scrub" },
       { line: 17, rule: "user-runner-strict-env-scrub" },
-      { line: 19, rule: "user-runner-strict-env-scrub" },
+      { line: 18, rule: "user-runner-strict-env-scrub" },
+      { line: 20, rule: "user-runner-strict-env-scrub" },
+      { line: 22, rule: "user-runner-strict-env-scrub" },
+      { line: 25, rule: "user-runner-strict-env-scrub" },
     ])
+
+    const badComputerDriver = `
+      import { execFileSync } from "node:child_process"
+      export function runHelper(extra: Record<string, unknown>) {
+        execFileSync("helper", [], { env: sanitizeChildEnv(process.env) })
+        execFileSync("helper", [], { env: sanitizeChildEnv(process.env, { redactPatterns: [/^X/], ...extra }) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/computer-driver/src/bad.ts",
+        badComputerDriver,
+        COMPUTER_DRIVER_SCRUBBERS,
+        { requireRedactPatterns: true },
+      ).map((v) => ({ line: v.line, rule: v.rule })),
+    ).toEqual([
+      { line: 4, rule: "user-runner-strict-env-scrub" },
+      { line: 5, rule: "user-runner-strict-env-scrub" },
+    ])
+
+    const badOtherWorker = `
+      import { Worker } from "node:worker_threads"
+      export function startWorker() {
+        return new Worker("1+1", { eval: true, env: process.env })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/src/other/worker.ts",
+        badOtherWorker,
+        DAEMON_STRICT_SCRUBBERS,
+        { workerOnly: true },
+      ).map((v) => v.rule),
+    ).toEqual(["user-runner-strict-env-scrub"])
 
     const okRunnerEnv = `
       import { spawn } from "node:child_process"
@@ -417,14 +499,17 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         .map((v) => v.rule),
     ).toEqual(["user-runner-strict-env-scrub"])
 
-    // Rule C negative: > 2^31-1 overflow, unclamped arithmetic/config delay, globalThis/global.setTimeout
+    // Rule C negative: > 2^31-1 overflow (direct & nested in ??, Math.max, ternary),
+    // unclamped arithmetic/config delay (direct & via local binding / mutable let reassignment), globalThis/global
     const badTimers = `
       const MAX_TIMEOUT_MS = 3_000_000_000
       const THIRTY_DAYS_MS = 30 * 86_400_000
       export function armUnsafe(
-        config: { retentionMs: number; intervalSec: number },
+        config: { retentionMs: number; intervalSec: number; backoffMs: number },
+        opts: { delayMs?: number },
         attempt: number,
         targetAt: number,
+        cond: boolean,
       ) {
         setTimeout(() => {}, 30 * 86_400_000)
         setTimeout(() => {}, THIRTY_DAYS_MS)
@@ -433,7 +518,15 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         setTimeout(() => {}, targetAt - Date.now())
         setTimeout(() => {}, config.retentionMs)
         globalThis.setTimeout(() => {}, 30 * 86_400_000)
-        global.setTimeout(() => {}, config.retentionMs)
+        global.setTimeout(() => {}, config.backoffMs)
+        setTimeout(() => {}, opts.delayMs ?? 30 * 86_400_000)
+        setTimeout(() => {}, Math.max(0, 30 * 86_400_000))
+        setTimeout(() => {}, cond ? 30 * 86_400_000 : 1_000)
+        const d = config.retentionMs
+        setTimeout(() => {}, d)
+        let delay = clampTimeoutMs(attempt)
+        delay = 30 * 86_400_000
+        setTimeout(() => {}, delay)
       }
     `
     expect(
@@ -441,14 +534,19 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         .map((v) => ({ line: v.line, rule: v.rule })),
     ).toEqual([
       { line: 2, rule: "settimeout-32bit-overflow-guard" },
-      { line: 9, rule: "settimeout-32bit-overflow-guard" },
-      { line: 10, rule: "settimeout-32bit-overflow-guard" },
       { line: 11, rule: "settimeout-32bit-overflow-guard" },
       { line: 12, rule: "settimeout-32bit-overflow-guard" },
       { line: 13, rule: "settimeout-32bit-overflow-guard" },
       { line: 14, rule: "settimeout-32bit-overflow-guard" },
       { line: 15, rule: "settimeout-32bit-overflow-guard" },
       { line: 16, rule: "settimeout-32bit-overflow-guard" },
+      { line: 17, rule: "settimeout-32bit-overflow-guard" },
+      { line: 18, rule: "settimeout-32bit-overflow-guard" },
+      { line: 19, rule: "settimeout-32bit-overflow-guard" },
+      { line: 20, rule: "settimeout-32bit-overflow-guard" },
+      { line: 21, rule: "settimeout-32bit-overflow-guard" },
+      { line: 23, rule: "settimeout-32bit-overflow-guard" },
+      { line: 26, rule: "settimeout-32bit-overflow-guard" },
     ])
 
     const badSchedulerUnclamped = `

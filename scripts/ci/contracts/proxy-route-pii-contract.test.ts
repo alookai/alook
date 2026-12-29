@@ -413,16 +413,29 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
   })
 
   async function startLiveHarness(
-    handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+    handler: (req: http.IncomingMessage, res: http.ServerResponse) => boolean | void,
   ): Promise<{
     proxyUrl: string
     voucher: string
     upstreamCalls: Array<{ method: string; url: string }>
+    publish: (pageId: string, text?: string) => Promise<Response>
   }> {
     const upstreamCalls: Array<{ method: string; url: string }> = []
     const upstream = http.createServer((req, res) => {
-      upstreamCalls.push({ method: req.method ?? "GET", url: req.url ?? "/" })
-      handler(req, res)
+      const method = req.method ?? "GET"
+      const url = req.url ?? "/"
+      upstreamCalls.push({ method, url })
+      if (handler(req, res) === true || res.writableEnded) return
+      if (method === "POST" && url === "/api/community/channels/resolve/messages") {
+        req.resume()
+        req.on("end", () => {
+          res.writeHead(201, { "content-type": "application/json" })
+          res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/test#1234/general" } }))
+        })
+        return
+      }
+      res.writeHead(404, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: "not found" }))
     })
     await new Promise<void>((done) => upstream.listen(0, "127.0.0.1", done))
     const addr = upstream.address()
@@ -444,24 +457,31 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
       await new Promise<void>((done) => upstream.close(() => done()))
       rmSync(tmpDir, { recursive: true, force: true })
     })
-    return { proxyUrl: proxy.url, voucher, upstreamCalls }
+    const publish = (pageId: string, text = "page") =>
+      fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/test#1234/general",
+          content: { text },
+          page: { id: pageId },
+          nonce: `n_${pageId}`,
+        }),
+      })
+    return { proxyUrl: proxy.url, voucher, upstreamCalls, publish }
   }
 
   it("blocks Slides ./assets/* PNG tEXt PII (markdown & themeCss) with 422 PII_BLOCKED", async () => {
     const secretPng = makePngWithTextChunk("alice@example.com")
-    const { proxyUrl, voucher, upstreamCalls } = await startLiveHarness((req, res) => {
+    const { upstreamCalls, publish } = await startLiveHarness((req, res) => {
       const url = req.url ?? ""
       if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi\n\n![chart](./assets/chart.png)" }))
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/assets/chart.png") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/assets/chart.png") {
         res.writeHead(200, { "content-type": "image/png" })
         res.end(secretPng)
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/doc") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(
           JSON.stringify({
@@ -471,49 +491,20 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
             themeCss: '.alook-slide-canvas { background-image: url("./assets/bg.png"); }',
           }),
         )
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/assets/bg.png") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/assets/bg.png") {
         res.writeHead(200, { "content-type": "image/png" })
         res.end(secretPng)
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/doc") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean\n\n![ok](./assets/ok.png)" }))
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/assets/ok.png") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/assets/ok.png") {
         res.writeHead(200, { "content-type": "image/png" })
         res.end(CLEAN_PNG_1X1)
-        return
       }
-      if (req.method === "POST" && url === "/api/community/channels/resolve/messages") {
-        req.resume()
-        req.on("end", () => {
-          res.writeHead(201, { "content-type": "application/json" })
-          res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/test#1234/general" } }))
-        })
-        return
-      }
-      res.writeHead(404, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "not found" }))
     })
 
-    const publish = (pageId: string) =>
-      fetch(`${proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/test#1234/general",
-          content: { text: "deck" },
-          page: { id: pageId },
-          nonce: `n_${pageId}`,
-        }),
-      })
-
     for (const id of ["page_sld_md_pii", "page_sld_css_pii"]) {
-      const res = await publish(id)
+      const res = await publish(id, "deck")
       expect(res.status, id).toBe(422)
       await expect(res.json(), id).resolves.toMatchObject({ code: "PII_BLOCKED" })
     }
@@ -521,7 +512,7 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
       upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
     ).toHaveLength(0)
 
-    const cleanRes = await publish("page_sld_clean")
+    const cleanRes = await publish("page_sld_clean", "deck")
     expect(cleanRes.status).toBe(201)
     expect(
       upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
@@ -530,82 +521,36 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
 
   it("blocks Page/Slides cover PNG tEXt PII (GET /pages/:id/cover) with 422 PII_BLOCKED", async () => {
     const secretPng = makePngWithTextChunk("alice@example.com")
-    const { proxyUrl, voucher, upstreamCalls } = await startLiveHarness((req, res) => {
+    const { upstreamCalls, publish } = await startLiveHarness((req, res) => {
       const url = req.url ?? ""
-      if (req.method === "GET" && url === "/api/community/pages/page_cover_pii/state") {
+      if (
+        req.method === "GET"
+        && (url === "/api/community/pages/page_cover_pii/state"
+          || url === "/api/community/pages/page_cover_clean/state")
+      ) {
+        const pageId = url.includes("clean") ? "page_cover_clean" : "page_cover_pii"
         res.writeHead(200, { "content-type": "application/json" })
         res.end(
-          JSON.stringify({
-            pageId: "page_cover_pii",
-            title: "Clean App",
-            archiveAttachmentId: "att_clean",
-            state: {},
-            version: 0,
-          }),
+          JSON.stringify({ pageId, title: "Clean App", archiveAttachmentId: "att_clean", state: {}, version: 0 }),
         )
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_cover_clean/state") {
-        res.writeHead(200, { "content-type": "application/json" })
-        res.end(
-          JSON.stringify({
-            pageId: "page_cover_clean",
-            title: "Clean App",
-            archiveAttachmentId: "att_clean",
-            state: {},
-            version: 0,
-          }),
-        )
-        return
-      }
-      if (req.method === "GET" && url.includes("/attachments/att_clean")) {
+      } else if (req.method === "GET" && url.includes("/attachments/att_clean")) {
         res.writeHead(200, { "content-type": "text/html", "x-alook-filename": "index.html" })
         res.end("<html>clean</html>")
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_cover_pii/cover") {
+      } else if (
+        req.method === "GET"
+        && (url === "/api/community/pages/page_cover_pii/cover"
+          || url === "/api/community/pages/page_sld_cover_pii/cover")
+      ) {
         res.writeHead(200, { "content-type": "image/png" })
         res.end(secretPng)
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_cover_clean/cover") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_cover_clean/cover") {
         res.writeHead(200, { "content-type": "image/png" })
         res.end(CLEAN_PNG_1X1)
-        return
-      }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/doc") {
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/doc") {
         res.writeHead(200, { "content-type": "application/json" })
         res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean slide" }))
-        return
       }
-      if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/cover") {
-        res.writeHead(200, { "content-type": "image/png" })
-        res.end(secretPng)
-        return
-      }
-      if (req.method === "POST" && url === "/api/community/channels/resolve/messages") {
-        req.resume()
-        req.on("end", () => {
-          res.writeHead(201, { "content-type": "application/json" })
-          res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/test#1234/general" } }))
-        })
-        return
-      }
-      res.writeHead(404, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "not found" }))
     })
-
-    const publish = (pageId: string) =>
-      fetch(`${proxyUrl}/api/community/channels/resolve/messages`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          channel: "/test#1234/general",
-          content: { text: "page" },
-          page: { id: pageId },
-          nonce: `n_${pageId}`,
-        }),
-      })
 
     for (const id of ["page_cover_pii", "page_sld_cover_pii"]) {
       const res = await publish(id)
@@ -640,18 +585,14 @@ describe("live credential-proxy fail-closed PII egress contracts (Slides assets,
             },
           }),
         )
-        return
-      }
-      if (req.method === "POST" && url === "/api/community/messages/forward") {
+      } else if (req.method === "POST" && url === "/api/community/messages/forward") {
         req.resume()
         req.on("end", () => {
           res.writeHead(200, { "content-type": "application/json" })
           res.end(JSON.stringify({ state: "sent", message: { seq: "#9", channel: "/test#1234/digest" } }))
         })
-        return
+        return true
       }
-      res.writeHead(404, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "not found" }))
     })
 
     const forward = (ref: string) =>
