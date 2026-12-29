@@ -1,4 +1,22 @@
-import { createLogger, isReservedServerName, isServerDefaultNotificationLevel, isServerOwner, isServerPolicyScope, isValidServerTheme, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, slugify, WS_EVENTS, type ServerCapability, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
+import {
+  BUILTIN_SERVER_THEME_PACK_IDS,
+  createLogger,
+  isReservedServerName,
+  isServerDefaultNotificationLevel,
+  isServerOwner,
+  isServerPolicyScope,
+  isValidServerTheme,
+  MAX_SERVER_DESCRIPTION_LENGTH,
+  MAX_SERVER_NAME_LENGTH,
+  parseNameAndTag,
+  parsePartnerThemeEligibleServerIds,
+  parseServerThemeConfig,
+  slugify,
+  WS_EVENTS,
+  type ServerCapability,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
+} from "@alook/shared"
 import { discoverVisibleTopLevelChannelsForUser } from "@alook/shared/messaging-kernel"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
@@ -36,6 +54,7 @@ import {
 } from "../route-helpers"
 
 const REF_PLACEHOLDER_ID = "resolve"
+const BUILTIN_SERVER_THEME_PACK_SET: ReadonlySet<string> = new Set(BUILTIN_SERVER_THEME_PACK_IDS)
 const serverLog = createLogger({ service: "community/servers" })
 
 export const serverCoreRoutes = new Hono<AppEnv>()
@@ -279,6 +298,30 @@ export const serverCoreRoutes = new Hono<AppEnv>()
           { error: "theme must be null, a valid theme identifier, or a valid theme config JSON" },
           400,
         )
+      }
+      if (body.theme !== null) {
+        const parsedTheme = parseServerThemeConfig(body.theme)!
+        if (!BUILTIN_SERVER_THEME_PACK_SET.has(parsedTheme.pack)) {
+          const packRow = await queries.communityPartnerThemePack.getPartnerThemePackById(
+            db,
+            parsedTheme.pack,
+          )
+          if (!packRow || packRow.status === "draft") {
+            return c.json({ error: "theme pack not available" }, 400)
+          }
+          if (packRow.status === "archived") {
+            const currentPack = parseServerThemeConfig(auth.value.server.theme)?.pack
+            if (currentPack !== parsedTheme.pack) {
+              return c.json({ error: "theme pack not available" }, 400)
+            }
+          }
+          if (packRow.eligibleServerIdsJson !== null) {
+            const eligible = parsePartnerThemeEligibleServerIds(packRow.eligibleServerIdsJson)
+            if (!eligible.success || !eligible.data?.includes(serverId)) {
+              return c.json({ error: "theme pack not available" }, 400)
+            }
+          }
+        }
       }
       changes.theme = body.theme
     }

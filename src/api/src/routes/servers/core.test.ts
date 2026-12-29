@@ -57,6 +57,9 @@ const q = vi.hoisted(() => ({
   communityNotificationSetting: {
     advanceReadStateRevisionsForServerDefaultNotificationChange: vi.fn(),
   },
+  communityPartnerThemePack: {
+    getPartnerThemePackById: vi.fn(),
+  },
   reliability: {
     claimIdempotencyKey: vi.fn(),
     completeIdempotencyKey: vi.fn(),
@@ -275,5 +278,166 @@ describe("community/servers core routes", () => {
     })
     expect(memberRes.status).toBe(403)
     expect(q.communityServer.updateServer).toHaveBeenCalledTimes(1)
+  })
+
+  it(
+    "validates DB partner themes on PATCH /servers/:id with 0 extra reads for built-ins and archived preservation",
+    async () => {
+    const env = makeApiEnv(SECRET)
+
+    // Built-in pack accepts immediately with 0 partner_theme_packs D1 reads
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: null,
+    })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "ai-agents-berlin" })
+    const builtinRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: "ai-agents-berlin" },
+      env,
+    })
+    expect(builtinRes.status).toBe(200)
+    expect(q.communityPartnerThemePack.getPartnerThemePackById).not.toHaveBeenCalled()
+
+    // Active DB partner pack is accepted
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: null,
+    })
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
+      id: "partner-tokyo",
+      status: "active",
+      eligibleServerIdsJson: null,
+    })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "partner-tokyo" })
+    const activeRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: "partner-tokyo" },
+      env,
+    })
+    expect(activeRes.status).toBe(200)
+    expect(q.communityPartnerThemePack.getPartnerThemePackById).toHaveBeenCalledWith(
+      expect.anything(),
+      "partner-tokyo",
+    )
+
+    // Draft and unknown DB partner packs are rejected with 400
+    for (const packRow of [null, { id: "partner-draft", status: "draft", eligibleServerIdsJson: null }]) {
+      q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+      q.communityServer.getServer.mockResolvedValueOnce({
+        id: "srv_1",
+        ownerId: "human_1",
+        defaultNotificationLevel: "all",
+        theme: null,
+      })
+      q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce(packRow)
+      const res = await req.human("PATCH", "/api/community/servers/srv_1", {
+        body: { theme: "partner-draft" },
+        env,
+      })
+      expect(res.status).toBe(400)
+    }
+
+    // Archived DB pack rejected for new assignment (400)
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: "technostalgia",
+    })
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
+      id: "partner-legacy",
+      status: "archived",
+      eligibleServerIdsJson: null,
+    })
+    const archivedNewRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: "partner-legacy" },
+      env,
+    })
+    expect(archivedNewRes.status).toBe(400)
+
+    // Archived DB pack preserved when server already uses that pack (mode tweak allowed)
+    const archivedModeUpdate = JSON.stringify({ v: 1, pack: "partner-legacy", mode: "dark" })
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: "partner-legacy",
+    })
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
+      id: "partner-legacy",
+      status: "archived",
+      eligibleServerIdsJson: null,
+    })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: archivedModeUpdate })
+    const archivedKeepRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: archivedModeUpdate },
+      env,
+    })
+    expect(archivedKeepRes.status).toBe(200)
+
+    // Unrelated edits (name/description) never touch or reject an existing archived partner theme
+    const callsBeforeUnrelated = q.communityPartnerThemePack.getPartnerThemePackById.mock.calls.length
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: "partner-legacy",
+    })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", description: "Updated bio" })
+    const unrelatedRes = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { description: "Updated bio" },
+      env,
+    })
+    expect(unrelatedRes.status).toBe(200)
+    expect(q.communityPartnerThemePack.getPartnerThemePackById.mock.calls.length).toBe(callsBeforeUnrelated)
+
+    // Private eligibleServerIds allowlist rejects non-member servers with generic 400 and allows listed server
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: null,
+    })
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
+      id: "partner-vip",
+      status: "active",
+      eligibleServerIdsJson: '["srv_other"]',
+    })
+    const deniedAllowlist = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: "partner-vip" },
+      env,
+    })
+    expect(deniedAllowlist.status).toBe(400)
+    expect(await deniedAllowlist.json()).toMatchObject({
+      error: { code: "invalid_input", message: "theme pack not available" },
+    })
+
+    q.communityMember.getMember.mockResolvedValueOnce({ id: "mem_1", userId: "human_1", role: "owner" })
+    q.communityServer.getServer.mockResolvedValueOnce({
+      id: "srv_1",
+      ownerId: "human_1",
+      defaultNotificationLevel: "all",
+      theme: null,
+    })
+    q.communityPartnerThemePack.getPartnerThemePackById.mockResolvedValueOnce({
+      id: "partner-vip",
+      status: "active",
+      eligibleServerIdsJson: '["srv_1","srv_other"]',
+    })
+    q.communityServer.updateServer.mockResolvedValueOnce({ id: "srv_1", theme: "partner-vip" })
+    const allowedAllowlist = await req.human("PATCH", "/api/community/servers/srv_1", {
+      body: { theme: "partner-vip" },
+      env,
+    })
+    expect(allowedAllowlist.status).toBe(200)
   })
 })
