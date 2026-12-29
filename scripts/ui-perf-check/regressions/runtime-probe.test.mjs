@@ -4,7 +4,10 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { MOBILE_INBOX_DRAWER_FLOOR_BUDGET } from '../config.mjs'
+import {
+  INBOX_COLD_OPEN_FLOOR_BUDGET,
+  MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
+} from '../config.mjs'
 import { CURRENT_DAEMON_VERSION, readCurrentDaemonVersion } from '../probes/dataset-seeder.mjs'
 import {
   closeRuntimeProbeBrowser,
@@ -938,7 +941,7 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
   coldMeasuredEmitter.waitForTimeout = async () => {}
   coldMeasuredEmitter.evaluate = async (fn, arg) => {
     if (arg === 'inbox-cold-error') return 0
-    if (arg === 'inbox-cold-skeleton') return 2
+    if (arg === 'inbox-cold-skeleton') return INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1
     if (typeof arg === 'string') {
       if (arg.startsWith('warm-switch-iframe:')) {
         return { disconnectedCount: 0, connectedCount: 0, remountCount: 0, observedPreviewCount: 1 }
@@ -985,7 +988,7 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
     },
   })
   const coldMeasured = coldMeasuredTraces.find(t => t.scenario === 'popover_inbox_cold_open')
-  assert.equal(coldMeasured.inboxFloor.skeletonCount, 2)
+  assert.equal(coldMeasured.inboxFloor.skeletonCount, INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes + 1)
   assert.deepEqual(
     coldMeasured.inboxFloor.attentionRequests,
     ['/api/community/users/me/attention?limit=50'],
@@ -1054,6 +1057,11 @@ test(
     if (arg === 'mobile-inbox-skeleton') return 0
     if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
       assert.equal(arg.surfaceMode, 'mobile')
+      events.push('install:mobile-inbox-wall-clock')
+      return undefined
+    }
+    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
+      events.push('read:mobile-inbox-wall-clock')
       return { firstVisibleMotionMs: 210, messagesPaintedMs: 520 }
     }
     return undefined
@@ -1075,6 +1083,11 @@ test(
     },
   })
 
+  const installIdx = events.indexOf('install:mobile-inbox-wall-clock')
+  const clickIdx = events.indexOf('click:[data-testid="community-inbox-trigger"]:visible')
+  const readIdx = events.indexOf('read:mobile-inbox-wall-clock')
+  assert.ok(installIdx >= 0 && clickIdx > installIdx && readIdx > clickIdx)
+
   const drawerTrace = scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
   assert.ok(drawerTrace, 'expected mobile_inbox_drawer_open trace')
   assert.equal(
@@ -1094,10 +1107,14 @@ test(
 
   // Wall-clock breach + skeleton flash on mobile drawer are flagged
   const slowPage = createFakePage([])
-  slowPage.evaluate = async (_fn, arg) => {
+  slowPage.evaluate = async (fn, arg) => {
     if (arg === 'mobile-inbox-error') return 0
     if (arg === 'mobile-inbox-skeleton') return 1
     if (arg && typeof arg === 'object' && 'surfaceMode' in arg) {
+      assert.equal(arg.surfaceMode, 'mobile')
+      return undefined
+    }
+    if (fn.toString().includes('__alookMobileInboxWallClockPromise')) {
       return {
         firstVisibleMotionMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs + 50,
         messagesPaintedMs: MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs + 80,

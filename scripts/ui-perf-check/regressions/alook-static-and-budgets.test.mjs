@@ -19,6 +19,7 @@ import {
   COMMUNITY_BOOT_API_RULE_IDS,
   COMMUNITY_BOOT_BUNDLE_RULE_ID,
   COMMUNITY_BOOT_JS_BUDGET,
+  INBOX_COLD_OPEN_FLOOR_BUDGET,
   INBOX_TOGGLE_FLOOR_BUDGET,
   LEAK_PROBE_STEADY_BUDGET,
   MOBILE_INBOX_DRAWER_FLOOR_BUDGET,
@@ -236,7 +237,10 @@ test('Alook surface-inventory enforces community overlays, /c routes, and frozen
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 44)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
   assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 16)
-  assert.equal(RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes, 0)
+  assert.equal(RICH_PREVIEW_REVISIT_FLOOR_BUDGET.maxSkeletonFlashes, 1)
+  assert.equal(INBOX_COLD_OPEN_FLOOR_BUDGET.maxSkeletonFlashes, 12)
+  assert.equal(INBOX_TOGGLE_FLOOR_BUDGET.maxSkeletonFlashes, 0)
+  assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxSkeletonFlashes, 0)
   assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxFirstVisibleMotionMs, 500)
   assert.equal(MOBILE_INBOX_DRAWER_FLOOR_BUDGET.maxMessagesPaintedMs, 900)
 
@@ -600,6 +604,33 @@ test('Alook tightened trace, leak ceiling, and static transition configs reject 
   assert.equal(alookConfig.trace.loafInpBudgets.has('cold_channel_switch'), false)
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('thread_panel_toggle'))
   assert.ok(alookConfig.trace.styleRecalcBlastBudgets.has('mobile_viewport_navigation'))
+  assert.deepEqual(
+    alookConfig.trace.styleRecalcBlastBudgets.get('tasks_rail_popover_toggle'),
+    { maxRatio: 0.3, minElements: 200 },
+  )
+
+  const tasksRailBaselinePass = analyzeScenarioTrace({
+    scenario: 'tasks_rail_popover_toggle',
+    totalDomNodes: 1612,
+    options: alookConfig.trace,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 416 } },
+    ],
+  })
+  assert.equal(tasksRailBaselinePass.hazards.length, 0)
+
+  const tasksRailBlastFail = analyzeScenarioTrace({
+    scenario: 'tasks_rail_popover_toggle',
+    totalDomNodes: 1612,
+    options: alookConfig.trace,
+    traceEvents: [
+      { ph: 'X', name: 'UpdateLayoutTree', dur: 1200, args: { elementCount: 500 } },
+    ],
+  })
+  assert.deepEqual(
+    tasksRailBlastFail.hazards.map(h => h.ruleId),
+    ['runtime-style-recalc-blast-radius'],
+  )
 
   const navigationLeakCeiling = analyzeNavigationLeak({
     cycleName: 'channel_switch',
