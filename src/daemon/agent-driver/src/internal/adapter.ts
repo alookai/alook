@@ -240,7 +240,11 @@ export interface BackendAdapter<Id extends string = BuiltinBackendId, Config = B
     | { readonly kind: "workspace_file"; readonly canonical: string; readonly aliases: readonly string[] };
   readonly nativeAppendPrompt?: boolean;
   readonly execution: BackendExecution;
-  probe(command?: string, includeModels?: boolean): ProbeResult | Promise<ProbeResult>;
+  probe(
+    command?: string,
+    includeModels?: boolean,
+    options?: { readonly env?: Readonly<Record<string, string | undefined>> },
+  ): ProbeResult | Promise<ProbeResult>;
   discoverRecentContext?(input: RecentContextDiscoveryRequest): Promise<RecentContextDiscoveryData>;
   openLane(
     ctx: AdapterLaunchContext<Id, Config>,

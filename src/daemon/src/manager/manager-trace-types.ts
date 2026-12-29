@@ -107,6 +107,7 @@ export interface ActiveSpawnState {
   discardEvents: boolean;
   stalledSessionIdAtLaunch: string | null;
   accountId: string | null;
+  sessionScope?: string;
   spawnFailureReason: string | null;
   terminationSemantics: string | null;
   hadActiveTurnAtInterrupt: boolean;
@@ -403,6 +404,7 @@ export interface TimelineRecorder {
     sessionId: string,
     sessionInstanceId?: string,
     accountId?: string | null,
+    sessionScope?: string,
   ): boolean;
   resumeSessionId(agentId: string, provider: string | null): string | null;
   resolveResumeSession?(agentId: string, provider: string | null): ResumeSessionResolution;

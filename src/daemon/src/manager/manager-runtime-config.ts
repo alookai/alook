@@ -171,12 +171,15 @@ export function hasPendingBoundaryUpdate(host: ManagerRuntimeHost, agentId: stri
 }
 
 export function isSessionAccountMismatch(
-  recordedOwner: { sessionId: string; accountId: string | null } | undefined,
+  recordedOwner: { sessionId: string; accountId: string | null; sessionScope?: string } | undefined,
   candidateSessionId: string,
   activeAccountId: string | null,
+  activeSessionScope?: string,
 ): boolean {
-  if (!recordedOwner) return activeAccountId !== null;
-  return recordedOwner.sessionId !== candidateSessionId || recordedOwner.accountId !== activeAccountId;
+  if (!recordedOwner) return activeAccountId !== null || activeSessionScope !== undefined;
+  return recordedOwner.sessionId !== candidateSessionId
+    || recordedOwner.accountId !== activeAccountId
+    || recordedOwner.sessionScope !== activeSessionScope;
 }
 
 export function clearInMemoryRolloverSession(host: ManagerRuntimeHost, agentId: string): void {

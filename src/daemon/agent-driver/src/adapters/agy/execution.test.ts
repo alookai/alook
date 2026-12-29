@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  agyAppDataDir,
+  agyAppDataRoot,
   agyStateHome,
   createSqliteLoader,
+  DEFAULT_AGY_APP_DATA_DIR,
   hasNativeSessionDatabase,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
@@ -292,5 +295,68 @@ describe("agy native session activity", () => {
       expect(await readNativeSessionWorkspaces(root, "empty-1")).toBeNull();
       expect(await readNativeSessionWorkspaces(root, "broken-1")).toBeNull();
     } finally { db.close(); }
+  });
+
+  it("resolves case-insensitive env vars and reads execution, activity, and workspaces from custom slot", async () => {
+    const home = join(tmpdir(), "agy-custom-home");
+    const cwd = join(tmpdir(), "agy-custom-cwd");
+    expect(agyAppDataDir({})).toBe(DEFAULT_AGY_APP_DATA_DIR);
+    expect(agyAppDataDir({ AGY_APP_DATA_DIR: "   " })).toBe(DEFAULT_AGY_APP_DATA_DIR);
+    expect(agyAppDataDir({ agy_app_data_dir: "../.alook/runtime-homes/agy/default" }))
+      .toBe("../.alook/runtime-homes/agy/default");
+    expect(agyStateHome({ userprofile: home, agy_gemini_dir: "~/alt-gemini" }, cwd))
+      .toBe(join(home, "alt-gemini"));
+    expect(agyStateHome({ HOME: home, gemini_dir: "rel-gemini" }, cwd))
+      .toBe(join(cwd, "rel-gemini"));
+
+    const root = mkdtempSync(join(tmpdir(), "agy-custom-slot-"));
+    roots.push(root);
+    const geminiDir = join(root, ".gemini");
+    const relSlot = "../.alook/runtime-homes/agy/default";
+    const resolvedSlot = agyAppDataRoot(geminiDir, relSlot);
+    expect(resolvedSlot).toBe(join(root, ".alook", "runtime-homes", "agy", "default"));
+    expect(agyAppDataRoot(geminiDir, "sessions/alook-default"))
+      .toBe(join(geminiDir, "sessions", "alook-default"));
+    // Matches agy 1.6.4 Go filepath.Join(geminiDir, appDataDir) semantics for absolute values too
+    expect(agyAppDataRoot(geminiDir, "/abs/path")).toBe(join(geminiDir, "/abs/path"));
+
+    if (Number(process.versions.node.split(".")[0]) < 22) return;
+    const module = "node:sqlite";
+    const { DatabaseSync } = await import(module);
+    const convDir = join(resolvedSlot, "conversations");
+    mkdirSync(convDir, { recursive: true });
+    const convPath = join(convDir, "slot-sess.db");
+    const convDb = new DatabaseSync(convPath);
+    try {
+      convDb.exec(
+        "CREATE TABLE executor_metadata(idx INTEGER PRIMARY KEY,data BLOB);"
+        + "CREATE TABLE steps(idx INTEGER PRIMARY KEY,has_subtrajectory INTEGER)",
+      );
+      convDb.prepare("INSERT INTO executor_metadata(idx,data) VALUES(?,?)")
+        .run(0, payload(4, "exec-slot-1"));
+    } finally { convDb.close(); }
+
+    const summaryDb = new DatabaseSync(join(resolvedSlot, "conversation_summaries.db"));
+    try {
+      summaryDb.exec(
+        "CREATE TABLE conversation_summaries("
+        + "conversation_id TEXT PRIMARY KEY,status TEXT,not_fully_idle INTEGER,workspace_uris TEXT)",
+      );
+      summaryDb.prepare("INSERT INTO conversation_summaries VALUES(?,?,?,?)")
+        .run("slot-sess", "CASCADE_RUN_STATUS_IDLE", 0, JSON.stringify(["file:///tmp/slot-ws"]));
+    } finally { summaryDb.close(); }
+
+    // Default antigravity-cli slot does not see the isolated slot's DBs
+    expect(hasNativeSessionDatabase(geminiDir, "slot-sess")).toBe(false);
+    expect(await readNativeSessionWorkspaces(geminiDir, "slot-sess")).toBeNull();
+
+    // Custom appDataDir reads execution, activity, database presence, and workspaces from the exact slot
+    expect(hasNativeSessionDatabase(geminiDir, "slot-sess", relSlot)).toBe(true);
+    expect(await readNativeSessionWorkspaces(geminiDir, "slot-sess", undefined, relSlot))
+      .toEqual(["file:///tmp/slot-ws"]);
+    const execReader = new NativeExecutionReader(geminiDir, "slot-sess", undefined, false, relSlot);
+    expect(await execReader.checkpoint()).toEqual({ index: 0, executionId: "exec-slot-1", lastStepIndex: 0 });
+    const actReader = new NativeSessionActivityReader(geminiDir, "slot-sess", "1.5.18", undefined, relSlot);
+    expect(await actReader.activity()).toBe("idle");
   });
 });

@@ -92,16 +92,22 @@ export function spawnAgentSession(
     pinnedAccount = pinLaunchAccountEnv({
       backendId: driver.id,
       hasCustomEndpoint,
+      ...(runtimeConfig.envVars ? { userEnv: runtimeConfig.envVars } : {}),
       resolveAccountEnv: base.resolveAccountEnv,
       activeAccountIdFor: host.opts.activeAccountIdFor,
     });
   } catch (err) {
     throw abortSyncSpawn(err);
   }
-  const { accountId: launchAccountId, hasError: hasAccountError } = pinnedAccount;
+  const { accountId: launchAccountId, sessionScope: launchSessionScope, hasError: hasAccountError } = pinnedAccount;
   const blockedByAccountMismatch = timelineResolution !== undefined
     && candidateSessionId !== undefined
-    && isSessionAccountMismatch(timelineResolution.sessionOwner, candidateSessionId, launchAccountId);
+    && isSessionAccountMismatch(
+      timelineResolution.sessionOwner,
+      candidateSessionId,
+      launchAccountId,
+      launchSessionScope,
+    );
   if (blockedByAccountMismatch) host.resumeSessions.delete(agentId);
   const sessionId = blockedByBarrier || blockedByExactFence || blockedByAccountMismatch
     ? undefined
@@ -145,6 +151,7 @@ export function spawnAgentSession(
     discardEvents: false,
     stalledSessionIdAtLaunch,
     accountId: launchAccountId,
+    ...(launchSessionScope !== undefined ? { sessionScope: launchSessionScope } : {}),
     spawnFailureReason: null,
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
@@ -177,12 +184,15 @@ export function spawnAgentSession(
   }
   host.activeSpawnState.set(agentId, state);
 
-  const { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch } =
+  const { reportSpawnFailure, teardown, onEvent, failedOpen, prepareDeliveryBatch, tryArmResetRequiredRecovery } =
     createSessionLifecycleHandlers(host, {
       agentId,
       driverId: driver.id,
       state,
       first,
+      resumeSessionId: sessionId,
+      canRecoverResetRequired: sessionId !== undefined
+        && (host.opts.timeline?.resolveResumeSession !== undefined || base.config?.sessionId !== sessionId),
     });
 
   const attach = (session: DaemonAgentSession) => {
@@ -304,10 +314,14 @@ export function spawnAgentSession(
           return;
         }
         if (receipt?.status === "rejected") {
+          const reason = receipt.error?.code ?? receipt.reason;
+          if (tryArmResetRequiredRecovery(reason)) {
+            void host.stopManagedSession(lifecycle);
+            return;
+          }
           const rejectUnread = host.takeUnreadRejecter(agentId, state, commandId);
           host.settlePendingDelivery(state, commandId);
           rejectUnread?.(false);
-          const reason = receipt.error?.code ?? receipt.reason;
           reportSpawnFailure(reason, { message: receipt.error?.message });
           void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
           return;

@@ -1,14 +1,31 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, posix, win32 } from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { isAgyVersionAtLeast } from "@alook/agent-driver/host";
 import {
-  AccountStoreError, backendToAccountPool, lstatIfExists,
+  AccountStoreError, backendToAccountPool, isSafeContainedPath, lstatIfExists,
   type AccountEnvPatch, type AccountPool, type AccountStore, type ResolveAccountEnvFn,
 } from "./account-store.js";
 
 export const MIN_AGY_ACCOUNT_VERSION = [1, 5, 16] as const;
+export const AGY_DEFAULT_ISOLATED_SESSION_SCOPE = "default:isolated";
+export const AGY_DEFAULT_FALLBACK_APP_DATA_DIR = "sessions/alook-default";
+const MAX_AGY_DEFAULT_CONFIG_BYTES = 1024 * 1024;
+const AGY_EXPLICIT_HOME_ENV_KEYS = ["GEMINI_HOME", "AGY_GEMINI_DIR", "GEMINI_DIR", "AGY_APP_DATA_DIR"] as const;
+const AGY_DEFAULT_LINK_DIRS = ["skills", "plugin_data"] as const;
+const AGY_DEFAULT_LINK_FILES = ["settings.json", "installation_id"] as const;
+const TRUTHY_ENV_FLAG_RE = /^(?:1|true|yes|on)$/i;
 
 export function hasCustomEndpointProvider(runtimeConfig?: { provider?: unknown }): boolean {
   const kind = (runtimeConfig?.provider as { kind?: string } | undefined)?.kind;
@@ -238,10 +255,180 @@ export function applyAccountEnvToBase(
   return Object.assign(next, patch.env);
 }
 
+function readEnvValueCaseInsensitive(
+  env: Readonly<Record<string, string | undefined>> | undefined,
+  name: string,
+): string | undefined {
+  if (!env) return undefined;
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() !== upper || value === undefined) continue;
+    const trimmed = value.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return undefined;
+}
+
+function readEnvAcrossLayers(
+  name: string,
+  baseEnv?: Readonly<Record<string, string | undefined>>,
+  userEnv?: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  return readEnvValueCaseInsensitive(userEnv, name) ?? readEnvValueCaseInsensitive(baseEnv, name);
+}
+
+function hasExplicitAgyHomeOrAppDataEnv(
+  baseEnv?: Readonly<Record<string, string | undefined>>,
+  userEnv?: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return AGY_EXPLICIT_HOME_ENV_KEYS.some((key) => Boolean(readEnvAcrossLayers(key, baseEnv, userEnv)));
+}
+
+function isHeadlessLinuxNoKeyring(
+  platform: NodeJS.Platform,
+  baseEnv?: Readonly<Record<string, string | undefined>>,
+  userEnv?: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (platform !== "linux") return false;
+  return !readEnvAcrossLayers("DISPLAY", baseEnv, userEnv)
+    && !readEnvAcrossLayers("WAYLAND_DISPLAY", baseEnv, userEnv)
+    && !readEnvAcrossLayers("DBUS_SESSION_BUS_ADDRESS", baseEnv, userEnv);
+}
+
+function hasAgyFileStoreTokens(hostGeminiDir: string): boolean {
+  try {
+    if (lstatIfExists(hostGeminiDir)?.isSymbolicLink()) return true;
+    const hostCliDir = join(hostGeminiDir, "antigravity-cli");
+    const cliStat = lstatIfExists(hostCliDir);
+    if (!cliStat) return false;
+    if (cliStat.isSymbolicLink() || !cliStat.isDirectory()) return true;
+    return readdirSync(hostCliDir).some((entry) => entry.toLowerCase().startsWith("antigravity-oauth-token"));
+  } catch {
+    return true;
+  }
+}
+
+export function computeDefaultAgyAppDataDir(
+  hostGeminiDir: string,
+  alookDataDir: string,
+  platform: NodeJS.Platform = process.platform,
+): { appDataDir: string; slotDir: string; fallback: boolean } {
+  const useWin32 = platform === "win32"
+    || /^[A-Za-z]:[\\/]/.test(hostGeminiDir)
+    || /^[A-Za-z]:[\\/]/.test(alookDataDir);
+  const pathApi = useWin32 ? win32 : posix;
+  const slotAbsDir = pathApi.join(alookDataDir, "runtime-homes", "agy", "default");
+  const rel = pathApi.relative(hostGeminiDir, slotAbsDir);
+  if (!rel || rel === "." || pathApi.isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
+    return {
+      appDataDir: AGY_DEFAULT_FALLBACK_APP_DATA_DIR,
+      slotDir: pathApi.join(hostGeminiDir, "sessions", "alook-default"),
+      fallback: true,
+    };
+  }
+  return {
+    appDataDir: rel.replaceAll("\\", "/"),
+    slotDir: slotAbsDir,
+    fallback: false,
+  };
+}
+
+function seedAgyDefaultSlotConfig(
+  hostGeminiDir: string,
+  slotDir: string,
+  baseBoundary: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  try {
+    if (!isSafeContainedPath(baseBoundary, slotDir)) return false;
+    mkdirSync(slotDir, { recursive: true, mode: 0o700 });
+    if (platform !== "win32") { try { chmodSync(slotDir, 0o700); } catch {} }
+    if (lstatIfExists(slotDir)?.isSymbolicLink()) return false;
+  } catch {
+    return false;
+  }
+  const hostCliDir = join(hostGeminiDir, "antigravity-cli");
+  try {
+    if (lstatIfExists(hostGeminiDir)?.isSymbolicLink()) return true;
+    const cliStat = lstatIfExists(hostCliDir);
+    if (!cliStat || cliStat.isSymbolicLink() || !cliStat.isDirectory()) return true;
+  } catch {
+    return true;
+  }
+  for (const name of AGY_DEFAULT_LINK_DIRS) {
+    const src = join(hostCliDir, name);
+    const dst = join(slotDir, name);
+    try {
+      if (lstatIfExists(dst)) continue;
+      const st = lstatIfExists(src);
+      if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+      symlinkSync(src, dst, platform === "win32" ? "junction" : "dir");
+    } catch {}
+  }
+  for (const name of AGY_DEFAULT_LINK_FILES) {
+    const src = join(hostCliDir, name);
+    const dst = join(slotDir, name);
+    try {
+      if (lstatIfExists(dst)) continue;
+      const st = lstatIfExists(src);
+      if (!st || st.isSymbolicLink() || !st.isFile() || st.size > MAX_AGY_DEFAULT_CONFIG_BYTES) continue;
+      try {
+        symlinkSync(src, dst, "file");
+      } catch {
+        if (platform === "win32") {
+          try { writePrivateFileAtomic(dst, readFileSync(src), platform); } catch {}
+        }
+      }
+    } catch {}
+  }
+  return true;
+}
+
+export function resolveAgyDefaultEnvPatch(options: {
+  hostHomeDir: string;
+  alookDataDir: string;
+  platform?: NodeJS.Platform;
+  baseEnv?: Readonly<Record<string, string | undefined>>;
+  userEnv?: Readonly<Record<string, string | undefined>>;
+}): AccountEnvPatch {
+  const platform = options.platform ?? process.platform;
+  const baseEnv = options.baseEnv ?? process.env;
+  const userEnv = options.userEnv;
+  const empty: AccountEnvPatch = { pool: "agy", accountId: null, env: {}, stripKeys: [] };
+  if (hasExplicitAgyHomeOrAppDataEnv(baseEnv, userEnv)) return empty;
+  const forceFileStorage = readEnvAcrossLayers("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", baseEnv, userEnv);
+  if (forceFileStorage && TRUTHY_ENV_FLAG_RE.test(forceFileStorage)) return empty;
+  if (isHeadlessLinuxNoKeyring(platform, baseEnv, userEnv)) return empty;
+  const hostGeminiDir = join(options.hostHomeDir, ".gemini");
+  if (hasAgyFileStoreTokens(hostGeminiDir)) return empty;
+  const { appDataDir, slotDir, fallback } = computeDefaultAgyAppDataDir(
+    hostGeminiDir,
+    options.alookDataDir,
+    platform,
+  );
+  const baseBoundary = fallback ? hostGeminiDir : options.alookDataDir;
+  if (!seedAgyDefaultSlotConfig(hostGeminiDir, slotDir, baseBoundary, platform)) return empty;
+  return {
+    pool: "agy",
+    accountId: null,
+    sessionScope: AGY_DEFAULT_ISOLATED_SESSION_SCOPE,
+    env: { AGY_APP_DATA_DIR: appDataDir },
+    stripKeys: [],
+  };
+}
+
 export function resolveAccountEnvPatch(
   store: AccountStore,
   backend: BuiltinBackendId,
-  options: { hasCustomEndpoint?: boolean; hostHomeDir?: string; platform?: NodeJS.Platform; getAgyVersion?: () => string | null } = {},
+  options: {
+    hasCustomEndpoint?: boolean;
+    hostHomeDir?: string;
+    alookDataDir?: string;
+    platform?: NodeJS.Platform;
+    getAgyVersion?: () => string | null;
+    baseEnv?: Readonly<Record<string, string | undefined>>;
+    userEnv?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ): AccountEnvPatch {
   const pool = backendToAccountPool(backend);
   if (!pool) return { pool: null, accountId: null, env: {}, stripKeys: [] };
@@ -249,11 +436,20 @@ export function resolveAccountEnvPatch(
     return { pool, accountId: null, env: {}, stripKeys: [] };
   }
   const active = store.getActiveAccount(pool);
-  if (!active.accountId || !active.homeDir) {
-    return { pool, accountId: null, env: {}, stripKeys: [] };
-  }
   const hostHome = options.hostHomeDir ?? store.hostHomeDir;
   const platform = options.platform ?? process.platform;
+  if (!active.accountId || !active.homeDir) {
+    if (pool === "agy") {
+      return resolveAgyDefaultEnvPatch({
+        hostHomeDir: hostHome,
+        alookDataDir: options.alookDataDir ?? store.alookDataDir,
+        platform,
+        baseEnv: options.baseEnv,
+        userEnv: options.userEnv,
+      });
+    }
+    return { pool, accountId: null, env: {}, stripKeys: [] };
+  }
   if (pool === "claude") {
     mkdirSync(active.homeDir, { recursive: true, mode: 0o700 });
     linkClaudeUserExtras(hostHome, active.homeDir, platform);
@@ -270,9 +466,20 @@ export function resolveAccountEnvPatch(
 
 export const createAccountEnvResolver = (
   store: AccountStore,
-  options: { hostHomeDir?: string; platform?: NodeJS.Platform; getAgyVersion?: () => string | null } = {},
+  options: {
+    hostHomeDir?: string;
+    alookDataDir?: string;
+    platform?: NodeJS.Platform;
+    getAgyVersion?: () => string | null;
+    baseEnv?: Readonly<Record<string, string | undefined>>;
+  } = {},
 ): ResolveAccountEnvFn => (backend, launchOpts) =>
-  resolveAccountEnvPatch(store, backend, { ...options, hasCustomEndpoint: launchOpts?.hasCustomEndpoint });
+  resolveAccountEnvPatch(store, backend, {
+    ...options,
+    ...(launchOpts?.baseEnv !== undefined ? { baseEnv: launchOpts.baseEnv } : {}),
+    hasCustomEndpoint: launchOpts?.hasCustomEndpoint,
+    userEnv: launchOpts?.userEnv,
+  });
 
 export type ActiveAccountIdForFn = (
   backendId: BuiltinBackendId,
@@ -305,14 +512,23 @@ export function tryActiveAccountId(
 export function pinLaunchAccountEnv(params: {
   backendId: BuiltinBackendId;
   hasCustomEndpoint: boolean;
+  userEnv?: Readonly<Record<string, string | undefined>>;
   resolveAccountEnv?: ResolveAccountEnvFn;
   activeAccountIdFor?: ActiveAccountIdForFn;
-}): { accountId: string | null; hasError: boolean; resolveAccountEnv?: ResolveAccountEnvFn } {
-  const opts = { hasCustomEndpoint: params.hasCustomEndpoint };
+}): { accountId: string | null; sessionScope?: string; hasError: boolean; resolveAccountEnv?: ResolveAccountEnvFn } {
+  const opts = {
+    hasCustomEndpoint: params.hasCustomEndpoint,
+    ...(params.userEnv ? { userEnv: params.userEnv } : {}),
+  };
   try {
     if (params.resolveAccountEnv) {
       const patch = params.resolveAccountEnv(params.backendId, opts);
-      return { accountId: patch.accountId, hasError: false, resolveAccountEnv: () => patch };
+      return {
+        accountId: patch.accountId,
+        ...(patch.sessionScope !== undefined ? { sessionScope: patch.sessionScope } : {}),
+        hasError: false,
+        resolveAccountEnv: () => patch,
+      };
     }
     if (params.activeAccountIdFor) {
       return { accountId: params.activeAccountIdFor(params.backendId, opts), hasError: false };

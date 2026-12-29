@@ -82,7 +82,10 @@ export function createDaemonAgentDriverHost(
       let accountPatch: ReturnType<NonNullable<HostLaunchContext["resolveAccountEnv"]>> | null = null;
       if (backend && ctx.resolveAccountEnv) {
         try {
-          accountPatch = ctx.resolveAccountEnv(backend, { hasCustomEndpoint });
+          accountPatch = ctx.resolveAccountEnv(backend, {
+            hasCustomEndpoint,
+            ...(ctx.config.runtimeConfig?.envVars ? { userEnv: ctx.config.runtimeConfig.envVars } : {}),
+          });
         } catch (err) {
           if (err instanceof AccountStoreError) {
             return {

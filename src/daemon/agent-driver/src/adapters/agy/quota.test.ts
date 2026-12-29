@@ -503,5 +503,46 @@ process.exit(${exitCode});
       spawn: spawnSpy as never,
     });
     expect(capturedCalls[0]).toEqual(["--gemini_dir", join(root, "a4"), "--app_data_dir", "antigravity-cli", "usage", "--json"]);
+
+    // Default AGY isolated slot (AGY_APP_DATA_DIR without GEMINI_HOME) passes underscore flags
+    const slotRel = "../.alook/runtime-homes/agy/default";
+    await readAgyQuota({
+      command: "/usr/local/bin/agy",
+      home: root,
+      env: { AGY_APP_DATA_DIR: slotRel },
+      spawn: spawnSpy as never,
+    });
+    expect(capturedCalls[1]).toEqual([
+      "--gemini_dir",
+      join(root, ".gemini"),
+      "--app_data_dir",
+      slotRel,
+      "usage",
+      "--json",
+    ]);
+
+    // Case-insensitive agy_app_data_dir also maps cleanly, while un-isolated default omits flags
+    await readAgyQuota({
+      command: "/usr/local/bin/agy",
+      home: root,
+      env: { agy_app_data_dir: "sessions/alook-default" },
+      spawn: spawnSpy as never,
+    });
+    expect(capturedCalls[2]).toEqual([
+      "--gemini_dir",
+      join(root, ".gemini"),
+      "--app_data_dir",
+      "sessions/alook-default",
+      "usage",
+      "--json",
+    ]);
+
+    await readAgyQuota({
+      command: "/usr/local/bin/agy",
+      home: root,
+      env: {},
+      spawn: spawnSpy as never,
+    });
+    expect(capturedCalls[3]).toEqual(["usage", "--json"]);
   });
 });

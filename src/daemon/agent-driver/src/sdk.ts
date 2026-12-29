@@ -227,9 +227,10 @@ export function createAgentDriverSdkWithRegistry<Specs>(
         const command = (capabilities as { readonly commandOverride: boolean }).commandOverride
           ? input.command
           : undefined;
+        const probeOpts = input.env ? { env: input.env } : undefined;
         const result = input.includeModels === false
-          ? await adapter.probe(command, false)
-          : await adapter.probe(command);
+          ? (probeOpts ? await adapter.probe(command, false, probeOpts) : await adapter.probe(command, false))
+          : (probeOpts ? await adapter.probe(command, undefined, probeOpts) : await adapter.probe(command));
         if (result.status === "healthy") {
           const install = result.installMethod === undefined && result.updateCapability === undefined
             && (BUILTIN_BACKEND_IDS as readonly string[]).includes(String(input.backend))

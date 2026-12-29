@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
 type Row = { idx: number; data: string; has_children: number };
 type SqliteStatementDb = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
@@ -26,6 +27,7 @@ export type NativeChildConversationProgress = {
 };
 
 export const MIN_AGY_VERSION: AgySemver = [1, 5, 1];
+export const DEFAULT_AGY_APP_DATA_DIR = "antigravity-cli";
 const MAX_CHILD_PROGRESS_ROWS = 64;
 const NATIVE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,100}$/;
 
@@ -104,9 +106,28 @@ function readConversationSummaryColumns(db: SqliteStatementDb): Set<string> {
   return columns;
 }
 
-export function agyStateHome(env: NodeJS.ProcessEnv, cwd: string): string {
-  const home = env.HOME || env.USERPROFILE || homedir();
-  return resolve(cwd, env.GEMINI_HOME?.trim().replace(/^~(?=[/\\]|$)/, home) || join(home, ".gemini"));
+export function agyConfiguredGeminiDir(env: NodeJS.ProcessEnv): string | undefined {
+  return readEnvCaseInsensitive(env, "GEMINI_HOME")
+    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
+    || readEnvCaseInsensitive(env, "GEMINI_DIR");
+}
+
+export function agyStateHome(env: NodeJS.ProcessEnv, cwd: string, homeOverride?: string): string {
+  const home = homeOverride
+    || readEnvCaseInsensitive(env, "HOME")
+    || readEnvCaseInsensitive(env, "USERPROFILE")
+    || homedir();
+  const configured = agyConfiguredGeminiDir(env);
+  return resolve(cwd, configured?.replace(/^~(?=[/\\]|$)/, home) || join(home, ".gemini"));
+}
+
+export function agyAppDataDir(env: NodeJS.ProcessEnv): string {
+  return readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR") || DEFAULT_AGY_APP_DATA_DIR;
+}
+
+export function agyAppDataRoot(home: string, appDataDir = DEFAULT_AGY_APP_DATA_DIR): string {
+  const normalized = appDataDir.trim() || DEFAULT_AGY_APP_DATA_DIR;
+  return join(home, normalized);
 }
 
 function utf8PrefixSlice(bytes: Uint8Array, maxBytes: number): Uint8Array {
@@ -212,9 +233,15 @@ export function parseNativeExecution(data: Uint8Array): Execution {
 
 export class NativeExecutionReader {
   private readonly path: string;
-  constructor(home: string, sessionId: string, private readonly readRows = queryExecutionRows, private readonly continuations = false) {
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) throw new Error("Invalid native execution session identity");
-    this.path = join(home, "antigravity-cli", "conversations", `${sessionId}.db`);
+  constructor(
+    home: string,
+    sessionId: string,
+    private readonly readRows = queryExecutionRows,
+    private readonly continuations = false,
+    appDataDir = DEFAULT_AGY_APP_DATA_DIR,
+  ) {
+    if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid native execution session identity");
+    this.path = join(agyAppDataRoot(home, appDataDir), "conversations", `${sessionId}.db`);
   }
   async checkpoint(): Promise<Checkpoint> {
     const rows = await this.readRows(this.path);
@@ -291,20 +318,25 @@ export async function queryExecutionRows(path: string, after?: number, afterStep
   try { return db.prepare(query).all() as Row[]; } finally { db.close(); }
 }
 
-export function hasNativeSessionDatabase(home: string, sessionId: string): boolean {
+export function hasNativeSessionDatabase(
+  home: string,
+  sessionId: string,
+  appDataDir = DEFAULT_AGY_APP_DATA_DIR,
+): boolean {
   if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) return false;
-  return existsSync(join(home, "antigravity-cli", "conversations", `${sessionId}.db`));
+  return existsSync(join(agyAppDataRoot(home, appDataDir), "conversations", `${sessionId}.db`));
 }
 
 export async function readNativeSessionWorkspaces(
   home: string,
   sessionId: string,
   openDatabase = openNativeExecutionDatabase,
+  appDataDir = DEFAULT_AGY_APP_DATA_DIR,
 ): Promise<readonly string[] | null> {
   if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) {
     throw new Error("Invalid native session identity");
   }
-  const summaryDbPath = join(home, "antigravity-cli", "conversation_summaries.db");
+  const summaryDbPath = join(agyAppDataRoot(home, appDataDir), "conversation_summaries.db");
   let db: SqliteStatementDb;
   try { db = await openDatabase(summaryDbPath); }
   catch { return null; }
@@ -331,9 +363,15 @@ export async function readNativeSessionWorkspaces(
 
 export class NativeSessionActivityReader {
   private readonly path: string;
-  constructor(home: string, private readonly sessionId: string, private readonly version: string, private readonly openDatabase = openNativeExecutionDatabase) {
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(sessionId)) throw new Error("Invalid native activity session identity");
-    this.path = join(home, "antigravity-cli", "conversation_summaries.db");
+  constructor(
+    home: string,
+    private readonly sessionId: string,
+    private readonly version: string,
+    private readonly openDatabase = openNativeExecutionDatabase,
+    appDataDir = DEFAULT_AGY_APP_DATA_DIR,
+  ) {
+    if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid native activity session identity");
+    this.path = join(agyAppDataRoot(home, appDataDir), "conversation_summaries.db");
   }
   async activity(): Promise<"running" | "idle" | "unknown"> {
     if (!isAgyVersionAtLeast(this.version, [1, 5, 16], 2)) return "unknown";

@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agySpawnSpec,
@@ -8,6 +8,7 @@ import {
   probeAgy,
 } from "./probe.js";
 import { createAgentDriverSdk } from "../../index.js";
+import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
 const directories: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
@@ -440,5 +441,119 @@ describe("AGY pure ACP model catalog", () => {
     const usedDirs = readFileSync(geminiDirFile, "utf8").trim().split("\n").filter(Boolean);
     expect(usedDirs).toHaveLength(2);
     for (const dir of usedDirs) expect(existsSync(dir)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "honors unified default slot and managed GEMINI_HOME env in probeAgy without deleting user dirs",
+    async () => {
+    const root = directory();
+    const command = join(root, "agy");
+    const callsFile = join(root, "calls");
+    const geminiDirFile = join(root, "gemini-dirs");
+    const hostHome = join(root, "home");
+    const hostGemini = join(hostHome, ".gemini");
+    const managedHome = join(root, "managed-home");
+    writeFakeAgy(command, { version: "1.5.20", callsFile, geminiDirFile });
+
+    // Default AGY isolated slot env -> passes --gemini-dir ~/.gemini and --app-data-dir <slot>
+    const slotRel = "../.alook/runtime-homes/agy/default";
+    const basePath = readEnvCaseInsensitive(process.env, "PATH");
+    const sdk = createAgentDriverSdk();
+    const defaultRes = await sdk.probe({
+      backend: "agy",
+      command,
+      env: { PATH: basePath, HOME: hostHome, AGY_APP_DATA_DIR: slotRel },
+    });
+    expect(defaultRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${hostGemini} --app-data-dir ${slotRel}`,
+    );
+
+    // Managed AGY account env -> passes --gemini-dir <managedHome> --app-data-dir antigravity-cli
+    const managedRes = await probeAgy(command, true, {
+      env: {
+        PATH: basePath,
+        HOME: hostHome,
+        GEMINI_HOME: managedHome,
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      },
+    });
+    expect(managedRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${managedHome} --app-data-dir antigravity-cli`,
+    );
+
+    // Falsy AGY_CLI_FORCE_FILE_TOKEN_STORAGE ("0" / "false") does NOT opt into host ~/.gemini
+    for (const falsyValue of ["0", "false"] as const) {
+      writeFileSync(callsFile, "");
+      writeFileSync(geminiDirFile, "");
+      const res = await probeAgy(command, true, {
+        env: { PATH: basePath, HOME: hostHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: falsyValue },
+      });
+      expect(res).toMatchObject({ status: "healthy", version: "1.5.20" });
+      const calls = readFileSync(callsFile, "utf8");
+      expect(calls).not.toContain("--app-data-dir");
+      const usedDir = readFileSync(geminiDirFile, "utf8").trim();
+      expect(usedDir).not.toBe(hostGemini);
+      expect(existsSync(usedDir)).toBe(false);
+    }
+
+    // Truthy AGY_CLI_FORCE_FILE_TOKEN_STORAGE ("true") honors host ~/.gemini
+    writeFileSync(callsFile, "");
+    const truthyRes = await probeAgy(command, true, {
+      env: { PATH: basePath, HOME: hostHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" },
+    });
+    expect(truthyRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${hostGemini} --app-data-dir antigravity-cli`,
+    );
+
+    // Relative GEMINI_HOME resolves against process.cwd() (not the throwaway temp probeDir)
+    writeFileSync(callsFile, "");
+    const relRes = await probeAgy(command, true, {
+      env: { PATH: basePath, HOME: hostHome, GEMINI_HOME: "rel-agy-home" },
+    });
+    expect(relRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${resolve(process.cwd(), "rel-agy-home")} --app-data-dir antigravity-cli`,
+    );
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "resolves agy via options.env PATH and isolates --version from ambient process.env secrets",
+    async () => {
+    const root = directory();
+    const binDir = join(root, "bin");
+    mkdirSync(binDir, { recursive: true });
+    const command = join(binDir, "agy");
+    const leakFile = join(root, "version-env.json");
+    writeFileSync(
+      command,
+      `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv.includes("--version")) {
+  fs.writeFileSync(${JSON.stringify(leakFile)}, JSON.stringify({
+    apiKey: process.env.GEMINI_API_KEY ?? null,
+    autoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null,
+  }));
+  console.log("1.6.4");
+  process.exit(0);
+}
+if (process.argv.includes("--help")) {
+  process.stderr.write("ACP --process-per-session --stdio");
+  process.exit(0);
+}
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("GEMINI_API_KEY", "ambient-secret-must-not-leak");
+    const res = await probeAgy(undefined, false, {
+      env: { PATH: binDir, HOME: root },
+    });
+    expect(res).toEqual({ status: "healthy", version: "1.6.4" });
+    expect(JSON.parse(readFileSync(leakFile, "utf8"))).toEqual({
+      apiKey: null,
+      autoUpdate: "true",
+    });
   });
 });

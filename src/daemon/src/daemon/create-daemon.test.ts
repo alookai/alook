@@ -2354,13 +2354,15 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     async (backend) => {
       const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
       const quota = makeGate<null>();
-      const reader = vi.fn(() => quota.promise);
+      const reader = vi.fn((_backend: string) => quota.promise);
       try {
         await withContract(
           { runtimeReport: [{ id: backend, status: "healthy" }], providerQuotaReader: reader },
           backend,
           async (ctx) => {
-            await vi.waitFor(() => expect(reader).toHaveBeenCalledWith(backend));
+            await vi.waitFor(() =>
+              expect(reader.mock.calls.some(([calledBackend]) => calledBackend === backend)).toBe(true),
+            );
             ctx.wake();
             await vi.waitFor(() => expect(ctx.sessions).toHaveLength(1));
             await vi.waitFor(() => expect(ctx.hasActivity("running")).toBe(true));

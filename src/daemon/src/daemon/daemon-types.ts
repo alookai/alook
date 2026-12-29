@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { createBuiltinAgentDriverSdk, type QuotaReadOptions } from "@alook/agent-driver/host";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
@@ -196,6 +197,8 @@ export interface CreateDaemonOptions {
   >;
   /** Override managed multi-account storage root (defaults to `<alookHome>/accounts`). */
   accountsDir?: string;
+  /** Override host home directory for account/default-slot resolution (tests only; defaults to os.homedir()). */
+  hostHomeDir?: string;
   /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
   followHydrationRetryDelaysMs?: readonly number[];
   providerQuotaReader?: (backend: BuiltinBackendId, options?: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>;
@@ -249,6 +252,20 @@ export interface RunningDaemon {
     installSource: DaemonInstallSource;
   } | null;
   stop(): Promise<void>;
+}
+
+export function resolveDaemonAccountStoreOptions(
+  opts: Pick<CreateDaemonOptions, "accountsDir" | "hostHomeDir" | "workingDirectoryBase" | "daemonDir">,
+): { accountsDir?: string; hostHomeDir?: string } {
+  const isolatedRoot = !opts.accountsDir && opts.workingDirectoryBase
+    ? (opts.daemonDir ?? opts.workingDirectoryBase)
+    : undefined;
+  const accountsDir = opts.accountsDir ?? (isolatedRoot ? join(isolatedRoot, "accounts") : undefined);
+  const hostHomeDir = opts.hostHomeDir ?? (isolatedRoot ? join(isolatedRoot, ".host-home") : undefined);
+  return {
+    ...(accountsDir ? { accountsDir } : {}),
+    ...(hostHomeDir ? { hostHomeDir } : {}),
+  };
 }
 
 export function isAgentBusy(agent: AgentState | undefined): boolean {

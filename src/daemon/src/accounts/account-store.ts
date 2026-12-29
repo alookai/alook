@@ -43,11 +43,19 @@ export type ManagedAccountView = Omit<PersistedAccountEntry, "createdAt"> & { is
 export interface AccountEnvPatch {
   readonly pool: AccountPool | null;
   readonly accountId: string | null;
+  readonly sessionScope?: string;
   readonly env: Readonly<Record<string, string>>;
   readonly stripKeys: readonly string[];
   readonly stripPrefixes?: readonly string[];
 }
-export type ResolveAccountEnvFn = (backend: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => AccountEnvPatch;
+export type ResolveAccountEnvFn = (
+  backend: BuiltinBackendId,
+  options?: {
+    hasCustomEndpoint?: boolean;
+    baseEnv?: Readonly<Record<string, string | undefined>>;
+    userEnv?: Readonly<Record<string, string | undefined>>;
+  },
+) => AccountEnvPatch;
 export type AccountSwitchReason = "manual" | "auto_threshold" | "auto_rate_limit";
 export interface CachedAccountQuota {
   observation: ProviderQuotaObservation | null; minRemainingPercent: number | null; earliestResetAt: string | null; fetchedAt: number;
@@ -83,7 +91,7 @@ export function lstatIfExists(filePath: string): ReturnType<typeof lstatSync> | 
   }
 }
 
-export function resolveNearestRealpath(targetPath: string): string {
+function resolveNearestRealpath(targetPath: string): string {
   let cur = resolve(targetPath);
   const tail: string[] = [];
   for (;;) {
@@ -94,6 +102,27 @@ export function resolveNearestRealpath(targetPath: string): string {
       tail.push(basename(cur));
       cur = parent;
     }
+  }
+}
+
+export function isSafeContainedPath(baseDir: string, targetPath: string): boolean {
+  try {
+    const base = resolve(baseDir);
+    const target = resolve(targetPath);
+    const rel = relative(base, target);
+    if (rel.startsWith("..") || isAbsolute(rel)) return false;
+    if (lstatIfExists(base)?.isSymbolicLink()) return false;
+    let cur = base;
+    for (const seg of rel.split(sep).filter(Boolean)) {
+      cur = join(cur, seg);
+      if (lstatIfExists(cur)?.isSymbolicLink()) return false;
+    }
+    const rb = resolveNearestRealpath(base);
+    const rt = resolveNearestRealpath(target);
+    const realRel = relative(rb, rt);
+    return !realRel.startsWith("..") && !isAbsolute(realRel);
+  } catch {
+    return false;
   }
 }
 
@@ -138,6 +167,7 @@ function clonePoolState(state: PersistedPoolState): PersistedPoolState {
 
 export class AccountStore {
   readonly accountsDir: string;
+  readonly alookDataDir: string;
   readonly hostHomeDir: string;
   private readonly platform: NodeJS.Platform;
   private readonly now: () => number;
@@ -151,8 +181,10 @@ export class AccountStore {
     deleteClaudeKeychainItem?: (serviceName: string) => Promise<void> | void;
   } = {}) {
     this.hostHomeDir = resolve(opts.hostHomeDir ?? homedir());
-    const alookHome = opts.alookHome?.trim() || process.env.ALOOK_HOME?.trim() || join(this.hostHomeDir, ".alook");
+    const explicitAlookHome = opts.alookHome?.trim();
+    const alookHome = explicitAlookHome || process.env.ALOOK_HOME?.trim() || join(this.hostHomeDir, ".alook");
     this.accountsDir = resolve(opts.accountsDir?.trim() || join(alookHome, "accounts"));
+    this.alookDataDir = explicitAlookHome ? resolve(explicitAlookHome) : dirname(this.accountsDir);
     this.platform = opts.platform ?? process.platform;
     this.now = opts.now ?? (() => Date.now());
     this.deleteKeychain = opts.deleteClaudeKeychainItem ?? (async (service) => {
@@ -169,18 +201,14 @@ export class AccountStore {
   private chmod(p: string, mode: number): void { if (this.platform !== "win32") { try { chmodSync(p, mode); } catch {} } }
 
   private assertSafePath(baseDir: string, targetPath: string): void {
-    const base = resolve(baseDir);
-    const target = resolve(targetPath);
-    if (base !== target && !isWithin(base, target)) throw new AccountStoreError("UNSAFE_PATH", "Path escapes managed accounts directory");
-    if (lstatIfExists(base)?.isSymbolicLink()) throw new AccountStoreError("UNSAFE_PATH", "Symlink not permitted in managed accounts directory");
-    let cur = base;
-    for (const seg of relative(base, target).split(sep).filter(Boolean)) {
-      cur = join(cur, seg);
-      if (lstatIfExists(cur)?.isSymbolicLink()) throw new AccountStoreError("UNSAFE_PATH", "Symlink escape rejected in managed accounts directory");
+    if (!isSafeContainedPath(baseDir, targetPath)) {
+      throw new AccountStoreError(
+        "UNSAFE_PATH",
+        "Path escapes or traverses symlink outside managed accounts directory",
+      );
     }
-    const rb = resolveNearestRealpath(base);
+    const target = resolve(targetPath);
     const rt = resolveNearestRealpath(target);
-    if (rb !== rt && !isWithin(rb, rt)) throw new AccountStoreError("UNSAFE_PATH", "Resolved path escapes managed accounts directory");
     for (const sub of [
       ".claude", ".codex", ".gemini",
       join(".local", "share", "devin"), join(".local", "share", "opencode"),

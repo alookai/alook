@@ -20,8 +20,15 @@ import {
 import type { ProbeResult, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { spawnAgentProcess, supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { probeCommandVersionAsync, resolveSpawnSpec, scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
-import { asRecord } from "../../internal/utils.js";
-import { isAgyVersionAtLeast, MIN_AGY_VERSION, resolveAlookClientInfo } from "./execution.js";
+import { asRecord, readEnvCaseInsensitive } from "../../internal/utils.js";
+import {
+  agyAppDataDir,
+  agyConfiguredGeminiDir,
+  agyStateHome,
+  isAgyVersionAtLeast,
+  MIN_AGY_VERSION,
+  resolveAlookClientInfo,
+} from "./execution.js";
 
 const AGY_PROBE_EMPTY_CATALOG_RETRY_MS = 500;
 const AGY_HELP_PROBE_TIMEOUT_MS = 5_000;
@@ -31,6 +38,7 @@ const AGY_HELP_PROBE_OUTPUT_MAX_BYTES = 64 * 1024;
 interface ProbeAgyOptions {
   readonly helpTimeoutMs?: number;
   readonly modelTimeoutMs?: number;
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 export function agySpawnSpec(command?: string, deps: ProbeDeps = {}, platform = process.platform): { command: string; args: string[]; shell: boolean } {
@@ -123,10 +131,11 @@ async function readAgyHelp(
   spec: ReturnType<typeof agySpawnSpec>,
   args: string[],
   timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
 ): Promise<string> {
   const child = spawnAgentProcess(spec.command, [...spec.args, ...args], {
     cwd: process.cwd(),
-    env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+    env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, env),
     shell: spec.shell,
     stdin: "ignore",
   });
@@ -151,19 +160,43 @@ async function readAgyHelp(
   });
 }
 
+const TRUTHY_ENV_FLAG_RE = /^(?:1|true|yes|on)$/i;
+
+function hasExplicitAgyProbeEnv(env: NodeJS.ProcessEnv): boolean {
+  const forceFileStorage = readEnvCaseInsensitive(env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE");
+  return Boolean(
+    agyConfiguredGeminiDir(env)
+    || readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR")
+    || (forceFileStorage && TRUTHY_ENV_FLAG_RE.test(forceFileStorage)),
+  );
+}
+
 async function probeAgyModelsViaAcp(
   spec: ReturnType<typeof agySpawnSpec>,
   cliVersion: string,
   timeoutMs = supervisedProcessTimeoutMs(AGY_MODEL_PROBE_TIMEOUT_MS),
+  env?: NodeJS.ProcessEnv,
 ): Promise<ProbeResult> {
   const probeDir = mkdtempSync(join(tmpdir(), "alook-agy-probe-"));
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const probeEnv = scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, env);
+    const acpArgs = env !== undefined && hasExplicitAgyProbeEnv(probeEnv)
+      ? [
+          ...spec.args,
+          "acp",
+          "--stdio",
+          "--gemini-dir",
+          agyStateHome(probeEnv, process.cwd()),
+          "--app-data-dir",
+          agyAppDataDir(probeEnv),
+        ]
+      : [...spec.args, "acp", "--stdio", "--gemini-dir", probeDir];
     let proc: SpawnedProcessHandle;
     try {
-      proc = spawnAgentProcess(spec.command, [...spec.args, "acp", "--stdio", "--gemini-dir", probeDir], {
+      proc = spawnAgentProcess(spec.command, acpArgs, {
         cwd: probeDir,
-        env: scrubbedProbeEnv({ AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
+        env: probeEnv,
         shell: spec.shell,
       });
     } catch {
@@ -274,8 +307,9 @@ export async function probeAgy(
   includeModels = false,
   options: ProbeAgyOptions = {},
 ): Promise<ProbeResult> {
-  const spec = agySpawnSpec(command);
+  const spec = agySpawnSpec(command, options.env ? { env: options.env } : {});
   const version = await probeCommandVersionAsync(spec.command, spec.args, {
+    ...(options.env ? { baseEnv: options.env } : {}),
     env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
   });
   if (!version.ok) return { status: "unhealthy", lastError: version.error };
@@ -285,7 +319,7 @@ export async function probeAgy(
   let help: string;
   try {
     const helpTimeoutMs = options.helpTimeoutMs ?? supervisedProcessTimeoutMs(AGY_HELP_PROBE_TIMEOUT_MS);
-    help = await readAgyHelp(spec, ["acp", "--help"], helpTimeoutMs);
+    help = await readAgyHelp(spec, ["acp", "--help"], helpTimeoutMs, options.env);
   } catch (error) {
     return {
       status: "unhealthy",
@@ -297,11 +331,11 @@ export async function probeAgy(
     return { status: "unhealthy", version: version.version, lastError: "agy_acp_incompatible" };
   }
   if (!includeModels) return { status: "healthy", version: version.version };
-  const first = await probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs);
+  const first = await probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs, options.env);
   if (first.status === "healthy" || first.lastError !== "agy_model_catalog_invalid") return first;
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, AGY_PROBE_EMPTY_CATALOG_RETRY_MS);
     timer.unref?.();
   });
-  return probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs);
+  return probeAgyModelsViaAcp(spec, version.version, options.modelTimeoutMs, options.env);
 }
