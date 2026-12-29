@@ -1,7 +1,7 @@
 "use client"
 
-import * as m from "#paraglide/messages"
 import { useRef, type CSSProperties, type ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import {
   Bot, CalendarDays, ChevronDown, Inbox, MessageSquare, Monitor, Plus, Settings, UserPlus, Users, X,
 } from "lucide-react"
@@ -63,7 +63,7 @@ export function PublicOnlineBadge() {
   return (
     <span className={styles.onlineBadge}>
       <span className="size-1.5 rounded-full bg-status-online" />
-      <span>{m.common_online()}</span>
+      <span>{m.common_status_online()}</span>
     </span>
   )
 }
@@ -215,7 +215,7 @@ export function PublicPreviewShell(props: {
               <span className="text-xs font-medium" translate="no">Gus</span>
               <span className="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <Inbox className="size-3" />
-                {m.common_inbox()}
+                {m.home_preview_inbox()}
               </span>
               <Settings className="size-3 text-muted-foreground" />
             </div>

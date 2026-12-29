@@ -1,7 +1,7 @@
 "use client"
 
-import * as m from "#paraglide/messages"
 import type { ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import {
   ArrowLeft, Bell, Copy, MessageSquare, Monitor, MoreHorizontal, MoreVertical, MousePointer2, PlusCircle, Send,
   Terminal, Users,
@@ -219,7 +219,7 @@ export function PublicForumView({ posts, tags }: { posts: readonly PreviewForumP
       {tags.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <span className="rounded-full bg-foreground px-3 py-1 text-xs font-medium text-background">
-            {m.common_all()}
+            {m.common_filter_all()}
           </span>
           {tags.map((tag) => (
             <span key={tag} className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{tag}</span>
@@ -235,9 +235,7 @@ export function PublicForumView({ posts, tags }: { posts: readonly PreviewForumP
           >
             <div className="flex items-center justify-between gap-2">
               <div className="truncate text-sm font-semibold text-foreground">{post.title}</div>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {m.home_preview_replies({ count: String(post.messageCount) })}
-              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">{post.messageCount} replies</span>
             </div>
             <p className="line-clamp-2 text-xs text-muted-foreground">{post.preview}</p>
             <div className="mt-1 flex items-center gap-2">
@@ -275,7 +273,7 @@ export function PublicConnectMachineFrames(props: {
   const header = (
     <div className="flex flex-1 flex-col gap-6 p-6">
       <header className="flex items-center justify-between">
-        <div className="text-xl font-medium">{m.common_machines()}</div>
+        <div className="text-xl font-medium">{m.home_preview_machines_heading()}</div>
         <Button data-connect-entry>{m.home_preview_connect_machine()}</Button>
       </header>
     </div>
@@ -291,12 +289,8 @@ export function PublicConnectMachineFrames(props: {
             footer={<Button variant="secondary">{m.common_action_done()}</Button>}
           >
             <div className="flex flex-col gap-4">
-              <div className="text-sm font-medium text-foreground">
-                {m.home_preview_run_terminal()}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {m.home_preview_paste_command()}
-              </p>
+              <div className="text-sm font-medium text-foreground">{m.home_preview_terminal_heading()}</div>
+              <p className="text-xs text-muted-foreground">{m.home_preview_terminal_instructions()}</p>
               <div className="flex items-center gap-2 rounded-lg bg-muted p-3">
                 <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{PAIRING_COMMAND}</code>
                 <IconButton type="button" size="icon-sm" variant="secondary" tooltip="Copy command">
@@ -319,7 +313,7 @@ export function PublicConnectMachineFrames(props: {
             data-terminal-header
           >
             <Terminal size={14} aria-hidden="true" />
-            <span>{m.home_preview_terminal_header()}</span>
+            <span>{m.home_preview_terminal_title()}</span>
             <span className="ml-auto grid">
               <span className={KEYCAP} data-paste-key translate="no">⌘ V</span>
               <span className={KEYCAP} data-enter-key translate="no">Enter ↵</span>
@@ -338,7 +332,7 @@ export function PublicConnectMachineFrames(props: {
       </div>
       {machineFrame(
         <div className="flex flex-1 flex-col gap-6 p-6">
-          <div className="text-xl font-medium">{m.common_machines()}</div>
+          <div className="text-xl font-medium">{m.home_preview_machines_heading()}</div>
           <PublicMachineCard
             machine={{
               id: "tutorial-machine",
