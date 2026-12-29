@@ -409,13 +409,18 @@ export function TaskDetailView({
     [task.messageId],
   )
 
+  const defaultScopeServerId = task.serverId ?? null
   const handleOpenProfile = useMemo<OpenProfile | undefined>(() => {
-    if (onOpenProfile) return onOpenProfile
-    if (!registry) return undefined
-    return (name, event, discriminator, userId) => {
-      registry.runtime.ui.get().uiHandlers.openProfile?.(name, event, discriminator, userId)
+    if (onOpenProfile) {
+      return (name, event, discriminator, userId, scopeServerId = defaultScopeServerId) => {
+        onOpenProfile(name, event, discriminator, userId, scopeServerId)
+      }
     }
-  }, [onOpenProfile, registry])
+    if (!registry) return undefined
+    return (name, event, discriminator, userId, scopeServerId = defaultScopeServerId) => {
+      registry.runtime.ui.get().uiHandlers.openProfile?.(name, event, discriminator, userId, scopeServerId)
+    }
+  }, [defaultScopeServerId, onOpenProfile, registry])
 
   const handleJumpReply = useCallback(
     (replyToId: string) => {

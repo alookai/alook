@@ -28,6 +28,27 @@ export const isOwnBotMember = (s: AlookStateSnapshot, m: AlookStateServerMember)
 export const isOwnBotProfile = (s: AlookStateSnapshot, p: CommunityResourceProfile): boolean =>
   p.id in s.bots || p.ownedByViewer === true || Boolean(s.me && p.ownerUserId === s.me.id)
 
+export const isKnownBotInState = (s: AlookStateSnapshot, userId: string): boolean => {
+  if (userId in s.bots) return true
+  const fp = s.friends.profiles[userId]
+  if (fp && isProfileBotLike(fp)) return true
+  for (const list of Object.values(s.membersByServer)) {
+    if (list.some((m) => m.userId === userId && isMemberBotLike(m))) return true
+  }
+  for (const ch of Object.values(s.messagesByChannel)) {
+    const p = ch.profiles[userId]
+    if (p && isProfileBotLike(p)) return true
+  }
+  for (const dm of s.dms) {
+    if ("kind" in dm) {
+      if (dm.memberPreviews.some((p) => p.id === userId && isProfileBotLike(p))) return true
+    } else if (dm.profile.id === userId && isProfileBotLike(dm.profile)) {
+      return true
+    }
+  }
+  return false
+}
+
 export const maskMemberToHuman = (m: AlookStateServerMember): AlookStateServerMember => {
   const { isBot: _isBot, ownerUserId: _owner, addRestrictedReason: _restricted, ...rest } = m
   return { ...rest, kind: "human", statusEmoji: null, statusText: null }

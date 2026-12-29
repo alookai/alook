@@ -15,9 +15,17 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, strippedChannelResourceSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import type { CommunityThreadResources } from "@/lib/community/channels/forum-feed-window"
-import { retireBotCaches } from "@/lib/community/bots/bot-cache-lifecycle"
+import { retireBotCaches, scrubProfileCards } from "@/lib/community/bots/bot-cache-lifecycle"
 import { type CommunityFreshQueryProof, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, ingestResourceProfiles, isProtectedFromQueryWrite, patchRows, pruneCanonicalTypingMembership, publishConfirmedFields, recordEventPatches, recordEventWrites, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
-import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, retireCommunityNotificationScope } from "./sync-retire"
+import {
+  collectChannelScopeIds,
+  downgradeBotsWithoutVisibleSource,
+  purgeCommunityChannel,
+  purgeCommunityServer,
+  reconcileNonServerFriendBotVisibility,
+  retireCommunityChannelReading,
+  retireCommunityNotificationScope,
+} from "./sync-retire"
 import { ingestMessages, publishCommunityEmbeddedMessages, validateCommunityMessagePublication } from "./sync-messages"
 
 export function ingestServers(
@@ -439,6 +447,8 @@ export function publishCommunityMemberRemoval(queryClient: QueryClient, memberKe
     deleteRows(registry, "serverMemberships", (row) => row.id === memberKey && row.memberId === memberId, [memberKey], [memberKey])
     deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "notify", notifyKeys)
     deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "access")
+    scrubProfileCards(queryClient, communityKeys.profile(member.userId, member.serverId), true)
+    downgradeBotsWithoutVisibleSource(registry, [member.userId])
     return true
   })
 }
@@ -686,13 +696,41 @@ export function publishCommunityForumTags(queryClient: QueryClient, threadId: st
   )
 }
 
-export function publishCommunityFriendships(queryClient: QueryClient, rows: FriendshipRow[], proof: CommunityFreshQueryProof) {
+function unblockedAcceptedUserIds(rows: readonly FriendshipRow[]): Set<string> {
+  const blocked = new Set(rows.filter((row) => row.kind === "blocked").map((row) => row.userId))
+  return new Set(rows.filter((row) => row.kind === "accepted" && !blocked.has(row.userId)).map((row) => row.userId))
+}
+
+export function publishCommunityFriendships(
+  queryClient: QueryClient,
+  rows: FriendshipRow[],
+  proof: CommunityFreshQueryProof,
+) {
   return withCommunityQueryProof(queryClient, proof, (registry) => notifyManager.batch(() => {
     const state = canonicalRevisionState(queryClient)
-    const previous = collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" || row.kind === "outgoing")
-    replaceRows(registry, "friendships", rows.filter((row) => (state.entityRevisions.get(canonicalEntityKey("friendships", `user:${row.userId}`)) ?? 0) <= proof.token.canonicalRevision), () => true)
-    const pending = new Set(collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" || row.kind === "outgoing").map((row) => row.id))
+    const prevRows = collectionRows(registry, "friendships")
+    const prevAccepted = unblockedAcceptedUserIds(prevRows)
+    const previous = prevRows.filter((row) => row.kind === "incoming" || row.kind === "outgoing")
+    replaceRows(
+      registry,
+      "friendships",
+      rows.filter((row) => (
+        state.entityRevisions.get(canonicalEntityKey("friendships", `user:${row.userId}`)) ?? 0
+      ) <= proof.token.canonicalRevision),
+      () => true,
+    )
+    const nextRows = collectionRows(registry, "friendships")
+    const nextAccepted = unblockedAcceptedUserIds(nextRows)
+    const pending = new Set(
+      nextRows.filter((row) => row.kind === "incoming" || row.kind === "outgoing").map((row) => row.id),
+    )
     retireCanonicalFriendRequests(registry, previous.filter((row) => !pending.has(row.id)).map((row) => row.id))
+    for (const uid of prevAccepted) {
+      if (!nextAccepted.has(uid)) reconcileNonServerFriendBotVisibility(registry, uid, "hide")
+    }
+    for (const uid of nextAccepted) {
+      if (!prevAccepted.has(uid)) reconcileNonServerFriendBotVisibility(registry, uid, "restore")
+    }
   }))
 }
 

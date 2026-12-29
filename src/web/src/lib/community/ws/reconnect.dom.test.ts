@@ -1499,4 +1499,32 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     await reconcileCommunityWsReconnect(capturedQueryClient, 0, { excludePolicies: onlyStatusOverlay })
     expect(apiFetch).toHaveBeenCalledWith("/api/community/users/b_own/profile", expect.anything())
   })
+
+  it(
+    "R7 B-P2-1: focused-channel-roster invalidates non-focused cached permissions, posters, and addable-members",
+    async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    const bgPermsKey = communityKeys.channelPermissions("ch_bg")
+    const bgPostersKey = communityKeys.channelPosters("ch_bg")
+    const bgAddableKey = communityKeys.channelAddableMembers("ch_bg")
+    const focusPermsKey = communityKeys.channelPermissions("ch_focus")
+    capturedQueryClient.setQueryData(bgPermsKey, { channelId: "ch_bg", overrides: [] })
+    capturedQueryClient.setQueryData(bgPostersKey, { posters: [] })
+    capturedQueryClient.setQueryData(bgAddableKey, { serverId: "srv_1", members: [] })
+    capturedQueryClient.setQueryData(focusPermsKey, { channelId: "ch_focus", overrides: [] })
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focus" })
+
+    const invSpy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    const onlyRoster = communityWsReconnectPolicies.filter((p) => p !== "focused-channel-roster")
+    await reconcileCommunityWsReconnect(capturedQueryClient, 0, { excludePolicies: onlyRoster })
+
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: bgPermsKey, refetchType: "none", exact: true })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: bgPostersKey, refetchType: "none", exact: true })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: bgAddableKey, refetchType: "none" })
+    expect(capturedQueryClient.getQueryState(bgPermsKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(bgPostersKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(bgAddableKey)?.isInvalidated).toBe(true)
+    invSpy.mockRestore()
+  })
 })

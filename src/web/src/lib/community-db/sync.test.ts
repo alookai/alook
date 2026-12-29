@@ -34,6 +34,7 @@ import {
   type CommunityDbRegistry,
 } from "./collections"
 import { publishCommunityResourceBundle, publishCommunityForumFeed, ingestDms, ingestAttentionSnapshot, ingestMessages, ingestReadStateSnapshot, publishCommunityConversationReadState, ingestServerDetail, ingestServers, captureCommunityLiveSnapshotToken, getCanonicalCommunityTypingMembership, publishCommunityMembersSnapshot, publishCommunityChannelMembersSnapshot, setCanonicalCommunityChannelMember, clearAttentionOptimistically, clearAttentionScopeOptimistically, commitAttentionOptimisticSnapshot, markDecisionCardDismissedOptimistically, markDecisionCardRespondedOptimistically, patchCanonicalCommunityMessage, publishCommunityDmSummary, publishCommunityMessages, publishCommunityChannelDirectory, publishCommunityChannelMetadata, publishCommunityServerFields, publishCommunityChannelFields, publishCommunityLiveSnapshot as publishCommunityLiveSnapshotWithProof, publishAccountAttentionSnapshot, projectCommunityWsEventToDb, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, removeCanonicalCommunityChannelMembership, removeAttentionItemsOptimistically, restoreAttentionOptimisticSnapshot, restoreDecisionCardDismissedOptimistically, restoreDecisionCardRespondedOptimistically, type CommunityLiveSnapshot } from "./sync"
+import { publishCommunityFriendships, publishCommunityMemberRemoval } from "./sync-structure"
 
 
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
@@ -3534,6 +3535,192 @@ describe("revision tracking and typing membership lookup", () => {
       })
     } finally {
       unsubCard()
+    }
+  })
+
+  it(
+    "R7 B-P1-4: publishCommunityFriendships reconciles Group DM & bot visibility on offline unfriend/block/add",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    const retireSpy = vi.spyOn(db, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_sync", serverId: null, name: "Group", type: "group_dm" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("gdm_sync", "bot_lost", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_sync", "bot_blk", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_sync", "bot_added", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "friendships", [
+      { id: "fr_lost", userId: "bot_lost", kind: "accepted" },
+      { id: "fr_blk", userId: "bot_blk", kind: "accepted" },
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_lost", name: "LostBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_blk", name: "BlkBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "secret2", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    db.runtime.ws.actions.setBotActivity("bot_lost", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_blk", "⚡", "Working")
+    const gdmKey = communityKeys.channelMembers("gdm_sync")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      members: [
+        { userId: "bot_lost", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "bot_blk", isBot: true, statusEmoji: "⚡", statusText: "Working" },
+        { userId: "bot_added", isBot: false },
+      ],
+    })
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+
+    // Reconnect /friends returns bot_lost removed, bot_blk blocked, and bot_added newly accepted.
+    await publishCommunityFriendships(
+      db.queryClient,
+      [
+        { id: "blocked:bot_blk", userId: "bot_blk", kind: "blocked" },
+        { id: "fr_added", userId: "bot_added", kind: "accepted" },
+      ],
+      { kind: "structural", token: captureCommunityLiveSnapshotToken(db.queryClient), signal: undefined },
+    )
+
+    expect(db.collections.profiles.get("bot_lost")).toMatchObject({
+      kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+    })
+    expect(db.collections.profiles.get("bot_blk")).toMatchObject({
+      kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+    })
+    expect(db.runtime.ws.get().botActivityById.get("bot_lost")).toBeNull()
+    expect(db.runtime.ws.get().botActivityById.get("bot_blk")).toBeNull()
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members.slice(0, 2),
+    ).toEqual([
+      { userId: "bot_lost", isBot: false, statusEmoji: undefined, statusText: undefined },
+      { userId: "bot_blk", isBot: false, statusEmoji: undefined, statusText: undefined },
+    ])
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: gdmKey, exact: true }, { cancelRefetch: false })
+    expect(invSpy).toHaveBeenCalledWith(
+      { queryKey: communityKeys.profile("bot_added") },
+      { cancelRefetch: false },
+    )
+    invSpy.mockRestore()
+    retireSpy.mockRestore()
+  })
+
+  it(
+    "R7 B-P1-5: member.leave, publishCommunityMemberRemoval, and purgeCommunityServer scrub 4-segment cards & bots",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    seedServers(db, [railServer({ id: "s1", name: "S1" }), railServer({ id: "s2", name: "S2" })])
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "dm_keep", serverId: null, type: "dm", name: "DM" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("dm_keep", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_keep", "bot_leave", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_keep", "bot_kick", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_keep", "bot_shared", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "serverMemberships", [
+      { id: "s1:bot_leave", serverId: "s1", userId: "bot_leave", memberId: "m_leave", role: "member", viewer: false },
+      { id: "s1:bot_kick", serverId: "s1", userId: "bot_kick", memberId: "m_kick", role: "member", viewer: false },
+      { id: "s1:bot_shared", serverId: "s1", userId: "bot_shared", memberId: "m_sh1", role: "member", viewer: false },
+      { id: "s2:bot_shared", serverId: "s2", userId: "bot_shared", memberId: "m_sh2", role: "member", viewer: false },
+    ])
+    const mkBot = (id: string) => ({
+      id, name: id, discriminator: "0001", avatar: null, avatarVersion: 0,
+      aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      kind: "bot" as const, ownerUserId: "u_bob",
+    })
+    await writeCommunityCollectionChanges(db, "profiles", [
+      mkBot("bot_leave"), mkBot("bot_kick"), mkBot("bot_shared"), mkBot("bot_purge_card"),
+    ])
+    db.queryClient.setQueryData(communityKeys.members("s2"), {
+      pages: [{ members: [{ userId: "bot_shared", isBot: true }] }],
+    })
+    const mkCard = (id: string) => ({
+      id, name: id, discriminator: "0001", image: null, avatarVersion: 0,
+      aboutMe: "secret", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot" as const, ownedByViewer: false,
+    })
+    const leaveCardKey = communityKeys.profile("bot_leave", "s1")
+    const kickCardKey = communityKeys.profile("bot_kick", "s1")
+    const sharedS1CardKey = communityKeys.profile("bot_shared", "s1")
+    const purgeS1ActiveKey = communityKeys.profile("bot_purge_card", "s1")
+    const purgeS1InactiveKey = communityKeys.profile("bot_inactive_s1", "s1")
+    const purgeS2KeepKey = communityKeys.profile("bot_purge_card", "s2")
+    db.queryClient.setQueryData(leaveCardKey, mkCard("bot_leave"))
+    db.queryClient.setQueryData(kickCardKey, mkCard("bot_kick"))
+    db.queryClient.setQueryData(sharedS1CardKey, mkCard("bot_shared"))
+    db.queryClient.setQueryData(purgeS1ActiveKey, mkCard("bot_purge_card"))
+    db.queryClient.setQueryData(purgeS1InactiveKey, mkCard("bot_inactive_s1"))
+    db.queryClient.setQueryData(purgeS2KeepKey, mkCard("bot_purge_card"))
+    db.runtime.ws.actions.setBotActivity("bot_leave", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_kick", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_shared", "⚡", "Working")
+
+    const obsLeave = new QueryObserver(db.queryClient, { queryKey: leaveCardKey, staleTime: Infinity, enabled: true })
+    const obsKick = new QueryObserver(db.queryClient, { queryKey: kickCardKey, staleTime: Infinity, enabled: true })
+    const obsPurge = new QueryObserver(
+      db.queryClient, { queryKey: purgeS1ActiveKey, staleTime: Infinity, enabled: true },
+    )
+    const unsubs = [
+      obsLeave.subscribe(() => undefined),
+      obsKick.subscribe(() => undefined),
+      obsPurge.subscribe(() => undefined),
+    ]
+    try {
+      // 1. WS member.leave: scrubs 4-segment s1 card & downgrades bot_leave; spares bot_shared global state.
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: "community:member.leave", serverId: "s1", userId: "bot_leave",
+      })
+      expect(db.queryClient.getQueryData(leaveCardKey)).toMatchObject({
+        kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+      })
+      expect(db.collections.profiles.get("bot_leave")).toMatchObject({ kind: "human", aboutMe: "" })
+      expect(db.runtime.ws.get().botActivityById.get("bot_leave")).toBeNull()
+
+      projectCommunityWsEventToDb(db.queryClient, {
+        type: "community:member.leave", serverId: "s1", userId: "bot_shared",
+      })
+      expect(db.queryClient.getQueryState(sharedS1CardKey)).toBeUndefined()
+      expect(db.collections.profiles.get("bot_shared")?.kind).toBe("bot")
+      expect(db.runtime.ws.get().botActivityById.get("bot_shared")).toEqual({
+        statusEmoji: "⚡", statusText: "Working",
+      })
+
+      // 2. publishCommunityMemberRemoval (kick/ban): scrubs 4-segment card & downgrades bot_kick.
+      const removed = publishCommunityMemberRemoval(
+        db.queryClient,
+        "s1:bot_kick",
+        "m_kick",
+        { kind: "structural", token: captureCommunityLiveSnapshotToken(db.queryClient), signal: undefined },
+      )
+      expect(removed).toBe(true)
+      expect(db.queryClient.getQueryData(kickCardKey)).toMatchObject({
+        kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+      })
+      expect(db.collections.profiles.get("bot_kick")).toMatchObject({ kind: "human", aboutMe: "" })
+      expect(db.runtime.ws.get().botActivityById.get("bot_kick")).toBeNull()
+
+      // 3. purgeCommunityServer: scrubs 4-segment ["community", "profile", *, "s1"] (active masked, inactive removed)
+      // while leaving s2 4-segment card intact.
+      purgeCommunityServer(db, "s1")
+      expect(db.queryClient.getQueryData(purgeS1ActiveKey)).toMatchObject({
+        kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+      })
+      expect(db.queryClient.getQueryState(purgeS1InactiveKey)).toBeUndefined()
+      expect(db.queryClient.getQueryData(purgeS2KeepKey)).toMatchObject({ kind: "bot", aboutMe: "secret" })
+    } finally {
+      for (const u of unsubs) u()
     }
   })
 })
