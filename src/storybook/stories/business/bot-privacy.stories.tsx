@@ -557,7 +557,13 @@ function DemoLocalTriggersContent({
             machineOffline={offline}
             reconnectAction={
               offline ? (
-                <Button type="button" variant="outline" size="sm" className="min-h-11 shrink-0 sm:min-h-8" onClick={fn()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="min-h-11 shrink-0 sm:min-h-8"
+                  onClick={fn()}
+                >
                   Reconnect machine
                 </Button>
               ) : undefined

@@ -65,7 +65,12 @@ function setupHarness(overrides: {
       sendTunnelRes: vi.fn(),
       invalidateAgentWakeCoverage: vi.fn(),
     },
-    imConnectorManager: { applyConfigSync: vi.fn(), startQrLogin: vi.fn(), connectEmail: vi.fn(), approveEmailSend: vi.fn() },
+    imConnectorManager: {
+      applyConfigSync: vi.fn(),
+      startQrLogin: vi.fn(),
+      connectEmail: vi.fn(),
+      approveEmailSend: vi.fn(),
+    },
     localPiiStore: { manage: vi.fn() },
     localTriggers,
     inboxAckBeacons: { clearAgent: vi.fn() },
