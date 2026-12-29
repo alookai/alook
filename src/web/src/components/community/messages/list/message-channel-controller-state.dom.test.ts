@@ -894,12 +894,16 @@ describe("useMessageChannelController", () => {
     cancelAnalyticsTimer("anchor.jump")
     rtlRender(React.createElement(Probe, { value: props() }))
 
-    act(() => latest.jumpToQuote({ sourceChannelId: null, sourceSeq: null, messageId: "m1" }))
+    act(() => latest.jumpToQuote({
+      sourceChannelId: null, sourceRef: null, sourceSeq: null, messageId: "m1",
+    }))
     expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
     expect(latest.scrollTargetId).toBe("m1")
     cancelAnalyticsTimer("anchor.jump")
 
-    act(() => latest.jumpToQuote({ sourceChannelId: null, sourceSeq: null, messageId: "m_remote" }))
+    act(() => latest.jumpToQuote({
+      sourceChannelId: null, sourceRef: null, sourceSeq: null, messageId: "m_remote",
+    }))
     expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
     expect(latest.contextTarget).toMatchObject({ messageId: "m_remote" })
     cancelAnalyticsTimer("anchor.jump")
