@@ -224,7 +224,7 @@ export function AnnotateSidepanelShell({
             className={cn(
               "shrink-0 gap-1.5 rounded-md",
               annotating
-                ? "bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary"
+                ? "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >

@@ -20,7 +20,7 @@ const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-modals"
 const ALLOW = "camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
 const CENTER_CLS = "flex size-full flex-col items-center justify-center text-center"
 const SPINNER_BASE = "flex items-center justify-center text-muted-foreground"
-const SPINNER_OVERLAY = "pointer-events-none absolute inset-0 z-10 bg-background/70"
+const SPINNER_OVERLAY = "pointer-events-none absolute inset-0 z-10 bg-background/80"
 const PILL_CLS = "max-w-full truncate rounded-md bg-muted/60 px-2 py-1 font-mono text-xs text-muted-foreground"
 
 const LocalPreviewSpinner = ({ label, overlay }: { label: string; overlay?: boolean }) => (
