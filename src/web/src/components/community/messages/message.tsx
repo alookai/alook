@@ -618,7 +618,10 @@ function useMessageRowView({
                     scopeServerId={
                       scopeServerId !== undefined
                         ? scopeServerId
-                        : (m.channelId ? registry?.collections.channels.get(m.channelId)?.serverId : undefined)
+                        : (() => {
+                            const cid = registry?.collections.messages.get(m.id)?.channelId
+                            return cid ? registry?.collections.channels.get(cid)?.serverId : undefined
+                          })()
                     }
                   />
                 )}

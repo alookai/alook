@@ -1551,7 +1551,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       },
     ])
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_active")
-    getCapturedRuntime().ui.actions.subscribe({ serverId: "srv_active", channelId: "ch_focus" })
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_focus" })
 
     const mkBotCard = (id: string, owned: boolean) => ({
       id, name: id, discriminator: "0001", image: null, avatarVersion: 0,

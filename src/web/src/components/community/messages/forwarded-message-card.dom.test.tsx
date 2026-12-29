@@ -582,10 +582,6 @@ describe("ForwardedMessageCard", () => {
     () => {
       mocks.currentChannelId = "ch-serverB"
       const openProfile = vi.fn()
-      let capturedTarget: ForwardedMessagesPreviewTarget | null = null
-      mocks.previewForwardedMessages.mockImplementation((target: ForwardedMessagesPreviewTarget) => {
-        capturedTarget = target
-      })
       const forwardedCard: ForwardedMessageEmbed = {
         kind: "forwarded_message",
         sourceKind: "channel",
@@ -601,7 +597,6 @@ describe("ForwardedMessageCard", () => {
       }
 
       const runCase = (scopeServerId: string | null) => {
-        capturedTarget = null
         openProfile.mockReset()
         mocks.previewForwardedMessages.mockClear()
         const owner = createApplicationOwner(`test-fwd-scope-${String(scopeServerId)}`)
@@ -626,12 +621,15 @@ describe("ForwardedMessageCard", () => {
         try {
           fireEvent.click(view.getByTestId(tid.forwardMessageCardTrigger))
           expect(mocks.previewForwardedMessages).toHaveBeenCalledTimes(1)
+          const capturedTarget = mocks.previewForwardedMessages.mock.calls[0]?.[0] as
+            | ForwardedMessagesPreviewTarget
+            | undefined
           expect(capturedTarget?.scopeServerId).toBe(scopeServerId)
 
           const sheetView = render(
             <ApplicationOwnerProvider owner={owner}>
               <ForwardedMessagesSheet
-                target={capturedTarget}
+                target={capturedTarget ?? null}
                 open
                 onOpenChange={vi.fn()}
                 onOpenProfile={openProfile}
