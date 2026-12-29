@@ -26,8 +26,22 @@ export function useCommunityViewSource(identity: string, enabled = true) {
         origin.assertOwner(token)
         if (!state.isCurrent(generation)) throw new DOMException("Retired community view", "AbortError")
       }
+      const isOwnerCurrent = () => {
+        try {
+          assertOwner()
+          return true
+        } catch (error) {
+          if (isAbortError(error)) return false
+          throw error
+        }
+      }
+      const signal = state.ensureSignal()
+      const ownerGuard = Object.assign(
+        () => assertOwner(),
+        { signal, isOwnerCurrent },
+      )
       const assert = () => { origin.assert(token); assertOwner() }
-      return Object.assign(assert, { signal: state.ensureSignal(), assertOwner })
+      return Object.assign(assert, { signal, assertOwner, isOwnerCurrent, ownerGuard })
     }
     const retire = () => {
       state.retire()

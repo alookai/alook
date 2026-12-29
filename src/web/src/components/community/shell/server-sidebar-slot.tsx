@@ -1,6 +1,5 @@
 "use client"
 
-import { overlayLoad } from "@/lib/overlay-load"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
@@ -8,7 +7,6 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityApplicationLocation } from "@/hooks/community/use-community-application-location"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -35,13 +33,10 @@ import { ForumPostCountsProvider } from "@/components/community/channels/forum/f
 import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
-import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
+import { useOwnedImageCropTask } from "@/hooks/community/use-owned-image-crop-task"
 
 import { LazyServerSettings as ServerSettings } from "../settings/server-settings-lazy"
-
-const ImageCropDialog = createPreloadableLazy(
-  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
-).Component
+import { LazyImageCropDialog } from "../image-crop-dialog-lazy"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import {
@@ -682,16 +677,23 @@ function ServerSettingsHost({
   const revokeInviteMut = useRevokeInvite()
 
   const settingsView = useCommunityViewSource("server-settings:" + serverId, settingsAdmitted)
-  const iconCropTask = useCreateAtom<(IconCropSource & { assertActive: ReturnType<typeof settingsView.capture> }) | null>(null)
-  const [pendingIconCrop, setPendingIconCrop] = useAtom(iconCropTask)
-  useEffect(() => {
-    if (!pendingIconCrop) return
-    const task = pendingIconCrop
-    const retire = () => { task.release(); setPendingIconCrop((current) => current === task ? null : current) }
-    if (task.assertActive.signal.aborted) retire()
-    else task.assertActive.signal.addEventListener("abort", retire, { once: true })
-    return () => { task.assertActive.signal.removeEventListener("abort", retire); task.release() }
-  }, [pendingIconCrop, setPendingIconCrop])
+  const uploadServerIconMutate = uploadServerIconMut.mutate
+  const onCommitIconCrop = useCallback<Parameters<typeof useOwnedImageCropTask>[0]["onCommit"]>((
+    file,
+    assertActive,
+  ) => {
+    uploadServerIconMutate(
+      { serverId, file, assertActive },
+      {
+        onSuccess: () => {
+          if (!assertActive.isOwnerCurrent()) return
+          toast("Server icon updated")
+        },
+        onError: (e) => toastApiError(e, "Failed to upload icon", assertActive),
+      },
+    )
+  }, [serverId, uploadServerIconMutate])
+  const iconCrop = useOwnedImageCropTask({ source: settingsView, onCommit: onCommitIconCrop })
 
   const closeSettings = () => { settingsView.retire(); onCloseSettings() }
   const settingsEditor = useServerSettingsEditor({
@@ -705,11 +707,6 @@ function ServerSettingsHost({
     disabled: settingsEditor.pending,
     onClose: closeSettings,
   })
-
-  const cancelCrop = () => {
-    pendingIconCrop?.release()
-    setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
-  }
 
   return (
     <>
@@ -841,25 +838,7 @@ function ServerSettingsHost({
               closeSettings()
               deleteServerMut.mutate({ serverId, isUiCurrent: navigation.captureIntent() })
             }}
-            onUploadIcon={() => {
-              const assert = settingsView.capture()
-              const input = document.createElement("input")
-              input.type = "file"
-              input.accept = "image/png,image/jpeg,image/webp"
-              input.onchange = () => {
-                try { assert() } catch { return }
-                const f = input.files?.[0]
-                if (!f) return
-                const check = acquireIconCropSource(f)
-                if (!check.ok) {
-                  toast(check.error)
-                  return
-                }
-                iconCropTask.get()?.release()
-                setPendingIconCrop({ ...check.source, assertActive: assert })
-              }
-              input.click()
-            }}
+            onUploadIcon={iconCrop.selectFile}
             editor={settingsEditor}
             captureSaveFeedback={settingsView.capture}
             onOpenProfile={openProfile}
@@ -873,23 +852,10 @@ function ServerSettingsHost({
           onDiscard={settingsCloseGuard.confirmDiscard}
         />
       ) : null}
-      {pendingIconCrop && (
-        <ImageCropDialog
-          loadControl={overlayLoad(cancelCrop)}
-          imageSrc={pendingIconCrop.src}
-          originalFileName={pendingIconCrop.fileName}
+      {iconCrop.dialogProps && (
+        <LazyImageCropDialog
+          {...iconCrop.dialogProps}
           maskShape="square"
-          onCropped={(file) => {
-            if (iconCropTask.get() !== pendingIconCrop) { pendingIconCrop.release(); return }
-            try { pendingIconCrop.assertActive() } catch { pendingIconCrop.release(); return }
-            uploadServerIconMut.mutate({ serverId, file }, {
-              onSuccess: () => { try { pendingIconCrop.assertActive(); toast("Server icon updated") } catch {} },
-              onError: (e) => toastApiError(e, "Failed to upload icon", pendingIconCrop.assertActive),
-            })
-            pendingIconCrop.release()
-            setPendingIconCrop((current) => current === pendingIconCrop ? null : current)
-          }}
-          onCancel={cancelCrop}
         />
       )}
     </>

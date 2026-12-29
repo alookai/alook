@@ -7,12 +7,15 @@ import { useCallback } from "react"
 import { beginCommunityCommandRevision } from "@/lib/community-db/sync"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityServerRetirementKey } from "@/lib/community-db/message-access-scope"
-import { useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import {
+  captureCommunityLiveSnapshotToken,
   publishCommunityMemberRole,
   publishCommunityServerFields,
   publishCommunityServerMembershipRemoval,
@@ -316,35 +319,79 @@ export function useTransferServerOwnership() {
   })
 }
 
-export type UploadServerIconArgs = { serverId: string; file: File }
+export type UploadServerIconArgs = {
+  serverId: string
+  file: File
+  assertActive?: ActiveViewGuard
+}
 export type UploadServerIconResult = { url: string }
 
 export function useUploadServerIcon() {
-  const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
-  return useCommunityCommandMutation<UploadServerIconResult, Error, UploadServerIconArgs>(origin, {
+  const origin = useCommunityMutationOrigin()
+  const queryClient = useQueryClient()
+  type Intent = UploadServerIconArgs & {
+    original: ReturnType<typeof origin.begin>["token"]
+    resources: Query[]
+  }
+  const native = useMutation<UploadServerIconResult, Error, Intent>({
     scope: { id: "community-server-fields" },
-    mutationFn: async (args) => {
-      const { serverId, file, original } = args
-      origin.assert(original)
+    gcTime: 0,
+    mutationFn: async ({ serverId, file, original, assertActive }) => {
+      origin.assertOwner(original)
+      assertActive?.()
       await origin.registry?.ready
-      origin.assert(original)
-      const token = beginCommunityCommandRevision(queryClient, original)
+      origin.assertOwner(original)
+      assertActive?.()
+      const startRevision = captureCommunityLiveSnapshotToken(queryClient).canonicalRevision
       const formData = new FormData()
       formData.append("file", file)
-      try {
-        const result = await webSdk.servers.uploadIcon<UploadServerIconResult>(
-          serverId,
-          formData,
-          communityRequestOptions(queryClient, token, undefined, () => origin.assert(token)),
-        )
-        origin.assert(token)
-        await completeCommunityPublication(queryClient, () => publishCommunityServerFields(queryClient, serverId, { icon: result.url }, { token, signal: undefined }))
-        return result
-      } catch (error) { origin.assert(token); throw error }
+      const result = await origin.runWithOwner(
+        original,
+        (options) => webSdk.servers.uploadIcon<UploadServerIconResult>(serverId, formData, options),
+        { signal: assertActive?.signal, assertActive },
+      )
+      origin.assertOwner(original)
+      assertActive?.()
+      if (!origin.registry?.runtime.ws.get().revokedServerIds.has(serverId)) {
+        const publishToken = {
+          ...captureCommunityLiveSnapshotToken(queryClient),
+          canonicalRevision: startRevision,
+        }
+        await completeCommunityPublication(queryClient, () => (
+          publishCommunityServerFields(
+            queryClient,
+            serverId,
+            { icon: result.url },
+            { token: publishToken, signal: assertActive?.signal },
+          )
+        ))
+      }
+      return result
     },
     onSettled: (_data, error, args) => {
       if (isAbortError(error) || !origin.registry?.runtime.lifecycle.get().active) return
-      void queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true, predicate: (query) => args.resources.includes(query) })
+      void queryClient.invalidateQueries({
+        queryKey: communityKeys.servers(),
+        exact: true,
+        predicate: (query) => args.resources.includes(query),
+      })
     },
+  })
+  const capture = useCallback((input: UploadServerIconArgs): Intent => {
+    input.assertActive?.()
+    const original = origin.begin().token
+    origin.assertOwner(original)
+    return {
+      ...input,
+      original,
+      resources: origin.registry!.queryClient.getQueryCache().findAll(),
+    }
+  }, [origin])
+  const assertCurrent = useCallback((args: Intent) => {
+    origin.assertOwner(args.original)
+    args.assertActive?.()
+  }, [origin])
+  return useNativeMutationFacade(native, capture, assertCurrent, {
+    projectInput: communityCommandInput<UploadServerIconArgs>,
   })
 }

@@ -13,7 +13,6 @@ import {
   LogOut,
   Palette,
   Database,
-  Camera,
   Check,
   Shield,
   CreditCard,
@@ -48,6 +47,7 @@ import { AccountDeletionFlow } from "./account-deletion-flow"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AppearanceSettings } from "./appearance-settings"
+import { SettingsPhotoPickerButton } from "./settings-photo-picker-button"
 import { ComputerUsePermissions } from "./computer-use-permissions"
 import { WebNotificationSettings } from "./web-notification-settings"
 import type { WebNotificationSettingsSnapshot } from "@/lib/community/notifications/web-system-notification"
@@ -239,7 +239,7 @@ export function UserSettings({
   onSave: (data: Partial<Pick<CommunityProfile, "name" | "aboutMe" | "statusEmoji" | "statusText">>) => void | Promise<void>
   onLogout?: () => void
   onAccountDeleted: () => Promise<void>
-  onUploadAvatar?: () => void
+  onUploadAvatar?: (file: File) => void
 } & Pick<CommunityProfile, "statusEmoji" | "statusText">) {
   // Mount owns the draft; WS echoes must not replace unsaved edits.
   const [name, setName] = useAtom(useCreateAtom(userName))
@@ -352,13 +352,7 @@ export function UserSettings({
                 <span className="block size-24 overflow-hidden rounded-full ring-1 ring-border/50">
                   <Avatar label={avatar} seed={userId ?? undefined} size={96} />
                 </span>
-                <Button variant="ghost" size="sm"
-                  type="button"
-                  onClick={onUploadAvatar}
-                  className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                >
-                  <Camera className="size-3.5" /> Change photo
-                </Button>
+                <SettingsPhotoPickerButton label="Change photo" onSelectFile={onUploadAvatar} />
               </div>
               {/* Display name — inline title input, borderless (name-as-heading,
                   like the agent name on the bot page). */}

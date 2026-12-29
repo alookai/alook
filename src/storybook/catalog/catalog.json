@@ -1982,8 +1982,7 @@
       "source": "src/web/src/components/avatar/bot-avatar-picker-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "BotAvatarPickerDialog",
-        "ImageCropDialog"
+        "BotAvatarPickerDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -4240,6 +4239,23 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/image-crop-dialog-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "Component",
+        "ImageCropDialogLoading",
+        "LazyImageCropDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-image-crop--avatar",
+          "region": "Preloadable lazy loader wrapper and loading fallback for ImageCropDialog."
+        }
+      ],
+      "reason": "Shared preloadable lazy wrapper around ImageCropDialog with a lightweight loading fallback."
     },
     {
       "source": "src/web/src/components/community/image-crop-dialog.tsx",
@@ -6895,8 +6911,7 @@
       "source": "src/web/src/components/community/settings/create-server-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "CreateServerDialog",
-        "ImageCropDialog"
+        "CreateServerDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -7019,6 +7034,21 @@
         }
       ],
       "reason": "Provides the closable cold-open Skeleton fallback matching SettingsShell geometry for UserSettings and ServerSettings dialogs."
+    },
+    {
+      "source": "src/web/src/components/community/settings/settings-photo-picker-button.tsx",
+      "application": "Web",
+      "candidates": [
+        "SettingsPhotoPickerButton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--user-and-server-settings",
+          "region": "Change photo / Change icon trigger with DOM-mounted file input inside UserSettings and ServerSettings."
+        }
+      ],
+      "reason": "Shared DOM-mounted hidden file input and trigger button composed inside UserSettings and ServerSettings."
     },
     {
       "source": "src/web/src/components/community/settings/settings-shell.tsx",
@@ -8145,7 +8175,6 @@
       "source": "src/web/src/components/community/shell/server-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
-        "ImageCropDialog",
         "MemoServerSidebar",
         "ServerSettingsHost",
         "ServerSidebar",
@@ -8191,7 +8220,6 @@
       "candidates": [
         "AttachmentPreviewSheet",
         "ForwardedMessagesSheet",
-        "ImageCropDialog",
         "LazyDesktopOnboardingGate",
         "LazyDesktopOnboardingPrompt",
         "ShareInTargetPickerDialog",

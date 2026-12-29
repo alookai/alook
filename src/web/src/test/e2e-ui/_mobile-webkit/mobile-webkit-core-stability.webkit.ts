@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BUILTIN_MEMES, builtinMemeR2Key } from "@alook/shared"
-import { devices, type Locator, type Page } from "@playwright/test"
+import { devices, type Locator, type Page, type WebSocketRoute } from "@playwright/test"
 import { composerEditable, expectMessageVisible, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture } from "../_fixtures/actions"
 import { communityFixtureFetch } from "../_fixtures/business-contract"
 import { expect, test } from "../_fixtures/case-fixture"
@@ -683,6 +683,200 @@ test.describe("Mobile WebKit real touch core stability", () => {
     expect(sendResponse.ok()).toBe(true)
     const posted = (await sendResponse.json()) as { message: { id: string } }
     await expect(page.getByTestId(tid.message(posted.message.id)).getByText(committed)).toBeVisible()
+
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
+
+  test("mobile WebKit user avatar and server icon pickers survive WS reconnects above modal settings and persist", async ({
+    caseActors,
+  }) => {
+    const actors = await caseActors(["alice"])
+    const serverName = `WebKit-Avatar-${Date.now()}`
+    const serverId = await actors.seed.seedServer("alice", serverName)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "avatar-room")
+
+    const { page } = await actors.asUser("alice", { ...MOBILE_WEBKIT_CONTEXT, serviceWorkers: "block" })
+    const trackers = attachStabilityTrackers(page)
+
+    let activeWs: WebSocketRoute | null = null
+    let authenticatedConnections = 0
+    await page.routeWebSocket((url) => url.pathname.endsWith("/user"), (ws) => {
+      activeWs = ws
+      const server = ws.connectToServer()
+      server.onMessage((message) => {
+        try {
+          if (JSON.parse(message.toString()).type === "auth.ok") authenticatedConnections += 1
+        } catch {}
+        ws.send(message)
+      })
+    })
+
+    const triggerWsReconnectAndChannelTick = async (label: string) => {
+      await actors.seed.seedChannel("alice", serverId, `${label}-${Date.now()}`)
+      const before = authenticatedConnections
+      expect(activeWs).not.toBeNull()
+      await activeWs!.close({ code: 1012, reason: label })
+      await expect.poll(() => authenticatedConnections, { timeout: 15_000 }).toBeGreaterThan(before)
+    }
+
+    const installInFlightBarrier = async (urlPattern: string) => {
+      let resolveArrived!: () => void
+      let releaseUpload!: () => void
+      const arrived = new Promise<void>((resolve) => { resolveArrived = resolve })
+      const release = new Promise<void>((resolve) => { releaseUpload = resolve })
+      const handler: Parameters<Page["route"]>[1] = async (route) => {
+        if (route.request().method() === "POST") {
+          resolveArrived()
+          await release
+        }
+        await route.continue()
+      }
+      await page.route(urlPattern, handler)
+      return {
+        arrived,
+        release: releaseUpload,
+        unroute: () => page.unroute(urlPattern, handler),
+      }
+    }
+
+    const assertSaveInteractiveTopMost = async (saveButton: Locator) => {
+      const saveInteractive = await saveButton.evaluate((el) => {
+        let cursor: HTMLElement | null = el as HTMLElement
+        while (cursor && cursor !== document.body) {
+          if (cursor.inert || cursor.hasAttribute("inert") || cursor.hasAttribute("data-base-ui-inert")) {
+            return false
+          }
+          cursor = cursor.parentElement
+        }
+        const rect = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+        return Boolean(hit && (hit === el || el.contains(hit)))
+      })
+      expect(saveInteractive).toBe(true)
+    }
+
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await expect.poll(() => authenticatedConnections).toBeGreaterThanOrEqual(1)
+
+    const shell = page.getByTestId(tid.settingsShell)
+    const cropDialog = page.getByRole("dialog", { name: "Crop image" })
+    const saveButton = cropDialog.getByRole("button", { name: "Save", exact: true })
+
+    // 1. User Avatar on Mobile WebKit (modal=true) with WS reconnect during filechooser & in-flight upload
+    await page.getByTestId(tid.userSettingsOpen).tap()
+    await expect(shell).toBeVisible({ timeout: 15_000 })
+    await expect(shell.locator('input[type="file"]')).toHaveCount(1)
+
+    const [avatarChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      shell.getByRole("button", { name: "Change photo" }).tap(),
+    ])
+    await triggerWsReconnectAndChannelTick("wk-avatar-chooser")
+    await avatarChooser.setFiles({
+      name: "webkit-avatar.png",
+      mimeType: "image/png",
+      buffer: CUSTOM_STICKER_PNG,
+    })
+
+    await expect(cropDialog).toBeVisible({ timeout: 15_000 })
+    await expect(saveButton).toBeEnabled({ timeout: 15_000 })
+    await assertSaveInteractiveTopMost(saveButton)
+
+    const avatarBarrier = await installInFlightBarrier("**/api/community/users/me/avatar")
+    const avatarUploadPromise = page.waitForResponse((res) => (
+      res.request().method() === "POST"
+      && new URL(res.url()).pathname === "/api/community/users/me/avatar"
+    ))
+    await saveButton.tap()
+    await avatarBarrier.arrived
+    await triggerWsReconnectAndChannelTick("wk-avatar-inflight")
+    avatarBarrier.release()
+    const avatarUploadRes = await avatarUploadPromise
+    await avatarBarrier.unroute()
+    expect(avatarUploadRes.ok()).toBe(true)
+    const avatarUploaded = (await avatarUploadRes.json()) as { url: string }
+    expect(avatarUploaded.url).toBeTruthy()
+    await expect(cropDialog).toBeHidden({ timeout: 15_000 })
+
+    const immediateAvatar = shell.locator('img[data-remote-image-state="ready"]').first()
+    await expect(immediateAvatar).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => immediateAvatar.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    await page.getByTestId(tid.settingsClose).tap()
+    await expect(shell).toBeHidden()
+
+    // 2. Server Icon on Mobile WebKit (modal=true) with WS reconnect during filechooser & in-flight upload
+    await page.getByRole("button", { name: serverName }).tap()
+    await page.getByTestId(tid.serverSettingsOpen).tap()
+    await expect(shell).toBeVisible({ timeout: 15_000 })
+    await expect(shell.locator('input[type="file"]')).toHaveCount(1)
+
+    const [iconChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      shell.getByRole("button", { name: "Change icon" }).tap(),
+    ])
+    await triggerWsReconnectAndChannelTick("wk-icon-chooser")
+    await iconChooser.setFiles({
+      name: "webkit-icon.png",
+      mimeType: "image/png",
+      buffer: CUSTOM_STICKER_PNG,
+    })
+
+    await expect(cropDialog).toBeVisible({ timeout: 15_000 })
+    await expect(saveButton).toBeEnabled({ timeout: 15_000 })
+    await assertSaveInteractiveTopMost(saveButton)
+
+    const iconBarrier = await installInFlightBarrier(`**/api/community/servers/${serverId}/icon`)
+    const iconUploadPromise = page.waitForResponse((res) => (
+      res.request().method() === "POST"
+      && new URL(res.url()).pathname === `/api/community/servers/${serverId}/icon`
+    ))
+    await saveButton.tap()
+    await iconBarrier.arrived
+    await triggerWsReconnectAndChannelTick("wk-icon-inflight")
+    iconBarrier.release()
+    const iconUploadRes = await iconUploadPromise
+    await iconBarrier.unroute()
+    expect(iconUploadRes.ok()).toBe(true)
+    const iconUploaded = (await iconUploadRes.json()) as { url: string }
+    expect(iconUploaded.url).toBeTruthy()
+    await expect(cropDialog).toBeHidden({ timeout: 15_000 })
+
+    const immediateIcon = shell.locator('img[data-remote-image-state="ready"]').first()
+    await expect(immediateIcon).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => immediateIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+
+    // 3. Reload and verify both User Avatar and Server Icon persisted on Mobile WebKit
+    trackers.navigating = true
+    try {
+      await page.reload({ waitUntil: "load" })
+    } finally {
+      trackers.navigating = false
+    }
+    await expect(page.getByTestId(tid.channelRow(channelId))).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId(tid.userSettingsOpen).tap()
+    await expect(shell).toBeVisible({ timeout: 15_000 })
+    const persistedAvatar = shell.locator('img[data-remote-image-state="ready"]').first()
+    await expect(persistedAvatar).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => persistedAvatar.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    const avatarGet = await page.request.get(avatarUploaded.url)
+    expect(avatarGet.ok()).toBe(true)
+    expect(avatarGet.headers()["content-type"]).toContain("image/")
+    await page.getByTestId(tid.settingsClose).tap()
+    await expect(shell).toBeHidden()
+
+    await page.getByRole("button", { name: serverName }).tap()
+    await page.getByTestId(tid.serverSettingsOpen).tap()
+    await expect(shell).toBeVisible({ timeout: 15_000 })
+    const persistedIcon = shell.locator('img[data-remote-image-state="ready"]').first()
+    await expect(persistedIcon).toBeVisible({ timeout: 15_000 })
+    await expect.poll(() => persistedIcon.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+    const iconGet = await page.request.get(iconUploaded.url)
+    expect(iconGet.ok()).toBe(true)
+    expect(iconGet.headers()["content-type"]).toContain("image/")
 
     await expectNoErrorOverlays(page)
     expect(trackers.pageErrors).toEqual([])

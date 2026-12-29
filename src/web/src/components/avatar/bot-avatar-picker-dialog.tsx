@@ -1,6 +1,5 @@
 "use client";
 
-import { overlayLoad } from "@/lib/overlay-load"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import { Camera, Shuffle } from "@/components/icons/lucide";
@@ -13,13 +12,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { createPreloadableLazy } from "@/lib/preloadable-lazy";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop";
-
-const ImageCropDialog = createPreloadableLazy(
-  () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
-).Component;
+import {
+  LazyImageCropDialog,
+  preloadImageCropDialog,
+} from "@/components/community/image-crop-dialog-lazy";
 import { toast } from "sonner";
 import { type AvatarDraft } from "@/lib/avatar/model";
 import { GeneratedAvatar } from "./generated-avatar";
@@ -47,7 +45,10 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
   }, [cropSource, setPendingCropSrc]);
   const picker = useAvatarDraftPicker(image, onChange);
 
-  const pickPhoto = () => fileInputRef.current?.click();
+  const pickPhoto = () => {
+    preloadImageCropDialog();
+    fileInputRef.current?.click();
+  };
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
@@ -164,8 +165,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
         </DialogContent>
       </Dialog>
       {pendingCropSrc && (
-        <ImageCropDialog
-          loadControl={overlayLoad(cancelCrop)}
+        <LazyImageCropDialog
           imageSrc={pendingCropSrc.src}
           originalFileName={pendingCropSrc.fileName}
           maskShape="circle"

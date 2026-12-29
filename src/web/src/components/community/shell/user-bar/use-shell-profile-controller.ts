@@ -6,7 +6,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
+import { useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
@@ -29,7 +29,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use-user-profile"
 
 
-import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
+import { useOwnedImageCropTask } from "@/hooks/community/use-owned-image-crop-task"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import { startPageOpenTimer } from "@/components/community/messages/media/open-artifact-lazy"
 import { peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
@@ -69,7 +69,6 @@ import type { ProfileFriendAction } from "@/components/community/social/profile-
 import type { HiddenBotScope } from "@/components/community/members/hidden-bot-badge"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { UserSettings, UserSettingsInitialTab } from "@/components/community/settings/user-settings"
-import type { ImageCropDialog } from "@/components/community/image-crop-dialog"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ShellFrameProps, ShellRouter } from "../shell-frame-types"
 
@@ -175,25 +174,6 @@ export function useShellProfileController({
   const [attachmentPreview, setAttachmentPreview] = useAtom(useCreateAtom<FileAttachment | null>(null))
   const [forwardedPreview, setForwardedPreview] = useAtom(useCreateAtom<ForwardedMessagesPreviewTarget | null>(null))
   const [activePage, setActivePage] = useAtom(useCreateAtom<AlookPageOpenTarget | null>(null))
-  const avatarCropTask = useCreateAtom<(IconCropSource & {
-    assertActive: ReturnType<typeof source.capture>
-  }) | null>(null)
-  const [pendingAvatarCrop, setPendingAvatarCrop] = useAtom(avatarCropTask)
-  const finishAvatarCrop = useCallback((task: NonNullable<typeof pendingAvatarCrop>) => {
-    task.release()
-    setPendingAvatarCrop((current) => current === task ? null : current)
-  }, [setPendingAvatarCrop])
-  useLayoutEffect(() => {
-    if (!pendingAvatarCrop) return
-    const task = pendingAvatarCrop
-    const retire = () => finishAvatarCrop(task)
-    if (task.assertActive.signal.aborted) retire()
-    else task.assertActive.signal.addEventListener("abort", retire, { once: true })
-    return () => {
-      task.assertActive.signal.removeEventListener("abort", retire)
-      task.release()
-    }
-  }, [finishAvatarCrop, pendingAvatarCrop])
   const lookupHandle = !profileTarget?.data.userId && profileTarget?.data.name && profileTarget.data.discriminator
     ? formatHandle(profileTarget.data.name, profileTarget.data.discriminator)
     : ""
@@ -587,25 +567,23 @@ export function useShellProfileController({
     source,
   ])
 
-  const onUploadAvatar = useCallback(() => {
-    const assert = source.capture()
-    const input = document.createElement("input")
-    input.type = "file"
-    input.accept = "image/png,image/jpeg,image/webp"
-    input.onchange = () => {
-      try { assert() } catch { return }
-      const file = input.files?.[0]
-      if (!file) return
-      const check = acquireIconCropSource(file)
-      if (!check.ok) {
-        toast(check.error)
-        return
-      }
-      avatarCropTask.get()?.release()
-      setPendingAvatarCrop({ ...check.source, assertActive: assert })
-    }
-    input.click()
-  }, [avatarCropTask, setPendingAvatarCrop, source])
+  const onCommitAvatarCrop = useCallback<Parameters<typeof useOwnedImageCropTask>[0]["onCommit"]>((
+    file,
+    assertActive,
+  ) => {
+    uploadUserAvatarMutate(
+      { file, assertActive },
+      {
+        onSuccess: () => {
+          if (!assertActive.isOwnerCurrent()) return
+          toast("Avatar updated")
+        },
+        onError: (error) => toastApiError(error, "Failed to upload avatar", assertActive),
+      },
+    )
+  }, [uploadUserAvatarMutate])
+  const avatarCrop = useOwnedImageCropTask({ source, onCommit: onCommitAvatarCrop })
+  const onUploadAvatar = avatarCrop.selectFile
 
   const onSaveProfile = useCallback<ComponentProps<typeof UserSettings>["onSave"]>(async (data) => {
     const assert = source.capture()
@@ -689,33 +667,7 @@ export function useShellProfileController({
     setUserSettingsDirty,
   ])
 
-  const pendingAvatarCropProps = useMemo<Omit<ComponentProps<typeof ImageCropDialog>, "maskShape"> | null>(() => {
-    if (!pendingAvatarCrop) return null
-    return {
-      imageSrc: pendingAvatarCrop.src,
-      originalFileName: pendingAvatarCrop.fileName,
-      onCropped: (file) => {
-        const task = pendingAvatarCrop
-        const assert = task.assertActive
-        if (avatarCropTask.get() !== task) { task.release(); return }
-        try { assert() } catch { finishAvatarCrop(task); return }
-        uploadUserAvatarMutate(
-          { file, assertActive: assert },
-          {
-            onSuccess: () => {
-              try { assert() } catch { return }
-              toast("Avatar updated")
-            },
-            onError: (error) => toastApiError(error, "Failed to upload avatar", assert),
-          },
-        )
-        finishAvatarCrop(pendingAvatarCrop)
-      },
-      onCancel: () => {
-        finishAvatarCrop(pendingAvatarCrop)
-      },
-    }
-  }, [avatarCropTask, finishAvatarCrop, pendingAvatarCrop, uploadUserAvatarMutate])
+  const pendingAvatarCropProps = avatarCrop.dialogProps
 
   const addProfileFriend = useCallback((userId: string) => {
     setSendingFriendUserId(userId)

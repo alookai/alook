@@ -5,6 +5,8 @@ import {
 
 export type CropPixels = { x: number; y: number; width: number; height: number }
 
+const ALLOWED_ICON_SOURCE_EXTENSIONS = /\.(?:png|jpe?g|webp)$/i
+
 /**
  * Client-side pre-cropper gate — shared by the server-icon, user-avatar, and
  * bot-avatar pickers. The server-side upload handlers re-validate with their
@@ -13,9 +15,16 @@ export type CropPixels = { x: number; y: number; width: number; height: number }
  */
 export function validateIconSourceFile(file: File): { ok: true } | { ok: false; error: string } {
   if (file.size > MAX_ICON_SOURCE_FILE_SIZE_BYTES) {
-    return { ok: false, error: `Image too large (max ${Math.floor(MAX_ICON_SOURCE_FILE_SIZE_BYTES / 1024 / 1024)}MB)` }
+    return {
+      ok: false,
+      error: `Image too large (max ${Math.floor(MAX_ICON_SOURCE_FILE_SIZE_BYTES / 1024 / 1024)}MB)`,
+    }
   }
-  if (!(ALLOWED_ICON_SOURCE_MIME_TYPES as readonly string[]).includes(file.type)) {
+  const mime = file.type.trim().toLowerCase()
+  const normalizedMime = mime === "image/jpg" ? "image/jpeg" : mime
+  const allowedMime = (ALLOWED_ICON_SOURCE_MIME_TYPES as readonly string[]).includes(normalizedMime)
+  const allowedByExtension = normalizedMime === "" && ALLOWED_ICON_SOURCE_EXTENSIONS.test(file.name.trim())
+  if (!allowedMime && !allowedByExtension) {
     return { ok: false, error: "Image must be PNG, JPEG, or WebP" }
   }
   return { ok: true }

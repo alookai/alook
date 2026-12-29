@@ -1,6 +1,5 @@
 "use client"
 
-import { overlayLoad } from "@/lib/overlay-load"
 import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useRef } from "react"
@@ -15,14 +14,10 @@ import { cn } from "@/lib/utils"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
-import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { LazyImageCropDialog, preloadImageCropDialog } from "../image-crop-dialog-lazy"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { SlugHint } from "./slug-hint"
 import { Input } from "@/components/ui/input"
-
-const ImageCropDialog = createPreloadableLazy(
-  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
-).Component
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
 
@@ -98,7 +93,10 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
   const initial = name.trim() ? avatarInitial(name) : null
   useBrandCjkFont(!iconPreview && initial ? initial : "")
   const dirty = previewName === undefined && (draftName.trim().length > 0 || iconFile !== null)
-  const pickIcon = () => fileRef.current?.click()
+  const pickIcon = () => {
+    preloadImageCropDialog()
+    fileRef.current?.click()
+  }
   const submit = () => {
     if (!namePreview.slug) return
     onCreateServer?.(name.trim(), iconFile ?? undefined)
@@ -210,8 +208,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
         </div>
       </CreateDialogShell>
       {pendingCropSrc && (
-        <ImageCropDialog
-          loadControl={overlayLoad(cancelCrop)}
+        <LazyImageCropDialog
           imageSrc={pendingCropSrc.src}
           originalFileName={pendingCropSrc.fileName}
           maskShape="square"

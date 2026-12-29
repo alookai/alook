@@ -5,7 +5,10 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, Palette, Eye } from "@/components/icons/lucide";
+import {
+  Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X,
+  Shield, Search, Hash, Bell, Bot, Palette, Eye,
+} from "@/components/icons/lucide"
 import {
   canManageServer,
   canManageServerMember,
@@ -65,6 +68,7 @@ import { ServerSettingsChannels } from "./server-settings-channels"
 import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
 import { ServerSettingsTrust } from "./server-settings-trust"
 import { ServerBotPrivacyPanel, ServerBotPrivacyView } from "./server-bot-privacy-panel"
+import { SettingsPhotoPickerButton } from "./settings-photo-picker-button"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 export { ServerBotPrivacyView }
 
@@ -294,7 +298,7 @@ function SettingsOverview({
   serverTheme?: string | null
   savingTheme?: boolean
   onUpdateTheme?: (theme: string | null) => void
-  onUploadIcon?: () => void
+  onUploadIcon?: (file: File) => void
   editor: ServerSettingsEditor
   captureSaveFeedback: () => () => void
   onRequestDelete?: () => void
@@ -338,13 +342,7 @@ function SettingsOverview({
               <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
                 <ServerIcon id={serverId} name={name} initial={avatarInitial(name)} icon={serverIcon} size={96} className="rounded-2xl" />
               </span>
-              <Button variant="ghost" size="sm"
-                type="button"
-                onClick={onUploadIcon}
-                className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                <Camera className="size-3.5" /> Change icon
-              </Button>
+              <SettingsPhotoPickerButton label="Change icon" onSelectFile={onUploadIcon} />
             </div>
             {/* Server name — borderless inline title. */}
             <div>
