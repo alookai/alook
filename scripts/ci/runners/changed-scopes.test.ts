@@ -1750,6 +1750,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.jobs.test_linux).toBe(true)
     expect(result.suites.ci_contracts).toEqual([
       ...ciContracts(
+        "html-preview-csp-parity-contract",
         "native-oauth-desktop",
         "native-oauth-mobile",
         "workflow-contract",

@@ -95,6 +95,39 @@ mod suite {
         assert_eq!(rewrite_location_header("//localhost/home", 80, true, proxy), format!("{proxy}/home"));
     }
 
+    #[test]
+    fn rewrite_csp_header_never_emits_duplicate_csp3_directives() {
+        assert_eq!(rewrite_csp_header("frame-ancestors 'none'; frame-ancestors 'self'"), None);
+        for raw in [
+            "default-src 'none'; default-src 'self'",
+            "DEFAULT-SRC 'none'; default-src 'self'; SCRIPT-SRC 'none'; script-src 'self'",
+            "default-src 'none'; script-src 'none'; script-src 'self'; \
+                script-src-elem 'strict-dynamic' 'nonce-a'; script-src-elem 'self'",
+            "default-src 'none'; style-src 'none'; style-src 'self'; \
+                style-src-elem 'nonce-x'; style-src-elem 'self'; \
+                style-src-attr 'sha256-y'; style-src-attr 'self'",
+            "default-src 'none'; style-src-elem 'self'",
+            "default-src 'none'; style-src-attr 'self'",
+            "default-src 'none'; script-src-elem 'self'",
+            "default-src 'none'; default-src 'self'; frame-ancestors 'none'; \
+                script-src-elem 'strict-dynamic' 'nonce-abc', \
+                frame-ancestors 'self'; style-src 'self' 'nonce-1' 'sha256-xyz'; style-src 'none'",
+        ] {
+            let rewritten = rewrite_csp_header(raw).expect("expected rewritten CSP");
+            for policy in rewritten.split(',') {
+                let mut seen = std::collections::HashSet::new();
+                for dir in policy.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+                    let name = dir.split_ascii_whitespace().next().unwrap().to_ascii_lowercase();
+                    assert_ne!(name, "frame-ancestors", "leaked frame-ancestors in {rewritten:?}");
+                    assert!(
+                        seen.insert(name.clone()),
+                        "duplicate CSP3 directive {name:?} in {rewritten:?} (input: {raw:?})",
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn proxy_http_ws_sse_smuggling_and_shutdown_contracts() {
         let (smuggled, up) = (Arc::new(AtomicBool::new(false)), TcpListener::bind(("127.0.0.1", 0)).await.unwrap());

@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import vm from "node:vm"
 import { describe, expect, it } from "vitest"
 import { startLocalSlidesCoverServer, startStaticPageServer } from "../../../src/daemon/src/cli/page-local-preview.ts"
 import { handleStaticPageHostRequest } from "../../../src/page-host/src/static-host.mjs"
@@ -9,35 +10,17 @@ import {
   computeHtmlPreviewSandboxVersion,
   serveHtmlPreviewSandboxShell,
 } from "../../../src/shared/src/lib/html-attachment-preview.ts"
+import { HTML_PREVIEW_ANNOTATE_SCRIPT } from "../../../src/shared/src/lib/html-preview-annotate-script.ts"
 import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP } from "../../../src/shared/src/lib/html-preview-csp.ts"
 import { HTML_PREVIEW_SANDBOX_VERSION } from "../../../src/shared/src/lib/html-preview-rules.ts"
+import { collectMatchingFiles, escapeRegExp } from "./ast-scan-helpers"
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../..")
 const REQUIRED_NONE = ["worker-src", "child-src", "form-action", "object-src"] as const
 const REQUIRED_SELF_OR_NONE = ["base-uri", "frame-src"] as const
 const SELF_OR_NONE = new Set(["'self'", "'none'"])
-const ALLOWED_SHADOW_CSS_VAR_RE = /^--alook-[a-z0-9-]+$/i
-const CSS_VAR_CALL_RE = /\bvar\(\s*(--[^\s,)]+)/gi
-const CSP_DIRECTIVE_TOKEN_RE = new RegExp(
-  `\\b(?:${[
-    "default-src",
-    "script-src(?:-elem|-attr)?",
-    "style-src(?:-elem|-attr)?",
-    "frame-ancestors",
-    "worker-src",
-    "child-src",
-    "form-action",
-    "object-src",
-    "base-uri",
-    "frame-src",
-    "connect-src",
-    "img-src",
-    "font-src",
-    "media-src",
-    "sandbox",
-  ].join("|")})\\b`,
-  "i",
-)
+const ALLOWED_SHADOW_CSS_VAR_RE = /^--alook-[a-z0-9-]+$/
+const CSS_VAR_CALL_RE = /\bvar\(\s*([^,)]+)/gi
 
 function parseCsp(surface: string, header: string | null): Map<string, string[]> {
   const directives = new Map<string, string[]>()
@@ -54,129 +37,58 @@ function parseCsp(surface: string, header: string | null): Map<string, string[]>
   return directives
 }
 
-function assertNoDuplicateCspDirectives(surface: string, header: string) {
-  const policies = header.split(",").map((policy) => policy.trim()).filter(Boolean)
-  for (const [index, policy] of policies.entries()) {
-    parseCsp(`${surface} (policy #${index + 1})`, policy)
-  }
-}
-
-function findForbiddenShadowDomCssVars(source: string): string[] {
-  const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "")
+function findForbiddenCssVars(css: string): string[] {
+  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")
   const forbidden: string[] = []
   for (const match of withoutComments.matchAll(CSS_VAR_CALL_RE)) {
-    const name = match[1]!
-    if (!ALLOWED_SHADOW_CSS_VAR_RE.test(name)) {
-      forbidden.push(name)
-    }
+    const token = match[1]!.trim()
+    if (!ALLOWED_SHADOW_CSS_VAR_RE.test(token)) forbidden.push(token)
   }
   return forbidden
 }
 
-function discoverInjectedShadowPreviewFiles(): string[] {
-  const files = new Set<string>()
-  const sharedLibDir = resolve(REPO_ROOT, "src/shared/src/lib")
-  for (const name of readdirSync(sharedLibDir)) {
-    if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue
-    const rel = `src/shared/src/lib/${name}`
-    const source = readFileSync(resolve(REPO_ROOT, rel), "utf8")
-    if (/^html-preview.*-script\.ts$/.test(name) || source.includes("attachShadow")) {
-      files.add(rel)
-    }
+function executeAnnotateShadowCss(scriptBody: string): string {
+  const shadowStyles: string[] = []
+  const noop = () => {}
+  const empty = () => ""
+  const makeNode = (tag: string) => ({
+    tagName: tag.toUpperCase(),
+    textContent: "",
+    style: { setProperty: noop, getPropertyValue: empty, getPropertyPriority: empty, removeProperty: noop },
+    setAttribute: noop,
+    removeAttribute: noop,
+    append: noop,
+    appendChild: noop,
+    remove: noop,
+    attachShadow: () => ({
+      append(...items: Array<{ tagName?: string; textContent?: string }>) {
+        for (const item of items) {
+          if (item.tagName === "STYLE" && typeof item.textContent === "string") shadowStyles.push(item.textContent)
+        }
+      },
+    }),
+  })
+  const ctx: Record<string, unknown> = {
+    document: { documentElement: makeNode("html"), body: makeNode("body"), createElement: makeNode },
+    addEventListener: noop,
+    removeEventListener: noop,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: noop,
+    setTimeout: () => 0,
+    clearTimeout: noop,
   }
-  const tauriSrcDir = resolve(REPO_ROOT, "src/desktop/src-tauri/src")
-  for (const name of readdirSync(tauriSrcDir)) {
-    if (!/^local_preview.*\.rs$/.test(name) || name.endsWith("_tests.rs")) continue
-    const rel = `src/desktop/src-tauri/src/${name}`
-    const source = readFileSync(resolve(REPO_ROOT, rel), "utf8")
-    if (name === "local_preview_proxy.rs" || source.includes("attachShadow") || source.includes("ANNOTATE_CSS")) {
-      files.add(rel)
-    }
-  }
-  return [...files].sort()
+  ctx.window = ctx
+  vm.runInNewContext(`(() => {\nfunction send() {}\n${scriptBody}\nsetAnnotateMode(true);\n})()`, ctx)
+  return shadowStyles.join("\n")
 }
 
-function extractRustStringLiterals(source: string): string[] {
-  const literals: string[] = []
-  let i = 0
-  while (i < source.length) {
-    const ch = source[i]!
-    const next = source[i + 1]
-    if (ch === "/" && next === "/") {
-      const nl = source.indexOf("\n", i + 2)
-      i = nl < 0 ? source.length : nl + 1
-      continue
-    }
-    if (ch === "/" && next === "*") {
-      let depth = 1
-      i += 2
-      while (i < source.length && depth > 0) {
-        if (source[i] === "/" && source[i + 1] === "*") {
-          depth += 1
-          i += 2
-        } else if (source[i] === "*" && source[i + 1] === "/") {
-          depth -= 1
-          i += 2
-        } else {
-          i += 1
-        }
-      }
-      continue
-    }
-    if ((ch === "r" || (ch === "b" && next === "r")) && (source[i + 1] === "#" || source[i + 1] === '"'
-      || (ch === "b" && (source[i + 2] === "#" || source[i + 2] === '"')))) {
-      let j = ch === "b" ? i + 2 : i + 1
-      let hashes = 0
-      while (source[j] === "#") {
-        hashes += 1
-        j += 1
-      }
-      if (source[j] === '"') {
-        const start = j + 1
-        const closing = `"${"#".repeat(hashes)}`
-        const end = source.indexOf(closing, start)
-        if (end >= 0) {
-          literals.push(source.slice(start, end))
-          i = end + closing.length
-          continue
-        }
-      }
-    }
-    if (ch === '"') {
-      let j = i + 1
-      let buf = ""
-      while (j < source.length && source[j] !== '"') {
-        if (source[j] === "\\" && j + 1 < source.length) {
-          buf += source[j + 1] === "\n" ? "" : source[j + 1]!
-          j += 2
-        } else {
-          buf += source[j]!
-          j += 1
-        }
-      }
-      literals.push(buf)
-      i = j + 1
-      continue
-    }
-    i += 1
-  }
-  return literals
-}
-
-function extractBraceBlock(source: string, anchor: string): string {
-  const idx = source.indexOf(anchor)
-  expect(idx, `missing anchor "${anchor}"`).toBeGreaterThanOrEqual(0)
-  const open = source.indexOf("{", idx)
-  expect(open, `missing opening brace for "${anchor}"`).toBeGreaterThanOrEqual(0)
-  let depth = 0
-  for (let i = open; i < source.length; i += 1) {
-    if (source[i] === "{") depth += 1
-    else if (source[i] === "}") {
-      depth -= 1
-      if (depth === 0) return source.slice(open, i + 1)
-    }
-  }
-  throw new Error(`unterminated brace block for "${anchor}"`)
+function headersRouteMatchesSandbox(rawRoute: string): boolean {
+  const pathPattern = rawRoute.replace(/^https?:\/\/[^/]+/i, "")
+  const regexSource = pathPattern
+    .split("/")
+    .map((seg) => (seg.startsWith(":") ? "[^/]+" : seg.split("*").map(escapeRegExp).join(".*")))
+    .join("/")
+  return new RegExp(`^${regexSource}$`).test("/_sandbox")
 }
 
 function assertUntrustedHtmlPreviewCsp(surface: string, header: string | null) {
@@ -262,34 +174,35 @@ describe("untrusted HTML preview CSP parity contract", () => {
     }
   })
 
-  it("forbids non---alook-* CSS custom properties in Shadow DOM preview scripts to prevent IACVT", () => {
-    expect(findForbiddenShadowDomCssVars("border:2px solid var(--primary,#2563eb)")).toEqual(["--primary"])
+  it("executes Shadow DOM overlay script to forbid non---alook-* CSS vars and tracks attachShadow files", () => {
+    expect(findForbiddenCssVars("border:2px solid var(--primary,#2563eb)")).toEqual(["--primary"])
+    expect(findForbiddenCssVars("border:2px solid var(\\2d\\2d primary,#2563eb)")).toEqual(["\\2d\\2d primary"])
+    expect(findForbiddenCssVars("color:var(--alook-accent, var(/* c */ --background))")).toEqual(["--background"])
+    expect(findForbiddenCssVars("border:2px solid var(--alook-annotate-accent,#2563eb)")).toEqual([])
+
+    const shadowCss = executeAnnotateShadowCss(HTML_PREVIEW_ANNOTATE_SCRIPT)
+    expect(shadowCss.length).toBeGreaterThan(0)
     expect(
-      findForbiddenShadowDomCssVars("color:var(--alook-accent, var(/* c */ --background))"),
-    ).toEqual(["--background"])
-    expect(findForbiddenShadowDomCssVars("border:2px solid var(--alook-annotate-accent,#2563eb)")).toEqual([])
+      findForbiddenCssVars(shadowCss),
+      "Shadow DOM injected CSS must only reference var(--alook-*) to prevent host bare-HSL IACVT",
+    ).toEqual([])
+    expect([...shadowCss.matchAll(CSS_VAR_CALL_RE)].length).toBeGreaterThan(0)
 
-    const files = discoverInjectedShadowPreviewFiles()
-    expect(files).toEqual(
-      expect.arrayContaining([
-        "src/shared/src/lib/html-preview-annotate-script.ts",
-        "src/desktop/src-tauri/src/local_preview_proxy.rs",
-      ]),
-    )
-
-    let alookVarMatches = 0
-    for (const rel of files) {
-      const source = readFileSync(resolve(REPO_ROOT, rel), "utf8")
-      const forbidden = findForbiddenShadowDomCssVars(source)
-      expect(
-        forbidden,
-        `${rel}: Shadow DOM injected CSS must only reference var(--alook-*) to prevent host bare-HSL IACVT`,
-      ).toEqual([])
-      for (const match of source.matchAll(CSS_VAR_CALL_RE)) {
-        if (ALLOWED_SHADOW_CSS_VAR_RE.test(match[1]!)) alookVarMatches += 1
-      }
-    }
-    expect(alookVarMatches).toBeGreaterThan(0)
+    const attachShadowFiles = [
+      ...collectMatchingFiles(
+        REPO_ROOT,
+        resolve(REPO_ROOT, "src/shared/src/lib"),
+        (rel) => rel.endsWith(".ts") && !rel.endsWith(".test.ts"),
+      ),
+      ...collectMatchingFiles(
+        REPO_ROOT,
+        resolve(REPO_ROOT, "src/desktop/src-tauri/src"),
+        (rel) => rel.endsWith(".rs") && !rel.endsWith("_tests.rs"),
+      ),
+    ]
+      .filter((rel) => readFileSync(resolve(REPO_ROOT, rel), "utf8").includes("attachShadow"))
+      .sort()
+    expect(attachShadowFiles).toEqual(["src/shared/src/lib/html-preview-annotate-script.ts"])
   })
 
   it("enforces fail-closed /_sandbox immutable Cache-Control only on exact ?v=HTML_PREVIEW_SANDBOX_VERSION", () => {
@@ -315,39 +228,34 @@ describe("untrusted HTML preview CSP parity contract", () => {
         exactRes.headers.get("content-security-policy"),
       )
 
-      const rejectedVersions: ReadonlyArray<string | null | undefined> = [
-        undefined,
-        null,
-        "",
-        "stale-version",
-        `${HTML_PREVIEW_SANDBOX_VERSION}x`,
-        `${HTML_PREVIEW_SANDBOX_VERSION} `,
-        ` ${HTML_PREVIEW_SANDBOX_VERSION}`,
+      const rejected: ReadonlyArray<string | null | undefined> = [
+        undefined, null, "", "stale-version", `${HTML_PREVIEW_SANDBOX_VERSION}x`,
+        `${HTML_PREVIEW_SANDBOX_VERSION} `, ` ${HTML_PREVIEW_SANDBOX_VERSION}`,
         HTML_PREVIEW_SANDBOX_VERSION.toUpperCase(),
       ]
-      for (const badVersion of rejectedVersions) {
+      for (const badVersion of rejected) {
         const res = serveHtmlPreviewSandboxShell(
           { method, headers: iframeHeaders },
           { frameAncestors: ["https://alook.ai"], requestedVersion: badVersion },
         )
         expect(res.status).toBe(200)
         const cc = res.headers.get("cache-control") ?? ""
-        expect(cc, `${method} rejected ?v=${JSON.stringify(badVersion)}`).not.toMatch(/\bimmutable\b/i)
-        expect(cc, `${method} rejected ?v=${JSON.stringify(badVersion)}`).not.toMatch(/\bpublic\b/i)
-        expect(cc, `${method} rejected ?v=${JSON.stringify(badVersion)}`).toMatch(/\bprivate\b/i)
-        expect(cc, `${method} rejected ?v=${JSON.stringify(badVersion)}`).toMatch(
-          /\b(?:must-revalidate|no-store|no-cache)\b/i,
-        )
+        const label = `${method} rejected ?v=${JSON.stringify(badVersion)}`
+        expect(cc, label).not.toMatch(/\b(?:immutable|public)\b/i)
+        expect(cc, label).toMatch(/\bprivate\b/i)
+        expect(cc, label).toMatch(/\b(?:must-revalidate|no-store|no-cache)\b/i)
       }
     }
 
     const tokenService = readFileSync(resolve(REPO_ROOT, "src/api/src/services/html-preview-token.ts"), "utf8")
-    const sandboxBranch = extractBraceBlock(tokenService, 'if (url.pathname === "/_sandbox")')
-    expect(sandboxBranch).toContain("serveHtmlPreviewSandboxShell(")
-    expect(sandboxBranch).toContain('requestedVersion: url.searchParams.get("v")')
-    expect(sandboxBranch).not.toMatch(/\bimmutable\b/i)
-    expect(sandboxBranch).not.toMatch(/cache-control/i)
-
+    const sandboxRouteRe = new RegExp(
+      [
+        'if\\s*\\(\\s*url\\.pathname\\s*===\\s*"/_sandbox"\\s*\\)\\s*\\{',
+        "serveHtmlPreviewSandboxShell\\(",
+        'requestedVersion:\\s*url\\.searchParams\\.get\\("v"\\)',
+      ].join("[\\s\\S]*?"),
+    )
+    expect(tokenService).toMatch(sandboxRouteRe)
     const apiReexport = readFileSync(
       resolve(REPO_ROOT, "src/api/src/services/html-attachment-preview.ts"),
       "utf8",
@@ -355,6 +263,12 @@ describe("untrusted HTML preview CSP parity contract", () => {
     expect(apiReexport).toContain("serveHtmlPreviewSandboxShell")
     expect(apiReexport).toContain('"@alook/shared/html-attachment-preview"')
 
+    for (const pat of ["/*", "/_*", "/:slug", "/_sandbox", "/_sandbox*", "https://preview.alook.page/_sandbox"]) {
+      expect(headersRouteMatchesSandbox(pat), pat).toBe(true)
+    }
+    for (const pat of ["/_next/static/*", "/fonts/*", "/*.md", "/c"]) {
+      expect(headersRouteMatchesSandbox(pat), pat).toBe(false)
+    }
     const webHeaders = readFileSync(resolve(REPO_ROOT, "src/web/public/_headers"), "utf8").replace(/\r\n/g, "\n")
     let currentRoute: string | null = null
     for (const line of webHeaders.split("\n")) {
@@ -364,77 +278,18 @@ describe("untrusted HTML preview CSP parity contract", () => {
         currentRoute = trimmed
         continue
       }
-      if (currentRoute && (currentRoute === "/*" || currentRoute.startsWith("/_sandbox"))) {
-        expect(
-          trimmed,
-          `src/web/public/_headers route "${currentRoute}" must not set immutable on /_sandbox`,
-        ).not.toMatch(/\bimmutable\b/i)
+      if (currentRoute && headersRouteMatchesSandbox(currentRoute)) {
+        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/\bimmutable\b/i)
+        expect(trimmed, `_headers "${currentRoute}"`).not.toMatch(/^cache-control\s*:.*\bpublic\b/i)
       }
     }
   })
 
-  it("enforces zero duplicate CSP3 directives and shared script parity in Rust loopback proxy", () => {
-    const tauriSrcDir = resolve(REPO_ROOT, "src/desktop/src-tauri/src")
-    const localPreviewFiles = readdirSync(tauriSrcDir)
-      .filter((name) => /^local_preview.*\.rs$/.test(name))
-      .sort()
-    expect(localPreviewFiles).toEqual(
-      expect.arrayContaining([
-        "local_preview_http.rs",
-        "local_preview_proxy.rs",
-        "local_preview_proxy_tests.rs",
-      ]),
+  it("keeps Rust loopback proxy single-sourced on shared annotate script markers", () => {
+    const proxySource = readFileSync(
+      resolve(REPO_ROOT, "src/desktop/src-tauri/src/local_preview_proxy.rs"),
+      "utf8",
     )
-
-    const prodFiles = localPreviewFiles.filter((name) => !name.endsWith("_tests.rs"))
-    let cspRouteSites = 0
-    let frameAncestorsAppendSites = 0
-    for (const name of prodFiles) {
-      const source = readFileSync(resolve(tauriSrcDir, name), "utf8")
-      for (const literal of extractRustStringLiterals(source)) {
-        if (literal.includes(";") && CSP_DIRECTIVE_TOKEN_RE.test(literal)) {
-          assertNoDuplicateCspDirectives(`${name} literal`, literal)
-        }
-      }
-      const noComments = source.replace(/\/\/[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "")
-      const cspMatches = [...noComments.matchAll(/content[-_]security[-_]policy/gi)]
-      if (name === "local_preview_http.rs") {
-        expect(cspMatches.length).toBe(2)
-        if (/\"content-security-policy\"\s*=>[\s\S]*?rewrite_csp_header/.test(noComments)) {
-          cspRouteSites += 1
-        }
-        if (/headers\.append\(\s*header::CONTENT_SECURITY_POLICY\s*,\s*fa\s*\)/.test(noComments)) {
-          frameAncestorsAppendSites += 1
-        }
-      } else {
-        expect(
-          cspMatches,
-          `${name}: unexpected CSP header manipulation outside local_preview_http.rs`,
-        ).toEqual([])
-      }
-    }
-    expect(cspRouteSites).toBe(1)
-    expect(frameAncestorsAppendSites).toBe(1)
-
-    const httpSource = readFileSync(resolve(tauriSrcDir, "local_preview_http.rs"), "utf8")
-    const rewriteFn = extractBraceBlock(httpSource, "fn rewrite_csp_header(")
-    expect(rewriteFn).toContain("HashSet::new()")
-    expect(rewriteFn).toContain("to_ascii_lowercase()")
-    expect(rewriteFn).toContain('low == "frame-ancestors"')
-    expect(rewriteFn).toContain("!seen.insert(")
-    expect(rewriteFn).toContain('"script-src" | "script-src-elem"')
-    expect(rewriteFn).toContain('"style-src" | "style-src-elem" | "style-src-attr"')
-    expect(rewriteFn).toContain('(false, false) => Some("style-src")')
-    expect(rewriteFn).toContain('(false, true) => Some("style-src-elem")')
-    expect(rewriteFn).toContain('(true, false) => Some("style-src-attr")')
-    expect(rewriteFn).toContain("(true, true) => None")
-
-    const ensureFn = extractBraceBlock(httpSource, "fn ensure_csp(")
-    expect(ensureFn).toContain("\"'none'\"")
-    expect(ensureFn).toContain("\"'strict-dynamic'\"")
-    expect(ensureFn).toContain("is_csp_nh(")
-
-    const proxySource = readFileSync(resolve(tauriSrcDir, "local_preview_proxy.rs"), "utf8")
     const annotateSource = readFileSync(
       resolve(REPO_ROOT, "src/shared/src/lib/html-preview-annotate-script.ts"),
       "utf8",
@@ -444,11 +299,5 @@ describe("untrusted HTML preview CSP parity contract", () => {
       expect(proxySource).toContain(marker)
       expect(annotateSource).toContain(marker)
     }
-
-    const proxyTestsSource = readFileSync(resolve(tauriSrcDir, "local_preview_proxy_tests.rs"), "utf8")
-    expect(proxyTestsSource).toContain(`rewrite_csp_header("default-src 'none'; default-src 'self'")`)
-    expect(proxyTestsSource).toContain(`matches("default-src").count() == 1`)
-    expect(proxyTestsSource).toContain(`rewrite_csp_header("frame-ancestors 'none'")`)
-    expect(HTML_PREVIEW_SANDBOX_VERSION).toBe(computeHtmlPreviewSandboxVersion())
   })
 })

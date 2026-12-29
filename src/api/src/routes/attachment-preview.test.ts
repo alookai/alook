@@ -593,36 +593,22 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(await headRes.text()).toBe("")
 
     // Missing or mismatched ?v= MUST NOT receive immutable or public caching
-    const unversionedRes = await fetchIsolated("https://preview.alook.page/_sandbox", {
-      headers: IFRAME_CROSS_SITE,
-    })
-    expect(unversionedRes.status).toBe(200)
-    expect(unversionedRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
-
-    const staleVersionRes = await fetchIsolated("https://preview.alook.page/_sandbox?v=stale-version", {
-      headers: IFRAME_CROSS_SITE,
-    })
-    expect(staleVersionRes.status).toBe(200)
-    expect(staleVersionRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
-
-    for (const badUrl of [
-      "https://preview.alook.page/_sandbox?v=",
-      `https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}x`,
-      `https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()}`,
-    ]) {
-      const badRes = await fetchIsolated(badUrl, { headers: IFRAME_CROSS_SITE })
+    for (const [method, query] of [
+      ["GET", ""],
+      ["GET", "?v="],
+      ["GET", "?v=stale-version"],
+      ["GET", `?v=${HTML_PREVIEW_SANDBOX_VERSION}x`],
+      ["GET", `?v=${HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()}`],
+      ["HEAD", ""],
+      ["HEAD", "?v=stale-version"],
+    ] as const) {
+      const badRes = await fetchIsolated(`https://preview.alook.page/_sandbox${query}`, {
+        method,
+        headers: IFRAME_CROSS_SITE,
+      })
       expect(badRes.status).toBe(200)
       expect(badRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
-    }
-
-    for (const headBadUrl of [
-      "https://preview.alook.page/_sandbox",
-      "https://preview.alook.page/_sandbox?v=stale-version",
-    ]) {
-      const headBadRes = await fetchIsolated(headBadUrl, { method: "HEAD", headers: IFRAME_CROSS_SITE })
-      expect(headBadRes.status).toBe(200)
-      expect(headBadRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
-      expect(await headBadRes.text()).toBe("")
+      if (method === "HEAD") expect(await badRes.text()).toBe("")
     }
 
     const stagingRes = await fetchIsolated(

@@ -409,16 +409,19 @@ const modifier = process.argv[2];
 let unhandled = 0;
 process.on('unhandledRejection', () => { unhandled++; });
 
-function dispatch(win, key) {
+function dispatch(win, key, extra = {}) {
   let prevented = false;
   let stopped = false;
   const event = {
     key,
+    keyCode: 0,
+    isComposing: false,
     metaKey: modifier === 'metaKey',
     ctrlKey: modifier === 'ctrlKey',
     altKey: false,
     preventDefault: () => { prevented = true; },
     stopPropagation: () => { stopped = true; },
+    ...extra,
   };
   for (const fn of win._listeners) fn(event);
   return { prevented, stopped };
@@ -438,14 +441,14 @@ function dispatch(win, key) {
   vm.runInNewContext(script, noInternals);
   assert.deepEqual(dispatch(noInternals, '+'), { prevented: false, stopped: false });
 
-  // Top frame with rejecting invoke must preventDefault and swallow rejection
+  // Top frame: ignore IME composition events; preventDefault and swallow rejected invoke otherwise
   const calls = [];
   const topWin = {
     _listeners: [],
     addEventListener: (t, fn) => topWin._listeners.push(fn),
     __TAURI_INTERNALS__: {
       invoke: (cmd, args) => {
-        calls.push({ cmd, args });
+        calls.push([cmd, args && args.action]);
         return Promise.reject(new Error('guard rejected'));
       },
     },
@@ -453,91 +456,23 @@ function dispatch(win, key) {
   topWin.window = topWin;
   topWin.top = topWin;
   vm.runInNewContext(script, topWin);
-  assert.deepEqual(dispatch(topWin, '+'), { prevented: true, stopped: true });
+  for (const key of ['=', '+', '-', '0']) {
+    assert.deepEqual(dispatch(topWin, key, { isComposing: true }), { prevented: false, stopped: false });
+    assert.deepEqual(dispatch(topWin, key, { keyCode: 229 }), { prevented: false, stopped: false });
+  }
+  assert.deepEqual(dispatch(topWin, 'Process'), { prevented: false, stopped: false });
+  assert.deepEqual(calls, []);
+  const expected = [['=', 'in'], ['+', 'in'], ['-', 'out'], ['0', 'reset']];
+  for (const [key] of expected) {
+    assert.deepEqual(dispatch(topWin, key), { prevented: true, stopped: true });
+  }
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(calls, [{ cmd: 'desktop_zoom_shortcut', args: { action: 'in' } }]);
+  assert.deepEqual(calls, expected.map(([, action]) => ['desktop_zoom_shortcut', action]));
   assert.equal(unhandled, 0);
-})();
-"#,
-                )
-                .arg(script)
-                .arg(modifier)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
-
-    #[test]
-    fn shortcut_script_ignores_ime_composition_events() {
-        for (os, modifier) in [("macos", "metaKey"), ("windows", "ctrlKey")] {
-            let script = shortcut_script(os);
-            let output = std::process::Command::new("node")
-                .arg("-e")
-                .arg(
-                    r#"
-const vm = require('node:vm');
-const assert = require('node:assert/strict');
-const script = process.argv[1];
-const modifier = process.argv[2];
-
-const calls = [];
-const win = {
-  _listeners: [],
-  addEventListener: (_t, fn) => win._listeners.push(fn),
-  __TAURI_INTERNALS__: {
-    invoke: (cmd, args) => {
-      calls.push([cmd, args && args.action]);
-      return Promise.resolve();
-    },
-  },
-};
-win.window = win;
-win.top = win;
-vm.runInNewContext(script, win);
-
-function dispatch(key, extra = {}) {
-  let prevented = false;
-  let stopped = false;
-  const event = {
-    key,
-    keyCode: 0,
-    isComposing: false,
-    metaKey: modifier === 'metaKey',
-    ctrlKey: modifier === 'ctrlKey',
-    altKey: false,
-    preventDefault: () => { prevented = true; },
-    stopPropagation: () => { stopped = true; },
-    ...extra,
-  };
-  for (const fn of win._listeners) fn(event);
-  return { prevented, stopped };
-}
-
-for (const key of ['=', '+', '-', '0']) {
-  assert.deepEqual(dispatch(key, { isComposing: true }), { prevented: false, stopped: false });
-  assert.deepEqual(dispatch(key, { keyCode: 229 }), { prevented: false, stopped: false });
-}
-assert.deepEqual(dispatch('Process'), { prevented: false, stopped: false });
-assert.deepEqual(calls, []);
-
-const expected = [
-  ['=', 'in'],
-  ['+', 'in'],
-  ['-', 'out'],
-  ['0', 'reset'],
-];
-for (const [key, action] of expected) {
-  assert.deepEqual(dispatch(key), { prevented: true, stopped: true });
-}
-assert.deepEqual(
-  calls,
-  expected.map(([, action]) => ['desktop_zoom_shortcut', action]),
-);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
 "#,
                 )
                 .arg(script)
