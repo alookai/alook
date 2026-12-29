@@ -11,6 +11,7 @@ import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
 } from "@/lib/community/notifications/mobile-system-notification"
+import { clearNativeUnreadBadge } from "@/lib/community/notifications/native-unread-badge"
 import { discardAllMobileShareIn } from "@/lib/community/share-in/mobile-share-in"
 import { mediaCache } from "@/lib/media-cache"
 import { clearNativeSystemNotificationsForViewer } from "./use-native-system-notifications"
@@ -44,6 +45,7 @@ export function useAccountSignOut() {
         if (registry.accountId) {
           void clearNativeSystemNotificationsForViewer(registry.accountId)
         }
+        void clearNativeUnreadBadge().catch(() => undefined)
         void discardAllMobileShareIn().catch(() => undefined)
       }
       retireCommunityAccount(registry)

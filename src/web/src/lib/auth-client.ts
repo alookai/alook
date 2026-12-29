@@ -27,6 +27,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     desktopNotifications,
     mobileNotifications,
     webNotifications,
+    nativeUnreadBadge,
     deviceSchema,
     mobileShareIn,
     mediaCacheMod,
@@ -34,6 +35,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
     import("@/lib/community/notifications/desktop-system-notification"),
     import("@/lib/community/notifications/mobile-system-notification"),
     import("@/lib/community/notifications/web-system-notification"),
+    import("@/lib/community/notifications/native-unread-badge"),
     import("@/lib/community/notifications/notification-device-schema"),
     import("@/lib/community/share-in/mobile-share-in"),
     import("@/lib/media-cache"),
@@ -70,6 +72,7 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
         void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
         void webNotifications.clearWebSystemNotificationsForViewer(accountId).catch(() => undefined)
       }
+      void nativeUnreadBadge.clearNativeUnreadBadge().catch(() => undefined)
       void mobileShareIn.discardAllMobileShareIn().catch(() => undefined)
       void mediaCacheMod.mediaCache.clearAll()
     }

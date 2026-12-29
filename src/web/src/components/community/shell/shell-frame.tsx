@@ -43,6 +43,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useNativeSystemNotifications } from "@/hooks/community/use-native-system-notifications"
+import { useNativeUnreadBadge } from "@/hooks/community/use-native-unread-badge"
 import { CommunityRouteContext, type NativeNotificationConversationConsumer } from "./community-route-context"
 import { preloadMediaOverlays } from "./media-overlays-lazy"
 import { ShellFrameView } from "./shell-frame-view"
@@ -218,6 +219,7 @@ export function ShellFrame(props: ShellFrameProps) {
     dispatchUserBarExtension({ type: "extension.close", extension: "inbox" })
   }, [dispatchUserBarExtension])
   const dismissNativeConversation = useNativeSystemNotifications(currentUser.id, committedFrame, navigation, notificationConsumer)
+  useNativeUnreadBadge(currentUser.id)
   const inbox = useShellInboxController({
     router: navigation,
     queryClient,

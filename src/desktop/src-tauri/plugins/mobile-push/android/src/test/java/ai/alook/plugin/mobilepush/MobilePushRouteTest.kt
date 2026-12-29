@@ -493,4 +493,72 @@ class MobilePushRouteTest {
         )
         assertNull(mobilePushNotificationContent(emptyMap(), null, ""))
     }
+
+    @Test
+    fun androidBadgeSyncClearsChannelNotificationsOnlyWhenAllRead() {
+        assertTrue(mobilePushShouldClearAndroidNotificationsForBadge(0, false))
+        assertTrue(mobilePushShouldClearAndroidNotificationsForBadge(-1, false))
+        assertFalse(mobilePushShouldClearAndroidNotificationsForBadge(0, true))
+        assertFalse(mobilePushShouldClearAndroidNotificationsForBadge(3, true))
+        assertFalse(mobilePushShouldClearAndroidNotificationsForBadge(1, false))
+
+        assertTrue(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 26,
+                channelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = false,
+            ),
+        )
+        assertFalse(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 26,
+                channelId = "other_channel",
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = true,
+            ),
+        )
+        assertFalse(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 26,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = true,
+            ),
+        )
+
+        // Pre-Oreo (API 24-25) has no notification channels and matches Alook extras safely.
+        assertTrue(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 25,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = true,
+            ),
+        )
+        assertFalse(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 25,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = false,
+            ),
+        )
+        assertTrue(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 24,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = true,
+            ),
+        )
+        assertFalse(
+            mobilePushNotificationMatchesMessageBadgeClear(
+                sdkInt = 24,
+                channelId = null,
+                targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                hasAlookTargetExtra = false,
+            ),
+        )
+    }
 }

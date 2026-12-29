@@ -76,3 +76,10 @@ pub struct ListenRequest {
 pub struct UnlistenRequest {
     pub registration_id: u64,
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBadgeRequest {
+    pub count: u32,
+    pub has_unread: bool,
+}

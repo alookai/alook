@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AttentionScopeRow } from "@/lib/community-db/schema"
-import { projectHomeRailAttention } from "./forum-sidebar"
+import { projectHomeRailAttention, projectNativeUnreadBadge } from "./forum-sidebar"
 
 function scope(overrides: Partial<AttentionScopeRow>): AttentionScopeRow {
   return {
@@ -68,5 +68,62 @@ describe("projectHomeRailAttention", () => {
       }),
     ])
     expect(result).toEqual({ unread: true, count: 4 })
+  })
+})
+
+describe("projectNativeUnreadBadge", () => {
+  it("combines unmuted DM unread counts with server mention counts", () => {
+    const result = projectNativeUnreadBadge([
+      scope({ scopeId: "dm_1", channelId: "dm_1", unreadCount: 3, attentionCount: 0 }),
+      scope({
+        scopeId: "ch_mention",
+        channelId: "ch_mention",
+        serverId: "srv_1",
+        ordinaryUnread: false,
+        passiveUnread: true,
+        unreadCount: undefined,
+        attentionCount: 4,
+      }),
+    ])
+    expect(result).toEqual({ count: 7, hasUnread: true })
+  })
+
+  it("emits dot-only unread when only unmuted server channels are unread", () => {
+    const result = projectNativeUnreadBadge([
+      scope({
+        scopeId: "ch_unmuted",
+        channelId: "ch_unmuted",
+        serverId: "srv_1",
+        ordinaryUnread: true,
+        passiveUnread: false,
+        unreadCount: undefined,
+        attentionCount: 0,
+      }),
+    ])
+    expect(result).toEqual({ count: 0, hasUnread: true })
+  })
+
+  it("excludes muted and passive-only channels and DMs", () => {
+    const result = projectNativeUnreadBadge([
+      scope({
+        scopeId: "ch_muted",
+        channelId: "ch_muted",
+        serverId: "srv_1",
+        ordinaryUnread: false,
+        passiveUnread: true,
+        unreadCount: undefined,
+        attentionCount: 0,
+      }),
+      scope({
+        scopeId: "dm_muted",
+        channelId: "dm_muted",
+        serverId: null,
+        ordinaryUnread: false,
+        passiveUnread: true,
+        unreadCount: undefined,
+        attentionCount: 0,
+      }),
+    ])
+    expect(result).toEqual({ count: 0, hasUnread: false })
   })
 })

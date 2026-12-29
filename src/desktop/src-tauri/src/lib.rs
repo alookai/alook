@@ -68,6 +68,7 @@ mod startup_assets;
 mod startup_log;
 #[cfg(desktop)]
 mod system_notifications;
+mod unread_badge;
 mod webview_recovery;
 mod window_lifecycle;
 #[cfg(windows)]
@@ -201,6 +202,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         mobile_system_notification_runtime::mobile_system_notification_clear_viewer,
         mobile_system_notification_runtime::mobile_system_notification_listen,
         mobile_system_notification_runtime::mobile_system_notification_unlisten,
+        unread_badge::set_unread_badge,
         window_lifecycle::window_lifecycle_listen,
         window_lifecycle::window_lifecycle_unlisten,
         native_oauth_runtime::native_oauth_snapshot,
@@ -298,6 +300,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         local_preview_proxy::local_preview_open,
         local_preview_proxy::local_preview_close,
         commands::set_window_theme,
+        unread_badge::set_unread_badge,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
         desktop_clipboard::desktop_clipboard_write_image,
@@ -564,6 +567,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             windows_startup::cancel();
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(desktop)]
+            unread_badge::clear_on_exit(app);
             #[cfg(desktop)]
             local_preview_proxy::close_all(app);
             #[cfg(desktop)]

@@ -816,10 +816,65 @@ private struct UnlistenArgs: Decodable {
   let registrationId: UInt64
 }
 
+private struct SetBadgeCountArgs: Decodable {
+  let count: Int
+  let hasUnread: Bool
+}
+
+func mobilePushIosBadgeCount(count: Int, hasUnread _: Bool) -> Int {
+  max(0, min(count, 9999))
+}
+
+func mobilePushShouldUpgradeBadgeAuthorization(
+  status: UNAuthorizationStatus,
+  badgeSetting: UNNotificationSetting,
+  alreadyAttempted: Bool
+) -> Bool {
+  guard !alreadyAttempted else { return false }
+  switch status {
+  case .authorized, .ephemeral, .provisional:
+    return badgeSetting != .enabled
+  default:
+    return false
+  }
+}
+
+final class MobilePushBadgeSequence {
+  private let lock = NSLock()
+  private var latestSeq: UInt64 = 0
+
+  func next() -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    latestSeq &+= 1
+    return latestSeq
+  }
+
+  func isCurrent(_ seq: UInt64) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return seq == latestSeq
+  }
+
+  func runIfCurrent(
+    _ seq: UInt64,
+    apply: (@escaping () -> Void) -> Void,
+    resolve: @escaping () -> Void
+  ) {
+    guard isCurrent(seq) else {
+      resolve()
+      return
+    }
+    apply(resolve)
+  }
+}
+
 final class MobilePushPlugin: Plugin {
   private let bridge = MobilePushBridge.shared
   private let listenerLock = NSLock()
+  private let badgeSequence = MobilePushBadgeSequence()
   private var listener: Channel?
+  private var badgeUpgradeAttempted = false
   private var lifecycleObserver: NSObjectProtocol?
   weak var presentationWebview: WKWebView?
 
@@ -865,7 +920,7 @@ final class MobilePushPlugin: Plugin {
 
   @objc override public func requestPermissions(_ invoke: Invoke) {
     UNUserNotificationCenter.current().requestAuthorization(
-      options: [.alert, .sound]
+      options: [.alert, .sound, .badge]
     ) { _, error in
       guard error == nil else {
         invoke.reject("Notification permission is unavailable", code: "permission_unavailable")
@@ -1044,6 +1099,74 @@ final class MobilePushPlugin: Plugin {
     listener = nil
     listenerLock.unlock()
     invoke.resolve()
+  }
+
+  @objc public func setBadgeCount(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(SetBadgeCountArgs.self)
+      let clamped = mobilePushIosBadgeCount(count: args.count, hasUnread: args.hasUnread)
+      let seq = badgeSequence.next()
+      let center = UNUserNotificationCenter.current()
+      let applyBadge = {
+        self.badgeSequence.runIfCurrent(
+          seq,
+          apply: { done in
+            if #available(iOS 16.0, *) {
+              center.setBadgeCount(clamped) { _ in
+                done()
+              }
+            } else {
+              DispatchQueue.main.async {
+                if self.badgeSequence.isCurrent(seq) {
+                  UIApplication.shared.applicationIconBadgeNumber = clamped
+                }
+                done()
+              }
+            }
+          },
+          resolve: { invoke.resolve() }
+        )
+      }
+      if clamped > 0 {
+        upgradeBadgeAuthorizationIfNeeded(center: center, completion: applyBadge)
+      } else {
+        applyBadge()
+      }
+    } catch {
+      invoke.reject("Unread badge update is invalid", code: "invalid_request")
+    }
+  }
+
+  private func upgradeBadgeAuthorizationIfNeeded(
+    center: UNUserNotificationCenter,
+    completion: @escaping () -> Void
+  ) {
+    listenerLock.lock()
+    let attempted = badgeUpgradeAttempted
+    listenerLock.unlock()
+    if attempted {
+      completion()
+      return
+    }
+    center.getNotificationSettings { settings in
+      self.listenerLock.lock()
+      let shouldUpgrade = mobilePushShouldUpgradeBadgeAuthorization(
+        status: settings.authorizationStatus,
+        badgeSetting: settings.badgeSetting,
+        alreadyAttempted: self.badgeUpgradeAttempted
+      )
+      if shouldUpgrade {
+        self.badgeUpgradeAttempted = true
+      }
+      self.listenerLock.unlock()
+      if shouldUpgrade {
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
+          completion()
+        }
+      } else {
+        completion()
+      }
+    }
   }
 
   func signal() {

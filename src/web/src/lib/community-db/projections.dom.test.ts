@@ -19,6 +19,7 @@ import { getMessageJoinSubscriptionHub } from "./message-join-hub"
 import {
   CommunityDbProvider,
   useAttentionScopes,
+  useOptionalAttentionScopes,
   useCanonicalCommunityIdentity,
   useCanonicalCommunityProfile,
   useCanonicalMessagesById,
@@ -1797,6 +1798,49 @@ describe("community DB projections", () => {
     const view = h.renderHook(() => useAttentionScopes())
     await waitFor(() => {
       expect(view.result.current.map((s) => s.scopeId).sort()).toEqual(["dm-warm-1", "srv-ch-1"])
+    })
+  })
+
+  it("useOptionalAttentionScopes distinguishes unhydrated undefined from hydrated empty and filtered rows", async () => {
+    const h = await createProjectionHarness()
+    const disabled = h.renderHook(() => useOptionalAttentionScopes(false))
+    expect(disabled.result.current).toBeUndefined()
+
+    const live = h.renderHook(() => useOptionalAttentionScopes(true))
+    await waitFor(() => {
+      expect(live.result.current).toEqual([])
+    })
+
+    act(() => {
+      h.registry.queryClient.setQueryData(
+        communityKeys.communityDbCollection(h.registry.scopeId, "attentionScopes"),
+        [
+          {
+            scopeId: "wt-1",
+            channelId: "wt-1",
+            kind: "work_thread",
+            serverId: null,
+            parentChannelId: null,
+            ordinaryUnread: true,
+            lastUnreadSeq: 1,
+            lastAttentionSeq: null,
+            attentionCount: 0,
+          },
+          {
+            scopeId: "dm-1",
+            channelId: "dm-1",
+            serverId: null,
+            parentChannelId: null,
+            ordinaryUnread: true,
+            lastUnreadSeq: 2,
+            lastAttentionSeq: null,
+            attentionCount: 0,
+          },
+        ],
+      )
+    })
+    await waitFor(() => {
+      expect(live.result.current?.map((s) => s.scopeId)).toEqual(["dm-1"])
     })
   })
 

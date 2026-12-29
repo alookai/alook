@@ -1,7 +1,7 @@
 use crate::{
     AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
     DismissConversationRequest, DismissRequest, Error, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, UnlistenRequest,
+    RegistrationSnapshot, SetBadgeRequest, UnlistenRequest,
 };
 use serde::de::DeserializeOwned;
 use tauri::{
@@ -133,6 +133,13 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn retire_listener(&self) -> Result<(), Error> {
         self.0
             .run_mobile_plugin_async("retireListener", ())
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn set_badge_count(&self, count: u32, has_unread: bool) -> Result<(), Error> {
+        self.0
+            .run_mobile_plugin_async("setBadgeCount", SetBadgeRequest { count, has_unread })
             .await
             .map_err(Into::into)
     }

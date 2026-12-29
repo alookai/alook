@@ -513,7 +513,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     let tray_icon = Image::from_bytes(TRAY_ICON_BYTES).expect("tray icon");
-    let tray_builder = TrayIconBuilder::new();
+    let tray_builder = TrayIconBuilder::with_id(crate::unread_badge::MAIN_TRAY_ID);
     let tray_builder = if TRAY_ICON_IS_TEMPLATE {
         tray_builder.icon_templated(tray_icon)
     } else {

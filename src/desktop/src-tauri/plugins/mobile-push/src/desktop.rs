@@ -63,4 +63,8 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn retire_listener(&self) -> Result<(), Error> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }
+
+    pub async fn set_badge_count(&self, _count: u32, _has_unread: bool) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
 }
