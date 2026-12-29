@@ -1,7 +1,7 @@
 import React from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
-import { Sheet, SheetBody, SheetContent } from "./sheet"
+import { Sheet, SheetBody, SheetContent, SheetTitle } from "./sheet"
 
 describe("SheetBody", () => {
   afterEach(() => {
@@ -65,5 +65,33 @@ describe("SheetBody", () => {
     )
     expect(rootStyleReads).toHaveBeenCalled()
     withSnapView.unmount()
+  })
+
+  it("strips default text-balance from SheetTitle when truncate is passed so single-line titles do not wrap", () => {
+    const truncatedView = render(
+      <Sheet open>
+        <SheetContent side="right" showCloseButton={false}>
+          <SheetTitle className="truncate text-sm font-medium">
+            Alook Employee Avatar — Production Prompt Spec
+          </SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    )
+    const truncatedTitle = document.querySelector('[data-slot="sheet-title"]')
+    expect(truncatedTitle).not.toBeNull()
+    expect(truncatedTitle?.classList.contains("truncate")).toBe(true)
+    expect(truncatedTitle?.classList.contains("text-balance")).toBe(false)
+    truncatedView.unmount()
+
+    const defaultView = render(
+      <Sheet open>
+        <SheetContent side="right" showCloseButton={false}>
+          <SheetTitle>Standard Sheet Heading</SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    )
+    const defaultTitle = document.querySelector('[data-slot="sheet-title"]')
+    expect(defaultTitle?.classList.contains("text-balance")).toBe(true)
+    defaultView.unmount()
   })
 })

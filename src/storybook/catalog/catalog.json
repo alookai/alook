@@ -15060,6 +15060,12 @@
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
+      "id": "web-business-open-artifact--editable-doc-sheet",
+      "title": "Web/Business/Open Artifact",
+      "name": "Editable Doc Sheet",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--readonly-doc-sheet",
       "title": "Web/Business/Open Artifact",
       "name": "Readonly Doc Sheet",

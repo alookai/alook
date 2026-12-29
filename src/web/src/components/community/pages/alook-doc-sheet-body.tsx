@@ -62,7 +62,7 @@ export function AlookDocSheetSurface({
   fullscreen: boolean
   onToggleFullscreen: () => void
   onClose: () => void
-  titleSlot: (title: string) => React.ReactNode
+  titleSlot: (title: string, srOnly?: boolean) => React.ReactNode
   tocTrigger: (headings: DocHeading[]) => React.ReactNode
   shareTrigger: (pageId: string) => React.ReactNode
 }) {
@@ -232,7 +232,7 @@ export function AlookDocSheetSurface({
     <>
       {showEmbeddedEditHeader ? (
         <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4">
-          <div className="sr-only">{titleSlot(displayTitle)}</div>
+          <div className="sr-only">{titleSlot(displayTitle, true)}</div>
           {editingStatusBadge}
           {headerActionGroup}
         </header>
@@ -243,7 +243,7 @@ export function AlookDocSheetSurface({
               <FileText className="size-3.5 shrink-0" aria-hidden="true" />
             </span>
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              {titleSlot(displayTitle)}
+              {titleSlot(displayTitle, false)}
               {editing && editingStatusBadge}
             </div>
           </div>
@@ -251,7 +251,7 @@ export function AlookDocSheetSurface({
         </header>
       ) : (
         <>
-          <div className="sr-only">{titleSlot(displayTitle)}</div>
+          <div className="sr-only">{titleSlot(displayTitle, true)}</div>
           <ArtifactCornerActions
             fullscreen={fullscreen}
             onToggleFullscreen={onToggleFullscreen}

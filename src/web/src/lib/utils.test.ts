@@ -85,4 +85,20 @@ describe("cn", () => {
   it("resolves whitespace-nowrap conflicts when truncate is applied", () => {
     expect(cn("whitespace-nowrap", "truncate")).toBe("truncate")
   })
+
+  it("strips text-wrap utilities when truncate or whitespace-nowrap is merged (CSS Text Level 4)", () => {
+    expect(cn("text-balance", "truncate")).toBe("truncate")
+    expect(cn("text-pretty", "truncate")).toBe("truncate")
+    expect(cn("text-wrap", "truncate")).toBe("truncate")
+    expect(cn("text-balance", "whitespace-nowrap")).toBe("whitespace-nowrap")
+    expect(cn("whitespace-nowrap", "text-balance")).toBe("text-balance")
+    const mergedTitle = cn(
+      "font-heading text-lg leading-snug font-semibold text-balance",
+      "truncate text-sm font-medium",
+    )
+    expect(mergedTitle.split(" ")).toContain("truncate")
+    expect(mergedTitle.split(" ")).toContain("text-sm")
+    expect(mergedTitle.split(" ")).toContain("font-medium")
+    expect(mergedTitle.split(" ")).not.toContain("text-balance")
+  })
 })
