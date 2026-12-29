@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BOT_INITIAL_MEMORY_MAX_BYTES } from "@alook/shared";
 import {
   ensureAgentWorkdirAndSeedMemory,
   seedBotMemoryIfMissing,
@@ -47,12 +48,15 @@ describe("seedBotMemoryIfMissing", () => {
     expect(readFileSync(memoryPath, "utf8")).toBe(initial);
   });
 
-  it("refuses blank or NUL-containing seed content and never creates memory.md", () => {
+  it("refuses blank, NUL-containing, or oversized UTF-8 seed content and never creates memory.md", () => {
     const dir = makeTempDir("alook-seed-invalid-");
     expect(seedBotMemoryIfMissing(dir, undefined)).toBe(false);
     expect(seedBotMemoryIfMissing(dir, "")).toBe(false);
     expect(seedBotMemoryIfMissing(dir, "   \n\t ")).toBe(false);
     expect(seedBotMemoryIfMissing(dir, "bad\0content")).toBe(false);
+    expect(seedBotMemoryIfMissing(dir, "a".repeat(BOT_INITIAL_MEMORY_MAX_BYTES + 1))).toBe(false);
+    // Multibyte UTF-8 characters exceed byte cap even when UTF-16 length is below it.
+    expect(seedBotMemoryIfMissing(dir, "\u4e2d".repeat(Math.floor(BOT_INITIAL_MEMORY_MAX_BYTES / 3) + 1))).toBe(false);
     expect(existsSync(join(dir, "memory.md"))).toBe(false);
   });
 

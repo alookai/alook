@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { BOT_INITIAL_MEMORY_MAX_BYTES } from "@alook/shared";
 import type { Logger } from "../logger.js";
 
 const SAFE_AGENT_WORKDIR_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -44,7 +45,12 @@ export function seedBotMemoryIfMissing(
   workingDirectory: string,
   seedMemoryMd: string | undefined,
 ): boolean {
-  if (!seedMemoryMd || seedMemoryMd.trim().length === 0 || seedMemoryMd.includes("\0")) {
+  if (
+    !seedMemoryMd ||
+    seedMemoryMd.trim().length === 0 ||
+    seedMemoryMd.includes("\0") ||
+    Buffer.byteLength(seedMemoryMd, "utf8") > BOT_INITIAL_MEMORY_MAX_BYTES
+  ) {
     return false;
   }
   let dirStat;

@@ -1,6 +1,8 @@
 import botListViewSource from "./bot-list-view.tsx?raw"
 import botListOverlaysSource from "./bot-list-overlays.tsx?raw"
 import createBotSheetSource from "./create-bot-sheet.tsx?raw"
+import botRoleBadgesCss from "./bot-role-badges.module.css?raw"
+import botRolesDialogCss from "./bot-roles-dialog.module.css?raw"
 import botRoleTemplatesSource from "@/lib/community/bots/bot-role-templates.ts?raw"
 import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +11,7 @@ import { BOT_TEMPLATES, getBotTemplateById } from "@alook/shared/bot-templates"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { makeBotListController } from "@/test/bot-list-fixtures"
+import * as botRoleTemplates from "@/lib/community/bots/bot-role-templates"
 import { BOT_ROLE_UI_META, loadBotTemplateMemoryMd } from "@/lib/community/bots/bot-role-templates"
 import { BotRemoteMachinesField } from "./bot-form-fields"
 import { renderBotListView } from "./bot-list-view"
@@ -19,11 +22,9 @@ const mocks = vi.hoisted(() => ({
   createMutateAsync: vi.fn(),
   trackAnalyticsEvent: vi.fn(),
   isMobile: false,
-  hoverCapable: true,
 }))
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => mocks.isMobile }))
-vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => mocks.hoverCapable }))
 vi.mock("@/hooks/community/use-machines", () => ({ useMachines: () => mocks.useMachines() }))
 vi.mock("@/hooks/community/use-bots", () => ({
   useCreateBot: () => ({ mutateAsync: mocks.createMutateAsync, isPending: false }),
@@ -87,14 +88,37 @@ const EMPTY_OVERLAYS: BotListOverlaySlots = {
   resetMachineDialog: <span />,
 }
 
-function dispatchOrientation(beta: number, gamma: number) {
-  const evt = new Event("deviceorientation") as DeviceOrientationEvent
-  Object.defineProperty(evt, "beta", { value: beta })
-  Object.defineProperty(evt, "gamma", { value: gamma })
-  window.dispatchEvent(evt)
+function mockMatchMedia(reducedMotion: boolean) {
+  return vi.spyOn(window, "matchMedia").mockImplementation(
+    (query: string) =>
+      ({
+        matches: reducedMotion && query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }) as unknown as MediaQueryList,
+  )
 }
 
-describe("Bot templates SSOT & boot-chunk isolation", () => {
+function mockStageRect(stage: HTMLElement) {
+  return vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: 400,
+    bottom: 300,
+    width: 400,
+    height: 300,
+    toJSON: () => ({}),
+  } as DOMRect)
+}
+
+describe("Bot templates SSOT, focus-visible ring, and boot-chunk isolation", () => {
   it("keeps UI metadata 1:1 with @alook/shared/bot-templates and avoids static runtime imports", async () => {
     expect(BOT_ROLE_UI_META.map((item) => ({ id: item.id, role: item.role }))).toEqual(
       BOT_TEMPLATES.map((template) => ({ id: template.id, role: template.role })),
@@ -117,6 +141,16 @@ describe("Bot templates SSOT & boot-chunk isolation", () => {
     }
     expect(botRoleTemplatesSource).toContain('import("@alook/shared/bot-templates")')
     expect(botRoleTemplatesSource).not.toContain("## First-Run Checklist")
+  })
+
+  it("uses outline focus rings on keycaps and card slots so bevel box-shadow never hides focus", () => {
+    expect(botRoleBadgesCss).toMatch(
+      /\.roleKeycap:focus-visible,\s*\.blankKeycap:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\)/,
+    )
+    expect(botRoleBadgesCss).not.toMatch(/:focus-visible\s*\{[^}]*outline:\s*none/)
+    expect(botRolesDialogCss).toMatch(
+      /\.cardSlot:focus-visible\s+\.cardSurface\s*\{[^}]*outline:\s*2px solid var\(--ring\)/,
+    )
   })
 })
 
@@ -201,96 +235,88 @@ describe("BotRolesDialog interactions", () => {
     view.unmount()
   })
 
-  it("handles pointer tilt, horizontal drag swipe, click suppression, and mobile orientation sensors", async () => {
+  it("cancels desktop rAF and resets drag state when closed mid-drag, then works cleanly on reopen", () => {
     const rafCallbacks: FrameRequestCallback[] = []
     const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       rafCallbacks.push(cb)
       return rafCallbacks.length
     })
     const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
-    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(
-      (query: string) =>
-        ({
-          matches: false,
-          media: query,
-          onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        }) as unknown as MediaQueryList,
-    )
-    const requestPermission = vi.fn().mockResolvedValue("granted")
-    const win = window as Window & { DeviceOrientationEvent?: unknown }
-    const prevOrientation = win.DeviceOrientationEvent
-    win.DeviceOrientationEvent = { requestPermission }
-    mocks.isMobile = true
-    mocks.hoverCapable = false
+    const matchMediaSpy = mockMatchMedia(false)
+    mocks.isMobile = false
 
     const onPickRole = vi.fn()
+    const props = {
+      onOpenChange: vi.fn(),
+      onPickRole,
+      onStartBlank: vi.fn(),
+      hasOnlineMachine: true,
+    }
+    const view = render(<BotRolesDialog open {...props} />)
+    try {
+      const stage = document.querySelector<HTMLDivElement>('[aria-label="Built-in bot roles"]')!
+      const center = document.querySelector<HTMLButtonElement>('[data-offset="0"]')!
+      mockStageRect(stage)
+
+      // Start dragging on desktop and close mid-drag (e.g. Escape key) before pointerUp.
+      fireEvent.pointerDown(center, { pointerType: "mouse", button: 0, pointerId: 7, clientX: 200, clientY: 150 })
+      fireEvent.pointerMove(stage, { pointerType: "mouse", pointerId: 7, clientX: 140, clientY: 152 })
+      expect(rafSpy).toHaveBeenCalled()
+
+      view.rerender(<BotRolesDialog open={false} {...props} />)
+      expect(cancelSpy).toHaveBeenCalled()
+
+      // Reopen on desktop: hover tilt and swipe must both remain responsive (dragRef not stuck).
+      view.rerender(<BotRolesDialog open {...props} />)
+      const reopenedStage = document.querySelector<HTMLDivElement>('[aria-label="Built-in bot roles"]')!
+      mockStageRect(reopenedStage)
+      fireEvent.pointerMove(reopenedStage, { pointerType: "mouse", clientX: 320, clientY: 80 })
+      act(() => {
+        for (let i = 0; i < 4; i++) rafCallbacks.shift()?.(i * 16)
+      })
+      const reopenedCenter = document.querySelector<HTMLButtonElement>('[data-offset="0"]')!
+      expect(reopenedCenter.style.transform).toContain("rotateY")
+      fireEvent.pointerLeave(reopenedStage, { pointerType: "mouse" })
+
+      fireEvent.pointerDown(reopenedCenter, { pointerType: "touch", pointerId: 9, clientX: 220, clientY: 150 })
+      fireEvent.pointerMove(reopenedStage, { pointerType: "touch", pointerId: 9, clientX: 140, clientY: 152 })
+      fireEvent.pointerUp(reopenedStage, { pointerType: "touch", pointerId: 9, clientX: 140, clientY: 152 })
+      expect(document.querySelector('[data-slot="bot-roles-active-badge"]')?.textContent).toContain(
+        "Architect & Backend",
+      )
+      fireEvent.click(document.querySelector<HTMLButtonElement>('[data-offset="0"]')!)
+      expect(onPickRole).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      rafSpy.mockRestore()
+      cancelSpy.mockRestore()
+      matchMediaSpy.mockRestore()
+    }
+  })
+
+  it("allows horizontal touch swipe to switch roles under prefers-reduced-motion without 3D tilt", () => {
+    const matchMediaSpy = mockMatchMedia(true)
     const view = render(
       <BotRolesDialog
         open
         onOpenChange={vi.fn()}
-        onPickRole={onPickRole}
+        onPickRole={vi.fn()}
         onStartBlank={vi.fn()}
         hasOnlineMachine
       />,
     )
     try {
       const stage = document.querySelector<HTMLDivElement>('[aria-label="Built-in bot roles"]')!
-      vi.spyOn(stage, "getBoundingClientRect").mockReturnValue({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 400,
-        bottom: 300,
-        width: 400,
-        height: 300,
-        toJSON: () => ({}),
-      } as DOMRect)
-
-      fireEvent.pointerMove(stage, { pointerType: "mouse", clientX: 320, clientY: 80 })
-      act(() => {
-        for (let i = 0; i < 6; i++) rafCallbacks.shift()?.(i * 16)
-      })
       const center = document.querySelector<HTMLButtonElement>('[data-offset="0"]')!
-      expect(center.style.transform).toContain("rotateY")
-      fireEvent.pointerLeave(stage, { pointerType: "mouse" })
-      act(() => {
-        for (let i = 0; i < 60 && rafCallbacks.length > 0; i++) {
-          rafCallbacks.shift()?.(200 + i * 32)
-        }
-      })
-
-      fireEvent.pointerDown(center, { pointerType: "touch", pointerId: 1, clientX: 220, clientY: 150 })
-      fireEvent.pointerMove(stage, { pointerType: "touch", pointerId: 1, clientX: 140, clientY: 155 })
-      fireEvent.pointerUp(stage, { pointerType: "touch", pointerId: 1, clientX: 140, clientY: 155 })
+      fireEvent.pointerDown(center, { pointerType: "touch", pointerId: 3, clientX: 220, clientY: 150 })
+      fireEvent.pointerMove(stage, { pointerType: "touch", pointerId: 3, clientX: 140, clientY: 154 })
+      expect(center.style.transform).toBe("")
+      fireEvent.pointerUp(stage, { pointerType: "touch", pointerId: 3, clientX: 140, clientY: 154 })
       expect(document.querySelector('[data-slot="bot-roles-active-badge"]')?.textContent).toContain(
         "Architect & Backend",
       )
-
-      fireEvent.click(document.querySelector<HTMLButtonElement>('[data-offset="0"]')!)
-      expect(onPickRole).not.toHaveBeenCalled()
-      await waitFor(() => expect(requestPermission).toHaveBeenCalledOnce())
-
-      act(() => {
-        dispatchOrientation(10, 5)
-        dispatchOrientation(10.1, 5.1)
-        dispatchOrientation(20, 15)
-      })
-      act(() => {
-        rafCallbacks.shift()?.(1200)
-      })
     } finally {
       view.unmount()
-      mocks.isMobile = false
-      mocks.hoverCapable = true
-      win.DeviceOrientationEvent = prevOrientation
-      rafSpy.mockRestore()
-      cancelSpy.mockRestore()
       matchMediaSpy.mockRestore()
     }
   })
@@ -306,7 +332,7 @@ describe("CreateBotSheet role template picker, bio behavior, offline parity, and
     })
   })
 
-  it("pre-fills bio from initialTemplateId, updates untouched bio, preserves custom bio, and submits memoryMd", async () => {
+  it("pre-fills bio from initialTemplateId, preserves custom bio, and submits memoryMd", async () => {
     const view = renderCommunity(
       <CreateBotSheet open onOpenChange={vi.fn()} initialTemplateId="design-frontend" />,
     )
@@ -349,6 +375,43 @@ describe("CreateBotSheet role template picker, bio behavior, offline parity, and
       outcome: "ok",
     })
     view.unmount()
+  })
+
+  it("prevents duplicate bot creation on rapid double-click while lazy template chunk loads", async () => {
+    let resolveMemory!: (value: string | undefined) => void
+    const deferred = new Promise<string | undefined>((resolve) => {
+      resolveMemory = resolve
+    })
+    const loadSpy = vi
+      .spyOn(botRoleTemplates, "loadBotTemplateMemoryMd")
+      .mockReturnValue(deferred)
+
+    const view = renderCommunity(
+      <CreateBotSheet open onOpenChange={vi.fn()} initialTemplateId="design-frontend" />,
+    )
+    try {
+      await waitFor(() => {
+        expect(view.getByRole("button", { name: "Create bot" })).toBeTruthy()
+      })
+      const submitBtn = view.getByRole("button", { name: "Create bot" }) as HTMLButtonElement
+      fireEvent.click(submitBtn)
+      fireEvent.click(submitBtn)
+
+      await waitFor(() => {
+        expect(submitBtn.disabled).toBe(true)
+        expect(submitBtn.textContent).toBe("Creating…")
+      })
+      expect(loadSpy).toHaveBeenCalledOnce()
+
+      await act(async () => {
+        resolveMemory(getBotTemplateById("design-frontend")?.memoryMd)
+        await deferred
+      })
+      await waitFor(() => expect(mocks.createMutateAsync).toHaveBeenCalledOnce())
+    } finally {
+      loadSpy.mockRestore()
+      view.unmount()
+    }
   })
 
   it("omits memoryMd and shows honest offline note when selected machine is offline", async () => {

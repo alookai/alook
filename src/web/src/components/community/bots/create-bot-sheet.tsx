@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
@@ -105,6 +105,8 @@ export function CreateBotSheet({
     image: INITIAL_AVATAR,
   }))
   const [baseline, setBaseline] = useAtom(useCreateAtom<CreateBotBaseline | null>(null))
+  const [submitting, setSubmitting] = useAtom(useCreateAtom(false))
+  const submittingRef = useRef(false)
   useAvatarDraftPreview(avatarDraft)
 
   const selectedMachine = machines.find((m) => m.id === machineId)
@@ -203,7 +205,7 @@ export function CreateBotSheet({
   const selectedMachineOnline = selectedMachine
     ? isPresenceOnline(selectedMachine.status)
     : hasOnlineMachine
-  const isSubmitting = create.isPending || uploadBotAvatar.isPending
+  const isSubmitting = submitting || create.isPending || uploadBotAvatar.isPending
   const dirty = Boolean(
     open &&
     baseline &&
@@ -277,6 +279,7 @@ export function CreateBotSheet({
   }
 
   async function submit() {
+    if (submittingRef.current) return
     if (["create-command", "avatar-command"].some((kind) => client.isMutating({ mutationKey: [...communityKeys.bots(), kind], exact: true, predicate: (mutation) => (mutation.state.variables as { input?: { assertActive?: { signal: AbortSignal } } }).input?.assertActive?.signal === source.signal }) > 0)) return
     const assert = source.capture()
     assert()
@@ -290,6 +293,8 @@ export function CreateBotSheet({
     setFieldErrors(nextErrors)
     if (hasBotCreateFieldErrors(nextErrors)) return
 
+    submittingRef.current = true
+    setSubmitting(true)
     try {
       const memoryMd = selectedTemplate && selectedMachineOnline
         ? await loadBotTemplateMemoryMd(selectedTemplate.id)
@@ -351,6 +356,9 @@ export function CreateBotSheet({
     } catch (e) {
       if (isAbortError(e)) return
       toastApiError(e, "Couldn't create the bot", assert)
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
   }
 
@@ -390,7 +398,7 @@ export function CreateBotSheet({
               || Boolean(liveModelFormatError)
             }
           >
-            {create.isPending ? "Creating…" : "Create bot"}
+            {isSubmitting ? "Creating…" : "Create bot"}
           </Button>
         </>
       )}

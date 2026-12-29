@@ -2,20 +2,12 @@
 
 import { useCallback, useState, type KeyboardEvent } from "react"
 import * as m from "#paraglide/messages"
-import { ChevronLeft, ChevronRight, X } from "@/components/icons/lucide"
+import { ChevronLeft, ChevronRight } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBotRolesStageMotion } from "@/hooks/community/use-bot-roles-stage-motion"
-import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { profileBannerBackground } from "@/lib/avatar/profile-banner"
 import {
@@ -28,10 +20,9 @@ import badgeStyles from "./bot-role-badges.module.css"
 import styles from "./bot-roles-dialog.module.css"
 
 function circularOffset(index: number, activeIndex: number, count: number): number {
-  let delta = index - activeIndex
-  if (delta > Math.floor(count / 2)) delta -= count
-  if (delta < -Math.floor(count / 2)) delta += count
-  return delta
+  const half = Math.floor(count / 2)
+  const delta = index - activeIndex
+  return delta > half ? delta - count : delta < -half ? delta + count : delta
 }
 
 export function BotRolesDialog({
@@ -49,12 +40,9 @@ export function BotRolesDialog({
   initialRoleId?: BotRoleTemplateId
   hasOnlineMachine?: boolean
 }) {
-  const initialIndex = Math.max(
-    0,
-    BOT_ROLE_UI_META.findIndex((item) => item.id === initialRoleId),
+  const [activeIndex, setActiveIndex] = useState(() =>
+    Math.max(0, BOT_ROLE_UI_META.findIndex((item) => item.id === initialRoleId)),
   )
-  const [activeIndex, setActiveIndex] = useState(initialIndex)
-  const hoverCapable = useHoverCapable()
   const isMobile = useIsMobile()
   const count = BOT_ROLE_UI_META.length
   const activeRole = BOT_ROLE_UI_META[activeIndex] ?? BOT_ROLE_UI_META[0]!
@@ -63,37 +51,22 @@ export function BotRolesDialog({
     (dir: 1 | -1) => setActiveIndex((current) => (current + dir + count) % count),
     [count],
   )
-
   const { setStageRef, setSheenRef, registerSlotRef, consumeSuppressedClick, handlers } =
-    useBotRolesStageMotion({ open, isMobile, activeIndex, onStep: step })
+    useBotRolesStageMotion({ open, activeIndex, onStep: step })
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement | null
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return
-    if (event.key === "ArrowLeft") {
-      event.preventDefault()
-      step(-1)
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault()
-      step(1)
-    }
+    const tag = (event.target as HTMLElement | null)?.tagName
+    if (tag === "INPUT" || tag === "TEXTAREA") return
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+    event.preventDefault()
+    step(event.key === "ArrowLeft" ? -1 : 1)
   }
 
-  const closeButton = (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={m.community_bots_roles_close_aria()}
-      className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground"
-    />
-  )
-
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} modal={isMobile || "trap-focus"}>
       <DialogContent
         data-own-padding=""
         data-testid="bot-roles-dialog"
-        showCloseButton={false}
         onKeyDown={handleKeyDown}
         className={cn(
           styles.dialogContent,
@@ -101,27 +74,13 @@ export function BotRolesDialog({
         )}
       >
         <div data-slot="bot-roles-dialog-shell" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-start justify-between gap-4 px-5 pt-4 pb-2">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <DialogTitle className="text-base font-medium text-balance text-foreground">
-                {m.community_bots_browse_roles()}
-              </DialogTitle>
-              <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
-                {m.community_bots_roles_description()}
-              </DialogDescription>
-            </div>
-            {hoverCapable ? (
-              <Tooltip>
-                <DialogClose render={<TooltipTrigger render={closeButton} />}>
-                  <X className="size-4" />
-                </DialogClose>
-                <TooltipContent>{m.community_bots_tasks_close_tooltip()}</TooltipContent>
-              </Tooltip>
-            ) : (
-              <DialogClose render={closeButton}>
-                <X className="size-4" />
-              </DialogClose>
-            )}
+          <header className={cn(styles.header, "flex shrink-0 flex-col gap-0.5 px-5 pt-4 pb-2")}>
+            <DialogTitle className="text-base font-medium text-balance text-foreground">
+              {m.community_bots_browse_roles()}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+              {m.community_bots_roles_description()}
+            </DialogDescription>
           </header>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -139,31 +98,37 @@ export function BotRolesDialog({
               </div>
             </div>
 
-            <div
-              ref={setStageRef}
-              className={cn(styles.stage, "touch-none select-none")}
-              aria-roledescription="carousel"
-              aria-label={m.community_bots_roles_carousel_aria()}
-              {...handlers}
-            >
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-role-nav-arrow=""
-                aria-label={m.community_bots_roles_previous()}
-                tooltip={m.community_bots_roles_previous()}
-                onClick={() => step(-1)}
-                className={cn(
-                  styles.navArrow,
-                  styles.navPrev,
-                  "text-muted-foreground hover:text-foreground",
-                )}
+              <div
+                ref={setStageRef}
+                className={cn(styles.stage, "touch-none select-none")}
+                aria-roledescription="carousel"
+                aria-label={m.community_bots_roles_carousel_aria()}
+                {...handlers}
               >
-                <ChevronLeft className="size-4" />
-              </IconButton>
+                {([-1, 1] as const).map((dir) => {
+                  const label = dir < 0 ? m.community_bots_roles_previous() : m.community_bots_roles_next()
+                  return (
+                    <IconButton
+                      key={dir}
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      data-role-nav-arrow=""
+                      aria-label={label}
+                      tooltip={label}
+                      onClick={() => step(dir)}
+                      className={cn(
+                        styles.navArrow,
+                        dir < 0 ? styles.navPrev : styles.navNext,
+                        "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {dir < 0 ? <ChevronLeft className="size-4" /> : <ChevronRight className="size-4" />}
+                    </IconButton>
+                  )
+                })}
 
-              <div className={styles.deck}>
+                <div className={styles.deck}>
                 {BOT_ROLE_UI_META.map((item, index) => {
                   const offset = circularOffset(index, activeIndex, count)
                   const isActive = offset === 0
@@ -252,45 +217,21 @@ export function BotRolesDialog({
                   )
                 })}
               </div>
-
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-role-nav-arrow=""
-                aria-label={m.community_bots_roles_next()}
-                tooltip={m.community_bots_roles_next()}
-                onClick={() => step(1)}
-                className={cn(
-                  styles.navArrow,
-                  styles.navNext,
-                  "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <ChevronRight className="size-4" />
-              </IconButton>
             </div>
 
-            <div
-              role="group"
-              aria-label={m.community_bots_roles_choose_aria()}
-              className={styles.dotStrip}
-            >
-              {BOT_ROLE_UI_META.map((item, index) => {
-                const active = index === activeIndex
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={item.role}
-                    data-role-tone={item.id}
-                    data-active={active ? "true" : undefined}
-                    onClick={() => setActiveIndex(index)}
-                    className={cn(badgeStyles.tone, styles.dotButton)}
-                  />
-                )
-              })}
+            <div role="group" aria-label={m.community_bots_roles_choose_aria()} className={styles.dotStrip}>
+              {BOT_ROLE_UI_META.map((item, index) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={index === activeIndex}
+                  aria-label={item.role}
+                  data-role-tone={item.id}
+                  data-active={index === activeIndex ? "true" : undefined}
+                  onClick={() => setActiveIndex(index)}
+                  className={cn(badgeStyles.tone, styles.dotButton)}
+                />
+              ))}
             </div>
 
             {!hasOnlineMachine ? (

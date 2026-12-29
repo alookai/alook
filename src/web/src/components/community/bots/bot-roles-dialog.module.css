@@ -1,25 +1,45 @@
 .dialogContent {
+  --card-shadow: 0 22px 44px -20px rgb(31 26 21 / 34%);
+  --card-ring: var(--border);
+  --card-active-shadow: 0 26px 52px -20px rgb(31 26 21 / 38%);
+  --card-active-ring: color-mix(in oklab, var(--primary) 28%, var(--border));
+  --sheen-hi: rgb(255 255 255 / 26%);
+  --sheen-lo: rgb(255 255 255 / 6%);
+  --dot-bg: var(--border);
   max-width: min(50rem, calc(100% - 1.5rem));
 }
 
-.stage {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 312px;
-  overflow-x: clip;
-  overflow-y: visible;
-  perspective: 950px;
+:global(.dark) .dialogContent,
+[data-tn-mode="dark"] .dialogContent {
+  --card-shadow: 0 24px 48px -18px rgb(0 0 0 / 85%);
+  --card-ring: rgb(255 255 255 / 14%);
+  --card-active-shadow: 0 28px 56px -18px rgb(0 0 0 / 92%);
+  --card-active-ring: rgb(91 124 255 / 42%);
+  --sheen-hi: rgb(255 255 255 / 11%);
+  --sheen-lo: rgb(255 255 255 / 3%);
+  --dot-bg: rgb(255 255 255 / 22%);
 }
 
+.header { padding-right: 3.25rem; }
+
+.stage,
 .deck {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
+}
+
+.stage {
+  height: 312px;
+  contain: layout style;
+  overflow-x: clip;
+  overflow-y: visible;
+  perspective: 950px;
+}
+
+.deck {
   height: 100%;
   pointer-events: none;
   transform-style: preserve-3d;
@@ -35,15 +55,12 @@
   cursor: pointer;
   pointer-events: auto;
   transform-style: preserve-3d;
-  will-change: transform, opacity;
   transition: transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 280ms ease-out;
 }
 
 .cardSlot:focus-visible { outline: none; }
-
-.cardSlot:focus-visible .cardSurface {
-  box-shadow: 0 0 0 2px var(--ring), 0 22px 44px -20px rgb(31 26 21 / 34%);
-}
+.cardSlot:focus-visible .cardSurface { outline: 2px solid var(--ring); outline-offset: 2px; }
+.stage[data-spring-live="true"] .cardSlot[data-offset="0"] { transition: none; }
 
 .cardSlot[data-offset="0"] {
   z-index: 30;
@@ -51,33 +68,18 @@
   transform: translate3d(0, 0, 24px) rotateY(-3.5deg) rotateX(2deg) scale(1);
 }
 
-.stage[data-spring-live="true"] .cardSlot[data-offset="0"] { transition: none; }
-
 .cardSlot[data-offset="-1"],
-.cardSlot[data-offset="1"] {
-  z-index: 20;
-  opacity: 1;
-}
-
+.cardSlot[data-offset="1"] { z-index: 20; opacity: 1; }
 .cardSlot[data-offset="-1"] { transform: translate3d(-76px, 0, -90px) rotateY(26deg) scale(0.82); }
 .cardSlot[data-offset="1"] { transform: translate3d(76px, 0, -90px) rotateY(-26deg) scale(0.82); }
 
 .cardSlot[data-offset="-2"],
-.cardSlot[data-offset="2"] {
-  z-index: 10;
-  opacity: 0;
-  pointer-events: none;
-}
-
+.cardSlot[data-offset="2"] { z-index: 10; opacity: 0; pointer-events: none; }
 .cardSlot[data-offset="-2"] { transform: translate3d(-132px, 0, -170px) rotateY(36deg) scale(0.72); }
 .cardSlot[data-offset="2"] { transform: translate3d(132px, 0, -170px) rotateY(-36deg) scale(0.72); }
 
 @media (min-width: 640px) {
-  .stage {
-    height: 310px;
-    perspective: 1100px;
-  }
-
+  .stage { height: 310px; perspective: 1100px; }
   .cardSlot { width: 292px; }
   .cardSlot[data-offset="-1"] { transform: translate3d(-190px, 0, -90px) rotateY(26deg) scale(0.86); }
   .cardSlot[data-offset="1"] { transform: translate3d(190px, 0, -90px) rotateY(-26deg) scale(0.86); }
@@ -85,18 +87,12 @@
 
 @media (min-width: 768px) {
   .cardSlot[data-offset="-2"],
-  .cardSlot[data-offset="2"] {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
+  .cardSlot[data-offset="2"] { opacity: 1; pointer-events: auto; }
   .cardSlot[data-offset="-2"] { transform: translate3d(-300px, 0, -180px) rotateY(38deg) scale(0.74); }
   .cardSlot[data-offset="2"] { transform: translate3d(300px, 0, -180px) rotateY(-38deg) scale(0.74); }
 }
 
 .cardSurface {
-  --card-shadow: 0 22px 44px -20px rgb(31 26 21 / 34%);
-  --card-ring: var(--border);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -106,6 +102,10 @@
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--card-shadow), 0 0 0 1px var(--card-ring);
+}
+
+.cardSlot[data-offset="0"] .cardSurface {
+  box-shadow: var(--card-active-shadow), 0 0 0 1px var(--card-active-ring);
 }
 
 /* Solid opaque card stock + GPU-only depth veil so rear cards never ghost through neighbors */
@@ -122,33 +122,14 @@
 
 .cardSlot[data-offset="-1"] .cardSurface::after,
 .cardSlot[data-offset="1"] .cardSurface::after { opacity: 0.24; }
-
 .cardSlot[data-offset="-2"] .cardSurface::after,
 .cardSlot[data-offset="2"] .cardSurface::after { opacity: 0.5; }
 
 @media (hover: hover) and (pointer: fine) {
   .cardSlot[data-offset="-1"]:hover .cardSurface::after,
   .cardSlot[data-offset="1"]:hover .cardSurface::after { opacity: 0.1; }
-
   .cardSlot[data-offset="-2"]:hover .cardSurface::after,
   .cardSlot[data-offset="2"]:hover .cardSurface::after { opacity: 0.34; }
-}
-
-:global(.dark) .cardSurface,
-:global([data-tn-mode="dark"]) .cardSurface {
-  --card-shadow: 0 24px 48px -18px rgb(0 0 0 / 85%);
-  --card-ring: rgb(255 255 255 / 14%);
-}
-
-.cardSlot[data-offset="0"] .cardSurface {
-  --card-shadow: 0 26px 52px -20px rgb(31 26 21 / 38%);
-  --card-ring: color-mix(in oklab, var(--primary) 28%, var(--border));
-}
-
-:global(.dark) .cardSlot[data-offset="0"] .cardSurface,
-:global([data-tn-mode="dark"]) .cardSlot[data-offset="0"] .cardSurface {
-  --card-shadow: 0 28px 56px -18px rgb(0 0 0 / 92%);
-  --card-ring: rgb(91 124 255 / 42%);
 }
 
 .sheen {
@@ -162,8 +143,6 @@
 }
 
 .sheenGlare {
-  --sheen-hi: rgb(255 255 255 / 26%);
-  --sheen-lo: rgb(255 255 255 / 6%);
   position: absolute;
   inset: -45%;
   background: linear-gradient(
@@ -174,21 +153,10 @@
     transparent 64%
   );
   opacity: 0.24;
-  will-change: transform, opacity;
   transform: translate3d(0%, 0%, 0);
 }
 
-:global(.dark) .sheenGlare,
-:global([data-tn-mode="dark"]) .sheenGlare {
-  --sheen-hi: rgb(255 255 255 / 11%);
-  --sheen-lo: rgb(255 255 255 / 3%);
-}
-
-.banner {
-  width: 100%;
-  height: 76px;
-  flex-shrink: 0;
-}
+.banner { width: 100%; height: 76px; flex-shrink: 0; }
 
 .avatarRow {
   position: relative;
@@ -232,12 +200,7 @@
   padding: 12px 16px 16px;
 }
 
-.stickersRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-}
+.stickersRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
 
 .navArrow {
   position: absolute;
@@ -261,8 +224,12 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
   padding: 0 20px;
+}
+
+@media (min-width: 640px) {
+  .dotStrip { gap: 10px; }
 }
 
 .dotButton {
@@ -272,30 +239,18 @@
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: var(--border);
+  background: var(--dot-bg);
   cursor: pointer;
   transition: transform 160ms ease-out, opacity 160ms ease-out;
 }
 
-.dotButton::after {
-  position: absolute;
-  inset: -14px -7px;
-  content: "";
-}
-
-:global(.dark) .dotButton,
-:global([data-tn-mode="dark"]) .dotButton {
-  background: rgb(255 255 255 / 22%);
-}
+.dotButton::after { position: absolute; inset: -18px -7px; content: ""; }
 
 @media (hover: hover) and (pointer: fine) {
   .dotButton:hover:not([data-active="true"]) { background: var(--muted-foreground); }
 }
 
-.dotButton:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 3px;
-}
+.dotButton:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 
 .dotButton[data-active="true"] {
   width: 22px;
@@ -306,10 +261,7 @@
 @media (prefers-reduced-motion: reduce) {
   .cardSlot,
   .cardSurface::after,
-  .dotButton {
-    transition: none;
-  }
-
+  .dotButton { transition: none; }
   .cardSlot[data-offset="0"] { transform: translate3d(0, 0, 24px) scale(1); }
   .sheen { opacity: 0; }
 }

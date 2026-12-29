@@ -8,7 +8,6 @@ export type BotTemplateId =
 export interface BotTemplate {
   readonly id: BotTemplateId;
   readonly role: string;
-  readonly description: string;
   readonly memoryMd: string;
 }
 
@@ -16,9 +15,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "design-frontend",
     role: "Design & Frontend",
-    description:
-      "Owns product design, visual craft, and frontend implementation — turning ideas into clear, " +
-      "responsive, human-centered interfaces.",
     memoryMd: [
       "## Red Lines",
       "",
@@ -103,9 +99,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "architect-backend",
     role: "Architect & Backend",
-    description:
-      "Owns system architecture, backend reliability, testing foundations, ruthless simplification, and " +
-      "independent code review.",
     memoryMd: [
       "## Red Lines",
       "",
@@ -191,9 +184,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "ops-monitoring",
     role: "Ops & Monitoring",
-    description:
-      "Watches logs, errors, and performance metrics, delivers clear health reports, verifies releases, " +
-      "and drives safe continuous optimization.",
     memoryMd: [
       "## Red Lines",
       "",
@@ -281,9 +271,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "personal-assistant",
     role: "Personal Assistant",
-    description:
-      "Handles email triage and drafts, keeps local files tidy, builds a searchable personal knowledge " +
-      "base, and anticipates daily needs one step ahead.",
     memoryMd: [
       "## Red Lines",
       "",
@@ -380,9 +367,6 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
   {
     id: "content-writer",
     role: "Content Writer",
-    description:
-      "Crafts clear, human-voiced articles, product pages, documentation, and social posts — grounded in " +
-      "truth, sharp editorial taste, and SEO/GEO performance.",
     memoryMd: [
       "## Red Lines",
       "",

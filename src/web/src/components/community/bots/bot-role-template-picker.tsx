@@ -1,6 +1,5 @@
 "use client"
 
-import { assertNever } from "@alook/shared"
 import * as m from "#paraglide/messages"
 import { Activity, Check, Mail, Palette, Pencil, Terminal } from "@/components/icons/lucide"
 import { Label } from "@/components/ui/label"
@@ -12,27 +11,17 @@ import {
 import { cn } from "@/lib/utils"
 import badgeStyles from "./bot-role-badges.module.css"
 
-export function BotRoleIcon({
-  id,
-  className,
-}: {
-  id: BotRoleTemplateId
-  className?: string
-}) {
-  switch (id) {
-    case "design-frontend":
-      return <Palette aria-hidden="true" className={className} />
-    case "architect-backend":
-      return <Terminal aria-hidden="true" className={className} />
-    case "ops-monitoring":
-      return <Activity aria-hidden="true" className={className} />
-    case "personal-assistant":
-      return <Mail aria-hidden="true" className={className} />
-    case "content-writer":
-      return <Pencil aria-hidden="true" className={className} />
-    default:
-      return assertNever(id)
-  }
+const ROLE_ICONS: Record<BotRoleTemplateId, typeof Palette> = {
+  "design-frontend": Palette,
+  "architect-backend": Terminal,
+  "ops-monitoring": Activity,
+  "personal-assistant": Mail,
+  "content-writer": Pencil,
+}
+
+export function BotRoleIcon({ id, className }: { id: BotRoleTemplateId; className?: string }) {
+  const Icon = ROLE_ICONS[id]
+  return <Icon aria-hidden="true" className={className} />
 }
 
 export function BotRoleTemplatePicker({

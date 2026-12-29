@@ -2759,7 +2759,8 @@
       "application": "Web",
       "candidates": [
         "BotRoleIcon",
-        "BotRoleTemplatePicker"
+        "BotRoleTemplatePicker",
+        "Icon"
       ],
       "kind": "composition",
       "examples": [

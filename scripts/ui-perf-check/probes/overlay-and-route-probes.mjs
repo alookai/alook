@@ -884,35 +884,21 @@ export async function runHomeModuleRoutesProbe({
   }
   if (presentLinks.length < HOME_MODULE_ROUTE_PATHS.length) return
 
-  const exerciseDialog = async (triggerSelector, dialogSelector, afterOpen) => {
+  const BOTS_ROLES_TRIGGER = 'button:has-text("Browse bot roles"):visible'
+  const exerciseDialog = async (triggerSelector, dialogSelector, afterOpen, { required = false } = {}) => {
     const trigger = page.locator(triggerSelector).first()
-    if ((await trigger.count()) === 0) return
+    if (required && typeof trigger.waitFor === 'function') await trigger.waitFor({ state: 'visible', timeout: 8000 })
+    if ((await trigger.count()) === 0) {
+      if (required) throw new Error(`Expected trigger ${triggerSelector} for ${dialogSelector}`)
+      return
+    }
     const dialog = page.locator(dialogSelector).first()
     await trigger.click()
-    if (typeof dialog.waitFor === 'function') {
-      await dialog.waitFor({ state: 'visible', timeout: 8000 })
-    }
+    if (typeof dialog.waitFor === 'function') await dialog.waitFor({ state: 'visible', timeout: 8000 })
     await settleFramesFn(page, 2)
     if (afterOpen) await afterOpen()
     if (page.keyboard) await page.keyboard.press('Escape')
-    if (typeof dialog.waitFor === 'function') {
-      await dialog.waitFor({ state: 'hidden', timeout: 5000 })
-    }
-    await settleFramesFn(page, 2)
-  }
-
-  const toggleLocalTriggersPopover = async (trigger, popover) => {
-    await trigger.click()
-    if (typeof popover.waitFor === 'function') {
-      await popover.waitFor({ state: 'visible', timeout: 8000 })
-    }
-    await settleFramesFn(page, 2)
-    if (page.keyboard) {
-      await page.keyboard.press('Escape')
-    }
-    if (typeof popover.waitFor === 'function') {
-      await popover.waitFor({ state: 'hidden', timeout: 5000 })
-    }
+    if (typeof dialog.waitFor === 'function') await dialog.waitFor({ state: 'hidden', timeout: 5000 })
     await settleFramesFn(page, 2)
   }
 
@@ -926,11 +912,7 @@ export async function runHomeModuleRoutesProbe({
 
   const navigateRoute = async ({ href, loc }) => {
     await loc.click()
-    await page.waitForFunction(
-      expected => window.location.pathname === expected,
-      href,
-      { timeout: 15000 },
-    )
+    await page.waitForFunction(expected => window.location.pathname === expected, href, { timeout: 15000 })
     await settleFramesFn(page, 2)
     if (href === '/c/me/machines') {
       await exerciseDialog(
@@ -944,41 +926,67 @@ export async function runHomeModuleRoutesProbe({
       )
     } else if (href === '/c/me/bots') {
       await exerciseDialog(
-        'button:has-text("Browse bot roles"):visible',
+        BOTS_ROLES_TRIGGER,
         '[data-testid="bot-roles-dialog"]',
-        () => clickFirstVisible('[data-testid="bot-roles-dialog"] button[aria-label="Next role"]'),
+        async () => {
+          await clickFirstVisible('[data-testid="bot-roles-dialog"] button[aria-label="Next role"]')
+          if (typeof page.mouse?.move === 'function') {
+            await page.mouse.move(480, 320)
+            await settleFramesFn(page, 2)
+          }
+        },
+        { required: true },
       )
     }
   }
 
-  for (const item of presentLinks) {
-    await navigateRoute(item)
+  const ts = '2026-01-01T00:00:00.000Z'
+  const fallbackMachine = {
+    id: 'perf-roles-machine', hostname: 'perf-roles-host', displayName: 'Perf Roles Host',
+    platform: 'darwin', arch: 'arm64', osRelease: '24.0', daemonVersion: '0.1.84',
+    lastSeenAt: null, status: 'online', availableRuntimes: [], createdAt: ts, updatedAt: ts,
   }
-
-  coveredSurfaces.add('home_module_routes')
-  const { analysis } = await withCdpTraceFn(cdp, page, 'home_module_routes', async () => {
-    for (const item of presentLinks) {
-      await navigateRoute(item)
+  const isEmptyBotsOverrideUrl = (url) =>
+    url.pathname === '/api/community/bots' || url.pathname === '/api/community/machines'
+  const emptyBotsHandler = async (route) => {
+    if (route.request?.().method?.() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if (!response.ok()) return route.fulfill({ response })
+    const body = await response.json()
+    const pathname = new URL(route.request().url()).pathname
+    if (pathname === '/api/community/bots') return route.fulfill({ response, json: { ...body, bots: [] } })
+    const machines = Array.isArray(body?.machines) && body.machines.length > 0 ? body.machines : [fallbackMachine]
+    return route.fulfill({ response, json: { ...body, machines } })
+  }
+  const routed = typeof page.route === 'function'
+  if (routed) await page.route(isEmptyBotsOverrideUrl, emptyBotsHandler)
+  try {
+    if (routed && typeof page.goto === 'function' && typeof page.url === 'function') {
+      await page.goto(new URL('/c/me/bots', page.url()).href, { waitUntil: 'domcontentloaded' })
+      await page.locator(BOTS_ROLES_TRIGGER).first().waitFor({ state: 'visible', timeout: 15000 })
+      await presentLinks[0].loc.waitFor({ state: 'visible', timeout: 15000 })
     }
-  })
-  scenarioTraces.push(analysis)
+    for (const item of presentLinks) await navigateRoute(item)
+    coveredSurfaces.add('home_module_routes')
+    const { analysis } = await withCdpTraceFn(cdp, page, 'home_module_routes', async () => {
+      for (const item of presentLinks) await navigateRoute(item)
+    })
+    scenarioTraces.push(analysis)
+  } finally {
+    if (routed && typeof page.unroute === 'function') await page.unroute(isEmptyBotsOverrideUrl, emptyBotsHandler)
+  }
 
   const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
   if ((await triggersTab.count()) > 0) {
     await triggersTab.click()
     await settleFramesFn(page, 2)
-    const trigger = page.locator('[data-testid="local-triggers-info-trigger"]:visible').first()
-    if ((await trigger.count()) > 0) {
-      const popover = page.locator('[data-testid="local-triggers-info-popover"]').first()
-      await toggleLocalTriggersPopover(trigger, popover)
+    const triggerSel = '[data-testid="local-triggers-info-trigger"]:visible'
+    const popoverSel = '[data-testid="local-triggers-info-popover"]'
+    if ((await page.locator(triggerSel).first().count()) > 0) {
+      await exerciseDialog(triggerSel, popoverSel)
       coveredSurfaces.add('local_triggers_info_popover')
-      const { analysis: popoverAnalysis } = await withCdpTraceFn(
-        cdp,
-        page,
-        'local_triggers_info_popover',
-        async () => {
-          await toggleLocalTriggersPopover(trigger, popover)
-        },
+      const { analysis: popoverAnalysis } = await withCdpTraceFn(cdp, page, 'local_triggers_info_popover', () =>
+        exerciseDialog(triggerSel, popoverSel),
       )
       scenarioTraces.push(popoverAnalysis)
     }

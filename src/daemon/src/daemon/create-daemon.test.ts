@@ -5235,6 +5235,68 @@ describe("createDaemon — follow hydration", () => {
     });
   });
 
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "logs a warning and stays alive when seedBotMemory cannot create a bot workdir",
+    async () => {
+      const seed = "## Red Lines\n\n1. Safe seed.\n";
+      const root = makeTempWorkdir("daemon-seed-readonly-");
+      const readonlyBase = join(root, "bots");
+      const stateDir = join(root, "state");
+      mkdirSync(readonlyBase, { recursive: true });
+      mkdirSync(stateDir, { recursive: true });
+      chmodSync(readonlyBase, 0o500);
+      try {
+        await withDaemon({
+          machineKey: "cmk_seed_readonly_base",
+          workingDirectoryBase: readonlyBase,
+          daemonDir: stateDir,
+          runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+          driverFor: () => fullFakeDriver("codex-cli"),
+          autoOpen: false,
+          fetch: { bots: [], runnerKey: "rk_seed_readonly" },
+        }, async ({ ws, frames, send, logger }) => {
+          ws.emit("open");
+          await vi.waitFor(() => expect(frames().some((f) => f.type === "ready")).toBe(true));
+
+          send({
+            type: "bot:added",
+            botId: "bot_readonly_fail",
+            name: "ReadonlyBot",
+            discriminator: "0001",
+            ownerName: "Owner",
+            ownerDiscriminator: "0001",
+            seedMemoryMd: seed,
+          });
+
+          await vi.waitFor(() =>
+            expect(logger.calls.warn.map(([, message]) => message)).toContain(
+              "failed to prepare bot workdir for seed memory",
+            ),
+          );
+          expect(existsSync(join(readonlyBase, "bot_readonly_fail", "memory.md"))).toBe(false);
+
+          // Restoring write permissions proves daemon stayed alive and processes later bot:added frames.
+          chmodSync(readonlyBase, 0o700);
+          send({
+            type: "bot:added",
+            botId: "bot_after_readonly",
+            name: "ValidBot",
+            discriminator: "0002",
+            ownerName: "Owner",
+            ownerDiscriminator: "0001",
+            seedMemoryMd: seed,
+          });
+          await vi.waitFor(() =>
+            expect(existsSync(join(readonlyBase, "bot_after_readonly", "memory.md"))).toBe(true),
+          );
+          expect(readFileSync(join(readonlyBase, "bot_after_readonly", "memory.md"), "utf8")).toBe(seed);
+        });
+      } finally {
+        chmodSync(readonlyBase, 0o700);
+      }
+    },
+  );
+
   it.each(["agent:reset", "machine:reset_all"] as const)(
     "resets a never-started bound bot via %s without resume_control_update_failed",
     async (commandType) => {

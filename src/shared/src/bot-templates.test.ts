@@ -20,7 +20,6 @@ describe("@alook/shared/bot-templates", () => {
     const encoder = new TextEncoder()
     for (const template of BOT_TEMPLATES) {
       expect(template.role.trim().length).toBeGreaterThan(0)
-      expect(template.description.trim().length).toBeGreaterThan(0)
       expect(BotInitialMemorySchema.safeParse(template.memoryMd).success).toBe(true)
       expect(encoder.encode(template.memoryMd).byteLength).toBeLessThanOrEqual(
         BOT_INITIAL_MEMORY_MAX_BYTES,
