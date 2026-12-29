@@ -187,7 +187,7 @@ async function probeAgyModelsViaAcp(
           "acp",
           "--stdio",
           "--gemini-dir",
-          agyStateHome(probeEnv, probeDir),
+          agyStateHome(probeEnv, process.cwd()),
           "--app-data-dir",
           agyAppDataDir(probeEnv),
         ]

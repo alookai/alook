@@ -201,18 +201,14 @@ export class AccountStore {
   private chmod(p: string, mode: number): void { if (this.platform !== "win32") { try { chmodSync(p, mode); } catch {} } }
 
   private assertSafePath(baseDir: string, targetPath: string): void {
-    const base = resolve(baseDir);
-    const target = resolve(targetPath);
-    if (base !== target && !isWithin(base, target)) throw new AccountStoreError("UNSAFE_PATH", "Path escapes managed accounts directory");
-    if (lstatIfExists(base)?.isSymbolicLink()) throw new AccountStoreError("UNSAFE_PATH", "Symlink not permitted in managed accounts directory");
-    let cur = base;
-    for (const seg of relative(base, target).split(sep).filter(Boolean)) {
-      cur = join(cur, seg);
-      if (lstatIfExists(cur)?.isSymbolicLink()) throw new AccountStoreError("UNSAFE_PATH", "Symlink escape rejected in managed accounts directory");
+    if (!isSafeContainedPath(baseDir, targetPath)) {
+      throw new AccountStoreError(
+        "UNSAFE_PATH",
+        "Path escapes or traverses symlink outside managed accounts directory",
+      );
     }
-    const rb = resolveNearestRealpath(base);
+    const target = resolve(targetPath);
     const rt = resolveNearestRealpath(target);
-    if (rb !== rt && !isWithin(rb, rt)) throw new AccountStoreError("UNSAFE_PATH", "Resolved path escapes managed accounts directory");
     for (const sub of [
       ".claude", ".codex", ".gemini",
       join(".local", "share", "devin"), join(".local", "share", "opencode"),

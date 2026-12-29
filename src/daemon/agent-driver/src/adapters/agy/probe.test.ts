@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   agySpawnSpec,
@@ -506,6 +506,16 @@ describe("AGY pure ACP model catalog", () => {
     expect(truthyRes).toMatchObject({ status: "healthy", version: "1.5.20" });
     expect(readFileSync(callsFile, "utf8")).toContain(
       `acp --stdio --gemini-dir ${hostGemini} --app-data-dir antigravity-cli`,
+    );
+
+    // Relative GEMINI_HOME resolves against process.cwd() (not the throwaway temp probeDir)
+    writeFileSync(callsFile, "");
+    const relRes = await probeAgy(command, true, {
+      env: { PATH: basePath, HOME: hostHome, GEMINI_HOME: "rel-agy-home" },
+    });
+    expect(relRes).toMatchObject({ status: "healthy", version: "1.5.20" });
+    expect(readFileSync(callsFile, "utf8")).toContain(
+      `acp --stdio --gemini-dir ${resolve(process.cwd(), "rel-agy-home")} --app-data-dir antigravity-cli`,
     );
   });
 
