@@ -171,13 +171,19 @@ describe("machine local triggers sync RPC", () => {
     await expect(res?.json()).resolves.toEqual({ ok: true, frame: okFrame })
   })
 
-  it("fails pending local trigger waiters immediately on machine disconnect", async () => {
-    const waiting = waitForLocalTriggers(
-      { ...command, requestId: "lt_req_disconnect" },
+  it("fails pending local trigger waiters immediately on machine disconnect and cleans overwritten keys", async () => {
+    const first = waitForLocalTriggers(
+      { ...command, requestId: "lt_req_dup" },
       () => ({ sent: 1, unsupported: 0 }),
       12_000,
     )
+    const second = waitForLocalTriggers(
+      { ...command, requestId: "lt_req_dup" },
+      () => ({ sent: 1, unsupported: 0 }),
+      12_000,
+    )
+    await expect(first).resolves.toEqual({ ok: false, code: "timeout" })
     failPendingLocalTriggerWaiters()
-    await expect(waiting).resolves.toEqual({ ok: false, code: "machine_offline" })
+    await expect(second).resolves.toEqual({ ok: false, code: "machine_offline" })
   })
 })

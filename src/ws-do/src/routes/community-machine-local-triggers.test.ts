@@ -78,4 +78,22 @@ describe("local triggers control routing", () => {
     const unavailable = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
     expect(unavailable.status).toBe(503)
   })
+
+  it("fans out synchronous IM wait requests via shared fanOutSyncMachineRpc", async () => {
+    const { env, doMock } = createRouterTestContext()
+    doMock.stubFetch.mockResolvedValueOnce(Response.json({ ok: true, frame: { type: "im_status" } }))
+    const req = new Request("http://localhost/community-machine/by-id/machine-1/im?wait=1", {
+      method: "POST",
+      body: JSON.stringify({
+        type: "im:qr_start",
+        requestId: "req-1",
+        triggerId: "trg-1",
+        botId: "bot-1",
+        provider: "wechat",
+      }),
+    })
+    const res = await (await loadRouter()).fetch(req, { ...env, DB: {} as D1Database })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toEqual({ ok: true, frame: { type: "im_status" } })
+  })
 })
