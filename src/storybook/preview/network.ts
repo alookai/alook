@@ -234,10 +234,13 @@ export const previewNetworkHandlers = [
       { id: "permissions", level: 2, text: "Permissions" },
       { id: "verification", level: 2, text: "Verification" },
     ]
+    const docTitle = id === "storybook-page-doc-long-title"
+      ? "Alook Employee Avatar — Production Prompt Spec"
+      : "Alook In-House Docs Spec"
     return communityJson({
       id,
       type: "docs",
-      title: "Alook In-House Docs Spec",
+      title: docTitle,
       markdown: docMarkdown,
       doc: docAst,
       headings: docHeadings,

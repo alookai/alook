@@ -6,7 +6,17 @@ import { devWsDoPort } from "@alook/shared/constants"
 // Tailwind CSS v4 controls line-height via --tw-leading independently of
 // font-size utilities, so opt out of tailwind-merge's legacy v3
 // font-size -> leading conflict group while keeping v3.7.3+ ellipsis-truncation rules.
+// In CSS Text Level 4, text-wrap (e.g. text-balance) resets text-wrap-mode
+// back to wrap and overrides white-space: nowrap from truncate/whitespace-*,
+// so declare text-wrap as conflicting with truncate and whitespace.
 const twMerge = extendTailwindMerge({
+  extend: {
+    conflictingClassGroups: {
+      truncate: ["text-wrap"],
+      whitespace: ["text-wrap"],
+      "text-wrap": ["whitespace"],
+    },
+  },
   override: {
     conflictingClassGroups: {
       "font-size": [],

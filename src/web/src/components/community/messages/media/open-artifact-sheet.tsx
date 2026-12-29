@@ -351,9 +351,14 @@ export function OpenArtifactSheet({
             fullscreen={fullscreen}
             onToggleFullscreen={() => setFullscreen((current) => !current)}
             onClose={() => onOpenChange(false)}
-            titleSlot={(title) => (
+            titleSlot={(title, srOnly) => (
               <>
-                <SheetTitle className="truncate text-sm font-medium">{title}</SheetTitle>
+                <SheetTitle className="sr-only">{title}</SheetTitle>
+                {!srOnly && (
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {title}
+                  </span>
+                )}
                 <SheetDescription className="sr-only">Document</SheetDescription>
               </>
             )}

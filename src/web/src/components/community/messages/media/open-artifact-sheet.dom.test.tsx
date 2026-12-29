@@ -1044,6 +1044,73 @@ describe("OpenArtifactSheet", () => {
     expect(spy).toHaveBeenCalledTimes(3)
   })
 
+  it("renders editable Doc header with sr-only SheetTitle and single-line truncated span, and omits duplicate span when srOnly", async () => {
+    const { DesktopPaneItemContext } = await import("@/contexts/community/desktop-pane-context")
+    const longTitle = "Alook Employee Avatar — Production Prompt Spec"
+    const docMarkdown = `# ${longTitle}\n\n## Overview\n\nBody.\n\n## Details\n\nMore.\n\n## Summary\n\nDone.`
+    const docAst = stripLeadingMatchingTitleHeading(markdownToDocJson(docMarkdown), longTitle)
+    const docHeadings = extractDocHeadings(docAst)
+    const makeDoc = (id: string, etag: string, canEdit: boolean) => ({
+      id,
+      type: "docs" as const,
+      title: longTitle,
+      markdown: docMarkdown,
+      doc: docAst,
+      headings: docHeadings,
+      etag,
+      updatedAt: "2026-12-29T12:00:00.000Z",
+      canEdit,
+      canManageShare: canEdit,
+    })
+
+    const editablePage = { kind: "alook_page" as const, id: "pg_doc_header_edit", type: "docs", title: longTitle }
+    vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce(makeDoc(editablePage.id, "etag_hdr_1", true))
+      .mockResolvedValueOnce(makeDoc("pg_doc_header_ro", "etag_hdr_2", false))
+      .mockResolvedValueOnce(makeDoc("pg_doc_header_embedded", "etag_hdr_3", true))
+
+    // 1. Standalone editable Doc: visible single-line <span> + sr-only <SheetTitle>
+    const editView = renderCommunity(<OpenArtifactSheet page={editablePage} open onOpenChange={vi.fn()} />)
+    await waitFor(() => screen.getByTestId(tid.docReader))
+    const header = screen.getByTestId(tid.openArtifactSheet).querySelector("header")
+    expect(header).not.toBeNull()
+    const srTitle = header?.querySelector('[data-slot="sheet-title"]')
+    expect(srTitle?.classList.contains("sr-only")).toBe(true)
+    expect(srTitle?.textContent).toBe(longTitle)
+    const visibleTitle = header?.querySelector("span.truncate")
+    expect(visibleTitle?.textContent).toBe(longTitle)
+    expect(visibleTitle).toHaveClass("truncate", "text-sm", "font-medium", "text-foreground")
+    expect(visibleTitle).not.toHaveClass("text-balance")
+    expect(visibleTitle?.getAttribute("data-slot")).toBeNull()
+    editView.unmount()
+
+    // 2. Readonly headerless Doc: srOnly=true emits sr-only SheetTitle without duplicate visible span
+    const roView = renderCommunity(
+      <OpenArtifactSheet page={{ ...editablePage, id: "pg_doc_header_ro" }} open onOpenChange={vi.fn()} />,
+    )
+    await waitFor(() => screen.getByTestId(tid.docReader))
+    const roSheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(roSheet.querySelector("header")).toBeNull()
+    const roSrWrapper = roSheet.querySelector("div.sr-only")
+    expect(roSrWrapper?.querySelector('[data-slot="sheet-title"]')?.textContent).toBe(longTitle)
+    expect(roSrWrapper?.querySelector("span.truncate")).toBeNull()
+    roView.unmount()
+
+    // 3. Embedded DesktopPane Doc (read & edit): srOnly=true avoids duplicating visible title span
+    const embeddedView = renderCommunity(
+      <DesktopPaneItemContext value={{ active: true, close: vi.fn(), guard: () => () => {} }}>
+        <OpenArtifactSheet page={{ ...editablePage, id: "pg_doc_header_embedded" }} open onOpenChange={vi.fn()} />
+      </DesktopPaneItemContext>,
+    )
+    await waitFor(() => screen.getByTestId(tid.docReader))
+    const embeddedSheet = screen.getByTestId(tid.openArtifactSheet)
+    expect(embeddedSheet.querySelector("div.sr-only span.truncate")).toBeNull()
+    fireEvent.click(screen.getByTestId(tid.docEditButton))
+    await waitFor(() => screen.getByTestId(tid.docTitleInput))
+    expect(embeddedSheet.querySelector("header div.sr-only span.truncate")).toBeNull()
+    embeddedView.unmount()
+  })
+
   it("sends If-None-Match in fetchDocContent and preserves cached doc on 304", async () => {
     const { fetchDocContent } = await import("@/lib/community/media/open-artifact")
     const cached = {

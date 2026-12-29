@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState } from "react"
-import { fn } from "storybook/test"
+import { expect, fn, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
@@ -14,6 +14,7 @@ import {
   stripLeadingMatchingTitleHeading,
 } from "@alook/shared/doc-markdown"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
+import { tid } from "@/lib/community/testids"
 
 const markdownDocPage: AlookPageEmbed = {
   kind: "alook_page",
@@ -228,6 +229,43 @@ const readonlySlidesPage: AlookPageEmbed = {
 export const ReadonlyPageSheet: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <OpenSheetExample page={readonlyStaticPage} />,
+}
+
+const editableLongTitleDocPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-doc-long-title",
+  type: "docs",
+  title: "Alook Employee Avatar — Production Prompt Spec",
+}
+
+export const EditableDocSheet: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <OpenSheetExample page={editableLongTitleDocPage} />,
+  play: async () => {
+    const header = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(`[data-testid="${tid.openArtifactSheet}"] header`)
+      if (!el) throw new Error("Doc sheet header not rendered yet")
+      return el
+    }, { timeout: 5000 })
+    const srTitle = header.querySelector<HTMLElement>('[data-slot="sheet-title"]')
+    await expect(srTitle).not.toBeNull()
+    await expect(srTitle?.classList.contains("sr-only")).toBe(true)
+
+    const visibleTitle = header.querySelector<HTMLElement>("span.truncate")
+    await expect(visibleTitle).not.toBeNull()
+    const style = getComputedStyle(visibleTitle!)
+    await expect(style.fontSize).toBe("14px")
+    await expect(style.whiteSpace).toBe("nowrap")
+    await expect(style.textOverflow).toBe("ellipsis")
+    await expect(style.overflowX).toBe("hidden")
+
+    const headerRect = header.getBoundingClientRect()
+    const titleRect = visibleTitle!.getBoundingClientRect()
+    await expect(Math.round(headerRect.height)).toBe(48)
+    await expect(titleRect.height).toBeLessThanOrEqual(24)
+    await expect(titleRect.top).toBeGreaterThanOrEqual(headerRect.top)
+    await expect(titleRect.bottom).toBeLessThanOrEqual(headerRect.bottom)
+  },
 }
 
 export const ReadonlyDocSheet: Story = {
