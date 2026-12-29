@@ -3588,7 +3588,7 @@ describe("revision tracking and typing membership lookup", () => {
         { id: "blocked:bot_blk", userId: "bot_blk", kind: "blocked" },
         { id: "fr_added", userId: "bot_added", kind: "accepted" },
       ],
-      { kind: "structural", token: captureCommunityLiveSnapshotToken(db.queryClient), signal: undefined },
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
     )
 
     expect(db.collections.profiles.get("bot_lost")).toMatchObject({
@@ -3702,7 +3702,7 @@ describe("revision tracking and typing membership lookup", () => {
         db.queryClient,
         "s1:bot_kick",
         "m_kick",
-        { kind: "structural", token: captureCommunityLiveSnapshotToken(db.queryClient), signal: undefined },
+        { token: captureCommunityLiveSnapshotToken(db.queryClient) },
       )
       expect(removed).toBe(true)
       expect(db.queryClient.getQueryData(kickCardKey)).toMatchObject({
