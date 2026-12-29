@@ -753,4 +753,142 @@ describe("registerPageArchive", () => {
     expect(await registerDocBackedAttachment(db, { COMMUNITY_MEDIA: bucket }, "owner_1", "bot_1", "att_bad", "dashboard"))
       .toMatchObject({ ok: false, status: 400 });
   });
+
+  it(
+    "parallelizes independent D1 reads in updatePageArchive and registerPageArchive with exact error precedence",
+    async () => {
+    vi.restoreAllMocks();
+    const zipBytes = createPageZip([{ path: "index.html", data: new TextEncoder().encode("<h1>v2</h1>") }], "v2");
+    const { bucket } = makeMemoryBucket({ "att/v2.zip": zipBytes });
+    const fakeDb = { select: vi.fn() } as unknown as Parameters<typeof updatePageArchive>[0];
+    const pageHost = {
+      fetch: vi.fn(async (req: Request) => {
+        const u = new URL(req.url);
+        if (req.method === "POST") {
+          return Response.json({
+            artifactId: "art_p1",
+            type: "page",
+            title: "Updated",
+            ver: "112233445566",
+            fileCount: 1,
+            previousVer: "aabbccddeeff",
+          });
+        }
+        return Response.json({ ok: true, path: u.pathname });
+      }),
+    };
+    const env = {
+      COMMUNITY_MEDIA: bucket,
+      ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
+      ALOOK_PAGE_HOST: pageHost,
+      ALOOK_PAGE_SERVICE_KEY: serviceKey,
+    };
+
+    // 1. updatePageArchive launches getOwnedPage, read-only guard, and attachment lookup concurrently
+    let resolvePage!: (v: unknown) => void;
+    let resolveRo!: (v: boolean) => void;
+    let resolveAtt!: (v: unknown) => void;
+    const ownedSpy = vi.spyOn(queries.communityPage, "getOwnedPage").mockImplementationOnce(
+      () => new Promise((r) => { resolvePage = r; }) as never,
+    );
+    const roSpy = vi.spyOn(queries.communityPage, "isPageBoundToReadOnlyServerForBot").mockImplementationOnce(
+      () => new Promise((r) => { resolveRo = r; }),
+    );
+    const attSpy = vi.spyOn(queries.communityAttachment, "getBotAttachableAttachmentById").mockImplementationOnce(
+      () => new Promise((r) => { resolveAtt = r; }) as never,
+    );
+    vi.spyOn(queries.communityPage, "updateOwnedStaticPage").mockResolvedValueOnce({ id: "page_1" } as never);
+
+    const updPromise = updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_1", "att_v2", "Updated");
+    await Promise.resolve();
+    expect(ownedSpy).toHaveBeenCalledTimes(1);
+    expect(roSpy).toHaveBeenCalledTimes(1);
+    expect(attSpy).toHaveBeenCalledTimes(1);
+    resolvePage({
+      id: "page_1",
+      artifactId: "art_p1",
+      archiveAttachmentId: "att_v1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      type: "page",
+      title: "Old",
+    });
+    resolveRo(false);
+    resolveAtt({
+      id: "att_v2",
+      r2Key: "att/v2.zip",
+      filename: "v2.zip",
+      contentType: "application/zip",
+      size: zipBytes.byteLength,
+      uploadScope: "bot",
+    });
+    expect(await updPromise).toMatchObject({ ok: true, page: { id: "page_1", title: "Updated" } });
+
+    // 2. Exact precedence in updatePageArchive: 404 > 400 > 403(read-only) > 403(attachment)
+    ownedSpy.mockResolvedValueOnce(null as never);
+    roSpy.mockResolvedValueOnce(true);
+    attSpy.mockRejectedValueOnce(new Error("att_boom"));
+    expect(await updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_missing", "att_v2")).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+
+    ownedSpy.mockResolvedValueOnce({
+      id: "page_doc",
+      artifactId: "doc_1",
+      archiveAttachmentId: "att_v1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      type: "docs",
+      title: "Doc",
+    } as never);
+    roSpy.mockResolvedValueOnce(true);
+    attSpy.mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_doc", "att_v2")).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+
+    ownedSpy.mockResolvedValueOnce({
+      id: "page_ro",
+      artifactId: "art_ro",
+      archiveAttachmentId: "att_v1",
+      ownerUserId: "owner_1",
+      botId: "bot_1",
+      type: "page",
+      title: "RO",
+    } as never);
+    roSpy.mockResolvedValueOnce(true);
+    attSpy.mockResolvedValueOnce(null as never);
+    expect(await updatePageArchive(fakeDb, env, "owner_1", "bot_1", "page_ro", "att_v2")).toMatchObject({
+      ok: false,
+      status: 403,
+      error: expect.stringContaining("read-only"),
+    });
+
+    // 3. registerPageArchive: attachment + capacity run concurrently after idempotency check,
+    // and missing R2 object (400) still precedes PAGE_LIMIT_REACHED (409)
+    const readableSpy = vi.spyOn(queries.communityPage, "getReadableResource");
+    const capSpy = vi.spyOn(queries.productPlan, "getPageCapacitySummary");
+    readableSpy.mockResolvedValueOnce(null as never);
+    let resolveRegAtt!: (v: unknown) => void;
+    let resolveRegCap!: (v: unknown) => void;
+    attSpy.mockImplementationOnce(() => new Promise((r) => { resolveRegAtt = r; }) as never);
+    capSpy.mockImplementationOnce(() => new Promise((r) => { resolveRegCap = r; }) as never);
+    const regPromise = registerPageArchive(fakeDb, env, "owner_1", "bot_1", "att_missing_r2");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(attSpy).toHaveBeenCalledTimes(5);
+    expect(capSpy).toHaveBeenCalledTimes(1);
+    resolveRegAtt({
+      id: "att_missing_r2",
+      r2Key: "att/not-in-r2.zip",
+      filename: "gone.zip",
+      contentType: "application/zip",
+      size: 12,
+      uploadScope: "bot",
+    });
+    resolveRegCap({ ownedCount: 8, limit: 8 });
+    expect(await regPromise).toMatchObject({ ok: false, status: 400 });
+  });
 });

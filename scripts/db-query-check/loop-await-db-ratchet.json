@@ -15,7 +15,7 @@
     "src/api/src/services/bot-dm-system-event.ts#emitBotDmSystemEvents": 1,
     "src/api/src/services/bot-fanout.ts#fanOutServerBotVisibilityToggle": 1,
     "src/api/src/services/bot-inbox-ack.ts#applyBotAckCursors": 1,
-    "src/api/src/services/bot-lifecycle.ts#completeBotCreation": 2,
+    "src/api/src/services/bot-lifecycle.ts#completeBotCreation": 1,
     "src/api/src/services/create-channels.ts#createServerChannelForUser": 1,
     "src/api/src/services/list-channels.ts#applyChannelListEnrichment": 1,
     "src/api/src/services/list-channels.ts#listChildThreadsForCli": 1,

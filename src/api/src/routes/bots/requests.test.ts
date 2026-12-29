@@ -193,8 +193,15 @@ describe("community bots creation-requests and trigger-requests routes", () => {
       botCreation: { id: "cr-1", status: "approved" },
     })
     expect(approvalWsBodies).toContainEqual(expect.objectContaining({
-      type: "community:bot.runtime_update",
-      bots: [{ botId: "bot-2", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+      deliveries: expect.arrayContaining([
+        expect.objectContaining({
+          userId: "owner-1",
+          event: expect.objectContaining({
+            type: "community:bot.runtime_update",
+            bots: [{ botId: "bot-2", machineId: "mach-1", online: true, state: "idle", clones: [] }],
+          }),
+        }),
+      ]),
     }))
   })
 

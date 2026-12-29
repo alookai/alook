@@ -162,23 +162,23 @@ function resolveStaticPageHostConfig(env: PagePublishEnv) {
 
 type PagePublishUploadScope = "bot"
 
-async function readStaticPageArchive(
-  db: Database,
+type StaticPageArchiveAttachment = Awaited<
+  ReturnType<typeof queries.communityAttachment.getBotAttachableAttachmentById>
+>
+
+async function readStaticPageArchiveObject(
   media: PagePublishMediaBucket,
-  botId: string,
-  attachmentId: string,
-  requiredUploadScope: PagePublishUploadScope,
+  attachment: StaticPageArchiveAttachment,
 ) {
-  const attachment = await queries.communityAttachment.getBotAttachableAttachmentById(
-    db,
-    attachmentId,
-    botId,
-    { ownUploadScope: requiredUploadScope },
-  )
   if (!attachment || attachment.uploadScope === "remote_clone") {
     return {
       ok: false as const,
-      failure: fail(403, "Attachment cannot be published from a 1:1 DM or is not accessible", "ATTACHMENT_FORWARD_FORBIDDEN", ATTACHMENT_REUPLOAD_HINT),
+      failure: fail(
+        403,
+        "Attachment cannot be published from a 1:1 DM or is not accessible",
+        "ATTACHMENT_FORWARD_FORBIDDEN",
+        ATTACHMENT_REUPLOAD_HINT,
+      ),
     }
   }
   if (
@@ -308,9 +308,20 @@ export async function registerPageArchive(
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
   const requiredUploadScope = options?.requiredUploadScope ?? "bot"
-  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
+  const [attachmentRes, capRes] = await Promise.allSettled([
+    queries.communityAttachment.getBotAttachableAttachmentById(db, attachmentId, botId, {
+      ownUploadScope: requiredUploadScope,
+    }),
+    checkPageCapacity(db, ownerUserId),
+  ])
+  if (attachmentRes.status === "rejected") throw attachmentRes.reason
+  const archive = await readStaticPageArchiveObject(hostConfig.media, attachmentRes.value)
   if (!archive.ok) return archive.failure
-  const cap = await checkPageCapacity(db, ownerUserId)
+  if (capRes.status === "rejected") {
+    await archive.object.body?.cancel().catch(() => undefined)
+    throw capRes.reason
+  }
+  const cap = capRes.value
   if (!cap.ok) {
     await archive.object.body?.cancel().catch(() => undefined)
     return cap.failure
@@ -363,13 +374,22 @@ export async function updatePageArchive(
   title?: string,
   options?: { requiredUploadScope?: PagePublishUploadScope },
 ) {
-  const page = await queries.communityPage.getOwnedPage(db, pageId, ownerUserId)
+  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
+  const [pageRes, mutAuthRes, attachmentRes] = await Promise.allSettled([
+    queries.communityPage.getOwnedPage(db, pageId, ownerUserId),
+    authorizeHouseholdBotPageMutation(db, pageId, botId),
+    queries.communityAttachment.getBotAttachableAttachmentById(db, attachmentId, botId, {
+      ownUploadScope: requiredUploadScope,
+    }),
+  ])
+  if (pageRes.status === "rejected") throw pageRes.reason
+  const page = pageRes.value
   if (!page) return fail(404, "Page not found")
   if (page.type !== "page") {
     return fail(400, "In-place archive updates are only supported for static HTML Pages")
   }
-  const mutAuth = await authorizeHouseholdBotPageMutation(db, page.id, botId)
-  if (!mutAuth.ok) return fail(403, mutAuth.error)
+  if (mutAuthRes.status === "rejected") throw mutAuthRes.reason
+  if (!mutAuthRes.value.ok) return fail(403, mutAuthRes.value.error)
   const normalizedTitle = title?.trim() || undefined
   if (page.archiveAttachmentId === attachmentId && (!normalizedTitle || normalizedTitle === page.title)) {
     return {
@@ -379,8 +399,8 @@ export async function updatePageArchive(
   }
   const hostConfig = resolveStaticPageHostConfig(env)
   if (!hostConfig) return fail(503, "Page host unavailable")
-  const requiredUploadScope = options?.requiredUploadScope ?? "bot"
-  const archive = await readStaticPageArchive(db, hostConfig.media, botId, attachmentId, requiredUploadScope)
+  if (attachmentRes.status === "rejected") throw attachmentRes.reason
+  const archive = await readStaticPageArchiveObject(hostConfig.media, attachmentRes.value)
   if (!archive.ok) return archive.failure
   const staged = await postStaticPageImport(env, hostConfig, {
     artifactId: page.artifactId,

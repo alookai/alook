@@ -1,10 +1,12 @@
 import { CommunityBotCreateRequestSchema, requiresExplicitModel } from "@alook/shared"
 import { createBotFromValidatedBody } from "./bot-lifecycle"
+import type { ApiExecutionContextLike } from "./broadcast"
 import { getPrimaryDb } from "./db"
 import type { ApiWsDoEnv } from "./ws-do-client"
 
 export interface ApiResourceCreationContext {
   env: ApiWsDoEnv & { DB: D1Database }
+  executionCtx?: ApiExecutionContextLike
   userId: string
   beforeCreate?: () => Promise<Response | null>
 }
@@ -53,5 +55,7 @@ export async function createBotForUser(
   const denied = await ctx.beforeCreate?.()
   if (denied) return denied
 
-  return createBotFromValidatedBody(ctx.env, getPrimaryDb(ctx.env.DB), ctx.userId, body)
+  return createBotFromValidatedBody(ctx.env, getPrimaryDb(ctx.env.DB), ctx.userId, body, {
+    executionCtx: ctx.executionCtx,
+  })
 }
