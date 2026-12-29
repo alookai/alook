@@ -15,7 +15,6 @@ import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { HeroDownloadCta } from "./hero-download-cta";
-import { HeroScrollCue } from "./hero-scroll-cue";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 import { useLandingMotionPlayback } from "./use-landing-motion-playback";
 
@@ -47,7 +46,6 @@ export function HeroSection({
   backgroundDecoration,
   artworkDecoration,
   desktopSplit = false,
-  nextSectionId,
   onReady,
 }: {
   isLoggedIn: boolean;
@@ -76,7 +74,6 @@ export function HeroSection({
 
   artworkDecoration?: ReactNode;
   desktopSplit?: boolean;
-  nextSectionId?: string;
   onReady?: () => void;
 }) {
   const [paperSettled, setPaperSettled] = useState(false);
@@ -165,7 +162,7 @@ export function HeroSection({
       ref={heroRef}
       data-testid={testId}
       data-hero-motion-paused={heroOffscreen ? "true" : undefined}
-      className={`hero-section relative flex h-screen items-center justify-center overflow-hidden${desktopSplit ? " hero-section-split" : ""}${nextSectionId ? " hero-section-scrollable" : ""}`}
+      className={`hero-section relative flex h-screen items-center justify-center overflow-hidden${desktopSplit ? " hero-section-split" : ""}`}
       style={{ backgroundColor: "var(--landing-bg)" }}
     >
       {/* Paper noise */}
@@ -235,7 +232,7 @@ export function HeroSection({
                 style={{
                   fontFamily: "var(--font-heading)",
                   color: "var(--landing-text-muted)",
-                  fontSize: "clamp(15px, 3.6vw, 20px)",
+                  fontSize: "var(--hero-subline-size, clamp(15px, 3.6vw, 20px))",
                 }}
               >
                 {subline === undefined ? m.home_hero_default_subline() : subline}
@@ -302,7 +299,7 @@ export function HeroSection({
         {/* CTA */}
         <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
           {primaryCtaMode === "download" ? (
-            <div className="flex flex-col items-center gap-2 sm:flex-row sm:items-center sm:gap-3">
+            <div className="hero-cta-row flex items-center justify-center gap-2 sm:gap-3">
               <HeroDownloadCta
                 fallbackLabel={primaryCtaLabel ?? m.home_hero_download_cta()}
                 highlight={highlightPrimaryCta}
@@ -351,7 +348,6 @@ export function HeroSection({
           {m.home_hero_desktop_hint()}
         </p>}
       </div>
-      {nextSectionId && <HeroScrollCue targetId={nextSectionId} />}
     </section>
   );
 }

@@ -135,6 +135,10 @@
   .sheet[data-mobile-hidden] { display: none; }
 }
 
+@media (max-width: 639px) {
+  .flurry { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sheet {
     animation: none;

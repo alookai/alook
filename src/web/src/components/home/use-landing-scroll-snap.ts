@@ -10,7 +10,7 @@ const UPWARD_START_MARGIN = 80
 const SETTLE_DELAY_MS = 140
 const GESTURE_RESET_MS = 220
 
-export function landingScrollTop(target: HTMLElement) {
+function landingScrollTop(target: HTMLElement) {
   const anchor = target.matches(ANCHORS) ? target : target.querySelector<HTMLElement>(ANCHORS) ?? target
   const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
   const offset = anchor.dataset.testid === "landing-hero" ? 0 : 88

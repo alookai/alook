@@ -54,7 +54,6 @@ const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
   "src/components/community/shell/user-bar/user-bar.module.css": 1,
   "src/components/community/social/bot-mark-sticker.module.css": 1,
   "src/components/download/download-page.module.css": 2,
-  "src/components/home/hero-scroll-cue.module.css": 1,
   "src/components/home/landing-feature-gallery.module.css": 3,
   "src/components/home/landing-page.module.css": 9,
   "src/components/home/landing-testimonials.module.css": 1,
