@@ -30,17 +30,15 @@ export function FeedbackRailTriggerView({ initialOpen = false }: { initialOpen?:
   }, [])
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
-    setOpen((prev) => {
-      if (nextOpen && !prev) {
-        void LazyFeedbackPopover.preload().catch(() => undefined)
-        void import("@/hooks/community/use-zen-feedback")
-          .then(({ trackFeedbackOpened }) => { trackFeedbackOpened() })
-          .catch(() => {})
-      }
-      return nextOpen
-    })
+    if (nextOpen && !open) {
+      preload()
+      void import("@/hooks/community/use-zen-feedback")
+        .then(({ trackFeedbackOpened }) => { trackFeedbackOpened() })
+        .catch(() => {})
+    }
+    setOpen(nextOpen)
     if (!nextOpen) setSent(false)
-  }, [])
+  }, [open, preload])
 
   const handleClose = useCallback(() => {
     setOpen(false)

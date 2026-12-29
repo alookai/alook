@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { fn, userEvent, waitFor } from "storybook/test"
+import { http } from "msw"
+import { expect, fn, userEvent, waitFor } from "storybook/test"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { communityJson } from "../../preview/community-response"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ServerRail } from "@/components/community/shell/rail/server-rail"
@@ -370,7 +372,17 @@ async function openFeedbackWithDraft(draft: string) {
     if (!el) throw new Error("feedback composer not mounted")
     return el
   })
+  await userEvent.click(textarea)
   await userEvent.type(textarea, draft)
+  await waitFor(async () => {
+    const dots = document.querySelector('[data-slot="feedback-dot-matrix"]')
+    const sendBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="community-server-rail-feedback-popover"] button[type="button"]',
+    )
+    await expect(textarea.value).toBe(draft)
+    await expect(Number(dots?.getAttribute("data-lit-dots") ?? "0")).toBeGreaterThan(0)
+    await expect(sendBtn).not.toBeDisabled()
+  })
 }
 
 export const DesktopLight: Story = {
@@ -386,6 +398,41 @@ export const DesktopDark: Story = {
   render: () => <RailFeedbackShellPreview themeMode="dark" />,
   play: async () => {
     await openFeedbackWithDraft("Switching channels feels super crisp")
+  },
+}
+
+export const SubmittedLight: Story = {
+  globals: { theme: "light" },
+  parameters: {
+    msw: {
+      handlers: [
+        http.post("*/api/community/platform/user-feedback", () =>
+          communityJson({ kind: "user_feedback", createdAt: "2026-12-29T12:00:00.000Z" }, 201),
+        ),
+      ],
+    },
+  },
+  render: () => <RailFeedbackShellPreview themeMode="light" />,
+  play: async () => {
+    await openFeedbackWithDraft("Switching channels feels super crisp")
+    const sendBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="community-server-rail-feedback-popover"] button[type="button"]',
+    )
+    if (!sendBtn) throw new Error("feedback send button not mounted")
+    await userEvent.click(sendBtn)
+    const sent = await waitFor(() => {
+      const el = document.querySelector('[data-slot="feedback-sent-confirmation"]')
+      if (!el) throw new Error("feedback sent confirmation not mounted")
+      return el
+    })
+    const flashes = [...sent.querySelectorAll<SVGCircleElement>('svg circle[class*="matrixFlash"]')]
+    await expect(flashes).toHaveLength(37)
+    for (const circle of flashes) {
+      for (const animation of circle.getAnimations()) animation.finish()
+      await expect(getComputedStyle(circle).opacity).toBe("0")
+      circle.style.animation = "none"
+      await expect(getComputedStyle(circle).opacity).toBe("0")
+    }
   },
 }
 
