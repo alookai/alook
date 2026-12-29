@@ -9,7 +9,7 @@ class MobilePushStoreCoreTest {
     fun permissionStateHasOnlyTheThreeWebContractValues() {
         assertEquals("granted", mobilePushPermissionState(true, "prompt"))
         assertEquals("prompt", mobilePushPermissionState(false, "prompt"))
-        assertEquals("denied", mobilePushPermissionState(false, "prompt-with-rationale"))
+        assertEquals("prompt", mobilePushPermissionState(false, "prompt-with-rationale"))
         assertEquals("denied", mobilePushPermissionState(false, "denied"))
         assertEquals("denied", mobilePushPermissionState(false, null))
     }

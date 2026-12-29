@@ -2,6 +2,16 @@ import { tauriInvoke } from "@alook/shared"
 import { encodePngBase64, isOutdatedNativeError } from "./share-image-export"
 
 export const MOBILE_SHARE_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
+
+function normalizeMimeEssence(type: string): string {
+  return type.split(";", 1)[0]!.trim().toLowerCase()
+}
+
+function hasPngSignature(bytes: Uint8Array): boolean {
+  return bytes.length >= PNG_SIGNATURE.length
+    && PNG_SIGNATURE.every((byte, idx) => bytes[idx] === byte)
+}
 
 export type MobileShareImageErrorCode =
   | "untrusted_caller"
@@ -100,7 +110,8 @@ async function invokeMobileShareImage<T extends MobileShareImageCopyResult | Mob
   accepts: (result: T, attemptId: string) => boolean,
   assertActive?: () => void,
 ): Promise<T> {
-  if (blob.type !== "image/png") {
+  const mime = normalizeMimeEssence(blob.type)
+  if (mime !== "" && mime !== "image/png") {
     throw new MobileShareImageError("invalid_png", "Image must be a PNG")
   }
   if (blob.size === 0) {
@@ -118,6 +129,9 @@ async function invokeMobileShareImage<T extends MobileShareImageCopyResult | Mob
     assertActive?.()
     const bytes = new Uint8Array(await blob.arrayBuffer())
     assertActive?.()
+    if (mime === "" && !hasPngSignature(bytes)) {
+      throw new MobileShareImageError("invalid_png", "Image must be a PNG")
+    }
     const pngBase64 = encodePngBase64(bytes)
     const headers: Record<string, string> = { "x-attempt-id": id }
     if (extra.filename !== undefined) {

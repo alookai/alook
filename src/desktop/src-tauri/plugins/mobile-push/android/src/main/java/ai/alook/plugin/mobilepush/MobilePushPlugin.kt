@@ -69,7 +69,8 @@ internal fun mobilePushPermissionState(
     declaredState: String?,
 ): String = when {
     notificationsEnabled -> "granted"
-    declaredState == PermissionState.PROMPT.toString() -> "prompt"
+    declaredState == PermissionState.PROMPT.toString() ||
+        declaredState == PermissionState.PROMPT_WITH_RATIONALE.toString() -> "prompt"
     else -> "denied"
 }
 

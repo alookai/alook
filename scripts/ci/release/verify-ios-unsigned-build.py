@@ -25,6 +25,7 @@ EXPECTED_IPAD_ORIENTATIONS = [
     "UIInterfaceOrientationLandscapeRight",
 ]
 EXPECTED_CRASH_DATA_TYPE = "NSPrivacyCollectedDataTypeCrashData"
+EXPECTED_PERFORMANCE_DATA_TYPE = "NSPrivacyCollectedDataTypePerformanceData"
 EXPECTED_APP_FUNCTIONALITY_PURPOSE = "NSPrivacyCollectedDataTypePurposeAppFunctionality"
 
 
@@ -136,19 +137,20 @@ def verify_privacy_manifest(manifest: dict) -> None:
 
     collected = manifest.get("NSPrivacyCollectedDataTypes")
     assert isinstance(collected, list)
-    crash_entries = [
-        entry
-        for entry in collected
-        if isinstance(entry, dict)
-        and entry.get("NSPrivacyCollectedDataType") == EXPECTED_CRASH_DATA_TYPE
-    ]
-    assert len(crash_entries) == 1
-    crash_entry = crash_entries[0]
-    assert crash_entry.get("NSPrivacyCollectedDataTypeLinked") is False
-    assert crash_entry.get("NSPrivacyCollectedDataTypeTracking") is False
-    assert crash_entry.get("NSPrivacyCollectedDataTypePurposes") == [
-        EXPECTED_APP_FUNCTIONALITY_PURPOSE
-    ]
+    for expected_type in (EXPECTED_CRASH_DATA_TYPE, EXPECTED_PERFORMANCE_DATA_TYPE):
+        matching_entries = [
+            entry
+            for entry in collected
+            if isinstance(entry, dict)
+            and entry.get("NSPrivacyCollectedDataType") == expected_type
+        ]
+        assert len(matching_entries) == 1
+        entry = matching_entries[0]
+        assert entry.get("NSPrivacyCollectedDataTypeLinked") is False
+        assert entry.get("NSPrivacyCollectedDataTypeTracking") is False
+        assert entry.get("NSPrivacyCollectedDataTypePurposes") == [
+            EXPECTED_APP_FUNCTIONALITY_PURPOSE
+        ]
 
     accessed_apis = manifest.get("NSPrivacyAccessedAPITypes")
     assert isinstance(accessed_apis, list) and len(accessed_apis) > 0

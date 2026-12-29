@@ -390,6 +390,28 @@ describe("unified outbound transfer actions", () => {
     expect(mobileResult).toEqual({ status: "ok", message: "Copied" })
     expect(invoke).toHaveBeenCalledWith("mobile_share_image_copy", expect.anything(), expect.anything())
 
+    invoke.mockClear()
+    const validPngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])
+    const parameterizedPngResult = await copyImage({
+      kind: "blob",
+      blob: new Blob([validPngBytes], { type: "image/png; charset=binary" }),
+      name: "shot.png",
+    })
+    expect(parameterizedPngResult).toEqual({ status: "ok", message: "Copied" })
+    const magicBytesEmptyTypeResult = await copyImage({
+      kind: "blob",
+      blob: new Blob([validPngBytes], { type: "" }),
+      name: "shot.png",
+    })
+    expect(magicBytesEmptyTypeResult).toEqual({ status: "ok", message: "Copied" })
+    const magicBytesOctetStreamResult = await copyImage({
+      kind: "blob",
+      blob: new Blob([validPngBytes], { type: "application/octet-stream" }),
+      name: "shot.png",
+    })
+    expect(magicBytesOctetStreamResult).toEqual({ status: "ok", message: "Copied" })
+    expect(invoke).toHaveBeenCalledTimes(3)
+
     resetTransferCapabilitiesForTest()
     invoke.mockClear()
     installTauri(invoke, "Macintosh")
@@ -971,12 +993,13 @@ describe("unified outbound transfer actions", () => {
     expect(await saveToPhotos({ kind: "blob", blob: pngBlob, name: "photo.png" }))
       .toEqual({ status: "error", code: "permission_denied", message: "Allow Photos access in Settings" })
 
+    const mockPngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]), {
+      .mockResolvedValueOnce(new Response(mockPngBytes, {
         status: 200,
         headers: { "content-type": "application/pdf" },
       }))
-      .mockImplementation(() => Promise.resolve(new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]), {
+      .mockImplementation(() => Promise.resolve(new Response(mockPngBytes, {
         status: 200,
       }))))
     const owner = createApplicationOwner("viewer")

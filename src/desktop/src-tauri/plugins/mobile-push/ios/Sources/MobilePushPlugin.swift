@@ -588,6 +588,59 @@ enum MobilePushDelegateHooks {
   private static let lock = NSLock()
   private static var installedClasses = Set<String>()
   private static var retainedDelegates: [UIApplicationDelegate] = []
+  private static var launchObserver: NSObjectProtocol?
+
+  private static func currentApplicationDelegate() -> UIApplicationDelegate? {
+    guard let app = UIApplication.perform(#selector(getter: UIApplication.shared))?
+      .takeUnretainedValue() as? UIApplication
+    else { return nil }
+    return app.delegate
+  }
+
+  static func installOnLaunch(
+    notificationCenter: NotificationCenter = .default,
+    hasDelegate: () -> Bool = { MobilePushDelegateHooks.currentApplicationDelegate() != nil },
+    installHook: @escaping () -> Void = { MobilePushDelegateHooks.install() }
+  ) {
+    if hasDelegate() {
+      installHook()
+      return
+    }
+    lock.lock()
+    if launchObserver != nil {
+      lock.unlock()
+      return
+    }
+    launchObserver = notificationCenter.addObserver(
+      forName: UIApplication.didFinishLaunchingNotification,
+      object: nil,
+      queue: nil
+    ) { _ in
+      lock.lock()
+      let token = launchObserver
+      launchObserver = nil
+      lock.unlock()
+      if let token {
+        notificationCenter.removeObserver(token)
+      }
+      if Thread.isMainThread {
+        installHook()
+      } else {
+        DispatchQueue.main.sync(execute: installHook)
+      }
+    }
+    lock.unlock()
+  }
+
+  static func resetLaunchObserverForTesting(notificationCenter: NotificationCenter = .default) {
+    lock.lock()
+    let token = launchObserver
+    launchObserver = nil
+    lock.unlock()
+    if let token {
+      notificationCenter.removeObserver(token)
+    }
+  }
 
   static func install() {
     dispatchPrecondition(condition: .onQueue(.main))
@@ -1025,6 +1078,7 @@ final class MobilePushPlugin: Plugin {
 @_cdecl("alook_mobile_push_install_early_delegate")
 func installEarlyDelegate() {
   MobilePushBridge.shared.installNotificationDelegate()
+  MobilePushDelegateHooks.installOnLaunch()
 }
 
 @_cdecl("init_plugin_mobile_push")

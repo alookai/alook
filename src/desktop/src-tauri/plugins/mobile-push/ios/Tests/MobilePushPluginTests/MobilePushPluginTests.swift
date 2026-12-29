@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import UserNotifications
 @testable import tauri_plugin_mobile_push
 
@@ -443,6 +444,38 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertFalse(clobbered)
     XCTAssertTrue(applicationDelegate === replacement)
     XCTAssertEqual(retained.count, 1)
+  }
+
+  func testInstallOnLaunchHooksImmediatelyWhenDelegatePresentAndOneShotWhenDeferred() {
+    let center = NotificationCenter()
+    defer { MobilePushDelegateHooks.resetLaunchObserverForTesting(notificationCenter: center) }
+
+    var immediateCalls = 0
+    MobilePushDelegateHooks.installOnLaunch(
+      notificationCenter: center,
+      hasDelegate: { true },
+      installHook: { immediateCalls += 1 }
+    )
+    XCTAssertEqual(immediateCalls, 1)
+
+    var deferredCalls = 0
+    MobilePushDelegateHooks.installOnLaunch(
+      notificationCenter: center,
+      hasDelegate: { false },
+      installHook: { deferredCalls += 1 }
+    )
+    MobilePushDelegateHooks.installOnLaunch(
+      notificationCenter: center,
+      hasDelegate: { false },
+      installHook: { deferredCalls += 1 }
+    )
+    XCTAssertEqual(deferredCalls, 0)
+
+    center.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+    XCTAssertEqual(deferredCalls, 1)
+
+    center.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+    XCTAssertEqual(deferredCalls, 1)
   }
 
   func testSilentDismissalLedgerAndSeqFencedDeliveredFiltering() {

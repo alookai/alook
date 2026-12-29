@@ -23,6 +23,7 @@ pub const SHARE_IN_MAX_MIME_LEN: usize = 127;
 pub const SHARE_IN_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const SHARE_IN_MANIFEST_MAX_BYTES: u64 = 256 * 1024;
 const SHARE_IN_STAGING_GRACE_SECS: u64 = 30;
+const SHARE_IN_STAGING_PREFIX: &str = ".staging-";
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -416,10 +417,12 @@ fn validate_staged_batch(
     Ok((batch, manifest))
 }
 
-fn is_fresh_staging_dir(dir: &Path, now_sys: SystemTime) -> bool {
-    if fs::symlink_metadata(dir.join("manifest.json")).is_ok() {
-        return false;
-    }
+fn is_staging_dir_name(name: &str) -> bool {
+    name.strip_prefix(SHARE_IN_STAGING_PREFIX)
+        .is_some_and(|rest| valid_uuid_v4(rest) && rest == rest.to_ascii_lowercase())
+}
+
+fn is_within_staging_grace(dir: &Path, now_sys: SystemTime) -> bool {
     let Ok(modified) = fs::symlink_metadata(dir).and_then(|m| m.modified()) else {
         return false;
     };
@@ -427,6 +430,13 @@ fn is_fresh_staging_dir(dir: &Path, now_sys: SystemTime) -> bool {
         Ok(age) => age < Duration::from_secs(SHARE_IN_STAGING_GRACE_SECS),
         Err(_) => true,
     }
+}
+
+fn is_fresh_staging_dir(dir: &Path, now_sys: SystemTime) -> bool {
+    if fs::symlink_metadata(dir.join("manifest.json")).is_ok() {
+        return false;
+    }
+    is_within_staging_grace(dir, now_sys)
 }
 
 pub fn peek_oldest_valid_batch(root: &Path, now_ms: u64) -> Result<Option<ShareInBatch>, String> {
@@ -456,6 +466,12 @@ fn peek_oldest_valid_batch_at(
             let _ = fs::remove_dir_all(&path);
             continue;
         };
+        if is_staging_dir_name(&name) {
+            if !is_within_staging_grace(&path, now_sys) {
+                let _ = fs::remove_dir_all(&path);
+            }
+            continue;
+        }
         if !valid_uuid_v4(&name) || name != name.to_ascii_lowercase() {
             let _ = fs::remove_dir_all(&path);
             continue;

@@ -306,4 +306,91 @@ final class ShareIntakeCoreTests: XCTestCase {
     XCTAssertEqual(entry.width, 1)
     XCTAssertEqual(entry.height, 1)
   }
+
+  func testStagingUsesDotPrefixExcludesBackupAndRenamesAtomically() throws {
+    let root = try makeTempDir("atomic-staging")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let staleStagingDir = root.appendingPathComponent(
+      ".staging-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      isDirectory: true
+    )
+    let freshStagingDir = root.appendingPathComponent(
+      ".staging-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      isDirectory: true
+    )
+    try FileManager.default.createDirectory(at: staleStagingDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: freshStagingDir, withIntermediateDirectories: true)
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-60)],
+      ofItemAtPath: staleStagingDir.path
+    )
+    try FileManager.default.setAttributes(
+      [.modificationDate: now.addingTimeInterval(-5)],
+      ofItemAtPath: freshStagingDir.path
+    )
+
+    let batchId = "55555555-5555-4555-8555-555555555555"
+    let created = try XCTUnwrap(
+      ShareIntakeCore.createBatchDirectory(rootURL: root, batchId: batchId, now: now)
+    )
+    XCTAssertEqual(created.batchId, batchId)
+    XCTAssertEqual(created.directoryURL.lastPathComponent, ".staging-\(batchId)")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: created.directoryURL.path))
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: root.appendingPathComponent(batchId, isDirectory: true).path
+      )
+    )
+    XCTAssertFalse(FileManager.default.fileExists(atPath: staleStagingDir.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: freshStagingDir.path))
+
+    let rootExcluded = try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    let stagingExcluded = try created.directoryURL.resourceValues(
+      forKeys: [.isExcludedFromBackupKey]
+    ).isExcludedFromBackup
+    XCTAssertEqual(rootExcluded, true)
+    XCTAssertEqual(stagingExcluded, true)
+
+    let manifest = ShareIntakeCore.finalizeBatch(
+      batchId: created.batchId,
+      batchDirectory: created.directoryURL,
+      texts: ["hello"],
+      urls: [],
+      files: [],
+      skippedCount: 0,
+      nowMs: Int64(now.timeIntervalSince1970 * 1000)
+    )
+    XCTAssertNotNil(manifest)
+    let finalDir = root.appendingPathComponent(batchId, isDirectory: true)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: created.directoryURL.path))
+    XCTAssertTrue(
+      FileManager.default.fileExists(
+        atPath: finalDir.appendingPathComponent("manifest.json").path
+      )
+    )
+    let finalExcluded = try finalDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    XCTAssertEqual(finalExcluded, true)
+
+    let emptyBatchId = "66666666-6666-4666-8666-666666666666"
+    let emptyCreated = try XCTUnwrap(
+      ShareIntakeCore.createBatchDirectory(rootURL: root, batchId: emptyBatchId, now: now)
+    )
+    let emptyManifest = ShareIntakeCore.finalizeBatch(
+      batchId: emptyCreated.batchId,
+      batchDirectory: emptyCreated.directoryURL,
+      texts: ["  "],
+      urls: [],
+      files: [],
+      skippedCount: 0
+    )
+    XCTAssertNil(emptyManifest)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: emptyCreated.directoryURL.path))
+    XCTAssertFalse(
+      FileManager.default.fileExists(
+        atPath: root.appendingPathComponent(emptyBatchId, isDirectory: true).path
+      )
+    )
+  }
 }
