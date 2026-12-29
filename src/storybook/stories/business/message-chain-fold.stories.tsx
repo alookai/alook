@@ -7,6 +7,7 @@ import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageList } from "@/components/community/messages/list/message-list"
 import { MessageChainFoldRow } from "@/components/community/messages/message-chain-fold-row"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
 import { ImageLightbox } from "@/components/community/messages/media/image-lightbox"
 import { Composer } from "@/components/community/messages/composer/composer"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/components/community/messages/composer/conversation-footer-shell"
@@ -435,18 +436,28 @@ function FoldAttachmentsScene({
   )
 }
 
+const FOLDED_ATTACHMENTS_LOADERS = [
+  async () => {
+    await preloadMessageRichBlocks()
+    return {}
+  },
+]
+
 export const FoldedAttachmentsLight: Story = {
   args: STORY_ARGS,
+  loaders: FOLDED_ATTACHMENTS_LOADERS,
   render: () => <FoldAttachmentsScene paneKey="light" />,
 }
 
 export const FoldedAttachmentsDark: Story = {
   args: STORY_ARGS,
   globals: { theme: "dark" },
+  loaders: FOLDED_ATTACHMENTS_LOADERS,
   render: () => <FoldAttachmentsScene paneKey="dark" />,
 }
 
 export const FoldedAttachmentsMobile: Story = {
   args: STORY_ARGS,
+  loaders: FOLDED_ATTACHMENTS_LOADERS,
   render: () => <FoldAttachmentsScene paneKey="mobile" isMobile />,
 }

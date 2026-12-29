@@ -2380,4 +2380,49 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(detachedCalls.length).toBeGreaterThan(0)
     expect(detachedCalls.every((c) => c.defer === true)).toBe(true)
   })
+
+  it("remeasures mounted rows across the 640px breakpoint even when the scroller stays in the same 16px width bucket", () => {
+    const scopeKey = "test:breakpoint-crossing-same-width-bucket"
+    const items = makeMessageItems("bp", 4)
+    const restoreInnerWidth = stubWindowInnerWidth(820)
+    for (const item of items) {
+      rowHeightByKey.set(item.key, 120)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 120, 380)
+    }
+    scrollerSize = { width: 380, height: 640 }
+
+    const { view, getVirtualizer } = renderVirtualList({
+      items,
+      scopeKey,
+      deferWarmScrollAttach: false,
+      scrollerStyle: overflowStyle(380, 640),
+    })
+    try {
+      const virtualizer = getVirtualizer()!
+      const scroller = view.getByTestId("scroller")
+      const scrollerRo = findResizeObserver(scroller)
+      expect(scrollerRo).toBeDefined()
+
+      // First observation establishes desktop (>= 640px) breakpoint at width bucket 368 (380px).
+      triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 380, height: 640 } })
+      expect(parsePx(queryIndex(view, 1)!.style.top)).toBe(120)
+
+      // Crossing below 640px (820 -> 390) keeps the scroller in the same 16px bucket (380 -> 370 => 368)
+      // while responsive mobile styles alter row height (120 -> 148).
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+      scrollerSize = { width: 370, height: 690 }
+      for (const item of items) rowHeightByKey.set(item.key, 148)
+      triggerResizeEntry(scrollerRo!, { target: scroller, contentRect: { width: 370, height: 690 } })
+
+      expect(virtualizer.itemSizeCache.get(items[0]!.key)).toBe(148)
+      for (let i = 1; i < items.length; i += 1) {
+        const prevTop = parsePx(queryIndex(view, i - 1)!.style.top)
+        const nextTop = parsePx(queryIndex(view, i)!.style.top)
+        expect(nextTop).toBeGreaterThanOrEqual(prevTop + 148)
+      }
+    } finally {
+      restoreInnerWidth()
+      view.unmount()
+    }
+  })
 })
