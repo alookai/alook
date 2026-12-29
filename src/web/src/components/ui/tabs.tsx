@@ -29,12 +29,12 @@ function Tabs({
 }
 
 const tabsListVariants = cva(
-  "group/tabs-list inline-flex w-fit max-w-full overflow-visible items-center justify-start gap-0.5 rounded-lg bg-muted text-muted-foreground data-[orientation=vertical]:h-fit data-[orientation=vertical]:flex-col data-[orientation=vertical]:rounded-none data-[orientation=vertical]:bg-transparent data-[orientation=vertical]:p-0",
+  "group/tabs-list inline-flex w-fit max-w-full overflow-visible items-center justify-start gap-0.5 rounded-lg bg-muted p-0.5 text-muted-foreground data-[orientation=vertical]:h-fit data-[orientation=vertical]:flex-col data-[orientation=vertical]:rounded-none data-[orientation=vertical]:bg-transparent data-[orientation=vertical]:p-0",
   {
     variants: {
       size: {
-        default: "group-data-horizontal/tabs:h-8 p-0.75",
-        sm: "group-data-horizontal/tabs:h-7 p-0.5",
+        default: "group-data-horizontal/tabs:h-8",
+        sm: "group-data-horizontal/tabs:h-7",
       },
     },
     defaultVariants: {

@@ -16300,6 +16300,12 @@
       "source": "src/storybook/stories/foundations/tabs.stories.tsx"
     },
     {
+      "id": "web-foundations-tabs--sizes-and-scroll-rail-dark",
+      "title": "Web/Foundations/Tabs",
+      "name": "Sizes And Scroll Rail Dark",
+      "source": "src/storybook/stories/foundations/tabs.stories.tsx"
+    },
+    {
       "id": "web-foundations-textarea--empty",
       "title": "Web/Foundations/Textarea",
       "name": "Empty",

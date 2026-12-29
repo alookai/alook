@@ -23,6 +23,7 @@ const MATRIX_PITCH = 3.25
 const MATRIX_DOT_R = 1.16
 const MATRIX_URGENT_DOT_R = 1.2
 const MATRIX_HALO_R = +(MATRIX_DOT_R * 1.44).toFixed(2)
+const MATRIX_MORPH_HALO_R = +(MATRIX_DOT_R * 1.56).toFixed(2)
 const MATRIX_DIM = +((MATRIX_SIZE - 1) * MATRIX_PITCH + MATRIX_DOT_R * 2).toFixed(2)
 const MATRIX_CENTER = +(MATRIX_DIM / 2).toFixed(2)
 
@@ -80,7 +81,6 @@ const MATRIX_CELLS = Array.from({ length: MATRIX_SIZE * MATRIX_SIZE }, (_, index
     col,
     cx: +(col * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
     cy: +(row * MATRIX_PITCH + MATRIX_DOT_R).toFixed(2),
-    staggerDelay: `${(row + col) * 14}ms`,
     // Negative staggered delay so the 4-row emerald LED ticker sweeps left-to-right immediately on paint
     waveDelay: `${-wavePhase.toFixed(2)}s`,
   }
@@ -178,10 +178,7 @@ export function TasksRailGlyph({
         const lit = isCellLit(state, cell.row, cell.col)
         const runningTrack = isRunning && RUNNING_ROWS.has(cell.row)
         const dotVisible = runningTrack || lit
-        const cellStyle = {
-          "--led-delay": cell.staggerDelay,
-          "--wave-delay": cell.waveDelay,
-        } as CSSProperties
+        const cellStyle = { "--wave-delay": cell.waveDelay } as CSSProperties
 
         return (
           <g
@@ -210,23 +207,25 @@ export function TasksRailGlyph({
         )
       })}
 
-      {/* Hardware phosphor morph flash layer matching DotMatrixNumeral's 620ms state ignition */}
+      {/* Full-grid 7x7 phosphor fill matching DotMatrixNumeral's 620ms state transition */}
       {activeTransition && (
         <g key={activeTransition.seq} data-glyph-morph="true">
           {MATRIX_CELLS.map((cell) => {
-            const wasLit = isCellLit(activeTransition.from, cell.row, cell.col)
-            const nowLit = isCellLit(state, cell.row, cell.col)
-            if (wasLit === nowLit) return null
-            const phase = nowLit ? "ignite" : "fade"
-            return (
+            const lit = isCellLit(state, cell.row, cell.col)
+            const dotR = isBlockedByYou && lit ? MATRIX_URGENT_DOT_R : MATRIX_DOT_R
+            return lit ? (
+              <g key={cell.index}>
+                <circle data-dot-phase="halo" cx={cell.cx} cy={cell.cy} r={MATRIX_MORPH_HALO_R} fill={litFill} />
+                <circle data-dot-phase="lit" cx={cell.cx} cy={cell.cy} r={dotR} fill={litFill} />
+              </g>
+            ) : (
               <circle
                 key={cell.index}
-                data-glyph-morph-phase={phase}
+                data-dot-phase="flash"
                 cx={cell.cx}
                 cy={cell.cy}
-                r={+(MATRIX_DOT_R * (nowLit ? 1.65 : 1.15)).toFixed(2)}
+                r={MATRIX_DOT_R}
                 fill={litFill}
-                style={{ animationDelay: cell.staggerDelay }}
               />
             )
           })}
