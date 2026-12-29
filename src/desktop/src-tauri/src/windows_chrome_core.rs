@@ -18,10 +18,45 @@ impl PhysicalRect {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowsChromeGeometry {
+    pub top: f64,
+    pub caption: bool,
+    pub right_inset: f64,
+    pub supports_snap_hover: bool,
+    pub maximize_button_state: DesktopMaximizeButtonState,
+}
+
+pub fn windows_chrome_geometry(
+    is_fullscreen: bool,
+    snap_hover: bool,
+    button_state: DesktopMaximizeButtonState,
+) -> WindowsChromeGeometry {
+    if is_fullscreen {
+        WindowsChromeGeometry {
+            top: 0.0,
+            caption: false,
+            right_inset: 0.0,
+            supports_snap_hover: false,
+            maximize_button_state: DesktopMaximizeButtonState::Idle,
+        }
+    } else {
+        WindowsChromeGeometry {
+            top: WINDOWS_CAPTION_HEIGHT_LOGICAL_PX,
+            caption: true,
+            right_inset: WINDOWS_CONTROLS_RIGHT_INSET_LOGICAL_PX,
+            supports_snap_hover: snap_hover,
+            maximize_button_state: button_state,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTestZone {
     Client,
     TopResize,
+    TopLeftResize,
+    TopRightResize,
     MaximizeButton,
 }
 
@@ -86,9 +121,17 @@ pub fn classify_client_point(
         && y >= 0
         && y < top_resize_px
     {
+        let corner_px = top_resize_px.min(client_width / 2);
+        if corner_px > 0 && x < corner_px {
+            return HitTestZone::TopLeftResize;
+        }
+        if corner_px > 0 && x >= client_width - corner_px {
+            return HitTestZone::TopRightResize;
+        }
         return HitTestZone::TopResize;
     }
-    if snap_hover_enabled && maximize_rect.is_some_and(|rect| rect.contains(x, y)) {
+    if !is_fullscreen && snap_hover_enabled && maximize_rect.is_some_and(|rect| rect.contains(x, y))
+    {
         return HitTestZone::MaximizeButton;
     }
     HitTestZone::Client
@@ -260,6 +303,65 @@ mod tests {
         assert_eq!(
             classify_client_point(500, 2, 1200, 5, max_rect, false, true, true),
             HitTestZone::Client
+        );
+        assert_eq!(
+            classify_client_point(1120, 20, 1200, 5, max_rect, false, true, true),
+            HitTestZone::Client
+        );
+        assert_eq!(
+            classify_client_point(0, 0, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopLeftResize
+        );
+        assert_eq!(
+            classify_client_point(4, 4, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopLeftResize
+        );
+        assert_eq!(
+            classify_client_point(5, 2, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopResize
+        );
+        assert_eq!(
+            classify_client_point(1195, 2, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopRightResize
+        );
+        assert_eq!(
+            classify_client_point(1199, 4, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopRightResize
+        );
+        assert_eq!(
+            classify_client_point(1194, 2, 1200, 5, max_rect, false, false, true),
+            HitTestZone::TopResize
+        );
+        assert_eq!(
+            classify_client_point(0, 0, 1200, 5, max_rect, true, false, true),
+            HitTestZone::Client
+        );
+        assert_eq!(
+            classify_client_point(0, 0, 1200, 5, max_rect, false, true, true),
+            HitTestZone::Client
+        );
+    }
+
+    #[test]
+    fn windows_chrome_geometry_zeroes_fullscreen_insets_and_disables_snap_hover() {
+        let windowed = windows_chrome_geometry(false, true, DesktopMaximizeButtonState::Hover);
+        assert_eq!(windowed.top, WINDOWS_CAPTION_HEIGHT_LOGICAL_PX);
+        assert!(windowed.caption);
+        assert_eq!(windowed.right_inset, WINDOWS_CONTROLS_RIGHT_INSET_LOGICAL_PX);
+        assert!(windowed.supports_snap_hover);
+        assert_eq!(
+            windowed.maximize_button_state,
+            DesktopMaximizeButtonState::Hover
+        );
+
+        let fullscreen = windows_chrome_geometry(true, true, DesktopMaximizeButtonState::Pressed);
+        assert_eq!(fullscreen.top, 0.0);
+        assert!(!fullscreen.caption);
+        assert_eq!(fullscreen.right_inset, 0.0);
+        assert!(!fullscreen.supports_snap_hover);
+        assert_eq!(
+            fullscreen.maximize_button_state,
+            DesktopMaximizeButtonState::Idle
         );
     }
 

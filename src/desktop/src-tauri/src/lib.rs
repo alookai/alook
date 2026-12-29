@@ -582,11 +582,17 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                     }
                     tauri::WindowEvent::Resumed => {
                         webview_recovery::set_foreground(true);
+                        #[cfg(target_os = "ios")]
+                        webview_recovery::flush_deferred_recovery(app);
                         startup_log::lifecycle(true);
                         window_lifecycle::record_lifecycle(app, false);
                         share_intake_runtime::notify_if_pending(app);
                         mobile_system_notification_runtime::notify_if_pending(app);
                         mobile_handoff_link_runtime::notify_if_pending(app);
+                    }
+                    tauri::WindowEvent::Focused(true) => {
+                        #[cfg(target_os = "ios")]
+                        webview_recovery::flush_deferred_recovery(app);
                     }
                     _ => {}
                 }
@@ -621,6 +627,20 @@ pub(crate) fn finish_windows_main_creation(window: &tauri::WebviewWindow) -> tau
     windows_chrome::install_chrome(window, dark);
     commands::apply_window_theme(window, dark, None, true);
     webview_recovery::finish_native_creation(window);
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn attach_recreated_windows_main(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    webview_recovery::attach(window);
+    webview_recovery::set_foreground(window.is_focused().unwrap_or(false));
+    zoom::apply_restored(window)?;
+    let dark = window
+        .theme()
+        .map(|theme| theme == tauri::Theme::Dark)
+        .unwrap_or(false);
+    windows_chrome::install_chrome(window, dark);
+    commands::apply_window_theme(window, dark, None, true);
     Ok(())
 }
 

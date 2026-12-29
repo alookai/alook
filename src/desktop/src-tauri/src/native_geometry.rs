@@ -147,15 +147,28 @@ pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometryS
                     let is_fullscreen = target.is_fullscreen().unwrap_or(false);
                     let is_maximized = target.is_maximized().unwrap_or(false);
                     #[cfg(windows)]
-                    let (top, caption, chrome_mode, right_inset, supports_snap_hover, maximize_button_state) = {
-                        let (snap_hover, button_state) = crate::windows_chrome::snapshot_snap_state();
-                        (
-                            crate::windows_chrome_core::WINDOWS_CAPTION_HEIGHT_LOGICAL_PX,
-                            true,
-                            DesktopChromeMode::IntegratedRightControls,
-                            crate::windows_chrome_core::WINDOWS_CONTROLS_RIGHT_INSET_LOGICAL_PX,
+                    let (
+                        top,
+                        caption,
+                        chrome_mode,
+                        right_inset,
+                        supports_snap_hover,
+                        maximize_button_state,
+                    ) = {
+                        let (snap_hover, button_state) =
+                            crate::windows_chrome::snapshot_snap_state();
+                        let chrome = crate::windows_chrome_core::windows_chrome_geometry(
+                            is_fullscreen,
                             snap_hover,
                             button_state,
+                        );
+                        (
+                            chrome.top,
+                            chrome.caption,
+                            DesktopChromeMode::IntegratedRightControls,
+                            chrome.right_inset,
+                            chrome.supports_snap_hover,
+                            chrome.maximize_button_state,
                         )
                     };
                     #[cfg(not(windows))]

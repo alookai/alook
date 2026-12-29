@@ -19,6 +19,8 @@ pub const RESET_WEB_CACHE_MENU_ID: &str = "reset-web-cache";
 pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
 
 const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
+const RETRY_MARKER_SEPARATOR: &str = "\tretry=";
+const MAX_INSTALL_STAMP_RETRIES: u8 = 3;
 const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
 const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
 const UNLOAD_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -61,11 +63,57 @@ fn current_install_stamp(version: &str) -> String {
     format_install_stamp(version, mtime)
 }
 
-fn install_stamp_needs_clear(path: &Path, current_stamp: &str) -> bool {
-    match fs::read_to_string(path) {
-        Ok(stored) => stored.trim() != current_stamp,
-        Err(_) => true,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallStampState {
+    Completed,
+    NeedsClear { prior_attempts: u8 },
+    Exhausted,
+}
+
+fn format_retry_stamp(current_stamp: &str, attempts: u8) -> String {
+    format!("{current_stamp}{RETRY_MARKER_SEPARATOR}{attempts}")
+}
+
+fn evaluate_install_stamp(
+    stored: Option<&str>,
+    current_stamp: &str,
+    max_retries: u8,
+) -> InstallStampState {
+    let Some(trimmed) = stored.map(str::trim) else {
+        return InstallStampState::NeedsClear { prior_attempts: 0 };
+    };
+    if trimmed == current_stamp {
+        return InstallStampState::Completed;
     }
+    if let Some(attempts) = trimmed
+        .strip_prefix(current_stamp)
+        .and_then(|rest| rest.strip_prefix(RETRY_MARKER_SEPARATOR))
+        .and_then(|value| value.parse::<u8>().ok())
+    {
+        if attempts >= max_retries {
+            return InstallStampState::Exhausted;
+        }
+        return InstallStampState::NeedsClear {
+            prior_attempts: attempts,
+        };
+    }
+    InstallStampState::NeedsClear { prior_attempts: 0 }
+}
+
+fn next_stamp_payload(
+    current_stamp: &str,
+    prior_attempts: u8,
+    result: Result<(), ()>,
+) -> String {
+    match result {
+        Ok(()) => current_stamp.to_string(),
+        Err(()) => format_retry_stamp(current_stamp, prior_attempts.saturating_add(1)),
+    }
+}
+
+fn install_stamp_state(path: &Path, current_stamp: &str) -> InstallStampState {
+    let stored = fs::read_to_string(path).ok();
+    evaluate_install_stamp(stored.as_deref(), current_stamp, MAX_INSTALL_STAMP_RETRIES)
 }
 
 fn persist_install_stamp(path: &Path, stamp: &str) {
@@ -82,14 +130,22 @@ fn persist_install_stamp(path: &Path, stamp: &str) {
     let _ = fs::write(path, stamp);
 }
 
-fn pending_install_stamp(handle: &AppHandle) -> Option<(PathBuf, String)> {
+fn current_stamp_path_and_value(handle: &AppHandle) -> Option<(PathBuf, String)> {
     let path = handle
         .path()
         .app_config_dir()
         .ok()?
         .join(INSTALL_STAMP_FILE);
     let stamp = current_install_stamp(&handle.package_info().version.to_string());
-    install_stamp_needs_clear(&path, &stamp).then_some((path, stamp))
+    Some((path, stamp))
+}
+
+fn pending_install_stamp(handle: &AppHandle) -> Option<(PathBuf, String, u8)> {
+    let (path, stamp) = current_stamp_path_and_value(handle)?;
+    match install_stamp_state(&path, &stamp) {
+        InstallStampState::NeedsClear { prior_attempts } => Some((path, stamp, prior_attempts)),
+        InstallStampState::Completed | InstallStampState::Exhausted => None,
+    }
 }
 
 fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
@@ -121,12 +177,14 @@ fn should_proceed_initial_navigation(startup_abandoned: bool, current_url: Optio
     !startup_abandoned && current_url.is_some_and(is_bootstrap_url)
 }
 
-fn run_once(done: impl FnOnce() + Send + 'static) -> impl Fn() + Clone + Send + Sync + 'static {
+fn run_once<T: Send + 'static>(
+    done: impl FnOnce(T) + Send + 'static,
+) -> impl Fn(T) + Clone + Send + Sync + 'static {
     let slot = Arc::new(Mutex::new(Some(done)));
-    move || {
+    move |value| {
         let callback = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(callback) = callback {
-            callback();
+            callback(value);
         }
     }
 }
@@ -134,7 +192,7 @@ fn run_once(done: impl FnOnce() + Send + 'static) -> impl Fn() + Clone + Send + 
 fn clear_web_cache_with_timeout(
     window: &WebviewWindow,
     timeout: Duration,
-    on_done: impl FnOnce() + Send + 'static,
+    on_done: impl FnOnce(Result<(), ()>) + Send + 'static,
 ) {
     let completed = Arc::new(AtomicBool::new(false));
     let finish = run_once(on_done);
@@ -152,7 +210,7 @@ fn clear_web_cache_with_timeout(
                 None,
                 None,
             );
-            finish_timeout();
+            finish_timeout(Err(()));
         }
     });
 
@@ -162,9 +220,25 @@ fn clear_web_cache_with_timeout(
     let completed_err = Arc::clone(&completed);
     let completed_dispatch_err = Arc::clone(&completed);
     if let Err(error) = window.with_webview(move |platform| {
-        let mark_done = move || {
-            completed_ok.store(true, Ordering::Release);
-            finish_ok();
+        let mark_done = move |result: Result<(), String>| {
+            if !completed_ok.swap(true, Ordering::AcqRel) {
+                match result {
+                    Ok(()) => finish_ok(Ok(())),
+                    Err(clear_error) => {
+                        eprintln!("selective web cache clear failed: {clear_error}");
+                        crate::native_telemetry::report_non_fatal(
+                            "native_boot_failed",
+                            "cache_reset",
+                            "CacheResetError",
+                            "cache_reset_error",
+                            &clear_error,
+                            None,
+                            None,
+                        );
+                        finish_ok(Err(()));
+                    }
+                }
+            }
         };
         if let Err(clear_error) = clear_platform_web_cache(platform, mark_done) {
             eprintln!("selective web cache clear unavailable: {clear_error}");
@@ -179,7 +253,7 @@ fn clear_web_cache_with_timeout(
                     None,
                 );
                 tauri::async_runtime::spawn(async move {
-                    finish_err();
+                    finish_err(Err(()));
                 });
             }
         }
@@ -196,7 +270,7 @@ fn clear_web_cache_with_timeout(
                 None,
             );
             tauri::async_runtime::spawn(async move {
-                finish();
+                finish(Err(()));
             });
         }
     }
@@ -206,7 +280,8 @@ pub(super) fn run_before_initial_navigation(
     window: &WebviewWindow,
     proceed: impl FnOnce(WebviewWindow) + Send + 'static,
 ) {
-    let Some((stamp_path, stamp)) = pending_install_stamp(window.app_handle()) else {
+    let Some((stamp_path, stamp, prior_attempts)) = pending_install_stamp(window.app_handle())
+    else {
         proceed(window.clone());
         return;
     };
@@ -215,8 +290,20 @@ pub(super) fn run_before_initial_navigation(
     };
     let app = window.app_handle().clone();
     let target_window = window.clone();
-    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move || {
-        persist_install_stamp(&stamp_path, &stamp);
+    clear_web_cache_with_timeout(window, STARTUP_CLEAR_TIMEOUT, move |result| {
+        let payload = next_stamp_payload(&stamp, prior_attempts, result);
+        persist_install_stamp(&stamp_path, &payload);
+        if result.is_err() && prior_attempts.saturating_add(1) >= MAX_INSTALL_STAMP_RETRIES {
+            crate::native_telemetry::report_non_fatal(
+                "native_boot_failed",
+                "cache_reset",
+                "CacheResetRetriesExhausted",
+                "cache_reset_retries_exhausted",
+                "Selective web cache clear exhausted startup retries",
+                None,
+                Some(u32::from(MAX_INSTALL_STAMP_RETRIES)),
+            );
+        }
         let dispatch_window = target_window.clone();
         if app
             .run_on_main_thread(move || {
@@ -293,20 +380,32 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
                 .run_on_main_thread(move || {
                     let nav_app = clear_app.clone();
                     let nav_window = clear_window.clone();
-                    clear_web_cache_with_timeout(&clear_window, MANUAL_CLEAR_TIMEOUT, move || {
-                        let _ = nav_app.run_on_main_thread(move || {
-                            let _guard = guard;
-                            let result =
-                                if should_use_reload(nav_window.url().ok().as_ref(), &target) {
+                    clear_web_cache_with_timeout(
+                        &clear_window,
+                        MANUAL_CLEAR_TIMEOUT,
+                        move |result| {
+                            if result.is_ok() {
+                                if let Some((path, stamp)) = current_stamp_path_and_value(&nav_app)
+                                {
+                                    persist_install_stamp(&path, &stamp);
+                                }
+                            }
+                            let _ = nav_app.run_on_main_thread(move || {
+                                let _guard = guard;
+                                let result = if should_use_reload(
+                                    nav_window.url().ok().as_ref(),
+                                    &target,
+                                ) {
                                     nav_window.reload()
                                 } else {
                                     nav_window.navigate(target)
                                 };
-                            if let Err(error) = result {
-                                eprintln!("reset web cache reload failed: {error}");
-                            }
-                        });
-                    });
+                                if let Err(error) = result {
+                                    eprintln!("reset web cache reload failed: {error}");
+                                }
+                            });
+                        },
+                    );
                 })
                 .is_err()
             {
@@ -319,7 +418,7 @@ pub fn reset_web_cache_and_reload(handle: &AppHandle) {
 #[cfg(target_os = "windows")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl Fn() + Send + Sync + 'static,
+    on_done: impl Fn(Result<(), String>) + Send + Sync + 'static,
 ) -> Result<(), String> {
     use webview2_com::{
         ClearBrowsingDataCompletedHandler,
@@ -340,10 +439,7 @@ fn clear_platform_web_cache(
         | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE
         | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE;
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-        if let Err(error) = result {
-            eprintln!("windows web cache clear failed: {error}");
-        }
-        on_done();
+        on_done(result.map_err(|error| error.to_string()));
         Ok(())
     }));
     unsafe { profile2.ClearBrowsingData(kinds, &handler) }.map_err(|e| e.to_string())
@@ -352,7 +448,7 @@ fn clear_platform_web_cache(
 #[cfg(target_os = "macos")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl Fn() + Send + Sync + 'static,
+    on_done: impl Fn(Result<(), String>) + Send + Sync + 'static,
 ) -> Result<(), String> {
     use block2::RcBlock;
     use objc2_foundation::{NSDate, NSSet};
@@ -376,7 +472,7 @@ fn clear_platform_web_cache(
         ])
     };
     let epoch = NSDate::distantPast();
-    let handler = RcBlock::new(on_done);
+    let handler = RcBlock::new(move || on_done(Ok(())));
     unsafe {
         store.removeDataOfTypes_modifiedSince_completionHandler(&types, &epoch, &handler);
     }
@@ -386,7 +482,7 @@ fn clear_platform_web_cache(
 #[cfg(target_os = "linux")]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
-    on_done: impl Fn() + Send + Sync + 'static,
+    on_done: impl Fn(Result<(), String>) + Send + Sync + 'static,
 ) -> Result<(), String> {
     use webkit2gtk::{gio, glib, WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
 
@@ -404,10 +500,7 @@ fn clear_platform_web_cache(
         glib::TimeSpan::from_seconds(0),
         None::<&gio::Cancellable>,
         move |result| {
-            if let Err(error) = result {
-                eprintln!("linux web cache clear failed: {error}");
-            }
-            on_done();
+            on_done(result.map_err(|error| error.to_string()));
         },
     );
     Ok(())
@@ -433,22 +526,80 @@ mod tests {
         let stamp_path = dir.join(INSTALL_STAMP_FILE);
 
         let initial = format_install_stamp("0.1.108", Some(100));
-        assert!(install_stamp_needs_clear(&stamp_path, &initial));
+        assert_eq!(
+            install_stamp_state(&stamp_path, &initial),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
 
         persist_install_stamp(&stamp_path, &initial);
-        assert!(!install_stamp_needs_clear(&stamp_path, &initial));
-        assert!(install_stamp_needs_clear(
-            &stamp_path,
-            &format_install_stamp("0.1.109", Some(100)),
+        assert_eq!(
+            install_stamp_state(&stamp_path, &initial),
+            InstallStampState::Completed
+        );
+        assert_eq!(
+            install_stamp_state(&stamp_path, &format_install_stamp("0.1.109", Some(100))),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
+        assert_eq!(
+            install_stamp_state(&stamp_path, &format_install_stamp("0.1.108", Some(200))),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
+        assert_eq!(
+            install_stamp_state(&stamp_path, &format_install_stamp("0.1.108", None)),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_stamp_writes_clean_only_on_ok_and_bounds_retries_per_build() {
+        let dir = std::env::temp_dir().join(format!(
+            "alook-cache-stamp-retry-test-{}",
+            std::process::id()
         ));
-        assert!(install_stamp_needs_clear(
-            &stamp_path,
-            &format_install_stamp("0.1.108", Some(200)),
-        ));
-        assert!(install_stamp_needs_clear(
-            &stamp_path,
-            &format_install_stamp("0.1.108", None),
-        ));
+        let _ = fs::remove_dir_all(&dir);
+        let stamp_path = dir.join(INSTALL_STAMP_FILE);
+        let stamp = format_install_stamp("26.12.2804", Some(1_700_000_123));
+
+        for expected_prior in 0..MAX_INSTALL_STAMP_RETRIES {
+            assert_eq!(
+                install_stamp_state(&stamp_path, &stamp),
+                InstallStampState::NeedsClear {
+                    prior_attempts: expected_prior
+                }
+            );
+            let retry_payload = next_stamp_payload(&stamp, expected_prior, Err(()));
+            persist_install_stamp(&stamp_path, &retry_payload);
+        }
+
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp),
+            InstallStampState::Exhausted
+        );
+
+        // A newer build stamp resets retries cleanly.
+        let newer = format_install_stamp("26.12.2805", Some(1_700_000_200));
+        assert_eq!(
+            install_stamp_state(&stamp_path, &newer),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
+
+        // Corrupt retry suffix falls back to fresh attempt rather than skipping.
+        persist_install_stamp(&stamp_path, &format!("{stamp}{RETRY_MARKER_SEPARATOR}nan"));
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
+
+        // Succeeding persists the plain clean stamp, healing any retry state.
+        let clean_payload = next_stamp_payload(&stamp, 2, Ok(()));
+        assert_eq!(clean_payload, stamp);
+        persist_install_stamp(&stamp_path, &clean_payload);
+        assert_eq!(
+            install_stamp_state(&stamp_path, &stamp),
+            InstallStampState::Completed
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -511,13 +662,14 @@ mod tests {
     fn run_once_executes_callback_at_most_once_across_clones() {
         let calls = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&calls);
-        let trigger = run_once(move || {
+        let trigger = run_once(move |result: Result<(), ()>| {
+            assert!(result.is_ok());
             counter.fetch_add(1, Ordering::SeqCst);
         });
         let clone = trigger.clone();
-        trigger();
-        clone();
-        trigger();
+        trigger(Ok(()));
+        clone(Err(()));
+        trigger(Err(()));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 

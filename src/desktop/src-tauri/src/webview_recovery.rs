@@ -49,12 +49,22 @@ static RECOVERY_ATTEMPT: AtomicU64 = AtomicU64::new(0);
 static STARTUP: StartupRendezvous =
     StartupRendezvous::new(!cfg!(any(windows, target_os = "ios")));
 static CRASH_RECOVERY: OnceLock<Mutex<CrashRecoveryState>> = OnceLock::new();
+#[cfg(windows)]
+static WINDOWS_MAIN_RECREATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 #[cfg(any(not(target_os = "android"), test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CrashRecoveryAction {
     Reload(Url),
     Recovery(Url),
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BrowserRecoveryAction {
+    Recreate(Url),
+    RecreateRecovery(Url),
+    Exhausted,
 }
 
 #[derive(Default)]
@@ -64,13 +74,43 @@ struct CrashRecoveryState {
     consecutive_crashes: u32,
     #[cfg(any(not(target_os = "android"), test))]
     last_crash_at: Option<Instant>,
+    #[cfg(any(windows, test))]
+    browser_exits: u32,
+    #[cfg(any(windows, test))]
+    last_browser_exit_at: Option<Instant>,
+    #[cfg(any(target_os = "ios", test))]
+    deferred_reload_target: Option<Url>,
 }
 
 impl CrashRecoveryState {
     fn record_allowed_url(&mut self, url: &Url) {
         if !is_recovery_url(url) {
             self.last_allowed_url = Some(url.clone());
+            #[cfg(any(target_os = "ios", test))]
+            {
+                self.deferred_reload_target = None;
+            }
         }
+    }
+
+    #[cfg(any(not(target_os = "android"), test))]
+    fn resolve_recovery_target(
+        &self,
+        current_url: Option<&str>,
+        development: bool,
+        http_transport: bool,
+    ) -> Url {
+        let fallback = Url::parse(crate::app_origin::app_target(development))
+            .expect("default target URL must parse");
+        current_url
+            .and_then(|value| Url::parse(value).ok())
+            .filter(|url| {
+                !is_recovery_url(url)
+                    && navigation_allowed_with_transports(url, development, false, http_transport)
+                    && !crate::native_command_guard::is_denied_content_path(url.path())
+            })
+            .or_else(|| self.last_allowed_url.clone())
+            .unwrap_or(fallback)
     }
 
     #[cfg(any(not(target_os = "android"), test))]
@@ -81,17 +121,11 @@ impl CrashRecoveryState {
         development: bool,
         http_transport: bool,
     ) -> CrashRecoveryAction {
-        let fallback = Url::parse(crate::app_origin::app_target(development))
-            .expect("default target URL must parse");
-        let target = current_url
-            .and_then(|value| Url::parse(value).ok())
-            .filter(|url| {
-                !is_recovery_url(url)
-                    && navigation_allowed_with_transports(url, development, false, http_transport)
-                    && !crate::native_command_guard::is_denied_content_path(url.path())
-            })
-            .or_else(|| self.last_allowed_url.clone())
-            .unwrap_or(fallback);
+        #[cfg(any(target_os = "ios", test))]
+        {
+            self.deferred_reload_target = None;
+        }
+        let target = self.resolve_recovery_target(current_url, development, http_transport);
 
         if self
             .last_crash_at
@@ -111,6 +145,102 @@ impl CrashRecoveryState {
             CrashRecoveryAction::Recovery(recovery)
         }
     }
+
+    #[cfg(any(windows, test))]
+    fn on_browser_process_exited(
+        &mut self,
+        now: Instant,
+        current_url: Option<&str>,
+        development: bool,
+    ) -> (BrowserRecoveryAction, u32) {
+        let target = self.resolve_recovery_target(current_url, development, true);
+        if self
+            .last_browser_exit_at
+            .is_some_and(|previous| now.saturating_duration_since(previous) <= CRASH_LOOP_WINDOW)
+        {
+            self.browser_exits = self.browser_exits.saturating_add(1);
+        } else {
+            self.browser_exits = 1;
+        }
+        self.last_browser_exit_at = Some(now);
+        let action = match self.browser_exits {
+            1 => BrowserRecoveryAction::Recreate(target),
+            2 => {
+                let recovery = recovery_url_for_reason(target.as_str(), true, Some("crash"))
+                    .unwrap_or_else(initialization_error_url);
+                BrowserRecoveryAction::RecreateRecovery(recovery)
+            }
+            _ => BrowserRecoveryAction::Exhausted,
+        };
+        (action, self.browser_exits)
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn defer_background_termination(
+        &mut self,
+        current_url: Option<&str>,
+        development: bool,
+    ) -> Url {
+        let target = self.resolve_recovery_target(current_url, development, false);
+        self.deferred_reload_target = Some(target.clone());
+        target
+    }
+
+    #[cfg(any(target_os = "ios", test))]
+    fn take_deferred_reload(&mut self) -> Option<Url> {
+        self.deferred_reload_target.take()
+    }
+}
+
+#[cfg(any(windows, test))]
+fn handle_browser_process_exited_with(
+    state: &mut CrashRecoveryState,
+    taint: &crate::native_command_guard::MainWindowTaint,
+    now: Instant,
+    current_url: Option<&str>,
+    development: bool,
+) -> (BrowserRecoveryAction, u32) {
+    let (action, count) = state.on_browser_process_exited(now, current_url, development);
+    if matches!(action, BrowserRecoveryAction::Recreate(_)) {
+        taint.clear();
+    }
+    (action, count)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn flush_deferred_reload_with(
+    state: &mut CrashRecoveryState,
+    taint: &crate::native_command_guard::MainWindowTaint,
+    is_background: bool,
+) -> Option<Url> {
+    if is_background {
+        return None;
+    }
+    let target = state.take_deferred_reload()?;
+    taint.clear();
+    Some(target)
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn flush_deferred_recovery(app: &tauri::AppHandle) {
+    let is_bg = unsafe { platform::ios_application_is_background() };
+    let target = {
+        let mut state = crash_recovery_state();
+        flush_deferred_reload_with(
+            &mut state,
+            crate::native_command_guard::main_window_taint(),
+            is_bg,
+        )
+    };
+    let Some(target) = target else {
+        return;
+    };
+    let owner = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = owner.get_webview_window("main") {
+            let _ = window.navigate(target);
+        }
+    });
 }
 
 fn crash_recovery_state() -> std::sync::MutexGuard<'static, CrashRecoveryState> {
@@ -1051,7 +1181,9 @@ pub fn attach(window: &tauri::WebviewWindow) {
 
     let startup_window = window.clone();
     let error_window = window.clone();
-    if let Err(error) = window.with_webview(move |webview| match platform::attach(webview) {
+    let attach_app = window.app_handle().clone();
+    if let Err(error) =
+        window.with_webview(move |webview| match platform::attach(webview, attach_app) {
         Ok(()) => {
             crate::startup_log::mark(crate::startup_log::Phase::HooksReady);
 
@@ -1384,7 +1516,10 @@ mod platform {
     }
     static HOOKS: OnceLock<Hooks> = OnceLock::new();
 
-    pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
+    pub fn attach(
+        platform: tauri::webview::PlatformWebview,
+        _app: tauri::AppHandle,
+    ) -> Result<(), String> {
         let webview = unsafe { webview_object(platform.inner()) };
         let delegate: *mut AnyObject = unsafe { msg_send![webview, navigationDelegate] };
         let delegate = unsafe { delegate.as_ref() }
@@ -1601,6 +1736,22 @@ mod platform {
         }));
     }
 
+    #[cfg(target_os = "ios")]
+    const UI_APPLICATION_STATE_BACKGROUND: isize = 2;
+
+    #[cfg(target_os = "ios")]
+    pub(super) unsafe fn ios_application_is_background() -> bool {
+        let Some(class) = AnyClass::get(c"UIApplication") else {
+            return false;
+        };
+        let app: *mut AnyObject = msg_send![class, sharedApplication];
+        if app.is_null() {
+            return false;
+        }
+        let state: isize = msg_send![app, applicationState];
+        state == UI_APPLICATION_STATE_BACKGROUND
+    }
+
     unsafe fn handle_process_termination(webview: &AnyObject) {
         if objc_getAssociatedObject(webview, marker_key()).is_null() {
             return;
@@ -1610,6 +1761,14 @@ mod platform {
             url.and_then(|value| value.absoluteString())
                 .map(|value| value.to_string())
         };
+        #[cfg(target_os = "ios")]
+        if ios_application_is_background() {
+            super::crash_recovery_state().defer_background_termination(
+                current_url.as_deref(),
+                crate::app_origin::is_dev_mode(),
+            );
+            return;
+        }
         let target = match handle_process_terminated(
             current_url.as_deref(),
             crate::app_origin::is_dev_mode(),
@@ -1730,7 +1889,10 @@ mod platform {
 
 #[cfg(target_os = "android")]
 mod platform {
-    pub fn attach(_platform: tauri::webview::PlatformWebview) -> Result<(), String> {
+    pub fn attach(
+        _platform: tauri::webview::PlatformWebview,
+        _app: tauri::AppHandle,
+    ) -> Result<(), String> {
         Ok(())
     }
 }
@@ -1746,7 +1908,10 @@ mod platform {
         ProcessFailureKind,
     };
 
-    pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
+    pub fn attach(
+        platform: tauri::webview::PlatformWebview,
+        _app: tauri::AppHandle,
+    ) -> Result<(), String> {
         let webview = platform.inner();
         let tls_owner = Rc::new(RefCell::new(None::<String>));
         let generic_tls_owner = Rc::clone(&tls_owner);
@@ -1890,11 +2055,174 @@ mod platform {
     use windows::core::{BOOL, PWSTR};
 
     use super::{
-        handle_process_terminated, recovery_url, windows_recovers, CrashRecoveryAction,
-        ProcessFailureKind,
+        crash_recovery_state, handle_browser_process_exited_with, handle_process_terminated,
+        recovery_url, windows_recovers, BrowserRecoveryAction, CrashRecoveryAction,
+        ProcessFailureKind, Url, WINDOWS_MAIN_RECREATE_IN_PROGRESS,
     };
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-    pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
+    struct RecreateMainGuard;
+
+    impl Drop for RecreateMainGuard {
+        fn drop(&mut self) {
+            WINDOWS_MAIN_RECREATE_IN_PROGRESS.store(false, Ordering::Release);
+        }
+    }
+
+    struct KeeperWindowGuard(Option<WebviewWindow>);
+
+    impl Drop for KeeperWindowGuard {
+        fn drop(&mut self) {
+            if let Some(window) = self.0.take() {
+                let _ = window.destroy();
+            }
+        }
+    }
+
+    fn recover_browser_process_exit(app: AppHandle) {
+        if WINDOWS_MAIN_RECREATE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let guard = RecreateMainGuard;
+        let (action, exits) = {
+            let mut state = crash_recovery_state();
+            handle_browser_process_exited_with(
+                &mut state,
+                crate::native_command_guard::main_window_taint(),
+                Instant::now(),
+                None,
+                crate::app_origin::is_dev_mode(),
+            )
+        };
+        let code = match &action {
+            BrowserRecoveryAction::Recreate(_) => "webview2_browser_process_exited",
+            BrowserRecoveryAction::RecreateRecovery(_) => "webview2_browser_process_crash_loop",
+            BrowserRecoveryAction::Exhausted => "webview2_browser_process_exhausted",
+        };
+        crate::native_telemetry::report_non_fatal(
+            "webview_terminated",
+            "webview_recovery",
+            "WebView2BrowserProcessExited",
+            code,
+            "WebView2 browser process exited unexpectedly",
+            None,
+            Some(exits),
+        );
+        let target_url = match action {
+            BrowserRecoveryAction::Recreate(url)
+            | BrowserRecoveryAction::RecreateRecovery(url) => url,
+            BrowserRecoveryAction::Exhausted => {
+                drop(guard);
+                let owner = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    crate::commands::show_startup_initialization_error(&owner);
+                });
+                return;
+            }
+        };
+        let owner = app.clone();
+        if app
+            .run_on_main_thread(move || {
+                // Clear dead environment first, then keep a hidden window alive during rebuild.
+                crate::windows_startup::clear_cached_environment();
+                let blank = WebviewUrl::External(Url::parse("about:blank").expect("blank url"));
+                let keeper = KeeperWindowGuard(
+                    WebviewWindowBuilder::new(&owner, "recovery-keeper", blank)
+                        .visible(false)
+                        .skip_taskbar(true)
+                        .decorations(false)
+                        .inner_size(1.0, 1.0)
+                        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                        .build()
+                        .ok(),
+                );
+                let (saved_pos, saved_size, was_maximized, was_visible) = owner
+                    .get_webview_window("main")
+                    .map(|old| {
+                        let state = (
+                            old.outer_position().ok(),
+                            old.inner_size().ok(),
+                            old.is_maximized().unwrap_or(false),
+                            old.is_visible().unwrap_or(true),
+                        );
+                        let _ = old.destroy();
+                        state
+                    })
+                    .unwrap_or((None, None, false, true));
+                let rebuild_app = owner.clone();
+                tauri::async_runtime::spawn(async move {
+                    for _ in 0..20 {
+                        if rebuild_app.get_webview_window("main").is_none() {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                    let main_app = rebuild_app.clone();
+                    if rebuild_app
+                        .run_on_main_thread(move || {
+                            let _guard = guard;
+                            let _keeper = keeper;
+                            if main_app.get_webview_window("main").is_some() {
+                                return;
+                            }
+                            let Some(mut config) = main_app
+                                .config()
+                                .app
+                                .windows
+                                .iter()
+                                .find(|w| w.label == "main")
+                                .cloned()
+                            else {
+                                crate::commands::show_startup_initialization_error(&main_app);
+                                return;
+                            };
+                            crate::windows_chrome::apply_frameless_config(&mut config);
+                            config.url = WebviewUrl::External(target_url);
+                            config.visible = was_visible;
+                            let built = WebviewWindowBuilder::from_config(&main_app, &config)
+                                .and_then(|b| {
+                                    b.on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                                        .build()
+                                });
+                            let Ok(window) = built else {
+                                crate::commands::show_startup_initialization_error(&main_app);
+                                return;
+                            };
+                            if was_maximized {
+                                let _ = window.maximize();
+                            } else {
+                                if let Some(size) = saved_size {
+                                    let _ = window.set_size(size);
+                                }
+                                if let Some(pos) = saved_pos {
+                                    let _ = window.set_position(pos);
+                                }
+                            }
+                            if crate::attach_recreated_windows_main(&window).is_err() {
+                                crate::commands::show_startup_initialization_error(&main_app);
+                            }
+                        })
+                        .is_err()
+                    {
+                        crate::commands::show_startup_initialization_error(&rebuild_app);
+                    }
+                });
+            })
+            .is_err()
+        {
+            crate::commands::show_startup_initialization_error(&app);
+        }
+    }
+
+    pub fn attach(
+        platform: tauri::webview::PlatformWebview,
+        app: AppHandle,
+    ) -> Result<(), String> {
         let webview =
             unsafe { platform.controller().CoreWebView2() }.map_err(|error| error.to_string())?;
         let settings = unsafe { webview.Settings() }.map_err(|error| error.to_string())?;
@@ -1965,6 +2293,7 @@ mod platform {
         unsafe { webview.add_NavigationCompleted(&handler, &mut token) }
             .map_err(|error| error.to_string())?;
 
+        let process_failed_app = app.clone();
         let process_failed_handler =
             ProcessFailedEventHandler::create(Box::new(move |sender, args| {
                 let (Some(sender), Some(args)) = (sender, args) else {
@@ -1973,15 +2302,7 @@ mod platform {
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
                 unsafe { args.ProcessFailedKind(&mut kind) }?;
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
-                    crate::native_telemetry::report_non_fatal(
-                        "webview_terminated",
-                        "webview_recovery",
-                        "WebView2BrowserProcessExited",
-                        "webview2_browser_process_exited",
-                        "WebView2 browser process exited unexpectedly",
-                        None,
-                        None,
-                    );
+                    recover_browser_process_exit(process_failed_app.clone());
                     return Ok(());
                 }
                 if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
@@ -4220,6 +4541,106 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         );
         assert_eq!(exited, CrashRecoveryAction::Reload(app_url));
         assert!(!taint.is_tainted());
+    }
+
+    #[test]
+    fn windows_browser_process_exit_escalates_and_resets_after_window() {
+        let mut state = CrashRecoveryState::default();
+        let taint = crate::native_command_guard::MainWindowTaint::new();
+        let room = Url::parse("https://alook.ai/c/room").unwrap();
+        let preview =
+            Url::parse("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html")
+                .unwrap();
+        state.record_allowed_url(&room);
+        taint.observe_page_load(&preview, false);
+        assert!(taint.is_tainted());
+
+        let t0 = Instant::now();
+        let (first, count1) =
+            handle_browser_process_exited_with(&mut state, &taint, t0, None, false);
+        assert_eq!(count1, 1);
+        assert_eq!(first, BrowserRecoveryAction::Recreate(room.clone()));
+        assert!(!taint.is_tainted());
+
+        let (second, count2) = handle_browser_process_exited_with(
+            &mut state,
+            &taint,
+            t0 + Duration::from_secs(5),
+            None,
+            false,
+        );
+        assert_eq!(count2, 2);
+        match second {
+            BrowserRecoveryAction::RecreateRecovery(url) => {
+                assert_eq!(url.scheme(), "http");
+                assert_eq!(url.host_str(), Some(HOST));
+                assert_eq!(url.path(), RECOVERY_PATH);
+                assert!(url.fragment().unwrap_or_default().contains("reason=crash"));
+            }
+            other => panic!("expected recreate recovery, got {other:?}"),
+        }
+
+        let (third, count3) = handle_browser_process_exited_with(
+            &mut state,
+            &taint,
+            t0 + Duration::from_secs(10),
+            None,
+            false,
+        );
+        assert_eq!(count3, 3);
+        assert_eq!(third, BrowserRecoveryAction::Exhausted);
+
+        let (after_window, count4) = handle_browser_process_exited_with(
+            &mut state,
+            &taint,
+            t0 + Duration::from_secs(10) + CRASH_LOOP_WINDOW + Duration::from_secs(1),
+            None,
+            false,
+        );
+        assert_eq!(count4, 1);
+        assert_eq!(after_window, BrowserRecoveryAction::Recreate(room));
+    }
+
+    #[test]
+    fn ios_background_termination_defers_without_crash_escalation_and_flushes_on_resume() {
+        let mut state = CrashRecoveryState::default();
+        let taint = crate::native_command_guard::MainWindowTaint::new();
+        let room = Url::parse("https://alook.ai/c/room").unwrap();
+        let preview =
+            Url::parse("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html")
+                .unwrap();
+        state.record_allowed_url(&room);
+        taint.observe_page_load(&preview, false);
+
+        // Multiple background terminations coalesce and never increment foreground crash count.
+        let deferred1 = state.defer_background_termination(Some(room.as_str()), false);
+        let deferred2 = state.defer_background_termination(Some("https://evil.invalid/x"), false);
+        assert_eq!(deferred1, room);
+        assert_eq!(deferred2, room);
+        assert_eq!(state.consecutive_crashes, 0);
+
+        // Flushing while still backgrounded is a no-op and preserves the deferred URL.
+        assert_eq!(flush_deferred_reload_with(&mut state, &taint, true), None);
+        assert!(taint.is_tainted());
+
+        // Returning to foreground flushes once and clears taint.
+        assert_eq!(
+            flush_deferred_reload_with(&mut state, &taint, false),
+            Some(room.clone())
+        );
+        assert!(!taint.is_tainted());
+        assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+
+        // A real foreground page load clears any stale deferred reload.
+        state.defer_background_termination(Some(room.as_str()), false);
+        let next_room = Url::parse("https://alook.ai/c/next").unwrap();
+        state.record_allowed_url(&next_room);
+        assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+
+        // Foreground crash after background deferral still gets a normal single Reload first.
+        let action =
+            state.on_process_terminated(Instant::now(), Some(next_room.as_str()), false, false);
+        assert_eq!(action, CrashRecoveryAction::Reload(next_room));
     }
 
     #[test]

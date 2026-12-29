@@ -20,9 +20,16 @@ use tokio::{
 const DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(1);
 const RETRY_INTERVAL: Duration = Duration::from_millis(20);
+const ACCEPT_BACKOFF_INITIAL: Duration = Duration::from_millis(25);
+const ACCEPT_BACKOFF_MAX: Duration = Duration::from_millis(500);
+const MAX_CONSECUTIVE_FATAL_ACCEPT_ERRORS: u32 = 8;
 const MAX_MESSAGE_BYTES: usize = 262_144;
 const ACKNOWLEDGMENT: &[u8] = b"ALOOK-SI-1";
 const MAX_SUN_PATH_BYTES: usize = 103;
+const MACOS_ENOMEM: i32 = 12;
+const MACOS_ENFILE: i32 = 23;
+const MACOS_EMFILE: i32 = 24;
+const MACOS_ENOBUFS: i32 = 55;
 
 extern "C" {
     fn geteuid() -> u32;
@@ -48,8 +55,8 @@ fn verify_stream_peer(stream: &UnixStream) -> io::Result<()> {
     verify_peer_uid(cred.uid(), current_euid())
 }
 
-fn prepare_socket_directory(base: &Path) -> io::Result<PathBuf> {
-    let dir = base.join("alook-si");
+fn prepare_socket_directory(base: &Path, subdir: &str) -> io::Result<PathBuf> {
+    let dir = base.join(subdir);
     if let Ok(metadata) = fs::symlink_metadata(&dir) {
         if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
             return Err(io::Error::new(
@@ -76,8 +83,8 @@ fn prepare_socket_directory(base: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn socket_path_in(base: &Path, identifier: &str) -> io::Result<PathBuf> {
-    let dir = prepare_socket_directory(base)?;
+fn socket_path_in_subdir(base: &Path, subdir: &str, identifier: &str) -> io::Result<PathBuf> {
+    let dir = prepare_socket_directory(base, subdir)?;
     let digest = Sha256::digest(identifier.as_bytes());
     let mut short_hash = String::with_capacity(16);
     for byte in &digest[..8] {
@@ -92,6 +99,49 @@ fn socket_path_in(base: &Path, identifier: &str) -> io::Result<PathBuf> {
         ));
     }
     Ok(socket)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn socket_path_in(base: &Path, identifier: &str) -> io::Result<PathBuf> {
+    socket_path_in_subdir(base, "alook-si", identifier)
+}
+
+fn resolve_socket_path(
+    primary_base: &Path,
+    fallback_base: &Path,
+    identifier: &str,
+    uid: u32,
+) -> io::Result<PathBuf> {
+    match socket_path_in_subdir(primary_base, "alook-si", identifier) {
+        Ok(path) => Ok(path),
+        Err(_) => socket_path_in_subdir(fallback_base, &format!("alook-si-{uid}"), identifier),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcceptErrorAction {
+    RetryImmediate,
+    RetryBackoff,
+    Fatal,
+}
+
+fn classify_accept_error(error: &io::Error) -> AcceptErrorAction {
+    match error.kind() {
+        io::ErrorKind::Interrupted
+        | io::ErrorKind::ConnectionAborted
+        | io::ErrorKind::ConnectionReset => AcceptErrorAction::RetryImmediate,
+        io::ErrorKind::WouldBlock => AcceptErrorAction::RetryBackoff,
+        _ => match error.raw_os_error() {
+            Some(MACOS_EMFILE | MACOS_ENFILE | MACOS_ENOBUFS | MACOS_ENOMEM) => {
+                AcceptErrorAction::RetryBackoff
+            }
+            _ => AcceptErrorAction::Fatal,
+        },
+    }
+}
+
+fn next_accept_backoff(current: Duration) -> Duration {
+    current.saturating_mul(2).min(ACCEPT_BACKOFF_MAX)
 }
 
 type Callback<R> = dyn FnMut(&AppHandle<R>, Vec<String>, String) + Send + Sync;
@@ -188,7 +238,12 @@ where
         .setup(|app, _| {
             let directory = app.path().app_local_data_dir()?;
             fs::create_dir_all(&directory)?;
-            let socket = socket_path_in(&std::env::temp_dir(), &app.config().identifier)?;
+            let socket = resolve_socket_path(
+                &std::env::temp_dir(),
+                Path::new("/tmp"),
+                &app.config().identifier,
+                current_euid(),
+            )?;
             let message = current_message()?;
             match tauri::async_runtime::block_on(admit(
                 &directory.join("single-instance.lock"),
@@ -244,14 +299,34 @@ fn start_receiver<R: Runtime>(
     let owner = instance.owner.clone();
     let task = tauri::async_runtime::spawn(async move {
         let _owner = owner;
+        let mut backoff = ACCEPT_BACKOFF_INITIAL;
+        let mut fatal_errors: u32 = 0;
         loop {
             let mut stream = match listener.accept().await {
-                Ok((stream, _)) => stream,
-                Err(_) => {
-                    eprintln!("native single-instance listener failed");
-                    app.exit(1);
-                    return;
+                Ok((stream, _)) => {
+                    backoff = ACCEPT_BACKOFF_INITIAL;
+                    fatal_errors = 0;
+                    stream
                 }
+                Err(error) => match classify_accept_error(&error) {
+                    AcceptErrorAction::RetryImmediate => continue,
+                    AcceptErrorAction::RetryBackoff => {
+                        sleep(backoff).await;
+                        backoff = next_accept_backoff(backoff);
+                        continue;
+                    }
+                    AcceptErrorAction::Fatal => {
+                        fatal_errors = fatal_errors.saturating_add(1);
+                        eprintln!("native single-instance accept error: {error}");
+                        if fatal_errors >= MAX_CONSECUTIVE_FATAL_ACCEPT_ERRORS {
+                            eprintln!("native single-instance listener stopped");
+                            return;
+                        }
+                        sleep(backoff).await;
+                        backoff = next_accept_backoff(backoff);
+                        continue;
+                    }
+                },
             };
             if verify_stream_peer(&stream).is_err() {
                 continue;

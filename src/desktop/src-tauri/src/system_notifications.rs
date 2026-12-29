@@ -174,6 +174,20 @@ pub(crate) fn diagnose_qa_store(window: &WebviewWindow) {
 const WINDOWS_APP_ID: &str = "ai.alook.desktop";
 #[cfg(windows)]
 const WINDOWS_NOTIFICATION_GROUP: &str = "messages";
+#[cfg(any(windows, test))]
+const WINDOWS_AUMID_REG_SUBKEY: &str = r"Software\Classes\AppUserModelId\ai.alook.desktop";
+#[cfg(any(windows, test))]
+const WINDOWS_AUMID_DISPLAY_NAME: &str = "Alook";
+#[cfg(any(windows, test))]
+const MAX_WINDOWS_TOAST_HANDLES: usize = 64;
+#[cfg(target_os = "macos")]
+const MACOS_AUTH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(target_os = "macos")]
+const MACOS_OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(any(target_os = "macos", test))]
+const MACOS_AUTH_GRANTED_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(any(target_os = "macos", test))]
+const MACOS_AUTH_DENIED_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -845,6 +859,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     install_macos_delegate(app);
 
+    #[cfg(windows)]
+    register_windows_aumid();
+
     let handle = app.clone();
     app.deep_link().on_open_url(move |event| {
         for url in event.urls() {
@@ -1131,6 +1148,88 @@ pub async fn desktop_system_notification_clear_viewer(
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_has_app_bundle_identity(
+    bundle_path: Option<&std::path::Path>,
+    bundle_id: Option<&str>,
+) -> bool {
+    let has_id = bundle_id.is_some_and(|id| !id.trim().is_empty());
+    let is_app = bundle_path.is_some_and(|path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    });
+    has_id && is_app
+}
+
+#[cfg(target_os = "macos")]
+fn macos_notification_center_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let bundle = objc2_foundation::NSBundle::mainBundle();
+        let id = bundle.bundleIdentifier().map(|value| value.to_string());
+        let path = bundle
+            .bundleURL()
+            .path()
+            .map(|value| std::path::PathBuf::from(value.to_string()));
+        macos_has_app_bundle_identity(path.as_deref(), id.as_deref())
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MacosAuthCacheEntry {
+    granted: bool,
+    recorded_at: std::time::Instant,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Default)]
+struct MacosAuthCache {
+    entry: Option<MacosAuthCacheEntry>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl MacosAuthCache {
+    fn check(&self, now: std::time::Instant) -> Option<bool> {
+        let entry = self.entry?;
+        let ttl = if entry.granted {
+            MACOS_AUTH_GRANTED_TTL
+        } else {
+            MACOS_AUTH_DENIED_TTL
+        };
+        (now.saturating_duration_since(entry.recorded_at) < ttl).then_some(entry.granted)
+    }
+
+    fn record(&mut self, granted: bool, now: std::time::Instant) {
+        self.entry = Some(MacosAuthCacheEntry {
+            granted,
+            recorded_at: now,
+        });
+    }
+
+    fn invalidate(&mut self) {
+        self.entry = None;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_auth_cache() -> &'static Mutex<MacosAuthCache> {
+    static CACHE: std::sync::OnceLock<Mutex<MacosAuthCache>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(MacosAuthCache::default()))
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_for_macos_oneshot<T>(
+    receiver: tokio::sync::oneshot::Receiver<T>,
+    limit: std::time::Duration,
+) -> Result<T, ()> {
+    tokio::time::timeout(limit, receiver)
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
 #[cfg(target_os = "macos")]
 async fn notification_diagnostic_pending(stage: &'static str) {
     use block2::RcBlock;
@@ -1138,21 +1237,33 @@ async fn notification_diagnostic_pending(stage: &'static str) {
     use objc2_user_notifications::{UNNotificationRequest, UNUserNotificationCenter};
     use std::ptr::NonNull;
 
+    if !macos_notification_center_available() {
+        return;
+    }
     let receiver = {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let sender = Mutex::new(Some(sender));
         let completion = RcBlock::new(move |requests: NonNull<NSArray<UNNotificationRequest>>| {
             let ids = unsafe { requests.as_ref() }
                 .iter()
                 .map(|request| request.identifier().to_string())
                 .collect::<Vec<_>>();
             notification_diagnostic!(true, stage, serde_json::json!({"pendingIds": ids}));
-            let _ = sender.send(Ok(()));
+            if let Some(tx) = sender
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                let _ = tx.send(Ok(()));
+            }
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .getPendingNotificationRequestsWithCompletionHandler(&completion);
         receiver
     };
-    let result = wait_for_macos_completion(receiver).await;
+    let result = wait_for_macos_oneshot(receiver, MACOS_OP_TIMEOUT)
+        .await
+        .and_then(|inner| inner);
     notification_diagnostic!(
         true,
         "os.pending.wait",
@@ -1199,10 +1310,14 @@ where
     };
     use std::ptr::NonNull;
 
+    if !macos_notification_center_available() {
+        return Ok(Vec::new());
+    }
     let predicate = Arc::new(matches);
     let delivered_pred = predicate.clone();
     let delivered_rx = {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let sender = Mutex::new(Some(sender));
         let completion = RcBlock::new(move |notifications: NonNull<NSArray<UNNotification>>| {
             let mut ids = Vec::new();
             for notification in unsafe { notifications.as_ref() }.iter() {
@@ -1212,14 +1327,21 @@ where
                     ids.push(request.identifier().to_string());
                 }
             }
-            let _ = sender.send(ids);
+            if let Some(tx) = sender
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                let _ = tx.send(ids);
+            }
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .getDeliveredNotificationsWithCompletionHandler(&completion);
         receiver
     };
     let pending_rx = {
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let sender = Mutex::new(Some(sender));
         let completion = RcBlock::new(move |requests: NonNull<NSArray<UNNotificationRequest>>| {
             let mut ids = Vec::new();
             for request in unsafe { requests.as_ref() }.iter() {
@@ -1228,18 +1350,20 @@ where
                     ids.push(request.identifier().to_string());
                 }
             }
-            let _ = sender.send(ids);
+            if let Some(tx) = sender
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                let _ = tx.send(ids);
+            }
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .getPendingNotificationRequestsWithCompletionHandler(&completion);
         receiver
     };
-    let delivered = tauri::async_runtime::spawn_blocking(move || delivered_rx.recv().map_err(|_| ()))
-        .await
-        .map_err(|_| ())??;
-    let pending = tauri::async_runtime::spawn_blocking(move || pending_rx.recv().map_err(|_| ()))
-        .await
-        .map_err(|_| ())??;
+    let delivered = wait_for_macos_oneshot(delivered_rx, MACOS_OP_TIMEOUT).await?;
+    let pending = wait_for_macos_oneshot(pending_rx, MACOS_OP_TIMEOUT).await?;
     Ok(merge_unique_ids(delivered, pending))
 }
 
@@ -1294,6 +1418,9 @@ async fn dismiss_notifications_confirmed(
     use objc2_foundation::{NSArray, NSString};
     use objc2_user_notifications::UNUserNotificationCenter;
 
+    if !macos_notification_center_available() {
+        return Ok(());
+    }
     if diagnostics {
         notification_diagnostic_pending("os.pending.before").await;
     }
@@ -1362,6 +1489,12 @@ async fn dismiss_conversation_os(
     use windows::core::HSTRING;
     use windows::UI::Notifications::ToastNotificationManager;
 
+    if let Ok(mut toasts) = windows_toasts().lock() {
+        toasts.remove_where(|id, entry| {
+            (entry.viewer_user_id == viewer_user_id && entry.conversation == *conversation)
+                || record_ids.iter().any(|candidate| candidate == id)
+        });
+    }
     let history = ToastNotificationManager::History().map_err(|_| ())?;
     let group = windows_conversation_group(viewer_user_id, conversation);
     let _ = history.RemoveGroupWithId(
@@ -1383,6 +1516,12 @@ async fn clear_viewer_os(
     use windows::core::HSTRING;
     use windows::UI::Notifications::ToastNotificationManager;
 
+    if let Ok(mut toasts) = windows_toasts().lock() {
+        toasts.remove_where(|id, entry| {
+            entry.viewer_user_id == viewer_user_id
+                || record_ids.iter().any(|candidate| candidate == id)
+        });
+    }
     let history = ToastNotificationManager::History().map_err(|_| ())?;
     if let Ok(delivered) = history.GetHistoryWithId(&HSTRING::from(WINDOWS_APP_ID)) {
         if let Ok(size) = delivered.Size() {
@@ -1415,18 +1554,23 @@ async fn dismiss_notifications_confirmed(
 ) -> Result<(), ()> {
     use windows::UI::Notifications::ToastNotificationManager;
 
+    if let Ok(mut toasts) = windows_toasts().lock() {
+        for notification_id in notification_ids {
+            toasts.remove(notification_id);
+        }
+    }
     let history = ToastNotificationManager::History().map_err(|_| ())?;
     dismiss_notifications_with_history(&history, notification_ids);
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 struct BoundedHandleRegistry<H> {
     entries: Vec<(String, H)>,
     limit: usize,
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", windows, test))]
 impl<H> BoundedHandleRegistry<H> {
     fn new(limit: usize) -> Self {
         Self {
@@ -1574,23 +1718,52 @@ async fn display_notification(
         UNNotificationSound, UNUserNotificationCenter,
     };
 
-    let authorization = {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
-            let _ = sender.send(macos_authorization_result(
-                granted.as_bool(),
-                !error.is_null(),
-            ));
-        });
-        UNUserNotificationCenter::currentNotificationCenter()
-            .requestAuthorizationWithOptions_completionHandler(
-                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
-                &completion,
-            );
-        receiver
-    };
-    let authorized = wait_for_macos_completion(authorization).await;
+    if !macos_notification_center_available() {
+        return Err(());
+    }
     let diagnostics = notification_diagnostics_enabled(app);
+    let cached_auth = macos_auth_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .check(std::time::Instant::now());
+    let authorized = match cached_auth {
+        Some(true) => Ok(()),
+        Some(false) => Err(()),
+        None => {
+            let authorization = {
+                let (sender, receiver) = tokio::sync::oneshot::channel();
+                let sender = Mutex::new(Some(sender));
+                let completion = RcBlock::new(move |granted: Bool, error: *mut NSError| {
+                    if let Some(tx) = sender
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .take()
+                    {
+                        let _ = tx.send(macos_authorization_result(
+                            granted.as_bool(),
+                            !error.is_null(),
+                        ));
+                    }
+                });
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .requestAuthorizationWithOptions_completionHandler(
+                        UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+                        &completion,
+                    );
+                receiver
+            };
+            match wait_for_macos_oneshot(authorization, MACOS_AUTH_TIMEOUT).await {
+                Ok(result) => {
+                    macos_auth_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record(result.is_ok(), std::time::Instant::now());
+                    result
+                }
+                Err(()) => Err(()),
+            }
+        }
+    };
     notification_diagnostic!(
         diagnostics,
         "os.add.authorization",
@@ -1635,7 +1808,8 @@ async fn display_notification(
             &content,
             None,
         );
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let sender = Mutex::new(Some(sender));
         let id = notification_id.to_string();
         let completion = RcBlock::new(move |error: *mut NSError| {
             notification_diagnostic!(
@@ -1643,12 +1817,27 @@ async fn display_notification(
                 "os.add.originalCallback",
                 serde_json::json!({"notificationId": id, "hasError": !error.is_null()})
             );
-            let _ = sender.send(macos_add_result(!error.is_null()));
+            if let Some(tx) = sender
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+            {
+                let _ = tx.send(macos_add_result(!error.is_null()));
+            }
         });
         center.addNotificationRequest_withCompletionHandler(&request, Some(&completion));
         receiver
     };
-    wait_for_macos_completion(scheduled).await
+    let added = wait_for_macos_oneshot(scheduled, MACOS_OP_TIMEOUT)
+        .await
+        .and_then(|inner| inner);
+    if added.is_err() {
+        macos_auth_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .invalidate();
+    }
+    added
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -1667,15 +1856,6 @@ fn macos_add_result(has_error: bool) -> Result<(), ()> {
     } else {
         Ok(())
     }
-}
-
-#[cfg(target_os = "macos")]
-async fn wait_for_macos_completion(
-    receiver: std::sync::mpsc::Receiver<Result<(), ()>>,
-) -> Result<(), ()> {
-    tauri::async_runtime::spawn_blocking(move || receiver.recv().unwrap_or(Err(())))
-        .await
-        .map_err(|_| ())?
 }
 
 #[cfg(target_os = "macos")]
@@ -1819,10 +1999,13 @@ fn decide_macos_presentation(
                         .is_some_and(|value| value.to_string() == "suppress");
                 result_decision.finish(suppress);
             });
-            // SAFETY: Tauri supplies the live WKWebView on the main thread. This
-            // borrowed pointer is used only here; WK copies its escaping completion.
+            // SAFETY: Tauri supplies the live WKWebView on the main thread. Guard
+            // against null during teardown before evaluating JavaScript.
+            let Some(webview) = (unsafe { platform.inner().cast::<WKWebView>().as_ref() }) else {
+                main_decision.finish(false);
+                return;
+            };
             unsafe {
-                let webview = &*platform.inner().cast::<WKWebView>();
                 webview.evaluateJavaScript_completionHandler(
                     &NSString::from_str(&script),
                     Some(&callback),
@@ -1949,6 +2132,9 @@ fn install_macos_delegate(app: &AppHandle) {
         }
     }
 
+    if !macos_notification_center_available() {
+        return;
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let previous = center.delegate();
     let delegate = Delegate::new(app.clone(), previous);
@@ -1956,39 +2142,193 @@ fn install_macos_delegate(app: &AppHandle) {
     std::mem::forget(delegate);
 }
 
+#[cfg(any(windows, test))]
+fn encode_utf16_nul_bytes(value: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((value.len() + 1) * 2);
+    for unit in value.encode_utf16().chain(std::iter::once(0u16)) {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+#[cfg(any(windows, test))]
+fn build_windows_toast_xml(notification_id: &str, title: &str, body: &str) -> String {
+    let launch = format!(
+        "{ACTIVATION_SCHEME}://{ACTIVATION_HOST}{ACTIVATION_PATH}?id={notification_id}"
+    );
+    format!(
+        concat!(
+            "<toast launch=\"{}\"><visual><binding template=\"ToastGeneric\">",
+            "<text>{}</text><text>{}</text></binding></visual>",
+            "<audio src=\"ms-winsoundevent:Notification.Default\"/></toast>",
+        ),
+        escape_xml(&launch),
+        escape_xml(title),
+        escape_xml(body),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn parse_windows_activation_args(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    activation_id_from_url(&parsed)
+}
+
+#[cfg(windows)]
+struct WindowsToastEntry {
+    viewer_user_id: String,
+    conversation: NotificationConversation,
+    _toast: windows::UI::Notifications::ToastNotification,
+}
+
+#[cfg(windows)]
+fn windows_toasts() -> &'static Mutex<BoundedHandleRegistry<WindowsToastEntry>> {
+    static TOASTS: std::sync::OnceLock<Mutex<BoundedHandleRegistry<WindowsToastEntry>>> =
+        std::sync::OnceLock::new();
+    TOASTS.get_or_init(|| Mutex::new(BoundedHandleRegistry::new(MAX_WINDOWS_TOAST_HANDLES)))
+}
+
+#[cfg(windows)]
+fn register_windows_aumid() {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    struct RegKeyGuard(HKEY);
+    impl Drop for RegKeyGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = RegCloseKey(self.0);
+            }
+        }
+    }
+
+    let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(WINDOWS_APP_ID)) };
+    let subkey = HSTRING::from(WINDOWS_AUMID_REG_SUBKEY);
+    let mut hkey = HKEY::default();
+    let created = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &subkey,
+            None,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if created != ERROR_SUCCESS {
+        return;
+    }
+    let _guard = RegKeyGuard(hkey);
+    let value_name = HSTRING::from("DisplayName");
+    let display_bytes = encode_utf16_nul_bytes(WINDOWS_AUMID_DISPLAY_NAME);
+    let _ = unsafe { RegSetValueExW(hkey, &value_name, None, REG_SZ, Some(&display_bytes)) };
+}
+
 #[cfg(windows)]
 async fn display_notification(
-    _app: &AppHandle,
+    app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
 ) -> Result<(), ()> {
-    use windows::core::HSTRING;
+    use windows::core::{IInspectable, Interface, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;
-    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Foundation::TypedEventHandler;
+    use windows::UI::Notifications::{
+        ToastActivatedEventArgs, ToastDismissedEventArgs, ToastFailedEventArgs, ToastNotification,
+        ToastNotificationManager,
+    };
 
-    let launch =
-        format!("{ACTIVATION_SCHEME}://{ACTIVATION_HOST}{ACTIVATION_PATH}?id={notification_id}");
-    let xml = format!(
-        "<toast activationType=\"protocol\" launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio src=\"ms-winsoundevent:Notification.Default\"/></toast>",
-        escape_xml(&launch),
-        escape_xml(&candidate.title),
-        escape_xml(&candidate.body),
-    );
+    let xml = build_windows_toast_xml(notification_id, &candidate.title, &candidate.body);
     let document = XmlDocument::new().map_err(|_| ())?;
     document.LoadXml(&HSTRING::from(xml)).map_err(|_| ())?;
     let toast = ToastNotification::CreateToastNotification(&document).map_err(|_| ())?;
     toast
         .SetTag(&HSTRING::from(notification_id))
         .map_err(|_| ())?;
-    let group = windows_conversation_group(&candidate.viewer_user_id, &candidate.target.conversation());
-    toast.SetGroup(&HSTRING::from(group.as_str())).map_err(|_| ())?;
+    let group =
+        windows_conversation_group(&candidate.viewer_user_id, &candidate.target.conversation());
+    toast
+        .SetGroup(&HSTRING::from(group.as_str()))
+        .map_err(|_| ())?;
+
+    let activated_app = app.clone();
+    let activated_id = notification_id.to_string();
+    let fallback_activation = NotificationActivation {
+        notification_id: notification_id.to_string(),
+        viewer_user_id: candidate.viewer_user_id.clone(),
+        target: candidate.target.clone(),
+    };
+    let activated_handler =
+        TypedEventHandler::<ToastNotification, IInspectable>::new(move |_sender, args| {
+            let parsed_id = args
+                .as_ref()
+                .and_then(|value| value.cast::<ToastActivatedEventArgs>().ok())
+                .and_then(|event_args| event_args.Arguments().ok())
+                .and_then(|raw| parse_windows_activation_args(&raw.to_string()));
+            let target_id = parsed_id.as_deref().unwrap_or(activated_id.as_str());
+            if let Ok(mut toasts) = windows_toasts().lock() {
+                toasts.remove(target_id);
+            }
+            activate_with_fallback(
+                &activated_app,
+                target_id,
+                Some(fallback_activation.clone()),
+            );
+            Ok(())
+        });
+    toast.Activated(&activated_handler).map_err(|_| ())?;
+
+    let dismissed_id = notification_id.to_string();
+    let dismissed_handler =
+        TypedEventHandler::<ToastNotification, ToastDismissedEventArgs>::new(move |_, _| {
+            if let Ok(mut toasts) = windows_toasts().lock() {
+                toasts.remove(&dismissed_id);
+            }
+            Ok(())
+        });
+    let _ = toast.Dismissed(&dismissed_handler);
+
+    let failed_id = notification_id.to_string();
+    let failed_handler =
+        TypedEventHandler::<ToastNotification, ToastFailedEventArgs>::new(move |_, _| {
+            if let Ok(mut toasts) = windows_toasts().lock() {
+                toasts.remove(&failed_id);
+            }
+            Ok(())
+        });
+    let _ = toast.Failed(&failed_handler);
+
     let notifier =
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_APP_ID))
             .map_err(|_| ())?;
-    notifier.Show(&toast).map_err(|_| ())
+    if let Ok(mut toasts) = windows_toasts().lock() {
+        toasts.insert(
+            notification_id.to_string(),
+            WindowsToastEntry {
+                viewer_user_id: candidate.viewer_user_id.clone(),
+                conversation: candidate.target.conversation(),
+                _toast: toast.clone(),
+            },
+        );
+    }
+    if notifier.Show(&toast).is_err() {
+        if let Ok(mut toasts) = windows_toasts().lock() {
+            toasts.remove(notification_id);
+        }
+        return Err(());
+    }
+    Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn escape_xml(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -2576,5 +2916,81 @@ mod tests {
         assert_eq!(macos_authorization_result(true, true), Err(()));
         assert_eq!(macos_add_result(false), Ok(()));
         assert_eq!(macos_add_result(true), Err(()));
+    }
+
+    #[test]
+    fn macos_bundle_identity_requires_app_extension_and_non_empty_identifier() {
+        use std::path::Path;
+
+        assert!(macos_has_app_bundle_identity(
+            Some(Path::new("/Applications/Alook.app")),
+            Some("ai.alook.desktop")
+        ));
+        assert!(macos_has_app_bundle_identity(
+            Some(Path::new("/Applications/Alook.APP")),
+            Some("ai.alook.desktop")
+        ));
+        assert!(!macos_has_app_bundle_identity(
+            Some(Path::new("/usr/local/bin/alook-desktop")),
+            Some("ai.alook.desktop")
+        ));
+        assert!(!macos_has_app_bundle_identity(
+            Some(Path::new("/Applications/Alook.app")),
+            None
+        ));
+        assert!(!macos_has_app_bundle_identity(
+            Some(Path::new("/Applications/Alook.app")),
+            Some("   ")
+        ));
+        assert!(!macos_has_app_bundle_identity(
+            None,
+            Some("ai.alook.desktop")
+        ));
+    }
+
+    #[test]
+    fn macos_auth_cache_honors_granted_denied_ttls_and_invalidation() {
+        let mut cache = MacosAuthCache::default();
+        let t0 = std::time::Instant::now();
+        assert_eq!(cache.check(t0), None);
+
+        cache.record(true, t0);
+        assert_eq!(
+            cache.check(t0 + MACOS_AUTH_GRANTED_TTL - std::time::Duration::from_secs(1)),
+            Some(true)
+        );
+        assert_eq!(cache.check(t0 + MACOS_AUTH_GRANTED_TTL), None);
+
+        cache.record(false, t0);
+        assert_eq!(
+            cache.check(t0 + MACOS_AUTH_DENIED_TTL - std::time::Duration::from_secs(1)),
+            Some(false)
+        );
+        assert_eq!(cache.check(t0 + MACOS_AUTH_DENIED_TTL), None);
+
+        cache.record(true, t0);
+        cache.invalidate();
+        assert_eq!(cache.check(t0), None);
+    }
+
+    #[test]
+    fn windows_toast_xml_and_aumid_helpers_use_foreground_activation() {
+        let id = deterministic_notification_id("viewer_1", "msg_1");
+        let xml = build_windows_toast_xml(&id, "A & B <title>", "Hello \"world\" 'ok'");
+        assert!(!xml.contains("activationType=\"protocol\""));
+        assert!(xml.contains(&format!(
+            "launch=\"{ACTIVATION_SCHEME}://{ACTIVATION_HOST}{ACTIVATION_PATH}?id={id}\""
+        )));
+        assert!(xml.contains("<text>A &amp; B &lt;title&gt;</text>"));
+        assert!(xml.contains("<text>Hello &quot;world&quot; &apos;ok&apos;</text>"));
+
+        let args = format!("{ACTIVATION_SCHEME}://{ACTIVATION_HOST}{ACTIVATION_PATH}?id={id}");
+        assert_eq!(parse_windows_activation_args(&args), Some(id));
+        assert_eq!(parse_windows_activation_args("https://evil.example/?id=1"), None);
+
+        let encoded = encode_utf16_nul_bytes(WINDOWS_AUMID_DISPLAY_NAME);
+        assert_eq!(encoded, b"A\0l\0o\0o\0k\0\0\0");
+        assert!(WINDOWS_AUMID_REG_SUBKEY.ends_with("ai.alook.desktop"));
+        assert_eq!(MAX_WINDOWS_TOAST_HANDLES, 64);
     }
 }

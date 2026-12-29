@@ -243,6 +243,23 @@ pub(crate) fn windows_pipe_name_for_dir(daemon_data_dir: &str) -> String {
     format!("{WINDOWS_PIPE_PREFIX}{}", sha256_prefix16(daemon_data_dir))
 }
 
+#[cfg(any(windows, test))]
+fn is_valid_local_windows_pipe_path(pipe_path: &str) -> bool {
+    let Some(rest) = pipe_path
+        .as_bytes()
+        .get(..9)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(br"\\.\pipe\"))
+        .map(|_| &pipe_path[9..])
+    else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest.len() <= 240
+        && !rest
+            .bytes()
+            .any(|b| b == b'\\' || b == b'/' || b == 0 || b < 0x20)
+}
+
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -517,6 +534,111 @@ async fn send_ipc_http_bounded_outcome(
 }
 
 #[cfg(windows)]
+fn verify_windows_pipe_owner(
+    pipe: &tokio::net::windows::named_pipe::NamedPipeClient,
+) -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use windows::core::{BOOL, HRESULT};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE};
+    use windows::Win32::Security::{
+        EqualSid, GetKernelObjectSecurity, GetSecurityDescriptorOwner, GetTokenInformation,
+        TokenUser, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    struct HandleGuard(HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    let pipe_handle = HANDLE(pipe.as_raw_handle());
+    let mut sd_len = 0u32;
+    let first = unsafe {
+        GetKernelObjectSecurity(
+            pipe_handle,
+            OWNER_SECURITY_INFORMATION.0,
+            None,
+            0,
+            &mut sd_len,
+        )
+    };
+    if first.is_ok() || sd_len == 0 || sd_len > 64 * 1024 {
+        return false;
+    }
+    if first
+        .err()
+        .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
+    {
+        return false;
+    }
+    let mut sd_words = vec![0u64; (sd_len as usize).div_ceil(std::mem::size_of::<u64>())];
+    let sd_ptr = PSECURITY_DESCRIPTOR(sd_words.as_mut_ptr().cast::<c_void>());
+    if unsafe {
+        GetKernelObjectSecurity(
+            pipe_handle,
+            OWNER_SECURITY_INFORMATION.0,
+            Some(sd_ptr),
+            sd_len,
+            &mut sd_len,
+        )
+    }
+    .is_err()
+    {
+        return false;
+    }
+    let mut pipe_owner_sid = PSID::default();
+    let mut owner_defaulted = BOOL(0);
+    if unsafe { GetSecurityDescriptorOwner(sd_ptr, &mut pipe_owner_sid, &mut owner_defaulted) }
+        .is_err()
+        || pipe_owner_sid.0.is_null()
+    {
+        return false;
+    }
+
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.is_err() {
+        return false;
+    }
+    let _token_guard = HandleGuard(token);
+    let mut token_len = 0u32;
+    let first_tok = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut token_len) };
+    if first_tok.is_ok()
+        || token_len == 0
+        || token_len > 64 * 1024
+        || first_tok
+            .err()
+            .is_some_and(|e| e.code() != HRESULT::from_win32(ERROR_INSUFFICIENT_BUFFER.0))
+    {
+        return false;
+    }
+    let mut token_words = vec![0u64; (token_len as usize).div_ceil(std::mem::size_of::<u64>())];
+    if unsafe {
+        GetTokenInformation(
+            token,
+            TokenUser,
+            Some(token_words.as_mut_ptr().cast::<c_void>()),
+            token_len,
+            &mut token_len,
+        )
+    }
+    .is_err()
+        || (token_len as usize) < std::mem::size_of::<TOKEN_USER>()
+    {
+        return false;
+    }
+    let current_sid = unsafe { (*(token_words.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+    if current_sid.0.is_null() {
+        return false;
+    }
+    unsafe { EqualSid(pipe_owner_sid, current_sid) }.is_ok()
+}
+
+#[cfg(windows)]
 async fn send_ipc_http_bounded_outcome(
     endpoint: &str,
     request_bytes: Vec<u8>,
@@ -526,8 +648,12 @@ async fn send_ipc_http_bounded_outcome(
 ) -> IpcHttpOutcome {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::ClientOptions;
+    use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
 
     const ERROR_PIPE_BUSY: i32 = 231;
+    if !is_valid_local_windows_pipe_path(endpoint) {
+        return IpcHttpOutcome::TransportError;
+    }
     if let Some((owner, generation)) = auth_guard {
         if ensure_active_account_unchanged(owner, generation).is_err() {
             return IpcHttpOutcome::TransportError;
@@ -540,7 +666,9 @@ async fn send_ipc_http_bounded_outcome(
             if let Some((owner, generation)) = guard_owned.as_ref() {
                 ensure_active_account_unchanged(owner, *generation).ok()?;
             }
-            match ClientOptions::new().open(&pipe_path) {
+            let mut options = ClientOptions::new();
+            options.security_qos_flags(SECURITY_ANONYMOUS.0);
+            match options.open(&pipe_path) {
                 Ok(client) => break client,
                 Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
                     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -548,6 +676,9 @@ async fn send_ipc_http_bounded_outcome(
                 Err(_) => return None,
             }
         };
+        if !verify_windows_pipe_owner(&pipe) {
+            return None;
+        }
         if let Some((owner, generation)) = guard_owned.as_ref() {
             ensure_active_account_unchanged(owner, *generation).ok()?;
         }
@@ -2080,5 +2211,28 @@ mod tests {
         let _ = server.await;
         assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_pipe_path_validator_allows_only_local_named_pipes() {
+        let generated = windows_pipe_name_for_dir(r"C:\Users\alice\.alook\daemon");
+        assert!(is_valid_local_windows_pipe_path(&generated));
+        assert!(is_valid_local_windows_pipe_path(r"\\.\PIPE\alook-daemon-bridge-1234"));
+        for rejected in [
+            "",
+            r"\\.\pipe\",
+            r"\\evil-host\pipe\alook-daemon-bridge-1234",
+            r"\\127.0.0.1\pipe\alook-daemon-bridge-1234",
+            r"\\.\pipe\sub\nested",
+            r"\\.\pipe\sub/nested",
+            "\\\\.\\pipe\\bad\0name",
+            "\\\\.\\pipe\\bad\nname",
+            &format!(r"\\.\pipe\{}", "a".repeat(241)),
+        ] {
+            assert!(
+                !is_valid_local_windows_pipe_path(rejected),
+                "unexpectedly accepted pipe path: {rejected:?}"
+            );
+        }
     }
 }
