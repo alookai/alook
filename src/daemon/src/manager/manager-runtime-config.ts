@@ -374,28 +374,26 @@ function extractStrippedInboxUnread(host: ManagerRuntimeHost, agentId: string): 
 }
 
 async function awaitSessionStopCompletion(
-  session: DaemonAgentSession,
-  lifecycle: ManagedSessionLifecycle | undefined,
+  lifecycle: ManagedSessionLifecycle,
   throwOnStopFailure: boolean,
 ): Promise<void> {
-  const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  const receipt = await lifecycle.session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
   if (receipt?.status === "failed") {
     if (throwOnStopFailure) throw new Error("Agent session stop failed", { cause: receipt.error });
     return;
   }
-  const done = lifecycle?.done ?? session.closed;
-  if (throwOnStopFailure) await done;
-  else await done.catch(() => {});
+  if (throwOnStopFailure) await lifecycle.done;
+  else await lifecycle.done.catch(() => {});
 }
 
 async function stopAndAwaitAgentResources(
-  sessionsToStop: ReadonlyMap<DaemonAgentSession, ManagedSessionLifecycle | undefined>,
+  lifecyclesToStop: readonly ManagedSessionLifecycle[],
   pendingSpawns: readonly Promise<void>[],
   opts: { awaitPendingSpawn: boolean; throwOnStopFailure: boolean },
 ): Promise<void> {
   const work: Promise<void>[] = [];
-  for (const [session, lifecycle] of sessionsToStop) {
-    work.push(awaitSessionStopCompletion(session, lifecycle, opts.throwOnStopFailure));
+  for (const lifecycle of lifecyclesToStop) {
+    work.push(awaitSessionStopCompletion(lifecycle, opts.throwOnStopFailure));
   }
   if (opts.awaitPendingSpawn) {
     for (const pending of pendingSpawns) {
@@ -428,13 +426,7 @@ export async function stopAgent(
   if (opts?.clearAgentConfig) {
     const capturedOwner = host.activeSpawnState.get(agentId);
     const capturedSession = host.sessions.get(agentId) ?? capturedOwner?.session ?? undefined;
-    const sessionsToStop = new Map<DaemonAgentSession, ManagedSessionLifecycle | undefined>();
-    for (const lifecycle of host.sessionLifecycles.values()) {
-      if (lifecycle.agentId === agentId) sessionsToStop.set(lifecycle.session, lifecycle);
-    }
-    if (capturedSession && !sessionsToStop.has(capturedSession)) {
-      sessionsToStop.set(capturedSession, host.sessionLifecycles.get(capturedSession));
-    }
+    const lifecyclesToStop = [...host.sessionLifecycles.values()].filter((l) => l.agentId === agentId);
     const pendingSpawns = new Set<Promise<void>>(host.pendingSpawns.get(agentId));
     if (capturedOwner?.pendingFactory) pendingSpawns.add(capturedOwner.pendingFactory);
     const prevActivity = host.publishedAgentActivity.get(agentId);
@@ -488,7 +480,7 @@ export async function stopAgent(
     if (!opts.skipTeardown && host.opts.onAgentTeardown) {
       await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
     }
-    await stopAndAwaitAgentResources(sessionsToStop, [...pendingSpawns], {
+    await stopAndAwaitAgentResources(lifecyclesToStop, [...pendingSpawns], {
       awaitPendingSpawn: Boolean(opts.awaitPendingSpawn),
       throwOnStopFailure: Boolean(opts.throwOnStopFailure),
     });

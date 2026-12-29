@@ -1087,7 +1087,9 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(observeTurnOutcome).toHaveBeenCalledExactlyOnceWith("bot-live", false);
   });
 
-  it("A2-P1-5: registerDaemonWsHandlers invokes onBotRemoved and clears follow watchdog on stop/remove", () => {
+  it(
+    "A2-P1-5: registerDaemonWsHandlers delegates bot:removed to onBotRemoved and clears watchdog on agent:stop",
+    () => {
     const onBotRemoved = vi.fn();
     const watchdogClear = vi.fn();
     const h = makeWsHandlersHarness({
@@ -1097,11 +1099,10 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
 
     h.fire({ type: "bot:removed", botId: "bot-rm" });
     expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-rm");
-    expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(watchdogClear).not.toHaveBeenCalled();
 
     h.fire({ type: "agent:stop", agentId: "bot-live" });
-    expect(watchdogClear).toHaveBeenCalledTimes(2);
-    expect(watchdogClear).toHaveBeenLastCalledWith("bot-live");
+    expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-live");
     expect(onBotRemoved).toHaveBeenCalledTimes(1);
   });
 

@@ -381,14 +381,7 @@ export class AgentProcessManager {
     return configOps.stopAgent(this.host, agentId, opts);
   }
   forgetAgent(agentId: string): boolean {
-    if (this.sessions.has(agentId)) return false;
-    const owner = this.activeSpawnState.get(agentId);
-    if (owner && !owner.torndown) return false;
-    if (owner) {
-      owner.superseded = true;
-      owner.discardEvents = true;
-      this.activeSpawnState.delete(agentId);
-    }
+    if (this.sessions.has(agentId) || this.activeSpawnState.has(agentId)) return false;
     configOps.clearAgentStateInHost(this.host, agentId);
     return true;
   }

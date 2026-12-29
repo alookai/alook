@@ -525,6 +525,7 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       void deps.getLocalClones?.()?.onBotCommand(agentId, "stop");
       deps.getLivenessReminder?.()?.clearAgent(agentId);
       deps.onBotStopped?.(agentId);
+      deps.getFollowWatchdog()?.clearAgent(agentId);
     } else {
       imCommandGeneration += 1;
       if (cmd.reason !== undefined) {
@@ -536,7 +537,6 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    deps.getFollowWatchdog()?.clearAgent(agentId);
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);

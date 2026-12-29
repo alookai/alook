@@ -380,19 +380,13 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
-    onSchedulesStatus: (active) => {
-      selfSleepScheduler?.setHasActiveSchedules(active);
-    },
-    removeManagedBotDirectory: (botId) => {
-      removeManagedBotDirectory(workingDirectoryBase, botId, log);
-    },
+    onSchedulesStatus: (active) => selfSleepScheduler?.setHasActiveSchedules(active),
+    removeManagedBotDirectory: (botId) => removeManagedBotDirectory(workingDirectoryBase, botId, log),
     onBotCacheRemoved: (botId) => onBotCacheRemovedRef?.(botId),
     onBotRemovedTeardown: (botId, deleted) => (
       deleted ? localTriggersRef?.purgeAgent(botId) : localTriggersRef?.stopForAgent(botId)
     ) ?? Promise.resolve(),
-    onBotsReady: (botIds) => {
-      localTriggersRef?.resumePersistedAgents(botIds);
-    },
+    onBotsReady: (botIds) => localTriggersRef?.resumePersistedAgents(botIds),
   });
   botSyncRef = botSync;
 
@@ -860,9 +854,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const runtimeUpdater = new RuntimeUpdater({
-    onRuntimeUpdated: (runtime) => {
-      router?.applyRuntimeProbe(runtime, { forceResend: true });
-    },
+    onRuntimeUpdated: (runtime) => router?.applyRuntimeProbe(runtime, { forceResend: true }),
     stopSignal: stopAbort.signal,
     logger: log.child("runtime-updater"),
   });

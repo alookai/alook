@@ -467,6 +467,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       workdirFor: () => mainDir,
       deliverLocalMessage: async () => true,
       getManager: () => ({
+        hasLiveSession: () => true,
         agentRuntimeConfig: () => makeRuntimeConfig({
           runtime: "agy",
           envVars: { GEMINI_HOME: "/custom/gemini" },
