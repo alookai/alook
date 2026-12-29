@@ -77,7 +77,7 @@ const TRACKED_CALL_SINKS = new Set([
   "enqueuePrivateInboxEvent", "createBotWebhookDelivery", "dispatchBotWebhookDelivery",
   "dispatchBotPrivateInboxEvent", "dispatchBotPrivateInboxEventsBatch",
   "resyncBotPrivateInboxForBots", "resyncSystemPrivateInboxForBots",
-  "broadcastWakeTyping", "forwardMachineWakeRequest",
+  "broadcastWakeTyping", "deliverWakeTyping", "forwardMachineWakeRequest",
   "pushMachineInternal", "pushAgentEventToMachine",
   "createScheduleEvent", "updateScheduleEvent",
 ])
@@ -254,6 +254,8 @@ export const BOT_WAKE_SITE_ALLOWLIST: Readonly<Record<string, BotWakeAllowlistEn
     ]),
   }),
   ...sites("src/ws-do/src/ws-durable/machine-wake-typing.ts", {
+    "broadcastWakeTyping#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
+    "emitStop#deliverWakeTyping": s(["call:resolveWakeTypingTargets"]),
     "deliverWakeTyping#typing-start-emit": s([]),
     "deliverWakeTyping#room-typing-fetch": s([]),
   }),

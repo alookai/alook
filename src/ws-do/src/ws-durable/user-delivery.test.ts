@@ -64,6 +64,15 @@ const INVITE_EVENT = {
   invite: { id: "inv-1", token: "SECRET_INVITE_TOKEN", createdAt: "2026-12-29T10:00:00.000Z" },
 }
 
+const TASK_EVENT = {
+  type: WS_EVENTS.BOT_TASK_UPDATE,
+  botId: "bot-1",
+  channelId: "ch-1",
+  messageId: "msg-1",
+  state: "running" as const,
+  updatedAt: "2026-12-29T10:00:00.000Z",
+}
+
 const STATUS_EVENT = {
   type: WS_EVENTS.STATUS_UPDATE,
   userId: "user-42",
@@ -88,7 +97,7 @@ describe("user-delivery — deliverCommunityBundle SDK projection", () => {
     getWebSockets.mockReturnValue([browserWs, sdkWs])
 
     const res = await durable.fetch(
-      await makeBundleRequest([STATUS_EVENT, RUNTIME_UPDATE_WITH_CLONE, INVITE_EVENT], "op-mixed"),
+      await makeBundleRequest([STATUS_EVENT, RUNTIME_UPDATE_WITH_CLONE, INVITE_EVENT, TASK_EVENT], "op-mixed"),
     )
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toMatchObject({
@@ -105,14 +114,17 @@ describe("user-delivery — deliverCommunityBundle SDK projection", () => {
     const sdkRaw = String(sdkWs.send.mock.calls[0]![0])
     expect(browserRaw).toContain("PRIVATE_CLONE_PURPOSE")
     expect(browserRaw).toContain("SECRET_INVITE_TOKEN")
+    expect(browserRaw).toContain(WS_EVENTS.BOT_TASK_UPDATE)
     expect(sdkRaw).not.toContain("PRIVATE_CLONE_PURPOSE")
     expect(sdkRaw).not.toContain("SECRET_INVITE_TOKEN")
+    expect(sdkRaw).not.toContain(WS_EVENTS.BOT_TASK_UPDATE)
 
     const browserAdmitted = await admitCommunityBrowserEventBatch(JSON.parse(browserRaw))
     expect(browserAdmitted.ok).toBe(true)
     if (browserAdmitted.ok) {
-      expect(browserAdmitted.events).toHaveLength(3)
+      expect(browserAdmitted.events).toHaveLength(4)
       expect(browserAdmitted.events[1]).toEqual(RUNTIME_UPDATE_WITH_CLONE)
+      expect(browserAdmitted.events[3]).toEqual(TASK_EVENT)
     }
 
     const sdkAdmitted = await admitCommunityBrowserEventBatch(JSON.parse(sdkRaw))

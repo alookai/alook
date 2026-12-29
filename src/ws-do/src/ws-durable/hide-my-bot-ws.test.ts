@@ -931,4 +931,107 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       }
     },
   )
+
+  it(
+    "P2-1: real SQLite cross-server + non-friend Group DM TYPING_START -> TYPING_STOP leaks 0 frames to non-owners",
+    async () => {
+      const { createMigratedDb } = await import("../../../shared/test/helpers/migrated-db")
+      const realDb = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
+      const migrated = createMigratedDb()
+      try {
+        const stamp = "2026-12-29T12:00:00.000Z"
+        migrated.sqlite.exec(`
+          INSERT INTO user (id, name, email, isBot, ownerUserId, deletedAt, discriminator) VALUES
+            ('owner_u', 'Owner', 'owner@t.test', 0, NULL, NULL, '0001'),
+            ('stranger_u', 'Stranger', 'stranger@t.test', 0, NULL, NULL, '0002'),
+            ('bot_1', 'Stealth', 'bot1@t.test', 1, 'owner_u', NULL, '6011');
+          INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+            ('srv_hidden', 'HiddenSrv', '2001', 'owner_u', '${stamp}'),
+            ('srv_open', 'OpenSrv', '2002', 'owner_u', '${stamp}');
+          INSERT INTO community_server_member (
+            id, server_id, user_id, role, hide_my_bots,
+            allow_bot_in_private_without_owner, bot_access_mode, joined_at
+          ) VALUES
+            ('sm_ho', 'srv_hidden', 'owner_u', 'owner', 1, 0, 'read_write', '${stamp}'),
+            ('sm_hs', 'srv_hidden', 'stranger_u', 'member', 0, 0, 'read_write', '${stamp}'),
+            ('sm_hb', 'srv_hidden', 'bot_1', 'member', 1, 0, 'read_write', '${stamp}'),
+            ('sm_oo', 'srv_open', 'owner_u', 'owner', 0, 0, 'read_write', '${stamp}'),
+            ('sm_os', 'srv_open', 'stranger_u', 'member', 0, 0, 'read_write', '${stamp}'),
+            ('sm_ob', 'srv_open', 'bot_1', 'member', 0, 0, 'read_write', '${stamp}');
+          INSERT INTO community_channel (
+            id, server_id, name, type, posting_policy, bot_default_permission,
+            last_seq, last_visible_seq, created_at
+          ) VALUES
+            ('ch_hidden_srv', 'srv_hidden', 'secret', 'text', 'everyone', 'write', 1, 1, '${stamp}'),
+            ('ch_open_srv', 'srv_open', 'public', 'text', 'everyone', 'write', 1, 1, '${stamp}'),
+            ('gdm_nonfriend', NULL, 'Mixed', 'group_dm', 'everyone', 'write', 1, 1, '${stamp}'),
+            ('gdm_no_owner', NULL, 'NoOwner', 'group_dm', 'everyone', 'write', 1, 1, '${stamp}');
+          INSERT INTO community_channel_member (channel_id, user_id, added_at) VALUES
+            ('gdm_nonfriend', 'owner_u', '${stamp}'),
+            ('gdm_nonfriend', 'bot_1', '${stamp}'),
+            ('gdm_nonfriend', 'stranger_u', '${stamp}'),
+            ('gdm_no_owner', 'bot_1', '${stamp}'),
+            ('gdm_no_owner', 'stranger_u', '${stamp}');
+        `)
+        mockResolveHiddenBotChannelKeys.mockImplementation(
+          async (_db: unknown, pairs: readonly { botId: string; channelId: string }[]) =>
+            realDb.queries.communityUserProfile.resolveHiddenBotChannelKeys(migrated.db, pairs),
+        )
+
+        const { durable, env, store, machineWs } = createMachineDo()
+        store.set("community-machine-identity", {
+          userId: "owner_u",
+          machineId: "m-1",
+          credentialHash: "hash-p21",
+        })
+        store.set("community-machine-handle", { userId: "owner_u", machineId: "m-1" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "m-1", runtime: "claude", isActive: true } as never)
+        mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+        const { dispatches, restore } = spyWsDoDispatches(env)
+        try {
+          const sendWake = (channelId: string) =>
+            durable.fetch(new Request("http://internal/forward-agent-wake", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(makeStealthWakeCmd(channelId)),
+            }))
+          const assertRoutedTyping = (kind: typeof WS_EVENTS.TYPING_START | typeof WS_EVENTS.TYPING_STOP) => {
+            const matching = dispatches.filter((d) => d.body.includes(kind))
+            expect(matching.some((d) => d.doName === "room:channel:ch_open_srv")).toBe(true)
+            expect(matching.some((d) => d.doName === "room:channel:ch_hidden_srv")).toBe(false)
+            expect(matching.some((d) => d.doName === "room:channel:gdm_nonfriend")).toBe(false)
+            expect(matching.some((d) => d.doName === "room:channel:gdm_no_owner")).toBe(false)
+            expect(matching.some((d) => d.doName === "user:stranger_u")).toBe(false)
+            expect(matching.some((d) => d.body.includes("gdm_no_owner"))).toBe(false)
+            const ownerChannels = matching
+              .filter((d) => d.doName === "user:owner_u" && d.url === "http://internal/community-broadcast")
+              .map((d) => (JSON.parse(d.body) as { channelId?: string }).channelId)
+              .sort()
+            expect(ownerChannels).toEqual(["ch_hidden_srv", "gdm_nonfriend"])
+          }
+
+          await sendWake("ch_hidden_srv")
+          await sendWake("ch_open_srv")
+          await sendWake("gdm_nonfriend")
+          await sendWake("gdm_no_owner")
+          assertRoutedTyping(WS_EVENTS.TYPING_START)
+
+          await durable.webSocketMessage(
+            machineWs as never,
+            JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running", mainState: "running" }),
+          )
+          dispatches.length = 0
+          await durable.webSocketMessage(
+            machineWs as never,
+            JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle", mainState: "idle" }),
+          )
+          assertRoutedTyping(WS_EVENTS.TYPING_STOP)
+        } finally {
+          restore()
+        }
+      } finally {
+        migrated.sqlite.close()
+      }
+    },
+  )
 })

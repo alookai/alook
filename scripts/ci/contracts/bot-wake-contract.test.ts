@@ -153,18 +153,24 @@ describe("Bot Wake, TYPING_START & Private-Inbox AST contract", () => {
           export async function broadcastWakeTyping(context: any) {
             await deliverWakeTyping(context)
           }
+          export async function rogueDirectDeliver(context: any) {
+            await deliverWakeTyping(context)
+          }
         `,
       },
     })
-    expect(wakeTypingLeak.violations.map((v) => `${v.key}:${v.detail}`)).toEqual(
+    expect(wakeTypingLeak.violations.map((v) => `${v.kind}:${v.key}`)).toEqual(
       expect.arrayContaining([
-        expect.stringContaining('broadcastWakeTyping:Gate function "broadcastWakeTyping"'),
-        expect.stringContaining('emitStop:Gate function "emitStop"'),
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#broadcastWakeTyping#deliverWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#emitStop#deliverWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#broadcastWakeTyping",
+        "missing-wake-guard:src/ws-do/src/ws-durable/machine-wake-typing.ts#emitStop",
+        "unaudited-wake-site:src/ws-do/src/ws-durable/machine-wake-typing.ts#rogueDirectDeliver#deliverWakeTyping",
       ]),
     )
     expect(
       wakeTypingLeak.violations.filter((v) => v.detail.includes('"call:resolveWakeTypingTargets"')),
-    ).toHaveLength(2)
+    ).toHaveLength(4)
   })
 
   it("rejects non-conditional guard reads (e.g. console.log) and missing options in PR #2952 gate functions", () => {
