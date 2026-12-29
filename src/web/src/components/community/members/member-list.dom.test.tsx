@@ -533,6 +533,38 @@ describe("MemberList deferred scroll-element attachment", () => {
       </CommunityTestProvider>,
     )
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
+
+    view.rerender(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="heading-proximity"
+            members={roster}
+            known
+            failed
+            error={new Error("raw member refresh failure")}
+            onRetry={vi.fn()}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn't refresh members.")
+
+    view.rerender(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="heading-proximity"
+            members={[]}
+            known={false}
+            failed
+            error={new Error("raw member load failure")}
+            onRetry={vi.fn()}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn't load members.")
     view.unmount()
   })
 

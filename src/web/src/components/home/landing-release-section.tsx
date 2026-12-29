@@ -338,32 +338,34 @@ export function LandingReleaseSection({
             <h2 className={cn("mt-2 text-balance text-foreground", heatmapStyles.heading)}>
               {m.home_release_heading_prefix()}<HandAccent>{m.home_release_heading_accent()}</HandAccent>
             </h2>
-            <LandingReleaseHeatmap
-              windowData={windowData}
-              selectedDate={selectedDate}
-              onSelectDate={handleSelectDate}
-              onWarmEntries={fullEntries ? undefined : warmEntries}
-            />
-            <div className={cn("pt-6", heatmapStyles.ctaWrap)}>
-              <p className="text-balance text-base font-medium leading-snug text-foreground">
-                {m.home_release_tagline()}
-              </p>
-              <DocumentNavigationLink
-                href={isLoggedIn ? "/c/me" : "/sign-in"}
-                data-variant="default"
-                data-size="lg"
-                data-testid="landing-release-cta"
-                className={cn(buttonVariants({ size: "lg" }), "mt-3 h-11 px-5 sm:px-6")}
-                onClick={(event) =>
-                  trackLandingCtaClicked(
-                    { cta_name: isLoggedIn ? "recently_shipped_open_app" : "recently_shipped_get_started" },
-                    event,
-                  )
-                }
-              >
-                <span>{isLoggedIn ? m.common_open_alook() : m.home_release_cta_ship()}</span>
-                <ArrowRight className="size-4" aria-hidden="true" />
-              </DocumentNavigationLink>
+            <div className={heatmapStyles.introBody}>
+              <LandingReleaseHeatmap
+                windowData={windowData}
+                selectedDate={selectedDate}
+                onSelectDate={handleSelectDate}
+                onWarmEntries={fullEntries ? undefined : warmEntries}
+              />
+              <div className={cn("pt-6", heatmapStyles.ctaWrap)}>
+                <p className="text-balance text-base font-medium leading-snug text-foreground">
+                  {m.home_release_tagline()}
+                </p>
+                <DocumentNavigationLink
+                  href={isLoggedIn ? "/c/me" : "/sign-in"}
+                  data-variant="default"
+                  data-size="lg"
+                  data-testid="landing-release-cta"
+                  className={cn(buttonVariants({ size: "lg" }), "mt-3 h-11 px-5 sm:px-6")}
+                  onClick={(event) =>
+                    trackLandingCtaClicked(
+                      { cta_name: isLoggedIn ? "recently_shipped_open_app" : "recently_shipped_get_started" },
+                      event,
+                    )
+                  }
+                >
+                  <span>{isLoggedIn ? m.common_open_alook() : m.home_release_cta_ship()}</span>
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                </DocumentNavigationLink>
+              </div>
             </div>
           </div>
 

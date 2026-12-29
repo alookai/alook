@@ -48,4 +48,30 @@ describe("StepSlide", () => {
     act(() => { animations[0]?.onfinish?.() })
     expect(viewport.style.height).toBe("")
   })
+
+  it("restores focus onto an incoming h3 heading when focus was inside the outgoing step", () => {
+    reducedMotion = true
+    const { rerender } = render(
+      <StepSlide testId="step-slide" step="first" order={0}>
+        <div>
+          <h3>Step 1</h3>
+          <button type="button">Action</button>
+        </div>
+      </StepSlide>,
+    )
+    const button = screen.getByRole("button", { name: "Action" })
+    act(() => { button.focus() })
+    expect(document.activeElement).toBe(button)
+
+    rerender(
+      <StepSlide testId="step-slide" step="second" order={1}>
+        <div>
+          <h3>Step 2</h3>
+        </div>
+      </StepSlide>,
+    )
+    const nextHeading = screen.getByRole("heading", { level: 3, name: "Step 2" })
+    expect(nextHeading).toHaveAttribute("tabindex", "-1")
+    expect(document.activeElement).toBe(nextHeading)
+  })
 })

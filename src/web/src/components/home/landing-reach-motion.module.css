@@ -44,9 +44,12 @@
 }
 
 .laptopScreen {
+  --gallery-frame-radius: 0px;
+  --motion-shell-border-width: 0;
+
   overflow: hidden;
   border-radius: 4px 4px 0 0;
-  background: var(--background);
+  background: var(--app-bg);
 }
 
 .laptopBase {

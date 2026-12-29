@@ -116,6 +116,8 @@ describe("30-day release heatmap and slide-in section", () => {
     expect(cta).toHaveAttribute("data-variant", "default")
     expect(cta).toHaveAttribute("data-size", "lg")
     expect(cta.parentElement).toHaveClass(heatmapStyles.ctaWrap)
+    expect(cta.parentElement?.parentElement).toHaveClass(heatmapStyles.introBody)
+    expect(heatmap.parentElement).toBe(cta.parentElement?.parentElement)
     expect("cta" in heatmapStyles).toBe(false)
     expect(section.querySelectorAll('[data-variant="default"]')).toHaveLength(1)
   })

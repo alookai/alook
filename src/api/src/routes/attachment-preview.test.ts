@@ -593,17 +593,25 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(await headRes.text()).toBe("")
 
     // Missing or mismatched ?v= MUST NOT receive immutable or public caching
-    const unversionedRes = await fetchIsolated("https://preview.alook.page/_sandbox", {
-      headers: IFRAME_CROSS_SITE,
-    })
-    expect(unversionedRes.status).toBe(200)
-    expect(unversionedRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
-
-    const staleVersionRes = await fetchIsolated("https://preview.alook.page/_sandbox?v=stale-version", {
-      headers: IFRAME_CROSS_SITE,
-    })
-    expect(staleVersionRes.status).toBe(200)
-    expect(staleVersionRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+    const upperVersion = HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()
+    const badSandboxCases: ReadonlyArray<readonly ["GET" | "HEAD", string]> = [
+      ["GET", ""],
+      ["GET", "?v="],
+      ["GET", "?v=stale-version"],
+      ["GET", `?v=${HTML_PREVIEW_SANDBOX_VERSION}x`],
+      ...(upperVersion !== HTML_PREVIEW_SANDBOX_VERSION ? ([["GET", `?v=${upperVersion}`]] as const) : []),
+      ["HEAD", ""],
+      ["HEAD", "?v=stale-version"],
+    ]
+    for (const [method, query] of badSandboxCases) {
+      const badRes = await fetchIsolated(`https://preview.alook.page/_sandbox${query}`, {
+        method,
+        headers: IFRAME_CROSS_SITE,
+      })
+      expect(badRes.status).toBe(200)
+      expect(badRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+      if (method === "HEAD") expect(await badRes.text()).toBe("")
+    }
 
     const stagingRes = await fetchIsolated(
       `https://staging-preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
