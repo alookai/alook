@@ -577,6 +577,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                 match event {
                     tauri::WindowEvent::Suspended => {
                         webview_recovery::set_foreground(false);
+                        #[cfg(target_os = "ios")]
+                        webview_recovery::set_ios_background_suspended(true);
                         startup_log::lifecycle(false);
                         window_lifecycle::record_lifecycle(app, true);
                     }
@@ -592,7 +594,10 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                     }
                     tauri::WindowEvent::Focused(true) => {
                         #[cfg(target_os = "ios")]
-                        webview_recovery::flush_deferred_recovery(app);
+                        {
+                            webview_recovery::set_ios_background_suspended(false);
+                            webview_recovery::flush_deferred_recovery(app);
+                        }
                     }
                     _ => {}
                 }

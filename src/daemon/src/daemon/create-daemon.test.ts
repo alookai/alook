@@ -6319,4 +6319,51 @@ describe("local triggers daemon lifecycle wiring", () => {
       });
     });
   });
+
+  it("warms opencode models in the background on connect and publishes updated ready frame", async () => {
+    const opencodeCatalog = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+    };
+    const probeCapabilities = {
+      modelSelection: "launchable" as const,
+      providerConfiguration: true,
+      reasoningEffort: false,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id" as const,
+      sessionLifetime: "persistent" as const,
+      midTurnDelivery: "steer" as const,
+      interrupt: true,
+    };
+    const discoverModels = vi.fn(async (runtimeId: string) => ({
+      status: "healthy" as const,
+      version: "1.4.0",
+      capabilities: probeCapabilities,
+      reasoning: runtimeId === "opencode" ? opencodeCatalog : undefined,
+    }));
+
+    await withDaemon({
+      machineKey: "cmk_opencode_warmup",
+      machineId: "cm_opencode_warmup",
+      minimal: true,
+      runtimeReport: [
+        { id: "claude", status: "healthy", version: "2.0.0" },
+        { id: "opencode", status: "healthy", version: "1.4.0" },
+      ],
+      discoverModels,
+    }, async ({ frames }) => {
+      await vi.waitFor(() => {
+        const readyFrames = frames().filter((f) => f.type === "ready") as Array<{
+          runtimeReport?: Array<{ id: string; reasoning?: typeof opencodeCatalog }>;
+        }>;
+        const withModels = readyFrames.find((f) =>
+          f.runtimeReport?.some((r) => r.id === "opencode" && r.reasoning?.models?.length === 1),
+        );
+        expect(withModels).toBeDefined();
+      });
+      expect(discoverModels).toHaveBeenCalledExactlyOnceWith("opencode");
+    });
+  });
 });

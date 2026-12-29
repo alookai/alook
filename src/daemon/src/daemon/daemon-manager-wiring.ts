@@ -407,6 +407,8 @@ export function createDaemonRouter(args: {
     | "osRelease"
     | "daemonVersion"
     | "deviceFingerprint"
+    | "discoverModels"
+    | "warmExplicitModels"
   >;
   manager: AgentProcessManager;
   channel: WsControlChannel;
@@ -419,6 +421,7 @@ export function createDaemonRouter(args: {
   e2eePubKey?: string;
   hostFingerprint?: string;
   appendRecentContext: ConstructorParameters<typeof AgentRouter>[0]["appendRecentContext"];
+  stopSignal?: AbortSignal;
   log: Logger;
 }): AgentRouter {
   const { opts } = args;
@@ -445,6 +448,8 @@ export function createDaemonRouter(args: {
     onResyncActivitySent: args.telemetry.markActivityReported,
     logger: args.log.child("router"),
     appendRecentContext: args.appendRecentContext,
+    ...(args.stopSignal ? { stopSignal: args.stopSignal } : {}),
+    warmExplicitModels: opts.warmExplicitModels ?? Boolean(opts.discoverModels),
     ...(args.ensureRuntimeHealthy ? { ensureRuntimeHealthy: args.ensureRuntimeHealthy } : {}),
     ...(args.routeWakeToClone ? { routeWakeToClone: args.routeWakeToClone } : {}),
     onBeforeAgent: async (agentId) => {

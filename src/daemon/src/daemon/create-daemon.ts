@@ -339,9 +339,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     machineId: opts.machineId,
     runtimeReport: opts.runtimeReport,
     resolveAccountEnv,
-    reportRuntimeModels: (frame) => {
-      channelRef?.reportRuntimeModels?.(frame);
-    },
+    ...(opts.discoverModels ? { discoverModels: opts.discoverModels } : {}),
+    reportRuntimeModels: (frame) => channelRef?.reportRuntimeModels?.(frame),
   });
   localMachineServiceRef = localMachineService;
   const localSelfUploadCache = new LocalSelfUploadCache();
@@ -852,6 +851,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,
     appendRecentContext,
+    stopSignal: stopAbort.signal,
     log,
   });
 
