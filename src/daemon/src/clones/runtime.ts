@@ -77,6 +77,7 @@ import {
   type CloneProviderQuotaEvent,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
+  type CloneTurnEndedEvent,
 } from "./workspace.js";
 
 export {
@@ -87,6 +88,7 @@ export {
   type CloneProviderQuotaEvent,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
+  type CloneTurnEndedEvent,
   type CloneMachineRuntimeReader,
   type CreateCloneOptions,
   type MainAgentCloneContext,
@@ -117,6 +119,7 @@ export interface LocalCloneRuntimeOptions {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -214,6 +217,7 @@ export class LocalCloneRuntime {
         this.postCloneNoticeAndWake(agentId, handle, mainHandle, reasonText),
       onCloneTokenUsage: opts.onCloneTokenUsage,
       onCloneProviderQuota: opts.onCloneProviderQuota,
+      onCloneTurnEnded: opts.onCloneTurnEnded,
       tokenCounters: this.tokenCounters,
       onMemoryTokenTelemetry: opts.onMemoryTokenTelemetry,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,

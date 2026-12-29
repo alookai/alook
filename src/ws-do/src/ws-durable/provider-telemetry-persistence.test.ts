@@ -4,6 +4,7 @@ import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "@alook/shared";
 import {
   prepareActivityProfileUpsert,
   prepareQuotaReplace,
+  prepareTurnEndReasonsUpsert,
   prepareUsagePrune,
   prepareMachineTimeZoneUpdate,
   prepareUsageUpsert,
@@ -81,6 +82,10 @@ describe("provider telemetry persistence SQL", () => {
         breakdowns TEXT CHECK (
           breakdowns IS NULL
           OR (json_valid(breakdowns) AND json_type(breakdowns) = 'array' AND json_array_length(breakdowns) BETWEEN 1 AND 32)
+        ),
+        end_reasons TEXT CHECK (
+          end_reasons IS NULL
+          OR (json_valid(end_reasons) AND json_type(end_reasons) = 'object')
         ),
         updated_at TEXT NOT NULL,
         PRIMARY KEY (bot_id, day)
@@ -456,5 +461,77 @@ describe("provider telemetry persistence SQL", () => {
     expect(sqlite.prepare(
       "SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = 'bot_1'",
     ).get()).toEqual({ status_emoji: null, status_text: "" });
+  });
+
+  it("monotonically merges per-key end_reasons without losing counts or writing on duplicate frames", () => {
+    run(prepareUsageUpsert(
+      db,
+      "machine_1",
+      { botId: "bot_1", day: "2026-12-29", metrics: { input: null, output: null, cache: null, activeMs: 42_000 } },
+      "2026-12-29T10:00:00.000Z",
+      { interrupted: 2, completed: 5 },
+    ));
+    const row1 = sqlite.prepare(
+      "SELECT active_ms, end_reasons FROM community_bot_daily_token_usage WHERE bot_id = 'bot_1' AND day = '2026-12-29'",
+    ).get() as { active_ms: number; end_reasons: string };
+    expect(row1).toEqual({
+      active_ms: 42_000,
+      end_reasons: JSON.stringify({ completed: 5, interrupted: 2 }),
+    });
+
+    // Duplicate replay must be a zero-write no-op.
+    const dup = run(prepareTurnEndReasonsUpsert(
+      db,
+      "machine_1",
+      { botId: "bot_1", day: "2026-12-29", reasons: { completed: 5, interrupted: 2 } },
+      "2026-12-29T10:05:00.000Z",
+    ));
+    expect(dup.changes).toBe(0);
+
+    // Out-of-order smaller count for completed (3 < 5) must keep 5 while advancing interrupted (4 > 2) and adding day_split.
+    const merged = run(prepareTurnEndReasonsUpsert(
+      db,
+      "machine_1",
+      { botId: "bot_1", day: "2026-12-29", reasons: { completed: 3, interrupted: 4, day_split: 1 } },
+      "2026-12-29T10:10:00.000Z",
+    ));
+    expect(merged.changes).toBe(1);
+    expect(sqlite.prepare(
+      "SELECT active_ms, end_reasons FROM community_bot_daily_token_usage WHERE bot_id = 'bot_1' AND day = '2026-12-29'",
+    ).get()).toEqual({
+      active_ms: 42_000,
+      end_reasons: JSON.stringify({ completed: 5, day_split: 1, interrupted: 4 }),
+    });
+
+    // N-1 daemon omitting end_reasons on usage upsert must preserve existing end_reasons.
+    run(prepareUsageUpsert(
+      db,
+      "machine_1",
+      { botId: "bot_1", day: "2026-12-29", metrics: { input: 100, output: 20, cache: 5, activeMs: 55_000 } },
+      "2026-12-29T10:15:00.000Z",
+    ));
+    expect(sqlite.prepare(
+      "SELECT input_tokens, active_ms, end_reasons FROM community_bot_daily_token_usage WHERE bot_id = 'bot_1' AND day = '2026-12-29'",
+    ).get()).toEqual({
+      input_tokens: 100,
+      active_ms: 55_000,
+      end_reasons: JSON.stringify({ completed: 5, day_split: 1, interrupted: 4 }),
+    });
+
+    // Standalone end_reasons insert for a day with no usage row yet.
+    const standalone = run(prepareTurnEndReasonsUpsert(
+      db,
+      "machine_1",
+      { botId: "bot_1", day: "2026-12-30", reasons: { admission_timeout: 1 } },
+      "2026-12-30T01:00:00.000Z",
+    ));
+    expect(standalone.changes).toBe(1);
+    expect(sqlite.prepare(
+      "SELECT input_tokens, active_ms, end_reasons FROM community_bot_daily_token_usage WHERE bot_id = 'bot_1' AND day = '2026-12-30'",
+    ).get()).toEqual({
+      input_tokens: null,
+      active_ms: null,
+      end_reasons: JSON.stringify({ admission_timeout: 1 }),
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
+import { AgentActivityMessageSchema, BUSINESS_SCHEMA_VERSION, calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { MockWebSocket } from "../__mocks__/cf"
 import {
@@ -815,6 +815,89 @@ describe("WebSocketDurableObject", () => {
       await sendIdle(150)
       expect(mockGetBotBinding).toHaveBeenCalledTimes(2)
       expect(mockGetProfile).toHaveBeenCalledTimes(2)
+    })
+
+    it("persists and caches dailyTurnEnds, folds into usage upsert, and isolates malformed dailyTurnEnds without dropping dailyUsage", async () => {
+      freezeTime("2026-12-07T04:00:00.000Z")
+      const { durable, ws } = setupActivity({
+        binding: { ...ACTIVE_BOT_BINDING, machineTimeZone: "Asia/Shanghai" },
+        profile: { statusEmoji: null, statusText: null },
+      })
+
+      // 1. Overlapping day: folded into the single USAGE_UPSERT_SQL statement (no extra SQL).
+      await sendActivity(durable, ws, {
+        state: "idle",
+        usageTimeZone: "Asia/Shanghai",
+        usageDay: "2026-12-07",
+        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
+        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1 } }],
+      })
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+      const firstBatch = getD1BatchStatements(0)
+      expect(firstBatch.filter((s) => s.sql.includes(USAGE_INSERT_SQL))).toHaveLength(1)
+      expect(firstBatch.some((s) => s.values.includes(JSON.stringify({ completed_no_usage: 1 })))).toBe(true)
+
+      // 2. Identical replay is deduplicated in MachineTelemetryCache (0 new D1 batches).
+      await sendActivity(durable, ws, {
+        state: "idle",
+        usageTimeZone: "Asia/Shanghai",
+        usageDay: "2026-12-07",
+        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
+        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1 } }],
+      })
+      expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+      // 3. Only dailyTurnEnds changes (usage unchanged) -> runs standalone TURN_END_REASONS_UPSERT_SQL.
+      await sendActivity(durable, ws, {
+        state: "idle",
+        usageTimeZone: "Asia/Shanghai",
+        usageDay: "2026-12-07",
+        dailyUsage: [makeDailyUsage("2026-12-07", { input: null, output: null, cache: null, activeMs: 45_000 })],
+        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed_no_usage: 1, day_split: 1 } }],
+      })
+      expect(mockD1Batch).toHaveBeenCalledTimes(2)
+      const secondBatch = getD1BatchStatements(1)
+      expect(secondBatch).toHaveLength(1)
+      expect(secondBatch[0]!.sql).toContain(USAGE_INSERT_SQL)
+      expect(secondBatch[0]!.values).toContain(JSON.stringify({ completed_no_usage: 1, day_split: 1 }))
+
+      // 4. Malformed dailyTurnEnds (PII/unknown reason) is ignored WITHOUT dropping dailyUsage!
+      await sendWsJson(durable, ws, {
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        usageTimeZone: "Asia/Shanghai",
+        usageDay: "2026-12-07",
+        dailyUsage: [makeDailyUsage("2026-12-07", { input: 200, output: 50, cache: 0, activeMs: 60_000 })],
+        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { leaked_secret_reason: 1 } }],
+      }, { allowInvalid: true })
+      expect(mockD1Batch).toHaveBeenCalledTimes(3)
+      const thirdBatch = getD1BatchStatements(2)
+      expect(thirdBatch).toHaveLength(1)
+      expect(thirdBatch[0]!.values).toContain(200)
+      expect(thirdBatch[0]!.values).not.toContain(JSON.stringify({ leaked_secret_reason: 1 }))
+
+      // 5. Simulated N-1 WS-DO (AgentActivityBaseSchema.loose() without dailyTurnEnds) still parses N+1 frame cleanly.
+      const nMinusOneBase = AgentActivityMessageSchema.omit({
+        usageTimeZone: true,
+        usageDay: true,
+        dailyUsage: true,
+        dailyTurnEnds: true,
+        quota: true,
+        modelObservation: true,
+        clones: true,
+        contextUsage: true,
+      }).loose()
+      const nPlusOneWireFrame = {
+        type: "agent_activity",
+        agentId: "bot_1",
+        state: "idle",
+        usageTimeZone: "Asia/Shanghai",
+        usageDay: "2026-12-07",
+        dailyUsage: [makeDailyUsage("2026-12-07", { input: 200, output: 50, cache: 0 })],
+        dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-07", reasons: { completed: 2 } }],
+      }
+      expect(nMinusOneBase.safeParse(nPlusOneWireFrame).success).toBe(true)
     })
   })
 

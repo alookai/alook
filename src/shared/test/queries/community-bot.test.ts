@@ -627,6 +627,7 @@ it("reads daily activity and usage only for live owned bots from the requested d
       outputTokens: 2,
       cacheTokens: null,
       breakdowns: row.botId === "target" && row.day === "2026-09-08" ? JSON.stringify(breakdowns) : null,
+      endReasons: row.botId === "target" && row.day === "2026-09-08" ? JSON.stringify({ completed: 2, day_split: 1 }) : null,
       updatedAt: row.day + "T12:00:00Z",
     }))).run()
     const usage = await q.getBotDailyTokenUsageForOwner(db, "owner_1", since)
@@ -644,6 +645,9 @@ it("reads daily activity and usage only for live owned bots from the requested d
     ]]])
     expect(() => sqlite.prepare(
       "INSERT INTO community_bot_daily_token_usage (bot_id, day, input_tokens, output_tokens, cache_tokens, breakdowns, updated_at) VALUES ('target', '2026-09-09', 1, 1, 0, '[]', '2026-09-09T12:00:00Z')"
+    ).run()).toThrow()
+    expect(() => sqlite.prepare(
+      "INSERT INTO community_bot_daily_token_usage (bot_id, day, input_tokens, output_tokens, cache_tokens, end_reasons, updated_at) VALUES ('target', '2026-09-09', 1, 1, 0, '[]', '2026-09-09T12:00:00Z')"
     ).run()).toThrow()
   } finally {
     sqlite.close()

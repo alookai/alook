@@ -360,6 +360,23 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
     case "expire_admission": {
       const owner = host.activeSpawnState.get(effect.agentId);
       if (!owner || owner.sessionInstanceId !== effect.sessionInstanceId) break;
+      owner.admissionExpired = true;
+      if (!owner.turnEndRecorded) {
+        owner.turnEndRecorded = true;
+        try { host.opts.onTurnEnded?.({ agentId: effect.agentId, endReason: "admission_timeout" }); } catch {}
+        try {
+          host.opts.onOpTelemetry?.({
+            kind: "operation",
+            name: "daemon.agent_turn",
+            surface: host.liveBackendIds.get(effect.agentId) ?? "unknown",
+            target: "bot_turn",
+            outcome: "timeout",
+            errorCode: "expire_admission",
+            endReason: "admission_timeout",
+            durationMs: owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0,
+          });
+        } catch {}
+      }
       host.opts.onSessionBoundaryReset?.(effect.agentId, { preservePending: true });
       void Promise.resolve(host.opts.onAgentTeardown?.(effect.agentId, "stalled")).catch(() => {});
       for (const commandId of effect.commandIds) {
@@ -395,6 +412,31 @@ export function applyManagerEffect(host: ManagerRuntimeHost, effect: ManagerEffe
     case "force_exit": {
       const session = host.sessions.get(effect.agentId);
       const state = host.activeSpawnState.get(effect.agentId);
+      const hadActiveTurn = Boolean(
+        state
+        && !state.turnEndRecorded
+        && (
+          host.state.agents[effect.agentId]?.turnActive
+          || state.hadActiveTurnAtInterrupt
+          || state.turnStartedAtMs !== null
+        ),
+      );
+      if (hadActiveTurn && state) {
+        state.turnEndRecorded = true;
+        try { host.opts.onTurnEnded?.({ agentId: effect.agentId, endReason: "abnormal_exit" }); } catch {}
+        try {
+          host.opts.onOpTelemetry?.({
+            kind: "operation",
+            name: "daemon.agent_turn",
+            surface: host.liveBackendIds.get(effect.agentId) ?? "unknown",
+            target: "bot_turn",
+            outcome: "error",
+            errorCode: "force_exit",
+            endReason: "abnormal_exit",
+            durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
+          });
+        } catch {}
+      }
       if (state) {
         host.closeTurn(state, state.activeSpan, {
           event: "turn_abort",

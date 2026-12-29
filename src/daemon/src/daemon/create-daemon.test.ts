@@ -1318,8 +1318,9 @@ describe("createDaemon", () => {
         if (backendId === "agy") {
           const emitUsageStatus = (status: "available" | "unavailable") =>
             sessions[0]!.fire("agent_event", { type: "token_usage_status", source: "native", status });
+          // Earlier same-day recorded tokens MUST NOT be wiped when a subsequent turn emits unavailable.
           await emitUsageStatus("unavailable");
-          await vi.waitFor(() => expect(lastIdleMetrics()).toMatchObject({ input: null, output: null, cache: null }));
+          await vi.waitFor(() => expect(lastIdleMetrics()?.input).toBe(20));
           const stored = () => JSON.parse(readFileSync(usageFile, "utf8"));
           expect(stored().bots.bot_1[0].metrics.input).toBe(20);
           const switched = vi.spyOn(AgentProcessManager.prototype, "agentBackendId").mockReturnValue("codex-cli");

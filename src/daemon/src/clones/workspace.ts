@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { TurnEndReason } from "@alook/shared";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import type {
   AgentEvent,
@@ -24,10 +25,15 @@ export type CloneSessionEvent =
   | { type: "model_observed"; model: string }
   | { type: "turn_started" }
   | { type: "turn_activity" }
-  | { type: "turn_completed" }
+  | { type: "turn_completed"; interrupted?: boolean }
   | { type: "steer_returned"; reason: string; commandId?: string }
   | { type: "turn_failed"; reason: string; code?: string }
   | { type: "session_closed"; reason: string; code?: string }
+  | {
+      type: "token_usage_status";
+      backendId?: BuiltinBackendId;
+      status: "available" | "unavailable";
+    }
   | {
       type: "token_usage";
       backendId?: BuiltinBackendId;
@@ -84,6 +90,14 @@ export interface CloneProviderQuotaEvent {
   backendId: BuiltinBackendId;
   quota: ProviderQuotaObservation;
   accountId?: string | null;
+}
+
+export interface CloneTurnEndedEvent {
+  agentId: string;
+  cloneHandle: string;
+  backendId: BuiltinBackendId | null;
+  endReason: TurnEndReason;
+  durationMs: number;
 }
 
 const MAX_TOKEN_USAGE_IDENTITY_SOURCE_LEN = 256;
@@ -348,6 +362,13 @@ export function adaptDaemonSessionForClone(
                 emit({ type: "model_observed", model: observedModel });
               }
               break;
+            case "token_usage_status":
+              emit({
+                type: "token_usage_status",
+                ...(meta?.backendId ? { backendId: meta.backendId } : {}),
+                status: event.status,
+              });
+              break;
             case "token_usage": {
               const resolvedModel =
                 event.model
@@ -400,7 +421,10 @@ export function adaptDaemonSessionForClone(
                   ...(event.result.error?.code ? { code: event.result.error.code } : {}),
                 });
               } else {
-                emit({ type: "turn_completed" });
+                emit({
+                  type: "turn_completed",
+                  ...(event.result?.outcome === "interrupted" ? { interrupted: true } : {}),
+                });
               }
               break;
             case "command_failed": {

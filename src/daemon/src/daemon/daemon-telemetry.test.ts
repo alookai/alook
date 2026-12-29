@@ -533,16 +533,18 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     });
 
     // Now mark parent backend ("claude") token usage unavailable:
-    // claude tokens blank to null (keeping activeMs), while codex-cli breakdown & recomputed totals stay intact!
+    // earlier same-day non-null claude tokens MUST NOT be wiped to null,
+    // and codex-cli breakdown & totals stay intact alongside claude.
     telemetry.setTokenUsageAvailability({ agentId: "bot-1", backendId: "claude", status: "unavailable" });
-    await vi.waitFor(() => expect(sent.some((f) => f.dailyUsage?.some((s) => s.breakdowns?.some((b) => b.backendId === "claude" && b.metrics.input === null)))).toBe(true));
+    telemetry.recordTurnEndReason("bot-1", "usage_unavailable");
+    await vi.waitFor(() => expect(sent.some((f) => f.dailyTurnEnds?.some((t) => t.reasons.usage_unavailable === 1))).toBe(true));
 
     const latest = sent.at(-1)!;
     expect(AgentActivityMessageSchema.safeParse({ type: "agent_activity", ...latest }).success).toBe(true);
     const todayAfter = latest.dailyUsage?.find((s) => s.day === latest.usageDay);
     expect(todayAfter?.metrics).toMatchObject({
-      input: 1200,
-      output: 300,
+      input: 1600,
+      output: 400,
       cache: 150,
     });
     expect("cacheRead" in todayAfter!.metrics).toBe(false);
@@ -551,7 +553,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       expect.objectContaining({
         backendId: "claude",
         model: "claude-opus-4-6",
-        metrics: expect.objectContaining({ input: null, output: null, cache: null }),
+        metrics: expect.objectContaining({ input: 400, output: 100, cache: 0 }),
       }),
       expect.objectContaining({
         backendId: "codex-cli",
@@ -562,7 +564,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     await telemetry.sealAndDrain();
   });
 
-  it("still redacts unavailable host backend when host is hibernated and only a cross-backend clone is active (P1-1)", async () => {
+  it("keeps null tokens for unavailable host backend with no recorded tokens while preserving cross-backend clone totals after host hibernation", async () => {
     let hostBackend: BuiltinBackendId | null = "claude";
     const sent: HostAgentActivity[] = [];
     const { telemetry } = makeTelemetry({
@@ -585,10 +587,9 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       }),
     });
 
-    telemetry.recordTokenUsage({
-      agentId: "bot-1",
+    await telemetry.dailyTokenUsage.recordActiveDuration("bot-1", Date.now() - 8_000, Date.now(), {
       backendId: "claude",
-      usage: { input: 500, output: 100, cache: 20 },
+      model: "claude-opus-4-6",
     });
     telemetry.recordTokenUsage({
       agentId: "bot-1",
@@ -599,7 +600,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     telemetry.setTokenUsageAvailability({ agentId: "bot-1", backendId: "claude", status: "unavailable" });
     await vi.waitFor(() => expect(sent.some((f) => f.dailyUsage?.some((s) => s.metrics.input === 900))).toBe(true));
 
-    // Host hibernates while codex-cli clone remains active -> claude MUST stay redacted!
+    // Host hibernates while codex-cli clone remains active -> claude stays null (with activeMs), codex-cli totals preserved!
     hostBackend = null;
     sent.length = 0;
     telemetry.syncDailyUsage("bot-1");
@@ -610,13 +611,18 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     expect(today?.metrics).toMatchObject({ input: 900, output: 200, cache: 50 });
     expect("cacheRead" in today!.metrics).toBe(false);
     expect("cacheWrite" in today!.metrics).toBe(false);
-    expect(today?.breakdowns).toEqual([
+    expect(today?.breakdowns).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        backendId: "claude",
+        model: "claude-opus-4-6",
+        metrics: expect.objectContaining({ input: null, output: null, cache: null }),
+      }),
       expect.objectContaining({
         backendId: "codex-cli",
         model: "gpt-5.4",
         metrics: expect.objectContaining({ input: 900, output: 200, cache: 50, cacheRead: 30, cacheWrite: 20 }),
       }),
-    ]);
+    ]));
     await telemetry.sealAndDrain();
   });
 

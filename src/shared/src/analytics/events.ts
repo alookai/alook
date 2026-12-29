@@ -1,4 +1,5 @@
 import { assertNever } from "../lib/assert-never"
+import { TURN_END_REASONS, type TurnEndReason } from "../models/turn-end-reason"
 
 export const ANALYTICS_EVENT_KINDS = [
   "activity",
@@ -55,6 +56,7 @@ export interface AnalyticsEventInput extends AnalyticsEventDefaults {
   target?: string
   outcome?: AnalyticsEventOutcome
   errorCode?: string
+  endReason?: TurnEndReason
   durationMs?: number
   value?: number
 }
@@ -71,25 +73,41 @@ export interface NormalizedAnalyticsEvent {
   outcome: AnalyticsEventOutcome | ""
   errorCode: string
   entrySource: string
+  endReason?: TurnEndReason
   durationMs: number
   value: number
 }
 
 export interface AnalyticsEngineDataPointShape {
   indexes: [string]
-  blobs: [
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-    string,
-  ]
+  blobs:
+    | [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ]
+    | [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ]
   doubles: [number, number]
 }
 
@@ -118,6 +136,7 @@ export function normalizeAnalyticsPlatform(
 }
 
 const ANALYTICS_OPTIONAL_OUTCOMES = [...ANALYTICS_EVENT_OUTCOMES, ""] as const
+const ANALYTICS_OPTIONAL_END_REASONS = [...TURN_END_REASONS, ""] as const
 const EVENT_NAME_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){0,3}$/
 const SLUG_RE = /^[a-z0-9][a-z0-9_.-]{0,47}$/
 const PURE_NUMERIC_RE = /^\d+$/
@@ -209,6 +228,7 @@ export function parseAnalyticsEvent(
   const appVersion = parseOptionalMatch(r.appVersion, APP_VERSION_RE, defaults?.appVersion)
   const actorId = parseOptionalMatch(r.actorId, ACTOR_ID_RE, defaults?.actorId)
   const entrySource = parseOptionalMatch(r.entrySource, ENTRY_SOURCE_RE, defaults?.entrySource)
+  const endReason = parseOneOf(ANALYTICS_OPTIONAL_END_REASONS, r.endReason, "")
   if (
     outcome === null
     || clientType === null
@@ -219,6 +239,7 @@ export function parseAnalyticsEvent(
     || appVersion === null
     || actorId === null
     || entrySource === null
+    || endReason === null
   ) {
     return null
   }
@@ -253,14 +274,37 @@ export function parseAnalyticsEvent(
     outcome,
     errorCode,
     entrySource,
+    ...(endReason ? { endReason } : {}),
     durationMs,
     value,
   }
 }
 
 export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): AnalyticsEngineDataPointShape {
+  const indexes: [string] = [`${e.kind}:${e.name}:${e.clientType}`.slice(0, ANALYTICS_MAX_INDEX_BYTES)]
+  const doubles: [number, number] = [e.durationMs, e.value]
+  if (e.endReason) {
+    return {
+      indexes,
+      blobs: [
+        e.kind,
+        e.name,
+        e.actorId,
+        e.clientType,
+        e.platform,
+        e.appVersion,
+        e.surface,
+        e.target,
+        e.outcome,
+        e.errorCode,
+        e.entrySource,
+        e.endReason,
+      ],
+      doubles,
+    }
+  }
   return {
-    indexes: [`${e.kind}:${e.name}:${e.clientType}`.slice(0, ANALYTICS_MAX_INDEX_BYTES)],
+    indexes,
     blobs: [
       e.kind,
       e.name,
@@ -274,7 +318,7 @@ export function toAnalyticsEngineDataPoint(e: NormalizedAnalyticsEvent): Analyti
       e.errorCode,
       e.entrySource,
     ],
-    doubles: [e.durationMs, e.value],
+    doubles,
   }
 }
 

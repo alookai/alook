@@ -255,6 +255,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
         surface: "claude",
         target: "bot_turn",
         outcome: "ok",
+        endReason: "completed_no_usage",
         durationMs: 520,
       });
 
@@ -285,6 +286,7 @@ describe("Track 3 daemon op telemetry hooks", () => {
         surface: "claude",
         target: "bot_turn",
         outcome: "cancelled",
+        endReason: "interrupted",
         durationMs: 200,
       });
 
@@ -295,7 +297,12 @@ describe("Track 3 daemon op telemetry hooks", () => {
       await vi.advanceTimersByTimeAsync(10);
       clock += 500;
       await vi.advanceTimersByTimeAsync(500);
-      expect(events.some((e) => e.name === "daemon.agent_turn" && e.outcome === "timeout" && e.errorCode === "handshake_timeout")).toBe(true);
+      expect(events.some((e) =>
+        e.name === "daemon.agent_turn"
+        && e.outcome === "timeout"
+        && e.errorCode === "handshake_timeout"
+        && e.endReason === "admission_timeout"
+      )).toBe(true);
 
       fakes[0]!.end();
       await manager.stopAll();

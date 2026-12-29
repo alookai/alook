@@ -972,8 +972,7 @@ export interface HostReady {
   providerQuotas?: ProviderQuotaSnapshot[];
 }
 
-/**
- * Derived activity state for a bot, reported daemon → server (see
+/** Derived activity state for a bot, reported daemon → server (see
  * `deriveActivity` in `src/daemon/src/manager/managerRuntime.ts`).
  */
 export type AgentActivityState = "idle" | "starting" | "running" | "stopping";
@@ -985,6 +984,7 @@ export interface HostAgentActivity {
   usageTimeZone?: string;
   usageDay?: string;
   dailyUsage?: DailyUsageSnapshot[];
+  dailyTurnEnds?: import("../models/turn-end-reason").DailyTurnEndSummary[];
   quota?: ProviderQuotaSnapshot;
   modelObservation?: import("../models/model-observation").AgentModelReport;
   clones?: import("../schemas").HostAgentCloneSnapshot[];

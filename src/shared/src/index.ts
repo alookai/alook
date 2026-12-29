@@ -1,6 +1,7 @@
 export * from "./automation/automation";
 export * from "./automation/automation-setup";
 export * from "./contracts/diagnostics-contract";
+export * from "./models/turn-end-reason";
 export * from "./community/attention";
 export {
   NON_CHAT_SYSTEM_MESSAGE_TYPES,

@@ -18,6 +18,7 @@ import {
   type BotContextUsage,
   type HostAgentActivity,
   type ProviderQuotaSnapshot,
+  type TurnEndReason,
 } from "@alook/shared";
 import { sanitizeChildEnv } from "@alook/shared/child-env";
 import type { AccountAutoSwitchCoordinator } from "../accounts/account-autoswitch.js";
@@ -81,6 +82,7 @@ export interface DaemonTelemetryController {
     byModel?: readonly TokenUsageModelDelta[];
     identity?: TokenUsageIdentity;
   }) => void;
+  recordTurnEndReason: (agentId: string, reason: TurnEndReason, occurredAtMs?: number) => void;
   recordOpTelemetry: (event: DaemonOpEvent) => void;
   incrementOpCounter: (key: string, base: Omit<DaemonOpEvent, "value">, delta?: number) => void;
   recordPiiTelemetry: (event: { outcome: "blocked" | "timeout" | "error"; code?: string }) => void;
@@ -408,7 +410,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   };
   type UsageAndQuotaFields = Pick<
     HostAgentActivity,
-    "usageTimeZone" | "usageDay" | "dailyUsage" | "quota"
+    "usageTimeZone" | "usageDay" | "dailyUsage" | "dailyTurnEnds" | "quota"
   >;
   const readDailyTokenUsage = async <T>(
     op: () => Promise<T>,
@@ -443,48 +445,65 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
       null,
       { agentId, op: "usageWindow" },
     );
-    const usageWindow = rawUsageWindow && (supportsTokenUsage || unavailableApplies || rawUsageWindow.snapshots.length > 0)
-      ? rawUsageWindow
-      : null;
+    const hasWindowData = supportsTokenUsage
+      || unavailableApplies
+      || (rawUsageWindow?.snapshots.length ?? 0) > 0
+      || (rawUsageWindow?.turnEnds?.length ?? 0) > 0;
+    const usageWindow = rawUsageWindow && hasWindowData ? rawUsageWindow : null;
     if (usageWindow && unavailableApplies) {
       const existingToday = usageWindow.snapshots.find((snapshot) => snapshot.day === usageWindow.usageDay);
-      const existingActiveMs = existingToday?.metrics.activeMs;
-      const nextBreakdowns: NonNullable<NonNullable<typeof existingToday>["breakdowns"]> = [];
-      const addSat = (acc: number, n: number) => Math.min(Number.MAX_SAFE_INTEGER, acc + n);
-      let input = 0, output = 0, cache = 0;
-      let hasTokens = false;
-      for (const entry of existingToday?.breakdowns ?? []) {
-        if (entry.backendId === unavailable.backendId) {
-          if (entry.metrics.activeMs !== undefined && entry.metrics.activeMs !== null) {
-            nextBreakdowns.push({
-              backendId: entry.backendId,
-              model: entry.model,
-              metrics: { input: null, output: null, cache: null, activeMs: entry.metrics.activeMs },
-            });
+      const hasRecordedTokens = (m: { input: number | null; output: number | null; cache: number | null }): boolean =>
+        typeof m.input === "number" || typeof m.output === "number" || typeof m.cache === "number";
+      const hasSameBackendRecordedTokens = existingToday?.breakdowns?.length
+        ? existingToday.breakdowns.some(
+          (entry) => entry.backendId === unavailable.backendId && hasRecordedTokens(entry.metrics),
+        )
+        : Boolean(existingToday && hasRecordedTokens(existingToday.metrics));
+      if (!existingToday) {
+        usageWindow.snapshots.push({
+          botId: agentId,
+          day: usageWindow.usageDay,
+          metrics: { input: null, output: null, cache: null },
+        });
+      } else if (!hasSameBackendRecordedTokens) {
+        const existingActiveMs = existingToday.metrics.activeMs;
+        const nextBreakdowns: NonNullable<NonNullable<typeof existingToday>["breakdowns"]> = [];
+        const addSat = (acc: number, n: number) => Math.min(Number.MAX_SAFE_INTEGER, acc + n);
+        let input = 0, output = 0, cache = 0;
+        let hasTokens = false;
+        for (const entry of existingToday.breakdowns ?? []) {
+          if (entry.backendId === unavailable.backendId) {
+            if (entry.metrics.activeMs !== undefined && entry.metrics.activeMs !== null) {
+              nextBreakdowns.push({
+                backendId: entry.backendId,
+                model: entry.model,
+                metrics: { input: null, output: null, cache: null, activeMs: entry.metrics.activeMs },
+              });
+            }
+            continue;
           }
-          continue;
+          nextBreakdowns.push(entry);
+          const m = entry.metrics;
+          if (hasRecordedTokens(m)) {
+            hasTokens = true;
+            if (typeof m.input === "number") input = addSat(input, m.input);
+            if (typeof m.output === "number") output = addSat(output, m.output);
+            if (typeof m.cache === "number") cache = addSat(cache, m.cache);
+          }
         }
-        nextBreakdowns.push(entry);
-        const m = entry.metrics;
-        if (typeof m.input === "number" || typeof m.output === "number" || typeof m.cache === "number") {
-          hasTokens = true;
-          if (typeof m.input === "number") input = addSat(input, m.input);
-          if (typeof m.output === "number") output = addSat(output, m.output);
-          if (typeof m.cache === "number") cache = addSat(cache, m.cache);
-        }
+        usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
+        usageWindow.snapshots.push({
+          botId: agentId,
+          day: usageWindow.usageDay,
+          metrics: {
+            input: hasTokens ? input : null,
+            output: hasTokens ? output : null,
+            cache: hasTokens ? cache : null,
+            ...(existingActiveMs !== undefined ? { activeMs: existingActiveMs } : {}),
+          },
+          ...(nextBreakdowns.length > 0 ? { breakdowns: nextBreakdowns } : {}),
+        });
       }
-      usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
-      usageWindow.snapshots.push({
-        botId: agentId,
-        day: usageWindow.usageDay,
-        metrics: {
-          input: hasTokens ? input : null,
-          output: hasTokens ? output : null,
-          cache: hasTokens ? cache : null,
-          ...(existingActiveMs !== undefined ? { activeMs: existingActiveMs } : {}),
-        },
-        ...(nextBreakdowns.length > 0 ? { breakdowns: nextBreakdowns } : {}),
-      });
     }
     return {
       ...(usageWindow?.usageTimeZone && usageWindow?.usageDay ? {
@@ -492,6 +511,9 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         usageDay: usageWindow.usageDay,
       } : {}),
       ...(usageWindow && usageWindow.snapshots.length > 0 ? { dailyUsage: usageWindow.snapshots } : {}),
+      ...(usageWindow && usageWindow.turnEnds && usageWindow.turnEnds.length > 0
+        ? { dailyTurnEnds: usageWindow.turnEnds }
+        : {}),
       ...(quota ? { quota: structuredClone(quota) } : {}),
     };
   };
@@ -553,6 +575,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
           return;
         }
         const hasUsageOrQuota = payload.dailyUsage !== undefined
+          || payload.dailyTurnEnds !== undefined
           || payload.usageDay !== undefined
           || payload.quota !== undefined;
         if (!hasUsageOrQuota) return;
@@ -792,6 +815,14 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
         .catch(() => {
           log.warn("daily token usage persistence failed", { agentId });
         }));
+    },
+    recordTurnEndReason: (agentId, reason, occurredAtMs) => {
+      if (usageSealed) return;
+      void trackTelemetry(dailyTokenUsage.recordTurnEndReason(agentId, reason, occurredAtMs)
+        .catch(() => {
+          log.warn("daily turn end reason persistence failed", { agentId });
+        }));
+      syncDailyUsage(agentId);
     },
     recordOpTelemetry: (event) => { if (!deps.isStopping()) opTelemetry.record(event); },
     incrementOpCounter: (key, base, delta) => { if (!deps.isStopping()) opTelemetry.increment(key, base, delta); },

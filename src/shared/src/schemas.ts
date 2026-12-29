@@ -32,6 +32,7 @@ import {
   ProviderQuotaSnapshotListSchema,
   ProviderQuotaSnapshotSchema,
 } from "./models/provider-telemetry";
+import { DailyTurnEndSummaryListSchema } from "./models/turn-end-reason";
 import {
   ALLOWED_ICON_MIME_TYPES,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -274,6 +275,7 @@ export const AgentActivityMessageSchema = z.object({
   usageTimeZone: z.string().min(1).max(128).optional(),
   usageDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   dailyUsage: z.array(DailyUsageSnapshotSchema).max(DAILY_TOKEN_USAGE_WINDOW_DAYS).optional(),
+  dailyTurnEnds: DailyTurnEndSummaryListSchema.optional(),
   quota: ProviderQuotaSnapshotSchema.optional(),
   modelObservation: AgentModelReportSchema.optional(),
   clones: z.array(HostAgentCloneSnapshotSchema).max(MAX_AGENT_CLONE_SNAPSHOTS).optional(),

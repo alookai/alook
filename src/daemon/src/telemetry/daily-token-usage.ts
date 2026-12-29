@@ -4,11 +4,16 @@ import { randomUUID } from "node:crypto";
 import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
 import {
   DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
+  DailyTurnEndSummarySchema,
+  TurnEndReasonSchema,
   calendarDayKeyDaysAgo,
+  canonicalizeDailyTurnEndReasons,
   dayKeyInTimeZone,
+  type DailyTurnEndSummary,
   type DailyUsageBreakdownEntry,
   type DailyUsageMetric,
   type DailyUsageSnapshot,
+  type TurnEndReason,
 } from "@alook/shared";
 
 const TOKEN_USAGE_WINDOW_DAYS = 30;
@@ -42,6 +47,7 @@ type UsageFile = {
   version: 1;
   bots: Record<string, DailyUsageSnapshot[]>;
   sources?: Record<string, Record<string, { ranges: [number, number][]; day: string }>>;
+  turnEnds?: Record<string, DailyTurnEndSummary[]>;
 };
 
 function oldestRetainedDay(at: Date, timeZone: string): string {
@@ -416,7 +422,40 @@ function parseUsageFile(source: string): UsageFile {
       }
     }
   }
-  return { version: 1, bots: valid, ...(sources ? { sources } : {}) };
+  const rawTurnEnds = (parsed as { turnEnds?: unknown }).turnEnds;
+  let turnEnds: Record<string, DailyTurnEndSummary[]> | undefined;
+  if (rawTurnEnds !== undefined) {
+    if (!rawTurnEnds || typeof rawTurnEnds !== "object" || Array.isArray(rawTurnEnds)) {
+      throw new Error("invalid daily turn end summaries map");
+    }
+    const validTurnEnds: Record<string, DailyTurnEndSummary[]> = {};
+    for (const [botId, entries] of Object.entries(rawTurnEnds)) {
+      if (!Array.isArray(entries)) {
+        throw new Error(`invalid daily turn end summaries for bot ${botId}`);
+      }
+      const parsedEntries: DailyTurnEndSummary[] = [];
+      for (const entry of entries) {
+        const res = DailyTurnEndSummarySchema.safeParse(entry);
+        if (!res.success || res.data.botId !== botId) {
+          throw new Error(`invalid daily turn end summaries for bot ${botId}`);
+        }
+        parsedEntries.push({
+          ...res.data,
+          reasons: canonicalizeDailyTurnEndReasons(res.data.reasons),
+        });
+      }
+      if (parsedEntries.length > 0) {
+        validTurnEnds[botId] = parsedEntries;
+      }
+    }
+    if (Object.keys(validTurnEnds).length > 0) turnEnds = validTurnEnds;
+  }
+  return {
+    version: 1,
+    bots: valid,
+    ...(sources ? { sources } : {}),
+    ...(turnEnds ? { turnEnds } : {}),
+  };
 }
 
 export class DailyTokenUsageStore {
@@ -516,6 +555,20 @@ export class DailyTokenUsageStore {
     });
   }
 
+  recordTurnEndReason(
+    botId: string,
+    reason: TurnEndReason,
+    occurredAtMs?: number,
+  ): Promise<void> {
+    if (!TurnEndReasonSchema.safeParse(reason).success) {
+      return Promise.reject(new RangeError(`invalid turn end reason: ${String(reason)}`));
+    }
+    if (occurredAtMs !== undefined && !Number.isFinite(occurredAtMs)) {
+      return Promise.reject(new RangeError("turn end timestamp must be finite"));
+    }
+    return this.enqueueWrite(() => this.applyTurnEndReason(botId, reason, occurredAtMs));
+  }
+
   private enqueueWrite(run: () => boolean, identitySample?: PendingIdentitySample): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       const item: QueuedUsageWrite = { run, identitySample, resolve, reject };
@@ -602,6 +655,42 @@ export class DailyTokenUsageStore {
     } catch (error) { this.data = previous; throw error; }
   }
 
+  private incrementTurnEndOnDay(botId: string, day: string, reason: TurnEndReason): void {
+    this.data.turnEnds ??= {};
+    const list = this.data.turnEnds[botId] ?? [];
+    const existing = list.find((entry) => entry.day === day);
+    if (existing) {
+      const current = existing.reasons[reason] ?? 0;
+      existing.reasons = canonicalizeDailyTurnEndReasons({
+        ...existing.reasons,
+        [reason]: Math.min(Number.MAX_SAFE_INTEGER, current + 1),
+      });
+    } else {
+      list.push({
+        botId,
+        day,
+        reasons: { [reason]: 1 },
+      });
+      list.sort((a, b) => a.day.localeCompare(b.day));
+    }
+    this.data.turnEnds[botId] = list;
+  }
+
+  private applyTurnEndReason(
+    botId: string,
+    reason: TurnEndReason,
+    occurredAtMs?: number,
+  ): boolean {
+    const at = this.now();
+    const timeZone = this.timeZone;
+    const targetDate = occurredAtMs !== undefined ? new Date(occurredAtMs) : at;
+    const day = dayKeyInTimeZone(targetDate, timeZone);
+    if (day < oldestRetainedDay(at, timeZone)) return false;
+    this.prune(at, timeZone);
+    this.incrementTurnEndOnDay(botId, day, reason);
+    return true;
+  }
+
   private applyActiveDuration(
     botId: string,
     startMs: number,
@@ -618,6 +707,7 @@ export class DailyTokenUsageStore {
     const snapshots = this.data.bots[botId] ?? [];
     const backendId = normalizeBackendId(attribution?.backendId);
     const model = normalizeModel(attribution?.model);
+    const crossedLocalDay = segments.length > 1;
     for (const segment of segments) {
       const existing = snapshots.find((snapshot) => snapshot.day === segment.day);
       const next = existing ?? emptySnapshot(botId, segment.day);
@@ -629,6 +719,9 @@ export class DailyTokenUsageStore {
         next.breakdowns = mergeActiveMsBreakdown(next.breakdowns, backendId, model, segment.durationMs);
       }
       if (!existing) snapshots.push(next);
+      if (crossedLocalDay) {
+        this.incrementTurnEndOnDay(botId, segment.day, "day_split");
+      }
     }
     snapshots.sort((a, b) => a.day.localeCompare(b.day));
     this.data.bots[botId] = snapshots;
@@ -692,13 +785,18 @@ export class DailyTokenUsageStore {
       const usageDay = dayKeyInTimeZone(at, timeZone);
       if (this.prune(at, timeZone)) await this.persist();
       const oldestDay = oldestVisibleDay(usageDay);
-      const ids: string[] = [];
+      const ids = new Set<string>();
       for (const [botId, snapshots] of Object.entries(this.data.bots)) {
         if (snapshots.some((snapshot) => snapshot.day >= oldestDay && snapshot.day <= usageDay)) {
-          ids.push(botId);
+          ids.add(botId);
         }
       }
-      return ids;
+      for (const [botId, entries] of Object.entries(this.data.turnEnds ?? {})) {
+        if (entries.some((entry) => entry.day >= oldestDay && entry.day <= usageDay)) {
+          ids.add(botId);
+        }
+      }
+      return [...ids];
     });
   }
 
@@ -710,9 +808,11 @@ export class DailyTokenUsageStore {
     usageDay: string;
     usageTimeZone: string;
     snapshots: DailyUsageSnapshot[];
+    turnEnds?: DailyTurnEndSummary[];
   }> {
     this.pendingBatch = null;
     let result: DailyUsageSnapshot[] = [];
+    let turnEnds: DailyTurnEndSummary[] = [];
     let usageDay = "";
     let usageTimeZone = "";
     return this.enqueue(async () => {
@@ -727,10 +827,18 @@ export class DailyTokenUsageStore {
       result = (this.data.bots[botId] ?? [])
         .filter((snapshot) => snapshot.day >= oldestDay && snapshot.day <= usageDay)
         .map((snapshot) => structuredClone(snapshot));
+      turnEnds = (this.data.turnEnds?.[botId] ?? [])
+        .filter((entry) => entry.day >= oldestDay && entry.day <= usageDay)
+        .map((entry) => ({
+          botId: entry.botId,
+          day: entry.day,
+          reasons: canonicalizeDailyTurnEndReasons(entry.reasons),
+        }));
     }).then(() => ({
       usageDay,
       usageTimeZone,
       snapshots: result,
+      ...(turnEnds.length > 0 ? { turnEnds } : {}),
     }));
   }
 
@@ -782,8 +890,17 @@ export class DailyTokenUsageStore {
       ? Object.fromEntries(Object.entries(parsed.sources).filter(([botId]) => !filter || filter(botId)))
       : undefined;
     const sources = filteredSources && Object.keys(filteredSources).length > 0 ? filteredSources : undefined;
-    this.data = { version: 1, bots, ...(sources ? { sources } : {}) };
-    if (Object.keys(bots).length > 0 || sources !== undefined) {
+    const filteredTurnEnds = parsed.turnEnds
+      ? Object.fromEntries(Object.entries(parsed.turnEnds).filter(([botId]) => !filter || filter(botId)))
+      : undefined;
+    const turnEnds = filteredTurnEnds && Object.keys(filteredTurnEnds).length > 0 ? filteredTurnEnds : undefined;
+    this.data = {
+      version: 1,
+      bots,
+      ...(sources ? { sources } : {}),
+      ...(turnEnds ? { turnEnds } : {}),
+    };
+    if (Object.keys(bots).length > 0 || sources !== undefined || turnEnds !== undefined) {
       await this.persist().catch(() => {});
     }
   }
@@ -805,6 +922,20 @@ export class DailyTokenUsageStore {
     for (const [botId, entries] of Object.entries(this.data.sources ?? {})) {
       for (const [source, cursor] of Object.entries(entries)) if (cursor.day < oldestDay) { delete entries[source]; changed = true; }
       if (!Object.keys(entries).length) delete this.data.sources![botId];
+    }
+    for (const [botId, entries] of Object.entries(this.data.turnEnds ?? {})) {
+      const retained = entries
+        .filter((entry) => entry.day >= oldestDay)
+        .sort((a, b) => a.day.localeCompare(b.day));
+      if (
+        retained.length !== entries.length
+        || retained.some((entry, index) => entry !== entries[index])
+      ) changed = true;
+      if (retained.length === 0) delete this.data.turnEnds![botId];
+      else this.data.turnEnds![botId] = retained;
+    }
+    if (this.data.turnEnds && Object.keys(this.data.turnEnds).length === 0) {
+      delete this.data.turnEnds;
     }
     return changed;
   }

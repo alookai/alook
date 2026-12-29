@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { BuiltinBackendId } from "@alook/agent-driver";
+import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import type { ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import {
@@ -128,8 +129,13 @@ export function handleAgentEvent(
       runtime: runtimeId,
     });
   }
-  if (event.type === "token_usage_status") host.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
+  if (event.type === "token_usage_status") {
+    owner.turnUsageUnavailable = event.status === "unavailable";
+    host.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
+  }
   if (event.type === "token_usage") {
+    owner.turnHasTokenUsage = true;
+    owner.turnUsageUnavailable = false;
     host.opts.onTokenUsage?.({
       agentId,
       backendId: runtimeId,
@@ -153,6 +159,10 @@ export function handleAgentEvent(
   if (event.type === "turn_started") {
     owner.turnStartedAtMs = host.now();
     owner.turnTtftRecorded = false;
+    owner.turnHasTokenUsage = false;
+    owner.turnUsageUnavailable = false;
+    owner.turnEndRecorded = false;
+    owner.admissionExpired = false;
     try {
       host.opts.onTurnStarted?.({ agentId });
     } catch {
@@ -343,6 +353,18 @@ export function handleAgentEvent(
     const interrupted = event.result.outcome === "interrupted" && marker === undefined;
     const ok = event.result.outcome !== "failed" && marker === undefined;
     const turnOutcome = interrupted ? "cancelled" : ok ? "ok" : "error";
+    const endReason: TurnEndReason = !ok
+      ? (marker?.cause === "killed_stalled" ? "stall_timeout" : "errored")
+      : interrupted
+        ? "interrupted"
+        : owner.turnHasTokenUsage
+          ? "completed"
+          : (owner.turnUsageUnavailable || tokenUsageCapability(runtimeId) !== "supported")
+            ? "usage_unavailable"
+            : "completed_no_usage";
+    owner.turnEndRecorded = true;
+    owner.turnHasTokenUsage = false;
+    owner.turnUsageUnavailable = false;
     const turnDurationMs = owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0;
     owner.turnStartedAtMs = null;
     owner.turnTtftRecorded = false;
@@ -354,6 +376,7 @@ export function handleAgentEvent(
         target: "bot_turn",
         outcome: turnOutcome,
         ...(turnOutcome === "error" ? { errorCode: runtimeError?.code ?? marker?.cause ?? "turn_failed" } : {}),
+        endReason,
         durationMs: turnDurationMs,
       });
     } catch {}
@@ -365,6 +388,7 @@ export function handleAgentEvent(
         agentId,
         ok,
         interrupted,
+        endReason,
         sessionClosing,
         sessionId: host.liveSessions.get(agentId) ?? null,
         launchId: host.launchIds.get(agentId) ?? null,

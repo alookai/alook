@@ -1,9 +1,11 @@
-import type {
-  AgentModelReport,
-  BotContextUsage,
-  DailyUsageSnapshot,
-  HostAgentCloneSnapshot,
-  OwnedBotRuntimeState,
+import {
+  canonicalizeDailyTurnEndReasons,
+  type AgentModelReport,
+  type BotContextUsage,
+  type DailyTurnEndSummary,
+  type DailyUsageSnapshot,
+  type HostAgentCloneSnapshot,
+  type OwnedBotRuntimeState,
 } from "@alook/shared"
 import type { queries } from "@alook/shared/db"
 import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
@@ -37,6 +39,10 @@ function buildUsageFingerprint(snapshot: Pick<DailyUsageSnapshot, "metrics" | "b
     snapshot.metrics.activeMs ?? null,
     breakdowns,
   ])
+}
+
+function buildTurnEndFingerprint(summary: Pick<DailyTurnEndSummary, "reasons">): string {
+  return JSON.stringify(canonicalizeDailyTurnEndReasons(summary.reasons))
 }
 
 interface BotRuntimeCacheInput {
@@ -74,6 +80,7 @@ function buildCloneFingerprint(clones: readonly HostAgentCloneSnapshot[]): strin
 export class MachineTelemetryCache {
   private readonly modelObservations = new Map<string, CachedModelObservation>()
   private readonly usageFingerprints = new Map<string, string>()
+  private readonly turnEndFingerprints = new Map<string, string>()
   private readonly usagePrunedDay = new Map<string, string>()
   private readonly machineTimeZones = new Map<string, string>()
   private readonly botBindings = new Map<string, TtlEntry<BotBindingResult>>()
@@ -135,6 +142,16 @@ export class MachineTelemetryCache {
   recordUsage(machineId: string, snapshot: DailyUsageSnapshot): void {
     const key = `${machineId}\u0000${snapshot.botId}\u0000${snapshot.day}`
     setBoundedMapEntry(this.usageFingerprints, key, buildUsageFingerprint(snapshot), this.maxEntries)
+  }
+
+  shouldSkipTurnEnds(machineId: string, summary: DailyTurnEndSummary): boolean {
+    const key = `${machineId}\u0000${summary.botId}\u0000${summary.day}`
+    return this.turnEndFingerprints.get(key) === buildTurnEndFingerprint(summary)
+  }
+
+  recordTurnEnds(machineId: string, summary: DailyTurnEndSummary): void {
+    const key = `${machineId}\u0000${summary.botId}\u0000${summary.day}`
+    setBoundedMapEntry(this.turnEndFingerprints, key, buildTurnEndFingerprint(summary), this.maxEntries)
   }
 
   shouldSkipUsagePrune(machineId: string, botId: string, oldestDay: string): boolean {
@@ -329,6 +346,9 @@ export class MachineTelemetryCache {
     for (const key of this.usageFingerprints.keys()) {
       if (key.includes(mid)) this.usageFingerprints.delete(key)
     }
+    for (const key of this.turnEndFingerprints.keys()) {
+      if (key.includes(mid)) this.turnEndFingerprints.delete(key)
+    }
     for (const key of this.botRuntimeFingerprints.keys()) {
       if (key.endsWith(suffix)) this.botRuntimeFingerprints.delete(key)
     }
@@ -342,6 +362,7 @@ export class MachineTelemetryCache {
     this.agentLifecycleGenerations.clear()
     this.modelObservations.clear()
     this.usageFingerprints.clear()
+    this.turnEndFingerprints.clear()
     this.usagePrunedDay.clear()
     this.machineTimeZones.clear()
     this.botBindings.clear()
