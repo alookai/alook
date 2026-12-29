@@ -59,10 +59,31 @@ const BRANCH_OPS = new Set<ts.SyntaxKind>([
 ])
 const ITER_METHODS = new Set(["forEach", "map", "filter", "some", "every", "find", "findIndex", "flatMap"])
 const MAP_TYPES = new Set(["Map", "ReadonlyMap"])
+const ITER_TYPES = new Set(["Array", "ReadonlyArray", "Set", "ReadonlySet", "Iterable", "IterableIterator"])
+const TYPE_WRAPPERS = new Set(["Readonly", "Partial", "Required", "NonNullable"])
+const STATE_LIT_RE = /["'`](?:working|idle)["'`]/
+const TEST_CALL_RE = /(?:\.\s*test\b|["'`]test["'`])/
+const STATE_REF_RE = /(?:\bstate\b|OwnedBotRuntimeState)/
+const ESCAPE_RE = /\\(?:u00[4-7][0-9a-fA-F]|u\{0*[4-7][0-9a-fA-F]\}|x[4-7][0-9a-fA-F]|\r?\n)/
 
 export type BotRunningSsotSite = { file: string; line: number; fn: string; snippet: string }
 type StateKind = "owned" | "generic" | null
+type TypeMatchMode = "direct" | "map" | "iterable"
 type LexicalDecl = NonNullable<ReturnType<typeof resolveLexicalDecl>>
+type AssignedEntry = ReturnType<typeof collectAssignedExprs>[number]
+type FileIndex = { varNames: Set<string>; assigned: Map<string, AssignedEntry[]> }
+
+const fileIndexBySf = new WeakMap<ts.SourceFile, FileIndex>()
+
+function collectBindingIdents(node: ts.BindingName, out: Set<string>): void {
+  if (ts.isIdentifier(node)) {
+    out.add(node.text)
+    return
+  }
+  for (const el of node.elements) {
+    if (!ts.isOmittedExpression(el)) collectBindingIdents(el.name, out)
+  }
+}
 
 const isWebProdTs = (rel: string): boolean =>
   rel.startsWith("src/web/src/") && /\.(?:ts|tsx)$/.test(rel) && isProductionSourcePath(rel)
@@ -70,26 +91,45 @@ const mergeKind = (a: StateKind, b: StateKind): StateKind =>
   a === "owned" || b === "owned" ? "owned" : a ?? b
 const isForbiddenLiteral = (lit: string, kind: Exclude<StateKind, null>): boolean =>
   lit === "working" || (lit === "idle" && kind === "owned")
+const typeRefName = (name: ts.EntityName): string => (ts.isIdentifier(name) ? name.text : name.right.text)
 
-function typeReferences(node: ts.TypeNode | undefined, target: string, insideMap = false): boolean {
+function typeMatches(
+  node: ts.TypeNode | undefined,
+  target: string,
+  mode: TypeMatchMode = "direct",
+  sf?: ts.SourceFile,
+  seen = new Set<string>(),
+): boolean {
   if (!node) return false
-  let found = false
-  const walk = (cur: ts.Node, inMap: boolean) => {
-    if (found) return
-    if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName)) {
-      if (cur.typeName.text === target && inMap === insideMap) {
-        found = true
-        return
-      }
-      if (MAP_TYPES.has(cur.typeName.text)) {
-        cur.typeArguments?.forEach((arg) => walk(arg, true))
-        return
-      }
-    }
-    ts.forEachChild(cur, (child) => walk(child, inMap))
+  if (ts.isParenthesizedTypeNode(node)) return typeMatches(node.type, target, mode, sf, seen)
+  if (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node)) {
+    return node.types.some((t) => typeMatches(t, target, mode, sf, seen))
   }
-  walk(node, false)
-  return found
+  if (ts.isTypeOperatorNode(node)) {
+    return node.operator === ts.SyntaxKind.ReadonlyKeyword && typeMatches(node.type, target, mode, sf, seen)
+  }
+  if (mode === "iterable" && ts.isArrayTypeNode(node)) {
+    return typeMatches(node.elementType, target, "direct", sf, seen)
+  }
+  if (!ts.isTypeReferenceNode(node)) return false
+  const name = typeRefName(node.typeName)
+  if (TYPE_WRAPPERS.has(name) && node.typeArguments?.[0]) {
+    return typeMatches(node.typeArguments[0], target, mode, sf, seen)
+  }
+  if (mode === "direct") {
+    if (name === target) return true
+  } else if (mode === "map") {
+    if (MAP_TYPES.has(name)) {
+      return Boolean(node.typeArguments?.[1] && typeMatches(node.typeArguments[1], target, "direct", sf, seen))
+    }
+  } else if (ITER_TYPES.has(name)) {
+    return Boolean(node.typeArguments?.[0] && typeMatches(node.typeArguments[0], target, "direct", sf, seen))
+  }
+  if (!sf || seen.has(name)) return false
+  seen.add(name)
+  return sf.statements.some((stmt) =>
+    ts.isTypeAliasDeclaration(stmt) && stmt.name.text === name && typeMatches(stmt.type, target, mode, sf, seen),
+  )
 }
 
 function expandBranches(expr: ts.Expression): ts.Expression[] {
@@ -164,7 +204,7 @@ function tupleBindingExprs(
   if (!hit) return null
   const expandInit = (e: ts.Expression): ts.Expression[] =>
     expandBranches(e).flatMap((u) => {
-      if (ts.isCallExpression(u)) return selectorReturns(u).flatMap(expandBranches)
+      if (ts.isCallExpression(u)) return selectorReturns(u).flatMap(expandInit)
       if (ts.isIdentifier(u)) return assignedVarExprs(u, `tup:${hit.idx}`, seen).flatMap(expandInit)
       return [u]
     })
@@ -175,8 +215,6 @@ function tupleBindingExprs(
   })
   return { exprs, propPath: hit.propPath }
 }
-
-const TYPE_WRAPPERS = new Set(["Readonly", "Partial", "Required"])
 
 const propSigTypes = (members: ts.NodeArray<ts.TypeElement>, prop: string): ts.TypeNode[] =>
   members.flatMap((m) => (ts.isPropertySignature(m) && propName(m.name) === prop && m.type ? [m.type] : []))
@@ -207,22 +245,31 @@ function typePropertyNodes(
 }
 
 const hasTypeAtPath = (
-  typeNode: ts.TypeNode | undefined, path: readonly string[], sf: ts.SourceFile, target: string, insideMap = false,
+  typeNode: ts.TypeNode | undefined,
+  path: readonly string[],
+  sf: ts.SourceFile,
+  target: string,
+  mode: TypeMatchMode = "direct",
 ): boolean => {
   let types: ts.TypeNode[] = typeNode ? [typeNode] : []
   for (const key of path) types = types.flatMap((t) => typePropertyNodes(t, key, sf))
-  return types.some((t) => typeReferences(t, target, insideMap))
+  return types.some((t) => typeMatches(t, target, mode, sf))
 }
 
 const bindingPathOf = (name: ts.BindingName, target: string): string[] | null =>
   ts.isIdentifier(name) ? (name.text === target ? [] : null) : findBindingPath(name, target)
 
 function hasDeclType(
-  decl: LexicalDecl, name: string, sf: ts.SourceFile, target: string, insideMap = false, extraProp?: string,
+  decl: LexicalDecl,
+  name: string,
+  sf: ts.SourceFile,
+  target: string,
+  mode: TypeMatchMode = "direct",
+  extraProp?: string,
 ): boolean {
   const step = (binding: ts.BindingName, type: ts.TypeNode | undefined) => {
     const path = bindingPathOf(binding, name)
-    return Boolean(path && hasTypeAtPath(type, extraProp ? [...path, extraProp] : path, sf, target, insideMap))
+    return Boolean(path && hasTypeAtPath(type, extraProp ? [...path, extraProp] : path, sf, target, mode))
   }
   if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
     return decl.node.parameters.some((p) => step(p.name, p.type))
@@ -230,9 +277,11 @@ function hasDeclType(
   return decl.kind === "var" && step(decl.decl.name, decl.decl.type)
 }
 
-function hasIdentMemberType(id: ts.Identifier, prop: string, target: string, insideMap = false): boolean {
+function hasIdentMemberType(
+  id: ts.Identifier, prop: string, target: string, mode: TypeMatchMode = "direct",
+): boolean {
   const decl = resolveLexicalDecl(id, id.text)
-  return Boolean(decl && hasDeclType(decl, id.text, id.getSourceFile(), target, insideMap, prop))
+  return Boolean(decl && hasDeclType(decl, id.text, id.getSourceFile(), target, mode, prop))
 }
 
 function isRuntimeBinding(
@@ -271,9 +320,38 @@ function withLexicalDecl<T>(
   return resolve(decl)
 }
 
+function cachedAssignedExprs(id: ts.Identifier, decl: LexicalDecl): AssignedEntry[] {
+  const sf = id.getSourceFile()
+  let fileCache = fileIndexBySf.get(sf)?.assigned
+  if (!fileCache) {
+    fileCache = new Map<string, AssignedEntry[]>()
+    fileIndexBySf.set(sf, { varNames: new Set(), assigned: fileCache })
+  }
+  const key = `${("decl" in decl ? decl.decl : decl.node).pos}:${id.text}`
+  let hit = fileCache.get(key)
+  if (!hit) {
+    if (decl.kind === "var" && (decl.flags & ts.NodeFlags.Const) !== 0) {
+      const d = decl.decl
+      if (ts.isIdentifier(d.name) && d.name.text === id.text) {
+        hit = d.initializer ? [{ expr: unwrap(d.initializer), atNode: d }] : []
+      } else if (ts.isObjectBindingPattern(d.name)) {
+        const noDefPath = findBindingPath(d.name, id.text, true)
+        if (noDefPath) {
+          hit = d.initializer ? [{ expr: unwrap(d.initializer), atNode: d, propPath: noDefPath }] : []
+        }
+      }
+    }
+    hit ??= collectAssignedExprs(id, id.text)
+    fileCache.set(key, hit)
+  }
+  return hit
+}
+
 function assignedVarExprs(id: ts.Identifier, tag: string, seen: Set<string>): ts.Expression[] {
+  const idx = fileIndexBySf.get(id.getSourceFile())
+  if (idx && !idx.varNames.has(id.text)) return []
   return withLexicalDecl(id, tag, seen, [] as ts.Expression[], (decl) =>
-    decl.kind !== "var" ? [] : collectAssignedExprs(id, id.text).flatMap((a) => (!a.propPath ? [a.expr] : [])),
+    decl.kind !== "var" ? [] : cachedAssignedExprs(id, decl).flatMap((a) => (!a.propPath ? [a.expr] : [])),
   )
 }
 
@@ -297,17 +375,22 @@ function isOwnedMapExpr(expr: ts.Expression, seen: Set<string>): boolean {
     if (m && (
       m.prop === "botRuntimeById"
       || objectPropExprs(m.obj, m.prop, seen).some((e) => isOwnedMapExpr(e, seen))
-      || (ts.isIdentifier(m.obj) && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry", true))
+      || (ts.isIdentifier(m.obj) && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry", "map"))
     )) return true
     if (ts.isCallExpression(u) && selectorReturns(u).some((r) => isOwnedMapExpr(r, seen))) return true
     if (!ts.isIdentifier(u)) return false
     if (u.text === "botRuntimeById") return true
     return withLexicalDecl(u, "map", seen, false, (decl) => {
-      if (hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry", true)) return true
+      if (hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry", "map")) return true
+      if (decl.kind === "header" && ts.isFunctionLike(decl.node)
+        && decl.node.parameters.some((p) => findBindingPath(p.name, u.text)?.at(-1) === "botRuntimeById")) {
+        return true
+      }
       if (decl.kind === "var" && tupleMatches(decl.decl, u.text, seen, (x) => isOwnedMapExpr(x, seen))) return true
-      return collectAssignedExprs(u, u.text).some((a) =>
+      return cachedAssignedExprs(u, decl).some((a) =>
         a.propPath
-          ? walkObjectPath(a.expr, a.propPath, seen).some((e) => isOwnedMapExpr(e, seen))
+          ? a.propPath.at(-1) === "botRuntimeById"
+            || walkObjectPath(a.expr, a.propPath, seen).some((e) => isOwnedMapExpr(e, seen))
           : isOwnedMapExpr(a.expr, seen),
       )
     })
@@ -329,11 +412,11 @@ function isOwnedIterExpr(expr: ts.Expression, mode: "values" | "entries", seen: 
     }
     const m = memberAccess(u)
     if (mode === "values" && m && ts.isIdentifier(m.obj)
-      && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry")) return true
+      && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry", "iterable")) return true
     if (!ts.isIdentifier(u)) return false
     return withLexicalDecl(u, `iter:${mode}`, seen, false, (decl) =>
-      (mode === "values" && hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry"))
-      || (decl.kind === "var" && collectAssignedExprs(u, u.text).some((a) =>
+      (mode === "values" && hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry", "iterable"))
+      || (decl.kind === "var" && cachedAssignedExprs(u, decl).some((a) =>
         !a.propPath && isOwnedIterExpr(a.expr, mode, seen),
       )),
     )
@@ -388,7 +471,7 @@ function isOwnedRuntimeExpr(expr: ts.Expression, seen: Set<string>): boolean {
         }
         if (tupleMatches(decl.decl, u.text, seen, (x) => isOwnedRuntimeExpr(x, seen))) return true
       }
-      return collectAssignedExprs(u, u.text).some((a) =>
+      return cachedAssignedExprs(u, decl).some((a) =>
         a.propPath
           ? (a.propPath.length === 1 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen))
             || walkObjectPath(a.expr, a.propPath, seen).some((e) => isOwnedRuntimeExpr(e, seen))
@@ -465,7 +548,7 @@ function classifyStateExpr(expr: ts.Expression, seen: Set<string>): StateKind {
           }
         }
       }
-      for (const a of collectAssignedExprs(u, u.text)) {
+      for (const a of cachedAssignedExprs(u, decl)) {
         kind = mergeKind(
           kind,
           a.propPath ? classifyPropPathOnExpr(a.expr, a.propPath, seen) : classifyStateExpr(a.expr, seen),
@@ -477,10 +560,11 @@ function classifyStateExpr(expr: ts.Expression, seen: Set<string>): StateKind {
   return result
 }
 
-function resolveStrings(expr: ts.Expression, seen: Set<string>): string[] {
+function resolveStrings(expr: ts.Expression, seen: Set<string>, followRefs = true): string[] {
   return expandBranches(expr).flatMap((u) => {
     const lit = strLit(u)
     if (lit !== null) return [lit]
+    if (!followRefs) return []
     const m = memberAccess(u)
     if (m) return objectPropExprs(m.obj, m.prop, seen).flatMap((e) => resolveStrings(e, seen))
     return ts.isIdentifier(u) ? assignedVarExprs(u, "str", seen).flatMap((e) => resolveStrings(e, seen)) : []
@@ -527,7 +611,48 @@ const matchesForbiddenRegex = (r: RegExp, kind: Exclude<StateKind, null>): boole
   || (kind === "owned" && ((r.test("idle") && !r.test("unrelated")) || r.test("working") !== r.test("idle")))
 
 export function scanFileDirectBotRuntimeStateChecks(file: string, source: string): BotRunningSsotSite[] {
+  const hasEscape = ESCAPE_RE.test(source)
+  if (!hasEscape && !STATE_REF_RE.test(source)) return []
+  const hasStateLitHint = hasEscape || STATE_LIT_RE.test(source)
+  const hasTestCall = hasEscape || TEST_CALL_RE.test(source)
+  if (!hasStateLitHint && !hasTestCall) return []
+
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+  const varNames = new Set<string>()
+  fileIndexBySf.set(sf, { varNames, assigned: new Map() })
+  let hasStateLit = false
+  let hasIndirectStateLit = false
+  let hasRegex = false
+  const prescan = (node: ts.Node) => {
+    if (ts.isTypeNode(node)) return
+    if (ts.isVariableDeclaration(node)) collectBindingIdents(node.name, varNames)
+    if (ts.isRegularExpressionLiteral(node) || (ts.isIdentifier(node) && node.text === "RegExp")) {
+      hasRegex = true
+    } else if (
+      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
+      && (node.text === "working" || node.text === "idle")
+    ) {
+      hasStateLit = true
+      let cur: ts.Node = node
+      while (cur.parent && (
+        ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent)
+        || ts.isSatisfiesExpression(cur.parent) || ts.isNonNullExpression(cur.parent)
+        || ts.isTypeAssertionExpression(cur.parent) || ts.isConditionalExpression(cur.parent)
+        || (ts.isBinaryExpression(cur.parent) && BRANCH_OPS.has(cur.parent.operatorToken.kind))
+      )) cur = cur.parent
+      const p = cur.parent
+      const directSite = Boolean(p && (
+        (ts.isBinaryExpression(p) && EQUALITY_OPS.has(p.operatorToken.kind))
+        || ts.isCaseClause(p)
+        || (ts.isCallExpression(p) && isMemberExpr(p.expression, "Object", "is"))
+      ))
+      if (!directSite) hasIndirectStateLit = true
+    }
+    ts.forEachChild(node, prescan)
+  }
+  ts.forEachChild(sf, prescan)
+  if (!hasStateLit && !(hasTestCall && hasRegex)) return []
+
   const sites: BotRunningSsotSite[] = []
   const recorded = new Set<number>()
   const record = (node: ts.Node) => {
@@ -540,20 +665,20 @@ export function scanFileDirectBotRuntimeStateChecks(file: string, source: string
     })
   }
   const checkPair = (stateExpr: ts.Expression, litExpr: ts.Expression, site: ts.Node) => {
-    const lits = resolveStrings(litExpr, new Set())
+    const lits = resolveStrings(litExpr, new Set(), hasIndirectStateLit)
     if (!lits.some((v) => v === "working" || v === "idle")) return
     const kind = classifyStateExpr(stateExpr, new Set())
     if (kind && lits.some((v) => isForbiddenLiteral(v, kind))) record(site)
   }
 
   const visit = (node: ts.Node) => {
-    if (ts.isBinaryExpression(node) && EQUALITY_OPS.has(node.operatorToken.kind)) {
+    if (hasStateLit && ts.isBinaryExpression(node) && EQUALITY_OPS.has(node.operatorToken.kind)) {
       checkPair(node.left, node.right, node)
       checkPair(node.right, node.left, node)
-    } else if (ts.isSwitchStatement(node)) {
+    } else if (hasStateLit && ts.isSwitchStatement(node)) {
       const candidates = node.caseBlock.clauses.flatMap((clause) => {
         if (!ts.isCaseClause(clause)) return []
-        const lits = resolveStrings(clause.expression, new Set())
+        const lits = resolveStrings(clause.expression, new Set(), hasIndirectStateLit)
         return lits.some((v) => v === "working" || v === "idle") ? [{ clause, lits }] : []
       })
       if (candidates.length > 0) {
@@ -565,18 +690,18 @@ export function scanFileDirectBotRuntimeStateChecks(file: string, source: string
         }
       }
     } else if (ts.isCallExpression(node)) {
-      if (isMemberExpr(node.expression, "Object", "is") && node.arguments.length === 2) {
+      if (hasStateLit && isMemberExpr(node.expression, "Object", "is") && node.arguments.length === 2) {
         checkPair(node.arguments[0]!, node.arguments[1]!, node)
         checkPair(node.arguments[1]!, node.arguments[0]!, node)
       } else if (node.arguments.length === 1) {
         const m = memberAccess(node.expression)
-        if (m && (m.prop === "includes" || m.prop === "has")) {
+        if (hasIndirectStateLit && m && (m.prop === "includes" || m.prop === "has")) {
           const lits = resolveSetStrings(m.obj, new Set())
           if (lits.some((v) => v === "working" || v === "idle")) {
             const kind = classifyStateExpr(node.arguments[0]!, new Set())
             if (kind && lits.some((v) => isForbiddenLiteral(v, kind))) record(node)
           }
-        } else if (m?.prop === "test") {
+        } else if (hasTestCall && hasRegex && m?.prop === "test") {
           const regexes = resolveRegexes(m.obj, new Set())
           if (regexes.some((r) => matchesForbiddenRegex(r, "owned"))) {
             const kind = classifyStateExpr(node.arguments[0]!, new Set())

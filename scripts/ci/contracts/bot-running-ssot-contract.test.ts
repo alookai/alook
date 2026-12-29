@@ -158,6 +158,10 @@ describe("bot-running-ssot-contract", () => {
         "const ACTIVE = [...BASE]",
         "export const f = (rt: { state: string }) => ACTIVE.includes(rt.state)",
       ].join("\n"),
+      "src/web/src/hooks/community/b-unicode-escape.ts":
+        'export const f = (rt: { state: string }) => rt["st\\u0061te"] === "\\u0077orking"',
+      "src/web/src/hooks/community/b-hex-test-escape.ts":
+        'export const f = (rt: { state: string }) => /^working$/["\\x74est"](rt.state)',
       "src/web/src/hooks/community/b-object-is.ts":
         'export const f = (rt: { state: string }) => Object.is(rt.state, "working")',
       "src/web/src/hooks/community/b-switch.ts": [
@@ -181,6 +185,8 @@ describe("bot-running-ssot-contract", () => {
       "b-regex-owned-neg.ts",
       "b-shorthand-const.ts",
       "b-spread-arr.ts",
+      "b-unicode-escape.ts",
+      "b-hex-test-escape.ts",
       "b-object-is.ts",
       "b-switch.ts",
     ]) {
@@ -243,6 +249,15 @@ describe("bot-running-ssot-contract", () => {
         '  return hydrated && state !== "idle"',
         "}",
       ].join("\n"),
+      "src/web/src/hooks/community/s-tuple-block-var.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const [hydrated, rt] = useCommunityWsSelector(ws, (s) => {",
+        "    const t = [s.botRuntimeHydrated, s.botRuntimeById.get(id)] as const",
+        "    return t",
+        "  })",
+        '  return hydrated && rt?.state !== "idle"',
+        "}",
+      ].join("\n"),
     })
     for (const file of [
       "s-direct-work.ts",
@@ -253,6 +268,7 @@ describe("bot-running-ssot-contract", () => {
       "s-inline-sel.ts",
       "s-arr-destruct.ts",
       "s-tuple-obj-destr.ts",
+      "s-tuple-block-var.ts",
     ]) {
       expect(has(violations, file), file).toBe(true)
     }
@@ -366,6 +382,17 @@ describe("bot-running-ssot-contract", () => {
         '  return map.get(id)?.state !== "idle"',
         "}",
       ].join("\n"),
+      "src/web/src/hooks/community/p-map-destr-rename.ts": [
+        "export function f(ws: { get(): { botRuntimeById: Map<string, { state: string }> } }, id: string) {",
+        "  const { botRuntimeById: map } = ws.get()",
+        '  return map.get(id)?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-map-param-rename.ts": [
+        "export function f({ botRuntimeById: map }: { botRuntimeById: Map<string, { state: string }> }, id: string) {",
+        '  return map.get(id)?.state !== "idle"',
+        "}",
+      ].join("\n"),
       "src/web/src/components/community/p-props-inline.tsx": [
         'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
         "export function BotBadge({ ownedRuntime }: { ownedRuntime?: OwnedBotRuntimeEntry }) {",
@@ -422,6 +449,8 @@ describe("bot-running-ssot-contract", () => {
       "p-entries-some.ts",
       "p-for-each.ts",
       "p-map-alias.ts",
+      "p-map-destr-rename.ts",
+      "p-map-param-rename.ts",
       "p-props-inline.tsx",
       "p-props-alias.tsx",
       "p-props-state-iface.tsx",
@@ -475,6 +504,26 @@ describe("bot-running-ssot-contract", () => {
         '    if (key === "idle") return true',
         "  }",
         "  return false",
+        "}",
+        "export function PanelInlineDestr(",
+        '  { state, ownedRuntime }: { state: "idle" | "editing"; ownedRuntime?: OwnedBotRuntimeEntry },',
+        ") {",
+        '  return ownedRuntime ? state === "idle" : false',
+        "}",
+        "export function PanelInlineProps(",
+        '  props: { state: "idle" | "editing"; ownedRuntime?: OwnedBotRuntimeEntry },',
+        ") {",
+        '  return props.state === "idle"',
+        "}",
+        "export function PanelCallbackProp(",
+        '  props: { state: "idle" | "editing"; onRuntime: (rt: OwnedBotRuntimeEntry) => void },',
+        ") {",
+        '  return props.state === "idle"',
+        "}",
+        "export function PanelMapSiblingMethod(",
+        "  props: { botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>; get(k: string): { state: string } },",
+        ") {",
+        '  return props.get("x").state === "idle"',
         "}",
         "export const isValidOAuthState = (oauth: { state: string }) => /^[a-z0-9_-]+$/i.test(oauth.state)",
         "export const isWordState = (oauth: { state: string }) => /^\\w+$/.test(oauth.state)",
