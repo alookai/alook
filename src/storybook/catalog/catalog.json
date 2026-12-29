@@ -1411,6 +1411,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/app/contact/contact-handle-row.tsx",
+      "application": "Web",
+      "candidates": [
+        "ContactHandleRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--contact",
+          "region": "Founder Alook handle copy row with copy feedback on the /contact page"
+        }
+      ],
+      "reason": "Mounted directly inside ContactPage for copying Gus's Alook account handle."
+    },
+    {
       "source": "src/web/src/app/contact/page.tsx",
       "application": "Web",
       "candidates": [
