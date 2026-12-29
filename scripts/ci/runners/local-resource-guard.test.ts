@@ -528,6 +528,7 @@ describe("local-resource-guard", () => {
 
   it("forwards SIGTERM to --run children, awaits exit before unlocking, and surfaces spawn errors", async () => {
     await withTempDir("alook-guard-run-sigterm-", async (slotDir) => {
+      const lockPath = join(slotDir, "slot-0.lock")
       expect(
         await runGuardCli(["--run", "ok-child", "--", process.execPath, "-e", "process.exit(0)"], {
           env: { CI: "true" },
@@ -535,10 +536,12 @@ describe("local-resource-guard", () => {
       ).toEqual({ signal: null, status: 0 })
 
       await expect(
-        runGuardCli(["--run", "missing-bin", "--", join(slotDir, "nonexistent-alook-guard-bin")], {
-          env: { CI: "true" },
-        }),
+        runGuardCli(
+          ["--run", "missing-bin", "--", join(slotDir, "nonexistent-alook-guard-bin.exe")],
+          { env: { ALOOK_LOCAL_GUARD_MEMORY: "0" }, slotDir, slots: 1 },
+        ),
       ).rejects.toThrow()
+      expect(existsSync(lockPath)).toBe(false)
 
       if (process.platform === "win32") return
 
@@ -554,10 +557,48 @@ describe("local-resource-guard", () => {
         "setInterval(() => {}, 1000);",
       ].join("\n")
 
+      const inProcReady = join(slotDir, "inproc-ready")
+      const inProcDone = join(slotDir, "inproc-done")
+      const inProcEnv: Record<string, string | undefined> = {
+        ...process.env,
+        ALOOK_LOCAL_GUARD_MEMORY: "0",
+        CHILD_READY_PATH: inProcReady,
+        CHILD_DONE_PATH: inProcDone,
+        LOCK_PATH: lockPath,
+      }
+      delete inProcEnv.CI
+      delete inProcEnv.ALOOK_LOCAL_CHECK_SLOT_HELD
+
+      const onSpy = vi.spyOn(process, "on")
+      let pendingRun: Promise<{ signal: string | null; status: number | null }> | undefined
+      let forwardListener: ((sig: NodeJS.Signals) => void) | undefined
+      try {
+        pendingRun = runGuardCli(
+          ["--run", "inproc-sigterm", "--", process.execPath, "-e", childCode],
+          { env: inProcEnv, slotDir, slots: 1 },
+        )
+        await waitForFile(inProcReady)
+        expect(existsSync(lockPath)).toBe(true)
+        const sigtermCall = onSpy.mock.calls.find(([event]) => event === "SIGTERM")
+        forwardListener = sigtermCall?.[1] as ((sig: NodeJS.Signals) => void) | undefined
+        expect(typeof forwardListener).toBe("function")
+        forwardListener!("SIGTERM")
+        expect(await pendingRun).toEqual({ signal: "SIGTERM", status: null })
+        expect(existsSync(inProcDone)).toBe(true)
+        expect(readFileSync(inProcDone, "utf8")).toBe("true")
+        expect(existsSync(lockPath)).toBe(false)
+        expect(process.listeners("SIGTERM")).not.toContain(forwardListener)
+      } finally {
+        onSpy.mockRestore()
+        if (forwardListener && process.listeners("SIGTERM").includes(forwardListener)) {
+          forwardListener("SIGTERM")
+        }
+        await Promise.allSettled(pendingRun ? [pendingRun] : [])
+      }
+
       const runSignalCase = async (name: string, extraEnv: Record<string, string | undefined>) => {
         const readyPath = join(slotDir, `${name}-ready`)
         const donePath = join(slotDir, `${name}-done`)
-        const lockPath = join(slotDir, "slot-0.lock")
         const script = [
           `import { runMain } from ${JSON.stringify(GUARD_URL)};`,
           "await runMain(",
@@ -582,7 +623,7 @@ describe("local-resource-guard", () => {
           expect(existsSync(lockPath)).toBe(false)
         } finally {
           if (worker.child.exitCode === null && worker.child.signalCode === null) {
-            worker.child.kill("SIGTERM")
+            worker.child.kill("SIGKILL")
             await Promise.allSettled([worker.done])
           }
         }

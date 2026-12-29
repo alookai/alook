@@ -324,7 +324,8 @@ function spawnChild(file, args, options) {
     let forwardedSignal = null
     const forward = (signal) => {
       forwardedSignal ??= signal
-      try { child.kill(signal) } catch {}
+      const killSignal = signal === "SIGBREAK" && process.platform === "win32" ? "SIGTERM" : signal
+      try { child.kill(killSignal) } catch {}
     }
     const finish = (outcome) => {
       for (const signal of CLEANUP_SIGNALS) process.off(signal, forward)
@@ -336,16 +337,21 @@ function spawnChild(file, args, options) {
   })
 }
 
-function slotOptions(label, options, manageSignals = false) {
-  const { env = process.env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs } = options
-  return { label, env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs, manageSignals }
-}
-
 async function runGuardedChild(label, file, args, spawnOpts, options) {
+  const { env = process.env, slotDir, slots, probeMemory, maxPressureWaitMs, pressurePollMs } = options
   const execute = options.execute ?? spawnChild
   return await withLocalCheckSlot(
     async () => normalizeSpawnOutcome(await execute(file, args, spawnOpts)),
-    slotOptions(label, options, execute === spawnChild),
+    {
+      label,
+      env,
+      slotDir,
+      slots,
+      probeMemory,
+      maxPressureWaitMs,
+      pressurePollMs,
+      manageSignals: execute === spawnChild,
+    },
   )
 }
 
