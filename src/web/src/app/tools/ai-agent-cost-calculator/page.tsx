@@ -1,4 +1,5 @@
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight, BarChart3 } from "@/components/icons/lucide"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { ProviderLogo } from "@/components/brand/provider-logo"
@@ -64,27 +65,48 @@ function UsageTrackingClosingCta() {
       <div className={TOOL_CONTAINER_CLASS}>
         <div className="grid grid-cols-1 items-center gap-7 rounded-2xl bg-primary/6 p-5 sm:p-8 lg:grid-cols-12">
           <div className="flex min-w-0 flex-col gap-3 lg:col-span-5">
-            <p className="m-0 font-mono text-xs font-medium text-muted-foreground">Automatic usage tracking · Built into Alook</p>
-            <h2 id="usage-tracking-cta-heading" className="m-0 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl">Stop estimating in spreadsheets—track real agent usage automatically</h2>
-            <p className="m-0 text-sm leading-relaxed text-muted-foreground">Once your local Claude Code, Codex, and Cursor agents pair with Alook, the daemon tracks token volume, cache hit share, active agent time, and estimated API value automatically by bot, machine, agent, and model—with zero token markup.</p>
+            <p className="m-0 font-mono text-xs font-medium text-muted-foreground">
+              {m.tools_cost_usage_eyebrow()}
+            </p>
+            <h2
+              id="usage-tracking-cta-heading"
+              className="m-0 font-heading text-2xl font-semibold tracking-tight leading-tight sm:text-3xl"
+            >
+              {m.tools_cost_usage_heading()}
+            </h2>
+            <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+              {m.tools_cost_usage_body()}
+            </p>
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/download" className={buttonVariants({ size: "lg", className: "px-4" })}>Start tracking free<ArrowRight className="size-4" aria-hidden="true" /></Link>
-              <Link href="/pricing" className={buttonVariants({ variant: "outline", size: "lg", className: "px-4" })}>Compare plans</Link>
+              <Link href="/download" className={buttonVariants({ size: "lg", className: "px-4" })}>
+                {m.tools_cost_usage_cta_start()}
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/pricing"
+                className={buttonVariants({ variant: "outline", size: "lg", className: "px-4" })}
+              >
+                {m.security_self_host_compare_link()}
+              </Link>
             </div>
           </div>
 
           <Card
             className="min-w-0 gap-4 rounded-2xl bg-card p-4 shadow-xs sm:p-5 lg:col-span-7"
-            aria-label="Sample Alook automatic usage tracking view"
+            aria-label={m.tools_cost_usage_card_aria()}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 font-heading text-sm font-semibold">
                 <BarChart3 className="size-4 text-primary" aria-hidden="true" />
-                Token usage
+                {m.tools_cost_usage_card_title()}
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="secondary" className="font-mono text-xs">Last 30{"\u00A0"}days</Badge>
-                <Badge variant="outline" className="font-mono text-xs">Auto-tracked</Badge>
+                <Badge variant="secondary" className="font-mono text-xs">
+                  {m.tools_cost_usage_badge_days()}
+                </Badge>
+                <Badge variant="outline" className="font-mono text-xs">
+                  {m.tools_cost_usage_badge_auto()}
+                </Badge>
               </div>
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
@@ -113,10 +135,10 @@ function UsageTrackingClosingCta() {
             </div>
             <div className="flex flex-col gap-1">
               <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 pb-1 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6rem]">
-                <span>Rank</span>
-                <span>By agent</span>
-                <span className="hidden text-right sm:block">Share</span>
-                <span className="text-right">Tokens</span>
+                <span>{m.tools_cost_usage_col_rank()}</span>
+                <span>{m.tools_cost_usage_col_agent()}</span>
+                <span className="hidden text-right sm:block">{m.tools_cost_usage_col_share()}</span>
+                <span className="text-right">{m.tools_cost_usage_col_tokens()}</span>
               </div>
               <div className="flex flex-col gap-1.5">
                 {USAGE_ROWS.map((row) => (
@@ -156,7 +178,9 @@ function UsageTrackingClosingCta() {
                 ))}
               </div>
             </div>
-            <p className="m-0 pt-1 text-xs text-muted-foreground">Sample preview of Alook&apos;s automatic usage telemetry (By bot · By machine · By agent · By model) — code and credentials stay local.</p>
+            <p className="m-0 pt-1 text-xs text-muted-foreground">
+              {m.tools_cost_usage_footnote()}
+            </p>
           </Card>
         </div>
       </div>

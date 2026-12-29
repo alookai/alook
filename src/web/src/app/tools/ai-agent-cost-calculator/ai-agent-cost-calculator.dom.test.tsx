@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   expectClosedAdvancedDetails,
   expectEmbedModeHiddenChrome,
@@ -7,7 +7,7 @@ import {
   expectToolJsonLd,
   resetToolDomTestState,
 } from "@/test/tool-dom-test-helpers"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { encodeCostConfigToHash } from "@/lib/tools/ai-agent-cost-calculator"
 import { COST_CALCULATOR_FAQS } from "@/lib/tools/ai-agent-cost-guide"
 import AiAgentCostCalculatorPage, { metadata } from "./page"
@@ -128,5 +128,35 @@ describe("AiAgentCostCalculatorPage", () => {
       expect(btn).toHaveAttribute("aria-pressed", "false")
     }
     expect(screen.getByTestId("cost-recommended-badge")).toHaveTextContent("Alook Studio")
+  })
+
+  it("supports custom zero-markup benchmark delta, copy markdown, download, and copy embed", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    const createObjectURL = vi.fn(() => "blob:mock-cost-md")
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL })
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+
+    render(<AiAgentCostCalculatorPage />)
+
+    // Zero cloud seat & markup triggers negative/zero savings delta heading
+    fireEvent.change(screen.getByLabelText("Cloud seat fee ($/user/mo)"), { target: { value: "0" } })
+    fireEvent.change(screen.getByLabelText("Cloud token markup (%)"), { target: { value: "0" } })
+    expect(screen.getByTestId("cost-savings-banner")).toHaveTextContent("Comparison delta vs custom benchmark")
+
+    // Copy Markdown & Download .md
+    fireEvent.click(screen.getByTestId("cost-copy-md-btn"))
+    await waitFor(() => expect(screen.getByTestId("cost-copy-md-btn")).toHaveTextContent("Copied"))
+    expect(screen.getByRole("status")).toHaveTextContent("Markdown budget copied")
+
+    fireEvent.click(screen.getByRole("button", { name: /Download \.md/i }))
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    // Copy embed snippet
+    fireEvent.click(screen.getByText(/Embed this free calculator/i))
+    fireEvent.click(screen.getByRole("button", { name: /Copy embed/i }))
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Embed code copied"))
   })
 })
