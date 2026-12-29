@@ -488,4 +488,27 @@ describe("GentleRemindersRailAlert", () => {
     })
     expect(queryByTestId(tid.serverRailGentleReminders)).toBeNull()
   })
+
+  it("invokes onPopoverOpen only when opening the popover", async () => {
+    const onPopoverOpen = vi.fn()
+    const futureReset = new Date(Date.now() + 2 * HOUR_MS).toISOString()
+    const claude = makeQuotaEntry("m1", "claude", [
+      makeLimit({ limitId: "five-hour", usedPercent: 98, resetsAt: futureReset }),
+    ])
+
+    renderWithMachines(
+      [makeMachine("m1", "Mac Studio")],
+      [{ machineId: "m1", quota: [claude] }],
+      <GentleRemindersRailAlert onNavigate={vi.fn()} onPopoverOpen={onPopoverOpen} />,
+    )
+
+    const trigger = screen.getByTestId(tid.serverRailGentleReminders)
+    fireEvent.click(trigger)
+    await screen.findByTestId(tid.serverRailGentleRemindersPopover)
+    expect(onPopoverOpen).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByTestId(tid.serverRailGentleRemindersPopover)).toBeNull())
+    expect(onPopoverOpen).toHaveBeenCalledTimes(1)
+  })
 })

@@ -1,7 +1,23 @@
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { BUSINESS_SCHEMA_VERSION } from '../../../src/shared/src/business-schema-version.ts'
 import { slugify } from '../../../src/shared/src/lib/slugify.ts'
+
+const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url))
+
+export function readCurrentDaemonVersion(root = REPO_ROOT) {
+  const pkgPath = resolve(root, 'src/daemon/package.json')
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  const version = typeof pkg?.version === 'string' ? pkg.version.trim() : ''
+  if (!version) {
+    throw new Error(`Missing non-empty daemon version in ${pkgPath}`)
+  }
+  return version
+}
+
+export const CURRENT_DAEMON_VERSION = readCurrentDaemonVersion()
 
 export const BENCH_PASSWORD = 'PerfBenchPassword123!'
 export const OWNER_EMAIL = 'perf-check-owner@alook.local'
@@ -414,7 +430,7 @@ export async function seedDataset(baseUrl, root) {
           platform: 'darwin',
           arch: 'arm64',
           osRelease: '24.0',
-          daemonVersion: '0.1.84',
+          daemonVersion: CURRENT_DAEMON_VERSION,
           runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
           runningAgents: [],
           capabilities: ['control-heartbeat-v1'],

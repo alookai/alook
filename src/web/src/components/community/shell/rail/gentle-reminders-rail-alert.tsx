@@ -23,8 +23,10 @@ const LazyMachineQuotaCard = createPreloadableLazy(
 
 export function GentleRemindersRailAlert({
   onNavigate,
+  onPopoverOpen,
 }: {
   onNavigate?: (href: string) => void
+  onPopoverOpen?: () => void
 }) {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
@@ -48,8 +50,13 @@ export function GentleRemindersRailAlert({
     ? `Usage running low · ${first.title} (${first.remainingPercent}% left)`
     : `Usage running low · ${reminders.length} AI agents under 5% left`
 
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (next) onPopoverOpen?.()
+  }
+
   return (
-    <Popover open={open} onOpenChange={setOpen} modal={false}>
+    <Popover open={open} onOpenChange={handleOpenChange} modal={false}>
       <Tooltip disabled={open}>
         <TooltipTrigger
           render={(

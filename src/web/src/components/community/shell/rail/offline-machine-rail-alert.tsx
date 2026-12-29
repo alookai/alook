@@ -20,8 +20,10 @@ function formatOfflineBotCount(count: number): string {
 
 export function OfflineMachineRailAlert({
   onOpenMachines,
+  onPopoverOpen,
 }: {
   onOpenMachines?: () => void
+  onPopoverOpen?: () => void
 }) {
   const isPreview = useCommunityPreviewNavigation()
   const hydratedClient = useHydratedClient()
@@ -43,8 +45,13 @@ export function OfflineMachineRailAlert({
     onOpenMachines?.()
   }
 
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (next) onPopoverOpen?.()
+  }
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <Tooltip open={open ? false : undefined}>
         <TooltipTrigger
           render={(

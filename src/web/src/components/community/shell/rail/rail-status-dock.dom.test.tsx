@@ -671,4 +671,69 @@ describe("RailStatusDock & RailLowerMenu", () => {
     fireEvent.click(items[0]!)
     expect(view.getByTestId(RAIL_DOCK_TID.tasks)).toBeTruthy()
   })
+
+  it("supports bidirectional mutual exclusion via external closeSignal and onPopoverOpen", async () => {
+    const onPopoverOpen = vi.fn()
+    const renderDock = (closeSignal: number) => (
+      <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+        <RailStatusDockView
+          snapshot={LIVE_SNAPSHOT}
+          tasks={[BLOCKED_BY_YOU_TASK]}
+          showCombo
+          showTasks
+          viewerUserId="viewer-1"
+          closeSignal={closeSignal}
+          onPopoverOpen={onPopoverOpen}
+        />
+      </RailLowerMenuView>
+    )
+
+    const { element } = wrapWithProviders(renderDock(0))
+    const view = render(element)
+    const botsBtn = view.getByTestId(tid.serverRailActiveSessions)
+    const tasksBtn = view.getByTestId(RAIL_DOCK_TID.tasks)
+
+    // Opening Bots notifies external owner and external closeSignal closes & unpins it
+    fireEvent.click(botsBtn)
+    await waitFor(() => expect(view.getByTestId(tid.serverRailActiveSessionsPopover)).toBeTruthy())
+    expect(onPopoverOpen).toHaveBeenCalledTimes(1)
+    expect(botsBtn).toHaveAttribute("data-pinned", "true")
+
+    view.rerender(wrapWithProviders(renderDock(1)).element)
+    expect(view.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    expect(botsBtn).not.toHaveAttribute("data-pinned")
+
+    // Reopening Tasks still works after closeSignal (not suppressed), notifies owner, and closes on next bump
+    fireEvent.click(tasksBtn)
+    await waitFor(() => expect(view.getByTestId(RAIL_DOCK_TID.tasksPopover)).toBeTruthy())
+    expect(onPopoverOpen).toHaveBeenCalledTimes(2)
+    expect(tasksBtn).toHaveAttribute("data-pinned", "true")
+
+    view.rerender(wrapWithProviders(renderDock(2)).element)
+    expect(view.queryByTestId(RAIL_DOCK_TID.tasksPopover)).toBeNull()
+    expect(tasksBtn).not.toHaveAttribute("data-pinned")
+    view.unmount()
+
+    // Live RailStatusDock forwards closeSignal and onPopoverOpen to RailStatusDockView
+    const onLiveOpen = vi.fn()
+    const live = render(
+      wrapWithProviders(
+        <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+          <RailStatusDock closeSignal={0} onPopoverOpen={onLiveOpen} />
+        </RailLowerMenuView>,
+      ).element,
+    )
+    fireEvent.click(live.getByTestId(tid.serverRailActiveSessions))
+    await waitFor(() => expect(live.getByTestId(tid.serverRailActiveSessionsPopover)).toBeTruthy())
+    expect(onLiveOpen).toHaveBeenCalledTimes(1)
+    live.rerender(
+      wrapWithProviders(
+        <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+          <RailStatusDock closeSignal={1} onPopoverOpen={onLiveOpen} />
+        </RailLowerMenuView>,
+      ).element,
+    )
+    expect(live.queryByTestId(tid.serverRailActiveSessionsPopover)).toBeNull()
+    live.unmount()
+  })
 })

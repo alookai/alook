@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { render, screen, setupUser } from "@/test/react-dom-harness"
+import { RAIL_DOCK_TID } from "@/lib/community/rail/rail-dock-preference"
+import { fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { UserBarUpdateState } from "../user-bar/user-bar-extension-state"
 import { DaemonUpdatePanel, DaemonUpdateRailAlert } from "./daemon-update-rail-alert"
+import { RailLowerMenuView } from "./rail-status-dock"
 
 const mocks = vi.hoisted(() => ({
   isMobile: false,
@@ -430,5 +433,38 @@ describe("DaemonUpdateRailAlert", () => {
     )
     expect(view.container.firstChild).toBeNull()
     expect(screen.queryByTestId(tid.daemonUpdateBadge)).not.toBeInTheDocument()
+  })
+
+  it("suppresses the popover while the lower-rail context menu is open and restores it on close", async () => {
+    const onOpenChange = vi.fn()
+    render(
+      <TooltipProvider>
+        <RailLowerMenuView showCombo showTasks onToggleCombo={vi.fn()} onToggleTasks={vi.fn()}>
+          <DaemonUpdateRailAlert
+            update={makeUpdate()}
+            eligibleMachines={machines}
+            open
+            onOpenChange={onOpenChange}
+            onRequestUpdate={vi.fn()}
+          />
+        </RailLowerMenuView>
+      </TooltipProvider>,
+    )
+
+    expect(await screen.findByTestId(tid.serverRailDaemonUpdatePopover)).toBeVisible()
+
+    // Right-click lower rail -> menu opens and suppresses DaemonUpdateRailAlert popover
+    fireEvent.contextMenu(screen.getByTestId(RAIL_DOCK_TID.lowerSection))
+    const menu = await waitFor(() => screen.getByTestId(RAIL_DOCK_TID.dockMenu))
+    expect(screen.queryByTestId(tid.serverRailDaemonUpdatePopover)).toBeNull()
+
+    // Clicking trigger while menu is open does not fire onOpenChange(true)
+    fireEvent.click(screen.getByTestId(tid.daemonUpdateBadge))
+    expect(onOpenChange).not.toHaveBeenCalledWith(true)
+
+    // Closing menu restores open popover
+    fireEvent.keyDown(menu, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByTestId(RAIL_DOCK_TID.dockMenu)).toBeNull())
+    expect(await screen.findByTestId(tid.serverRailDaemonUpdatePopover)).toBeVisible()
   })
 })
