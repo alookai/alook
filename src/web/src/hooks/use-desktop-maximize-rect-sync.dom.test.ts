@@ -1,14 +1,31 @@
+import { createElement } from "react"
+import { createPortal } from "react-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, renderHook } from "@/test/react-dom-harness"
+import { act, render, renderHook } from "@/test/react-dom-harness"
+import { THEME_PORTAL_HOST_ATTR, createThemeScope } from "@/lib/theme/pack-contract"
+import { ThemeScopeProvider, usePortalContainer } from "@/lib/theme/theme-scope"
 import { useDesktopMaximizeRectSync } from "./use-desktop-maximize-rect-sync"
 
 describe("useDesktopMaximizeRectSync", () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     document.body.innerHTML = ""
   })
 
   it("observes body children + portal hosts, ignores chat subtree mutations, coalesces via rAF", async () => {
+    const resizeObserve = vi.fn()
+    const resizeDisconnect = vi.fn()
+    let resizeCallback: ResizeObserverCallback | null = null
+    class StubResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb
+      }
+      observe = resizeObserve
+      unobserve = vi.fn()
+      disconnect = resizeDisconnect
+    }
+    vi.stubGlobal("ResizeObserver", StubResizeObserver)
     const observedCalls: Array<{ target: Node; options?: MutationObserverInit }> = []
     const origObserve = MutationObserver.prototype.observe
     vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (
@@ -53,8 +70,14 @@ describe("useDesktopMaximizeRectSync", () => {
     expect(observedCalls).toEqual([
       { target: document.body, options: { childList: true, subtree: false } },
     ])
+    expect(resizeObserve).toHaveBeenCalledWith(button)
     expect(rectSpy).toHaveBeenCalledTimes(1)
     expect(reportRect).toHaveBeenLastCalledWith({ x: 100, y: 10, width: 32, height: 28 })
+
+    // ResizeObserver callback re-measures immediately.
+    rectSpy.mockClear()
+    act(() => { resizeCallback?.([], {} as ResizeObserver) })
+    expect(rectSpy).toHaveBeenCalledTimes(1)
 
     // Deep subtree mutation inside appRoot must NOT trigger observer or getBoundingClientRect.
     rectSpy.mockClear()
@@ -94,9 +117,9 @@ describe("useDesktopMaximizeRectSync", () => {
     act(() => { rafQueue.shift()!(40) })
     expect(rectSpy).not.toHaveBeenCalled()
 
-    // Dynamic [data-alook-theme-portal-host] gets a scoped observer covering childList + data-open/role toggles.
+    // Dynamic theme portal host gets a scoped observer covering childList + data-open/role toggles.
     const portalHost = document.createElement("div")
-    portalHost.setAttribute("data-alook-theme-portal-host", "server-1")
+    portalHost.setAttribute(THEME_PORTAL_HOST_ATTR, "server-1")
     await act(async () => {
       document.body.appendChild(portalHost)
       await Promise.resolve()
@@ -166,7 +189,77 @@ describe("useDesktopMaximizeRectSync", () => {
       await Promise.resolve()
     })
     unmount()
+    expect(resizeDisconnect).toHaveBeenCalledOnce()
     expect(window.cancelAnimationFrame).toHaveBeenCalled()
     expect(reportRect).toHaveBeenLastCalledWith(null)
+  })
+
+  it("suppresses and restores rect when a modal portals into a real ThemeScopeProvider host", async () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+    const button = document.createElement("button")
+    document.body.appendChild(button)
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      left: 240,
+      top: 12,
+      width: 36,
+      height: 28,
+      right: 276,
+      bottom: 40,
+      x: 240,
+      y: 12,
+      toJSON: () => ({}),
+    })
+
+    const reportRect = vi.fn()
+    const buttonRef = { current: button }
+    const scope = createThemeScope({ scopeId: "srv-1", packId: "technostalgia", mode: "light" })
+
+    function ScopedModal({ open }: { open: boolean }) {
+      const container = usePortalContainer()
+      if (!open || !container) return null
+      return createPortal(createElement("div", { role: "dialog" }, "Scoped Modal"), container)
+    }
+
+    function Harness({ open }: { open: boolean }) {
+      useDesktopMaximizeRectSync({ enabled: true, buttonRef, reportRect })
+      return createElement(
+        ThemeScopeProvider,
+        { scope },
+        createElement(ScopedModal, { open }),
+      )
+    }
+
+    const view = render(createElement(Harness, { open: false }))
+    const mountedHost = document.body.querySelector(`[${THEME_PORTAL_HOST_ATTR}="srv-1"]`)
+    expect(mountedHost).not.toBeNull()
+    expect(reportRect).toHaveBeenLastCalledWith({ x: 240, y: 12, width: 36, height: 28 })
+
+    // Open modal inside the real ThemeScopeProvider portal host -> suppresses Snap Layout rect.
+    await act(async () => {
+      view.rerender(createElement(Harness, { open: true }))
+      await Promise.resolve()
+    })
+    expect(mountedHost?.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(rafQueue.length).toBeGreaterThan(0)
+    while (rafQueue.length) act(() => { rafQueue.shift()!(16) })
+    expect(reportRect).toHaveBeenLastCalledWith(null)
+
+    // Close modal -> restores Snap Layout rect.
+    await act(async () => {
+      view.rerender(createElement(Harness, { open: false }))
+      await Promise.resolve()
+    })
+    expect(mountedHost?.querySelector('[role="dialog"]')).toBeNull()
+    expect(rafQueue.length).toBeGreaterThan(0)
+    while (rafQueue.length) act(() => { rafQueue.shift()!(32) })
+    expect(reportRect).toHaveBeenLastCalledWith({ x: 240, y: 12, width: 36, height: 28 })
+
+    view.unmount()
   })
 })

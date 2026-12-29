@@ -2,6 +2,7 @@
 
 import { useEffect, type RefObject } from "react"
 import type { DesktopMaximizeButtonRect } from "@/lib/desktop-chrome/types"
+import { THEME_PORTAL_HOST_ATTR } from "@/lib/theme/pack-contract"
 
 const TOP_LAYER_OVERLAY_SELECTOR = [
   '[role="dialog"]',
@@ -15,7 +16,7 @@ const TOP_LAYER_OVERLAY_SELECTOR = [
   '[data-slot="sheet-content"][data-open]',
 ].join(", ")
 
-const PORTAL_HOST_SELECTOR = "[data-alook-theme-portal-host]"
+const PORTAL_HOST_SELECTOR = `[${THEME_PORTAL_HOST_ATTR}]`
 const PORTAL_HOST_OBSERVER_OPTIONS: MutationObserverInit = {
   childList: true,
   subtree: true,
@@ -109,7 +110,7 @@ export function useDesktopMaximizeRectSync({
     }
 
     // Observe direct document.body children (top-layer portals + portal hosts)
-    // and attach scoped observers only to [data-alook-theme-portal-host] nodes
+    // and attach scoped observers only to real theme portal host nodes
     // so chat/IME/streaming mutations in the app subtree never trigger sync.
     let bodyObserver: MutationObserver | null = null
     const portalHostObservers = new Map<Element, MutationObserver>()

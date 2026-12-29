@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect } from "react"
 import { useDragDropManager } from "react-dnd"
+import { isImeConfirming } from "@/lib/ime"
 import { subscribeCommunityApplicationLocation } from "@/lib/community/navigation/application-location"
 
 export function useDndCancellation(onCancel: () => void, resetKey?: string) {
@@ -18,7 +19,7 @@ export function useDndCancellation(onCancel: () => void, resetKey?: string) {
       onCancel()
       manager.getActions().endDrag()
     }
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") cancel() }
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape" && !isImeConfirming(event)) cancel() }
     const visibility = () => { if (document.hidden) cancel() }
     const unsubscribeLocation = subscribeCommunityApplicationLocation(cancel)
     window.addEventListener("keydown", key, true)

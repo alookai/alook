@@ -1,6 +1,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { isImeConfirming } from "@/lib/ime"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import {
   SELECTION_QUOTE_ATTR,
@@ -335,11 +336,11 @@ export function useSidepaneSelectionQuote({
       if (
         !selection
         || !selection.anchorNode
+        || selection.isCollapsed
         || (
           !container.contains(selection.anchorNode)
           && (!selection.focusNode || !container.contains(selection.focusNode))
         )
-        || selection.isCollapsed
       ) {
         if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
           quoteAtom.set(null)
@@ -368,7 +369,7 @@ export function useSidepaneSelectionQuote({
 
     // Capture-phase Escape dismisses the floating pill before DesktopChatPane closes the active right tab.
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || isImeConfirming(event)) return
       if (quoteAtom.get() === null) return
       event.preventDefault()
       event.stopPropagation()

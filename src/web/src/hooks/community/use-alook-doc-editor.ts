@@ -213,6 +213,7 @@ export function useAlookDocEditor({
   const [linkDraftOpen, setLinkDraftOpen] = useState(false)
   const [linkDraftUrl, setLinkDraftUrl] = useState("")
   const dirtyReportedRef = useRef(false)
+  const dirtyDuringCompositionRef = useRef(false)
 
   const initialContent = useMemo<DocNode>(() => {
     if (initialDoc) {
@@ -287,6 +288,12 @@ export function useAlookDocEditor({
     setSlashIndex(0)
   }, [articleRef])
 
+  const flushCompositionEdit = useCallback((current: Editor | null) => {
+    if (!dirtyDuringCompositionRef.current) return
+    dirtyDuringCompositionRef.current = false
+    if (current && !current.isDestroyed) syncAfterDocEdit(current)
+  }, [syncAfterDocEdit])
+
   const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
     () => ({
       attributes: {
@@ -295,9 +302,12 @@ export function useAlookDocEditor({
       },
       handleDOMEvents: {
         keydown: (view, event) => Boolean(isImeConfirming(event) || view.composing),
+        compositionstart: () => {
+          dirtyDuringCompositionRef.current = false
+          return false
+        },
         compositionend: () => {
-          const current = stateRef.current.editor
-          if (current && !current.isDestroyed) syncAfterDocEdit(current)
+          flushCompositionEdit(stateRef.current.editor)
           return false
         },
       },
@@ -337,7 +347,7 @@ export function useAlookDocEditor({
         return false
       },
     }),
-    [executeSlashItem, syncAfterDocEdit],
+    [executeSlashItem, flushCompositionEdit],
   )
 
   const editor = useEditor({
@@ -347,8 +357,14 @@ export function useAlookDocEditor({
     content: initialContent,
     editorProps,
     onUpdate: ({ editor: current }) => {
-      if (current.view?.composing) return
+      if (current.view?.composing) {
+        dirtyDuringCompositionRef.current = true
+        return
+      }
       syncAfterDocEdit(current)
+    },
+    onBlur: ({ editor: current }) => {
+      flushCompositionEdit(current)
     },
     onSelectionUpdate: ({ editor: current }) => {
       if (current.view?.composing) return
@@ -385,7 +401,7 @@ export function useAlookDocEditor({
 
   useEffect(() => {
     if (!editor) return
-    editor.setEditable(!saving)
+    editor.setEditable(!saving, false)
   }, [editor, saving])
 
   const applyLink = useCallback(() => {

@@ -668,7 +668,7 @@ export function FriendsPage({
                   onKeyDown={(e) => {
                     clearTouchTap()
                     ignoreBlurCommitRef.current = false
-                    addInputComposingRef.current = isImeConfirming(e) || e.key === "Process"
+                    addInputComposingRef.current = isImeConfirming(e)
                     if (e.key !== "Enter" || addInputComposingRef.current) return
                     e.preventDefault()
 

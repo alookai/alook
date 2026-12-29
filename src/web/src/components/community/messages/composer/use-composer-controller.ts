@@ -297,6 +297,17 @@ export function useComposerController(
     }
   }, [emitDirtyTransition, protocol])
 
+  const flushPendingComposition = useCallback((target: Editor | null, alwaysSyncDoc = false) => {
+    const hadUpdate = dirtyDuringCompositionRef.current
+    dirtyDuringCompositionRef.current = false
+    if ((!hadUpdate && !alwaysSyncDoc) || !target || target.isDestroyed) return
+    const nextState = readDocState(target)
+    syncDocState(target, nextState)
+    if (hadUpdate && !protocol.get().suppress) {
+      syncCommittedDraft(target, nextState.sendable)
+    }
+  }, [protocol, syncCommittedDraft, syncDocState])
+
   const domKeyDownGuard = useMemo(() => createComposerDomKeyDownGuard(), [])
   const extensions = useMemo(
     () => [
@@ -337,16 +348,7 @@ export function useComposerController(
         compositionend: () => {
           setComposing(false)
           domKeyDownGuard.onCompositionEnd()
-          const hadUpdate = dirtyDuringCompositionRef.current
-          dirtyDuringCompositionRef.current = false
-          const target = editorRef.current
-          if (target && !target.isDestroyed) {
-            const nextState = readDocState(target)
-            syncDocState(target, nextState)
-            if (hadUpdate && !protocol.get().suppress) {
-              syncCommittedDraft(target, nextState.sendable)
-            }
-          }
+          flushPendingComposition(editorRef.current, true)
           return false
         },
         focusout: (view, event) => {
@@ -405,12 +407,11 @@ export function useComposerController(
     }),
     [
       domKeyDownGuard,
+      flushPendingComposition,
       protocol,
       setComposing,
       suggestions.channelRefPopupRef,
       suggestions.mentionPopupRef,
-      syncCommittedDraft,
-      syncDocState,
     ],
   )
   const editor = useEditor({
@@ -443,12 +444,7 @@ export function useComposerController(
     },
     onBlur: ({ editor: blurredEditor }) => {
       setComposing(false)
-      if (dirtyDuringCompositionRef.current && !blurredEditor.isDestroyed) {
-        dirtyDuringCompositionRef.current = false
-        const nextState = readDocState(blurredEditor)
-        syncDocState(blurredEditor, nextState)
-        if (!protocol.get().suppress) syncCommittedDraft(blurredEditor, nextState.sendable)
-      }
+      flushPendingComposition(blurredEditor)
       resetPopups(blurredEditor)
       const key = protocol.get().draftKey
       if (key && !latestRef.current.isForumThreadBody) flushComposerDraft(key)
@@ -460,12 +456,7 @@ export function useComposerController(
     if (!active) {
       clearTypingTimer()
       setComposing(false)
-      if (dirtyDuringCompositionRef.current && editor && !editor.isDestroyed) {
-        dirtyDuringCompositionRef.current = false
-        const nextState = readDocState(editor)
-        syncDocState(editor, nextState)
-        if (!protocol.get().suppress) syncCommittedDraft(editor, nextState.sendable)
-      }
+      flushPendingComposition(editor)
       if (editor?.isFocused) {
         editor.commands.blur()
       }
@@ -492,12 +483,11 @@ export function useComposerController(
     active,
     clearTypingTimer,
     editor,
+    flushPendingComposition,
     isForumThreadBody,
     protocol,
     resetPopups,
     setComposing,
-    syncCommittedDraft,
-    syncDocState,
   ])
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable

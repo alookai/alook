@@ -75,4 +75,53 @@ describe("useAlookDocEditor IME composition stability", () => {
       article.remove()
     }
   })
+
+  it("skips dirty on empty composition and flushes edits on blur without compositionend", async () => {
+    const onDirtyChange = vi.fn()
+    const onSave = vi.fn()
+    const article = document.createElement("div")
+    document.body.appendChild(article)
+    const articleRef = { current: article }
+    const { result, unmount } = renderHook(() =>
+      useAlookDocEditor({ initialMarkdown: "Clean", saving: false, articleRef, onDirtyChange, onSave }),
+    )
+
+    await waitFor(() => { expect(result.current.editor).not.toBeNull() })
+    const editor = result.current.editor!
+
+    try {
+      // 1. Empty/cancelled composition (compositionstart -> compositionend with no doc edit) must NOT mark dirty.
+      await act(async () => {
+        fireEvent.compositionStart(editor.view.dom)
+        fireEvent.compositionEnd(editor.view.dom)
+      })
+      expect(onDirtyChange).not.toHaveBeenCalled()
+
+      // 2. Blur-commit while composing without compositionend MUST flush dirty state once.
+      await act(async () => {
+        fireEvent.compositionStart(editor.view.dom)
+      })
+      Object.defineProperty(editor.view, "composing", { configurable: true, get: () => true })
+      await act(async () => {
+        editor.commands.insertContent("!")
+      })
+      expect(onDirtyChange).not.toHaveBeenCalled()
+
+      Reflect.deleteProperty(editor.view, "composing")
+      await act(async () => {
+        fireEvent.blur(editor.view.dom)
+      })
+      expect(onDirtyChange).toHaveBeenCalledExactlyOnceWith(true)
+
+      // Subsequent stray compositionend after blur flush is a no-op.
+      await act(async () => {
+        fireEvent.compositionEnd(editor.view.dom)
+      })
+      expect(onDirtyChange).toHaveBeenCalledTimes(1)
+    } finally {
+      Reflect.deleteProperty(editor.view, "composing")
+      unmount()
+      article.remove()
+    }
+  })
 })
