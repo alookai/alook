@@ -203,7 +203,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         <p role="alert" className="mt-2 text-sm text-muted-foreground">
           <span>
             {error.dead
-              ? "Invite links can run out or be turned off. Ask whoever shared it for a fresh one."
+              ? "Ask the sender for a new link."
               : error.message}
           </span>
         </p>

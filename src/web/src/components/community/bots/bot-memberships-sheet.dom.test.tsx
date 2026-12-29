@@ -6,24 +6,66 @@ import { tid } from "@/lib/community/testids"
 import { ApiError } from "@/lib/errors"
 
 const leaveMock = vi.hoisted(() => vi.fn())
-vi.mock("@/hooks/community/use-bot-memberships", () => ({
-  useBotMemberships: () => ({
-    pending: false,
-    confirmed: true,
-    data: {
-      servers: [{
-        id: "owned", name: "Owned server", handle: "Owned#1234", icon: null, canLeave: false,
-        channels: [
-          { id: "/Owned#1234/public", channelId: "public", name: "public", type: "text", visibility: "public", canLeave: false },
-          { id: "/Owned#1234/private", channelId: "private", name: "private", type: "text", visibility: "private", canLeave: true },
-        ],
-      }],
-      groupDms: [
-        { id: "/.group/ab12cd34", channelId: "ab12cd34", name: "Launch Crew", memberCount: 3, canLeave: true },
+const refetchMock = vi.hoisted(() => vi.fn())
+const defaultMembershipsData = {
+  servers: [
+    {
+      id: "owned",
+      name: "Owned server",
+      handle: "Owned#1234",
+      icon: null,
+      canLeave: false,
+      channels: [
+        {
+          id: "/Owned#1234/public",
+          channelId: "public",
+          name: "public",
+          type: "text",
+          visibility: "public",
+          canLeave: false,
+        },
+        {
+          id: "/Owned#1234/private",
+          channelId: "private",
+          name: "private",
+          type: "text",
+          visibility: "private",
+          canLeave: true,
+        },
       ],
     },
+  ],
+  groupDms: [
+    {
+      id: "/.group/ab12cd34",
+      channelId: "ab12cd34",
+      name: "Launch Crew",
+      memberCount: 3,
+      canLeave: true,
+    },
+  ],
+}
+const membershipsState = vi.hoisted(() => ({
+  pending: false,
+  confirmed: true,
+  isPending: false,
+  isError: false,
+  isFetching: false,
+  error: undefined as unknown,
+  useDefaultData: true,
+}))
+vi.mock("@/hooks/community/use-bot-memberships", () => ({
+  useBotMemberships: () => ({
+    pending: membershipsState.pending,
+    confirmed: membershipsState.confirmed,
+    isPending: membershipsState.isPending,
+    isError: membershipsState.isError,
+    isFetching: membershipsState.isFetching,
+    error: membershipsState.error,
+    data: membershipsState.useDefaultData ? defaultMembershipsData : undefined,
     capture: () => () => {},
     leave: leaveMock,
+    refetch: refetchMock,
   }),
 }))
 vi.mock("../shell/community-sheet", () => ({
@@ -40,6 +82,12 @@ import { BotMembershipsSheet } from "./bot-memberships-sheet"
 describe("bot membership owner restrictions", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    membershipsState.isError = false
+    membershipsState.isPending = false
+    membershipsState.isFetching = false
+    membershipsState.error = undefined
+    membershipsState.useDefaultData = true
+    refetchMock.mockReset()
   })
 
   it("disables server and public exit while preserving private channel exit", async () => {
@@ -108,5 +156,29 @@ describe("bot membership owner restrictions", () => {
 
     fireEvent.click(confirmBtn)
     await waitFor(() => expect(result.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network."))
+  })
+
+  it("renders contracted error titles and triggers Retry on initial and refresh load failures", () => {
+    membershipsState.isError = true
+    membershipsState.useDefaultData = false
+    membershipsState.error = new Error("raw load failure")
+    const view = render(
+      <TooltipProvider delay={0}>
+        <BotMembershipsSheet bot={{ id: "bot", name: "Bot" }} open onOpenChange={() => {}} />
+      </TooltipProvider>,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn't load servers and channels.")
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    expect(refetchMock).toHaveBeenCalledTimes(1)
+
+    membershipsState.useDefaultData = true
+    view.rerender(
+      <TooltipProvider delay={0}>
+        <BotMembershipsSheet bot={{ id: "bot", name: "Bot" }} open onOpenChange={() => {}} />
+      </TooltipProvider>,
+    )
+    expect(view.getByRole("alert")).toHaveTextContent("Couldn't refresh servers and channels.")
+    fireEvent.click(view.getByRole("button", { name: "Retry" }))
+    expect(refetchMock).toHaveBeenCalledTimes(2)
   })
 })

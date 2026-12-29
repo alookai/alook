@@ -215,24 +215,22 @@ export function ServerSettings({
           </SettingsShellPanel>
         )}
         {isAdmin && (
-          <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." source="server_invites" error={invitesQuery.error} retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
+          <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? (
+            <ConversationResolutionErrorFrame
+              as="div" title="Couldn't load invites." source="server_invites"
+              error={invitesQuery.error} retrying={invitesFetching} onRetry={() => { void retryInvites() }}
+            />
+          ) : <>
             {(invitesQuery.refreshFailed || invitesFailed) && (
               <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-                <span>
-                  {getErrorMessage(
-                    invitesQuery.error,
-                    invitesKnown ? "Could not refresh invites." : "Could not load invites.",
-                  )}
-                </span>
+                <span>{getErrorMessage(
+                  invitesQuery.error,
+                  invitesKnown ? "Couldn't refresh invites." : "Couldn't load invites.",
+                )}</span>
                 <Button
-                  variant="ghost"
-                  size="sm"
-                  loading={invitesFetching}
-                  loadingText="Retrying…"
+                  variant="ghost" size="sm" loading={invitesFetching} loadingText="Retrying…"
                   onClick={() => { void retryInvites() }}
-                >
-                  <span>Retry</span>
-                </Button>
+                ><span>Retry</span></Button>
               </div>
             )}
             <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
@@ -507,7 +505,7 @@ export function SettingsMembers({
     <div className="flex min-h-0 flex-1 flex-col">
       {failed && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{getErrorMessage(error, known ? "Could not refresh members." : "Could not load members.")}</span>
+          <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
           <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
             {retrying ? "Retrying…" : "Retry"}
           </Button>
@@ -651,10 +649,8 @@ export function SettingsMembers({
     <SettingsMembersSkeleton showSearch={false} />
   ) : bansFailed && banRows.length === 0 ? (
     <ConversationResolutionErrorFrame
-      as="div" source="server_bans" error={bansError}
-      title="Could not load banned users."
-      retrying={Boolean(bansRetrying)}
-      onRetry={() => onRetryBans?.()}
+      as="div" source="server_bans" error={bansError} title="Couldn't load banned users."
+      retrying={Boolean(bansRetrying)} onRetry={() => onRetryBans?.()}
     />
   ) : banRows.length === 0 ? (
     <div className="flex flex-1 flex-col">
@@ -926,7 +922,7 @@ export function SettingsNotifications({
       )}
       {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
         <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <span>{getErrorMessage(prefsQuery.error, "Could not load your bots for this server.")}</span>
+          <span>{getErrorMessage(prefsQuery.error, "Couldn't load your bots for this server.")}</span>
           <Button variant="ghost" size="sm" disabled={prefsQuery.isFetching} onClick={() => { void prefsQuery.refetch() }}>
             {prefsQuery.isFetching ? "Retrying…" : "Retry"}
           </Button>
@@ -946,7 +942,11 @@ export function SettingsNotifications({
         </Tabs>
       )}
       {botId && botSetting.isError && (
-        <ConversationResolutionErrorFrame as="div" title={botSetting.forbidden ? "This bot cannot access this server." : "Could not refresh bot notifications."} source="server_bot_notifications" error={botSetting.error} retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }} />
+        <ConversationResolutionErrorFrame
+          as="div" source="server_bot_notifications" error={botSetting.error}
+          title={botSetting.forbidden ? "This bot cannot access this server." : "Couldn't refresh bot notifications."}
+          retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }}
+        />
       )}
       <RadioGroup value={selectedLevel} aria-label={botId ? `Notifications for ${botDisplayName}` : "Your server notifications"} onValueChange={(value) => {
         const choice = levels.find((item) => item.value === value)
