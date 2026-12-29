@@ -32,17 +32,22 @@ function createMemoryStorage(): Storage {
 describe("first-touch-attribution", () => {
   let storage: Storage
   let cookieWrites: string[]
+  let activeCookie: string
 
   beforeEach(() => {
     storage = createMemoryStorage()
     cookieWrites = []
+    activeCookie = ""
     vi.stubGlobal("window", {
       localStorage: storage,
       location: { protocol: "https:" },
     })
     const doc = {
-      get cookie() { return cookieWrites.at(-1) ?? "" },
-      set cookie(value: string) { cookieWrites.push(value) },
+      get cookie() { return activeCookie },
+      set cookie(value: string) {
+        cookieWrites.push(value)
+        activeCookie = value.includes("Max-Age=0") ? "" : value.split(";", 1)[0]!
+      },
     }
     vi.stubGlobal("document", doc)
   })
@@ -203,10 +208,10 @@ describe("first-touch-attribution", () => {
   })
 
   it(
-    "never resurrects __Host-alook_ft after callback clears it on revisit to / or /sign-in, "
-      + "and migrates pre-deploy records once",
-    () => {
-    // 1) Fresh capture -> callback clears cookie -> revisiting / or /sign-in MUST NOT resurrect cookie
+    "purges stale localStorage when callback clears __Host-alook_ft, prevents Account B leak, "
+      + "allows fresh capture, preserves cookie-disabled browsers, and migrates legacy records once",
+    async () => {
+    // 1) Fresh capture -> callback clears cookie -> /sign-in purges localStorage & never resurrects cookie
     recordFirstTouchAttribution({
       pathname: "/blog/openclaw",
       isPublicPath: true,
@@ -217,26 +222,73 @@ describe("first-touch-attribution", () => {
     expect(cookieWrites).toHaveLength(1)
     expect(cookieWrites[0]).toMatch(/^__Host-alook_ft=/)
 
-    // Simulate /auth/native/callback expiring __Host-alook_ft while browser localStorage persists
+    // Simulate /auth/native/callback expiring __Host-alook_ft while browser localStorage still remains
+    activeCookie = ""
     cookieWrites.length = 0
-    for (const revisit of [
-      { pathname: "/", isPublicPath: true },
-      { pathname: "/download", isPublicPath: true },
-      { pathname: "/sign-in", isPublicPath: false },
-      { pathname: "/c/invite/tok123", isPublicPath: false },
-    ]) {
-      recordFirstTouchAttribution({
-        ...revisit,
-        referrer: "",
-        origin: "https://alook.ai",
-      })
-    }
+    recordFirstTouchAttribution({
+      pathname: "/sign-in",
+      isPublicPath: false,
+      referrer: "",
+      origin: "https://alook.ai",
+    })
     expect(cookieWrites).toEqual([])
-    expect(readFirstTouchAttribution()?.firstLandingPage).toBe("/blog/openclaw")
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).toBeNull()
+    expect(readFirstTouchAttribution()).toBeNull()
 
-    // 2) Legacy pre-deploy localStorage record (no cookieMirrored flag) migrates once, then never resurrects
+    // 2) After callback clears cookie, Account B's Web syncSignupAttribution sends NO stale first-touch
+    recordFirstTouchAttribution({
+      pathname: "/blog/openclaw",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=chatgpt&utm_campaign=acct_a"),
+      referrer: "https://chatgpt.com/",
+      origin: "https://alook.ai",
+    })
+    activeCookie = ""
+    cookieWrites.length = 0
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal("fetch", fetchMock)
+    await syncSignupAttribution({ entrySource: "web_direct", signupMethod: "google" })
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({
+      entrySource: "web_direct",
+      clientType: "web",
+      signupMethod: "google",
+    })
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).toBeNull()
+    expect(cookieWrites).toEqual([])
+
+    // 3) After callback clears cookie, Account B visiting a new campaign URL captures fresh first-touch cleanly
+    recordFirstTouchAttribution({
+      pathname: "/blog/openclaw",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=chatgpt&utm_campaign=acct_a"),
+      referrer: "https://chatgpt.com/",
+      origin: "https://alook.ai",
+    })
+    activeCookie = ""
+    cookieWrites.length = 0
+    recordFirstTouchAttribution({
+      pathname: "/pricing",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=google&utm_campaign=acct_b"),
+      referrer: "https://google.com/",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toMatchObject({
+      firstLandingPage: "/pricing",
+      firstReferrerHost: "google.com",
+      utmSource: "google",
+      utmCampaign: "acct_b",
+    })
+    expect(cookieWrites).toHaveLength(1)
+    expect(
+      parseFirstTouchCookie(extractRawCookieValue(activeCookie, HOST_FIRST_TOUCH_COOKIE)),
+    ).toMatchObject({ firstLandingPage: "/pricing", utmSource: "google", utmCampaign: "acct_b" })
+
+    // 4) Legacy pre-deploy localStorage record (no cookieMirrored flag) migrates once, then purges after clear
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
     const seedLegacy = () => {
+      activeCookie = ""
+      cookieWrites.length = 0
       storage.setItem(
         FIRST_TOUCH_ATTRIBUTION_KEY,
         JSON.stringify({
@@ -253,7 +305,6 @@ describe("first-touch-attribution", () => {
     }
 
     seedLegacy()
-    cookieWrites.length = 0
     recordFirstTouchAttribution({
       pathname: "/c/me",
       isPublicPath: false,
@@ -273,7 +324,7 @@ describe("first-touch-attribution", () => {
     expect(Number(maxAgeMatch?.[1])).toBeGreaterThan(59 * 86400)
     expect(Number(maxAgeMatch?.[1])).toBeLessThanOrEqual(60 * 86400)
     expect(
-      parseFirstTouchCookie(extractRawCookieValue(cookieWrites[0]!.split(";", 1)[0]!, HOST_FIRST_TOUCH_COOKIE)),
+      parseFirstTouchCookie(extractRawCookieValue(activeCookie, HOST_FIRST_TOUCH_COOKIE)),
     ).toMatchObject({
       firstLandingPage: "/blog/openclaw",
       firstReferrerHost: "chatgpt.com",
@@ -282,14 +333,9 @@ describe("first-touch-attribution", () => {
       firstTouchAt: thirtyDaysAgo,
     })
 
-    // Simulate callback clearing cookie after one-shot migration -> revisit / and /sign-in does NOT resurrect
+    // Callback clears cookie after one-shot migration -> revisit /sign-in purges localStorage & never resurrects
+    activeCookie = ""
     cookieWrites.length = 0
-    recordFirstTouchAttribution({
-      pathname: "/",
-      isPublicPath: true,
-      referrer: "",
-      origin: "https://alook.ai",
-    })
     recordFirstTouchAttribution({
       pathname: "/sign-in",
       isPublicPath: false,
@@ -297,8 +343,9 @@ describe("first-touch-attribution", () => {
       origin: "https://alook.ai",
     })
     expect(cookieWrites).toEqual([])
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).toBeNull()
 
-    // 3) Legacy pre-deploy record on /sign-in migrates once, and denied/native clear without backfilling
+    // Legacy pre-deploy record on /sign-in migrates once, and denied/native clear without backfilling
     seedLegacy()
     recordFirstTouchAttribution({
       pathname: "/sign-in",
@@ -307,6 +354,7 @@ describe("first-touch-attribution", () => {
       origin: "https://alook.ai",
     })
     expect(cookieWrites).toHaveLength(1)
+    activeCookie = ""
     cookieWrites.length = 0
     recordFirstTouchAttribution({
       pathname: "/sign-in",
@@ -315,6 +363,7 @@ describe("first-touch-attribution", () => {
       origin: "https://alook.ai",
     })
     expect(cookieWrites).toEqual([])
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).toBeNull()
 
     seedLegacy()
     recordFirstTouchAttribution({
@@ -338,8 +387,38 @@ describe("first-touch-attribution", () => {
     expect(cookieWrites).toEqual([])
     expect(readFirstTouchAttribution()).toBeNull()
 
-    // 4) clearFirstTouchAttribution still expires when duplicate cookies are present in document.cookie,
+    // 5) Cookie-disabled browser (document.cookie refuses writes) preserves localStorage without false-purge
+    storage.clear()
+    cookieWrites.length = 0
+    vi.stubGlobal("document", {
+      get cookie() { return "" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    })
+    recordFirstTouchAttribution({
+      pathname: "/blog/openclaw",
+      isPublicPath: true,
+      searchParams: new URLSearchParams("utm_source=chatgpt"),
+      referrer: "https://chatgpt.com/",
+      origin: "https://alook.ai",
+    })
+    expect(readFirstTouchAttribution()).toMatchObject({
+      firstLandingPage: "/blog/openclaw",
+      utmSource: "chatgpt",
+    })
+    expect(storage.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)).not.toContain("cookieMirrored")
+    fetchMock.mockClear()
+    await syncSignupAttribution({ entrySource: "web_landing", signupMethod: "email" })
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toMatchObject({
+      entrySource: "web_landing",
+      clientType: "web",
+      signupMethod: "email",
+      firstLandingPage: "/blog/openclaw",
+      utmSource: "chatgpt",
+    })
+
+    // 6) clearFirstTouchAttribution still expires when duplicate cookies are present in document.cookie,
     // and malformed localStorage records are purged on read
+    cookieWrites.length = 0
     storage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, "{not-valid-json")
     vi.stubGlobal("document", {
       get cookie() { return "__Host-alook_ft=a; __Host-alook_ft=b" },

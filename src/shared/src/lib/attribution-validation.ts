@@ -10,7 +10,7 @@ const ANALYTICS_CONSENT_VERSION = "v1";
 const FIRST_TOUCH_TTL_SECONDS = 90 * 24 * 60 * 60;
 const FIRST_TOUCH_TTL_MS = FIRST_TOUCH_TTL_SECONDS * 1000;
 const FIRST_TOUCH_FUTURE_SKEW_MS = 5 * 60 * 1000;
-const FIRST_TOUCH_COOKIE_MAX_LENGTH = 2048;
+export const FIRST_TOUCH_COOKIE_MAX_LENGTH = 2048;
 
 export type AnalyticsConsentDecision = "granted" | "denied";
 
@@ -135,14 +135,10 @@ function ownString(obj: Record<string, unknown>, key: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
-export function parseFirstTouchRecord(raw: string, nowMs = Date.now()): FirstTouchRecord | null {
-  if (!raw || raw.length > FIRST_TOUCH_COOKIE_MAX_LENGTH) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
+export function parseFirstTouchObject(
+  parsed: unknown,
+  nowMs = Date.now(),
+): FirstTouchRecord | null {
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const record = parsed as Record<string, unknown>;
   const rawLanding = ownString(record, "firstLandingPage");
@@ -163,6 +159,17 @@ export function parseFirstTouchRecord(raw: string, nowMs = Date.now()): FirstTou
     utmTerm: sanitizeUtmValue(ownString(record, "utmTerm")),
     firstTouchAt,
   };
+}
+
+export function parseFirstTouchRecord(raw: string, nowMs = Date.now()): FirstTouchRecord | null {
+  if (!raw || raw.length > FIRST_TOUCH_COOKIE_MAX_LENGTH) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return parseFirstTouchObject(parsed, nowMs);
 }
 
 export function hasCookieName(cookieHeader: string, name: string): boolean {
@@ -220,7 +227,7 @@ export function formatFirstTouchSetCookie(
   secure: boolean,
   nowMs = Date.now(),
 ): string | null {
-  const normalized = parseFirstTouchRecord(JSON.stringify(record), nowMs);
+  const normalized = parseFirstTouchObject(record, nowMs);
   if (!normalized) return null;
   const encoded = encodeURIComponent(JSON.stringify(normalized));
   if (encoded.length > FIRST_TOUCH_COOKIE_MAX_LENGTH) return null;

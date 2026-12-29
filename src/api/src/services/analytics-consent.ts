@@ -1,6 +1,10 @@
+import {
+  ANALYTICS_CONSENT_COOKIE,
+  analyticsConsentCookieValue,
+} from "@alook/shared/attribution-validation"
 import type { ApiAnalyticsConsentDecision } from "./misc-domain"
 
-export const API_ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
+export const API_ANALYTICS_CONSENT_COOKIE = ANALYTICS_CONSENT_COOKIE
 export const API_ANALYTICS_CONSENT_PROOF_COOKIE = "alook_analytics_consent_proof"
 const API_ANALYTICS_CONSENT_VERSION = "v1"
 const API_ANALYTICS_CONSENT_MAX_AGE_SECONDS = 60 * 60 * 24 * 180
@@ -14,9 +18,7 @@ export const API_GA4_CONSENT_STATUS_METADATA = "alook_ga_consent_status"
 const GA4_SESSION_COOKIE = `_ga_${API_GA4_MEASUREMENT_ID.slice(2).replaceAll("-", "_")}`
 const encoder = new TextEncoder()
 
-export function analyticsConsentCookieValue(decision: ApiAnalyticsConsentDecision): string {
-  return `${API_ANALYTICS_CONSENT_VERSION}.${decision}`
-}
+export { analyticsConsentCookieValue }
 
 async function consentSigningKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(

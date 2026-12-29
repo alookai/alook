@@ -654,7 +654,7 @@ export const authRoutes = new Hono<AppEnv>()
     )
     if (resolveCanonicalAuthSubpath(c.req.raw) === "/sign-out") {
       const next = new Response(res.body, res)
-      const isHttps = new URL(c.req.raw.url).protocol === "https:"
+      const isHttps = new URL(c.req.raw.url).protocol === "https:" || isProductionMode(c.env)
       for (const cookie of buildClearAnalyticsUidCookies(isHttps)) {
         next.headers.append("Set-Cookie", cookie)
       }

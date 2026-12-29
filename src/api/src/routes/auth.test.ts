@@ -395,6 +395,22 @@ describe("auth, native OAuth, and ws/token routes", () => {
     expect(signOutRes.headers.getSetCookie()).toContain(
       "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
     )
+    const httpDevSignOut = await app.request(
+      "http://localhost:3000/api/auth/sign-out",
+      { method: "POST" },
+      { ...testEnv, NODE_ENV: "development" },
+    )
+    expect(httpDevSignOut.headers.getSetCookie()).toContain(
+      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax",
+    )
+    const httpProdSignOut = await app.request(
+      "http://localhost:3000/api/auth/sign-out",
+      { method: "POST" },
+      prodEnv,
+    )
+    expect(httpProdSignOut.headers.getSetCookie()).toContain(
+      "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+    )
     expect(unauthRes.headers.get("Cache-Control")).toBe("private, no-store, max-age=0")
     expect(unauthRes.headers.get("Vary")).toBe("Cookie, Authorization")
     expect(getSession).toHaveBeenLastCalledWith(expect.objectContaining({ asResponse: true, query: { disableCookieCache: true } }))
