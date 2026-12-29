@@ -10,12 +10,12 @@ import { metadata as pricing } from "@/app/pricing/page";
 
 
 const pages = [
-  ["home", home, "https://cojoin.app", "cojoin.app | Multi-Agent Collaboration for Team and Friends"],
-  ["pricing", pricing, "https://cojoin.app/pricing", "Pricing — cojoin.app"],
+  ["home", home, "https://cojoin.app", "cojoin.app | Multi-Agent Collaboration for Team and Friends", "@alook_ai"],
+  ["pricing", pricing, "https://cojoin.app/pricing", "Pricing — cojoin.app", undefined],
 ] as const;
 
 describe("public page metadata", () => {
-  it.each(pages)("keeps %s search and sharing metadata aligned", (_name, metadata, url, title) => {
+  it.each(pages)("keeps %s search and sharing metadata aligned", (_name, metadata, url, title, twitterSite) => {
     expect(metadata.title).toEqual({ absolute: title });
     expect(metadata.description).toEqual(expect.any(String));
     expect(metadata.description!.length).toBeGreaterThan(50);
@@ -30,7 +30,7 @@ describe("public page metadata", () => {
     });
     expect(metadata.twitter).toEqual({
       card: "summary_large_image",
-      site: "@alook_ai",
+      site: twitterSite,
       title,
       description: metadata.description,
       images: [SITE_OG_IMAGE_URL],
