@@ -5997,11 +5997,20 @@ describe("account switch rollover integration", () => {
     );
 
     const seenSpawns: Array<{ sessionId: string | undefined; pinnedAccountId: string | null | undefined }> = [];
+    const infoLogs: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    const switchLogger = {
+      debug: () => {},
+      info: (msg: string, fields?: Record<string, unknown>) => { infoLogs.push({ msg, fields }); },
+      warn: () => {},
+      error: () => {},
+      child: () => switchLogger,
+    };
     await withDaemon({
       machineKey: "cmk_acct_rollover",
       workingDirectoryBase: root,
       daemonDir: root,
       accountsDir,
+      logger: switchLogger as never,
       runtimeReport: [{ id: "codex-cli" }],
       driverFor: () => ({ ...persistentDirectDriver(), id: "codex-cli" }),
       fetch: {
@@ -6033,6 +6042,10 @@ describe("account switch rollover integration", () => {
       await vi.waitFor(() => expect(frames().some(
         (f) => f.type === "accounts_result" && f.requestId === "req-sw",
       )).toBe(true));
+      expect(infoLogs).toContainEqual({
+        msg: "account_switched",
+        fields: { pool: "codex", reason: "manual", immediateBots: 0, deferredBots: 0, recoveredClones: 0 },
+      });
 
       event("bot_acct_sleep", "wake after switch", {
         launchId: "launch_acct_b",

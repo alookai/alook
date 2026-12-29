@@ -29,6 +29,18 @@ import type { Message } from "../server/contract.js";
 import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 
 export const SESSION_STOP_GRACE_MS = 2_000;
+export const ACCOUNT_ROLLOVER_GRACE_MS = 8_000;
+export const ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS = 1_000;
+
+export interface RolloverBackendSessionsOptions {
+  readonly immediate?: boolean;
+  readonly graceMs?: number;
+}
+
+export interface RolloverBackendSessionsResult {
+  readonly immediate: number;
+  readonly deferred: number;
+}
 
 export type { AgentActivityState } from "@alook/shared";
 export type DaemonAgentSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
@@ -262,6 +274,7 @@ export interface ManagerRuntimeOpts {
   resetStuckThresholdMs?: number;
   stoppingStuckThresholdMs?: number;
   handshakeTimeoutMs?: number;
+  accountRolloverGraceMs?: number;
   tickIntervalMs?: number;
   now?: () => number;
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;

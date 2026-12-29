@@ -7,8 +7,10 @@ import type { CredentialBroker, VoucherRegistration } from "../credentials/crede
 import { buildCloneSystemPrompt } from "./prompt.js";
 import {
   armEntryIdleTimer,
+  clearAgentCloneEventMaps,
   clearCloneTokenCounter,
   clearEntryTimers,
+  consumeCloneRateLimitRecovery,
   emitCloneTurnEnd,
   handleCloneSessionEvent,
   isCloneEntryWorking,
@@ -848,14 +850,21 @@ export function expireInactiveAgentClones(host: CloneLifecycleHost, agentId: str
   }
 }
 
+export interface CloneRolloverResult {
+  rolledOver: number;
+  deferred: number;
+  recovered: number;
+}
+
 function hibernateEntryForRollover(
   host: CloneLifecycleHost,
   entry: ActiveCloneEntry,
   hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
+  forceRewake = false,
 ): void {
   entry.pendingAccountRollover = false;
   entry.discardTokenReminder = true;
-  const shouldRewake = entry.dirty;
+  const shouldRewake = entry.dirty || forceRewake;
   host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
   clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
   void hibernateEntry(entry).then(() => {
@@ -869,22 +878,42 @@ export function rolloverIdleCloneSessions(
   host: CloneLifecycleHost,
   backends: readonly BuiltinBackendId[],
   hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
-): void {
-  if (host.isClosing() || backends.length === 0) return;
+): CloneRolloverResult {
+  if (host.isClosing() || backends.length === 0) return { rolledOver: 0, deferred: 0, recovered: 0 };
   const targets = new Set<string>(backends);
+  let rolledOver = 0;
+  let deferred = 0;
+  let recovered = 0;
   for (const entry of [...host.entries.values()]) {
-    if (
-      entry.stopping ||
-      !usesManagedAccountPool(entry.backendId ?? undefined, targets, null, entry.hasCustomEndpoint)
-    ) {
-      continue;
-    }
+    const bid = entry.backendId ?? undefined;
+    if (entry.stopping || !usesManagedAccountPool(bid, targets, null, entry.hasCustomEndpoint)) continue;
     if (entry.steeringInFlight || isCloneEntryWorking(entry)) {
       entry.pendingAccountRollover = true;
+      deferred += 1;
       continue;
     }
-    hibernateEntryForRollover(host, entry, hibernateEntry);
+    const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
+    if (recover) recovered += 1;
+    hibernateEntryForRollover(host, entry, hibernateEntry, recover);
+    rolledOver += 1;
   }
+  const now = Date.now();
+  for (const [key, rec] of [...(host.eventHost.rateLimitRecovery?.entries() ?? [])]) {
+    if (rec.phase !== "pending_switch" || host.entries.has(key)) continue;
+    if (!usesManagedAccountPool(rec.backendId, targets, null, rec.hasCustomEndpoint)) continue;
+    const clone = host.store.getClone(rec.agentId, rec.handle);
+    const expiryAt = clone ? computeCloneExpiryAt(clone, host.inactivityDeleteMs, host.maxLifetimeMs) : null;
+    if (!clone || !host.resolveMainAgent(rec.agentId) || (expiryAt !== null && now >= expiryAt)) {
+      host.eventHost.rateLimitRecovery?.delete(key);
+      continue;
+    }
+    rec.phase = "pending_prompt";
+    host.store.setCloneExternalSessionId(rec.agentId, rec.handle, null);
+    clearCloneTokenCounter(host.eventHost, rec.agentId, rec.handle);
+    host.wakeClone(rec.agentId, rec.handle);
+    recovered += 1;
+  }
+  return { rolledOver, deferred, recovered };
 }
 
 export function handleCloneIdleRollover(
@@ -893,7 +922,8 @@ export function handleCloneIdleRollover(
   hibernateEntry: (entry: ActiveCloneEntry) => Promise<void>,
 ): boolean {
   if (!entry.pendingAccountRollover) return false;
-  hibernateEntryForRollover(host, entry, hibernateEntry);
+  const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
+  hibernateEntryForRollover(host, entry, hibernateEntry, recover);
   return true;
 }
 
@@ -925,10 +955,7 @@ export async function wipeAgentInHost(
   host.broker.revokeAllClones(agentId);
   host.store.wipeAgent(agentId);
   clearTimerMapByPrefix(host.gcTimers, keyPrefix);
-  const tokenCounters = host.eventHost.tokenCounters;
-  if (tokenCounters) {
-    for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
-  }
+  clearAgentCloneEventMaps(host.eventHost, keyPrefix);
   await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
   const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
   const hasNewEntries = [...host.entries.keys()].some((k) => k.startsWith(keyPrefix));
@@ -943,9 +970,7 @@ export async function wipeAgentInHost(
   if (!superseded) {
     clearTimerMapByPrefix(host.gcTimers, keyPrefix);
     host.store.wipeAgent(agentId);
-    if (tokenCounters) {
-      for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
-    }
+    clearAgentCloneEventMaps(host.eventHost, keyPrefix);
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId));
   } else {
     for (const handle of preservedHandles) {

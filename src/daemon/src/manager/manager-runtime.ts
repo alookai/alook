@@ -18,18 +18,21 @@ import { createLogger, type Logger } from "../logger.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
-import type {
-  ActiveSpawnState,
-  ActiveTurnSpan,
-  DaemonAgentSession,
-  ManagedEvent,
-  ManagedSessionLifecycle,
-  ManagerRuntimeOpts,
-  ResolvedManagerRuntimeOpts,
-  RuntimeConfigUpdateResult,
-  TraceAbortCause,
-  TraceTerminationCause,
-  UnreadDeliveryContext,
+import {
+  ACCOUNT_ROLLOVER_GRACE_MS,
+  type ActiveSpawnState,
+  type ActiveTurnSpan,
+  type DaemonAgentSession,
+  type ManagedEvent,
+  type ManagedSessionLifecycle,
+  type ManagerRuntimeOpts,
+  type ResolvedManagerRuntimeOpts,
+  type RolloverBackendSessionsOptions,
+  type RolloverBackendSessionsResult,
+  type RuntimeConfigUpdateResult,
+  type TraceAbortCause,
+  type TraceTerminationCause,
+  type UnreadDeliveryContext,
 } from "./manager-trace-types.js";
 import { isActivelyWorking } from "./policy-state-helpers.js";
 import * as trace from "./manager-trace-recorder.js";
@@ -68,6 +71,7 @@ export class AgentProcessManager {
   private readonly appliedRuntimeConfigs = new Map<string, RuntimeConfig>();
   private readonly pendingRuntimeConfigUpdates = new Map<string, RuntimeConfig>();
   private readonly pendingAccountRollover = new Set<string>();
+  private readonly accountRolloverTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly runtimeConfigApplyRunning = new Set<string>();
   private readonly resumeSessions = new Map<string, string>();
   private readonly launchIds = new Map<string, string>();
@@ -104,6 +108,7 @@ export class AgentProcessManager {
       resetStuckThresholdMs: 120_000,
       stoppingStuckThresholdMs: DEFAULT_STOPPING_STUCK_THRESHOLD_MS,
       handshakeTimeoutMs: 60_000,
+      accountRolloverGraceMs: ACCOUNT_ROLLOVER_GRACE_MS,
       stampWakePromptTime: false,
       ...opts,
     };
@@ -122,6 +127,7 @@ export class AgentProcessManager {
       appliedRuntimeConfigs: this.appliedRuntimeConfigs,
       pendingRuntimeConfigUpdates: this.pendingRuntimeConfigUpdates,
       pendingAccountRollover: this.pendingAccountRollover,
+      accountRolloverTimers: this.accountRolloverTimers,
       runtimeConfigApplyRunning: this.runtimeConfigApplyRunning,
       resumeSessions: this.resumeSessions,
       launchIds: this.launchIds,
@@ -244,31 +250,57 @@ export class AgentProcessManager {
     return configOps.updateRuntimeConfig(this.host, agentId, config);
   }
 
-  async rolloverBackendSessions(backends: readonly BuiltinBackendId[]): Promise<void> {
-    if (this.shuttingDown || backends.length === 0) return;
+  async rolloverBackendSessions(
+    backends: readonly BuiltinBackendId[],
+    options?: RolloverBackendSessionsOptions,
+  ): Promise<RolloverBackendSessionsResult> {
+    if (this.shuttingDown || backends.length === 0) return { immediate: 0, deferred: 0 };
     const targets = new Set<string>(backends);
     const cfgFor = (agentId: string) =>
       this.appliedRuntimeConfigs.get(agentId) ?? this.runtimeConfigs.get(agentId);
     const restarts: Promise<void>[] = [];
+    let immediate = 0;
+    let deferred = 0;
     for (const [agentId, session] of this.sessions) {
       if (!usesManagedAccountPool(this.liveBackendIds.get(agentId), targets, cfgFor(agentId))) continue;
+      const owner = this.activeSpawnState.get(agentId);
+      const agent = this.state.agents[agentId];
+      if (
+        agent?.resetting
+        || !owner
+        || owner.session !== session
+        || owner.torndown
+        || owner.superseded
+        || owner.terminationSemantics !== null
+      ) continue;
       if (
         !this.runtimeConfigApplyRunning.has(agentId)
-        && configOps.canConvergeRuntimeConfigNow(this.state.agents[agentId])
+        && configOps.canConvergeRuntimeConfigNow(agent)
       ) {
         this.pendingAccountRollover.delete(agentId);
+        configOps.clearAccountRolloverTimer(this.host, agentId);
+        immediate += 1;
         restarts.push(
           configOps.restartForRuntimeConfig(this.host, agentId, session, { forgetSession: true }),
         );
       } else {
         this.pendingAccountRollover.add(agentId);
+        deferred += 1;
+        configOps.scheduleBusyAccountRollover(this.host, agentId, session, options);
       }
     }
-    for (const agentId of this.activeSpawnState.keys()) {
+    for (const [agentId, owner] of this.activeSpawnState) {
       if (this.sessions.has(agentId)) continue;
+      if (
+        this.state.agents[agentId]?.resetting
+        || owner.torndown
+        || owner.superseded
+        || owner.terminationSemantics !== null
+      ) continue;
       const backendId = this.liveBackendIds.get(agentId) ?? this.runtimeConfigs.get(agentId)?.runtime;
       if (usesManagedAccountPool(backendId, targets, cfgFor(agentId))) {
         this.pendingAccountRollover.add(agentId);
+        deferred += 1;
       }
     }
     const inactiveCandidates = new Set([
@@ -287,6 +319,7 @@ export class AgentProcessManager {
       }
     }
     if (restarts.length > 0) await Promise.allSettled(restarts);
+    return { immediate, deferred };
   }
 
   deliver(agentId: string, message: AgentMsg): boolean {
@@ -368,6 +401,7 @@ export class AgentProcessManager {
   beginShutdown(): void {
     // Fence router continuations before WS/proxy cleanup starts awaiting I/O.
     this.shuttingDown = true;
+    configOps.clearAllAccountRolloverTimers(this.host);
     if (this.tickTimer) {
       clearInterval(this.tickTimer);
       this.tickTimer = null;

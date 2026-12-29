@@ -1139,4 +1139,357 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
       await mgr.stopAll().catch(() => {});
     }
   });
+
+  it(
+    "bounds busy rollover with grace/immediate interrupt, recovers work, and silences session_closed warn",
+    async () => {
+    const warnLogs: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    const logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg: string, fields?: Record<string, unknown>) => { warnLogs.push({ msg, fields }); },
+      error: () => {},
+      child: () => logger,
+    };
+    const starts: Array<{ id: string; pinned: string | null | undefined; text: string }> = [];
+    const interruptCalls: Array<{ id: string; reason: string }> = [];
+    const unreadDrops: Array<{ agentId: string; launchId?: string; retryable?: boolean }> = [];
+    const h = createHarness({
+      runtimes: {
+        bot_queued: "agy",
+        bot_recover: "agy",
+        bot_imm: "agy",
+        bot_unread: "agy",
+        bot_fast: "agy",
+        bot_shutdown: "agy",
+      },
+      active: { agy: "acc_a" },
+      extra: {
+        accountRolloverGraceMs: 40,
+        logger: logger as never,
+        onUnreadDropped: (agentId, launchId, retryable) => {
+          unreadDrops.push({ agentId, launchId, retryable });
+        },
+      },
+      onSession: (agentId, s, pinned) => {
+        const origStart = s.start.bind(s);
+        s.start = (input) => {
+          starts.push({ id: agentId, pinned, text: input.text });
+          return origStart(input);
+        };
+        s.interrupt = async (input) => {
+          interruptCalls.push({ id: agentId, reason: input.reason });
+          if (agentId === "bot_imm") {
+            queueMicrotask(() => {
+              void s.pushAgentEvent({
+                type: "turn_completed",
+                turnId: "test-turn",
+                commandIds: ["im-1"],
+                result: { outcome: "interrupted", backendSessionId: "sess-imm-a" },
+              });
+            });
+            return { status: "accepted", requestId: input.requestId, turnId: "test-turn" };
+          }
+          return { status: "not_running" };
+        };
+      },
+    });
+
+    try {
+      // 1. Busy bots exceeding grace roll over cleanly: queued message drains; active-only bot gets recovery wake.
+      for (const id of ["bot_queued", "bot_recover"] as const) {
+        h.mgr.register(id, { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+        h.mgr.deliver(id, { id: `${id}-1`, text: "long task" });
+      }
+      await vi.waitFor(() => {
+        expect(h.sessions.bot_queued).toHaveLength(1);
+        expect(h.sessions.bot_recover).toHaveLength(1);
+      });
+      h.sessions.bot_queued[0]!.startResolver?.();
+      h.sessions.bot_recover[0]!.startResolver?.();
+      await vi.waitFor(() => {
+        expect(h.mgr.snapshot().agents.bot_queued.turnId).toBe("test-turn");
+        expect(h.mgr.snapshot().agents.bot_recover.turnId).toBe("test-turn");
+      });
+
+      h.active.agy = "acc_b";
+      const res1 = await h.mgr.rolloverBackendSessions(["agy"]);
+      expect(res1).toEqual({ immediate: 0, deferred: 2 });
+      h.mgr.deliver("bot_queued", { id: "q-after", text: "queued-after-switch" });
+
+      await vi.waitFor(() => {
+        expect(starts.filter((x) => x.id === "bot_queued")).toHaveLength(2);
+        expect(starts.filter((x) => x.id === "bot_recover")).toHaveLength(2);
+      });
+      expect(starts.filter((x) => x.id === "bot_queued")[1]).toEqual({
+        id: "bot_queued",
+        pinned: "acc_b",
+        text: "queued-after-switch",
+      });
+      expect(starts.filter((x) => x.id === "bot_recover")[1]?.pinned).toBe("acc_b");
+      expect(starts.filter((x) => x.id === "bot_recover")[1]?.text).toContain("interrupted (account_switch)");
+      // Expected session_closed during intentional discardEvents rollover must NOT emit spurious warn.
+      expect(warnLogs.filter((w) => w.msg.includes("discarded backend session owner"))).toEqual([]);
+
+      // 2. Immediate switch (e.g. auto_rate_limit) calls session.interrupt immediately and recovers interrupted turn.
+      h.mgr.register("bot_imm", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_imm", { id: "im-1", text: "rate-limited turn" });
+      await vi.waitFor(() => expect(h.sessions.bot_imm).toHaveLength(1));
+      h.sessions.bot_imm[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_imm.turnId).toBe("test-turn"));
+      h.active.agy = "acc_c";
+      const res2 = await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 5_000 });
+      expect(res2.deferred).toBeGreaterThanOrEqual(1);
+      expect(interruptCalls).toContainEqual({ id: "bot_imm", reason: "account_switch" });
+      await vi.waitFor(() => expect(starts.filter((x) => x.id === "bot_imm")).toHaveLength(2));
+      expect(starts.filter((x) => x.id === "bot_imm")[1]?.pinned).toBe("acc_c");
+      expect(starts.filter((x) => x.id === "bot_imm")[1]?.text).toContain("interrupted (account_switch)");
+
+      // 3. Stuck starting unread wake releases retryable=true when grace expires (zero lost unread).
+      h.mgr.register("bot_unread", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_unread", {
+        id: "u-stuck-1",
+        text: "unread wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-stuck-1",
+      });
+      await vi.waitFor(() => expect(h.sessions.bot_unread).toHaveLength(1));
+      h.active.agy = "acc_d";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+      await vi.waitFor(() => {
+        expect(unreadDrops).toContainEqual({ agentId: "bot_unread", launchId: "launch-stuck-1", retryable: true });
+      });
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_unread.status).toBe("idle"));
+
+      // 4. Natural turn completion before grace expires cancels timer cleanly (stays idle, no recovery spawn).
+      h.mgr.register("bot_fast", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_fast", { id: "f-1", text: "quick task" });
+      await vi.waitFor(() => expect(h.sessions.bot_fast).toHaveLength(1));
+      h.sessions.bot_fast[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_fast.turnId).toBe("test-turn"));
+      h.active.agy = "acc_e";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 60 });
+      await completeTurn(h.sessions.bot_fast[0]!, "f-1", "sess-fast-d");
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_fast.status).toBe("idle"));
+      await new Promise((r) => setTimeout(r, 90));
+      expect(starts.filter((x) => x.id === "bot_fast")).toHaveLength(1);
+
+      // 5. Armed grace timer is cleared cleanly on shutdown; non-close event after discard still warns.
+      h.mgr.register("bot_shutdown", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_shutdown", { id: "sd-1", text: "shutting down" });
+      await vi.waitFor(() => expect(h.sessions.bot_shutdown).toHaveLength(1));
+      h.sessions.bot_shutdown[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_shutdown.turnId).toBe("test-turn"));
+      h.active.agy = "acc_f";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 5_000 });
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+    }
+
+    // 6. Verify prepared unread hook (onReturned) & non-close discarded-event warning.
+    const hookReturns: boolean[] = [];
+    const hookWarnLogs: Array<{ msg: string; fields?: Record<string, unknown> }> = [];
+    const hookLogger = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg: string, fields?: Record<string, unknown>) => { hookWarnLogs.push({ msg, fields }); },
+      error: () => {},
+      child: () => hookLogger,
+    };
+    const hHook = createHarness({
+      runtimes: { bot_hook: "agy", bot_warn: "agy" },
+      active: { agy: "acc_1" },
+      extra: {
+        logger: hookLogger as never,
+        prepareUnreadDelivery: async () => ({
+          kind: "deliver",
+          text: "prepared unread",
+          includeWakeFooter: false,
+          onReturned: (retryable) => { hookReturns.push(retryable); },
+        }),
+      },
+      onSession: (agentId, s) => {
+        if (agentId === "bot_warn") {
+          s.stop = async () => ({ status: "accepted" as const, requestId: "hold-stop" });
+        }
+      },
+    });
+    try {
+      hHook.mgr.register("bot_hook", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      hHook.mgr.deliver("bot_hook", {
+        id: "hk-1",
+        text: "wake",
+        includeWakeFooter: true,
+        unreadLaunchId: "launch-hk-1",
+      });
+      await vi.waitFor(() => expect(hHook.sessions.bot_hook).toHaveLength(1));
+      hHook.active.agy = "acc_2";
+      await hHook.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+      await vi.waitFor(() => expect(hookReturns).toEqual([true]));
+
+      hHook.mgr.register("bot_warn", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      hHook.mgr.deliver("bot_warn", { id: "wn-1", text: "init" });
+      await vi.waitFor(() => expect(hHook.sessions.bot_warn).toHaveLength(1));
+      hHook.sessions.bot_warn[0]!.startResolver?.();
+      await vi.waitFor(() => expect(hHook.mgr.snapshot().agents.bot_warn.turnId).toBe("test-turn"));
+      await completeTurn(hHook.sessions.bot_warn[0]!, "wn-1", "sess-wn-1");
+      hHook.active.agy = "acc_3";
+      await hHook.mgr.rolloverBackendSessions(["agy"]);
+      await hHook.sessions.bot_warn[0]!.pushAgentEvent({ type: "work_heartbeat", turnId: "test-turn" });
+      expect(hookWarnLogs).toContainEqual({
+        msg: "ignored event from discarded backend session owner",
+        fields: { agentId: "bot_warn", event: "work_heartbeat" },
+      });
+      await hHook.sessions.bot_warn[0]!.fire("exit", { reason: "requested", code: 0 });
+    } finally {
+      await hHook.mgr.stopAll().catch(() => {});
+    }
+  });
+
+  it("enforces one-shot recovery, stop/teardown fencing, and safe interrupt on busy rollover", async () => {
+    const starts: Array<{ id: string; text: string; pinned: string | null }> = [];
+    let releaseTeardown!: () => void;
+    const teardownGate = new Promise<void>((r) => { releaseTeardown = r; });
+    let teardownEntered = false;
+    let releaseStopHold!: () => void;
+    const stopHoldGate = new Promise<void>((r) => { releaseStopHold = r; });
+    let stopHoldEntered = false;
+
+    const h = createHarness({
+      runtimes: {
+        bot_oneshot: "agy",
+        bot_stop_race: "agy",
+        bot_stopping: "agy",
+        bot_throw_int: "agy",
+        bot_undef_int: "agy",
+        bot_driver_stopping: "agy",
+      },
+      active: { agy: "acc_1" },
+      extra: {
+        onAgentTeardown: async (agentId) => {
+          if (agentId === "bot_stop_race") {
+            teardownEntered = true;
+            await teardownGate;
+          }
+        },
+      },
+      onSession: (agentId, s, pinned) => {
+        const origStart = s.start.bind(s);
+        s.start = async (input) => {
+          starts.push({ id: agentId, text: input.text, pinned: pinned ?? null });
+          return origStart(input);
+        };
+        if (agentId === "bot_throw_int") {
+          s.interrupt = () => { throw new Error("sync interrupt failure"); };
+        }
+        if (agentId === "bot_undef_int") {
+          (s as unknown as { interrupt?: unknown }).interrupt = undefined;
+        }
+        if (agentId === "bot_stopping") {
+          const origStop = s.stop.bind(s);
+          s.stop = async (req) => {
+            stopHoldEntered = true;
+            await stopHoldGate;
+            return origStop(req);
+          };
+        }
+      },
+    });
+
+    try {
+      // (a) 2nd account switch during main-bot recovery does NOT loop recovery (recoveryAttempted one-shot).
+      h.mgr.register("bot_oneshot", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_oneshot", { id: "os-1", text: "original work" });
+      await vi.waitFor(() => expect(h.sessions.bot_oneshot).toHaveLength(1));
+      h.sessions.bot_oneshot[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_oneshot.turnId).toBe("test-turn"));
+
+      h.active.agy = "acc_2";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+      await vi.waitFor(() => expect(h.sessions.bot_oneshot).toHaveLength(2));
+      h.sessions.bot_oneshot[1]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_oneshot.turnId).toBe("test-turn"));
+      expect(starts.filter((x) => x.id === "bot_oneshot")[1]?.text).toContain("interrupted (account_switch)");
+
+      h.active.agy = "acc_3";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_oneshot.status).toBe("idle"));
+      await new Promise((r) => setTimeout(r, 50));
+      expect(starts.filter((x) => x.id === "bot_oneshot")).toHaveLength(2);
+
+      // (b) agent:stop racing an armed rollover grace timer cancels the timer before awaiting teardown.
+      h.mgr.register("bot_stop_race", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_stop_race", { id: "sr-1", text: "busy before stop" });
+      await vi.waitFor(() => expect(h.sessions.bot_stop_race).toHaveLength(1));
+      h.sessions.bot_stop_race[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_stop_race.turnId).toBe("test-turn"));
+
+      h.active.agy = "acc_4";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 25 });
+      const stopRaceP = h.mgr.stop("bot_stop_race");
+      await vi.waitFor(() => expect(teardownEntered).toBe(true));
+      await new Promise((r) => setTimeout(r, 60));
+      expect(starts.filter((x) => x.id === "bot_stop_race")).toHaveLength(1);
+      releaseTeardown();
+      await stopRaceP;
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_stop_race.status).toBe("idle"));
+      expect(starts.filter((x) => x.id === "bot_stop_race")).toHaveLength(1);
+
+      // (c) 2nd rolloverBackendSessions skips sessions already stopping/in teardown.
+      h.mgr.register("bot_stopping", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_stopping", { id: "st-1", text: "stopping turn" });
+      await vi.waitFor(() => expect(h.sessions.bot_stopping).toHaveLength(1));
+      h.sessions.bot_stopping[0]!.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_stopping.turnId).toBe("test-turn"));
+      const stopHoldP = h.mgr.stop("bot_stopping");
+      await vi.waitFor(() => expect(stopHoldEntered).toBe(true));
+      h.active.agy = "acc_5";
+      const duringStop = await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 20 });
+      expect(duringStop).toEqual({ immediate: 0, deferred: 0 });
+      releaseStopHold();
+      await stopHoldP;
+      expect(starts.filter((x) => x.id === "bot_stopping")).toHaveLength(1);
+
+      // (d) Sync-throwing or undefined session.interrupt never aborts rolloverBackendSessions.
+      h.mgr.register("bot_throw_int", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.register("bot_undef_int", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_throw_int", { id: "ti-1", text: "throw int" });
+      h.mgr.deliver("bot_undef_int", { id: "ui-1", text: "undef int" });
+      await vi.waitFor(() => {
+        expect(h.sessions.bot_throw_int).toHaveLength(1);
+        expect(h.sessions.bot_undef_int).toHaveLength(1);
+      });
+      h.sessions.bot_throw_int[0]!.startResolver?.();
+      h.sessions.bot_undef_int[0]!.startResolver?.();
+      await vi.waitFor(() => {
+        expect(h.mgr.snapshot().agents.bot_throw_int.turnId).toBe("test-turn");
+        expect(h.mgr.snapshot().agents.bot_undef_int.turnId).toBe("test-turn");
+      });
+      h.active.agy = "acc_6";
+      const safeRes = await h.mgr.rolloverBackendSessions(["agy"], { immediate: true, graceMs: 25 });
+      expect(safeRes.deferred).toBe(2);
+      await vi.waitFor(() => {
+        expect(starts.filter((x) => x.id === "bot_throw_int")).toHaveLength(2);
+        expect(starts.filter((x) => x.id === "bot_undef_int")).toHaveLength(2);
+      });
+      expect(starts.filter((x) => x.id === "bot_throw_int")[1]?.pinned).toBe("acc_6");
+      expect(starts.filter((x) => x.id === "bot_undef_int")[1]?.pinned).toBe("acc_6");
+
+      // (e) Armed grace timer bails cleanly when driver transitions to stopping before timer fires.
+      h.mgr.register("bot_driver_stopping", { runtimeConfig: makeRuntimeConfig({ runtime: "agy" }) });
+      h.mgr.deliver("bot_driver_stopping", { id: "ds-1", text: "driver stopping" });
+      await vi.waitFor(() => expect(h.sessions.bot_driver_stopping).toHaveLength(1));
+      const dsSession = h.sessions.bot_driver_stopping[0]!;
+      dsSession.startResolver?.();
+      await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_driver_stopping.turnId).toBe("test-turn"));
+      h.active.agy = "acc_7";
+      await h.mgr.rolloverBackendSessions(["agy"], { graceMs: 30 });
+      const origSnap = dsSession.snapshot.bind(dsSession);
+      dsSession.snapshot = () => ({ ...origSnap(), state: "stopping" });
+      await new Promise((r) => setTimeout(r, 60));
+      expect(starts.filter((x) => x.id === "bot_driver_stopping")).toHaveLength(1);
+    } finally {
+      await h.mgr.stopAll().catch(() => {});
+    }
+  });
 });

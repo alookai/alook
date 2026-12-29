@@ -134,6 +134,7 @@ export function onRewakeAfterReset(
   return mutate(state, event.agentId, (a) => {
     a.inbox = [...a.inbox, event.message];
     a.idleSince = null;
+    a.recoveryAttempted = event.message.recovery === true;
   });
 }
 

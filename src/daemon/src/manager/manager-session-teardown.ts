@@ -3,6 +3,7 @@ import type { TurnEndReason } from "@alook/shared";
 import type { AgentMsg, ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
+import { clearAccountRolloverTimer } from "./manager-runtime-config.js";
 import {
   SESSION_STOP_GRACE_MS,
   type ActiveSpawnState,
@@ -142,6 +143,7 @@ export function createSessionLifecycleHandlers(
         host.activeSpawnState.delete(agentId);
         host.nonCleanEndMarker.delete(agentId);
         host.pendingAccountRollover.delete(agentId);
+        clearAccountRolloverTimer(host, agentId);
       }
       const strippedInboxUnread = stripInboxUnread
         ? (host.state.agents[agentId]?.inbox ?? [])
@@ -317,7 +319,9 @@ export function createSessionLifecycleHandlers(
   const onEvent = (event: ManagedEvent) => {
     if (state.torndown) return;
     if (state.discardEvents) {
-      host.log.warn("ignored event from discarded backend session owner", { agentId, event: event.type });
+      if (event.type !== "session_closed") {
+        host.log.warn("ignored event from discarded backend session owner", { agentId, event: event.type });
+      }
       return;
     }
     if (event.sessionInstanceId !== state.sessionInstanceId
@@ -387,6 +391,7 @@ export function createSessionLifecycleHandlers(
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
       host.pendingAccountRollover.delete(agentId);
+      clearAccountRolloverTimer(host, agentId);
       host.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
     }
   };

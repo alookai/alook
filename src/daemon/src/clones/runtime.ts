@@ -29,6 +29,7 @@ import {
   isCloneEntryWorking,
   type ActiveCloneEntry,
   type CloneEventHost,
+  type CloneRateLimitRecoveryState,
 } from "./runtime-events.js";
 import {
   armCloneGcTimer,
@@ -46,6 +47,7 @@ import {
   wakeOrCreateSidechatCloneInHost,
   wipeAgentInHost,
   type CloneLifecycleHost,
+  type CloneRolloverResult,
   type InFlightCloneStart,
   type MainAgentCloneContext,
   type OpenCloneSessionInput,
@@ -150,6 +152,7 @@ export class LocalCloneRuntime {
   private readonly workspaceRootDir: string;
   private readonly entries = new Map<string, ActiveCloneEntry>();
   private readonly tokenCounters = new Map<string, TokenMilestoneCounter>();
+  private readonly rateLimitRecovery = new Map<string, CloneRateLimitRecoveryState>();
   private readonly inFlightStarts = new Map<string, InFlightCloneStart>();
   private readonly inFlightHibernations = new Map<string, Promise<void>>();
   private readonly inFlightStops = new Map<string, Set<Promise<void>>>();
@@ -220,6 +223,7 @@ export class LocalCloneRuntime {
       onCloneProviderQuota: opts.onCloneProviderQuota,
       onCloneTurnEnded: opts.onCloneTurnEnded,
       tokenCounters: this.tokenCounters,
+      rateLimitRecovery: this.rateLimitRecovery,
       onMemoryTokenTelemetry: opts.onMemoryTokenTelemetry,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
       onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
@@ -579,6 +583,7 @@ export class LocalCloneRuntime {
     if (isSoft) this.purgeExpiredDeletedClones(now, agentId);
     const key = entryKey(agentId, clean);
     this.clearGcTimer(key);
+    this.rateLimitRecovery.delete(key);
     const releaseHandle = this.store.reserveHandle(agentId, clean);
     try {
       const cloneOwnerDmChannelId = isSoft ? this.store.getClone(agentId, clean)?.ownerDmChannelId : undefined;
@@ -734,6 +739,7 @@ export class LocalCloneRuntime {
     this.closing = true;
     if (this.softDeleteGcTimer) { clearInterval(this.softDeleteGcTimer); this.softDeleteGcTimer = null; }
     this.mainWakeDirty.clear();
+    this.rateLimitRecovery.clear();
     clearTimerMapByPrefix(this.gcTimers);
     const agentIds = new Set<string>();
     for (const entry of this.entries.values()) agentIds.add(entry.agentId);
@@ -935,8 +941,8 @@ export class LocalCloneRuntime {
     return teardownCloneEntry(this.lifecycleHost, entry, { mode: "hibernate" });
   }
 
-  rolloverIdleSessions(backends: readonly BuiltinBackendId[]): void {
-    rolloverIdleCloneSessions(this.lifecycleHost, backends, (entry) => this.hibernateEntry(entry));
+  rolloverIdleSessions(backends: readonly BuiltinBackendId[]): CloneRolloverResult {
+    return rolloverIdleCloneSessions(this.lifecycleHost, backends, (entry) => this.hibernateEntry(entry));
   }
 
   private isCloneExpired(clone: LocalCloneRecord, now = Date.now()): boolean {

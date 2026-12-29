@@ -23,6 +23,21 @@ const MAX_PROBE_CONCURRENCY = 3;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 14 * 24 * 60 * 60_000;
 const RATE_LIMIT_RE = /(?:rate[ _-]?limit|usage[ _-]?limit|quota[ _-]?(?:exceeded|exhausted)|usage[ _-]?quota.{0,24}exhausted|too[ _-]?many[ _-]?requests|hit your (?:usage |rate )?limit|\b429\b)/i;
 
+const matchesRateLimitText = (code: string, message: string): boolean =>
+  RATE_LIMIT_RE.test(code) || RATE_LIMIT_RE.test(message);
+
+export function isPoolRateLimitError(
+  backendId: BuiltinBackendId,
+  code: string,
+  message: string,
+  nowMs = Date.now(),
+): boolean {
+  const pool = backendToAccountPool(backendId);
+  if (!pool) return false;
+  if (pool === "devin" && classifyDevinRateLimitError(message, nowMs)) return true;
+  return matchesRateLimitText(code, message);
+}
+
 export function deriveAccountSourceEpoch(accountId: string | null, baseEpoch: string): string {
   if (!accountId || accountId === DEFAULT_ACCOUNT_ID) return baseEpoch;
   return createHash("sha256").update(`${accountId}\0${baseEpoch}`, "utf8").digest("base64url").slice(0, 22);
@@ -264,12 +279,12 @@ export class AccountAutoSwitchCoordinator {
   async handleRuntimeError(info: { backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }): Promise<boolean> {
     const pool = backendToAccountPool(info.backendId);
     if (!pool) return false;
-    const devinLimit = pool === "devin" ? classifyDevinRateLimitError(info.message, this.now()) : null;
-    if (!devinLimit && !RATE_LIMIT_RE.test(info.code) && !RATE_LIMIT_RE.test(info.message)) return false;
+    const nowMs = this.now();
+    const devinLimit = pool === "devin" ? classifyDevinRateLimitError(info.message, nowMs) : null;
+    if (!devinLimit && !matchesRateLimitText(info.code, info.message)) return false;
     const state = this.opts.store.getState(pool);
     if (!state.autoSwitchEnabled || (info.accountId !== undefined && info.accountId !== state.activeAccountId)) return false;
     this.manualPinnedAccountByPool.delete(pool);
-    const nowMs = this.now();
     const resetAt = devinLimit?.resetsAt ?? this.getCachedQuota(pool, state.activeAccountId)?.earliestResetAt;
     const resetMs = resetAt ? Date.parse(resetAt) : Number.NaN;
     const until = Number.isFinite(resetMs) && resetMs > nowMs

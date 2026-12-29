@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeSettingsUpdateResult } from "@alook/agent-driver";
-import type { AgentState } from "./manager-policy.js";
+import { interruptedTurnMessage, type AgentState } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import {
+  ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS,
   SESSION_STOP_GRACE_MS,
   type DaemonAgentSession,
   type ManagedSessionLifecycle,
+  type RolloverBackendSessionsOptions,
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
 import { sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
@@ -189,6 +191,123 @@ export function clearInMemoryRolloverSession(host: ManagerRuntimeHost, agentId: 
   host.dispatch({ type: "reset_session", agentId });
 }
 
+export function clearAccountRolloverTimer(host: ManagerRuntimeHost, agentId: string): void {
+  const timer = host.accountRolloverTimers.get(agentId);
+  if (!timer) return;
+  clearTimeout(timer);
+  host.accountRolloverTimers.delete(agentId);
+}
+
+export function clearAllAccountRolloverTimers(host: ManagerRuntimeHost): void {
+  for (const timer of host.accountRolloverTimers.values()) clearTimeout(timer);
+  host.accountRolloverTimers.clear();
+}
+
+function releasePendingUnreadForRollover(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  session: DaemonAgentSession,
+): boolean {
+  const owner = host.activeSpawnState.get(agentId);
+  if (!owner || owner.session !== session) return false;
+  let released = false;
+  for (const commandId of [...owner.pendingDeliverySpans.keys()]) {
+    const unreadHook = owner.unreadHooks.get(commandId);
+    const pendingUnread = owner.pendingUnreadMessages.get(commandId);
+    const inputDelivery = owner.inputDeliveries.get(commandId);
+    if (!unreadHook && !pendingUnread && !inputDelivery?.includeWakeFooter) continue;
+    const launchId = unreadHook?.launchId
+      ?? pendingUnread?.unreadLaunchId
+      ?? inputDelivery?.unreadLaunchId;
+    host.clearCommandHooks(owner, commandId);
+    const cb = unreadHook?.onReturned ?? unreadHook?.onRejected;
+    if (cb) {
+      try { cb(true); } catch {}
+    } else {
+      host.notifyUnreadDropped(agentId, launchId, true);
+    }
+    released = true;
+  }
+  return released;
+}
+
+export function enqueueAccountSwitchRecoveryIfIdle(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  hasQueuedAlready = false,
+): void {
+  const agent = host.state.agents[agentId];
+  if (!agent || agent.recoveryAttempted) return;
+  const hasQueued = hasQueuedAlready
+    || agent.inbox.length > 0
+    || agent.pendingAdmissions.some((entry) => entry.requeueOnFailure);
+  if (!hasQueued) {
+    host.enqueueRewake(agentId, interruptedTurnMessage(agentId, "account_switch", host.now()));
+  }
+}
+
+function forceAccountRollover(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  session: DaemonAgentSession,
+): void {
+  clearAccountRolloverTimer(host, agentId);
+  if (
+    host.shuttingDown
+    || !host.pendingAccountRollover.has(agentId)
+    || host.sessions.get(agentId) !== session
+  ) {
+    return;
+  }
+  const owner = host.activeSpawnState.get(agentId);
+  const driverState = session.snapshot().state;
+  if (
+    !owner
+    || owner.session !== session
+    || owner.torndown
+    || owner.superseded
+    || owner.terminationSemantics !== null
+    || driverState === "stopping"
+    || driverState === "closed"
+  ) {
+    host.pendingAccountRollover.delete(agentId);
+    return;
+  }
+  const agent = host.state.agents[agentId];
+  if (!agent || agent.resetting) return;
+  host.pendingAccountRollover.delete(agentId);
+  const hadActiveWork = agent.turnActive || agent.sessionActivity?.status === "running";
+  const releasedUnread = releasePendingUnreadForRollover(host, agentId, session);
+  if (hadActiveWork) enqueueAccountSwitchRecoveryIfIdle(host, agentId, releasedUnread);
+  void host.restartForRuntimeConfig(agentId, session, { forgetSession: true });
+}
+
+export function scheduleBusyAccountRollover(
+  host: ManagerRuntimeHost,
+  agentId: string,
+  session: DaemonAgentSession,
+  options?: RolloverBackendSessionsOptions,
+): void {
+  clearAccountRolloverTimer(host, agentId);
+  if (host.shuttingDown || host.sessions.get(agentId) !== session) return;
+  const defaultDelay = options?.immediate
+    ? Math.min(host.opts.accountRolloverGraceMs, ACCOUNT_ROLLOVER_IMMEDIATE_GRACE_MS)
+    : host.opts.accountRolloverGraceMs;
+  const delayMs = Math.max(0, options?.graceMs ?? defaultDelay);
+  const timer = setTimeout(() => {
+    forceAccountRollover(host, agentId, session);
+  }, delayMs);
+  timer.unref?.();
+  host.accountRolloverTimers.set(agentId, timer);
+  if (options?.immediate && typeof session.interrupt === "function") {
+    try {
+      void Promise.resolve(
+        session.interrupt({ requestId: randomUUID(), reason: "account_switch" }),
+      ).catch(() => {});
+    } catch {}
+  }
+}
+
 export async function restartForRuntimeConfig(
   host: ManagerRuntimeHost,
   agentId: string,
@@ -196,6 +315,7 @@ export async function restartForRuntimeConfig(
   options?: { forgetSession?: boolean },
 ): Promise<void> {
   if (host.sessions.get(agentId) !== session) return;
+  clearAccountRolloverTimer(host, agentId);
   host.markResetting(agentId);
   if (options?.forgetSession) {
     const owner = host.activeSpawnState.get(agentId);
@@ -359,6 +479,7 @@ export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string)
   host.appliedRuntimeConfigs.delete(agentId);
   host.pendingRuntimeConfigUpdates.delete(agentId);
   host.pendingAccountRollover.delete(agentId);
+  clearAccountRolloverTimer(host, agentId);
   host.resumeSessions.delete(agentId);
   host.launchIds.delete(agentId);
   host.liveSessions.delete(agentId);
@@ -486,6 +607,8 @@ export async function stopAgent(
     });
     return;
   }
+  host.pendingAccountRollover.delete(agentId);
+  clearAccountRolloverTimer(host, agentId);
   if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
   }
@@ -501,6 +624,7 @@ export async function stopAgent(
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
       host.pendingAccountRollover.delete(agentId);
+      clearAccountRolloverTimer(host, agentId);
       try {
         host.dispatch(
           { type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true },
@@ -585,6 +709,7 @@ export async function interruptAgent(host: ManagerRuntimeHost, agentId: string):
 
 export function runStopAllAgents(host: ManagerRuntimeHost): Promise<void> {
   return Promise.resolve().then(async () => {
+    clearAllAccountRolloverTimers(host);
     const failures: unknown[] = [];
     for (const agentId of host.activeSpawnState.keys()) {
       try { host.abortCurrentTurn(agentId, "shutdown"); } catch (error) { failures.push(error); }
