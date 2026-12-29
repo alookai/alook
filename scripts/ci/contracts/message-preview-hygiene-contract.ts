@@ -17,6 +17,7 @@ export interface MessagePreviewHygieneViolation {
   line: number
   rule:
     | "zero-zod-preview-core"
+    | "zero-remark-preview-surface"
     | "no-direct-inline-quote-preview"
     | "no-adhoc-preview-stripper"
     | "no-raw-content-preview-slice"
@@ -27,13 +28,21 @@ export interface MessagePreviewHygieneViolation {
 export interface MessagePreviewHygieneReport {
   scannedFiles: number
   checkedZeroZodEntries: string[]
+  checkedZeroRemarkEntries: string[]
   violations: MessagePreviewHygieneViolation[]
 }
 
 const ZERO_ZOD_PREVIEW_ENTRIES = [
   "src/shared/src/lib/message-preview-core.ts",
+  "src/shared/src/lib/message-preview-fast.ts",
+  "src/shared/src/lib/plain-message-preview.ts",
   "src/shared/src/lib/notification-preview.ts",
   "src/shared/src/lib/katex-preview.ts",
+] as const
+
+const ZERO_REMARK_PREVIEW_ENTRIES = [
+  "src/shared/src/community/forward.ts",
+  "src/shared/src/lib/plain-message-preview.ts",
 ] as const
 
 const SCANNED_PACKAGE_DIRS = [
@@ -47,6 +56,7 @@ const CANONICAL_PREVIEW_IMPL_FILES = new Set([
   "src/shared/src/lib/message-preview.ts",
   "src/shared/src/lib/message-preview-core.ts",
   "src/shared/src/lib/message-preview-fast.ts",
+  "src/shared/src/lib/plain-message-preview.ts",
   "src/shared/src/lib/notification-preview.ts",
   "src/shared/src/lib/katex-preview.ts",
   "src/shared/src/lib/chat-markdown-scan.ts",
@@ -85,6 +95,16 @@ function isTypeOnlyExportDeclaration(node: ts.ExportDeclaration): boolean {
 
 function isZodSpecifier(specifier: string): boolean {
   return specifier === "zod" || specifier.startsWith("zod/")
+}
+
+function isRemarkSpecifier(specifier: string): boolean {
+  return (
+    specifier === "unified"
+    || specifier.startsWith("remark-")
+    || specifier.startsWith("mdast-")
+    || specifier === "micromark"
+    || specifier === "decode-named-character-reference"
+  )
 }
 
 function resolveLocalModule(
@@ -144,9 +164,12 @@ function extractValueSpecifiers(sf: ts.SourceFile): Array<{ specifier: string; l
   return out
 }
 
-function checkZeroZodTransitiveGraph(
+function checkTransitiveForbiddenSpecifiers(
   root: string,
   entries: readonly string[],
+  isForbidden: (specifier: string) => boolean,
+  rule: "zero-zod-preview-core" | "zero-remark-preview-surface",
+  label: string,
   virtualFiles?: Readonly<Record<string, string>>,
 ): MessagePreviewHygieneViolation[] {
   const violations: MessagePreviewHygieneViolation[] = []
@@ -174,12 +197,12 @@ function checkZeroZodTransitiveGraph(
         scriptKindFor(current.file),
       )
       for (const dep of extractValueSpecifiers(sf)) {
-        if (isZodSpecifier(dep.specifier)) {
+        if (isForbidden(dep.specifier)) {
           violations.push({
             file: current.file,
             line: dep.line,
-            rule: "zero-zod-preview-core",
-            detail: `Zero-zod preview graph (${current.chain.join(" -> ")}) must not import "${dep.specifier}"`,
+            rule,
+            detail: `${label} (${current.chain.join(" -> ")}) must not import "${dep.specifier}"`,
           })
           continue
         }
@@ -380,9 +403,29 @@ export function scanMessagePreviewHygiene(
   root: string,
   virtualFiles?: Readonly<Record<string, string>>,
   zeroZodEntries: readonly string[] = ZERO_ZOD_PREVIEW_ENTRIES,
+  zeroRemarkEntries: readonly string[] = ZERO_REMARK_PREVIEW_ENTRIES,
 ): MessagePreviewHygieneReport {
   const violations: MessagePreviewHygieneViolation[] = []
-  violations.push(...checkZeroZodTransitiveGraph(root, zeroZodEntries, virtualFiles))
+  violations.push(
+    ...checkTransitiveForbiddenSpecifiers(
+      root,
+      zeroZodEntries,
+      isZodSpecifier,
+      "zero-zod-preview-core",
+      "Zero-zod preview graph",
+      virtualFiles,
+    ),
+  )
+  violations.push(
+    ...checkTransitiveForbiddenSpecifiers(
+      root,
+      zeroRemarkEntries,
+      isRemarkSpecifier,
+      "zero-remark-preview-surface",
+      "Zero-remark SDK/SW preview graph",
+      virtualFiles,
+    ),
+  )
 
   const files = virtualFiles
     ? Object.keys(virtualFiles)
@@ -402,6 +445,7 @@ export function scanMessagePreviewHygiene(
   return {
     scannedFiles: files.length,
     checkedZeroZodEntries: [...zeroZodEntries],
+    checkedZeroRemarkEntries: [...zeroRemarkEntries],
     violations,
   }
 }

@@ -5,9 +5,6 @@ import {
   findMatchingBacktickClose,
   getCodeFenceOpener,
   matchInlineQuote,
-  matchSimpleImage,
-  matchSimpleLink,
-  replaceInlineQuotesForPreview,
   skipLeadingIndent,
 } from "./chat-markdown-scan"
 import { replaceGenUiMarkers } from "./genui-preview"
@@ -19,11 +16,13 @@ import { formatMathPreviewText } from "./katex-preview"
 import { projectMarkdownPreviewFast } from "./message-preview-fast"
 import {
   stripHtmlMarkup,
-  stripMentionDiscriminators,
   stripOrphanPreviewMarkers,
   truncateNotificationText,
 } from "./notification-preview"
+import { sanitizeInlinePreviewMarkup } from "./plain-message-preview"
 import { REDACTED } from "./redaction"
+
+export { sanitizeInlinePreviewMarkup }
 
 export type MessagePreviewAttachment = HtmlPreviewAttachment & {
   displayMode?: string | null
@@ -73,8 +72,6 @@ type TextNode = {
   children?: TextNode[]
 }
 
-const INLINE_BLOCK_PREFIX_RE = /^(?:(?:#{1,6}|>)\s+|[-*+]\s+)/u
-const FENCE_LINE_RE = /^[ \t]*(?:`{3,}|~{3,})[^\n]*$/gm
 const SELECTION_PREVIEW_SYNTAX_RE = /\[\[> |\|\||<!--|\[alook-(?:html-preview|ui)\]|\$\$|@[^\s@#]+#\d{4,}/
 
 function isPreviewMarkerLink(node: TextNode): boolean {
@@ -298,94 +295,6 @@ export function messagePreviewCore(
   options?: MessagePreviewOptions,
 ): string {
   return truncateMessagePreview(messagePreviewCoreText(message, options))
-}
-
-/**
- * Zero-`zod` O(n) inline markup sanitizer for `<InlineMarkdown>` surfaces.
- * Strips all 6 non-Markdown syntaxes, links, images, and code fences while preserving inline bold/italic/code.
- */
-export function sanitizeInlinePreviewMarkup(raw: string | null | undefined): string {
-  if (!raw) return ""
-  const withoutComments = stripHtmlMarkup(raw, { stripTags: false })
-  const withoutFences = withoutComments.replace(/\r\n?/g, "\n").replace(FENCE_LINE_RE, "")
-  const withQuotes = replaceInlineQuotesForPreview(withoutFences)
-  const text = stripOrphanPreviewMarkers(withQuotes)
-  const n = text.length
-  const lastSpoilerClose = text.lastIndexOf("||")
-  const lastMathClose = text.lastIndexOf("$$")
-  let out = ""
-  let plainStart = 0
-  let i = 0
-  const flush = (end: number) => {
-    if (end > plainStart) out += stripMentionDiscriminators(text.slice(plainStart, end))
-  }
-
-  while (i < n) {
-    const c = text.charCodeAt(i)
-    if (c === 96) {
-      let run = 0
-      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
-      const closeEnd = findMatchingBacktickClose(text, i + run, run)
-      if (closeEnd !== -1) {
-        flush(i)
-        out += text.slice(i, closeEnd)
-        i = closeEnd
-        plainStart = i
-        continue
-      }
-      i += run
-      continue
-    }
-    if (c === 124 && i + 1 < n && text.charCodeAt(i + 1) === 124 && i + 2 < lastSpoilerClose) {
-      const closeIdx = text.indexOf("||", i + 2)
-      if (closeIdx > i + 2) {
-        flush(i)
-        out += "[Spoiler]"
-        i = closeIdx + 2
-        plainStart = i
-        continue
-      }
-    }
-    if (c === 36 && i + 1 < n && text.charCodeAt(i + 1) === 36 && i + 2 < lastMathClose) {
-      const closeIdx = text.indexOf("$$", i + 2)
-      if (closeIdx > i + 2) {
-        const inner = text.slice(i + 2, closeIdx).replace(/\s+/gu, " ").trim()
-        flush(i)
-        out += inner ? formatMathPreviewText(inner) : ""
-        i = closeIdx + 2
-        plainStart = i
-        continue
-      }
-    }
-    if (c === 33 && i + 1 < n && text.charCodeAt(i + 1) === 91) {
-      const img = matchSimpleImage(text, i)
-      if (img) {
-        flush(i)
-        out += img.alt ? `Photo: ${img.alt}` : "Photo"
-        i = img.end
-        plainStart = i
-        continue
-      }
-    }
-    if (c === 91) {
-      const link = matchSimpleLink(text, i)
-      if (link) {
-        flush(i)
-        out += link.label
-        i = link.end
-        plainStart = i
-        continue
-      }
-    }
-    i += 1
-  }
-  flush(n)
-  return out
-    .replace(REDACTED, "[redacted]")
-    .replace(/\r?\n+/g, " ")
-    .replace(INLINE_BLOCK_PREFIX_RE, "")
-    .replace(/\s{2,}/g, " ")
-    .trim()
 }
 
 /** Sanitizes quoted-selection chip previews when raw Alook syntax tokens appear, keeping plain selections intact. */

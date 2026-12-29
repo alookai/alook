@@ -12,7 +12,7 @@ import {
   skipLiteralBracket,
   splitLfLinesFailClosed,
 } from "./chat-markdown-scan"
-import { GENUI_PREVIEW_MARKER } from "./genui-preview"
+import { GENUI_PREVIEW_MARKER } from "./html-preview-rules"
 import { stripMentionDiscriminators } from "./notification-preview"
 
 const PREVIEW_PLAIN_TRIGGER_RE = /[*_`[\\&\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFEFF]|~~|\|\||\$\$|<[^><\s]+[:@]/

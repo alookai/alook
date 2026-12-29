@@ -10,8 +10,14 @@ describe("message preview hygiene AST contract", () => {
     expect(report.scannedFiles).toBeGreaterThan(0)
     expect(report.checkedZeroZodEntries).toEqual([
       "src/shared/src/lib/message-preview-core.ts",
+      "src/shared/src/lib/message-preview-fast.ts",
+      "src/shared/src/lib/plain-message-preview.ts",
       "src/shared/src/lib/notification-preview.ts",
       "src/shared/src/lib/katex-preview.ts",
+    ])
+    expect(report.checkedZeroRemarkEntries).toEqual([
+      "src/shared/src/community/forward.ts",
+      "src/shared/src/lib/plain-message-preview.ts",
     ])
     expect(report.violations).toEqual([])
   })
@@ -37,6 +43,7 @@ describe("message preview hygiene AST contract", () => {
         `,
       },
       ["src/shared/src/lib/message-preview-core.ts"],
+      [],
     )
     expect(report.violations).toEqual([])
   })
@@ -55,10 +62,32 @@ describe("message preview hygiene AST contract", () => {
         `,
       },
       ["src/shared/src/lib/message-preview-core.ts"],
+      [],
     )
     expect(report.violations).toHaveLength(1)
     expect(report.violations[0]?.rule).toBe("zero-zod-preview-core")
     expect(report.violations[0]?.file).toBe("src/shared/src/lib/intermediate.ts")
+  })
+
+  it("catches transitive remark/unified imports inside SDK/SW-safe preview surfaces", () => {
+    const report = scanMessagePreviewHygiene(
+      root,
+      {
+        "src/shared/src/community/forward.ts": `
+          import { helper } from "../lib/plain-message-preview"
+          export const run = () => helper()
+        `,
+        "src/shared/src/lib/plain-message-preview.ts": `
+          import remarkParse from "remark-parse"
+          export const helper = () => String(remarkParse)
+        `,
+      },
+      [],
+      ["src/shared/src/community/forward.ts"],
+    )
+    expect(report.violations).toHaveLength(1)
+    expect(report.violations[0]?.rule).toBe("zero-remark-preview-surface")
+    expect(report.violations[0]?.file).toBe("src/shared/src/lib/plain-message-preview.ts")
   })
 
   it("catches direct replaceInlineQuotesForPreview usage outside src/shared/src/lib/", () => {

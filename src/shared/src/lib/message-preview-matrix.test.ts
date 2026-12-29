@@ -8,6 +8,7 @@ import {
   messagePreviewCoreText,
   sanitizeInlinePreviewMarkup,
 } from "./message-preview-core"
+import { formatPlainMessagePreview } from "./plain-message-preview"
 import {
   stripHtmlMarkup,
   stripMentionDiscriminators,
@@ -189,7 +190,15 @@ describe("unified message preview 6-syntax x 3-mode matrix", () => {
     expect(messagePreviewCoreText({ content: "Hello world" }, { maxLineLength: 6 })).toBe("Hello…")
   })
 
-  it("sanitizes forwarded single-message previews through the unified pipeline", () => {
+  it("sanitizes forwarded single-message previews through the remark-free plain preview pipeline", () => {
+    expect(formatPlainMessagePreview("")).toBe("")
+    expect(formatPlainMessagePreview(null)).toBe("")
+    expect(formatPlainMessagePreview("**Plain** `code.ts` @Bob#0042")).toBe("Plain code.ts @Bob")
+    expect(
+      formatPlainMessagePreview(
+        "# **Title**\n> _sub_ ~~old~~ `unclosed\n- $$a + b$$ ||secret|| [alook-ui](x) <!-- c --> [REDACTED_TOKEN]",
+      ),
+    ).toBe("Title sub old `unclosed Math: a + b [Spoiler] [redacted]")
     const out = formatForwardedMessagePreview({
       kind: ALOOK_FORWARD_EMBED_KIND,
       sourceKind: "channel",
