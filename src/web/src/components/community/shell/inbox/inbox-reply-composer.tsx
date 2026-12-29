@@ -175,6 +175,7 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             onDraftChange={handleDraftChange}
             onAcceptSend={handleAcceptSend}
             preserveFocusOnSend={false}
+            disableSlotQuoteTarget
             deferEditorMount={deferEditorMount}
             deferEditorDelayMs={deferEditorMount ? 280 : undefined}
             inputTestId={inputTestId}

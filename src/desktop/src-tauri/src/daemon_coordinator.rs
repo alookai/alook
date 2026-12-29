@@ -2899,6 +2899,7 @@ pub async fn desktop_set_active_account(
     user_id: Option<String>,
 ) -> Result<u64, String> {
     crate::native_command_guard::guard(&window)?;
+    crate::local_preview_proxy::close_all(window.app_handle());
     Ok(set_active_account_user_id(user_id))
 }
 

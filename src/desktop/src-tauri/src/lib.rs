@@ -30,6 +30,8 @@ mod desktop_idle;
 mod desktop_network_monitor;
 #[cfg(desktop)]
 mod local_bridge;
+#[cfg(desktop)]
+mod local_preview_proxy;
 mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
@@ -121,6 +123,7 @@ pub fn run() {
             .manage(desktop_chrome::DesktopChromeState::default())
             .manage(updater::UpdatePromptState::default())
             .manage(daemon_coordinator::DaemonCoordinatorState::default())
+            .manage(local_preview_proxy::LocalPreviewProxyState::new())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
             .plugin(tauri_plugin_notification::init())
             .plugin(tauri_plugin_updater::Builder::new().build())
@@ -275,6 +278,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         local_bridge::daemon_local_bridge_status,
         local_bridge::daemon_local_bridge_push_wakes,
         local_bridge::daemon_local_bridge_reprobe_runtimes,
+        local_preview_proxy::local_preview_open,
+        local_preview_proxy::local_preview_close,
         commands::set_window_theme,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,
@@ -409,6 +414,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             daemon_coordinator::retire_boot_listener(webview.app_handle());
             desktop_chrome::retire_page_state(webview.app_handle());
             window_lifecycle::retire_listener(webview.app_handle());
+            local_preview_proxy::close_all(webview.app_handle());
         }
         #[cfg(target_os = "windows")]
         if webview.label() == "main"
@@ -466,6 +472,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             daemon_coordinator::retire_boot_listener(window.app_handle());
             desktop_chrome::retire_page_state(window.app_handle());
             window_lifecycle::retire_listener(window.app_handle());
+            local_preview_proxy::close_all(window.app_handle());
         }
         if window.label() == "main"
             && matches!(
@@ -540,6 +547,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             windows_startup::cancel();
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(desktop)]
+            local_preview_proxy::close_all(app);
             #[cfg(desktop)]
             desktop_network_monitor::stop();
             startup_log::mark(startup_log::Phase::ProcessExit);

@@ -335,6 +335,10 @@ pub fn register_protocol(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<
                     if crate::windows_startup::consume_placeholder(url) {
                         return true;
                     }
+                    #[cfg(desktop)]
+                    if crate::local_preview_proxy::is_active_url(webview.app_handle(), url) {
+                        return true;
+                    }
                     main_webview_navigation_allowed(url, allow_local_development())
                 })
                 .build(),
@@ -3418,6 +3422,28 @@ for(const state of ['loading','complete']) {
                 "prod main webview accepted rejected embedded URL {target}"
             );
         }
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn local_preview_navigation_boundary_allows_only_active_proxy_ports() {
+        let state = crate::local_preview_proxy::LocalPreviewProxyState::new();
+        state.insert_test_port("sess-1", 49123);
+        let active = Url::parse("http://127.0.0.1:49123/dashboard?tab=1").unwrap();
+        assert!(state.is_active_proxy_url(&active));
+        assert!(!main_webview_navigation_allowed(&active, false));
+        assert!(!navigation_allowed(&active, false));
+        for blocked in [
+            "http://127.0.0.1:49124/",
+            "http://localhost:49123/",
+            "https://127.0.0.1:49123/",
+            "http://user@127.0.0.1:49123/",
+        ] {
+            let url = Url::parse(blocked).unwrap();
+            assert!(!state.is_active_proxy_url(&url) && !main_webview_navigation_allowed(&url, false));
+        }
+        state.close_all_sessions();
+        assert!(!state.is_active_proxy_url(&active));
     }
 
     #[test]

@@ -35,13 +35,17 @@ import {
   loadHtmlPreviewSource,
   readHtmlPreviewMemorySource,
 } from "@/lib/community/media/html-preview-source-cache"
-import { useHtmlPreviewBridge } from "@/hooks/community/use-html-preview-bridge"
+import {
+  useHtmlPreviewBridge,
+  type HtmlPreviewAnnotateBindings,
+} from "@/hooks/community/use-html-preview-bridge"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import {
   useHtmlPreviewViewport,
   useHtmlPreviewVisibility,
   type HtmlPreviewScrollMetrics,
 } from "@/hooks/community/use-html-preview-viewport"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useMessageSelectionQuoteHost } from "@/hooks/community/use-message-selection-quote"
 import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { buildHtmlPreviewBlockQuote } from "@/lib/community/messages/message-selection-quote"
@@ -67,10 +71,14 @@ function HtmlPreviewFullscreenFrame({
   name,
   source,
   onRetry,
+  onReadyChange,
+  annotate,
 }: {
   name: string
   source: PreviewSource
   onRetry: () => void
+  onReadyChange?: (ready: boolean) => void
+  annotate?: HtmlPreviewAnnotateBindings
 }) {
   const {
     url,
@@ -152,8 +160,15 @@ function HtmlPreviewFullscreenFrame({
     onSandboxUnavailable: fallbackToToken,
     recordHeight: recordFullscreenHeight,
     reportScrollMetrics: reportFullscreenScroll,
-    onReady: () => markKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl),
-    onError: () => forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl),
+    onReady: () => {
+      markKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl)
+      onReadyChange?.(true)
+    },
+    onError: () => {
+      forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl)
+      onReadyChange?.(false)
+    },
+    ...annotate,
   })
   const frameKey = `${attempt}:${url ?? ""}`
   const contentHeight = heightState.key === heightKey ? heightState.height : null
@@ -161,6 +176,7 @@ function HtmlPreviewFullscreenFrame({
   const status = error ? "error" : bridgeStatus
   const retry = () => {
     forgetKnownLoadedHtmlPreviewUrl(owner.queryClient, knownLoadedUrl)
+    onReadyChange?.(false)
     setHeightEpoch((prev) => prev + 1)
     onRetry()
     retryBridge()
@@ -334,15 +350,37 @@ function usePreviewSource(attachment: FileAttachment & { id: string }, mounted: 
   }
 }
 
+const LazyAnnotateSidepanelShell = createPreloadableLazy(
+  () => import("./annotate-sidepanel-shell").then((m) => m.AnnotateSidepanelShell),
+  undefined,
+  { label: "HTML preview" },
+).Component
+
 function HtmlPaneDocument({
-  attachment,
-  initialAttempt,
+  attachment, initialAttempt, sourceMessageId = null, sourceMessageSeq = null, sourceChannelId = null,
 }: {
   attachment: FileAttachment & { id: string }
   initialAttempt: string | number
+  sourceMessageId?: string | null
+  sourceMessageSeq?: number | null
+  sourceChannelId?: string | null
 }) {
-  const source = usePreviewSource(attachment, true, initialAttempt)
-  return <HtmlPreviewFullscreenFrame name={attachment.name} source={source} onRetry={source.refresh} />
+  const src = usePreviewSource(attachment, true, initialAttempt)
+  const [readyUrl, setReadyUrl] = useState<string | null>(null)
+  return (
+    <LazyAnnotateSidepanelShell
+      targetRef={`attachment:${attachment.id}`} telemetrySurface="html_sidepanel" resetKey={src.url}
+      canAnnotate={Boolean(src.url && readyUrl === src.url && !src.tokenError)}
+      sourceMessageId={sourceMessageId} sourceMessageSeq={sourceMessageSeq} sourceChannelId={sourceChannelId}
+    >
+      {(bindings) => (
+        <HtmlPreviewFullscreenFrame
+          name={attachment.name} source={src} onRetry={src.refresh}
+          onReadyChange={(ready) => setReadyUrl(ready ? src.url : null)} annotate={bindings}
+        />
+      )}
+    </LazyAnnotateSidepanelShell>
+  )
 }
 
 export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachment & { id: string } }) {
@@ -353,7 +391,7 @@ export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachme
 
 function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
-  const { onQuoteBlock } = useMessageBlockActions()
+  const { onQuoteBlock, messageId, messageSeq, channelId } = useMessageBlockActions()
   const selectionQuoteHost = useMessageSelectionQuoteHost()
   const openPane = useOpenDesktopPane()
   const id = attachment.id
@@ -436,7 +474,19 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const openFullscreen = () => {
     const initialAttempt = ensureFresh(!!openPane)
     if (openPane) {
-      openPane({ key: `attachment:${id}`, title: attachment.name, icon: "html", body: <HtmlPaneDocument key={JSON.stringify([id, attachment.url, initialAttempt])} attachment={attachment} initialAttempt={initialAttempt} /> })
+      const sourceChannelId = channelId
+        ?? root.current?.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
+      openPane({
+        key: `attachment:${id}`, title: attachment.name, icon: "html",
+        body: (
+          <HtmlPaneDocument
+            key={JSON.stringify([id, attachment.url, initialAttempt])}
+            attachment={attachment} initialAttempt={initialAttempt}
+            sourceMessageId={messageId ?? null} sourceMessageSeq={messageSeq ?? null}
+            sourceChannelId={sourceChannelId}
+          />
+        ),
+      })
       return
     }
     setFullscreenOpen(true)

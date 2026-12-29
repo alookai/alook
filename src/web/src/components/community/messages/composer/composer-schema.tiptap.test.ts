@@ -1,4 +1,5 @@
 import { createRequire } from "node:module"
+import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
 import { Editor } from "@tiptap/react"
 import { DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model"
 import { afterEach, describe, expect, it } from "vitest"
@@ -354,7 +355,7 @@ describe("composer dual doc predicates", () => {
     expect(editor.state.doc.childCount).toBe(1)
     expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBe("m1")
 
-    // Third quote without sourceRef clears inferred replyToId (2+ unique source messages) and serializes rich html block as plain blockquote
+    // Third quote without sourceRef clears inferred replyToId across multiple sources and serializes html chip inline
     expect(insertQuoteChip(editor, {
       messageId: "m2",
       kind: "html",
@@ -366,8 +367,7 @@ describe("composer dual doc predicates", () => {
     expect(serializeComposerDocument(editor)).toBe([
       '[[> /Alook#5620/general#42 "Quoted @everyone line"]] First comment',
       "> #9581\n> ```ts\n> const x = 1\n> ```",
-      "Second comment",
-      "> [HTML preview: report.html]",
+      'Second comment [[> "[HTML preview: report.html]"]]',
     ].join("\n\n"))
   })
 
@@ -479,5 +479,40 @@ describe("composer dual doc predicates", () => {
     expect(serializeComposerDocument(multiline)).toBe(
       "> /Alook#5620/general#6\n> line one\n> line two\n\nTrailing note",
     )
+  })
+
+  it("serializes html quoteChips as inline pills with trailingText stacking and sourceRef", () => {
+    const ed = createComposerEditor()
+    expect(insertQuoteChip(ed, {
+      messageId: "m1", sourceRef: "/Alook#5620/general#12", kind: "html",
+      preview: "<button> Save", quotedText: "attachment:att_1 <button> #buy (Save)",
+      trailingText: "Increase contrast",
+    })).toBe(true)
+    expect(insertQuoteChip(ed, {
+      messageId: null, kind: "html",
+      preview: "<h1> Hero", quotedText: "http://localhost:3000/pricing <h1> h1",
+      trailingText: "Tighten\nspacing",
+    })).toBe(true)
+    expect(serializeComposerDocument(ed)).toBe([
+      '[[> /Alook#5620/general#12 "attachment:att_1 <button> #buy (Save)"]] Increase contrast',
+      '[[> "http://localhost:3000/pricing <h1> h1"]] Tighten spacing',
+    ].join("\n"))
+
+    // Standalone and multi-line html quoteChips still stay compact single-line inline pills (never blockquote)
+    const standalone = createComposerEditor()
+    expect(insertQuoteChip(standalone, {
+      messageId: null, kind: "html", preview: "report.html", quotedText: "line1\nline2",
+    })).toBe(true)
+    expect(serializeComposerDocument(standalone)).toBe('[[> "line1 line2"]]')
+    expect(insertQuoteChip(standalone, {
+      messageId: null, kind: "html", preview: "<p> Next", quotedText: "attachment:a1 <p> p", trailingText: "Fix",
+    })).toBe(true)
+    expect(serializeComposerDocument(standalone)).toBe('[[> "line1 line2"]]\n\n[[> "attachment:a1 <p> p"]] Fix')
+
+    const text = createComposerEditor()
+    expect(insertQuoteChip(text, {
+      messageId: "m1", kind: "text", preview: "Long text", quotedText: "x".repeat(1_500),
+    })).toBe(true)
+    expect(serializeComposerDocument(text)).toBe(`> ${"x".repeat(999)}…`)
   })
 })

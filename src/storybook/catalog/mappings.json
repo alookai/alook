@@ -2848,6 +2848,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/media/annotate-sidepanel-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-attachments-and-rich-content--html",
+        "region": "Local sandboxed HTML document"
+      }
+    ],
+    "reason": "Lazily mounted inside HtmlAttachmentPreview desktop sidepanel and LocalhostSidepanelPane to provide the annotation toolbar, docked note queue, and composer quote-chip insertion; runtime interactions are verified by DOM tests."
+  },
   "src/web/src/components/community/messages/media/html-attachment-preview.tsx": {
     "kind": "composition",
     "examples": [
@@ -2857,6 +2867,11 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/media/localhost-sidepanel-pane.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Desktop Tauri sidepanel for loopback localhost previews requires the native Rust reverse-proxy commands (local_preview_open/local_preview_close) and a live loopback server; its session lifecycle, fallback, navigation tracking, and annotation bridge are verified by DOM and Rust tests."
   },
   "src/web/src/components/community/messages/media/image-lightbox.tsx": {
     "kind": "composition",

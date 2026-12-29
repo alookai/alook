@@ -80,6 +80,8 @@ fn main() {
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
             "daemon_local_bridge_reprobe_runtimes",
+            "local_preview_open",
+            "local_preview_close",
             "set_window_theme",
             "close_splashscreen",
             "desktop_clipboard_write_image",

@@ -795,6 +795,7 @@ describe("HTML preview full message compositions", () => {
         </DesktopPaneContext>
       )
     }
+    if (mode === "pane") await import("./annotate-sidepanel-shell")
     vi.useFakeTimers()
     const mintedUrls = [
       "https://preview.alook.page/_att/fresh_open.sig",
@@ -837,20 +838,31 @@ describe("HTML preview full message compositions", () => {
 
     fireEvent.click(view.getByRole("button", { name: mode === "pane" ? "Open in side panel" : "View fullscreen" }))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     if (mode === "pane") expect(inlineFrame.isConnected).toBe(false)
     const getFullscreenFrame = () =>
       Array.from(document.querySelectorAll("iframe")).find((candidate) => candidate.dataset.testid !== tid.htmlPreviewFrame("a1"))
     expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[0])
+    if (mode === "pane") {
+      expect(view.getByRole("button", { name: "Annotate" })).toBeDisabled()
+    }
 
     await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
     const dialog = mode === "pane" ? view.getByRole("region", { name: file.name }) : view.getByRole("dialog")
     const retryButton = Array.from(dialog.querySelectorAll("button")).find((btn) => btn.textContent === "Retry")
     expect(retryButton).toBeDefined()
+    if (mode === "pane") {
+      expect(view.getByRole("button", { name: "Annotate" })).toBeDisabled()
+    }
     fireEvent.click(retryButton!)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(getFullscreenFrame()).toHaveAttribute("src", mintedUrls[1])
+    if (mode === "pane") {
+      frameMessage(getFullscreenFrame() as HTMLIFrameElement, { type: "alook-html-ready" })
+      expect(view.getByRole("button", { name: "Annotate" })).toBeEnabled()
+    }
   })
 
   it("expands fullscreen iframe past 2000px inside ScrollArea, supports scroll-metrics fallback, shrinks cleanly, and breaks consecutive growth loops", () => {

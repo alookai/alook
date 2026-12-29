@@ -5073,6 +5073,7 @@
       "source": "src/web/src/components/community/messages/markdown/message-external-link.tsx",
       "application": "Web",
       "candidates": [
+        "LazyLocalhostSidepanelPane",
         "MessageExternalLink"
       ],
       "kind": "composition",
@@ -5208,6 +5209,21 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
+      "source": "src/web/src/components/community/messages/media/annotate-sidepanel-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "AnnotateSidepanelShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--html",
+          "region": "Local sandboxed HTML document"
+        }
+      ],
+      "reason": "Lazily mounted inside HtmlAttachmentPreview desktop sidepanel and LocalhostSidepanelPane to provide the annotation toolbar, docked note queue, and composer quote-chip insertion; runtime interactions are verified by DOM tests."
+    },
+    {
       "source": "src/web/src/components/community/messages/media/attachment-card.tsx",
       "application": "Web",
       "candidates": [
@@ -5300,7 +5316,8 @@
         "HtmlAttachmentPreview",
         "HtmlPaneDocument",
         "HtmlPreviewDocument",
-        "HtmlPreviewFullscreenFrame"
+        "HtmlPreviewFullscreenFrame",
+        "LazyAnnotateSidepanelShell"
       ],
       "kind": "composition",
       "examples": [
@@ -5327,6 +5344,18 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/localhost-sidepanel-pane.tsx",
+      "application": "Web",
+      "candidates": [
+        "LocalPreviewSpinner",
+        "LocalhostPreviewFrame",
+        "LocalhostSidepanelPane"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Desktop Tauri sidepanel for loopback localhost previews requires the native Rust reverse-proxy commands (local_preview_open/local_preview_close) and a live loopback server; its session lifecycle, fallback, navigation tracking, and annotation bridge are verified by DOM and Rust tests."
     },
     {
       "source": "src/web/src/components/community/messages/media/markdown-block-sheets-lazy.tsx",

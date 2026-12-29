@@ -1,18 +1,29 @@
 "use client"
 
-import type { ComponentPropsWithoutRef, MouseEvent } from "react"
-import { isTauri } from "@alook/shared/mode"
+import type { ComponentPropsWithoutRef } from "react"
+import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
+import { useOpenDesktopPane, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { copyTextToClipboard } from "@/lib/clipboard"
+import { formatLocalPreviewLabel, parseLocalPreviewUrl } from "@/lib/community/media/local-preview-url"
 import {
   EXTERNAL_LINK_OPEN_ERROR,
+  handleMessageExternalLinkClick,
   isAllowedExternalLinkUrl,
-  isBlockedMessageNavigationHref,
   openExternalLink,
   sanitizeMessageLinkHref,
+  type ExternalLinkClickEvent,
   type ExternalOpenUrl as OpenUrl,
   type ExternalOpenWindow as OpenWindow,
 } from "@/lib/external-link"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
+import { useMessageBlockActions } from "./message-block-action-bar"
+
+const LazyLocalhostSidepanelPane = createPreloadableLazy(
+  () => import("../media/localhost-sidepanel-pane").then((m) => m.LocalhostSidepanelPane),
+  undefined,
+  { label: "local preview" },
+).Component
 
 export const MESSAGE_EXTERNAL_LINK_ERROR = EXTERNAL_LINK_OPEN_ERROR
 export const MESSAGE_EXTERNAL_LINK_COPY_ERROR = "Couldn't copy link"
@@ -22,11 +33,10 @@ export type MessageExternalLinkTarget = {
   href: string
 }
 
+export { handleMessageExternalLinkClick }
+
 type WriteText = (text: string) => Promise<void>
-type MessageLinkClickEvent = Pick<
-  MouseEvent<HTMLAnchorElement>,
-  "defaultPrevented" | "preventDefault" | "stopPropagation"
->
+type MessageLinkClickEvent = ExternalLinkClickEvent
 
 export function messageExternalLinkTargetFromEventTarget(
   target: EventTarget | null,
@@ -82,30 +92,39 @@ export function openMessageExternalLink(
   return openExternalLink(target.href, options)
 }
 
-export function handleMessageExternalLinkClick(
+export function tryOpenLocalPreviewLink(
   event: MessageLinkClickEvent,
   href: string | undefined,
   options: {
+    openPane: ((content: DesktopPaneContent) => void) | null
+    sourceMessageId?: string | null
+    sourceMessageSeq?: number | null
+    sourceChannelId?: string | null
     tauri?: boolean
-    openUrl?: OpenUrl | null
-    onError?: () => void
-  } = {},
-): Promise<void> | null {
-  if (event.defaultPrevented) return null
-  if (isBlockedMessageNavigationHref(href)) {
-    event.preventDefault()
-    event.stopPropagation()
-    return null
-  }
-  const tauri = options.tauri ?? isTauri()
-  if (!tauri || !isAllowedExternalLinkUrl(href)) return null
-
+    desktop?: boolean
+  },
+): boolean {
+  if (
+    event.defaultPrevented || !options.openPane
+    || !(options.tauri ?? isTauri()) || !(options.desktop ?? isDesktop())
+  ) return false
+  const targetUrl = parseLocalPreviewUrl(href)
+  if (!targetUrl) return false
   event.preventDefault()
   event.stopPropagation()
-  return openMessageExternalLink(
-    { href },
-    { tauri: true, openUrl: options.openUrl, onError: options.onError },
-  )
+  options.openPane({
+    key: `page:local:${targetUrl}`,
+    title: formatLocalPreviewLabel(targetUrl),
+    icon: "html",
+    body: (close) => (
+      <LazyLocalhostSidepanelPane
+        targetUrl={targetUrl} sourceMessageId={options.sourceMessageId ?? null}
+        sourceMessageSeq={options.sourceMessageSeq ?? null}
+        sourceChannelId={options.sourceChannelId ?? null} onClose={close}
+      />
+    ),
+  })
+  return true
 }
 
 export function MessageExternalLink({
@@ -114,6 +133,8 @@ export function MessageExternalLink({
   children,
   ...props
 }: ComponentPropsWithoutRef<"a">) {
+  const openPane = useOpenDesktopPane()
+  const { messageId, messageSeq, channelId } = useMessageBlockActions()
   const safeHref = sanitizeMessageLinkHref(href)
   if (!safeHref) {
     return (
@@ -138,6 +159,11 @@ export function MessageExternalLink({
       data-message-external-link
       onClick={(event) => {
         onClick?.(event)
+        const sourceChannelId = channelId
+          ?? event.currentTarget.closest<HTMLElement>("[data-channel-id]")?.getAttribute("data-channel-id") ?? null
+        if (tryOpenLocalPreviewLink(event, safeHref, {
+          openPane, sourceMessageId: messageId ?? null, sourceMessageSeq: messageSeq ?? null, sourceChannelId,
+        })) return
         void handleMessageExternalLinkClick(event, safeHref)
       }}
     >

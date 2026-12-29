@@ -12,6 +12,8 @@ export type MessageBlockActionsContextValue =
   | {
       enabled: boolean
       messageId?: string
+      messageSeq?: number
+      channelId?: string
       onQuoteBlock?: (payload: BlockQuotePayload) => void
     }
 
@@ -23,6 +25,8 @@ export const MessageListSelectModeContext = createContext<boolean>(false)
 export function useMessageBlockActions(): {
   enabled: boolean
   messageId?: string
+  messageSeq?: number
+  channelId?: string
   onQuoteBlock?: (payload: BlockQuotePayload) => void
 } {
   const value = useContext(MessageBlockActionsContext)

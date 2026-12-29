@@ -8,7 +8,8 @@ import { IconButton } from "@/components/ui/icon-button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import {
   defaultPaneWidth, DesktopPaneContext, DesktopPaneItemContext, guardDesktopPane, maxPaneWidth, MIN_PANE_PX, readPaneWidth, readRuntimeDesktopPaneScope,
-  useDesktopPaneExit, useDesktopPaneFocus, useDesktopPaneGeometry, useDesktopPaneScopeEviction, useHasDesktopPaneToggleHost, useRegisterDesktopPaneToggle, writePaneWidth,
+  useDesktopPaneExit, useDesktopPaneFocus, useDesktopPaneGeometry, useDesktopPaneScopeEviction,
+  useHasDesktopPaneToggleHost, useRegisterDesktopPaneClose, useRegisterDesktopPaneToggle, writePaneWidth,
   type DesktopPaneContent, type DesktopPaneIcon, type DesktopPaneToggleState,
 } from "@/contexts/community/desktop-pane-context"
 import { DesktopSlotContext, useTabStrip } from "@/contexts/community/desktop-tabs"
@@ -245,6 +246,12 @@ export function DesktopChatPane({ children, slotId, guardSlotId, active = true, 
   const displayed = panel ?? (isClosingExit ? exiting : null)
   const isCollapsedHidden = Boolean(panel) && collapsed && !isCollapsing
   const isExiting = isClosingExit || isCollapsing
+  const closeFocusedSidePane = useCallback(() => {
+    if (!current.current?.active || collapsedRef.current) return false
+    close(current.current.active)
+    return true
+  }, [close])
+  useRegisterDesktopPaneClose(paneRef, Boolean(active && panel && !collapsed && !isExiting), closeFocusedSidePane)
   const split = wide && !!displayed && !isCollapsedHidden, maxWidth = maxPaneWidth(containerWidth)
   const showWebExpandButton = !hasToggleHost && wide && Boolean(panel) && collapsed && !isCollapsing
   const resolvedWidth = paneWidth !== null ? Math.max(MIN_PANE_PX, Math.min(paneWidth, maxWidth)) : defaultPaneWidth(containerWidth)

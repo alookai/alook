@@ -212,6 +212,24 @@ export function useDesktopPaneToggle(slot: string | null): DesktopPaneToggleStat
     () => null,
   )
 }
+const paneClosers = new Map<HTMLElement, () => boolean>()
+export function useRegisterDesktopPaneClose(
+  paneRef: RefObject<HTMLDivElement | null>, enabled: boolean, onClose: () => boolean,
+) {
+  const latest = useLatestRef(onClose)
+  useLayoutEffect(() => {
+    const el = enabled ? paneRef.current : null
+    if (!el) return
+    const close = () => latest.current()
+    paneClosers.set(el, close)
+    return () => { if (paneClosers.get(el) === close) paneClosers.delete(el) }
+  }, [enabled, latest, paneRef])
+}
+export function tryCloseFocusedDesktopSidePane(): boolean {
+  const el = typeof document !== "undefined" ? document.activeElement : null
+  const pane = el instanceof Element ? el.closest<HTMLElement>("[data-desktop-side-pane]") : null
+  return pane?.contains(el) ? (paneClosers.get(pane)?.() ?? false) : false
+}
 export function useHasDesktopPaneToggleHost(): boolean {
   return useSyncExternalStore(
     subscribePaneToggles,

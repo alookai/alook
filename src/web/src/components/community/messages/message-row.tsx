@@ -106,8 +106,9 @@ function MessageRowImpl(props: MessageRowProps) {
   const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
     enabled: true,
     messageId: id,
+    ...(typeof m.seq === "number" ? { messageSeq: m.seq } : {}),
     ...(onQuoteBlockId && !selectMode && !m.failed ? { onQuoteBlock } : {}),
-  }), [id, m.failed, onQuoteBlock, onQuoteBlockId, selectMode])
+  }), [id, m.failed, m.seq, onQuoteBlock, onQuoteBlockId, selectMode])
 
   // Map an absent id-based source to `undefined` so `Message` sees the same
   // "feature off" signal it used to (its interactive/menu logic keys off which

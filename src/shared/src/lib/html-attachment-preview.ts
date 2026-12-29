@@ -9,6 +9,7 @@ import {
   MAX_HTML_PREVIEW_BYTES,
   readHtmlPreview,
 } from "./html-preview-rules"
+import { HTML_PREVIEW_ANNOTATE_SCRIPT } from "./html-preview-annotate-script"
 import { HTML_PREVIEW_BASE_CSS } from "./html-preview-base-css"
 import { buildHtmlPreviewCsp, HTML_PREVIEW_CSP, HTML_PREVIEW_SANDBOX } from "./html-preview-csp"
 import { withR2Retry } from "./r2-retry"
@@ -283,8 +284,20 @@ const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
     lastSelectionKey = key;
     send("alook-html-selection", { text, rect });
   }
+  function clearSelectionState() {
+    if (selectionPending) {
+      selectionPending = false;
+      if (selectionFrameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(selectionFrameId);
+      selectionFrameId = 0;
+    }
+    lastSelectionKey = "";
+    const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
+    if (sel && typeof sel.removeAllRanges === "function") {
+      try { sel.removeAllRanges(); } catch {}
+    }
+  }
   function scheduleSelection() {
-    if (selectionPending) return;
+    if (selectionPending || annotating) return;
     selectionPending = true;
     selectionFrameId = requestAnimationFrame(reportSelection);
   }
@@ -432,20 +445,36 @@ const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
     pending = true;
     requestAnimationFrame(measure);
   }
+  function onEnterAnnotate() {
+    emitEmptySelection("selection");
+    clearSelectionState();
+  }
+  function isAnnotatorMutation(m, hasRepaintAttr) {
+    if (m.type === "attributes") {
+      if (m.attributeName === "data-alook-annotating" || m.attributeName === "data-alook-repaint") return true;
+      if (hasRepaintAttr && m.attributeName === "style" && m.target === document.documentElement) return true;
+    }
+    if (m.target && m.target.nodeType === 1 && m.target.hasAttribute("data-alook-annotator")) return true;
+    if (m.type === "childList") {
+      const nodes = [...m.addedNodes, ...m.removedNodes];
+      return nodes.length > 0 && nodes.every((n) => n.nodeType === 1 && n.hasAttribute("data-alook-annotator"));
+    }
+    return false;
+  }
+${HTML_PREVIEW_ANNOTATE_SCRIPT}
   window.addEventListener("message", (event) => {
     const data = event.data;
     if (event.source !== parent || (PARENT_ORIGIN !== "*" && event.origin !== PARENT_ORIGIN) || !data || typeof data !== "object") return;
+    if (data.type === "alook-html-annotate-mode") {
+      setAnnotateMode(data.enabled === true);
+      return;
+    }
+    if (data.type === "alook-html-annotate-pins") {
+      setAnnotatePins(data.ids, data.activeId);
+      return;
+    }
     if (data.type === "alook-html-clear-selection") {
-      if (selectionPending) {
-        selectionPending = false;
-        if (selectionFrameId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(selectionFrameId);
-        selectionFrameId = 0;
-      }
-      lastSelectionKey = "";
-      const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
-      if (sel && typeof sel.removeAllRanges === "function") {
-        try { sel.removeAllRanges(); } catch {}
-      }
+      clearSelectionState();
       return;
     }
     if (data.type === "alook-html-scroll-to") {
@@ -477,7 +506,18 @@ const BOOTSTRAP_BODY = String.raw`  const framed = window.parent !== window;
     schedule();
   });
   if (darkQuery && typeof darkQuery.addEventListener === "function") darkQuery.addEventListener("change", reportColorScheme);
-  if (window.MutationObserver) new MutationObserver(schedule).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+  if (window.MutationObserver) {
+    new MutationObserver((records) => {
+      if (typeof document === "undefined" || !document.documentElement) return;
+      const hasRepaint = records.some(
+        (r) =>
+          r.type === "attributes"
+          && r.target === document.documentElement
+          && r.attributeName === "data-alook-repaint",
+      );
+      if (records.some((r) => !isAnnotatorMutation(r, hasRepaint))) schedule();
+    }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+  }
   window.addEventListener("scroll", () => { scheduleScroll(); scheduleSelection(); }, { passive: true });
   window.addEventListener("resize", () => { schedule(); scheduleScroll(); scheduleSelection(); }, { passive: true });
   document.addEventListener("scroll", scheduleSelection, { capture: true, passive: true });

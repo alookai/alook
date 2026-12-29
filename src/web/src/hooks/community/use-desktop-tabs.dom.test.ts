@@ -1,7 +1,7 @@
 import { createStore } from "@tanstack/store"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { guardDesktopPane } from "@/contexts/community/desktop-pane-context"
+import { guardDesktopPane, useRegisterDesktopPaneClose } from "@/contexts/community/desktop-pane-context"
 import { desktopSlotId, useDesktopHistoryTabId } from "@/contexts/community/desktop-tabs"
 import { commitCommunityApplicationHistory } from "@/lib/community/navigation/application-location"
 import * as desktopTabsStore from "@/lib/community/navigation/desktop-tabs-store"
@@ -342,8 +342,28 @@ describe("useDesktopTabs", () => {
 
     // Force close closes even a pinned tab (e.g. voluntary leave / access revoked)
     act(() => result.current.selectTab(tabA!.id))
-    act(() => result.current.bridge.closeActiveTab({ force: true }))
-    expect(result.current.state.tabs).toHaveLength(0)
+    const pane = Object.assign(document.createElement("div"), { innerHTML: "<button>x</button>" })
+    pane.setAttribute("data-desktop-side-pane", "")
+    document.body.appendChild(pane)
+    const onSideClose = vi.fn(() => true)
+    const reg = renderHook(() => useRegisterDesktopPaneClose({ current: pane }, true, onSideClose))
+    const fireW = () => act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true, cancelable: true }))
+    })
+    try {
+      ;(pane.firstElementChild as HTMLElement).focus()
+      act(() => closeRequestHandler?.())
+      fireW()
+      expect(onSideClose).toHaveBeenCalledTimes(2)
+      expect(result.current.state.tabs).toHaveLength(1)
+      act(() => result.current.bridge.closeActiveTab({ force: true }))
+      expect(result.current.state.tabs).toHaveLength(0)
+    } finally {
+      reg.unmount()
+      pane.remove()
+    }
+    fireW()
+    expect(closeWindow).toHaveBeenCalledTimes(2)
     expect(result.current.state.activeTabId).toBe("home")
     expect(result.current.bridge.ownsTab?.(tabC!.id, "/c/me/c")).toBe(false)
   })

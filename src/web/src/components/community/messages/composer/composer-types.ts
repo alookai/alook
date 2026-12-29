@@ -68,7 +68,7 @@ export type ComposerHandle = {
   focusEditor: () => void
   insertTextAtCaret: (text: string) => void
   insertMentionAtCaret: (mention: ComposerMention) => void
-  insertQuote: (quote: ComposerQuoteInput) => void
+  insertQuote: (quote: ComposerQuoteInput) => boolean
   submitNow: () => void
   resetAfterSubmit: (options?: { transferFiles?: boolean }) => void
   restoreDraft: (text: string, attachments?: SendAttachment[]) => void
@@ -98,6 +98,7 @@ type ComposerBaseProps = {
   enableMemes?: boolean
   hideAttach?: boolean
   preserveFocusOnSend?: boolean
+  disableSlotQuoteTarget?: boolean
   onDirty?: (hasContent: boolean) => void
   onDraftChange?: () => void
   draftKey?: string

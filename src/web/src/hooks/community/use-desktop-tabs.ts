@@ -1,6 +1,8 @@
 "use client"
 
-import { isDesktopPaneGuarded, mayRemoveDesktopPane } from "@/contexts/community/desktop-pane-context"
+import {
+  isDesktopPaneGuarded, mayRemoveDesktopPane, tryCloseFocusedDesktopSidePane,
+} from "@/contexts/community/desktop-pane-context"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
@@ -330,14 +332,18 @@ export function useDesktopTabs({
     }
   }, [activeOwner])
 
+  const closeFocusedShortcutTarget = useCallback(() => {
+    if (!tryCloseFocusedDesktopSidePane()) closeActiveTab()
+  }, [closeActiveTab])
   useEffect(() => {
     if (!enabled) return
-    return adapter.onNativeCloseTabRequest(() => { if (!hasOpenBlockingModal()) closeActiveTab() })
-  }, [adapter, closeActiveTab, enabled])
+    return adapter.onNativeCloseTabRequest(() => { if (!hasOpenBlockingModal()) closeFocusedShortcutTarget() })
+  }, [adapter, closeFocusedShortcutTarget, enabled])
 
   const shortcutHandlers = useMemo(() => ({
-    onNewTab: openNewTab, onCloseTab: closeActiveTab, onReopenClosedTab: reopenClosedTab, onActivateIndex: activateIndex, onCycleTab: cycleTab,
-  }), [activateIndex, closeActiveTab, cycleTab, openNewTab, reopenClosedTab])
+    onNewTab: openNewTab, onCloseTab: closeFocusedShortcutTarget, onReopenClosedTab: reopenClosedTab,
+    onActivateIndex: activateIndex, onCycleTab: cycleTab,
+  }), [activateIndex, closeFocusedShortcutTarget, cycleTab, openNewTab, reopenClosedTab])
 
   useDesktopTabShortcuts({ enabled, platform: getNativeDesktopPlatform(), handlers: shortcutHandlers })
 
