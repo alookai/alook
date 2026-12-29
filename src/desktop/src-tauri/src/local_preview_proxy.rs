@@ -4,14 +4,12 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tokio::{net::TcpListener, sync::{watch, Semaphore}};
+use tokio::{net::TcpListener, sync::watch};
 use url::{Host, Url};
 
 #[path = "local_preview_http.rs"]
 mod http;
 
-const MAX_ACTIVE_SESSIONS: usize = 4;
-const MAX_CONCURRENT_CONNS: usize = 64;
 const ANNOTATE_PATH_PREFIX: &str = "/__alook_annotate_";
 const ANNOTATE_SCRIPT_START_MARKER: &str = "// @alook-annotate-script-start";
 const ANNOTATE_SCRIPT_END_MARKER: &str = "// @alook-annotate-script-end";
@@ -53,10 +51,10 @@ pub fn close_all(app: &AppHandle) {
 pub fn is_active_url(app: &AppHandle, url: &Url) -> bool {
     app.try_state::<LocalPreviewProxyState>().is_some_and(|proxy| proxy.is_active_proxy_url(url))
 }
-fn check_capacity_and_port(sessions: &HashMap<String, (u16, watch::Sender<bool>)>, port: u16) -> Result<(), String> {
-    if sessions.len() >= MAX_ACTIVE_SESSIONS {
-        return Err(format!("Too many local preview panels open (max {MAX_ACTIVE_SESSIONS})"));
-    }
+fn check_target_port(
+    sessions: &HashMap<String, (u16, watch::Sender<bool>)>,
+    port: u16,
+) -> Result<(), String> {
     if sessions.values().any(|(p, _)| *p == port) {
         return Err("Cannot preview an active local preview proxy port".into());
     }
@@ -89,7 +87,7 @@ impl LocalPreviewProxyState {
             && matches!(caller_url.host_str(), Some("localhost" | "127.0.0.1")))
             .then(|| caller_url.port_or_known_default()).flatten();
         let target = validate_target_url(target_url, caller_port)?;
-        check_capacity_and_port(&self.lock_sessions(), target.port)?;
+        check_target_port(&self.lock_sessions(), target.port)?;
         http::connect_loopback(&target, Duration::from_secs(2)).await
             .map_err(|_| "Unable to reach local server".to_string())?;
         let (session_id, bridge_token) = (random_hex(16)?, random_hex(24)?);
@@ -103,20 +101,19 @@ impl LocalPreviewProxyState {
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
         {
             let mut guard = self.lock_sessions();
-            check_capacity_and_port(&guard, target.port)?;
+            check_target_port(&guard, target.port)?;
             guard.insert(session_id.clone(), (proxy_port, shutdown_tx));
         }
         let target_url_str = target.canonical_url.clone();
         let cfg = Arc::new(ProxyConfig {
-            target, proxy_origin: proxy_origin.clone(),
-            app_origin, bridge_token: bridge_token.clone(), annotate_js,
+            target,
+            proxy_origin: proxy_origin.clone(),
+            app_origin,
+            bridge_token: bridge_token.clone(),
+            annotate_js,
         });
-        let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNS));
         tokio::spawn(async move {
-            while let Some(permit) = tokio::select! {
-                _ = http::wait_shutdown(&mut shutdown_rx) => None,
-                res = Arc::clone(&permits).acquire_owned() => res.ok(),
-            } {
+            loop {
                 match tokio::select! {
                     _ = http::wait_shutdown(&mut shutdown_rx) => break,
                     acc = listener.accept() => acc,
@@ -124,13 +121,11 @@ impl LocalPreviewProxyState {
                     Ok((stream, peer)) if peer.ip().is_loopback() => {
                         let (c, rx) = (Arc::clone(&cfg), shutdown_rx.clone());
                         tokio::spawn(async move {
-                            let _p = permit;
                             let _ = http::handle_connection(stream, c, rx).await;
                         });
                     }
                     Ok(_) => {}
                     Err(_) => {
-                        drop(permit);
                         tokio::select! {
                             _ = http::wait_shutdown(&mut shutdown_rx) => break,
                             _ = tokio::time::sleep(Duration::from_millis(20)) => {}

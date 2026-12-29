@@ -672,11 +672,9 @@ export type LocalPreviewSession = {
 type LocalPreviewState = {
   status: "idle" | "loading" | "ready" | "error"
   session: LocalPreviewSession | null
-  errorKind: "limit" | "unreachable" | null
 }
-const SESSION_LIMIT_RE = /max\s+\d+|too many|session limit/i
-const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null, errorKind: null }
-const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null, errorKind: null }
+const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null }
+const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null }
 const closeLocal = (sessionId: string) =>
   void tauriInvoke<void>("local_preview_close", { sessionId }).catch(() => undefined)
 
@@ -703,7 +701,7 @@ export function useLocalPreviewSession(
         if (cancelled) return closeLocal(session.sessionId)
         activeSessionId = session.sessionId
         track("ok")
-        setSettled({ key: requestKey, state: { status: "ready", session, errorKind: null } })
+        setSettled({ key: requestKey, state: { status: "ready", session } })
       },
       (error: unknown) => {
         if (cancelled) return
@@ -712,10 +710,8 @@ export function useLocalPreviewSession(
           onUnsupportedRef.current()
           return
         }
-        const msg = typeof error === "string" ? error : error instanceof Error ? error.message : ""
-        const errorKind = SESSION_LIMIT_RE.test(msg) ? "limit" : "unreachable"
-        track("error", errorKind === "limit" ? "session_limit" : "open_failed")
-        setSettled({ key: requestKey, state: { status: "error", session: null, errorKind } })
+        track("error", "open_failed")
+        setSettled({ key: requestKey, state: { status: "error", session: null } })
       },
     )
     return () => {
