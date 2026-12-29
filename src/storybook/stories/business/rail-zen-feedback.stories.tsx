@@ -407,7 +407,7 @@ export const SubmittedLight: Story = {
     msw: {
       handlers: [
         http.post("*/api/community/platform/user-feedback", () =>
-          communityJson({ kind: "user_feedback", createdAt: "2026-12-29T12:00:00.000Z" }, 201),
+          communityJson({ kind: "user_feedback", createdAt: "2026-12-29T12:00:00.000Z" }, { status: 201 }),
         ),
       ],
     },
