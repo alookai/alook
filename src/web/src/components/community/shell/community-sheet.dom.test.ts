@@ -230,4 +230,13 @@ describe("CommunitySheet contracts", () => {
     renderSheet({ bodyScrollable: false })
     expect(sheetProps.get("sheet-body")?.scrollable).toBe(false)
   })
+
+  it("hides visible SheetHeader while preserving sr-only SheetTitle and Close button when hideHeader is true", () => {
+    const { renderer } = renderSheet({ title: "Task", hideHeader: true })
+    expect(renderer.container.querySelector("sheet-header")).toBeNull()
+    const srTitle = renderer.container.querySelector("sheet-title")
+    expect(srTitle).toHaveTextContent("Task")
+    expect(srTitle?.parentElement?.className).toContain("sr-only")
+    expect(renderer.getByRole("button", { name: "Close" })).toBeTruthy()
+  })
 })

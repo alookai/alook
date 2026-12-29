@@ -32,6 +32,7 @@ type CommunitySheetProps = {
   dirty?: boolean
   title: React.ReactNode
   description?: React.ReactNode
+  hideHeader?: boolean
   headerLeading?: React.ReactNode
   headerSubbar?: React.ReactNode
   footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
@@ -55,6 +56,7 @@ export function CommunitySheet({
   embedded = false,
   title,
   description,
+  hideHeader = false,
   headerLeading,
   headerSubbar,
   footer,
@@ -82,6 +84,7 @@ export function CommunitySheet({
   const contentProps = {
     title,
     description,
+    hideHeader,
     headerLeading,
     headerSubbar,
     footer,
@@ -129,6 +132,7 @@ type CommunitySheetContentProps = Pick<
   CommunitySheetProps,
   | "title"
   | "description"
+  | "hideHeader"
   | "headerLeading"
   | "headerSubbar"
   | "footer"
@@ -153,6 +157,7 @@ function CommunitySheetContent({
   resize,
   title,
   description,
+  hideHeader,
   headerLeading,
   headerSubbar,
   footer,
@@ -186,7 +191,7 @@ function CommunitySheetContent({
       )}
     >
       {resize && <SheetResizeHandle {...resize} />}
-      {hosted && description == null && headerLeading == null ? (
+      {(hosted || hideHeader) && description == null && headerLeading == null ? (
         <div className="sr-only">
           <SheetTitle>{title}</SheetTitle>
         </div>
