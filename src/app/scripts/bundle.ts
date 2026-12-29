@@ -66,6 +66,10 @@ export function trimMarketingAssets(webOutDir: string): void {
 }
 
 function bundleWebWorker(webSrc: string, webDest: string): void {
+  execFileSync(process.execPath, [join(webSrc, "scripts", "ensure-paraglide.mjs")], {
+    cwd: webSrc,
+    stdio: "inherit",
+  });
   const scratchDir = mkdtempSync(join(tmpdir(), "alook-web-worker-bundle-"));
   try {
     console.log("[bundle] Pre-bundling web custom-worker.ts via Wrangler dry-run");
