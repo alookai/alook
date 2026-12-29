@@ -21,8 +21,7 @@ import { cn } from "@/lib/utils"
 import { ComposerSendButton } from "../composer/composer-send-button"
 
 const [POPOVER_W, POPOVER_H, PAD, GAP, MAX_TARGET_CHARS] = [280, 44, 8, 8, 800]
-const POPOVER_FORM_CLS = "alook-fade-in absolute z-30 rounded-(--community-composer-top-radius) "
-  + "shadow-xl shadow-black/15 dark:shadow-black/50"
+const POPOVER_FORM_CLS = "alook-fade-in absolute z-30 rounded-(--community-composer-top-radius) shadow-xl"
 const POPOVER_BASE_CLS = "pointer-events-auto relative rounded-(--community-composer-top-radius) bg-popover "
   + "ring-1 ring-border/70 transition-shadow focus-within:ring-2 focus-within:ring-ring/60 "
   + "motion-reduce:transition-none"
