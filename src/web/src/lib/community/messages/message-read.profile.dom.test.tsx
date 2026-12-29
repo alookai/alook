@@ -1,5 +1,5 @@
 import { createElement, Profiler } from "react"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, expect, it, vi } from "vitest"
 import { COMMUNITY_CONTRACT_VERSION, CommunityMessagesReadSchema, encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } from "@alook/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { act, render, waitFor } from "@/test/react-dom-harness"
@@ -21,9 +21,11 @@ import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle, proj
 import { channelMessagesQueryFn } from "@/lib/community/messages/message-window"
 import { useCanonicalMessagesById, useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { Message } from "@/components/community/messages/message"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
 const fixtures = vi.hoisted(() => ({ response: null as unknown }))
 vi.mock("@/lib/api/client", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/api/client")>(), apiFetch: vi.fn(async () => fixtures.response) }))
 vi.mock("@/hooks/community/use-inbox", async importOriginal => ({ ...await importOriginal<typeof import("@/hooks/community/use-inbox")>(), useMessageMarked: () => false }))
+beforeAll(async () => { await preloadMessageRichBlocks() })
 const stores: ReturnType<typeof createCommunitySqliteDb>[] = []
 afterEach(() => { for (const item of stores) item.sqlite.close(); stores.length = 0 })
 it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].map(softDeleted => ({ scenario, softDeleted }))))("publishes the actual cold author graph before first native consumption ($scenario, soft=$softDeleted)", async ({ scenario, softDeleted }) => {

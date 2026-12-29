@@ -4,12 +4,13 @@ import { Blob as NativeBlob } from "node:buffer"
 import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { VideoAttachmentBlock } from "./video-attachment-block"
 import { AttachmentCard } from "./attachment-card"
 import { Message } from "../message"
+import { preloadMessageRichBlocks } from "../message-rich-blocks-lazy"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { createIdbPersister, clearAllPersistedCaches } from "@/lib/query-persister"
@@ -30,6 +31,10 @@ const mounted: Array<ReturnType<typeof render>> = []
 const popoverDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "popover")
 const audioTracksDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "audioTracks")
 const styles: HTMLStyleElement[] = []
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 beforeEach(() => {
   play = vi.fn(function(this: HTMLMediaElement) {

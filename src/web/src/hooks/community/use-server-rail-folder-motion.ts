@@ -17,7 +17,13 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 type PendingFolderToggle = {
   folderId: string
   direction: "expand" | "collapse"
+  hadActiveAddAnimation: boolean
   prevAddTop: number | null
+  prevDisplayedHeight: number
+  addOffsetHeight: number
+  viewportClientHeight: number
+  prevBackdropTransform: string
+  prevHeaderTransform: string
 }
 
 export function useServerRailFolderMotion({
@@ -47,13 +53,41 @@ export function useServerRailFolderMotion({
 
   const captureFolderToggle = useCallback(
     (folderId: string, direction: "expand" | "collapse") => {
+      const addEl = addRef.current
+      const viewportRoot = viewportRootRef.current
+      const itemsEl = itemsRef.current
+      const prevTargetSize = getRailTotalSize()
+      const prevDisplayedHeight =
+        heldRailHeight !== null ? Math.max(heldRailHeight, prevTargetSize) : prevTargetSize
+      let prevBackdropTransform = "none"
+      let prevHeaderTransform = "none"
+      const previous = folderAnimationsRef.current.get(folderId)
+      if (previous && itemsEl && typeof getComputedStyle === "function") {
+        const surface = Array.from(
+          itemsEl.querySelectorAll<HTMLElement>('[data-slot="community-rail-folder-surface"]'),
+        ).find((node) => node.dataset.folderId === folderId)
+        const backdrop = surface?.querySelector<HTMLElement>('[data-slot="community-rail-folder-backdrop"]')
+        const header = surface?.querySelector<HTMLElement>('[data-slot="community-rail-folder-header"]')
+        if (backdrop) prevBackdropTransform = getComputedStyle(backdrop).transform
+        if (header) prevHeaderTransform = getComputedStyle(header).transform
+      }
+      const hadActiveAddAnimation = Boolean(addAnimationRef.current || addEl?.style.transform)
+      const viewportClientHeight = viewportRoot ? viewportRoot.clientHeight : 0
+      const addOffsetHeight = addEl ? addEl.offsetHeight : 0
+      const needDomAddTop = hadActiveAddAnimation || viewportClientHeight <= 0
       pendingFolderToggleRef.current = {
         folderId,
         direction,
-        prevAddTop: addRef.current ? addRef.current.getBoundingClientRect().top : null,
+        hadActiveAddAnimation,
+        prevAddTop: addEl && needDomAddTop ? addEl.getBoundingClientRect().top : null,
+        prevDisplayedHeight,
+        addOffsetHeight,
+        viewportClientHeight,
+        prevBackdropTransform,
+        prevHeaderTransform,
       }
     },
-    [addRef],
+    [addRef, getRailTotalSize, heldRailHeight, itemsRef, viewportRootRef],
   )
 
   useIsomorphicLayoutEffect(() => {
@@ -92,21 +126,48 @@ export function useServerRailFolderMotion({
       if (addEl.style.transform) {
         addEl.style.transform = ""
       }
-      const addRect = addEl.getBoundingClientRect()
-      const scaleY = addEl.offsetHeight > 0 && addRect.height > 0 ? addRect.height / addEl.offsetHeight : 1
-      const startY = toggle.prevAddTop !== null ? (toggle.prevAddTop - addRect.top) / scaleY : 0
       const resolvedTargetSize = getRailTotalSize()
       const resolvedDisplayedHeight =
         heldRailHeight !== null ? Math.max(heldRailHeight, resolvedTargetSize) : resolvedTargetSize
-      const viewportRoot = viewportRootRef.current
+      let startY = 0
       let targetY = 0
-      if (viewportRoot && viewportRoot.clientHeight > 0) {
-        const maxViewportHeight = Math.max(0, viewportRoot.clientHeight - addEl.offsetHeight)
-        const displayedViewportHeight = Math.min(resolvedDisplayedHeight + RAIL_VIEWPORT_PADDING_Y * 2, maxViewportHeight)
-        const targetViewportHeight = Math.min(resolvedTargetSize + RAIL_VIEWPORT_PADDING_Y * 2, maxViewportHeight)
+      if (toggle.viewportClientHeight > 0 && !toggle.hadActiveAddAnimation) {
+        // Analytical fast path: derive add-slot displacement without forcing
+        // UpdateLayoutTree/Layout via getBoundingClientRect right after React mutates folder DOM.
+        const maxViewportHeight = Math.max(0, toggle.viewportClientHeight - toggle.addOffsetHeight)
+        const prevViewportHeight = Math.min(
+          toggle.prevDisplayedHeight + RAIL_VIEWPORT_PADDING_Y * 2,
+          maxViewportHeight,
+        )
+        const displayedViewportHeight = Math.min(
+          resolvedDisplayedHeight + RAIL_VIEWPORT_PADDING_Y * 2,
+          maxViewportHeight,
+        )
+        const targetViewportHeight = Math.min(
+          resolvedTargetSize + RAIL_VIEWPORT_PADDING_Y * 2,
+          maxViewportHeight,
+        )
+        startY = prevViewportHeight - displayedViewportHeight
         targetY = targetViewportHeight - displayedViewportHeight
       } else {
-        targetY = resolvedTargetSize - resolvedDisplayedHeight
+        const addRect = addEl.getBoundingClientRect()
+        const addHeight = toggle.addOffsetHeight || addEl.offsetHeight
+        const scaleY = addHeight > 0 && addRect.height > 0 ? addRect.height / addHeight : 1
+        startY = toggle.prevAddTop !== null ? (toggle.prevAddTop - addRect.top) / scaleY : 0
+        if (toggle.viewportClientHeight > 0) {
+          const maxViewportHeight = Math.max(0, toggle.viewportClientHeight - addHeight)
+          const displayedViewportHeight = Math.min(
+            resolvedDisplayedHeight + RAIL_VIEWPORT_PADDING_Y * 2,
+            maxViewportHeight,
+          )
+          const targetViewportHeight = Math.min(
+            resolvedTargetSize + RAIL_VIEWPORT_PADDING_Y * 2,
+            maxViewportHeight,
+          )
+          targetY = targetViewportHeight - displayedViewportHeight
+        } else {
+          targetY = resolvedTargetSize - resolvedDisplayedHeight
+        }
       }
 
       if (Math.abs(startY - targetY) > 0.5) {
@@ -138,10 +199,8 @@ export function useServerRailFolderMotion({
     const backdrop = surface.querySelector<HTMLElement>('[data-slot="community-rail-folder-backdrop"]')
     const header = surface.querySelector<HTMLElement>('[data-slot="community-rail-folder-header"]')
     const previous = folderAnimations.get(toggle.folderId)
-    const currentBackdropTransform =
-      previous && backdrop && typeof getComputedStyle === "function" ? getComputedStyle(backdrop).transform : "none"
-    const currentHeaderTransform =
-      previous && header && typeof getComputedStyle === "function" ? getComputedStyle(header).transform : "none"
+    const currentBackdropTransform = previous ? toggle.prevBackdropTransform : "none"
+    const currentHeaderTransform = previous ? toggle.prevHeaderTransform : "none"
 
     if (previous) {
       for (const animation of previous) animation.cancel()

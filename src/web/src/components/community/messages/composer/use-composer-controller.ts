@@ -704,7 +704,10 @@ export function useComposerController(
   useImperativeHandle(ref, () => ({
     focusEditor: () => {
       if (!protocol.get().active) return
-      suppressSuggestions(() => editor?.commands.focus("end"))
+      suppressSuggestions(() => {
+        editor?.view?.dom?.focus?.({ preventScroll: true })
+        editor?.commands.focus("end")
+      })
     },
     insertTextAtCaret: (text) => {
       if (!protocol.get().active || !editor || !text) return
@@ -795,7 +798,20 @@ export function useComposerController(
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
     if (shouldAutoFocus && !shouldAutoFocus()) return
-    if (document.activeElement?.closest(`[data-testid="${tid.serverRailScroll}"]`)) return
+    const activeEl = document.activeElement
+    if (
+      activeEl?.closest(
+        `[data-testid="${tid.serverRailScroll}"], [data-testid="${tid.serverRailQuickSwitcher}"]`,
+      )
+    ) {
+      return
+    }
+    const openDialog = document.querySelector('[role="dialog"], [role="alertdialog"]')
+    if (openDialog && !openDialog.contains(editor.view.dom)) return
+    const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
+    if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
+    const selection = window.getSelection()
+    if (selection && !selection.isCollapsed && !editor.view.dom.contains(selection.anchorNode)) return
     suppressSuggestions(() => editor.commands.focus("end"))
   }, [active, autoFocus, editor, channel, isForumThreadBody, shouldAutoFocus, suppressSuggestions])
 

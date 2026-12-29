@@ -1,10 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor, within } from "@/test/react-dom-harness"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { tid } from "@/lib/community/testids"
+import { preloadComposer } from "@/components/community/messages/composer/composer"
+import { preloadMessageBodyExtras } from "@/components/community/messages/markdown/message-body-extras-lazy"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
 import { CaptureSurface } from "../../../app-store-capture/captures/surface"
 import { Artwork } from "../../../app-store-capture/captures/poster"
+
+beforeAll(async () => {
+  await Promise.all([
+    preloadMessageRichBlocks(),
+    preloadMessageBodyExtras(),
+    preloadComposer(),
+  ])
+})
 
 const owned = vi.hoisted(() => ({ registries: [] as CommunityDbRegistry[] }))
 vi.mock("@/lib/community-db/collections", async importOriginal => {

@@ -12,7 +12,7 @@ import {
   type CommunityReadStateResource,
 } from "@alook/shared"
 import { webSdk } from "@/lib/alook-sdk"
-import { observeDesktopOnboardingSetupReplyMessages } from "@/lib/community/desktop-onboarding"
+import { observeDesktopOnboardingSetupReplies } from "@/lib/community/desktop-onboarding-bridge"
 import { communityKeys } from "@/lib/query-keys"
 import { communityRequestOptions } from "../account-cache-lifecycle"
 import { isChannelMetadataTokenCurrent, verifiedArchivedForumEntry, type ConversationEntryProof } from "./conversation-qualification"
@@ -172,7 +172,7 @@ function publishConversationEntryResult(
       channelId: channel.id, userId, relation: "access", source: "added", isCreator: channel.creatorId === userId, role: null, memberId: null,
     })), proof, [entry.peer])
     void publishCommunityMessages(client, { channelId: channel.id, messages: entry.messages, relatedMessages: entry.relatedMessages?.filter(message => message.channelId === channel.id), profiles: entry.profiles, refs: entry.refs, proof })
-    observeDesktopOnboardingSetupReplyMessages(channel.id, entry.messages)
+    observeDesktopOnboardingSetupReplies(channel.id, entry.messages)
     if (entry.opener) {
       void publishCommunityMessages(client, { channelId: entry.opener.channelId, messages: [entry.opener], relatedMessages: entry.relatedMessages?.filter(message => message.channelId === entry.opener!.channelId), profiles: entry.profiles, proof })
       void afterCommunityCollectionWrites(registry, () => { client.setQueryData(communityKeys.message(entry.opener!.id), entry.opener!.id) })

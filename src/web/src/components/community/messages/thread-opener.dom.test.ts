@@ -3,8 +3,13 @@ import React from "react"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
 beforeAll(async () => {
-  await import("./media/video-attachment-block")
+  await Promise.all([
+    import("./media/video-attachment-block"),
+    preloadMessageRichBlocks(),
+  ])
 })
 
 const useMessageMock = vi.fn()

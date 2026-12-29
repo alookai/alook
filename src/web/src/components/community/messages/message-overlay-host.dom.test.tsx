@@ -6,7 +6,7 @@ import { MessageList } from "./list/message-list"
 import { tid } from "@/lib/community/testids"
 
 const markedHookCalls = vi.hoisted(() => vi.fn())
-vi.mock("@/hooks/community/use-inbox", () => ({
+vi.mock("@/hooks/community/use-message-marked", () => ({
   useMessageMarked: (messageId: string, enabled: boolean) => {
     markedHookCalls(messageId, enabled)
     return { data: { marked: false } }

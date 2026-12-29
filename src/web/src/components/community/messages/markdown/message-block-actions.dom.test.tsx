@@ -25,7 +25,12 @@ import {
   MessageBlockActionsContext,
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { preloadMessageBodyExtras } from "./message-body-extras-lazy"
 import { CodeBlockSheetBody } from "../media/code-block-sheet"
+
+beforeAll(async () => {
+  await preloadMessageBodyExtras()
+})
 import {
   classifyInlineTableOneLineColumns,
   formatTableDimensions,

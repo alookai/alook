@@ -1,10 +1,12 @@
 import React from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { preloadComposer } from "@/components/community/messages/composer/composer"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
 import { InboxPopover } from "./community-inbox-popover"
 import type { InboxTodo, Marked, Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
@@ -46,6 +48,10 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
   useChannelsByIds: () => mocks.channels,
   useDmProjection: () => mocks.dms,
 }))
+
+beforeAll(async () => {
+  await Promise.all([preloadMessageRichBlocks(), preloadComposer()])
+})
 
 beforeEach(() => {
   mocks.profiles.clear()

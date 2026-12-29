@@ -2,7 +2,7 @@ import { DesktopSlotContext, DesktopTabsActionsContext, type DesktopTabNavigatio
 import { DesktopPaneTabs } from "../shell/desktop-tabs/desktop-chat-pane"
 import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import React, { useState } from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
 import { ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
@@ -11,8 +11,13 @@ import { tid } from "@/lib/community/testids"
 import type { ForwardedMessagesPreviewTarget } from "@/stores/community"
 import { InboxMessagePreview } from "../shell/inbox/inbox-message-preview"
 import { Message } from "./message"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
 import { ForwardedMessageCard } from "./forwarded-message-card"
 import { ForwardedMessagesSheet } from "./forwarded-messages-sheet"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 const mocks = vi.hoisted(() => ({
   hasCommunityDb: true,

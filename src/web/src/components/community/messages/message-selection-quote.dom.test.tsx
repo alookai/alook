@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, renderHook, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
@@ -26,7 +26,17 @@ import { MessageBody } from "./markdown/message-body"
 import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./composer/conversation-footer-shell"
 import { MessageList } from "./list/message-list"
-import { Composer, type ComposerHandle } from "./composer/composer"
+import { Composer, preloadComposer, type ComposerHandle } from "./composer/composer"
+import { preloadMessageBodyExtras } from "./markdown/message-body-extras-lazy"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await Promise.all([
+    preloadMessageRichBlocks(),
+    preloadMessageBodyExtras(),
+    preloadComposer(),
+  ])
+})
 
 vi.mock("@/lib/theme/embed-theme", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/theme/embed-theme")>()

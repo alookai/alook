@@ -43,11 +43,8 @@ import type {
 import { tid } from "@/lib/community/testids"
 import { isVideoUploadFile } from "@/lib/community/media/video-upload-prep"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
-import {
-  ChannelRefList,
-  CommunityMentionList,
-} from "./composer-suggestion-popups"
 import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
+import { ChannelRefList, CommunityMentionList } from "./composer-suggestion-popups"
 import { ComposerSendButton } from "./composer-send-button"
 import type { SelectedMeme } from "./memes-popover-content"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -251,6 +248,7 @@ export type ComposerViewProps = {
   onSend: () => void
   onUploadFile: () => void
   onSelectMeme?: (meme: SelectedMeme) => void
+  onEarlyPointerDown?: () => void
 }
 
 export function ComposerView({
@@ -292,6 +290,7 @@ export function ComposerView({
   onSend,
   onUploadFile,
   onSelectMeme,
+  onEarlyPointerDown,
 }: ComposerViewProps) {
   const hydratedClient = useHydratedClient()
   const imeTelemetry = useComposerImeTelemetry()
@@ -381,6 +380,7 @@ export function ComposerView({
       onDragLeave={onDragLeave}
       onDragOver={onDragOver}
       onDrop={onDrop}
+      onPointerDownCapture={!editor && onEarlyPointerDown ? onEarlyPointerDown : undefined}
     >
       <CommunityMentionList
         state={mentionPopup}
@@ -636,15 +636,4 @@ export function ComposerView({
   )
 }
 
-export function ComposerSkeleton() {
-  const nativeMobile = useHydratedClient() && isMobile()
-  return (
-    <div className={COMPOSER_OUTER_CLASS} style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}>
-      <SkeletonGroup className="relative rounded-(--community-composer-top-radius) bg-muted py-3 px-12 shadow-(--e1) ring-1 ring-border/40">
-        <Skeleton className="h-6 w-2/5 rounded" />
-        <Skeleton className="absolute left-2 bottom-2 size-8 rounded-full" />
-        <Skeleton className="absolute right-2 bottom-2 size-8 rounded-full" />
-      </SkeletonGroup>
-    </div>
-  )
-}
+export { ComposerSkeleton } from "./composer-static-shell"

@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useReportSkeletonVisibility } from "@/hooks/use-pending-skeleton-host"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -15,17 +16,26 @@ import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/m
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { tid } from "@/lib/community/testids"
-import { orderMembersByRecentSpeakers } from "@/lib/community/messages/mention-extension"
+import { orderMembersByRecentSpeakers } from "@/lib/community/messages/composer-candidate-helpers"
 import { useConversationActivity } from "@/contexts/view-activity"
 import type { NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import type { MessageHeaderTitleState } from "./message-header"
 import { ConversationSurface } from "./conversation-surface"
-import { ChannelPinnedBar } from "./channel-pinned-bar"
 import { buildMessageListProps } from "./build-message-list-props"
 import { ChannelReadOnlyBanner, ChannelReadOnlyWriterNotice } from "./channel-read-only"
 
 const EMPTY_PINNED: Msg[] = []
+const channelPinnedBarLazy = createPreloadableLazy(
+  () => import("./channel-pinned-bar").then((m) => m.ChannelPinnedBar),
+  undefined,
+  { label: "pinned messages", silent: true },
+)
+const LazyChannelPinnedBar = channelPinnedBarLazy.Component
+
+export function preloadChannelPinnedBar(): Promise<void> {
+  return channelPinnedBarLazy.preload().then(() => undefined, () => undefined)
+}
 
 export type SharedChannelSurfaceProps = {
   channelId: string
@@ -170,6 +180,7 @@ export function ChannelMessageSurfaceShell({
   composerPlaceholder,
   autoFocusComposer,
   deferEditorMount,
+  deferEditorDelayMs,
   draftKey,
   embedded = false,
   secondary,
@@ -196,6 +207,7 @@ export function ChannelMessageSurfaceShell({
   composerPlaceholder?: string
   autoFocusComposer: boolean
   deferEditorMount: boolean
+  deferEditorDelayMs?: number
   draftKey: string
   secondary?: boolean
   passContextSheetType?: boolean
@@ -251,8 +263,8 @@ export function ChannelMessageSurfaceShell({
               loadingPendingLabel={isThread ? "Loading thread" : "Loading conversation"}
               navSeqKey={anchorSeq}
               header={header}
-              topOverlay={serverId !== null ? (
-                <ChannelPinnedBar
+              topOverlay={serverId !== null && (pinned.length > 0 || rightPanel === "pinned") ? (
+                <LazyChannelPinnedBar
                   pinned={pinned}
                   pinnedLoading={activeFeed.pinnedLoading}
                   pinnedKnown={activeFeed.pinnedKnown}
@@ -332,6 +344,7 @@ export function ChannelMessageSurfaceShell({
                   onCancelReply={isThread ? () => controller.setReplyTo(null) : controller.clearReply}
                   autoFocus={autoFocusComposer}
                   deferEditorMount={deferEditorMount}
+                  deferEditorDelayMs={deferEditorDelayMs}
                   draftKey={draftKey}
                 />
               ) : (

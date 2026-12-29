@@ -647,6 +647,8 @@ it("gates /me/profile on onlineAccount so pending boot emits zero app.boot abort
 })
 
 it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen is blocking and refetches after a 15s TimeoutError once unblocked", async () => {
+  await import("@/components/community/shell/desktop-runtime-boot-host")
+  ;(window as unknown as Record<string, unknown>).__TAURI__ = {}
   vi.useFakeTimers({ toFake: [...IDB_SAFE_FAKE_TIMERS] })
   fixtures.runtimeBootBlocking = true
   let attempt = 0
@@ -663,6 +665,7 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
   const view = render(tree())
   try {
     await act(async () => {
+      await Promise.resolve()
       await vi.advanceTimersByTimeAsync(25_000)
     })
     // Still showing Desktop boot screen — never renders profile error alert while runtimeBoot.blocking is true.
@@ -678,6 +681,7 @@ it("P2-3: pauses the 20s profile stall timeout while Desktop runtime boot screen
     expect(selfProfileCalls()).toHaveLength(2)
     expect(view.getByText("content")).toBeDefined()
   } finally {
+    delete (window as unknown as Record<string, unknown>).__TAURI__
     view.unmount()
   }
 })

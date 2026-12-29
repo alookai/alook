@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from "react"
 import type { CommunityResourceBundle } from "@alook/shared"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { shouldRefetchCommunityQueryOnReconnect } from "@/lib/community/navigation/conversation-read"
-import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import { toChannelRefCandidate } from "@/lib/community/messages/composer-candidate-helpers"
 
 import {
   type QueryFunctionContext,

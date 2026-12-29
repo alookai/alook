@@ -1,14 +1,19 @@
 import React from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { clearAccountLocalStorage } from "@/lib/community/account-local-storage"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { preloadMessageRichBlocks } from "@/components/community/messages/message-rich-blocks-lazy"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 const VIEWER_ID = "viewer-1"
 

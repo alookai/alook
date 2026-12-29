@@ -3,7 +3,7 @@ import { DesktopPaneContext, type DesktopPaneContent } from "@/contexts/communit
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
@@ -20,6 +20,8 @@ import {
 import { writeHtmlPreviewMemorySource } from "@/lib/community/media/html-preview-source-cache"
 import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
+import { preloadMessageBodyExtras } from "../markdown/message-body-extras-lazy"
+import { preloadMessageRichBlocks } from "../message-rich-blocks-lazy"
 import { MessageOverlayHostProvider } from "../message-overlay-host"
 import { ThreadOpener } from "../thread-opener"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
@@ -33,6 +35,9 @@ import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-messag
 import { NATIVE_MOBILE_BACK_EVENT, useNativeMobileBack } from "@/hooks/community/use-native-mobile-back"
 
 const opener = vi.hoisted(() => ({ message: {} }))
+beforeAll(async () => {
+  await Promise.all([preloadMessageRichBlocks(), preloadMessageBodyExtras()])
+})
 vi.mock("@/hooks/community/use-message", () => ({ useMessage: () => ({ message: opener.message, isLoading: false, isError: false }) }))
 const theme = vi.hoisted(() => ({ resolvedTheme: "light" }))
 vi.mock("next-themes", () => ({ useTheme: () => theme }))

@@ -35,10 +35,12 @@ import {
 import { Avatar } from "../community-avatar"
 import { MemberIdentityRow } from "../members/member-identity-row"
 import type { OpenProfile } from "../social/profile-types"
-import { AttachmentCard } from "./media/attachment-card"
+import {
+  LazyAttachmentCard as AttachmentCard,
+  LazyMessageImageAttachment as MessageImageAttachment,
+} from "./message-rich-blocks-lazy"
 import { MessageBody } from "./markdown/message-body"
 import { MessageBlockActionsContext } from "./markdown/message-block-action-bar"
-import { MessageImageAttachment } from "./media/message-image-attachment"
 import type { MessagePerspective } from "./message-presentation-types"
 
 const HOLD_MS = 450

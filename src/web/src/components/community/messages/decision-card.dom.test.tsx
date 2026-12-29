@@ -9,9 +9,11 @@ import { tid } from "@/lib/community/testids"
 import { captureAnalyticsBeaconEvents } from "@/test/analytics-test-helpers"
 import { DecisionCard } from "./decision-card"
 import { Message } from "./message"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
 
-beforeAll(() => {
+beforeAll(async () => {
   installMatchMediaMock(false)
+  await preloadMessageRichBlocks()
 })
 
 function sampleCard(overrides?: Partial<DecisionCardEmbed>): DecisionCardEmbed {

@@ -1,11 +1,16 @@
 import React from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, renderHook, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment, Msg } from "@/lib/community/models/message"
 import type { MessageChainFoldAttachment } from "@/lib/community/messages/message-list-items"
 import { MessageChainFoldRow } from "./message-chain-fold-row"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 import { renderMessageListRow } from "./list/message-list-row"
 import { useMessageListController, type MessageListController } from "./list/message-list-controller"
 import type { ResolvedMessageListProps } from "./list/message-list-types"

@@ -18,6 +18,7 @@ import { Composer } from "../messages/composer/composer"
 import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
 import { MessageContextSheet } from "../messages/message-context-sheet"
 import { preloadMessageContextSheet } from "../messages/message-context-sheet-lazy"
+import { preloadChannelPinnedBar } from "./channel-message-surface"
 import { MessageList } from "../messages/list/message-list"
 import { ThreadOpener } from "../messages/thread-opener"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
@@ -70,7 +71,7 @@ vi.mock("@/components/community/shell/shell-overlays-bundle", async () => ({
   MessageContextSheet: (await import("@/components/community/messages/message-context-sheet")).MessageContextSheet,
 }))
 beforeAll(async () => {
-  await preloadMessageContextSheet()
+  await Promise.all([preloadMessageContextSheet(), preloadChannelPinnedBar()])
 })
 vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: vi.fn(function ComposerProbe() {

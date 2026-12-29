@@ -36,6 +36,7 @@ vi.mock("../../messages/composer/composer", () => ({
     mocks.composerProps = props
     return React.createElement("div", { "data-testid": "stub-inbox-composer" })
   }),
+  preloadComposer: vi.fn(async () => undefined),
 }))
 
 const sampleServerMembers: Member[] = [

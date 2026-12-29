@@ -182,4 +182,88 @@ describe("useMessageBlockScrollFade — DOM lifecycle", () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("shares one ResizeObserver across multiple message rows and batches all reads before writes", () => {
+    const callbacks: ResizeObserverCallback[] = []
+    let observerCount = 0
+    class SharedMockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCount += 1
+        callbacks.push(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", SharedMockResizeObserver)
+
+    try {
+      function MultiRowHarness() {
+        const refA = useRef<HTMLDivElement>(null)
+        const refB = useRef<HTMLDivElement>(null)
+        useMessageBlockScrollFade(refA, "row-a")
+        useMessageBlockScrollFade(refB, "row-b")
+        return (
+          <>
+            <div ref={refA}>
+              <div data-streamdown="code-block-body" data-testid="code-a">
+                <pre>a</pre>
+              </div>
+            </div>
+            <div ref={refB}>
+              <div data-streamdown="code-block-body" data-testid="code-b">
+                <pre>b</pre>
+              </div>
+            </div>
+          </>
+        )
+      }
+
+      const view = render(<MultiRowHarness />)
+      expect(observerCount).toBe(1)
+
+      const codeA = view.getByTestId("code-a")
+      const codeB = view.getByTestId("code-b")
+      const ops: string[] = []
+      for (const [label, el] of [["a", codeA], ["b", codeB]] as const) {
+        Object.defineProperty(el, "scrollWidth", {
+          configurable: true,
+          get: () => {
+            ops.push(`read:${label}`)
+            return 500
+          },
+        })
+        Object.defineProperty(el, "clientWidth", { configurable: true, value: 200 })
+        Object.defineProperty(el, "scrollHeight", { configurable: true, value: 120 })
+        Object.defineProperty(el, "clientHeight", { configurable: true, value: 120 })
+        Object.defineProperty(el, "scrollTop", { configurable: true, value: 0 })
+        Object.defineProperty(el, "scrollLeft", { configurable: true, value: 0 })
+        const origSetAttr = el.setAttribute.bind(el)
+        Object.defineProperty(el, "setAttribute", {
+          configurable: true,
+          value(name: string, value: string) {
+            ops.push(`write:${label}:${name}`)
+            origSetAttr(name, value)
+          },
+        })
+      }
+
+      act(() => {
+        callbacks[0]!([
+          { target: codeA } as unknown as ResizeObserverEntry,
+          { target: codeB } as unknown as ResizeObserverEntry,
+        ], {} as ResizeObserver)
+      })
+
+      const lastRead = Math.max(ops.lastIndexOf("read:a"), ops.lastIndexOf("read:b"))
+      const firstWrite = ops.findIndex((op) => op.startsWith("write:"))
+      expect(lastRead).toBeGreaterThanOrEqual(0)
+      expect(firstWrite).toBeGreaterThan(lastRead)
+      expect(codeA).toHaveAttribute("data-scroll-fade-x", "right")
+      expect(codeB).toHaveAttribute("data-scroll-fade-x", "right")
+      view.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

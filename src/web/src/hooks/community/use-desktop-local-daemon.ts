@@ -961,3 +961,16 @@ export function useDesktopLocalReconnect({
 
   return { reconnectIfLocal }
 }
+
+export function useSyncDesktopRuntimeBootBlocking(
+  blocking: boolean,
+  onBlockingChange: (blocking: boolean) => void,
+): void {
+  useEffect(() => {
+    onBlockingChange(blocking)
+  }, [blocking, onBlockingChange])
+
+  useEffect(() => () => {
+    onBlockingChange(false)
+  }, [onBlockingChange])
+}

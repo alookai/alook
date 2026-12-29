@@ -2892,6 +2892,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/composer/active-composer.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-conversation-surfaces--text-channel",
+        "region": "Original text conversation: real TipTap editor and suggestion/accessory layers lazily mounted behind Composer."
+      }
+    ],
+    "reason": "The authored story mounts Composer which lazily delegates active editing to ActiveComposer."
+  },
   "src/web/src/components/community/messages/composer/composer.tsx": {
     "kind": "composition",
     "examples": [
@@ -3070,6 +3080,26 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/markdown/message-body-extras-lazy.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-conversation-surfaces--text-channel",
+        "region": "Lazy code-split wrapper for HTML preview, GenUI preview, community invite card, and fullscreen diagram viewer inside MessageBody."
+      }
+    ],
+    "reason": "Code-split lazy wrapper for MessageBody optional rich blocks, covered via their underlying component stories."
+  },
+  "src/web/src/components/community/messages/message-chain-fold-attachments.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-chain-fold--desktop-light-comparison",
+        "region": "Folded image stack and file attachment shelf lazily mounted by MessageChainFoldRow when collapsed fold rows contain attachments."
+      }
+    ],
+    "reason": "The authored story mounts MessageChainFoldRow which lazily renders FoldedAttachmentsShelf for collapsed attachment chains."
   },
   "src/web/src/components/community/messages/message-chain-fold-row.tsx": {
     "kind": "direct",
@@ -4178,6 +4208,11 @@
       }
     ],
     "reason": "The authored story directly mounts DesktopOnboardingDialog across all four view states. Runtime verification is tracked separately."
+  },
+  "src/web/src/components/community/shell/desktop-runtime-boot-host.tsx": {
+    "kind": "environment",
+    "examples": [],
+    "reason": "Desktop-only lazy Tauri runtime boot host gating DesktopRuntimeBootScreen and useDesktopRuntimeBoot off web /c boot."
   },
   "src/web/src/components/community/shell/desktop-runtime-boot-screen.tsx": {
     "kind": "composition",

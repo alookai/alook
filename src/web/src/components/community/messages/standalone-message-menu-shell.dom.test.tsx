@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { Message } from "./message"
 import { MessageOverlayHostProvider } from "./message-overlay-host"
+import { preloadMessageRichBlocks } from "./message-rich-blocks-lazy"
 
-vi.mock("@/hooks/community/use-inbox", () => ({
+vi.mock("@/hooks/community/use-message-marked", () => ({
   useMessageMarked: () => ({ data: { marked: false } }),
 }))
 
@@ -29,6 +30,10 @@ function sampleMessage(overrides: Partial<RenderMsg> = {}): RenderMsg {
 }
 
 describe("StandaloneMessageMenuShell isolation and embed rendering", () => {
+  beforeAll(async () => {
+    await preloadMessageRichBlocks()
+  })
+
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} })
     vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} })

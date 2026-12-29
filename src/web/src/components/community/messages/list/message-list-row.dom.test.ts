@@ -1,12 +1,17 @@
 import React from "react"
 import { compile, optimize } from "@tailwindcss/node"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { renderMessageListRow } from "./message-list-row"
 import { MessageRow } from "../message-row"
+import { preloadMessageRichBlocks } from "../message-rich-blocks-lazy"
 import { flattenMessageItems, type FlatItem } from "@/lib/community/messages/message-list-items"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
+
+beforeAll(async () => {
+  await preloadMessageRichBlocks()
+})
 
 vi.mock("../message-row", () => ({ MessageRow: vi.fn(() => null) }))
 

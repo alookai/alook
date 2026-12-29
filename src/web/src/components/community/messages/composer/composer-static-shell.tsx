@@ -1,6 +1,15 @@
+"use client"
+
+import { isMobile } from "@alook/shared"
 import { PlusCircle, Sticker } from "@/components/icons/lucide"
 import { SendStrokeRoundedIcon } from "@/components/icons/send-stroke-rounded-icon"
+import { Skeleton } from "@/components/ui/skeleton"
+import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { cn } from "@/lib/utils"
+
+const COMPOSER_OUTER_CLASS =
+  "relative pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) pb-3 pt-0"
 
 export function ComposerStaticShell({
   placeholder,
@@ -108,6 +117,24 @@ export function ComposerStaticShell({
           <SendStrokeRoundedIcon className="community-composer-send-icon community-composer-send-glyph size-5" />
         </span>
       )}
+    </div>
+  )
+}
+
+export function ComposerSkeleton() {
+  const nativeMobile = useHydratedClient() && isMobile()
+  return (
+    <div className={COMPOSER_OUTER_CLASS} style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}>
+      <SkeletonGroup
+        className={cn(
+          "relative rounded-(--community-composer-top-radius) bg-muted",
+          "py-3 px-12 shadow-(--e1) ring-1 ring-border/40",
+        )}
+      >
+        <Skeleton className="h-6 w-2/5 rounded" />
+        <Skeleton className="absolute left-2 bottom-2 size-8 rounded-full" />
+        <Skeleton className="absolute right-2 bottom-2 size-8 rounded-full" />
+      </SkeletonGroup>
     </div>
   )
 }

@@ -340,4 +340,43 @@ describe("native account read-state reconciliation", () => {
       channelId: "ch_scope_srv",
     })
   })
+
+  it("defers attention until read-state settles when deferAttention is true and falls back on error", async () => {
+    await owner.registry.collections.readStateClock.utils.writeUpsert({ id: "account", revision: 4 })
+    const readGate = deferred<ReturnType<typeof snapshot>>()
+    let attentionCalls = 0
+    let abortedAttentionCalls = 0
+    apiFetch.mockImplementation(async (url: string, init?: { signal?: AbortSignal }) => {
+      if (url.startsWith("/api/community/users/me/read-state")) return readGate.promise
+      if (url === "/api/community/users/me/attention") {
+        attentionCalls += 1
+        init?.signal?.addEventListener("abort", () => { abortedAttentionCalls += 1 })
+        return attention
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+
+    const pending = reconcileAccountReadState(owner.client, { deferAttention: true })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(attentionCalls).toBe(0)
+
+    readGate.resolve(snapshot(5))
+    await pending
+    expect(attentionCalls).toBe(1)
+    expect(abortedAttentionCalls).toBe(0)
+
+    // If read-state fails under deferAttention, attention must still reconcile once as fallback.
+    apiFetch.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/community/users/me/read-state")) throw new Error("read-state offline")
+      if (url === "/api/community/users/me/attention") {
+        attentionCalls += 1
+        return attention
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    await expect(reconcileAccountReadState(owner.client, { deferAttention: true }))
+      .rejects.toThrow("read-state offline")
+    expect(attentionCalls).toBe(2)
+  })
 })

@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 export function useDeferredMount(defer: boolean, delayMs = 0) {
   const [mounted, setMounted] = useState(!defer)
@@ -212,4 +213,82 @@ export function useStaggeredMobileBackground(isMobileDetail: boolean): {
   return isNarrow
     ? { railHidden: state.rail, sidebarHidden: state.sidebar }
     : { railHidden: isMobileDetail, sidebarHidden: isMobileDetail }
+}
+
+// Synchronously captures printable keystrokes and Enter typed after clicking a
+// deferred static composer shell before the lazy editor chunk finishes mounting.
+export function useDeferredKeyCapture<THandle extends {
+  restoreDraft: (text: string) => void
+  insertTextAtCaret: (text: string) => void
+  focusEditor: () => void
+  submitNow: () => void
+}>(
+  editorReadyRef: RefObject<boolean>,
+  activeHandleRef: RefObject<THandle | null>,
+  pendingActionsRef: RefObject<Array<(handle: THandle) => void>>,
+  onQueued?: () => void,
+) {
+  const cleanupRef = useRef<(() => void) | null>(null)
+  const detach = useCallback(() => {
+    cleanupRef.current?.()
+    cleanupRef.current = null
+  }, [])
+
+  const arm = useCallback(() => {
+    if (editorReadyRef.current || cleanupRef.current || typeof window === "undefined") return
+    const buffer = { text: "", queued: false }
+    const flushBufferedText = () => {
+      if (buffer.queued) return
+      buffer.queued = true
+      pendingActionsRef.current.push((handle) => {
+        if (buffer.text) handle.restoreDraft(buffer.text)
+        handle.focusEditor()
+      })
+      onQueued?.()
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeConfirming(event) || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement
+        && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+      ) {
+        if (editorReadyRef.current) detach()
+        return
+      }
+      if (editorReadyRef.current) {
+        const handle = activeHandleRef.current
+        if (handle && event.key.length === 1) {
+          event.preventDefault()
+          handle.insertTextAtCaret(event.key)
+          return
+        }
+        if (handle && event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault()
+          handle.submitNow()
+          return
+        }
+        detach()
+        return
+      }
+      if (event.key.length === 1) {
+        event.preventDefault()
+        buffer.text += event.key
+        flushBufferedText()
+      } else if (event.key === "Backspace" && buffer.text.length > 0) {
+        event.preventDefault()
+        buffer.text = buffer.text.slice(0, -1)
+      } else if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault()
+        flushBufferedText()
+        pendingActionsRef.current.push((handle) => handle.submitNow())
+        onQueued?.()
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown, true)
+    cleanupRef.current = () => window.removeEventListener("keydown", handleKeyDown, true)
+  }, [activeHandleRef, detach, editorReadyRef, onQueued, pendingActionsRef])
+
+  useEffect(() => detach, [detach])
+  return arm
 }

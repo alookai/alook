@@ -33,19 +33,15 @@ import {
   type CommunityMachineRemoved,
   type CommunityMachineStatus,
   type CommunityMachineUpdated,
+  isDesktop,
   type CommunityPresenceSnapshot,
   type CommunityPresenceUpdate,
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
-import {
-  cleanupDeletedLocalMachine,
-  findOwnedLocalMachine,
-  isDesktopLocalDaemonSupported,
-} from "@/lib/community/desktop-local-daemon"
 import { scheduleBotTaskDetailNewestRefresh } from "./bot-task-detail-refresh"
-import { handleDesktopOnboardingBotAuditError } from "@/lib/community/desktop-onboarding"
+import { handleDesktopOnboardingAuditError } from "@/lib/community/desktop-onboarding-bridge"
 
 import type { PresenceMachineEventContext } from "@/lib/community/ws/handler-context"
 
@@ -232,7 +228,7 @@ export function handleBotAuditEvent(
     })
   }
   if (event.kind === "error") {
-    handleDesktopOnboardingBotAuditError(event.botId, event.payload)
+    handleDesktopOnboardingAuditError(event.botId, event.payload)
   }
 }
 
@@ -358,11 +354,14 @@ export async function handleMachineRemoved(
       prev ? replaceMachines(prev, prev.machines.filter((m) => m.id !== event.machineId)) : prev,
   )
   void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true, refetchType: "active" })
-  if (isDesktopLocalDaemonSupported()) {
-    const accountId = getCommunityDbRegistry(queryClient)?.accountId
-    const localOwned = await findOwnedLocalMachine(event.machineId, accountId).catch(() => null)
-    if (localOwned) {
-      void cleanupDeletedLocalMachine(event.machineId)
+  if (isDesktop()) {
+    const daemon = await import("@/lib/community/desktop-local-daemon")
+    if (daemon.isDesktopLocalDaemonSupported()) {
+      const accountId = getCommunityDbRegistry(queryClient)?.accountId
+      const localOwned = await daemon.findOwnedLocalMachine(event.machineId, accountId).catch(() => null)
+      if (localOwned) {
+        void daemon.cleanupDeletedLocalMachine(event.machineId)
+      }
     }
   }
 }
