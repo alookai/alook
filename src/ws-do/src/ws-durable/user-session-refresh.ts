@@ -1,6 +1,6 @@
 import { SDK_WS_SESSION_PREFIX } from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
-import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
+import { safeCloseWebSocket, type ConnectionState, type UserConnectionState, type WsDurableContext } from "./internal"
 import { createPrimaryDb } from "./typing-fanout"
 
 export const USER_SESSION_CHECK_INTERVAL_MS = 60_000
@@ -112,7 +112,7 @@ async function revokeExpiredSockets(
   }
   if (deactivations.length > 0) await Promise.all(deactivations)
   for (const ws of toClose) {
-    try { ws.close(1008, "Session expired or revoked") } catch { }
+    safeCloseWebSocket(ws, 1008, "Session expired or revoked")
   }
 }
 

@@ -20,9 +20,11 @@ import {
   HANDLE_KEY,
   hydrateMachinePendingSync,
   IDENTITY_KEY,
-  isMachineSocketOpen,
+  isWebSocketOpen,
   MAX_OFFLINE_SYNC_RETRIES,
   persistMachinePendingSync,
+  safeCloseWebSocket,
+  safeSendWebSocket,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -48,7 +50,7 @@ async function ensureAlarmAtMost(context: WsDurableContext, targetMs: number): P
 
 function authenticatedMachineSockets(context: WsDurableContext): WebSocket[] {
   return context.ctx.getWebSockets().filter((socket) => {
-    if (!isMachineSocketOpen(socket)) return false
+    if (!isWebSocketOpen(socket)) return false
     const state = socket.deserializeAttachment() as ConnectionState
     return state?.type === "community-machine" && state.authenticated
   })
@@ -512,7 +514,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       }
       expiredMachineSocket = true
       expiredSockets.add(ws)
-      try { ws.close(1008, "Daemon upgrade required") } catch { }
+      safeCloseWebSocket(ws, 1008, "Daemon upgrade required")
       continue
     }
     const lastAckAt = state.lastHeartbeatAckAt ?? 0
@@ -535,12 +537,12 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
           ...(state.daemonVersion ? { appVersion: state.daemonVersion } : {}),
         },
       )
-      try { ws.close(1011, "Heartbeat lease expired") } catch { }
+      safeCloseWebSocket(ws, 1011, "Heartbeat lease expired")
       continue
     }
     const nonce = state.pendingHeartbeatNonce ?? crypto.randomUUID()
     ws.serializeAttachment({ ...state, pendingHeartbeatNonce: nonce })
-    try { ws.send(JSON.stringify({ type: "machine:heartbeat", nonce })) } catch { }
+    safeSendWebSocket(ws, JSON.stringify({ type: "machine:heartbeat", nonce }))
     liveMachines.push({
       ws,
       userId: state.userId,
@@ -568,7 +570,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
               const state = ws.deserializeAttachment() as CommunityMachineConnectionState
               if (state.userId === machine.userId && state.machineId === machine.machineId) {
                 expiredSockets.add(ws)
-                try { ws.close(1008, "Credential no longer current") } catch { }
+                safeCloseWebSocket(ws, 1008, "Credential no longer current")
               }
             }
             if (!hasLiveMachineSocket(context, machine.userId, machine.machineId, expiredSockets)) {
@@ -578,7 +580,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
           }
           currentLeaseCount++
           const stampPresenceRenewedAt = () => {
-            if (!isMachineSocketOpen(machine.ws)) return
+            if (!isWebSocketOpen(machine.ws)) return
             const latest = machine.ws.deserializeAttachment() as ConnectionState
             if (
               latest?.type === "community-machine" &&

@@ -33,9 +33,11 @@ import {
   HANDLE_KEY,
   hydrateMachinePendingSync,
   IDENTITY_KEY,
-  isMachineSocketOpen,
+  isWebSocketOpen,
   persistMachinePendingSync,
   RUNTIME_ERROR_KEY,
+  safeCloseWebSocket,
+  safeSendWebSocket,
 } from "./internal"
 import type {
   CommunityMachineConnectionState,
@@ -177,7 +179,7 @@ export async function handleReadyFrame(
   }
   if (isForceClosed()) return true
   const isSocketLive = (socket: WebSocket): boolean => {
-    if (!isMachineSocketOpen(socket)) return false
+    if (!isWebSocketOpen(socket)) return false
     const current = socket.deserializeAttachment() as ConnectionState
     return current?.type === "community-machine" && current.authenticated
   }
@@ -230,7 +232,7 @@ export async function handleReadyFrame(
   const state = ws.deserializeAttachment() as ConnectionState
   const isSteadyStateReady = state?.type === "community-machine" && state.controlHeartbeat === true
   const patchAttachment = (patch: Partial<CommunityMachineConnectionState>): void => {
-    if (!isMachineSocketOpen(ws)) return
+    if (!isWebSocketOpen(ws)) return
     const current = ws.deserializeAttachment() as ConnectionState
     if (
       current?.type !== "community-machine"
@@ -264,14 +266,12 @@ export async function handleReadyFrame(
   }
   if (!controlHeartbeat) {
     writeSocketAttachment(false)
-    try {
-      ws.send(JSON.stringify({
-        type: "error",
-        code: "UPGRADE_REQUIRED",
-        reason: "daemon does not support the required heartbeat lease",
-      }))
-    } catch { }
-    try { ws.close(1008, "Daemon upgrade required") } catch { }
+    safeSendWebSocket(ws, JSON.stringify({
+      type: "error",
+      code: "UPGRADE_REQUIRED",
+      reason: "daemon does not support the required heartbeat lease",
+    }))
+    safeCloseWebSocket(ws, 1008, "Daemon upgrade required")
     return true
   }
   const isOfflineSuperseded = (): boolean =>
@@ -354,10 +354,8 @@ export async function handleReadyFrame(
     }
     if (result.type === "stale_epoch") {
       context.log.warn("community machine epoch rejected on ready", { machineId: identity.machineId })
-      try {
-        ws.send(JSON.stringify({ type: "error", code: "AUTH_REJECTED" }))
-      } catch { }
-      try { ws.close(1008, "Credential no longer current") } catch { }
+      safeSendWebSocket(ws, JSON.stringify({ type: "error", code: "AUTH_REJECTED" }))
+      safeCloseWebSocket(ws, 1008, "Credential no longer current")
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, ws)) {
         clearPendingTunnels(context)
       }
@@ -599,7 +597,7 @@ export async function handleReadyFrame(
       err: err instanceof Error ? err : new Error(String(err)),
     })
     if (!isSteadyStateReady && !isSuperseded() && isTransientD1Error(err)) {
-      try { ws.close(1011, "Temporary persistence error") } catch { }
+      safeCloseWebSocket(ws, 1011, "Temporary persistence error")
     }
   }
   return true

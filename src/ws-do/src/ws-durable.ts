@@ -7,6 +7,7 @@ import {
 } from "@alook/shared"
 import {
   createMachineRuntimeSyncState,
+  safeCloseWebSocket,
   type MachineIdentityCache,
   type UserAuthAlarmState,
   type WsDurableContext,
@@ -165,7 +166,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
     reason: string,
     _wasClean: boolean,
   ): Promise<void> {
-    try { ws.close(code, reason) } catch { }
+    safeCloseWebSocket(ws, code, reason)
     await handleWebSocketClose(
       this.domainContext(),
       ws,

@@ -18,7 +18,7 @@ import {
 import { canDeliverCommunityContent, filterDeliverableCommunityContent } from "../community-content-access"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { getInternalCommunityUserTarget, getInternalUserTarget } from "../internal-user-broadcast"
-import type { ConnectionState, WsDurableContext } from "./internal"
+import { safeCloseWebSocket, safeSendWebSocket, type ConnectionState, type WsDurableContext } from "./internal"
 import {
   applyOwnedBotRuntimeBroadcastBatch,
   handleOwnedBotRuntimeRequest,
@@ -83,9 +83,7 @@ function invalidateMismatchedUserSocket(
     targetUserId,
     authenticatedUserId: state.userId,
   })
-  try {
-    ws.close(1008, "Unauthorized")
-  } catch { }
+  safeCloseWebSocket(ws, 1008, "Unauthorized")
 }
 
 async function authorizeCommunityDeliveryEvents(
@@ -153,10 +151,9 @@ function broadcast(
     } else if (targetUserId) {
       continue
     }
-    try {
-      ws.send(message)
+    if (safeSendWebSocket(ws, message)) {
       sent++
-    } catch { }
+    }
   }
   return sent
 }
@@ -189,11 +186,8 @@ function broadcastCommunityBatch(
   let sent = 0
   const sendToSockets = (sockets: readonly WebSocket[], body: string) => {
     for (const ws of sockets) {
-      try {
-        ws.send(body)
+      if (safeSendWebSocket(ws, body)) {
         sent += 1
-      } catch {
-        // Ignore closed socket send failures while delivering to remaining sockets.
       }
     }
   }
@@ -291,14 +285,11 @@ async function deliverCommunityBundle(
       return
     }
     for (const ws of sockets) {
-      try {
-        ws.send(encodedBatch.body)
+      if (safeSendWebSocket(ws, encodedBatch.body)) {
         enqueued += 1
-      } catch {
+      } else {
         failed += 1
-        try {
-          ws.close(4000, "Delivery failed")
-        } catch {}
+        safeCloseWebSocket(ws, 4000, "Delivery failed")
       }
     }
   }
@@ -447,7 +438,7 @@ export async function handleUserFetch(
     if (targets.length > 0) {
       await Promise.all(targets.map((ws) => deactivateUserSocket(context, ws)))
       for (const ws of targets) {
-        try { ws.close(1008, "Session revoked") } catch { }
+        safeCloseWebSocket(ws, 1008, "Session revoked")
       }
     }
     return Response.json({ closed: targets.length })

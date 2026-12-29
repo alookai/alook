@@ -2649,5 +2649,148 @@ describe("current socket frame version admission", () => {
       }])
       await expectStatus(upsertBotRuntime(woken, "bot_1", { contextUsage: { used: -1 } }), 400)
     })
+
+    describe("closed-socket send/close resilience and lifecycle isolation", () => {
+      it("aborts finalizeAuthenticatedUserSocket with zero authenticated state, analytics, or snapshots when socket closes mid-validateToken", async () => {
+        for (const mode of ["readyState-closed", "open-send-throws", "serialize-throws"] as const) {
+          resetHarness()
+          const writeDataPoint = vi.fn()
+          const ws = createUnauthSocket("user-42", { authDeadlineMs: Date.now() + 10_000 })
+          const { durable, env, storage } = setupDOWithSockets([ws])
+          env.ANALYTICS = { writeDataPoint } as unknown as AnalyticsEngineDataset
+
+          let resolveToken!: (value: typeof ANA_IDENTITY) => void
+          mockGetValidSessionWithIdentity.mockImplementationOnce(
+            () => new Promise((resolve) => { resolveToken = resolve }),
+          )
+
+          const authPromise = sendAuth(durable, ws)
+          await vi.waitFor(() => expect(resolveToken).toBeTypeOf("function"))
+
+          if (mode === "readyState-closed") {
+            ws.readyState = WebSocket.CLOSED
+          } else if (mode === "open-send-throws") {
+            ws.send.mockImplementation(() => {
+              throw new TypeError("Can't call WebSocket send() after close().")
+            })
+          } else {
+            ws.serializeAttachment.mockImplementation(() => {
+              throw new TypeError("Socket already closed")
+            })
+          }
+
+          resolveToken(ANA_IDENTITY)
+          await expect(authPromise).resolves.toBeUndefined()
+          await flushAsyncWork()
+
+          expectAttachment(ws, { authenticated: false })
+          expect(writeDataPoint).not.toHaveBeenCalled()
+          expect(mockGetFriendUserIds).not.toHaveBeenCalled()
+          expect(mockHasOwnerBotTasks).not.toHaveBeenCalled()
+          expect(storage.get).not.toHaveBeenCalledWith(OWNED_BOT_RUNTIME_KEY)
+          expect(mockStubFetch).not.toHaveBeenCalled()
+          expect(storage.deleteAlarm).toHaveBeenCalled()
+          if (mode === "readyState-closed") {
+            expect(ws.send).not.toHaveBeenCalled()
+          }
+        }
+      })
+
+      it("skips duplicate finalizeAuthenticatedUserSocket if a concurrent auth already completed during validateToken", async () => {
+        const ws = createUnauthSocket("user-42")
+        const { durable } = setupDOWithSockets([ws])
+        let resolveFirst!: (value: typeof ANA_IDENTITY) => void
+        mockGetValidSessionWithIdentity
+          .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+          .mockResolvedValueOnce(ANA_IDENTITY)
+
+        const firstAuth = sendAuth(durable, ws)
+        await vi.waitFor(() => expect(resolveFirst).toBeTypeOf("function"))
+        await sendAuthAndFlush(durable, ws)
+        expect(ws.send.mock.calls.filter(([body]) => String(body).includes("auth.ok"))).toHaveLength(1)
+
+        resolveFirst(ANA_IDENTITY)
+        await firstAuth
+        await flushAsyncWork()
+
+        expect(ws.send.mock.calls.filter(([body]) => String(body).includes("auth.ok"))).toHaveLength(1)
+      })
+
+      it("handles closed socket during connection.ping after refreshSockets without renewing room leases", async () => {
+        const staleRenewedAt = Date.now() - 10 * 60 * 1000
+        const ws = createAuthUserSocket("user-42", {
+          targetUserId: "user-42",
+          sessionId: "sess-1",
+          sessionValidUntil: 0,
+          focusedServerId: "srv-1",
+          focusRenewedAt: staleRenewedAt,
+        })
+        const { durable } = setupDOWithSockets([ws])
+        mockGetValidSessionByIdForUser.mockImplementationOnce(async () => {
+          ws.send.mockImplementation(() => {
+            throw new TypeError("Can't call WebSocket send() after close().")
+          })
+          return { expiresAt: new Date(Date.now() + 60_000).toISOString() }
+        })
+
+        await expect(sendPing(durable, ws, "ping-1")).resolves.toBeUndefined()
+        await flushAsyncWork()
+
+        expect(ws.send).toHaveBeenCalledTimes(1)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect((ws.deserializeAttachment() as { focusRenewedAt?: number }).focusRenewedAt).toBe(staleRenewedAt)
+      })
+
+      it("handles closed socket on contract_mismatch auth.error and decouples send from close in isCurrentBusinessSocket", async () => {
+        const ws = createUnauthSocket("user-42")
+        const { durable } = setupDOWithSockets([ws])
+        mockGetValidSessionWithIdentity.mockImplementationOnce(async () => {
+          ws.send.mockImplementation(() => {
+            throw new TypeError("Can't call WebSocket send() after close().")
+          })
+          ws.close.mockImplementation(() => {
+            throw new TypeError("Can't call WebSocket close() after close().")
+          })
+          return ANA_IDENTITY
+        })
+
+        await expect(
+          sendAuth(durable, ws, { communityContract: BUSINESS_SCHEMA_VERSION - 1 }, { allowInvalid: true }),
+        ).resolves.toBeUndefined()
+        expect(ws.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
+
+        // Outdated business contract on an already-authenticated socket: send throw must NOT skip close().
+        const legacyWs = createAuthUserSocket("user-42", {
+          targetUserId: "user-42",
+          communityContract: BUSINESS_SCHEMA_VERSION - 1,
+        })
+        legacyWs.send.mockImplementation(() => {
+          throw new TypeError("Can't call WebSocket send() after close().")
+        })
+        const { durable: legacyDurable } = setupDOWithSockets([legacyWs])
+        await expect(sendPing(legacyDurable, legacyWs, "legacy-ping")).resolves.toBeUndefined()
+        expect(legacyWs.close).toHaveBeenCalledWith(1008, "Unsupported community contract")
+
+        // Session revoked mid-refreshSockets on a post-auth community frame closes safely without throwing.
+        const revokedWs = createAuthUserSocket("user-42", {
+          targetUserId: "user-42",
+          sessionId: "sess-revoked",
+          sessionValidUntil: 0,
+        })
+        revokedWs.close.mockImplementation(() => {
+          throw new TypeError("Can't call WebSocket close() after close().")
+        })
+        const { durable: revokedDurable } = setupDOWithSockets([revokedWs])
+        mockGetValidSessionByIdForUser.mockResolvedValueOnce(null)
+        await expect(
+          sendWsJson(revokedDurable, revokedWs, {
+            type: "community:focus.set",
+            schemaVersion: BUSINESS_SCHEMA_VERSION,
+            serverId: "srv-1",
+          }),
+        ).resolves.toBeUndefined()
+        expect(revokedWs.close).toHaveBeenCalledWith(1008, "Not authenticated")
+      })
+    })
   })
 })

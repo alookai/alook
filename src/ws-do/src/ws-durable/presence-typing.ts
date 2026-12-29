@@ -1,6 +1,8 @@
 import { COMMUNITY_FOCUS_SET_EVENT, WS_EVENTS, encodeCommunityBrowserEvent, type CommunityWsEvent } from "@alook/shared"
 import { createDb, queries, withD1Retry, type DirectPresencePeerSnapshot } from "@alook/shared/db"
-import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
+import {
+  isWebSocketOpen, safeSendWebSocket, type ConnectionState, type UserConnectionState, type WsDurableContext,
+} from "./internal"
 import { createInternalBrowserBroadcastRequest, createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
 import {
@@ -40,6 +42,7 @@ function sendPresenceSnapshotFrame(
   ws: WebSocket,
   snapshot: PresenceSnapshotPayload,
 ): void {
+  if (!isWebSocketOpen(ws)) return
   const uniqueIds = [...new Set(snapshot.onlineUserIds)]
   if (!snapshot.scope && uniqueIds.length === 0) return
   const encoded = encodeCommunityBrowserEvent({
@@ -51,7 +54,7 @@ function sendPresenceSnapshotFrame(
     ...(snapshot.botStatuses ? { botStatuses: [...snapshot.botStatuses] } : {}),
   })
   if (encoded.ok) {
-    ws.send(encoded.body)
+    safeSendWebSocket(ws, encoded.body)
   } else {
     context.log.warn("presence_snapshot_encode_failed", {
       reason: encoded.reason,
@@ -803,7 +806,7 @@ export async function broadcastPresence(
 }
 
 function isLiveAuthenticatedUserSocket(ws: WebSocket, userId: string): boolean {
-  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return false
+  if (!isWebSocketOpen(ws)) return false
   const attachment = ws.deserializeAttachment() as ConnectionState
   return attachment?.type === "user" && attachment.authenticated && attachment.userId === userId
 }
@@ -921,6 +924,7 @@ export async function sendPresenceSnapshot(
   userId: string,
   preloadedDirectPeers?: Promise<DirectPresencePeerSnapshot>,
 ): Promise<void> {
+  if (!isWebSocketOpen(ws)) return
   const db = createPrimaryDb(context.env.DB)
   let d1BotStateFailed = false
   const [directPeers, ownedBotIds] = await Promise.all([
@@ -937,6 +941,7 @@ export async function sendPresenceSnapshot(
       return [] as string[]
     }),
   ])
+  if (!isWebSocketOpen(ws)) return
   const revealedBotPeerIds = new Set<string>([...directPeers.friendIds, ...ownedBotIds])
   const directIds = [
     ...new Set([...directPeers.allPeerIds, ...ownedBotIds]),

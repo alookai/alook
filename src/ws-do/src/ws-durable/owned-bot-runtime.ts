@@ -18,6 +18,8 @@ import { setBoundedMapEntry } from "./bounded-map"
 import {
   MAX_OWNED_BOT_RUNTIME_ENTRIES,
   enqueueMachineRuntimeTask,
+  isWebSocketOpen,
+  safeSendWebSocket,
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
@@ -256,7 +258,8 @@ function sendBodiesToUserSockets(
     if (audience === "browser" ? isSdk : !isSdk) continue
     let deliveredAny = false
     for (const body of bodies) {
-      try { ws.send(body); deliveredAny = true } catch { break }
+      if (!safeSendWebSocket(ws, body)) break
+      deliveredAny = true
     }
     if (deliveredAny) sent += 1
   }
@@ -610,11 +613,11 @@ async function sendBotTasksSyncHint(
     { route: "ws-do:bot-runtime-snapshot-bot-tasks" },
   ).catch(() => false)
   if (!hasTasks || socketState.seq !== mySeq) return
-  if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
+  if (!isWebSocketOpen(ws)) return
   const sync = encodeCommunityBrowserEvent({
     type: WS_EVENTS.BOT_TASK_UPDATE, botId: "*", channelId: "*", messageId: "*", state: "sync", updatedAt: snapshotAt,
   })
-  if (sync.ok) { try { ws.send(sync.body) } catch { } }
+  if (sync.ok) safeSendWebSocket(ws, sync.body)
 }
 
 export async function sendOwnedBotRuntimeSnapshot(
@@ -645,7 +648,7 @@ export async function sendOwnedBotRuntimeSnapshot(
         })
       : null
     if (socketState.seq !== mySeq) return
-    if (typeof ws.readyState === "number" && ws.readyState !== WebSocket.OPEN) return
+    if (!isWebSocketOpen(ws)) return
     const attachment = ws.deserializeAttachment?.() as ConnectionState | null | undefined
     if (
       attachment?.type !== "user"
@@ -671,11 +674,11 @@ export async function sendOwnedBotRuntimeSnapshot(
       }
       const body = encodeContextUsageFrame(contextBots, true)
       if (!body) return true
-      try { ws.send(body); return true } catch { return false }
+      return safeSendWebSocket(ws, body)
     }
     const encoded = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots, snapshotAt })
     if (encoded.ok) {
-      try { ws.send(encoded.body) } catch { return }
+      if (!safeSendWebSocket(ws, encoded.body)) return
       if (isSdk) return
       if (!sendContextSnapshot()) return
       await sendBotTasksSyncHint(context, ws, userId, bots, socketState, mySeq, nowMs, snapshotAt)
@@ -684,11 +687,11 @@ export async function sendOwnedBotRuntimeSnapshot(
     if (encoded.reason === "oversized" && bots.length > 0) {
       const emptySnap = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_SNAPSHOT, bots: [], snapshotAt })
       if (emptySnap.ok) {
-        try { ws.send(emptySnap.body) } catch { return }
+        if (!safeSendWebSocket(ws, emptySnap.body)) return
         for (const entry of bots) {
           const update = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [entry] })
           if (!update.ok) continue
-          try { ws.send(update.body) } catch { break }
+          if (!safeSendWebSocket(ws, update.body)) return
         }
         if (isSdk) return
         if (!sendContextSnapshot()) return

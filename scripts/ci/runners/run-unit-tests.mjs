@@ -52,6 +52,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/web-view-effect-contract.test.ts",
   "scripts/ci/contracts/worker-analytics-contract.test.ts",
   "scripts/ci/contracts/worker-cron-contract.test.ts",
+  "scripts/ci/contracts/ws-socket-io-contract.test.ts",
 ])
 
 export function isNoCoverageCiContractSpec(spec, root = ROOT) {

@@ -15,6 +15,9 @@ import { queries, withD1Retry } from "@alook/shared/db"
 import { handleUserAgentInterrupt } from "./agent-interrupt"
 import { recordWsAuthAnalytics } from "./analytics"
 import {
+  isWebSocketOpen,
+  safeCloseWebSocket,
+  safeSendWebSocket,
   type CommunityMachineConnectionState,
   type ConnectionState,
   type WsDurableContext,
@@ -70,11 +73,9 @@ export function isCurrentBusinessSocket(
 ): boolean {
   if (state.communityContract === BUSINESS_SCHEMA_VERSION) return true
   retainBackground(context, deactivateUserSocket(context, ws))
-  try {
-    const error = "Unsupported community contract"
-    ws.send(JSON.stringify({ type: "auth.error", error, communityContract: BUSINESS_SCHEMA_VERSION }))
-    ws.close(1008, error)
-  } catch { }
+  const error = "Unsupported community contract"
+  safeSendWebSocket(ws, JSON.stringify({ type: "auth.error", error, communityContract: BUSINESS_SCHEMA_VERSION }))
+  safeCloseWebSocket(ws, 1008, error)
   return false
 }
 
@@ -123,7 +124,7 @@ export async function handleUserAuthAlarm(context: WsDurableContext): Promise<bo
     hasUserSockets = true
     if (state.authenticated || typeof state.authDeadlineMs !== "number") continue
     if (state.authDeadlineMs <= now) {
-      try { ws.close(1008, "Auth timeout") } catch { }
+      safeCloseWebSocket(ws, 1008, "Auth timeout")
     } else if (nextDeadline === null || state.authDeadlineMs < nextDeadline) {
       nextDeadline = state.authDeadlineMs
     }
@@ -153,33 +154,49 @@ function finalizeAuthenticatedUserSocket(
   isPreAuthUser: boolean,
   authStartedAt: number,
 ): void {
+  if (!isWebSocketOpen(ws)) {
+    if (isPreAuthUser) retainBackground(context, syncUserAuthAlarm(context, ws))
+    return
+  }
+  if (isPreAuthUser) {
+    const current = ws.deserializeAttachment() as ConnectionState | null | undefined
+    if (current?.type === "user" && current.authenticated) return
+  }
   const { userId, name, discriminator } = identity
   const now = Date.now()
   const hasFreshOnlineConnection = hasFreshAuthenticatedUserConnection(context, userId, now)
   const communityContract = BUSINESS_SCHEMA_VERSION
   const isSdkSocket = identity.sessionId.startsWith(SDK_WS_SESSION_PREFIX)
   const clientKind = !isSdkSocket && isUserWsClientKind(rawClientKind) ? rawClientKind : undefined
+  if (!safeSendWebSocket(ws, JSON.stringify({ type: "auth.ok", communityContract }))) {
+    if (isPreAuthUser) retainBackground(context, syncUserAuthAlarm(context, ws))
+    return
+  }
+  try {
+    ws.serializeAttachment({
+      type: "user",
+      userId,
+      targetUserId,
+      authenticated: true,
+      sessionId: identity.sessionId,
+      sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
+      name,
+      discriminator,
+      communityContract,
+      focusRenewedAt: now,
+      ...(identity.sdkReadOnly ? { sdkReadOnly: true } : {}),
+      ...(clientKind ? { clientKind } : {}),
+    } as ConnectionState)
+  } catch {
+    if (isPreAuthUser) retainBackground(context, syncUserAuthAlarm(context, ws))
+    return
+  }
   recordWsAuthAnalytics(context.env, "ok", {
     actorId: userId,
     target: clientKind ?? "web",
     durationMs: Date.now() - authStartedAt,
   })
-  ws.serializeAttachment({
-    type: "user",
-    userId,
-    targetUserId,
-    authenticated: true,
-    sessionId: identity.sessionId,
-    sessionValidUntil: Math.min(now + USER_SESSION_CHECK_INTERVAL_MS, identity.expiresAtMs),
-    name,
-    discriminator,
-    communityContract,
-    focusRenewedAt: now,
-    ...(identity.sdkReadOnly ? { sdkReadOnly: true } : {}),
-    ...(clientKind ? { clientKind } : {}),
-  } as ConnectionState)
   context.log.debug("websocket authenticated", { userId })
-  ws.send(JSON.stringify({ type: "auth.ok", communityContract }))
   if (isPreAuthUser) retainBackground(context, syncUserAuthAlarm(context))
   const sharedDirectPeersPromise = !hasFreshOnlineConnection
     ? withD1Retry(
@@ -276,7 +293,7 @@ export async function acceptUserWebSocket(
     const [victim] = unauthenticated.splice(victimIdx, 1)
     if (!victim) break
     if (victim.ipKey) countByIp.set(victim.ipKey, Math.max(0, (countByIp.get(victim.ipKey) ?? 1) - 1))
-    try { victim.ws.close(1008, "Pre-auth slot reclaimed") } catch { }
+    safeCloseWebSocket(victim.ws, 1008, "Pre-auth slot reclaimed")
   }
 
   return openAcceptedUserSocket(context, (server) => {
@@ -303,23 +320,28 @@ export async function handleWebSocketMessage(
   const isMachine = originalState?.type === "community-machine"
   const isPreAuthUser = !isMachine && !originalState?.authenticated
   if (typeof message !== "string") {
-    if (isPreAuthUser) ws.close(1008, "Not authenticated")
+    if (isPreAuthUser) safeCloseWebSocket(ws, 1008, "Not authenticated")
     return
   }
   if (!isMachine) {
     const limit = isPreAuthUser ? MAX_UNAUTH_USER_FRAME_BYTES : MAX_AUTH_USER_FRAME_BYTES
     if (message.length > limit || utf8ByteLength(message) > limit) {
-      ws.close(1009, "Message too big")
+      safeCloseWebSocket(ws, 1009, "Message too big")
       return
     }
   }
 
   let parsed: unknown
-  try { parsed = JSON.parse(message) } catch { ws.close(1008, "Invalid JSON"); return }
+  try {
+    parsed = JSON.parse(message)
+  } catch {
+    safeCloseWebSocket(ws, 1008, "Invalid JSON")
+    return
+  }
 
   if (isPreAuthUser) {
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || (parsed as Record<string, unknown>).type !== "auth") {
-      ws.close(1008, "Not authenticated")
+      safeCloseWebSocket(ws, 1008, "Not authenticated")
       return
     }
   }
@@ -343,12 +365,14 @@ export async function handleWebSocketMessage(
     : undefined
   if (controlType === "connection.ping" || controlType === "connection.pong") {
     if (!state?.authenticated) {
-      ws.close(1008, "Not authenticated")
+      safeCloseWebSocket(ws, 1008, "Not authenticated")
       return
     }
     if (state.type === "user" && isUserWsConnectionPing(parsed)) {
-      ws.send(JSON.stringify({ type: "connection.pong", nonce: parsed.nonce }))
-      if (sessionRefresh === "ok") {
+      if (
+        safeSendWebSocket(ws, JSON.stringify({ type: "connection.pong", nonce: parsed.nonce }))
+        && sessionRefresh === "ok"
+      ) {
         retainBackground(context, renewSocketRoomsIfDue(context, ws, state))
       }
     }
@@ -369,13 +393,13 @@ export async function handleWebSocketMessage(
     if (state?.type === "user" && state.authenticated) {
       if (!state.targetUserId || state.userId !== state.targetUserId) {
         ws.serializeAttachment({ ...state, authenticated: false } as ConnectionState)
-        ws.close(1008, "Unauthorized")
+        safeCloseWebSocket(ws, 1008, "Unauthorized")
       }
       return
     }
     if (!msg.token) {
       recordWsAuthAnalytics(context.env, "error", { errorCode: "missing_token" })
-      ws.close(1008, "Unauthorized")
+      safeCloseWebSocket(ws, 1008, "Unauthorized")
       return
     }
     const authStartedAt = Date.now()
@@ -383,7 +407,7 @@ export async function handleWebSocketMessage(
     if (!identity) {
       recordWsAuthAnalytics(context.env, "error", { errorCode: "invalid_token", durationMs: Date.now() - authStartedAt })
       context.log.warn("websocket auth failed")
-      ws.close(1008, "Unauthorized")
+      safeCloseWebSocket(ws, 1008, "Unauthorized")
       return
     }
     const { userId } = identity
@@ -395,13 +419,21 @@ export async function handleWebSocketMessage(
         targetUserId: targetUserId ?? null,
         authenticatedUserId: userId,
       })
-      ws.close(1008, "Unauthorized")
+      safeCloseWebSocket(ws, 1008, "Unauthorized")
       return
     }
     if (msg.communityContract !== BUSINESS_SCHEMA_VERSION) {
-      recordWsAuthAnalytics(context.env, "error", { actorId: userId, errorCode: "contract_mismatch", durationMs: Date.now() - authStartedAt })
-      ws.send(JSON.stringify({ type: "auth.error", error: "Unsupported community contract", communityContract: BUSINESS_SCHEMA_VERSION }))
-      ws.close(1008, "Unsupported community contract")
+      recordWsAuthAnalytics(context.env, "error", {
+        actorId: userId,
+        errorCode: "contract_mismatch",
+        durationMs: Date.now() - authStartedAt,
+      })
+      safeSendWebSocket(ws, JSON.stringify({
+        type: "auth.error",
+        error: "Unsupported community contract",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      }))
+      safeCloseWebSocket(ws, 1008, "Unsupported community contract")
       return
     }
     finalizeAuthenticatedUserSocket(context, ws, identity, targetUserId, msg.clientKind, isPreAuthUser, authStartedAt)
@@ -409,7 +441,7 @@ export async function handleWebSocketMessage(
   }
 
   if (!state.authenticated) {
-    ws.close(1008, "Not authenticated")
+    safeCloseWebSocket(ws, 1008, "Not authenticated")
     return
   }
 
@@ -417,7 +449,7 @@ export async function handleWebSocketMessage(
 
   if (state.type === "user" && !isCurrentBusinessSocket(context, ws, state)) return
   if (state.type === "user" && msg.type.startsWith("community:") && (parsed as Record<string, unknown>).schemaVersion !== BUSINESS_SCHEMA_VERSION) {
-    ws.close(1008, "Unsupported community contract")
+    safeCloseWebSocket(ws, 1008, "Unsupported community contract")
     return
   }
   if (state.type === "user") {
@@ -482,7 +514,7 @@ export async function handleWebSocketError(
       await syncUserAuthAlarm(context, ws).catch(() => { })
     }
   }
-  try { ws.close(1011, "Internal error") } catch { }
+  safeCloseWebSocket(ws, 1011, "Internal error")
   if (isAuthenticatedMachine) {
     await handleCommunityMachineClose(state)
   }

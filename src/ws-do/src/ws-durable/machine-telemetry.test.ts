@@ -1986,5 +1986,46 @@ describe("WebSocketDurableObject", () => {
       expect(malformed).toHaveLength(1)
       expect(malformed[0]).not.toHaveProperty("contextUsage")
     })
+
+    it("swallows closed-socket send failures on bot_audit_event_ack for both memory_updated and standard audit frames", async () => {
+      // 1. memory_updated path: socket throws TypeError after DM delivery completes.
+      const mem = setupAudit({ binding: HELPER_BOT_BINDING, userId: "owner_1" })
+      mockGetResourceProfiles.mockResolvedValue([HELPER_BOT_RESOURCE_PROFILE])
+      mockCreateMessage.mockImplementationOnce(async () => {
+        mem.ws.send.mockImplementation(() => {
+          throw new TypeError("Can't call WebSocket send() after close().")
+        })
+        return { id: "msg_mem_1", seq: 1 } as any
+      })
+      await expect(
+        sendAudit(
+          mem.durable,
+          mem.ws,
+          {
+            kind: "memory_updated",
+            payload: {
+              memoryChanged: true,
+              addedLines: 1,
+              removedLines: 0,
+              sections: [{ section: "Rules", changes: [{ op: "added", text: "- Keep safe sends." }] }],
+              experiences: [],
+            },
+          },
+          { eventId: "ev_mem_closed", occurredAt: "2026-12-29T10:00:00.000Z" },
+        ),
+      ).resolves.toBeUndefined()
+      expect(mem.ws.send).toHaveBeenCalledTimes(1)
+
+      // 2. Standard audit path: socket transitions to CLOSED mid-insert -> skips ack cleanly with zero throw.
+      const std = setupAudit({ binding: OWNER_BINDING, userId: "owner_1" })
+      mockInsertBotActivityEventAndPrune.mockImplementationOnce(async () => {
+        std.ws.readyState = WebSocket.CLOSED
+        return { id: "ev_std_closed", createdAt: "2026-12-29T10:00:01.000Z" }
+      })
+      await expect(
+        sendAudit(std.durable, std.ws, TOOL_READ_EVENT, { eventId: "ev_std_closed" }),
+      ).resolves.toBeUndefined()
+      expect(std.ws.send).not.toHaveBeenCalled()
+    })
   })
 })
