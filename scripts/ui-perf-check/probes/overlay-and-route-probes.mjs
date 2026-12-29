@@ -884,23 +884,17 @@ export async function runHomeModuleRoutesProbe({
   }
   if (presentLinks.length < HOME_MODULE_ROUTE_PATHS.length) return
 
-  const exerciseMachineHelpGallery = async () => {
-    const helpBtn = page.locator('button[aria-label="How machines work"]:visible').first()
-    if ((await helpBtn.count()) === 0) return
-    const dialog = page.locator('[data-testid="machine-help-gallery"]').first()
-    await helpBtn.click()
+  const exerciseDialog = async (triggerSelector, dialogSelector, afterOpen) => {
+    const trigger = page.locator(triggerSelector).first()
+    if ((await trigger.count()) === 0) return
+    const dialog = page.locator(dialogSelector).first()
+    await trigger.click()
     if (typeof dialog.waitFor === 'function') {
       await dialog.waitFor({ state: 'visible', timeout: 8000 })
     }
     await settleFramesFn(page, 2)
-    const nextBtn = page.locator('[data-testid="machine-help-gallery"] button:has-text("Next")').first()
-    if (await nextBtn.count()) {
-      await nextBtn.click()
-      await settleFramesFn(page, 2)
-    }
-    if (page.keyboard) {
-      await page.keyboard.press('Escape')
-    }
+    if (afterOpen) await afterOpen()
+    if (page.keyboard) await page.keyboard.press('Escape')
     if (typeof dialog.waitFor === 'function') {
       await dialog.waitFor({ state: 'hidden', timeout: 5000 })
     }
@@ -922,22 +916,12 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
   }
 
-  const exerciseMobileSignInDialog = async () => {
-    const trigger = page.locator('[data-testid="community-machine-mobile-sign-in-open"]:visible').first()
-    if ((await trigger.count()) === 0) return
-    const dialog = page.locator('[data-testid="community-machine-mobile-sign-in-dialog"]').first()
-    await trigger.click()
-    if (typeof dialog.waitFor === 'function') {
-      await dialog.waitFor({ state: 'visible', timeout: 8000 })
+  const clickFirstVisible = async (selector) => {
+    const btn = page.locator(selector).first()
+    if (await btn.count()) {
+      await btn.click()
+      await settleFramesFn(page, 2)
     }
-    await settleFramesFn(page, 2)
-    if (page.keyboard) {
-      await page.keyboard.press('Escape')
-    }
-    if (typeof dialog.waitFor === 'function') {
-      await dialog.waitFor({ state: 'hidden', timeout: 5000 })
-    }
-    await settleFramesFn(page, 2)
   }
 
   const navigateRoute = async ({ href, loc }) => {
@@ -949,8 +933,21 @@ export async function runHomeModuleRoutesProbe({
     )
     await settleFramesFn(page, 2)
     if (href === '/c/me/machines') {
-      await exerciseMachineHelpGallery()
-      await exerciseMobileSignInDialog()
+      await exerciseDialog(
+        'button[aria-label="How machines work"]:visible',
+        '[data-testid="machine-help-gallery"]',
+        () => clickFirstVisible('[data-testid="machine-help-gallery"] button:has-text("Next")'),
+      )
+      await exerciseDialog(
+        '[data-testid="community-machine-mobile-sign-in-open"]:visible',
+        '[data-testid="community-machine-mobile-sign-in-dialog"]',
+      )
+    } else if (href === '/c/me/bots') {
+      await exerciseDialog(
+        'button:has-text("Browse bot roles"):visible',
+        '[data-testid="bot-roles-dialog"]',
+        () => clickFirstVisible('[data-testid="bot-roles-dialog"] button[aria-label="Next role"]'),
+      )
     }
   }
 

@@ -72,7 +72,23 @@ const BOTS: BotSummary[] = DEMO_BOT_USAGE_SPECS.map((spec) => {
     reasoningEffort: null, runtimeConfigRevision: 1, isActive: true, presence: "online", usage: makeDemoBotUsage(spec),
   }
 })
-const emptyOverlays = Object.fromEntries(["billing", "create", "help", "edit", "memberships", "webhooks", "activity", "bug", "deleteDialog", "resetDialog", "resetMachineDialog"].map((key) => [key, <span key={key} />])) as BotListOverlaySlots
+const EMPTY_OVERLAY_KEYS = [
+  "billing",
+  "create",
+  "roles",
+  "help",
+  "edit",
+  "memberships",
+  "webhooks",
+  "activity",
+  "bug",
+  "deleteDialog",
+  "resetDialog",
+  "resetMachineDialog",
+] as const
+const emptyOverlays = Object.fromEntries(
+  EMPTY_OVERLAY_KEYS.map((key) => [key, <span key={key} />]),
+) as BotListOverlaySlots
 
 export function WorkspaceHome({ page, onBack, onDm, onOpenProfile, onMachines }: {
   page: "friends" | "bots" | "machines"

@@ -1388,4 +1388,47 @@ describe("useBotListController", () => {
     view.unmount()
   })
 
+  it("opens Browse bot roles, forwards template picks to Create a bot, and gates at capacity", () => {
+    mocks.target = null
+    mocks.bots = []
+    mocks.machines = [{ id: "mac1", displayName: "My Mac", hostname: "mac", status: "online" }]
+    const captured: { current: BotListController | null } = { current: null }
+    function Harness() {
+      const state = useBotListController()
+      React.useLayoutEffect(() => { captured.current = state })
+      return renderBotListView({}, state)
+    }
+    const view = rtlRender(React.createElement(Harness))
+    act(() => { captured.current?.openBrowseRoles?.() })
+    expect(captured.current?.rolesOpen).toBe(true)
+
+    act(() => { captured.current?.openCreateWithTemplate?.("design-frontend") })
+    expect(captured.current?.rolesOpen).toBe(false)
+    expect(captured.current?.createOpen).toBe(true)
+    expect(captured.current?.initialCreateTemplateId).toBe("design-frontend")
+
+    act(() => { captured.current?.openCreateWithTemplate?.(null) })
+    expect(captured.current?.initialCreateTemplateId).toBeNull()
+    view.unmount()
+
+    // Capacity gate redirects both openBrowseRoles and openCreateWithTemplate to billing
+    mocks.bots = [bot("b1", "mac1")]
+    mocks.planSummary = {
+      ...mocks.planSummary,
+      limit: 1,
+      ownedCount: 1,
+      activeCount: 1,
+    }
+    const cappedView = rtlRender(React.createElement(Harness))
+    act(() => { captured.current?.openBrowseRoles?.() })
+    expect(captured.current?.billingOpen).toBe(true)
+    expect(captured.current?.rolesOpen).toBe(false)
+
+    act(() => { captured.current?.setBillingOpen(false) })
+    act(() => { captured.current?.openCreateWithTemplate?.("content-writer") })
+    expect(captured.current?.billingOpen).toBe(true)
+    expect(captured.current?.createOpen).toBe(false)
+    cappedView.unmount()
+  })
+
 })

@@ -2,7 +2,12 @@ import { z } from "zod";
 
 export const BOT_INITIAL_MEMORY_MAX_BYTES = 16_384;
 
-const utf8Encoder = new TextEncoder();
+let utf8Encoder: { encode(input?: string): Uint8Array } | undefined;
+
+function utf8ByteLength(value: string): number {
+  utf8Encoder ??= new TextEncoder();
+  return utf8Encoder.encode(value).byteLength;
+}
 
 export const BotInitialMemorySchema = z
   .string()
@@ -13,7 +18,7 @@ export const BotInitialMemorySchema = z
     error: "memoryMd must not contain NUL bytes",
   })
   .refine(
-    (value) => utf8Encoder.encode(value).byteLength <= BOT_INITIAL_MEMORY_MAX_BYTES,
+    (value) => utf8ByteLength(value) <= BOT_INITIAL_MEMORY_MAX_BYTES,
     {
       error: `memoryMd must be <= ${BOT_INITIAL_MEMORY_MAX_BYTES} UTF-8 bytes`,
     },

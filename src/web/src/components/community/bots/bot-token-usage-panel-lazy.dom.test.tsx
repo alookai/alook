@@ -6,6 +6,7 @@ import { makeBotListController } from "@/test/bot-list-fixtures"
 
 const emptyOverlaySlots: BotListOverlaySlots = {
   create: <></>,
+  roles: null,
   billing: <></>,
   help: <></>,
   edit: <></>,

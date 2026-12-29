@@ -1,0 +1,261 @@
+/* Co-located lazy Technostalgia enamel & keycap badge grammar for Bot Roles.
+ * Imported ONLY by lazy BotRolesDialog and CreateBotSheet chunks (0 bytes on /c cold boot). */
+
+.tone {
+  --rb-bg: color-mix(in oklab, var(--rb-accent) 13%, #fff);
+  --rb-bg-strong: color-mix(in oklab, var(--rb-accent) 23%, #fff);
+  --rb-border: color-mix(in oklab, var(--rb-accent) 38%, transparent);
+  --rb-lip: color-mix(in oklab, var(--rb-ink) 30%, transparent);
+  --rb-glow: color-mix(in oklab, var(--rb-accent) 24%, transparent);
+  --rb-bevel: rgb(255 255 255 / 72%);
+  --rb-enamel-top: color-mix(in oklab, var(--rb-bg) 74%, #fff);
+  --rb-enamel-bot: var(--rb-bg-strong);
+}
+
+:global(.dark) .tone,
+:global([data-tn-mode="dark"]) .tone {
+  --rb-bg: color-mix(in oklab, var(--rb-accent) 16%, transparent);
+  --rb-bg-strong: color-mix(in oklab, var(--rb-accent) 25%, transparent);
+  --rb-border: color-mix(in oklab, var(--rb-accent) 49%, transparent);
+  --rb-lip: color-mix(in oklab, var(--rb-accent) 46%, #000);
+  --rb-glow: color-mix(in oklab, var(--rb-accent) 38%, transparent);
+  --rb-bevel: rgb(255 255 255 / 20%);
+  --rb-enamel-top: color-mix(in oklab, var(--rb-bg-strong) 92%, #fff 8%);
+  --rb-enamel-bot: var(--rb-bg);
+}
+
+.tone[data-role-tone="design-frontend"] { --rb-accent: #d9641f; --rb-ink: #8f3a0a; }
+.tone[data-role-tone="architect-backend"] { --rb-accent: #3f5ec9; --rb-ink: #233887; }
+.tone[data-role-tone="ops-monitoring"] { --rb-accent: #1d8a59; --rb-ink: #115838; }
+.tone[data-role-tone="personal-assistant"] { --rb-accent: #c48414; --rb-ink: #7a4e06; }
+.tone[data-role-tone="content-writer"] { --rb-accent: #cf4560; --rb-ink: #882035; }
+
+:global(.dark) .tone[data-role-tone="design-frontend"],
+:global([data-tn-mode="dark"]) .tone[data-role-tone="design-frontend"] {
+  --rb-accent: #ff9a52;
+  --rb-ink: #ffd9bd;
+}
+
+:global(.dark) .tone[data-role-tone="architect-backend"],
+:global([data-tn-mode="dark"]) .tone[data-role-tone="architect-backend"] {
+  --rb-accent: #7fa2ff;
+  --rb-ink: #d9e5ff;
+}
+
+:global(.dark) .tone[data-role-tone="ops-monitoring"],
+:global([data-tn-mode="dark"]) .tone[data-role-tone="ops-monitoring"] {
+  --rb-accent: #52d99b;
+  --rb-ink: #cef9e3;
+}
+
+:global(.dark) .tone[data-role-tone="personal-assistant"],
+:global([data-tn-mode="dark"]) .tone[data-role-tone="personal-assistant"] {
+  --rb-accent: #f6c453;
+  --rb-ink: #fdecbe;
+}
+
+:global(.dark) .tone[data-role-tone="content-writer"],
+:global([data-tn-mode="dark"]) .tone[data-role-tone="content-writer"] {
+  --rb-accent: #ff7e98;
+  --rb-ink: #ffd7e0;
+}
+
+/* 1. Collectible dual-tone enamel Role Pin on 3D Bot Profile Cards */
+.enamelPin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 2px 8px 2px 6px;
+  border: 1px solid var(--rb-border);
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--rb-enamel-top), var(--rb-enamel-bot));
+  color: var(--rb-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  rotate: -1.6deg;
+  box-shadow: inset 0 1px 0 var(--rb-bevel), 0 1.5px 0 var(--rb-lip), 0 3px 8px -3px var(--rb-glow);
+}
+
+.enamelPinIcon {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--rb-accent);
+}
+
+/* 2. Tactile Technostalgia capability sticker tags on 3D Bot Profile Cards */
+.capabilitySticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2.5px 9px 2.5px 7px;
+  border: 1px solid var(--rb-border);
+  border-radius: 9px 12px 10px 11px / 11px 9px 12px 10px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--rb-bg) 82%, #fff), var(--rb-bg));
+  color: var(--rb-ink);
+  font-size: 0.71875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  box-shadow: inset 0 1px 0 var(--rb-bevel), 0 1.5px 0 var(--rb-lip);
+  transition: transform 150ms ease-out;
+}
+
+.capabilitySticker:nth-child(3n + 1) { transform: rotate(-1.4deg); }
+.capabilitySticker:nth-child(3n + 2) { transform: rotate(0.9deg); }
+.capabilitySticker:nth-child(3n) { transform: rotate(-0.8deg); }
+
+:global(.dark) .capabilitySticker,
+:global([data-tn-mode="dark"]) .capabilitySticker {
+  background: var(--rb-bg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .capabilitySticker:hover {
+    transform: rotate(0deg) translateY(-1px);
+  }
+}
+
+.stickerDot {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--rb-accent);
+  box-shadow: 0 0 6px var(--rb-glow);
+}
+
+/* 3. Interactive Technostalgia Role Keycap Badges (Active badge + Starting role picker) */
+.roleKeycap,
+.blankKeycap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 90ms ease-out;
+}
+
+@media (min-width: 640px) {
+  .roleKeycap,
+  .blankKeycap {
+    min-height: 32px;
+  }
+}
+
+.roleKeycap:focus-visible,
+.blankKeycap:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.roleKeycap:active,
+.blankKeycap:active {
+  transform: translateY(1.5px);
+}
+
+.roleKeycap {
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--border);
+  background: linear-gradient(180deg, var(--card), color-mix(in oklab, var(--muted) 45%, var(--card)));
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 72%), 0 2px 0 color-mix(in oklab, var(--border) 90%, transparent);
+}
+
+:global(.dark) .roleKeycap,
+:global([data-tn-mode="dark"]) .roleKeycap {
+  border-color: rgb(255 255 255 / 12%);
+  background: linear-gradient(180deg, #1b1b1d, #131315);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), 0 2px 0 rgb(0 0 0 / 75%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .roleKeycap:hover:not([data-selected="true"]) {
+    border-color: var(--rb-border);
+    background: color-mix(in oklab, var(--rb-bg) 42%, var(--card));
+  }
+
+  .blankKeycap:hover:not([data-selected="true"]) {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+}
+
+.roleKeycap[data-selected="true"] {
+  border-color: var(--rb-accent);
+  background: linear-gradient(180deg, var(--rb-enamel-top), var(--rb-enamel-bot));
+  color: var(--rb-ink);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 var(--rb-bevel), 0 2px 0 var(--rb-lip), 0 5px 14px -4px var(--rb-glow);
+}
+
+.medallion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 1px solid var(--rb-border);
+  border-radius: 999px;
+  background: var(--rb-bg-strong);
+  color: var(--rb-accent);
+}
+
+.roleKeycap[data-selected="true"] .medallion {
+  border-color: transparent;
+  background: var(--rb-accent);
+  color: #fff;
+}
+
+:global(.dark) .roleKeycap[data-selected="true"] .medallion,
+:global([data-tn-mode="dark"]) .roleKeycap[data-selected="true"] .medallion {
+  color: #0d0d0d;
+}
+
+.featuredBadge { cursor: default; }
+.featuredBadge:active { transform: none; }
+
+.blankKeycap {
+  padding: 4px 11px;
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.blankKeycap[data-selected="true"] {
+  border-style: solid;
+  border-color: var(--foreground);
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 60%), 0 2px 0 color-mix(in oklab, var(--border) 95%, transparent);
+}
+
+:global(.dark) .blankKeycap[data-selected="true"],
+:global([data-tn-mode="dark"]) .blankKeycap[data-selected="true"] {
+  border-color: rgb(255 255 255 / 38%);
+  background: #1b1b1d;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 2px 0 rgb(0 0 0 / 75%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enamelPin,
+  .capabilitySticker,
+  .capabilitySticker:nth-child(3n + 1),
+  .capabilitySticker:nth-child(3n + 2),
+  .capabilitySticker:nth-child(3n),
+  .roleKeycap,
+  .blankKeycap {
+    rotate: 0deg;
+    transform: none;
+    transition: none;
+  }
+}

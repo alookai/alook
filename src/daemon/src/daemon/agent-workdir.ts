@@ -54,8 +54,16 @@ export function seedBotMemoryIfMissing(
     return false;
   }
   if (!dirStat.isDirectory()) return false;
+  const memoryPath = join(workingDirectory, "memory.md");
   try {
-    writeFileSync(join(workingDirectory, "memory.md"), seedMemoryMd, {
+    // Reject existing files and dangling symlinks fail-closed (Win32 CREATE_NEW follows dangling symlinks).
+    lstatSync(memoryPath);
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  try {
+    writeFileSync(memoryPath, seedMemoryMd, {
       flag: "wx",
       mode: 0o600,
     });

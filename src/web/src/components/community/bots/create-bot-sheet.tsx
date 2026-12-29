@@ -29,9 +29,16 @@ import { randomBotName } from "@/lib/community/bots/bot-random-name"
 
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCreateBot, useUploadBotAvatar } from "@/hooks/community/use-bots"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { useUiHandlers } from "@/stores/community"
 import { BotFormFields, BotRemoteMachinesField } from "./bot-form-fields"
+import { BotRoleTemplatePicker } from "./bot-role-template-picker"
 import { BotRuntimeFields } from "./bot-runtime-fields"
+import {
+  findBotRoleUiMeta,
+  loadBotTemplateMemoryMd,
+  type BotRoleTemplateId,
+} from "@/lib/community/bots/bot-role-templates"
 import {
   type BotCreateFieldErrors,
   hasBotCreateFieldErrors,
@@ -45,6 +52,8 @@ const INITIAL_AVATAR = serializeBeamSeed("initial")
 type CreateBotBaseline = {
   signal: AbortSignal
   name: string
+  description: string
+  templateId: BotRoleTemplateId | null
   avatarImage: string
   machineId: string
   runtime: string
@@ -63,6 +72,7 @@ export function CreateBotSheet({
   onAskBotToCreate,
   askingBotToCreate = false,
   onOpenMachines,
+  initialTemplateId = null,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -71,6 +81,7 @@ export function CreateBotSheet({
   onAskBotToCreate?: () => void | Promise<void>
   askingBotToCreate?: boolean
   onOpenMachines?: () => void
+  initialTemplateId?: BotRoleTemplateId | null
 }) {
   const source = useCommunityViewSource("create-bot", open)
   const client = useQueryClient()
@@ -81,6 +92,8 @@ export function CreateBotSheet({
   const uploadBotAvatar = useUploadBotAvatar()
   const [name, setName] = useAtom(useCreateAtom(""))
   const [description, setDescription] = useAtom(useCreateAtom(""))
+  const [templateId, setTemplateId] = useAtom(useCreateAtom<BotRoleTemplateId | null>(initialTemplateId))
+  const [appliedTemplateDescription, setAppliedTemplateDescription] = useAtom(useCreateAtom<string | null>(null))
   const [machineId, setMachineId] = useAtom(useCreateAtom<string>(""))
   const [runtime, setRuntime] = useAtom(useCreateAtom<string>(""))
   const [model, setModel] = useAtom(useCreateAtom<string | null>(null))
@@ -109,12 +122,16 @@ export function CreateBotSheet({
     initialization.setState(() => true)
     const initialName = randomBotName()
     const initialAvatarImage = serializeBeamSeed(avatarSeed ?? crypto.randomUUID())
+    const initialTemplate = findBotRoleUiMeta(initialTemplateId)
+    const initialDescription = initialTemplate?.shortSummary ?? ""
     setName(initialName)
     setAvatarDraft({
       kind: "procedural",
       image: initialAvatarImage,
     })
-    setDescription("")
+    setTemplateId(initialTemplate?.id ?? null)
+    setAppliedTemplateDescription(initialTemplate ? initialDescription : null)
+    setDescription(initialDescription)
     setMachineId("")
     setRuntime("")
     setModel(null)
@@ -124,11 +141,31 @@ export function CreateBotSheet({
     setBaseline({
       signal: source.signal,
       name: initialName,
+      description: initialDescription,
+      templateId: initialTemplate?.id ?? null,
       avatarImage: initialAvatarImage,
       machineId: "",
       runtime: "",
     })
-  }, [open, avatarSeed, initialization, source.signal, setName, setAvatarDraft, setDescription, setMachineId, setRuntime, setModel, setReasoningEffort, setAllowRemoteMachines, setFieldErrors, setBaseline])
+  }, [
+    open,
+    avatarSeed,
+    initialTemplateId,
+    initialization,
+    source.signal,
+    setName,
+    setAvatarDraft,
+    setTemplateId,
+    setAppliedTemplateDescription,
+    setDescription,
+    setMachineId,
+    setRuntime,
+    setModel,
+    setReasoningEffort,
+    setAllowRemoteMachines,
+    setFieldErrors,
+    setBaseline,
+  ])
 
   // Auto-select sensible defaults once machine data arrives. useMachines()
   // loads async, so `machines` is often [] on the open transition and
@@ -161,6 +198,11 @@ export function CreateBotSheet({
     }
   }, [open, machines, runtimeOptions, machineId, runtime, source.signal, setMachineId, setRuntime, setBaseline])
 
+  const selectedTemplate = findBotRoleUiMeta(templateId)
+  const hasOnlineMachine = machines.some((m) => isPresenceOnline(m.status))
+  const selectedMachineOnline = selectedMachine
+    ? isPresenceOnline(selectedMachine.status)
+    : hasOnlineMachine
   const isSubmitting = create.isPending || uploadBotAvatar.isPending
   const dirty = Boolean(
     open &&
@@ -168,7 +210,8 @@ export function CreateBotSheet({
     baseline.signal === source.signal &&
     (
       name !== baseline.name ||
-      description !== "" ||
+      description !== baseline.description ||
+      templateId !== baseline.templateId ||
       machineId !== baseline.machineId ||
       runtime !== baseline.runtime ||
       model !== null ||
@@ -178,6 +221,32 @@ export function CreateBotSheet({
       avatarDraft.image !== baseline.avatarImage
     ),
   )
+
+  function selectTemplate(nextId: BotRoleTemplateId | null) {
+    const nextTemplate = findBotRoleUiMeta(nextId)
+    setTemplateId(nextTemplate?.id ?? null)
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "bot_template.select",
+      surface: "bot_create",
+      target: nextTemplate?.id ?? "blank",
+    })
+    const canReplaceDescription =
+      description.trim() === "" ||
+      (appliedTemplateDescription !== null && description === appliedTemplateDescription)
+    if (nextTemplate) {
+      const nextSummary = nextTemplate.shortSummary
+      if (canReplaceDescription) {
+        setDescription(nextSummary)
+        setAppliedTemplateDescription(nextSummary)
+      }
+    } else if (appliedTemplateDescription !== null && description === appliedTemplateDescription) {
+      setDescription("")
+      setAppliedTemplateDescription(null)
+    } else {
+      setAppliedTemplateDescription(null)
+    }
+  }
 
   function shuffleName() {
     setName(randomBotName())
@@ -222,6 +291,10 @@ export function CreateBotSheet({
     if (hasBotCreateFieldErrors(nextErrors)) return
 
     try {
+      const memoryMd = selectedTemplate && selectedMachineOnline
+        ? await loadBotTemplateMemoryMd(selectedTemplate.id)
+        : undefined
+      assert()
       const data = await create.mutateAsync({
         assertActive: assert,
         name: name.trim(),
@@ -232,8 +305,18 @@ export function CreateBotSheet({
         model,
         reasoningEffort,
         allowRemoteMachines,
+        ...(memoryMd !== undefined ? { memoryMd } : {}),
       })
       assert()
+      if (selectedTemplate && memoryMd !== undefined) {
+        trackAnalyticsEvent({
+          kind: "feature",
+          name: "bot_template.apply",
+          surface: "bot_create",
+          target: selectedTemplate.id,
+          outcome: "ok",
+        })
+      }
       // Bots don't have an id until creation resolves — the photo upload is
       // deferred until now so a cropped-then-cancelled dialog never uploads
       // anything. Surface an upload failure without blocking on it; the bot
@@ -340,6 +423,12 @@ export function CreateBotSheet({
             description={description}
             setDescription={setDescription}
             nameError={fieldErrors.name}
+          />
+
+          <BotRoleTemplatePicker
+            value={templateId}
+            onChange={selectTemplate}
+            selectedMachineOnline={selectedMachineOnline}
           />
 
           <BotMachineField machines={machines} machineId={machineId} onChange={selectMachine} onOpenMachines={handleOpenMachines} error={fieldErrors.machineId} />

@@ -1,9 +1,13 @@
+import { isPresenceOnline } from "@alook/shared"
 import { overlayLoad } from "@/lib/overlay-load"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 const AgentHelpGallery = createPreloadableLazy(
   () => import("@/components/community/onboarding-tiles/agent-help-gallery").then((m) => m.AgentHelpGallery),
+).Component
+const BotRolesDialog = createPreloadableLazy(
+  () => import("./bot-roles-dialog").then((m) => m.BotRolesDialog),
 ).Component
 const CreateBotSheet = createPreloadableLazy(
   () => import("./create-bot-sheet").then((m) => m.CreateBotSheet),
@@ -15,6 +19,7 @@ const BotWebhooksSheet = createPreloadableLazy(
   () => import("./bot-webhooks-sheet").then((m) => m.BotWebhooksSheet),
 ).Component
 Object.assign(AgentHelpGallery, { displayName: "AgentHelpGallery" })
+Object.assign(BotRolesDialog, { displayName: "BotRolesDialog" })
 Object.assign(CreateBotSheet, { displayName: "CreateBotSheet" })
 Object.assign(EditBotSheet, { displayName: "EditBotSheet" })
 Object.assign(BotWebhooksSheet, { displayName: "BotWebhooksSheet" })
@@ -31,13 +36,25 @@ export function renderBotListOverlaySlots(
   return {
     billing: <BillingSheet open={controller.billingOpen && controller.canShowLimit} onOpenChange={controller.setBillingOpen} summary={controller.planSummary} offers={controller.billingOffers} onViewPlan={controller.viewPlan} />,
     create: (
-      <CreateBotSheet loadControl={overlayLoad(() => controller.setCreateOpen(false), controller.createOpen)}
+      <CreateBotSheet
+        loadControl={overlayLoad(() => controller.setCreateOpen(false), controller.createOpen)}
         open={controller.createOpen}
         onOpenChange={controller.setCreateOpen}
+        initialTemplateId={controller.initialCreateTemplateId ?? null}
         onAskBotToCreate={controller.bots.length ? controller.askBotToCreate : undefined}
         askingBotToCreate={controller.startingBotChat}
       />
     ),
+    roles: controller.setRolesOpen ? (
+      <BotRolesDialog
+        loadControl={overlayLoad(() => controller.setRolesOpen?.(false), Boolean(controller.rolesOpen))}
+        open={Boolean(controller.rolesOpen)}
+        onOpenChange={controller.setRolesOpen}
+        hasOnlineMachine={controller.machines.some((machine) => isPresenceOnline(machine.status))}
+        onPickRole={(id) => controller.openCreateWithTemplate?.(id)}
+        onStartBlank={() => controller.openCreateWithTemplate?.(null)}
+      />
+    ) : null,
     help: (
       <AgentHelpGallery loadControl={overlayLoad(() => controller.setHelpOpen(false), controller.helpOpen)} open={controller.helpOpen} onOpenChange={controller.setHelpOpen} />
     ),
