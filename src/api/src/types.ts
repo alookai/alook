@@ -82,6 +82,7 @@ export type ApiCommunityActor =
       delegatedByUserId?: string
     }
 
+export type ApiHumanActor = Extract<ApiCommunityActor, { kind: "human" }>
 export type ApiBotActor = Extract<ApiCommunityActor, { kind: "bot" }>
 
 export interface ApiPairingTokenContext {

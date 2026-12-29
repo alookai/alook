@@ -6,6 +6,7 @@ import {
   HOME_MODULE_ROUTE_PATHS,
   runActiveSessionsPopoverProbe,
   runDocsSheetProbe,
+  runFeedbackPopoverProbe,
   runHomeModuleRoutesProbe,
   runMobileViewportNavigation,
   runOfflineMachineAlertProbe,
@@ -239,6 +240,58 @@ test('runOfflineMachineAlertProbe warms up, traces open/close, and runs a 4-cycl
   assert.ok(traceStart > 0)
   const traced = events.slice(traceStart + 1, traceEnd)
   assert.ok(traced.includes('click:[data-testid="community-server-rail-offline-machines"]'))
+  assert.ok(traced.includes('press:Escape'))
+})
+
+test('runFeedbackPopoverProbe warms up, traces open/type/close, and runs a 4-cycle leak probe', async () => {
+  const events = []
+  const makeLoc = selector => ({
+    first() { return this },
+    locator(child) { return makeLoc(`${selector} ${child}`) },
+    async count() { return 1 },
+    async isVisible() { return false },
+    async click() { events.push(`click:${selector}`) },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  const page = {
+    locator: makeLoc,
+    keyboard: {
+      async type(text) { events.push(`type:${text}`) },
+      async press(key) { events.push(`press:${key}`) },
+    },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const leakProbes = []
+  let sampleIdx = 0
+
+  await runFeedbackPopoverProbe({
+    page,
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    leakProbes,
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: makeTraceRecorder(events),
+    sampleCdpMetricsFn: async () => {
+      sampleIdx += 1
+      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('feedback_popover'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'feedback_popover_toggle')
+  assert.equal(sampleIdx, 4)
+  assert.equal(leakProbes.length, 1)
+  assert.equal(leakProbes[0].cycleName, 'feedback_popover_open_close')
+  assert.equal(leakProbes[0].hazards.length, 0)
+  const traceStart = events.indexOf('trace:start:feedback_popover_toggle')
+  const traceEnd = events.indexOf('trace:end:feedback_popover_toggle')
+  assert.ok(traceStart > 0)
+  const traced = events.slice(traceStart + 1, traceEnd)
+  assert.ok(traced.includes('click:[data-testid="community-server-rail-feedback"]:visible'))
+  assert.ok(traced.includes('type:Crisp rail feel'))
   assert.ok(traced.includes('press:Escape'))
 })
 

@@ -73,6 +73,7 @@ function buildApp() {
     .get("/community/channels/c1/messages", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
     .post("/community/channels/c1/messages", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
     .post("/community/messages/batch", requireHumanAuth(), (c) => c.json(c.get("humanAuth")!, 200))
+    .post("/community/platform/user-feedback", requireCommunityActor(), (c) => c.json(c.get("actor")!, 200))
     .get(
       "/community/servers/channels",
       requireCommunityActor({ allowInactiveBot: true, allowDelegatedHuman: true }),
@@ -725,6 +726,7 @@ describe("Hono community auth middleware", () => {
 
     q.automation.authenticateSdkAccessCode.mockResolvedValue(sdkAccess({ codeId: "code_rw", canRead: true, canWrite: true }))
     expect((await call("POST", "/api/community/channels/c1/messages")).status).toBe(200)
+    expect((await call("POST", "/api/community/platform/user-feedback")).status).toBe(403)
     expect((await call("GET", "/api/community/human-only")).status).toBe(403)
     expect((await call("GET", "/api/community/servers/channels", { [COMMUNITY_BOT_ACTOR_HEADER]: "bot_owned" })).status).toBe(403)
     expect((await call("POST", "/api/community/cookie-human", { Origin: "https://alook.ai" })).status).toBe(401)

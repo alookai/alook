@@ -33,6 +33,7 @@ import {
   runThemeSwitchProbe,
 } from './probes/overlay-and-route-probes.mjs'
 import { analyzeDocsSheetProbe, DOCS_SHEET_BUDGET, runDocsSheetProbe } from './probes/docs-sheet-probe.mjs'
+import { runFeedbackPopoverProbe } from './probes/feedback-popover-probe.mjs'
 import { runInboxChannelJumpProbe, runThreadFirstOpenAndCreateProbe } from './probes/thread-and-inbox-jump-probes.mjs'
 import { analyzeThemeSwitchFloor } from './probes/journey-floor-analyzers.mjs'
 
@@ -50,6 +51,7 @@ export {
   MOBILE_VIEWPORT_METRICS,
   runActiveSessionsPopoverProbe,
   runDocsSheetProbe,
+  runFeedbackPopoverProbe,
   runHomeModuleRoutesProbe,
   runMemberProfileCardProbe,
   runMobileViewportNavigation,
@@ -171,6 +173,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     })
 
     await runQuickSwitcherProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
+    await runFeedbackPopoverProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
     await runOfflineMachineAlertProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })
     await runActiveSessionsPopoverProbe({
       page,

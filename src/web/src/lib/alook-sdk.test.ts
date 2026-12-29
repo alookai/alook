@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { webSdk } from "./alook-sdk"
+import { webInternalTransport, webSdk } from "./alook-sdk"
 
 vi.mock("@/lib/api/client", () => ({ apiFetch: vi.fn(async () => ({ ok: true })) }))
 
@@ -14,6 +14,7 @@ describe("webSdk", () => {
       await webSdk.bots.listTasks()
       await webSdk.machines.list("observations")
       await webSdk.schedule.listEvents({ from: "2026-01-01", to: "2026-01-02" })
+      await webInternalTransport.submitUserFeedback({ text: "Crisp!" })
       await webSdk.me.requestAccountDeletionCodeRaw()
       expect(apiFetch).toHaveBeenCalledWith("/api/community/users/me/profile", undefined)
       expect(apiFetch).toHaveBeenCalledWith("/api/community/users/me/profile", { method: "GET" })
@@ -22,6 +23,10 @@ describe("webSdk", () => {
       expect(apiFetch).toHaveBeenCalledWith(
         "/api/community/schedule/events?from=2026-01-01&to=2026-01-02",
         {},
+      )
+      expect(apiFetch).toHaveBeenCalledWith(
+        "/api/community/platform/user-feedback",
+        { method: "POST", body: JSON.stringify({ text: "Crisp!" }) },
       )
       expect(mockFetch).toHaveBeenCalledOnce()
     } finally {

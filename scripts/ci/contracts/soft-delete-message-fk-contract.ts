@@ -90,7 +90,7 @@ export const INTENTIONAL_SOFT_DELETE_BOT_FK_ALLOWLIST: Readonly<Record<string, s
     "community_bot_trigger_request.owner_id", "community_funnel_analytics_event.owner_user_id",
     "community_machine.user_id", "community_machine_credential.user_id",
     "community_machine_token.user_id", "community_page.owner_user_id",
-    "community_server_setup_request.owner_id",
+    "community_server_setup_request.owner_id", "community_user_feedback.user_id",
   ]),
   ...allowGroup("Historical actor preserved; ON DELETE SET NULL on hard delete.", [
     "community_category.creator_id", "community_channel.creator_id",

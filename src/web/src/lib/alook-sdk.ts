@@ -34,4 +34,10 @@ export const webInternalTransport = {
     }),
   fetchShareImageAvatar: (identityId: string, fetchImpl?: typeof fetch, opts?: AlookRequestOptions) =>
     rawFor(fetchImpl).fetchRaw(`/api/community/share-image/avatar/${encodeURIComponent(identityId)}`, opts),
+  submitUserFeedback: (payload: { text: string }, opts?: AlookRequestOptions) =>
+    lazyApiFetch<{ kind: "user_feedback"; createdAt: string }>("/api/community/platform/user-feedback", {
+      ...opts,
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 }
