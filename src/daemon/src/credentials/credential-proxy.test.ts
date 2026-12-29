@@ -1358,11 +1358,14 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       platform: "wechat",
       messageId: "wx_msg_1",
     });
-    expect(onLocalExternalSend).toHaveBeenCalledWith({
-      agentId: "agent-im",
-      externalRef: "ext_wx_local1",
-      text: "ping clean",
-    });
+    expect(onLocalExternalSend).toHaveBeenCalledWith(
+      {
+        agentId: "agent-im",
+        externalRef: "ext_wx_local1",
+        text: "ping clean",
+      },
+      expect.objectContaining({ isWriteAlive: expect.any(Function) }),
+    );
     expect(upstream.seen).toHaveLength(0);
 
     // Cloud Telegram ref triggering PII is blocked locally (422 PII_BLOCKED) without touching upstream.

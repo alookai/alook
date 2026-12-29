@@ -296,12 +296,15 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   }
 }
 
-type LocalExternalSendHandler = (input: {
-  agentId: string;
-  externalRef: string;
-  text: string;
-  attachments?: LocalExternalSendAttachment[];
-}) => Promise<
+type LocalExternalSendHandler = (
+  input: {
+    agentId: string;
+    externalRef: string;
+    text: string;
+    attachments?: LocalExternalSendAttachment[];
+  },
+  opts?: { isWriteAlive?: () => boolean },
+) => Promise<
   | { ok: true; response: ExternalSendResponse }
   | { ok: false; status: number; error: string }
 >;
@@ -477,18 +480,35 @@ export async function tryHandleLocalFirstRoute(ctx: LocalFirstRouteContext): Pro
         }
         if (!assertWriteAlive()) return true;
         const resolvedAttachments = resolved.attachments;
-        const localResult = await localExternalSend({
-          agentId: reg.agentId,
-          externalRef: extFiltered.externalRef,
-          text: extFiltered.text,
-          ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
-        });
+        const isWriteAlive = (): boolean => {
+          if (res.destroyed || res.writableEnded) return false;
+          if (!broker.check(authHeader).ok) return false;
+          if (
+            writeFenceToken
+            && botWriteFence
+            && botWriteFence.check(writeFenceToken, { requireNotStopped: true }) !== "ok"
+          ) {
+            return false;
+          }
+          return true;
+        };
+        const localResult = await localExternalSend(
+          {
+            agentId: reg.agentId,
+            externalRef: extFiltered.externalRef,
+            text: extFiltered.text,
+            ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
+          },
+          { isWriteAlive },
+        );
+        if (!assertWriteAlive()) return true;
         if (!localResult.ok) {
           writeJson(res, localResult.status, { error: localResult.error });
           return true;
         }
         writeJson(res, 200, localResult.response);
       } catch (err) {
+        if (!assertWriteAlive()) return true;
         writeJson(res, 502, {
           error: err instanceof Error ? err.message : "Local external send failed",
         });
