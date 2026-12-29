@@ -149,7 +149,7 @@ export function lineOf(sf: ts.SourceFile, node: ts.Node): number {
 export function collectImportAliases(sf: ts.SourceFile): Map<string, string> {
   const aliases = new Map<string, string>()
   for (const stmt of sf.statements) {
-    if (!ts.isImportDeclaration(stmt)) continue
+    if (!ts.isImportDeclaration(stmt) || stmt.importClause?.isTypeOnly) continue
     const named = stmt.importClause?.namedBindings
     if (!named || !ts.isNamedImports(named)) continue
     for (const el of named.elements) {
@@ -542,11 +542,43 @@ export function resolveLexicalDecl(fromNode: ts.Node, name: string): LexicalDecl
   return null
 }
 
+export function findBindingPath(node: ts.Node, target: string): string[] | null {
+  const u = ts.isExpression(node) ? unwrap(node) : node
+  if (ts.isObjectBindingPattern(u)) {
+    for (const el of u.elements) {
+      const key = el.propertyName
+        ? (propName(el.propertyName) ?? null)
+        : (ts.isIdentifier(el.name) ? el.name.text : null)
+      if (!key) continue
+      if (ts.isIdentifier(el.name) && el.name.text === target) return [key]
+      const sub = findBindingPath(el.name, target)
+      if (sub) return [key, ...sub]
+    }
+  } else if (ts.isObjectLiteralExpression(u)) {
+    for (const p of u.properties) {
+      if (ts.isShorthandPropertyAssignment(p) && p.name.text === target) return [p.name.text]
+      if (ts.isPropertyAssignment(p)) {
+        const key = propName(p.name) ?? null
+        if (!key) continue
+        const rhs = unwrap(p.initializer)
+        const lhs = ts.isBinaryExpression(rhs) && rhs.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          ? unwrap(rhs.left)
+          : rhs
+        if (ts.isIdentifier(lhs) && lhs.text === target) return [key]
+        const sub = findBindingPath(lhs, target)
+        if (sub) return [key, ...sub]
+      }
+    }
+  }
+  return null
+}
+
 export function findLexicalFunction(fromNode: ts.Node, name: string): ts.FunctionLikeDeclaration | null {
   const found = resolveLexicalDecl(fromNode, name)
   if (!found) return null
   if (found.kind === "fn") return !found.duplicate && !isReassignedInScope(found.scope, name) ? found.decl : null
   if (found.kind === "var" && !found.afterUse && ts.isIdentifier(found.decl.name) && found.decl.initializer) {
+    if ((found.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0) return null
     if ((found.flags & ts.NodeFlags.Const) === 0 && isReassignedInScope(found.scope, name)) return null
     const init = unwrap(found.decl.initializer)
     return ts.isArrowFunction(init) || ts.isFunctionExpression(init) ? init : null
@@ -557,14 +589,16 @@ export function findLexicalFunction(fromNode: ts.Node, name: string): ts.Functio
 export function collectAssignedExprs(
   fromNode: ts.Node,
   name: string,
-): Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> {
-  const out: Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind }> = []
+): Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind; propPath?: string[] }> {
+  const out: Array<{ expr: ts.Expression; atNode: ts.Node; op?: ts.SyntaxKind; propPath?: string[] }> = []
   const collectIn = (scope: ts.Node) => walkAst(scope, (n) => {
     if (!ts.isBinaryExpression(n) || !isAssignmentOp(n.operatorToken.kind)) return
     if (isIdent(n.left, name)) out.push({ expr: unwrap(n.right), atNode: n, op: n.operatorToken.kind })
     else {
       const def = patternDefaultInit(n.left, name)
       if (def) out.push(def)
+      const propPath = n.operatorToken.kind === ts.SyntaxKind.EqualsToken ? findBindingPath(n.left, name) : null
+      if (propPath) out.push({ expr: unwrap(n.right), atNode: n, propPath })
     }
   })
   const pushInit = (target: ts.BindingName, init: ts.Expression | undefined, atNode: ts.Node) => {
@@ -572,6 +606,8 @@ export function collectAssignedExprs(
     else {
       const def = patternDefaultInit(target, name)
       if (def) out.push(def)
+      const propPath = init ? findBindingPath(target, name) : null
+      if (propPath && init) out.push({ expr: unwrap(init), atNode, propPath })
     }
   }
   const found = resolveLexicalDecl(fromNode, name)

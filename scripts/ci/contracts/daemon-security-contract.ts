@@ -1,8 +1,8 @@
 import ts from "typescript"
 import {
   assignTargetHasMemberWrite, canonicalCallee, climbAwaitOrParen, collectAssignedExprs,
-  collectImportAliases, collectModuleBindings, enclosingFunctionOrFile, findCallNodes,
-  findFunctionByName, findLexicalFunction, hasObjectMutationInScope, isAssignmentOp,
+  collectImportAliases, collectModuleBindings, enclosingFunctionOrFile, findBindingPath,
+  findCallNodes, findFunctionByName, findLexicalFunction, hasObjectMutationInScope, isAssignmentOp,
   isIdent, isMemberExpr, isModuleLoad, isObjectMutatorCall, isReassignedInScope,
   isReassignExpr, isShadowedBetween, lineOf, memberAccess, type ModuleBindings,
   objectExprWiresProperty, propName, resolveLexicalDecl, scriptKindFor, stmtAlwaysExits,
@@ -41,59 +41,40 @@ interface ScanCtx { sf: ts.SourceFile; aliases: ReadonlyMap<string, string> }
 const makeCtx = (sf: ts.SourceFile): ScanCtx => ({ sf, aliases: collectImportAliases(sf) })
 
 interface BindingLookupOpts {
-  specs?: ReadonlySet<string>
-  bindings?: ModuleBindings
-  allowPromises?: boolean
-  requireImmutable?: boolean
+  specs?: ReadonlySet<string>; bindings?: ModuleBindings; allowPromises?: boolean; requireImmutable?: boolean
+}
+interface ModCtx extends BindingLookupOpts {
+  specs: ReadonlySet<string>; bindings: ModuleBindings; allowed?: ReadonlySet<string>
 }
 interface LocalBindingResult {
-  expr?: ts.Expression
-  imported?: string
-  prop?: { key: string; from: ts.Expression }
-  atNode?: ts.Node
-  scope?: ts.Node
+  expr?: ts.Expression; imported?: string; prop?: { key: string; from: ts.Expression }
+  atNode?: ts.Node; scope?: ts.Node
 }
 
-function isModuleNamespaceExpr(
-  expr: ts.Expression,
-  fromNode: ts.Node,
-  bindings: ModuleBindings,
-  specs: ReadonlySet<string>,
-  allowPromises: boolean,
-  depth = 0,
-): boolean {
+const importedFromPath = (path: string[], allowPromises?: boolean): string | null =>
+  path.length === 1 ? path[0]! : (allowPromises && path.length === 2 && path[0] === "promises" ? path[1]! : null)
+
+function isModuleNamespaceExpr(expr: ts.Expression, fromNode: ts.Node, mod: ModCtx, depth = 0): boolean {
   if (depth > 3) return false
   const u = unwrap(expr)
-  if (isModuleLoad(u, specs)) return true
+  if (isModuleLoad(u, mod.specs)) return true
+  const noProm = { ...mod, allowPromises: false }
   if (ts.isIdentifier(u)) {
-    const local = findLocalBinding(fromNode, u.text, { specs, bindings, allowPromises, requireImmutable: false })
-    if (allowPromises && local?.imported === "promises") return true
+    const local = findLocalBinding(fromNode, u.text, mod)
+    if (mod.allowPromises && local?.imported === "promises") return true
+    if (local?.expr && isModuleNamespaceExpr(local.expr, local.atNode ?? fromNode, mod, depth + 1)) return true
     if (
-      local?.expr
-      && isModuleNamespaceExpr(local.expr, local.atNode ?? fromNode, bindings, specs, allowPromises, depth + 1)
+      !mod.requireImmutable && collectAssignedExprs(fromNode, u.text).some((a) =>
+        a.propPath
+          ? (mod.allowPromises && a.propPath.length === 1 && a.propPath[0] === "promises"
+            && isModuleNamespaceExpr(a.expr, a.atNode, noProm, depth + 1))
+          : isModuleNamespaceExpr(a.expr, a.atNode, mod, depth + 1),
+      )
     ) return true
-    if (
-      collectAssignedExprs(fromNode, u.text)
-        .some((a) => isModuleNamespaceExpr(a.expr, a.atNode, bindings, specs, allowPromises, depth + 1))
-    ) return true
-    return local === undefined && bindings.namespaces.has(u.text)
+    return local === undefined && mod.bindings.namespaces.has(u.text)
   }
-  const m = allowPromises ? memberAccess(u) : null
-  if (m && m.prop === "promises") return isModuleNamespaceExpr(m.obj, fromNode, bindings, specs, false, depth + 1)
-  return false
-}
-
-function findBindingPath(pattern: ts.ObjectBindingPattern, target: string): string[] | null {
-  for (const el of pattern.elements) {
-    const key = el.propertyName ? (propName(el.propertyName) ?? null) : (ts.isIdentifier(el.name) ? el.name.text : null)
-    if (!key) continue
-    if (ts.isIdentifier(el.name) && el.name.text === target) return [key]
-    if (ts.isObjectBindingPattern(el.name)) {
-      const sub = findBindingPath(el.name, target)
-      if (sub) return [key, ...sub]
-    }
-  }
-  return null
+  const m = mod.allowPromises ? memberAccess(u) : null
+  return Boolean(m && m.prop === "promises" && isModuleNamespaceExpr(m.obj, fromNode, noProm, depth + 1))
 }
 
 function findLocalBinding(
@@ -105,8 +86,9 @@ function findLocalBinding(
   const found = resolveLexicalDecl(fromNode, name)
   if (!found) return undefined
   if (found.kind !== "var" || (requireImmutable && found.afterUse)) return {}
+  const isVar = (found.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0
   const isConst = (found.flags & ts.NodeFlags.Const) !== 0
-  if (requireImmutable && !isConst && isReassignedInScope(found.scope, name)) return {}
+  if (requireImmutable && (isVar || (!isConst && isReassignedInScope(found.scope, name)))) return {}
   const { decl, scope } = found
   if (ts.isIdentifier(decl.name)) {
     return decl.initializer ? { expr: unwrap(decl.initializer), atNode: decl, scope } : {}
@@ -115,65 +97,57 @@ function findLocalBinding(
     const path = findBindingPath(decl.name, name)
     if (path) {
       const isNs = specs && (bindings
-        ? isModuleNamespaceExpr(decl.initializer, decl, bindings, specs, allowPromises)
+        ? isModuleNamespaceExpr(decl.initializer, decl, { specs, bindings, allowPromises, requireImmutable })
         : isModuleLoad(decl.initializer, specs))
-      if (isNs) {
-        if (path.length === 1) return { imported: path[0], atNode: decl, scope }
-        if (allowPromises && path.length === 2 && path[0] === "promises") {
-          return { imported: path[1], atNode: decl, scope }
-        }
-      }
+      const imported = isNs ? importedFromPath(path, allowPromises) : null
+      if (imported) return { imported, atNode: decl, scope }
       return { prop: { key: path[path.length - 1]!, from: unwrap(decl.initializer) }, atNode: decl, scope }
     }
   }
   return {}
 }
 
-function resolveBoundMember(
-  expr: ts.Expression,
-  fromNode: ts.Node,
-  bindings: ModuleBindings,
-  specs: ReadonlySet<string>,
-  allowed?: ReadonlySet<string>,
-  allowPromisesSubprop = false,
-  depth = 0,
-): string | null {
+function resolveBoundMember(expr: ts.Expression, fromNode: ts.Node, mod: ModCtx, depth = 0): string | null {
   if (depth > 3) return null
   const u = unwrap(expr)
-  const allow = (n: string) => (!allowed || allowed.has(n) ? n : null)
+  const allow = (n: string) => (!mod.allowed || mod.allowed.has(n) ? n : null)
+  const lookupOpts: ModCtx = { ...mod, requireImmutable: Boolean(mod.requireImmutable) }
   if (ts.isIdentifier(u)) {
-    const local = findLocalBinding(fromNode, u.text, {
-      specs, bindings, allowPromises: allowPromisesSubprop, requireImmutable: false,
-    })
-    if (local?.imported) {
-      const hit = allow(local.imported)
-      if (hit) return hit
-    }
+    const local = findLocalBinding(fromNode, u.text, lookupOpts)
+    const impHit = local?.imported ? allow(local.imported) : null
+    if (impHit) return impHit
     if (local?.expr) {
-      const hit = resolveBoundMember(
-        local.expr, local.atNode ?? fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1,
-      )
+      const hit = resolveBoundMember(local.expr, local.atNode ?? fromNode, mod, depth + 1)
       if (hit) return hit
     }
-    for (const a of collectAssignedExprs(fromNode, u.text)) {
-      const hit = resolveBoundMember(a.expr, a.atNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
-      if (hit) return hit
+    if (!mod.requireImmutable) {
+      for (const a of collectAssignedExprs(fromNode, u.text)) {
+        if (a.propPath) {
+          const isNs = isModuleNamespaceExpr(a.expr, a.atNode, lookupOpts, depth + 1)
+          const imp = isNs ? importedFromPath(a.propPath, mod.allowPromises) : null
+          const hit = imp ? allow(imp) : null
+          if (hit) return hit
+          continue
+        }
+        const hit = resolveBoundMember(a.expr, a.atNode, mod, depth + 1)
+        if (hit) return hit
+      }
     }
-    const direct = local === undefined ? bindings.direct.get(u.text) : undefined
+    const direct = local === undefined ? mod.bindings.direct.get(u.text) : undefined
     return direct ? allow(direct) : null
   }
   const m = memberAccess(u)
-  if (m) return isModuleNamespaceExpr(m.obj, fromNode, bindings, specs, allowPromisesSubprop) ? allow(m.prop) : null
+  if (m) return isModuleNamespaceExpr(m.obj, fromNode, lookupOpts) ? allow(m.prop) : null
   if (
-    ts.isBinaryExpression(u)
+    !mod.requireImmutable && ts.isBinaryExpression(u)
     && (u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
       || u.operatorToken.kind === ts.SyntaxKind.BarBarToken)
   ) {
-    return resolveBoundMember(u.right, fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
-      ?? resolveBoundMember(u.left, fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
+    return resolveBoundMember(u.right, fromNode, mod, depth + 1)
+      ?? resolveBoundMember(u.left, fromNode, mod, depth + 1)
   }
   if (ts.isCallExpression(u) && u.arguments[0] && calleeName(u.expression) === "promisify") {
-    return resolveBoundMember(u.arguments[0], fromNode, bindings, specs, allowed, allowPromisesSubprop, depth + 1)
+    return resolveBoundMember(u.arguments[0], fromNode, mod, depth + 1)
   }
   return null
 }
@@ -416,7 +390,9 @@ function openCallChecksFstatIsFile(
     if (!ts.isCallExpression(n)) return
     const start = n.getStart(sf)
     if (start <= openCall.end) return
-    const fsCallee = resolveBoundMember(n.expression, n, bindings, FS_SPECS, undefined, true)
+    const fsCallee = resolveBoundMember(n.expression, n, {
+      bindings, specs: FS_SPECS, allowed: new Set(["fstat", "fstatSync"]), allowPromises: true, requireImmutable: true,
+    })
     const isFdFstat = (fsCallee === "fstat" || fsCallee === "fstatSync")
       && Boolean(n.arguments[0] && isIdent(n.arguments[0], fdVar))
     const isHandleStat = method === "open" && isMemberExpr(n.expression, fdVar, "stat")
@@ -451,11 +427,12 @@ export function inspectTriggersRegularFileIo(relPath: string, source: string): D
   const bindings = collectModuleBindings(sf, FS_SPECS, undefined, FS_NS_EXPORTS)
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "triggers-nofollow-regular-file-io"
-  const trackedFs = new Set([...UNSAFE_TRIGGER_FS, ...OPEN_FS])
+  const allowed = new Set([...UNSAFE_TRIGGER_FS, ...OPEN_FS])
+  const fsMod: ModCtx = { bindings, specs: FS_SPECS, allowed, allowPromises: true }
 
   walkAst(sf, (node) => {
     if (!ts.isCallExpression(node)) return
-    const method = resolveBoundMember(node.expression, node, bindings, FS_SPECS, trackedFs, true)
+    const method = resolveBoundMember(node.expression, node, fsMod)
     if (method && UNSAFE_TRIGGER_FS.has(method)) {
       pushV(violations, relPath, sf, node, rule, `Raw fs.${method}() is forbidden in triggers/.`)
     } else if (method && OPEN_FS.has(method)) {
@@ -483,6 +460,7 @@ export function inspectPrivateFileHelpers(
   const violations: DaemonSecurityViolation[] = []
   const rule: DaemonSecurityRule = "triggers-nofollow-regular-file-io"
 
+  const fsMod: ModCtx = { bindings, specs: FS_SPECS, allowPromises: true }
   for (const fnName of expectedFns) {
     const fn = findFunctionByName(sf, fnName)
     if (!fn) {
@@ -496,7 +474,7 @@ export function inspectPrivateFileHelpers(
     })
     if (
       fnName === "readBoundedRegularFileUtf8" && calls.some((c) => c.name === "readPrivateRegularFile")
-      && !calls.some((c) => resolveBoundMember(c.node.expression, c.node, bindings, FS_SPECS, undefined, true))
+      && !calls.some((c) => resolveBoundMember(c.node.expression, c.node, fsMod))
     ) continue
 
     const openCalls = calls.filter((c) => OPEN_FS.has(c.name))
@@ -719,9 +697,12 @@ export function inspectUserRunnerEnvScrub(
   const rule: DaemonSecurityRule = "user-runner-strict-env-scrub"
   const scrubberList = [...allowedScrubbers].join(" / ")
 
+  const childMod: ModCtx = { bindings: childBindings, specs: CHILD_SPECS, allowed: allowedSpawnKinds }
+  const workerMod: ModCtx = { bindings: workerBindings, specs: WORKER_SPECS, allowed: WORKER_NAMES }
+
   walkAst(sf, (node) => {
     if (!options.workerOnly && ts.isCallExpression(node)) {
-      const kind = resolveBoundMember(node.expression, node, childBindings, CHILD_SPECS, allowedSpawnKinds)
+      const kind = resolveBoundMember(node.expression, node, childMod)
       if (!kind) return
       const optsArg = kind === "exec" || kind === "execSync"
         ? node.arguments[1]
@@ -732,7 +713,7 @@ export function inspectUserRunnerEnvScrub(
         pushV(violations, relPath, sf, node, rule, `${kind}() must scrub env via ${scrubberList}${suffix}.`)
       }
     } else if (ts.isNewExpression(node)) {
-      const worker = resolveBoundMember(node.expression, node, workerBindings, WORKER_SPECS, WORKER_NAMES)
+      const worker = resolveBoundMember(node.expression, node, workerMod)
       const env = extractObjectProp(node.arguments?.[1], node, "env")
       const ok = env && exprUsesScrubber(env.expr, env.atNode, ctx, allowedScrubbers, options.requireRedactPatterns)
       if (worker && !ok) {
@@ -811,6 +792,13 @@ function evalConstNumber(expr: ts.Expression, fromNode: ts.Node, depth = 0): num
   return null
 }
 
+function isThisMaxTimerDelay(expr: ts.Expression): boolean {
+  if (!ts.isCallExpression(expr)) return false
+  const c = unwrap(expr.expression)
+  return ts.isPropertyAccessExpression(c)
+    && c.expression.kind === ts.SyntaxKind.ThisKeyword && c.name.text === "maxTimerDelayMs"
+}
+
 function isClampedDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx, depth = 0): boolean {
   if (depth > 4) return false
   const u = unwrap(expr)
@@ -831,7 +819,7 @@ function isClampedDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx, de
           && !isReassignedInScope(ctx.sf, "MAX_TIMEOUT_MS")
         return (c !== null && c >= 0 && c <= MAX_SAFE_TIMEOUT_MS)
           || unshadowedMax
-          || (ts.isCallExpression(a) && calleeName(a.expression) === "maxTimerDelayMs")
+          || (ctx.sf.fileName === "src/daemon/src/triggers/manager.ts" && isThisMaxTimerDelay(a))
       })
     }
   }
@@ -843,6 +831,7 @@ function resolveDelayIdentRisk(id: ts.Identifier, fromNode: ts.Node, ctx: ScanCt
   const local = findLocalBinding(fromNode, id.text)
   if (local?.expr) return findUnclampedArithRisk(local.expr, local.atNode ?? fromNode, ctx, depth + 1)
   for (const a of collectAssignedExprs(fromNode, id.text)) {
+    if (a.propPath) continue
     if (
       a.op === ts.SyntaxKind.PlusEqualsToken
       || a.op === ts.SyntaxKind.AsteriskEqualsToken
@@ -916,7 +905,12 @@ function isConfigLongDelay(expr: ts.Expression, fromNode: ts.Node, ctx: ScanCtx,
     if (local?.expr && isConfigLongDelay(local.expr, local.atNode ?? fromNode, ctx, depth + 1)) return true
     const p = local?.prop
     if (p && LONG_DELAY_PROP_RE.test(p.key) && CONFIG_RECEIVER_RE.test(p.from.getText(ctx.sf))) return true
-    return collectAssignedExprs(fromNode, u.text).some((a) => isConfigLongDelay(a.expr, a.atNode, ctx, depth + 1))
+    return collectAssignedExprs(fromNode, u.text).some((a) =>
+      a.propPath
+        ? LONG_DELAY_PROP_RE.test(a.propPath[a.propPath.length - 1]!)
+          && CONFIG_RECEIVER_RE.test(a.expr.getText(ctx.sf))
+        : isConfigLongDelay(a.expr, a.atNode, ctx, depth + 1),
+    )
   }
   if (ts.isBinaryExpression(u)) {
     const op = u.operatorToken.kind

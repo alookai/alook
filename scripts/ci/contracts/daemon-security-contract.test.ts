@@ -1155,5 +1155,72 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2g-io.ts", badR2gIo).map((v) => v.line),
     ).toEqual([6])
+
+    // R2h P1-1..P1-3 + P2-1..P2-2: never trust var in trust-list lookups, immutable fstatSync resolution,
+    // destructured var/assignment in collectAssignedExprs, manager-only this.maxTimerDelayMs, type-only import alias
+    const badR2hEnv = `
+      import * as cp from "node:child_process"
+      export function run(cmd: string, ok: boolean) {
+        if (ok) { var env = scrubStrictChildEnv() }
+        cp.spawn(cmd, [], { env })
+        var mk = () => scrubStrictChildEnv()
+        cp.spawn(cmd, [], { env: mk() })
+        let sp: (...args: unknown[]) => void = () => {}
+        ;({ spawn: sp } = cp as unknown as { spawn: (...args: unknown[]) => void })
+        sp(cmd, [], { env: process.env })
+        var sp2: (...args: unknown[]) => void = () => {}
+        var { spawn: sp2 } = cp as unknown as { spawn: (...args: unknown[]) => void }
+        sp2(cmd, [], { env: process.env })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-r2h-env.ts", badR2hEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([5, 7, 10, 13])
+
+    const badR2hIo = `
+      import * as fs from "node:fs"
+      export function run(p: string, fake: { fstatSync(n: number): { isFile(): boolean } }) {
+        const fd1 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        let f = fs.fstatSync
+        f = fake.fstatSync
+        if (!f(fd1).isFile()) return null
+        const fd2 = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
+        if (!(fake.fstatSync ?? fs.fstatSync)(fd2).isFile()) return null
+        return [fd1, fd2]
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2h-io.ts", badR2hIo).map((v) => v.line),
+    ).toEqual([4, 8])
+
+    const badR2hTimers = `
+      const maxTimerDelayMs = () => 30 * 86_400_000
+      export function arm(config: { retentionMs: number }, ok: boolean) {
+        var d = 30 * 86_400_000
+        if (ok) { var d = 1_000 }
+        setTimeout(() => {}, d)
+        let d2 = 1_000
+        ;({ retentionMs: d2 } = config)
+        setTimeout(() => {}, d2)
+        setTimeout(() => {}, Math.min(30 * 86_400_000, maxTimerDelayMs()))
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2h-timers.ts", badR2hTimers).map((v) => v.line),
+    ).toEqual([6, 9, 10])
+
+    const okTypeOnlyAlias = `
+      import type { Foo as clampTimeoutMs } from "./types.js"
+      import { clampTimeoutMs as realClamp } from "../util/security.js"
+      export type T = clampTimeoutMs
+      export function ok(config: { retentionMs: number }) {
+        void realClamp
+        setTimeout(() => {}, clampTimeoutMs(config.retentionMs))
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/ok-r2h-type-alias.ts", okTypeOnlyAlias),
+    ).toEqual([])
   })
 })
