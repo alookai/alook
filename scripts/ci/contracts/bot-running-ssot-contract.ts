@@ -1,15 +1,8 @@
 import ts from "typescript"
 import {
-  compareCodePoint,
-  enclosingFn,
-  isProductionSourcePath,
-  lineOf,
-  memberAccess,
-  propName,
-  scriptKindFor,
-  strLit,
-  unwrap,
-  walkRepoFiles,
+  collectAssignedExprs, compareCodePoint, enclosingFn, findBindingPath, isIdent, isMemberExpr,
+  isProductionSourcePath, lineOf, memberAccess, propName, resolveLexicalDecl, scriptKindFor,
+  strLit, unwrap, walkRepoFiles,
 } from "./ast-scan-helpers"
 
 export type BotRunningSsotAllowlistEntry = {
@@ -20,320 +13,378 @@ export type BotRunningSsotAllowlistEntry = {
 }
 
 /**
- * Minimal explicit allowlist for direct `OwnedBotRuntimeEntry.state` reads in
- * `src/web/src`. Every other site must derive aggregate bot running status via
- * `deriveBotRuntimeState` (or `runtimeSuppressesBotActivity`) so working
- * parallel clones are never dropped when the main session is idle.
+ * Minimal allowlist for direct `OwnedBotRuntimeEntry.state` reads in `src/web/src`.
+ * Every other site must derive aggregate running status via `deriveBotRuntimeState`
+ * (or `runtimeSuppressesBotActivity`) so active parallel clones are never dropped.
  */
 export const BOT_RUNNING_SSOT_ALLOWLIST: readonly BotRunningSsotAllowlistEntry[] = [
   {
     file: "src/web/src/lib/community/bots/bot-activity-status.ts",
     fn: "deriveBotRuntimeState",
     maxCount: 1,
-    reason:
-      "SSOT aggregate derivation: combines mainWorking with hasWorkingOwnedBotClone "
-      + "and scopes canStop to main session only.",
+    reason: "SSOT aggregate derivation combining mainWorking with hasWorkingOwnedBotClone (main-only canStop).",
   },
   {
     file: "src/web/src/lib/community/bots/bot-activity-status.ts",
     fn: "runtimeSuppressesBotActivity",
     maxCount: 1,
-    reason:
-      "Paired SSOT suppression helper: checks entry.state === 'idle' only together "
-      + "with !hasWorkingOwnedBotClone.",
+    reason: "Paired SSOT suppression helper pairing entry.state === 'idle' with !hasWorkingOwnedBotClone.",
   },
   {
     file: "src/web/src/lib/community/rail/active-sessions-model.ts",
     fn: "buildActiveSessionsSnapshot",
     maxCount: 1,
-    reason:
-      "Active Sessions Combo Live counter counts the main session (+1) separately "
-      + "from individual working clone tasks.",
+    reason: "Active Sessions Combo Live counter counts main (+1) separately from working clone tasks.",
   },
   {
     file: "src/web/src/components/community/social/profile-card.tsx",
     fn: "ProfileCardContent",
     maxCount: 1,
-    reason:
-      "Clears interruptPending once main session is no longer working, because "
-      + "agent:interrupt stops only the main session while clones may keep running.",
+    reason: "Clears interruptPending once main stops working (agent:interrupt stops only main, not clones).",
   },
 ] as const
 
 const EQUALITY_OPS = new Set<ts.SyntaxKind>([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken,
 ])
+const BRANCH_OPS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken,
+])
+const ITER_METHODS = new Set(["forEach", "map", "filter", "some", "every", "find", "findIndex", "flatMap"])
+const MAP_TYPES = new Set(["Map", "ReadonlyMap"])
 
-const RUNTIME_SOURCE_CALLS = new Set(["useCanonicalOwnedBotRuntime"])
-const RUNTIME_TYPE_NAME = "OwnedBotRuntimeEntry"
-const RUNTIME_MAP_PROP = "botRuntimeById"
+export type BotRunningSsotSite = { file: string; line: number; fn: string; snippet: string }
+type StateKind = "owned" | "generic" | null
+type LexicalDecl = NonNullable<ReturnType<typeof resolveLexicalDecl>>
 
-export type BotRunningSsotSite = {
-  file: string
-  line: number
-  fn: string
-  snippet: string
-}
+const isWebProdTs = (rel: string): boolean =>
+  rel.startsWith("src/web/src/") && /\.(?:ts|tsx)$/.test(rel) && isProductionSourcePath(rel)
+const mergeKind = (a: StateKind, b: StateKind): StateKind =>
+  a === "owned" || b === "owned" ? "owned" : a ?? b
+const isForbiddenLiteral = (lit: string, kind: Exclude<StateKind, null>): boolean =>
+  lit === "working" || (lit === "idle" && kind === "owned")
 
-const isWebProductionTsFile = (rel: string): boolean =>
-  rel.startsWith("src/web/src/")
-  && /\.(?:ts|tsx)$/.test(rel)
-  && isProductionSourcePath(rel)
-
-function typeNodeReferencesOwnedRuntime(node: ts.TypeNode | undefined): boolean {
+function typeReferences(node: ts.TypeNode | undefined, target: string, insideMap = false): boolean {
   if (!node) return false
   let found = false
-  const walk = (cur: ts.Node) => {
+  const walk = (cur: ts.Node, inMap: boolean) => {
     if (found) return
     if (ts.isTypeReferenceNode(cur) && ts.isIdentifier(cur.typeName)) {
-      if (cur.typeName.text === RUNTIME_TYPE_NAME) {
+      if (cur.typeName.text === target && inMap === insideMap) {
         found = true
         return
       }
+      if (MAP_TYPES.has(cur.typeName.text)) {
+        cur.typeArguments?.forEach((arg) => walk(arg, true))
+        return
+      }
     }
-    ts.forEachChild(cur, walk)
+    ts.forEachChild(cur, (child) => walk(child, inMap))
   }
-  walk(node)
+  walk(node, false)
   return found
 }
 
-function isRuntimeMapLookup(expr: ts.Expression): boolean {
+function expandBranches(expr: ts.Expression): ts.Expression[] {
   const u = unwrap(expr)
-  if (ts.isCallExpression(u)) {
-    const callee = unwrap(u.expression)
-    if (ts.isIdentifier(callee) && RUNTIME_SOURCE_CALLS.has(callee.text)) return true
-    const m = memberAccess(callee)
-    if (m && (m.prop === "get" || m.prop === "values")) {
-      const recv = unwrap(m.obj)
-      if (ts.isIdentifier(recv) && recv.text === RUNTIME_MAP_PROP) return true
-      const rm = memberAccess(recv)
-      if (rm?.prop === RUNTIME_MAP_PROP) return true
-    }
+  if (ts.isConditionalExpression(u)) return [...expandBranches(u.whenTrue), ...expandBranches(u.whenFalse)]
+  if (ts.isBinaryExpression(u) && BRANCH_OPS.has(u.operatorToken.kind)) {
+    return [...expandBranches(u.left), ...expandBranches(u.right)]
   }
-  return false
+  return [u]
 }
 
-function isOwnedRuntimeExpr(
-  expr: ts.Expression,
-  runtimeVars: ReadonlySet<string>,
-): boolean {
-  const u = unwrap(expr)
-  if (ts.isIdentifier(u)) return runtimeVars.has(u.text)
-  if (isRuntimeMapLookup(u)) return true
-  if (ts.isConditionalExpression(u)) {
-    return isOwnedRuntimeExpr(u.whenTrue, runtimeVars)
-      || isOwnedRuntimeExpr(u.whenFalse, runtimeVars)
+function selectorReturns(call: ts.CallExpression): ts.Expression[] {
+  const arg = isIdent(call.expression, "useCommunityWsSelector")
+    ? (call.arguments[1] ?? call.arguments[0])
+    : undefined
+  const fn = arg ? unwrap(arg) : null
+  if (!fn || (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn))) return []
+  if (!ts.isBlock(fn.body)) return [unwrap(fn.body)]
+  const out: ts.Expression[] = []
+  const walk = (n: ts.Node) => {
+    if (ts.isFunctionLike(n)) return
+    if (ts.isReturnStatement(n) && n.expression) out.push(unwrap(n.expression))
+    ts.forEachChild(n, walk)
   }
-  if (ts.isBinaryExpression(u)) {
-    return isOwnedRuntimeExpr(u.left, runtimeVars)
-      || isOwnedRuntimeExpr(u.right, runtimeVars)
-  }
-  return false
+  ts.forEachChild(fn.body, walk)
+  return out
 }
 
-function collectRuntimeBindings(sf: ts.SourceFile): {
-  runtimeVars: Set<string>
-  stateAliasVars: Set<string>
-  ownedStateAliasVars: Set<string>
-} {
-  const runtimeVars = new Set<string>()
-  const stateAliasVars = new Set<string>()
-  const ownedStateAliasVars = new Set<string>()
+function tupleElementsAt(decl: ts.VariableDeclaration, name: string): ts.Expression[] {
+  if (!ts.isArrayBindingPattern(decl.name) || !decl.initializer) return []
+  const idx = decl.name.elements.findIndex(
+    (el) => !ts.isOmittedExpression(el) && ts.isIdentifier(el.name) && el.name.text === name,
+  )
+  if (idx < 0) return []
+  const init = unwrap(decl.initializer)
+  const sources = ts.isCallExpression(init) ? selectorReturns(init) : [init]
+  return sources.flatMap(expandBranches).flatMap((b) => {
+    if (!ts.isArrayLiteralExpression(b) || idx >= b.elements.length) return []
+    const el = b.elements[idx]!
+    return ts.isSpreadElement(el) ? [] : [unwrap(el)]
+  })
+}
 
-  const recordObjectDestructure = (
-    pattern: ts.ObjectBindingPattern,
-    fromOwnedRuntime: boolean,
-  ) => {
-    for (const el of pattern.elements) {
-      if (!ts.isIdentifier(el.name)) continue
-      const key = el.propertyName ? propName(el.propertyName) : el.name.text
-      if (key === "state") {
-        stateAliasVars.add(el.name.text)
-        if (fromOwnedRuntime) ownedStateAliasVars.add(el.name.text)
-      }
-      if (key === "entry" && fromOwnedRuntime) {
-        runtimeVars.add(el.name.text)
+function withLexicalDecl<T>(
+  id: ts.Identifier, tag: string, seen: Set<string>, empty: T, resolve: (decl: LexicalDecl) => T,
+): T {
+  const decl = resolveLexicalDecl(id, id.text)
+  if (!decl) return empty
+  const key = `${tag}:${("decl" in decl ? decl.decl : decl.node).pos}:${id.text}`
+  if (seen.has(key)) return empty
+  seen.add(key)
+  return resolve(decl)
+}
+
+function assignedVarExprs(id: ts.Identifier, tag: string, seen: Set<string>): ts.Expression[] {
+  return withLexicalDecl(id, tag, seen, [] as ts.Expression[], (decl) =>
+    decl.kind !== "var" ? [] : collectAssignedExprs(id, id.text).flatMap((a) => (!a.propPath ? [a.expr] : [])),
+  )
+}
+
+function isOwnedContainerExpr(expr: ts.Expression, seen: Set<string>): boolean {
+  return expandBranches(expr).some((u) =>
+    (ts.isCallExpression(u) && isIdent(u.expression, "useCanonicalOwnedBotRuntime"))
+    || (ts.isIdentifier(u) && assignedVarExprs(u, "ctr", seen).some((e) => isOwnedContainerExpr(e, seen))),
+  )
+}
+
+function isOwnedMapExpr(expr: ts.Expression, seen: Set<string>): boolean {
+  return expandBranches(expr).some((u) => {
+    if (memberAccess(u)?.prop === "botRuntimeById") return true
+    if (ts.isCallExpression(u) && selectorReturns(u).some((r) => isOwnedMapExpr(r, seen))) return true
+    if (!ts.isIdentifier(u)) return false
+    if (u.text === "botRuntimeById") return true
+    return withLexicalDecl(u, "map", seen, false, (decl) => {
+      if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
+        const p = decl.node.parameters.find((x) => ts.isIdentifier(x.name) && x.name.text === u.text)
+        if (p && typeReferences(p.type, "OwnedBotRuntimeEntry", true)) return true
+      } else if (decl.kind === "var" && (
+        typeReferences(decl.decl.type, "OwnedBotRuntimeEntry", true)
+        || tupleElementsAt(decl.decl, u.text).some((e) => isOwnedMapExpr(e, seen))
+      )) return true
+      return collectAssignedExprs(u, u.text).some((a) => !a.propPath && isOwnedMapExpr(a.expr, seen))
+    })
+  })
+}
+
+function isOwnedIterableExpr(expr: ts.Expression, seen: Set<string>): boolean {
+  return expandBranches(expr).some((u) => {
+    if (ts.isCallExpression(u)) {
+      const m = memberAccess(u.expression)
+      if (m?.prop === "values" && isOwnedMapExpr(m.obj, seen)) return true
+      if (isMemberExpr(u.expression, "Array", "from") && u.arguments[0]) {
+        return isOwnedIterableExpr(u.arguments[0], seen)
       }
     }
-  }
-
-  const recordArrayDestructure = (
-    pattern: ts.ArrayBindingPattern,
-    init: ts.Expression,
-  ) => {
-    const u = unwrap(init)
-    if (!ts.isCallExpression(u)) return
-    const firstEl = pattern.elements[0]
-    if (!firstEl || ts.isOmittedExpression(firstEl) || !ts.isIdentifier(firstEl.name)) return
-    const sourceText = u.getText(sf)
-    if (sourceText.includes(`${RUNTIME_MAP_PROP}.get(`)) {
-      runtimeVars.add(firstEl.name.text)
+    if (ts.isArrayLiteralExpression(u)) {
+      return u.elements.some((el) => ts.isSpreadElement(el) && isOwnedIterableExpr(el.expression, seen))
     }
-  }
+    return ts.isIdentifier(u) && assignedVarExprs(u, "iter", seen).some((e) => isOwnedIterableExpr(e, seen))
+  })
+}
 
-  const collect = (node: ts.Node) => {
-    if (ts.isParameter(node)) {
-      const isOwned = typeNodeReferencesOwnedRuntime(node.type)
-      if (ts.isIdentifier(node.name) && isOwned) {
-        runtimeVars.add(node.name.text)
-      } else if (ts.isObjectBindingPattern(node.name) && isOwned) {
-        recordObjectDestructure(node.name, true)
-      }
-    } else if (ts.isVariableDeclaration(node)) {
-      const typedOwned = typeNodeReferencesOwnedRuntime(node.type)
-      const init = node.initializer ? unwrap(node.initializer) : null
-      const initOwned = Boolean(init && isOwnedRuntimeExpr(init, runtimeVars))
-      const fromOwned = typedOwned || initOwned
+function isOwnedCallbackParam(fnNode: ts.Node, paramIndex: number, seen: Set<string>): boolean {
+  if (paramIndex !== 0) return false
+  let cur: ts.Node = fnNode
+  while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent))) cur = cur.parent
+  if (!cur.parent || !ts.isCallExpression(cur.parent) || cur.parent.arguments[0] !== cur) return false
+  const m = memberAccess(cur.parent.expression)
+  return Boolean(m && (
+    (m.prop === "forEach" && isOwnedMapExpr(m.obj, seen))
+    || (ITER_METHODS.has(m.prop) && isOwnedIterableExpr(m.obj, seen))
+  ))
+}
 
-      if (ts.isIdentifier(node.name)) {
-        if (fromOwned) runtimeVars.add(node.name.text)
-        if (init) {
-          const m = memberAccess(init)
-          if (m?.prop === "state") {
-            stateAliasVars.add(node.name.text)
-            if (isOwnedRuntimeExpr(m.obj, runtimeVars)) {
-              ownedStateAliasVars.add(node.name.text)
-            }
+function isOwnedRuntimeExpr(expr: ts.Expression, seen: Set<string>): boolean {
+  return expandBranches(expr).some((u) => {
+    if (ts.isCallExpression(u)) {
+      const m = memberAccess(u.expression)
+      if (m?.prop === "get" && isOwnedMapExpr(m.obj, seen)) return true
+      if (selectorReturns(u).some((r) => isOwnedRuntimeExpr(r, seen))) return true
+    }
+    const m = memberAccess(u)
+    if (m?.prop === "entry" && isOwnedContainerExpr(m.obj, seen)) return true
+    if (!ts.isIdentifier(u)) return false
+    return withLexicalDecl(u, "rt", seen, false, (decl) => {
+      if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
+        const idx = decl.node.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === u.text)
+        if (idx >= 0 && (
+          typeReferences(decl.node.parameters[idx]!.type, "OwnedBotRuntimeEntry")
+          || isOwnedCallbackParam(decl.node, idx, seen)
+        )) return true
+      } else if (decl.kind === "var" && (
+        typeReferences(decl.decl.type, "OwnedBotRuntimeEntry")
+        || (ts.isForOfStatement(decl.scope)
+          && decl.decl.parent === decl.scope.initializer
+          && isOwnedIterableExpr(decl.scope.expression, seen))
+        || tupleElementsAt(decl.decl, u.text).some((e) => isOwnedRuntimeExpr(e, seen))
+      )) return true
+      return collectAssignedExprs(u, u.text).some((a) =>
+        a.propPath
+          ? a.propPath.length === 1 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen)
+          : isOwnedRuntimeExpr(a.expr, seen),
+      )
+    })
+  })
+}
+
+function classifyStateExpr(expr: ts.Expression, seen: Set<string>): StateKind {
+  let result: StateKind = null
+  for (const u of expandBranches(expr)) {
+    const m = memberAccess(u)
+    if (m?.prop === "state") {
+      result = mergeKind(result, isOwnedRuntimeExpr(m.obj, seen) ? "owned" : "generic")
+      continue
+    }
+    if (!ts.isIdentifier(u)) continue
+    result = mergeKind(result, withLexicalDecl<StateKind>(u, "st", seen, null, (decl) => {
+      let kind: StateKind = null
+      if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
+        const fnNode = decl.node
+        fnNode.parameters.forEach((p, idx) => {
+          if (ts.isIdentifier(p.name) && p.name.text === u.text) {
+            if (typeReferences(p.type, "OwnedBotRuntimeState")) kind = mergeKind(kind, "owned")
+            return
+          }
+          const path = findBindingPath(p.name, u.text)
+          if (path?.at(-1) !== "state") return
+          const owned = path.length === 1
+            && (typeReferences(p.type, "OwnedBotRuntimeEntry") || isOwnedCallbackParam(fnNode, idx, seen))
+          kind = mergeKind(kind, owned ? "owned" : "generic")
+        })
+      } else if (decl.kind === "var") {
+        if (ts.isIdentifier(decl.decl.name) && typeReferences(decl.decl.type, "OwnedBotRuntimeState")) {
+          kind = mergeKind(kind, "owned")
+        }
+        if (ts.isForOfStatement(decl.scope) && decl.decl.parent === decl.scope.initializer) {
+          const path = findBindingPath(decl.decl.name, u.text)
+          if (path?.at(-1) === "state") {
+            const owned = path.length === 1 && isOwnedIterableExpr(decl.scope.expression, seen)
+            kind = mergeKind(kind, owned ? "owned" : "generic")
           }
         }
-      } else if (ts.isObjectBindingPattern(node.name)) {
-        const initFromOwned = fromOwned
-          || Boolean(init && isRuntimeMapLookup(init))
-        if (initFromOwned || init) {
-          recordObjectDestructure(node.name, initFromOwned)
-        }
-      } else if (ts.isArrayBindingPattern(node.name) && init) {
-        recordArrayDestructure(node.name, init)
       }
+      for (const a of collectAssignedExprs(u, u.text)) {
+        if (!a.propPath) {
+          kind = mergeKind(kind, classifyStateExpr(a.expr, seen))
+          continue
+        }
+        if (a.propPath.at(-1) !== "state") continue
+        const owned = (a.propPath.length === 1 && isOwnedRuntimeExpr(a.expr, seen))
+          || (a.propPath.length === 2 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen))
+        kind = mergeKind(kind, owned ? "owned" : "generic")
+      }
+      return kind
+    }))
+  }
+  return result
+}
+
+function resolveStrings(expr: ts.Expression, seen: Set<string>): string[] {
+  return expandBranches(expr).flatMap((u) => {
+    const lit = strLit(u)
+    if (lit !== null) return [lit]
+    const m = memberAccess(u)
+    if (m && ts.isIdentifier(m.obj)) {
+      return assignedVarExprs(m.obj, `obj:${m.prop}`, seen).flatMap((val) => {
+        const obj = unwrap(val)
+        return ts.isObjectLiteralExpression(obj)
+          ? obj.properties.flatMap((p) =>
+              ts.isPropertyAssignment(p) && propName(p.name) === m.prop ? resolveStrings(p.initializer, seen) : [],
+            )
+          : []
+      })
     }
-    ts.forEachChild(node, collect)
-  }
-
-  for (let pass = 0; pass < 3; pass += 1) {
-    const before = runtimeVars.size + stateAliasVars.size + ownedStateAliasVars.size
-    ts.forEachChild(sf, collect)
-    if (runtimeVars.size + stateAliasVars.size + ownedStateAliasVars.size === before) break
-  }
-
-  return { runtimeVars, stateAliasVars, ownedStateAliasVars }
+    return ts.isIdentifier(u) ? assignedVarExprs(u, "str", seen).flatMap((e) => resolveStrings(e, seen)) : []
+  })
 }
 
-function classifyStateExpr(
-  expr: ts.Expression,
-  bindings: {
-    runtimeVars: ReadonlySet<string>
-    stateAliasVars: ReadonlySet<string>
-    ownedStateAliasVars: ReadonlySet<string>
-  },
-): "owned" | "generic" | null {
-  const u = unwrap(expr)
-  const m = memberAccess(u)
-  if (m?.prop === "state") {
-    return isOwnedRuntimeExpr(m.obj, bindings.runtimeVars) ? "owned" : "generic"
-  }
-  if (ts.isIdentifier(u)) {
-    if (bindings.ownedStateAliasVars.has(u.text)) return "owned"
-    if (bindings.stateAliasVars.has(u.text)) return "generic"
-  }
-  return null
+function resolveSetStrings(expr: ts.Expression, seen: Set<string>): string[] {
+  return expandBranches(expr).flatMap((u) => {
+    if (ts.isArrayLiteralExpression(u)) {
+      return u.elements.flatMap((el) => (ts.isSpreadElement(el) ? [] : resolveStrings(el, seen)))
+    }
+    if (ts.isNewExpression(u) && isIdent(u.expression, "Set") && u.arguments?.[0]) {
+      return resolveSetStrings(u.arguments[0], seen)
+    }
+    return ts.isIdentifier(u) ? assignedVarExprs(u, "set", seen).flatMap((e) => resolveSetStrings(e, seen)) : []
+  })
 }
 
-function isForbiddenLiteralForKind(
-  literal: string | null,
-  kind: "owned" | "generic",
-): boolean {
-  if (literal === "working") return true
-  if (literal === "idle" && kind === "owned") return true
-  return false
+function resolveRegexes(expr: ts.Expression, seen: Set<string>): RegExp[] {
+  const compile = (pattern: string, flags: string): RegExp[] => {
+    try {
+      return [new RegExp(pattern, flags.replace(/[gy]/g, ""))]
+    } catch {
+      return []
+    }
+  }
+  return expandBranches(expr).flatMap((u) => {
+    if (ts.isRegularExpressionLiteral(u)) {
+      const slash = u.text.lastIndexOf("/")
+      return slash > 0 ? compile(u.text.slice(1, slash), u.text.slice(slash + 1)) : []
+    }
+    if (ts.isNewExpression(u) && isIdent(u.expression, "RegExp") && u.arguments?.[0]) {
+      const flags = (u.arguments[1] ? resolveStrings(u.arguments[1], seen)[0] : "") ?? ""
+      return resolveStrings(u.arguments[0], seen).flatMap((p) => compile(p, flags))
+    }
+    return ts.isIdentifier(u) ? assignedVarExprs(u, "re", seen).flatMap((e) => resolveRegexes(e, seen)) : []
+  })
 }
 
-function extractLiteralSetValues(expr: ts.Expression): string[] {
-  const u = unwrap(expr)
-  if (ts.isArrayLiteralExpression(u)) {
-    return u.elements
-      .map((el) => (ts.isSpreadElement(el) ? null : strLit(el)))
-      .filter((v): v is string => v !== null)
-  }
-  if (
-    ts.isNewExpression(u)
-    && ts.isIdentifier(u.expression)
-    && u.expression.text === "Set"
-    && u.arguments?.[0]
-  ) {
-    return extractLiteralSetValues(u.arguments[0])
-  }
-  return []
-}
-
-export function scanFileDirectBotRuntimeStateChecks(
-  file: string,
-  source: string,
-): BotRunningSsotSite[] {
-  const sf = ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKindFor(file),
-  )
-  const bindings = collectRuntimeBindings(sf)
+export function scanFileDirectBotRuntimeStateChecks(file: string, source: string): BotRunningSsotSite[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
   const sites: BotRunningSsotSite[] = []
-  const recordedNodes = new Set<number>()
-
+  const recorded = new Set<number>()
   const record = (node: ts.Node) => {
     const start = node.getStart(sf)
-    if (recordedNodes.has(start)) return
-    recordedNodes.add(start)
+    if (recorded.has(start)) return
+    recorded.add(start)
     sites.push({
-      file,
-      line: lineOf(sf, node),
-      fn: enclosingFn(node),
+      file, line: lineOf(sf, node), fn: enclosingFn(node),
       snippet: node.getText(sf).replace(/\s+/g, " ").trim(),
     })
+  }
+  const checkPair = (stateExpr: ts.Expression, litExpr: ts.Expression, site: ts.Node) => {
+    const kind = classifyStateExpr(stateExpr, new Set())
+    if (kind && resolveStrings(litExpr, new Set()).some((v) => isForbiddenLiteral(v, kind))) record(site)
   }
 
   const visit = (node: ts.Node) => {
     if (ts.isBinaryExpression(node) && EQUALITY_OPS.has(node.operatorToken.kind)) {
-      const leftKind = classifyStateExpr(node.left, bindings)
-      const rightLit = strLit(node.right)
-      if (leftKind && isForbiddenLiteralForKind(rightLit, leftKind)) {
-        record(node)
-      }
-      const rightKind = classifyStateExpr(node.right, bindings)
-      const leftLit = strLit(node.left)
-      if (rightKind && isForbiddenLiteralForKind(leftLit, rightKind)) {
-        record(node)
-      }
+      checkPair(node.left, node.right, node)
+      checkPair(node.right, node.left, node)
     } else if (ts.isSwitchStatement(node)) {
-      const kind = classifyStateExpr(node.expression, bindings)
+      const kind = classifyStateExpr(node.expression, new Set())
       if (kind) {
         for (const clause of node.caseBlock.clauses) {
-          if (ts.isCaseClause(clause)) {
-            const lit = strLit(clause.expression)
-            if (isForbiddenLiteralForKind(lit, kind)) {
-              record(clause)
-            }
+          if (ts.isCaseClause(clause)
+            && resolveStrings(clause.expression, new Set()).some((v) => isForbiddenLiteral(v, kind))) {
+            record(clause)
           }
         }
       }
-    } else if (ts.isCallExpression(node) && node.arguments.length === 1) {
-      const m = memberAccess(node.expression)
-      if (m && (m.prop === "includes" || m.prop === "has")) {
-        const argKind = classifyStateExpr(node.arguments[0]!, bindings)
-        if (argKind) {
-          const values = extractLiteralSetValues(m.obj)
-          if (values.some((v) => isForbiddenLiteralForKind(v, argKind))) {
-            record(node)
-          }
+    } else if (ts.isCallExpression(node)) {
+      if (isMemberExpr(node.expression, "Object", "is") && node.arguments.length === 2) {
+        checkPair(node.arguments[0]!, node.arguments[1]!, node)
+        checkPair(node.arguments[1]!, node.arguments[0]!, node)
+      } else if (node.arguments.length === 1) {
+        const m = memberAccess(node.expression)
+        const kind = m ? classifyStateExpr(node.arguments[0]!, new Set()) : null
+        if (m && kind) {
+          const hitCollection = (m.prop === "includes" || m.prop === "has")
+            && resolveSetStrings(m.obj, new Set()).some((v) => isForbiddenLiteral(v, kind))
+          const hitRegex = m.prop === "test"
+            && resolveRegexes(m.obj, new Set()).some((r) => r.test("working") || (kind === "owned" && r.test("idle")))
+          if (hitCollection || hitRegex) record(node)
         }
       }
     }
     ts.forEachChild(node, visit)
   }
-
   ts.forEachChild(sf, visit)
   return sites
 }
@@ -341,15 +392,10 @@ export function scanFileDirectBotRuntimeStateChecks(
 export function validateBotRunningSsotContract(
   rootDir: string,
   filesOverride?: Readonly<Record<string, string>>,
-): {
-  scannedFileCount: number
-  observedAllowlisted: Array<{ file: string; fn: string; count: number }>
-  violations: string[]
-} {
+) {
   const entries = filesOverride
     ? Object.entries(filesOverride).map(([file, source]) => ({ file, source }))
-    : walkRepoFiles(rootDir, ["src/web/src"], isWebProductionTsFile)
-
+    : walkRepoFiles(rootDir, ["src/web/src"], isWebProdTs)
   const allowlistByKey = new Map<string, BotRunningSsotAllowlistEntry>(
     BOT_RUNNING_SSOT_ALLOWLIST.map((entry) => [`${entry.file}::${entry.fn}`, entry]),
   )
@@ -357,7 +403,7 @@ export function validateBotRunningSsotContract(
   const violations: string[] = []
 
   for (const { file, source } of entries) {
-    if (!isWebProductionTsFile(file)) continue
+    if (!isWebProdTs(file)) continue
     for (const site of scanFileDirectBotRuntimeStateChecks(file, source)) {
       const key = `${site.file}::${site.fn}`
       const allowed = allowlistByKey.get(key)
@@ -368,21 +414,19 @@ export function validateBotRunningSsotContract(
         )
         continue
       }
-      const nextCount = (observedCounts.get(key) ?? 0) + 1
-      observedCounts.set(key, nextCount)
-      if (nextCount > allowed.maxCount) {
+      const next = (observedCounts.get(key) ?? 0) + 1
+      observedCounts.set(key, next)
+      if (next > allowed.maxCount) {
         violations.push(
           `${site.file}:${site.line} (${site.fn}): allowlisted count exceeded `
-          + `(${nextCount} > ${allowed.maxCount}) for "${site.snippet}"`,
+          + `(${next} > ${allowed.maxCount}) for "${site.snippet}"`,
         )
       }
     }
   }
-
   if (!filesOverride) {
     for (const entry of BOT_RUNNING_SSOT_ALLOWLIST) {
-      const key = `${entry.file}::${entry.fn}`
-      const observed = observedCounts.get(key) ?? 0
+      const observed = observedCounts.get(`${entry.file}::${entry.fn}`) ?? 0
       if (observed < entry.maxCount) {
         violations.push(
           `${entry.file} (${entry.fn}): stale allowlist entry `
@@ -399,9 +443,5 @@ export function validateBotRunningSsotContract(
     })
     .sort((a, b) => compareCodePoint(`${a.file}::${a.fn}`, `${b.file}::${b.fn}`))
 
-  return {
-    scannedFileCount: entries.length,
-    observedAllowlisted,
-    violations: violations.sort(compareCodePoint),
-  }
+  return { scannedFileCount: entries.length, observedAllowlisted, violations: violations.sort(compareCodePoint) }
 }

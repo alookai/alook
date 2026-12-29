@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { compareCodePoint } from "./ast-scan-helpers"
 import {
   BOT_RUNNING_SSOT_ALLOWLIST,
   validateBotRunningSsotContract,
@@ -13,133 +14,215 @@ describe("bot-running-ssot-contract", () => {
     const report = validateBotRunningSsotContract(REPO_ROOT)
     expect(report.scannedFileCount).toBeGreaterThan(200)
     expect(report.violations).toEqual([])
+    const expectedAllowlist = [
+      {
+        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
+        fn: "deriveBotRuntimeState",
+        maxCount: 1,
+      },
+      {
+        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
+        fn: "runtimeSuppressesBotActivity",
+        maxCount: 1,
+      },
+      {
+        file: "src/web/src/lib/community/rail/active-sessions-model.ts",
+        fn: "buildActiveSessionsSnapshot",
+        maxCount: 1,
+      },
+      {
+        file: "src/web/src/components/community/social/profile-card.tsx",
+        fn: "ProfileCardContent",
+        maxCount: 1,
+      },
+    ]
     expect(
       BOT_RUNNING_SSOT_ALLOWLIST.map(({ file, fn, maxCount }) => ({ file, fn, maxCount })),
-    ).toEqual([
-      {
-        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
-        fn: "deriveBotRuntimeState",
-        maxCount: 1,
-      },
-      {
-        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
-        fn: "runtimeSuppressesBotActivity",
-        maxCount: 1,
-      },
-      {
-        file: "src/web/src/lib/community/rail/active-sessions-model.ts",
-        fn: "buildActiveSessionsSnapshot",
-        maxCount: 1,
-      },
-      {
-        file: "src/web/src/components/community/social/profile-card.tsx",
-        fn: "ProfileCardContent",
-        maxCount: 1,
-      },
-    ])
-    expect(report.observedAllowlisted).toEqual([
-      {
-        file: "src/web/src/components/community/social/profile-card.tsx",
-        fn: "ProfileCardContent",
-        count: 1,
-      },
-      {
-        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
-        fn: "deriveBotRuntimeState",
-        count: 1,
-      },
-      {
-        file: "src/web/src/lib/community/bots/bot-activity-status.ts",
-        fn: "runtimeSuppressesBotActivity",
-        count: 1,
-      },
-      {
-        file: "src/web/src/lib/community/rail/active-sessions-model.ts",
-        fn: "buildActiveSessionsSnapshot",
-        count: 1,
-      },
-    ])
+    ).toEqual(expectedAllowlist)
+    expect(report.observedAllowlisted).toEqual(
+      expectedAllowlist
+        .map(({ file, fn, maxCount }) => ({ file, fn, count: maxCount }))
+        .sort((a, b) => compareCodePoint(`${a.file}::${a.fn}`, `${b.file}::${b.fn}`)),
+    )
   })
 
-  it("rejects direct .state ===/!== 'working' checks in non-allowlisted files", () => {
+  it("rejects direct, aliased, reassigned, nested, and callback-destructured 'working' checks", () => {
     const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
-      "src/web/src/hooks/community/bypass-eq.ts":
-        'export const isWorking = (ownedRuntime: { state: string }) => ownedRuntime.state === "working"',
-      "src/web/src/hooks/community/bypass-neq.ts":
-        'export const isIdle = (entry?: { state: string }) => entry?.state !== "working"',
-      "src/web/src/hooks/community/bypass-rev.ts":
-        'export const rev = (runtime: { state: string }) => "working" === runtime["state"]',
-      "src/web/src/hooks/community/bypass-loose.ts":
-        'export const loose = (runtime: { state: string }) => runtime.state == "working"',
+      "src/web/src/hooks/community/b-eq.ts":
+        'export const f = (ownedRuntime: { state: string }) => ownedRuntime.state === "working"',
+      "src/web/src/hooks/community/b-neq.ts":
+        'export const f = (entry?: { state: string }) => entry?.state !== "working"',
+      "src/web/src/hooks/community/b-rev.ts":
+        'export const f = (runtime: { state: string }) => "working" === runtime["state"]',
+      "src/web/src/hooks/community/b-loose.ts":
+        'export const f = (runtime: { state: string }) => runtime.state == "working"',
+      "src/web/src/hooks/community/b-nullish.ts": [
+        "export function f(rt?: { state: string }) {",
+        '  const s = rt?.state ?? "idle"',
+        '  return s === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-ternary.ts": [
+        "export function f(rt?: { state: string }) {",
+        '  const s = rt ? rt.state : "offline"',
+        '  return s === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-reassign.ts": [
+        "export function f(rt: { state: string }) {",
+        '  let s = "idle"',
+        "  s = rt.state",
+        '  return s === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-twohop.ts": [
+        "export function f(rt: { state: string }) {",
+        "  const s1 = rt.state",
+        "  const s2 = s1",
+        '  return s2 === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-nested.ts": [
+        "export function f(wrap: { rt: { state: string } }) {",
+        "  const { rt: { state } } = wrap",
+        '  return state === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-cb-untyped.ts": [
+        "export function f(bots: Array<{ state: string }>) {",
+        '  return bots.some(({ state }) => state === "working")',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-cb-inline-type.ts":
+        'export const f = ({ state }: { state: string }) => state === "working"',
     })
     for (const file of [
-      "bypass-eq.ts",
-      "bypass-neq.ts",
-      "bypass-rev.ts",
-      "bypass-loose.ts",
+      "b-eq.ts",
+      "b-neq.ts",
+      "b-rev.ts",
+      "b-loose.ts",
+      "b-nullish.ts",
+      "b-ternary.ts",
+      "b-reassign.ts",
+      "b-twohop.ts",
+      "b-nested.ts",
+      "b-cb-untyped.ts",
+      "b-cb-inline-type.ts",
     ]) {
       expect(has(violations, file), file).toBe(true)
     }
   })
 
-  it("rejects destructured, aliased, switch, Set/Array, and OwnedBotRuntimeEntry idle bypasses", () => {
+  it("rejects hoisted constants, Set/Array collections, switch, RegExp.test, and Object.is bypasses", () => {
     const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
-      "src/web/src/hooks/community/b-destructure.ts": [
-        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
-        "export function check(runtime: OwnedBotRuntimeEntry) {",
-        "  const { state } = runtime",
-        '  return state === "working"',
-        "}",
+      "src/web/src/hooks/community/b-hoisted-set.ts": [
+        'const ACTIVE = new Set(["working"])',
+        "export const f = (rt: { state: string }) => ACTIVE.has(rt.state)",
       ].join("\n"),
-      "src/web/src/hooks/community/b-param-destructure.ts": [
-        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
-        'export const check = ({ state }: OwnedBotRuntimeEntry) => state !== "working"',
+      "src/web/src/hooks/community/b-hoisted-arr.ts": [
+        'const ACTIVE = ["working"] as const',
+        "export const f = (rt: { state: string }) => ACTIVE.includes(rt.state)",
       ].join("\n"),
-      "src/web/src/hooks/community/b-alias.ts": [
-        "export function check(botRuntimeById: ReadonlyMap<string, { state: string }>, id: string) {",
-        "  const entry = botRuntimeById.get(id)",
-        "  const s = entry?.state",
-        '  return s === "working"',
-        "}",
+      "src/web/src/hooks/community/b-hoisted-str.ts": [
+        'const WORKING = "working"',
+        "export const f = (rt: { state: string }) => rt.state === WORKING",
       ].join("\n"),
+      "src/web/src/hooks/community/b-regex-lit.ts":
+        "export const f = (rt: { state: string }) => /^working$/.test(rt.state)",
+      "src/web/src/hooks/community/b-regex-const.ts": [
+        'const RE = new RegExp("^working$")',
+        "export const f = (rt: { state: string }) => RE.test(rt.state)",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-object-is.ts":
+        'export const f = (rt: { state: string }) => Object.is(rt.state, "working")',
       "src/web/src/hooks/community/b-switch.ts": [
-        "export function check(runtime: { state: string }) {",
-        "  switch (runtime.state) {",
+        "export function f(rt: { state: string }) {",
+        "  switch (rt.state) {",
         '    case "working": return true',
         "    default: return false",
         "  }",
         "}",
       ].join("\n"),
-      "src/web/src/hooks/community/b-includes.ts": [
-        "export function check(runtime: { state: string }) {",
-        '  return ["working"].includes(runtime.state)',
+    })
+    for (const file of [
+      "b-hoisted-set.ts",
+      "b-hoisted-arr.ts",
+      "b-hoisted-str.ts",
+      "b-regex-lit.ts",
+      "b-regex-const.ts",
+      "b-object-is.ts",
+      "b-switch.ts",
+    ]) {
+      expect(has(violations, file), file).toBe(true)
+    }
+  })
+
+  it("tracks OwnedBotRuntimeEntry/State provenance across selectors, hooks, and Map iteration for idle checks", () => {
+    const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
+      "src/web/src/hooks/community/p-single-sel.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const rt = useCommunityWsSelector(ws, (s) => s.botRuntimeById.get(id))",
+        '  return rt?.state !== "idle"',
         "}",
       ].join("\n"),
-      "src/web/src/hooks/community/b-set.ts": [
-        "export function check(entry: { state: string }) {",
-        '  return new Set(["working"]).has(entry.state)',
+      "src/web/src/hooks/community/p-tuple-idx1.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const [hydrated, rt] = useCommunityWsSelector(",
+        "    ws, (s) => [s.botRuntimeHydrated, s.botRuntimeById.get(id)] as const,",
+        "  )",
+        '  return hydrated && rt?.state !== "idle"',
         "}",
       ].join("\n"),
-      "src/web/src/hooks/community/b-owned-idle.ts": [
+      "src/web/src/hooks/community/p-hook-container.ts": [
+        "export function f(id: string) {",
+        "  const owned = useCanonicalOwnedBotRuntime(id)",
+        '  return owned.entry?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-for-of.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        "  for (const rt of botRuntimeById.values()) {",
+        '    if (rt.state !== "idle") return true',
+        "  }",
+        "  return false",
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-for-each.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        "  let busy = false",
+        '  botRuntimeById.forEach((rt) => { if (rt.state !== "idle") busy = true })',
+        "  return busy",
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-map-alias.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const map = useCommunityWsSelector(ws, (s) => s.botRuntimeById)",
+        '  return map.get(id)?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-state-type.ts": [
+        'import type { OwnedBotRuntimeState } from "@alook/shared"',
+        'export const f = (state: OwnedBotRuntimeState) => state !== "idle"',
+      ].join("\n"),
+      "src/web/src/hooks/community/p-owned-switch.ts": [
         'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
-        'export const check = (entry: OwnedBotRuntimeEntry) => entry.state !== "idle"',
-      ].join("\n"),
-      "src/web/src/hooks/community/b-map-idle.ts": [
-        "export function check(state: { botRuntimeById: ReadonlyMap<string, { state: string }> }, id: string) {",
-        "  const rt = state.botRuntimeById.get(id)",
-        '  return Boolean(rt && rt.state !== "idle")',
+        "export function f(entry: OwnedBotRuntimeEntry) {",
+        "  switch (entry.state) {",
+        '    case "idle": return false',
+        "    default: return true",
+        "  }",
         "}",
       ].join("\n"),
     })
     for (const file of [
-      "b-destructure.ts",
-      "b-param-destructure.ts",
-      "b-alias.ts",
-      "b-switch.ts",
-      "b-includes.ts",
-      "b-set.ts",
-      "b-owned-idle.ts",
-      "b-map-idle.ts",
+      "p-single-sel.ts",
+      "p-tuple-idx1.ts",
+      "p-hook-container.ts",
+      "p-for-of.ts",
+      "p-for-each.ts",
+      "p-map-alias.ts",
+      "p-state-type.ts",
+      "p-owned-switch.ts",
     ]) {
       expect(has(violations, file), file).toBe(true)
     }
@@ -163,10 +246,19 @@ describe("bot-running-ssot-contract", () => {
     expect(has(violations, "(helperBypass)")).toBe(true)
   })
 
-  it("allows clone-level task.status checks, SSOT calls, demo literals, and unrelated state machines", () => {
+  it("preserves per-function lexical scope and allows clone status, SSOT calls, and unrelated idle checks", () => {
     const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
-      "src/web/src/hooks/community/ok-consumer.ts": [
+      "src/web/src/hooks/community/ok-lexical-isolation.ts": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
         'import { deriveBotRuntimeState } from "@/lib/community/bots/bot-activity-status"',
+        "export function readOnlyRuntime(rt: OwnedBotRuntimeEntry) {",
+        "  const { state } = rt",
+        "  return state",
+        "}",
+        "export function unrelatedFetchStatus(q: { fetchStatus: string }) {",
+        "  const state = q.fetchStatus",
+        '  return state === "idle"',
+        "}",
         'export const cloneBusy = (task: { status: string }) => task.status === "working"',
         'export const fixture = { online: true, state: "working", clones: [] }',
         'export const uploadIdle = (upload: { state: string }) => upload.state === "idle"',
