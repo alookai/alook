@@ -4828,6 +4828,16 @@
     ],
     "reason": "Static shell wrapper delegates visual output to the original InviteAcceptClient via InviteShellClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
   },
+  "src/web/src/app/contact/contact-handle-row.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--contact",
+        "region": "Founder Alook handle copy row with copy feedback on the /contact page"
+      }
+    ],
+    "reason": "Mounted directly inside ContactPage for copying Gus's Alook account handle."
+  },
   "src/web/src/app/contact/page.tsx": {
     "kind": "composition",
     "examples": [
