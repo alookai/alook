@@ -773,7 +773,10 @@ describe("OpenArtifactSheet", () => {
   it("emits page.open ok on iframe load and timeout on 6s reveal fallback", async () => {
     resetAnalyticsFoundationForTests()
     const sendBeacon = stubSendBeacon()
-    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }))
     vi.spyOn(apiClient, "apiFetch").mockResolvedValue(viewerTokenFixture("sig-open", { staticDirect: true }))
 
     startPageOpenTimer(samplePage)
@@ -812,7 +815,10 @@ describe("OpenArtifactSheet", () => {
   it("re-emits page.open across A -> B(unloaded) -> A and close/reopen, and emits error on token failure", async () => {
     resetAnalyticsFoundationForTests()
     const sendBeacon = stubSendBeacon()
-    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }))
     const apiSpy = vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
       const id = String(url).includes("pg_b") ? "b" : "a"
       return viewerTokenFixture(id, { staticDirect: true })
@@ -858,7 +864,10 @@ describe("OpenArtifactSheet", () => {
   it("starts page.open synchronously on OpenArtifactCard click so child mount emits cold ui.span.fetch and ui.span.ui_paint", async () => {
     resetAnalyticsFoundationForTests()
     const sendBeacon = stubSendBeacon()
-    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => { cb(0); return 1 }))
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      cb(0)
+      return 1
+    }))
     vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url) => {
       const id = String(url).includes("pg_card_b") ? "card-b" : "card-a"
       return viewerTokenFixture(id, { staticDirect: true })
@@ -901,7 +910,10 @@ describe("OpenArtifactSheet", () => {
     // Clicking page B while page A is mounted preserves page B's timer (page A cleanup must not cancel it).
     sendBeacon.mockClear()
     fireEvent.click(screen.getByTestId(tid.openArtifactCard(pageB.id)))
-    await waitFor(() => expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).src).toContain("/card-b/"))
+    await waitFor(() => {
+      const iframe = screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement
+      expect(iframe.src).toContain("/card-b/")
+    })
     fireEvent.load(screen.getByTestId(tid.openArtifactFrame))
     flushAnalyticsEvents()
     const secondEvents = await readBeaconEvents(sendBeacon)
