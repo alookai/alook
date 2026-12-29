@@ -192,7 +192,7 @@ export function spawnAgentSession(
       first,
       resumeSessionId: sessionId,
       canRecoverResetRequired: sessionId !== undefined
-        && (host.opts.timeline !== undefined || base.config?.sessionId !== sessionId),
+        && (host.opts.timeline?.resolveResumeSession !== undefined || base.config?.sessionId !== sessionId),
     });
 
   const attach = (session: DaemonAgentSession) => {

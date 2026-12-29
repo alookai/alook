@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { ProviderQuotaObservation, QuotaLimit } from "../../contract.js";
 import {
   DiscoveryProcessError,
@@ -17,7 +17,7 @@ import {
 } from "../../internal/quota-reader.js";
 import { asRecord, readEnvCaseInsensitive } from "../../internal/utils.js";
 import { scrubbedProbeEnv, type ProbeDeps } from "../../internal/probe.js";
-import { agyAppDataDir } from "./execution.js";
+import { agyAppDataDir, agyConfiguredGeminiDir, agyStateHome } from "./execution.js";
 import { agySpawnSpec } from "./probe.js";
 
 const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
@@ -194,15 +194,6 @@ export function parseAgyQuota(value: unknown, sourceEpoch: string): ProviderQuot
   return quotaObservation(sourceEpoch, undefined, collected.map((entry) => entry.limit));
 }
 
-function agyGeminiRoot(env: NodeJS.ProcessEnv, home: string, cwd: string): string {
-  const rawGeminiHome = readEnvCaseInsensitive(env, "GEMINI_HOME")
-    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
-    || readEnvCaseInsensitive(env, "GEMINI_DIR");
-  return rawGeminiHome
-    ? resolve(cwd, rawGeminiHome.replace(/^~(?=[/\\]|$)/, home))
-    : join(home, ".gemini");
-}
-
 async function isAgyGatewayEnabled(
   geminiRoot: string,
   options: QuotaReadOptions & DiscoveryProcessDependencies,
@@ -265,7 +256,7 @@ export async function readAgyQuota(
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
   const cwd = options.cwd ?? process.cwd();
-  const geminiRoot = agyGeminiRoot(env, home, cwd);
+  const geminiRoot = agyStateHome(env, cwd, home);
   const rawAppDataDir = readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR");
   const appDataDir = agyAppDataDir(env);
   const scopeKey = agyScopeKey(geminiRoot, appDataDir, options.accountKey);
@@ -282,11 +273,7 @@ export async function readAgyQuota(
   }
 
   const spec = agySpawnSpec(options.command, { ...options.probeDeps, homeDir: home }, options.platform);
-  const hasExplicitGemini = Boolean(
-    readEnvCaseInsensitive(env, "GEMINI_HOME")
-    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
-    || readEnvCaseInsensitive(env, "GEMINI_DIR"),
-  );
+  const hasExplicitGemini = Boolean(agyConfiguredGeminiDir(env));
   const isolatedGeminiArgs = hasExplicitGemini || rawAppDataDir
     ? ["--gemini_dir", geminiRoot, "--app_data_dir", appDataDir]
     : [];

@@ -23,6 +23,7 @@ import { probeCommandVersionAsync, resolveSpawnSpec, scrubbedProbeEnv, type Prob
 import { asRecord, readEnvCaseInsensitive } from "../../internal/utils.js";
 import {
   agyAppDataDir,
+  agyConfiguredGeminiDir,
   agyStateHome,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
@@ -164,9 +165,7 @@ const TRUTHY_ENV_FLAG_RE = /^(?:1|true|yes|on)$/i;
 function hasExplicitAgyProbeEnv(env: NodeJS.ProcessEnv): boolean {
   const forceFileStorage = readEnvCaseInsensitive(env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE");
   return Boolean(
-    readEnvCaseInsensitive(env, "GEMINI_HOME")
-    || readEnvCaseInsensitive(env, "AGY_GEMINI_DIR")
-    || readEnvCaseInsensitive(env, "GEMINI_DIR")
+    agyConfiguredGeminiDir(env)
     || readEnvCaseInsensitive(env, "AGY_APP_DATA_DIR")
     || (forceFileStorage && TRUTHY_ENV_FLAG_RE.test(forceFileStorage)),
   );

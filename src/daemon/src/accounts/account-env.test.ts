@@ -189,6 +189,17 @@ describe("account-env & dual launch injection", () => {
     expect(fileTokenPatch).toEqual({ pool: "agy", accountId: null, env: {}, stripKeys: [] });
     expect(existsSync(join(fileTokenRoot, ".alook", "runtime-homes", "agy", "default"))).toBe(false);
 
+    // Regular file at <alookHome>/runtime-homes fails safe (no uncaught ENOTDIR)
+    const fileObstacleRoot = makeTmp();
+    mkdirSync(join(fileObstacleRoot, ".alook"), { recursive: true });
+    writeFileSync(join(fileObstacleRoot, ".alook", "runtime-homes"), "not-a-directory");
+    expect(resolveAgyDefaultEnvPatch({
+      hostHomeDir: fileObstacleRoot,
+      alookDataDir: join(fileObstacleRoot, ".alook"),
+      platform: "darwin",
+      baseEnv: {},
+    })).toEqual({ pool: "agy", accountId: null, env: {}, stripKeys: [] });
+
     // Symlink-poisoned slot directory fails safe without following symlinks
     if (process.platform !== "win32") {
       const symRoot = makeTmp();

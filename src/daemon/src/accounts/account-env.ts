@@ -339,18 +339,22 @@ function seedAgyDefaultSlotConfig(
   baseBoundary: string,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  if (!isSafeContainedPath(baseBoundary, slotDir)) return false;
   try {
+    if (!isSafeContainedPath(baseBoundary, slotDir)) return false;
     mkdirSync(slotDir, { recursive: true, mode: 0o700 });
     if (platform !== "win32") { try { chmodSync(slotDir, 0o700); } catch {} }
+    if (lstatIfExists(slotDir)?.isSymbolicLink()) return false;
   } catch {
     return false;
   }
-  if (lstatIfExists(slotDir)?.isSymbolicLink()) return false;
-  if (lstatIfExists(hostGeminiDir)?.isSymbolicLink()) return true;
   const hostCliDir = join(hostGeminiDir, "antigravity-cli");
-  const cliStat = lstatIfExists(hostCliDir);
-  if (!cliStat || cliStat.isSymbolicLink() || !cliStat.isDirectory()) return true;
+  try {
+    if (lstatIfExists(hostGeminiDir)?.isSymbolicLink()) return true;
+    const cliStat = lstatIfExists(hostCliDir);
+    if (!cliStat || cliStat.isSymbolicLink() || !cliStat.isDirectory()) return true;
+  } catch {
+    return true;
+  }
   for (const name of AGY_DEFAULT_LINK_DIRS) {
     const src = join(hostCliDir, name);
     const dst = join(slotDir, name);

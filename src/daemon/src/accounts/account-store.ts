@@ -106,20 +106,24 @@ export function resolveNearestRealpath(targetPath: string): string {
 }
 
 export function isSafeContainedPath(baseDir: string, targetPath: string): boolean {
-  const base = resolve(baseDir);
-  const target = resolve(targetPath);
-  const rel = relative(base, target);
-  if (rel.startsWith("..") || isAbsolute(rel)) return false;
-  if (lstatIfExists(base)?.isSymbolicLink()) return false;
-  let cur = base;
-  for (const seg of rel.split(sep).filter(Boolean)) {
-    cur = join(cur, seg);
-    if (lstatIfExists(cur)?.isSymbolicLink()) return false;
+  try {
+    const base = resolve(baseDir);
+    const target = resolve(targetPath);
+    const rel = relative(base, target);
+    if (rel.startsWith("..") || isAbsolute(rel)) return false;
+    if (lstatIfExists(base)?.isSymbolicLink()) return false;
+    let cur = base;
+    for (const seg of rel.split(sep).filter(Boolean)) {
+      cur = join(cur, seg);
+      if (lstatIfExists(cur)?.isSymbolicLink()) return false;
+    }
+    const rb = resolveNearestRealpath(base);
+    const rt = resolveNearestRealpath(target);
+    const realRel = relative(rb, rt);
+    return !realRel.startsWith("..") && !isAbsolute(realRel);
+  } catch {
+    return false;
   }
-  const rb = resolveNearestRealpath(base);
-  const rt = resolveNearestRealpath(target);
-  const realRel = relative(rb, rt);
-  return !realRel.startsWith("..") && !isAbsolute(realRel);
 }
 
 const isWithin = (root: string, candidate: string): boolean => {
