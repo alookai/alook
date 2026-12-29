@@ -163,4 +163,45 @@ describe("AgentsMdGeneratorPage v2", () => {
       attributionHref: "https://alook.ai/tools/agents-md-generator",
     })
   })
+
+  it("updates generated output when editing fields, format, collaboration mode, share link, and audit input", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+    render(<AgentsMdGeneratorPage />)
+
+    // Edit primary fields and advanced inputs
+    fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "acme-core" } })
+    fireEvent.change(screen.getByLabelText("Test command"), { target: { value: "pnpm test:unit" } })
+    fireEvent.change(screen.getByLabelText("Build command"), { target: { value: "pnpm build:all" } })
+    fireEvent.change(screen.getByLabelText("Lint & typecheck"), { target: { value: "pnpm check" } })
+    fireEvent.change(screen.getByLabelText("Do-not-touch / generated paths"), { target: { value: ".env.prod" } })
+    fireEvent.change(screen.getByLabelText("Repo gotchas (one per line)"), {
+      target: { value: "Run migrations first" },
+    })
+
+    // Switch output format tab & collaboration mode
+    fireEvent.click(screen.getAllByRole("tab", { name: "CLAUDE.md" })[0])
+    fireEvent.click(document.getElementById("collab-mode-multi-agent-review") as HTMLElement)
+
+    const preview = screen.getByTestId("agents-md-preview").textContent ?? ""
+    expect(preview).toContain("acme-core")
+    expect(preview).toContain("pnpm test:unit")
+    expect(preview).toContain("pnpm build:all")
+    expect(preview).toContain("pnpm check")
+    expect(preview).toContain(".env.prod")
+    expect(preview).toContain("Run migrations first")
+
+    // Share button encodes config hash
+    fireEvent.click(screen.getByTestId("agents-md-share-btn"))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("#cfg=")))
+
+    // Audit Existing textarea editing & Clear action
+    fireEvent.click(screen.getByRole("tab", { name: "Audit Existing" }))
+    const auditInput = screen.getByLabelText("Paste or drop your AGENTS.md / CLAUDE.md") as HTMLTextAreaElement
+    fireEvent.change(auditInput, { target: { value: "# AGENTS.md\nRun `pnpm test`.\n" } })
+    expect(auditInput.value).toContain("pnpm test")
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(auditInput.value).toBe("")
+  })
 })

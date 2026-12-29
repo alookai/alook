@@ -85,4 +85,52 @@ describe("ClaudeCodeGuardrailsBuilderPage", () => {
       attributionHref: "https://alook.ai/tools/claude-code-guardrails-builder",
     })
   })
+
+  it("supports scope switching, preset reset, rule removal, JSON validation controls, and subagent editing", async () => {
+    render(<ClaudeCodeGuardrailsBuilderPage />)
+
+    // Switch output scope tab & reset after choosing another preset
+    fireEvent.click(screen.getByRole("button", { name: "Read-Only Review" }))
+    fireEvent.click(screen.getByRole("tab", { name: "User global" }))
+    expect(screen.getByTestId("guardrails-output-path")).toHaveTextContent("~/.claude/settings.json")
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    expect(screen.getByTestId("guardrails-output-path")).toHaveTextContent(".claude/settings.json")
+
+    // Remove a deny rule inside Advanced disclosure
+    const removeButtons = screen.getAllByRole("button", { name: /^Remove /i })
+    const initialCount = removeButtons.length
+    fireEvent.click(removeButtons[0])
+    expect(screen.getAllByRole("button", { name: /^Remove /i })).toHaveLength(initialCount - 1)
+
+    // Hooks -> Paste & validate JSON: select example, use builder JSON, edit & clear
+    fireEvent.click(screen.getByRole("tab", { name: "Hooks" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Paste & validate JSON" }))
+    fireEvent.click(screen.getByTestId("guardrails-validate-examples"))
+    const items = await screen.findAllByRole("menuitem")
+    fireEvent.click(items[items.length - 1])
+    fireEvent.click(screen.getByRole("button", { name: "Use builder JSON" }))
+    const jsonInput = screen.getByLabelText("Existing Claude Code settings.json") as HTMLTextAreaElement
+    expect(jsonInput.value).toContain("permissions")
+    fireEvent.change(jsonInput, { target: { value: '{"permissions": {}}' } })
+    expect(jsonInput.value).toBe('{"permissions": {}}')
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(jsonInput.value).toBe("")
+
+    // Subagents: pick model and edit instructions + frontmatter fields
+    fireEvent.click(screen.getByRole("tab", { name: "Subagents" }))
+    fireEvent.click(screen.getByRole("button", { name: "opus" }))
+    fireEvent.change(screen.getByLabelText("Role instructions (one bullet per line)"), {
+      target: { value: "- Check SQL migrations" },
+    })
+    fireEvent.change(screen.getByLabelText("name (kebab-case)"), { target: { value: "db-reviewer" } })
+    fireEvent.change(screen.getByLabelText("description"), { target: { value: "Reviews DB changes" } })
+    fireEvent.change(screen.getByLabelText("tools (comma-separated allow-list)"), {
+      target: { value: "Read, Grep" },
+    })
+    const subagentPreview = screen.getByTestId("subagent-output-preview").textContent ?? ""
+    expect(subagentPreview).toContain("model: opus")
+    expect(subagentPreview).toContain("name: db-reviewer")
+    expect(subagentPreview).toContain("Reviews DB changes")
+    expect(subagentPreview).toContain("Check SQL migrations")
+  })
 })

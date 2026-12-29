@@ -125,4 +125,45 @@ describe("AgentRulesConverterPage", () => {
       attributionHref: "https://alook.ai/tools/agent-rules-converter",
     })
   })
+
+  it("supports mdc description edits, file upload, clearing, empty-input reset, and lint auto-fix", async () => {
+    const { container } = render(<AgentRulesConverterPage />)
+
+    // Edit Cursor .mdc description field
+    fireEvent.click(screen.getByRole("tab", { name: "Cursor .mdc" }))
+    fireEvent.change(screen.getByLabelText("description"), { target: { value: "Custom rule desc" } })
+    expect(screen.getByTestId("rules-output-preview").textContent).toContain('description: "Custom rule desc"')
+
+    // Typing empty text resets mdc options & filename
+    const input = screen.getByLabelText(/CLAUDE\.md, AGENTS\.md/i)
+    fireEvent.change(input, { target: { value: "   " } })
+    expect(screen.getByTestId("rules-output-preview").textContent).not.toContain('description: "Custom rule desc"')
+
+    // Uploading a .mdc file loads content and syncs frontmatter
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File(
+      ['---\ndescription: "Uploaded guide"\nglobs: "src/**/*.ts"\nalwaysApply: false\n---\n# Upload\n'],
+      "project.mdc",
+      { type: "text/markdown" },
+    )
+    Object.defineProperty(file, "text", {
+      value: async () => '---\ndescription: "Uploaded guide"\nglobs: "src/**/*.ts"\nalwaysApply: false\n---\n# Upload\n',
+    })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+    await waitFor(() =>
+      expect(screen.getByTestId("rules-output-preview").textContent).toContain('description: "Uploaded guide"'),
+    )
+
+    // Clear button empties editor
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect((input as HTMLTextAreaElement).value).toBe("")
+
+    // Lint tab exposes Auto-Fix button when bloated sample has fixable issues
+    fireEvent.click(screen.getByTestId("rules-examples-trigger"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Bloated CLAUDE\.md/i }))
+    fireEvent.click(screen.getByRole("tab", { name: "Lint & Auto-Fix" }))
+    expect(screen.getByTestId("rules-lint-autofix-btn")).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId("rules-lint-autofix-btn"))
+    await waitFor(() => expect(screen.queryByTestId("rules-lint-autofix-btn")).toBeNull())
+  })
 })

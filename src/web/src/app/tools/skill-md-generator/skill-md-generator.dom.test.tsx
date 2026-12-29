@@ -80,4 +80,47 @@ describe("SkillMdGeneratorPage", () => {
     const { container } = render(<SkillMdGeneratorPage />)
     expectEmbedModeHiddenChrome(container)
   })
+
+  it("supports template reset, invalid name/long description validation, advanced inputs, and lint controls", async () => {
+    render(<SkillMdGeneratorPage />)
+
+    // Switch template then reset back to default
+    fireEvent.click(screen.getByRole("button", { name: /Release & Deploy Checklist/i }))
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    expect(screen.getByTestId("skill-output-path")).toHaveTextContent(".claude/skills/code-review-gate/SKILL.md")
+
+    // Invalid skill name + over-budget description trigger validation badges
+    fireEvent.change(screen.getByLabelText(/name/i), { target: { value: "Invalid Name!" } })
+    expect(screen.getByTestId("skill-name-status")).toHaveTextContent("Use lowercase-kebab")
+    fireEvent.change(screen.getByLabelText(/description/i), { target: { value: "x".repeat(260) } })
+
+    // Advanced trigger rules, workflow steps, and optional directory checkboxes
+    fireEvent.change(screen.getByLabelText("When to trigger"), {
+      target: { value: "User asks for PR review" },
+    })
+    fireEvent.change(screen.getByLabelText("When NOT to trigger"), {
+      target: { value: "Simple typo edits" },
+    })
+    fireEvent.change(screen.getByLabelText("Workflow steps (one per line)"), {
+      target: { value: "Run tests first" },
+    })
+    fireEvent.click(screen.getByRole("checkbox", { name: /references\//i }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /scripts\//i }))
+
+    const preview = screen.getByTestId("skill-output-preview").textContent ?? ""
+    expect(preview).toContain("User asks for PR review")
+    expect(preview).toContain("Simple typo edits")
+    expect(preview).toContain("Run tests first")
+
+    // Validate & Lint tab: load example, edit input, clear input
+    fireEvent.click(screen.getByRole("tab", { name: "Validate & Lint" }))
+    fireEvent.click(screen.getByTestId("skill-lint-examples-trigger"))
+    const examples = await screen.findAllByRole("menuitem")
+    fireEvent.click(examples[examples.length - 1])
+    const lintInput = screen.getByLabelText("Frontmatter + instructions") as HTMLTextAreaElement
+    fireEvent.change(lintInput, { target: { value: "---\nname: demo-skill\n---\n" } })
+    expect(lintInput.value).toContain("demo-skill")
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(lintInput.value).toBe("")
+  })
 })
