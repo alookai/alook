@@ -1,4 +1,5 @@
 import * as m from "#paraglide/messages"
+import { ALOOK_SOFTWARE_ID, ALOOK_WEBSITE_ID } from "./entities"
 
 export type JsonLdObject = Readonly<Record<string, unknown>> & {
   readonly "@context": string
@@ -63,6 +64,8 @@ export function buildRootPillarSchema({
         url,
         description,
         dateModified,
+        isPartOf: { "@id": ALOOK_WEBSITE_ID },
+        about: { "@id": ALOOK_SOFTWARE_ID },
       },
       buildBreadcrumbSchema([
         { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },

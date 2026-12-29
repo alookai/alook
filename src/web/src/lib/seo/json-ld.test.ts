@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildBreadcrumbSchema,
   buildFaqSchema,
+  buildRootPillarSchema,
   serializeJsonLd,
 } from "./json-ld";
 
@@ -67,6 +68,30 @@ describe("json-ld helpers and public page schemas", () => {
           name: "Q1?",
           acceptedAnswer: { "@type": "Answer", text: "A1." },
         },
+      ],
+    });
+    const pillarSchema = JSON.parse(
+      buildRootPillarSchema({
+        title: "Discord Alternative",
+        description: "Calm servers for teams and AI agents.",
+        path: "/discord-alternative",
+        breadcrumbLabel: "Discord Alternative",
+        dateModified: "2026-12-29",
+      }),
+    ) as { "@context": string; "@graph": Array<Record<string, unknown>> };
+    expect(pillarSchema["@context"]).toBe("https://schema.org");
+    expect(pillarSchema["@graph"][0]).toMatchObject({
+      "@type": "WebPage",
+      url: "https://alook.ai/discord-alternative",
+      dateModified: "2026-12-29",
+      isPartOf: { "@id": "https://alook.ai/#website" },
+      about: { "@id": "https://alook.ai/#software" },
+    });
+    expect(pillarSchema["@graph"][1]).toMatchObject({
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
+        { "@type": "ListItem", position: 2, name: "Discord Alternative", item: "https://alook.ai/discord-alternative" },
       ],
     });
   });

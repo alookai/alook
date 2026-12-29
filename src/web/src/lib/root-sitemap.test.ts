@@ -110,14 +110,14 @@ describe("sitemap", () => {
 
     expect(entries.find((entry) => entry.url === "https://alook.ai/changelog"))
       .toHaveProperty("lastModified", LATEST_CHANGELOG_DATE);
-    for (const pillarUrl of [
-      "https://alook.ai/discord-alternative",
-      "https://alook.ai/multiplayer-ai",
-      "https://alook.ai/chatgpt-group-chat",
-      "https://alook.ai/claude-group-chat",
-    ]) {
+    for (const [pillarUrl, expectedDate] of [
+      ["https://alook.ai/discord-alternative", "2026-12-29"],
+      ["https://alook.ai/multiplayer-ai", "2026-12-21"],
+      ["https://alook.ai/chatgpt-group-chat", "2026-12-29"],
+      ["https://alook.ai/claude-group-chat", "2026-12-21"],
+    ] as const) {
       expect(entries.find((entry) => entry.url === pillarUrl))
-        .toHaveProperty("lastModified", "2026-12-21");
+        .toHaveProperty("lastModified", expectedDate);
     }
 
     for (const entry of entries) {

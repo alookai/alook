@@ -7,7 +7,10 @@ import { COMPARE_PAGES } from "@/lib/compare";
 import { PRICING_FAQS } from "@/app/pricing/pricing-faqs";
 import { SECURITY_FAQS } from "@/app/security/security-content";
 import { CAMPAIGN_LANDING_PAGES } from "@/components/home/campaign-landing-content";
-import { CAMPAIGN_PILLAR_CONTENT } from "@/components/home/campaign-pillar-content";
+import {
+  CAMPAIGN_PILLAR_CONTENT,
+  DISCORD_ALTERNATIVE_PILLAR,
+} from "@/components/home/campaign-pillar-content";
 import { DISCORD_ALTERNATIVE_FAQS } from "@/components/home/discord-alternative-content";
 import { GET as getAgentsMd } from "@/app/agents.md/route";
 import { GET as getChatgptGroupChatMd } from "@/app/chatgpt-group-chat.md/route";
@@ -134,8 +137,15 @@ describe("markdown mirror builders and static-export routes", () => {
       expect(res.headers.get("Link")).toBe(`<https://alook.ai${page.path}>; rel="canonical"`);
       const body = await res.text();
       expect(body).toContain(`# ${page.meta.title}`);
+      expect(body).toContain(`Last updated: ${pillar.lastModified}`);
       expect(body).toContain(pillar.opener.directAnswer);
       expect(body).toContain(`## ${pillar.comparison.heading}`);
+      if (pillar.setupSteps) {
+        expect(body).toContain(`## ${pillar.setupSteps.heading}`);
+        for (const step of pillar.setupSteps.steps) {
+          expect(body).toContain(step.title);
+        }
+      }
       expect(body).not.toContain("—");
       for (const faq of pillar.faq.items) {
         expect(body).toContain(`### ${faq.question}`);
@@ -143,13 +153,25 @@ describe("markdown mirror builders and static-export routes", () => {
       }
     }
 
+    const chatgptBody = await getChatgptGroupChatMd().text();
+    expect(chatgptBody).toContain("Last updated: 2026-12-29");
+    expect(chatgptBody).toContain("https://alook.ai/blog/chatgpt-group-chat-retired-alternatives");
+
     const discordRes = getDiscordAlternativeMd();
     expect(discordRes.status).toBe(200);
     expect(discordRes.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
     expect(discordRes.headers.get("Link")).toBe('<https://alook.ai/discord-alternative>; rel="canonical"');
     const discordBody = await discordRes.text();
     expect(discordBody).toContain("# Discord Alternative for Teams, Friends & AI Agents | Alook");
-    expect(discordBody).toContain("Last updated: 2026-12-21");
+    expect(discordBody).toContain("Last updated: 2026-12-29");
+    expect(discordBody).toContain(DISCORD_ALTERNATIVE_PILLAR.opener.directAnswer);
+    expect(discordBody).toContain(`## ${DISCORD_ALTERNATIVE_PILLAR.comparison.heading}`);
+    expect(discordBody).toContain(DISCORD_ALTERNATIVE_PILLAR.comparison.boundaryNote);
+    expect(discordBody).toContain(`## ${DISCORD_ALTERNATIVE_PILLAR.workflows.heading}`);
+    expect(discordBody).toContain(`## ${DISCORD_ALTERNATIVE_PILLAR.decisionSplit.heading}`);
+    expect(discordBody).toContain("https://alook.ai/compare/alook-vs-slack");
+    expect(discordBody).toContain("https://alook.ai/usecases/open-source-discord-maintainer");
+    expect(discordBody).not.toContain("—");
     for (const faq of DISCORD_ALTERNATIVE_FAQS) {
       expect(discordBody).toContain(`### ${faq.question}`);
       expect(discordBody).toContain(faq.answer);

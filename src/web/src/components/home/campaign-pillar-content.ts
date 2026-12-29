@@ -1,8 +1,10 @@
 import * as m from "#paraglide/messages"
+import { DISCORD_ALTERNATIVE_FAQS } from "./discord-alternative-content"
 import type { LandingFaqItem } from "./homepage-faq"
 import type { CampaignLandingVariant } from "./campaign-landing-content"
 
 const CAMPAIGN_PILLAR_LAST_MODIFIED = "2026-12-21"
+const GEO_BATCH1_PILLAR_LAST_MODIFIED = "2026-12-29"
 
 type CampaignComparisonRow = {
   readonly factor: string
@@ -521,7 +523,7 @@ const CLAUDE_GROUP_CHAT_PILLAR: CampaignPillarContent = {
 }
 
 const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
-  lastModified: CAMPAIGN_PILLAR_LAST_MODIFIED,
+  lastModified: GEO_BATCH1_PILLAR_LAST_MODIFIED,
   breadcrumbLabel: m.nav_chatgpt_group_chat(),
   opener: {
     eyebrow: m.campaign_chatgpt_pillar_opener_eyebrow(),
@@ -605,6 +607,32 @@ const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
       },
     ],
   },
+  setupSteps: {
+    eyebrow: m.campaign_chatgpt_pillar_setup_eyebrow(),
+    heading: m.campaign_chatgpt_pillar_setup_heading(),
+    lead: m.campaign_chatgpt_pillar_setup_lead(),
+    steps: [
+      {
+        step: m.campaign_pillar_step_label({ step: "1" }),
+        title: m.campaign_chatgpt_pillar_setup_1_title(),
+        detail: m.campaign_chatgpt_pillar_setup_1_detail(),
+      },
+      {
+        step: m.campaign_pillar_step_label({ step: "2" }),
+        title: m.campaign_chatgpt_pillar_setup_2_title(),
+        detail: m.campaign_chatgpt_pillar_setup_2_detail(),
+      },
+      {
+        step: m.campaign_pillar_step_label({ step: "3" }),
+        title: m.campaign_chatgpt_pillar_setup_3_title(),
+        detail: m.campaign_chatgpt_pillar_setup_3_detail(),
+      },
+    ],
+    notes: [
+      m.campaign_chatgpt_pillar_setup_note_1(),
+      m.campaign_chatgpt_pillar_setup_note_2(),
+    ],
+  },
   decisionSplit: {
     eyebrow: m.campaign_chatgpt_pillar_split_eyebrow(),
     heading: m.campaign_chatgpt_pillar_split_heading(),
@@ -635,7 +663,7 @@ const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
     heading: m.campaign_chatgpt_pillar_rel_heading(),
     items: [
       {
-        href: "/blog/chatgpt-dots-alternatives",
+        href: "/blog/chatgpt-group-chat-retired-alternatives",
         title: m.campaign_chatgpt_pillar_rel_1_title(),
         summary: m.campaign_chatgpt_pillar_rel_1_summary(),
         kind: m.campaign_pillar_kind_blog_guide(),
@@ -710,7 +738,172 @@ const CHATGPT_GROUP_CHAT_PILLAR: CampaignPillarContent = {
         question: m.campaign_chatgpt_pillar_faq_7_q(),
         answer: m.campaign_chatgpt_pillar_faq_7_a(),
       },
+      {
+        question: m.campaign_chatgpt_pillar_faq_8_q(),
+        answer: m.campaign_chatgpt_pillar_faq_8_a(),
+      },
     ],
+  },
+}
+
+export const DISCORD_ALTERNATIVE_PILLAR: CampaignPillarContent = {
+  lastModified: GEO_BATCH1_PILLAR_LAST_MODIFIED,
+  breadcrumbLabel: m.nav_discord_alternative(),
+  opener: {
+    eyebrow: m.campaign_discord_pillar_opener_eyebrow(),
+    heading: m.campaign_discord_pillar_opener_heading(),
+    directAnswer: m.campaign_discord_pillar_opener_direct_answer(),
+    paragraphs: [
+      m.campaign_discord_pillar_opener_p1(),
+      m.campaign_discord_pillar_opener_p2(),
+      m.campaign_discord_pillar_opener_p3(),
+    ],
+  },
+  comparison: {
+    eyebrow: m.campaign_pillar_comparison_eyebrow_side_by_side(),
+    heading: m.campaign_discord_pillar_cmp_heading(),
+    lead: m.campaign_discord_pillar_cmp_lead(),
+    columns: [
+      m.campaign_pillar_comparison_col_decision_factor(),
+      m.campaign_discord_pillar_cmp_col_2(),
+      m.campaign_discord_pillar_cmp_col_3(),
+      m.campaign_discord_pillar_cmp_col_4(),
+    ],
+    highlightColumnIndex: 3,
+    rows: [
+      {
+        factor: m.campaign_discord_pillar_cmp_r1_factor(),
+        cells: [
+          m.campaign_discord_pillar_cmp_r1_c1(),
+          m.campaign_discord_pillar_cmp_r1_c2(),
+          m.campaign_discord_pillar_cmp_r1_c3(),
+        ],
+      },
+      {
+        factor: m.campaign_discord_pillar_cmp_r2_factor(),
+        cells: [
+          m.campaign_discord_pillar_cmp_r2_c1(),
+          m.campaign_discord_pillar_cmp_r2_c2(),
+          m.campaign_discord_pillar_cmp_r2_c3(),
+        ],
+      },
+      {
+        factor: m.campaign_discord_pillar_cmp_r3_factor(),
+        cells: [
+          m.campaign_discord_pillar_cmp_r3_c1(),
+          m.campaign_discord_pillar_cmp_r3_c2(),
+          m.campaign_discord_pillar_cmp_r3_c3(),
+        ],
+      },
+      {
+        factor: m.campaign_discord_pillar_cmp_r4_factor(),
+        cells: [
+          m.campaign_discord_pillar_cmp_r4_c1(),
+          m.campaign_discord_pillar_cmp_r4_c2(),
+          m.campaign_discord_pillar_cmp_r4_c3(),
+        ],
+      },
+      {
+        factor: m.campaign_discord_pillar_cmp_r5_factor(),
+        cells: [
+          m.campaign_discord_pillar_cmp_r5_c1(),
+          m.campaign_discord_pillar_cmp_r5_c2(),
+          m.campaign_discord_pillar_cmp_r5_c3(),
+        ],
+      },
+    ],
+    boundaryNote: m.campaign_discord_pillar_cmp_boundary(),
+  },
+  workflows: {
+    eyebrow: m.campaign_discord_pillar_wf_eyebrow(),
+    heading: m.campaign_discord_pillar_wf_heading(),
+    lead: m.campaign_discord_pillar_wf_lead(),
+    items: [
+      {
+        index: "01",
+        title: m.campaign_discord_pillar_wf_1_title(),
+        summary: m.campaign_discord_pillar_wf_1_summary(),
+        detail: m.campaign_discord_pillar_wf_1_detail(),
+      },
+      {
+        index: "02",
+        title: m.campaign_discord_pillar_wf_2_title(),
+        summary: m.campaign_discord_pillar_wf_2_summary(),
+        detail: m.campaign_discord_pillar_wf_2_detail(),
+      },
+      {
+        index: "03",
+        title: m.campaign_discord_pillar_wf_3_title(),
+        summary: m.campaign_discord_pillar_wf_3_summary(),
+        detail: m.campaign_discord_pillar_wf_3_detail(),
+      },
+    ],
+  },
+  decisionSplit: {
+    eyebrow: m.campaign_discord_pillar_split_eyebrow(),
+    heading: m.campaign_discord_pillar_split_heading(),
+    lead: m.campaign_discord_pillar_split_lead(),
+    left: {
+      tag: m.campaign_discord_pillar_split_left_tag(),
+      heading: m.campaign_discord_pillar_split_left_heading(),
+      summary: m.campaign_discord_pillar_split_left_summary(),
+      points: [
+        m.campaign_discord_pillar_split_left_p1(),
+        m.campaign_discord_pillar_split_left_p2(),
+        m.campaign_discord_pillar_split_left_p3(),
+      ],
+    },
+    right: {
+      tag: m.campaign_discord_pillar_split_right_tag(),
+      heading: m.campaign_discord_pillar_split_right_heading(),
+      summary: m.campaign_discord_pillar_split_right_summary(),
+      points: [
+        m.campaign_discord_pillar_split_right_p1(),
+        m.campaign_discord_pillar_split_right_p2(),
+        m.campaign_discord_pillar_split_right_p3(),
+      ],
+    },
+  },
+  relatedGuides: {
+    eyebrow: m.campaign_pillar_related_eyebrow(),
+    heading: m.campaign_discord_pillar_rel_heading(),
+    items: [
+      {
+        href: "/compare/alook-vs-slack",
+        title: m.campaign_discord_pillar_rel_1_title(),
+        summary: m.campaign_discord_pillar_rel_1_summary(),
+        kind: m.campaign_pillar_kind_comparison(),
+        crossZone: false,
+      },
+      {
+        href: "/usecases/open-source-discord-maintainer",
+        title: m.campaign_discord_pillar_rel_2_title(),
+        summary: m.campaign_discord_pillar_rel_2_summary(),
+        kind: m.campaign_pillar_kind_use_case(),
+        crossZone: true,
+      },
+      {
+        href: "/blog/open-source-slack-alternatives",
+        title: m.campaign_discord_pillar_rel_3_title(),
+        summary: m.campaign_discord_pillar_rel_3_summary(),
+        kind: m.campaign_pillar_kind_blog_guide(),
+        crossZone: true,
+      },
+      {
+        href: "/blog/multi-agent-chat-room",
+        title: m.campaign_discord_pillar_rel_4_title(),
+        summary: m.campaign_discord_pillar_rel_4_summary(),
+        kind: m.campaign_pillar_kind_blog_guide(),
+        crossZone: true,
+      },
+    ],
+  },
+  faq: {
+    kicker: m.common_faq(),
+    headingLead: m.campaign_discord_faq_heading_prefix(),
+    headingAccent: "Discord",
+    description: m.campaign_discord_faq_desc(),
+    items: DISCORD_ALTERNATIVE_FAQS,
   },
 }
 
