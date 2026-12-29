@@ -57,6 +57,8 @@ export default class BlogWorkerStub extends WorkerEntrypoint {
   ],
   test: {
     name: "web-runtime",
+    // Align with vitest.shared.mts: first workerd fetch under Istanbul coverage cold-loads custom-worker.ts (>5s).
+    testTimeout: 30_000,
     fsModuleCache: false,
     include: ["test-runtime/worker.runtime.test.ts"],
     sequence: { groupOrder: 13 },
