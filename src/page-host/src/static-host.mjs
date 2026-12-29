@@ -277,14 +277,21 @@ function normalizeTitle(raw) {
 
 async function runPool(items, limit, worker) {
   let index = 0;
+  let firstError = null;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (index < items.length) {
+    while (!firstError && index < items.length) {
       const item = items[index];
       index += 1;
-      await worker(item);
+      try {
+        await worker(item);
+      } catch (error) {
+        if (!firstError) firstError = error;
+        return;
+      }
     }
   });
-  await Promise.all(workers);
+  await Promise.allSettled(workers);
+  if (firstError) throw firstError;
 }
 
 function recordCacheUrl(artifactId, url) {
@@ -421,22 +428,22 @@ async function handleImport(request, env, artifactId, metrics = null) {
 
   const entries = [...files.entries()].filter(([relPath]) => relPath !== ".artifact.json");
   if (metrics) metrics.fileCount = entries.length;
-  const [manifestResult, writeResult] = await Promise.allSettled([
-    readR2Json(bucket, manifestKey),
-    runPool(entries, R2_WRITE_CONCURRENCY, async ([relPath, bytes]) => {
-      await bucket.put(`pages/${artifactId}/${ver}/${relPath}`, bytes, {
-        httpMetadata: { contentType: contentTypeForPath(relPath) },
-      });
-    }),
-  ]);
-  if (writeResult.status === "rejected" || manifestResult.status === "rejected") {
+  let prevManifest = null;
+  const r2Tasks = [
+    async () => { prevManifest = await readR2Json(bucket, manifestKey); },
+    ...entries.map(([relPath, bytes]) => () => bucket.put(`pages/${artifactId}/${ver}/${relPath}`, bytes, {
+      httpMetadata: { contentType: contentTypeForPath(relPath) },
+    })),
+  ];
+  try {
+    await runPool(r2Tasks, R2_WRITE_CONCURRENCY, (task) => task());
+  } catch (error) {
     const latest = await readR2Json(bucket, manifestKey).catch(() => null);
     if (latest?.ver !== ver && latest?.previousVer !== ver) {
       await deletePrefix(bucket, `pages/${artifactId}/${ver}/`).catch(() => {});
     }
-    throw writeResult.status === "rejected" ? writeResult.reason : manifestResult.reason;
+    throw error;
   }
-  const prevManifest = manifestResult.value;
 
   if (stageOnly) {
     return json({

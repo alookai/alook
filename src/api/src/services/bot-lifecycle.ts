@@ -195,7 +195,11 @@ export async function completeBotCreation(
   const greet = options.greet ?? true
   const dmIds = new Map<string, string>()
 
-  await Promise.all([
+  const [onlineBotIds] = await Promise.all([
+    fanOutBotActivation(
+      { env, db, executionCtx: options.executionCtx },
+      { ownerId, owner, bots, freshlyCreated: true },
+    ),
     (async () => {
       try {
         await queries.communityFriendship.ensureNewSiblingBotFriendships(
@@ -215,27 +219,7 @@ export async function completeBotCreation(
         // Best-effort owner DM creation.
       }
     }),
-    ...bots.map(async (bot) => {
-      try {
-        await pushBotEventToMachine(env, bot.machineId, {
-          type: "bot:added",
-          botId: bot.id,
-          name: bot.name,
-          discriminator: bot.discriminator,
-          description: bot.description || undefined,
-          ownerName: owner.name,
-          ownerDiscriminator: owner.discriminator,
-        })
-      } catch {
-        // Best-effort daemon notify.
-      }
-    }),
   ])
-
-  const onlineBotIds = await fanOutBotActivation(
-    { env, db, executionCtx: options.executionCtx },
-    { ownerId, owner, bots, freshlyCreated: true, skipBotAdded: true },
-  )
 
   if (greet) {
     const sendGreetingWakes = async () => {
@@ -299,17 +283,18 @@ export async function completeBotCreation(
         }
       }
     }
+    const greetWork = sendGreetingWakes()
     if (options.executionCtx) {
       let scheduled = false
       try {
-        options.executionCtx.waitUntil(sendGreetingWakes())
+        options.executionCtx.waitUntil(greetWork)
         scheduled = true
       } catch {
         // Fall back to awaiting inline when waitUntil is unavailable.
       }
-      if (!scheduled) await sendGreetingWakes()
+      if (!scheduled) await greetWork
     } else {
-      await sendGreetingWakes()
+      await greetWork
     }
   }
 
@@ -384,6 +369,15 @@ export async function createBotFromValidatedBody(
     throw error
   }
 
+  if (ownerRes.status === "rejected") throw ownerRes.reason
+  const owner = ownerRes.value
+  if (!owner) {
+    return Response.json(
+      { error: "owner not resolvable — retry after re-authenticating" },
+      { status: 500 },
+    )
+  }
+
   const allowRemoteMachines = body.allowRemoteMachines ?? true
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
@@ -412,15 +406,6 @@ export async function createBotFromValidatedBody(
       durationMs: Date.now() - startedAt,
     })
     return botLimitReachedResponse(currentCapacity)
-  }
-
-  if (ownerRes.status === "rejected") throw ownerRes.reason
-  const owner = ownerRes.value
-  if (!owner) {
-    return Response.json(
-      { error: "owner not resolvable — retry after re-authenticating" },
-      { status: 500 },
-    )
   }
 
   const { dmIds, onlineBotIds } = await completeBotCreation(

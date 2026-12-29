@@ -452,7 +452,37 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
         )
         expect(machRes.status).toBe(404)
 
-        // Multi-bot completeBotCreation without prefilled runtime batches wake contexts in 1 query
+        // Missing owner fails 500 BEFORE createBot so no orphan bot row is inserted
+        createSpy.mockClear()
+        capacitySpy.mockResolvedValueOnce({
+          plan: { id: "pro", displayName: "Pro" },
+          isFounder: false,
+          limit: 5,
+          ownedCount: 0,
+          activeCount: 0,
+        })
+        machineSpy.mockResolvedValueOnce({
+          id: "m1",
+          status: "online",
+          availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+        } as never)
+        userSpy.mockResolvedValueOnce(null as never)
+        const noOwnerRes = await createBotFromValidatedBody(
+          { WS_DO_WORKER: { fetch: wsFetch } as unknown as Fetcher },
+          {} as Database,
+          "u1",
+          {
+            name: "NoOwner",
+            machineId: "m1",
+            runtime: "claude",
+            model: "claude-sonnet-4-6",
+          } as Parameters<typeof createBotFromValidatedBody>[3],
+        )
+        expect(noOwnerRes.status).toBe(500)
+        expect(createSpy).not.toHaveBeenCalled()
+
+        // Multi-bot completeBotCreation without prefilled runtime batches wake contexts in 1 query,
+        // and waitUntil throw falls back inline WITHOUT double-sending wake/agent:event
         const wakeBatchSpy = vi.spyOn(queries.communityBot, "getBotWakeContexts").mockResolvedValueOnce(
           new Map([
             [
@@ -480,8 +510,14 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
           onlineBotUserIds: new Set(["b_m1"]),
           botStatuses: [],
         })
+        const multiPushed: string[] = []
+        const multiFetch = vi.fn(async (_input: string | Request, init?: RequestInit) => {
+          const payload = typeof init?.body === "string" ? (JSON.parse(init.body) as { type?: string }) : null
+          if (payload?.type) multiPushed.push(payload.type)
+          return Response.json({ sent: 1 })
+        })
         const multiRes = await completeBotCreation(
-          { WS_DO_WORKER: { fetch: vi.fn(async () => Response.json({ sent: 1 })) } as unknown as Fetcher },
+          { WS_DO_WORKER: { fetch: multiFetch } as unknown as Fetcher },
           {} as Database,
           "u1",
           { name: "Alice", discriminator: "0001" },
@@ -497,7 +533,9 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
             },
           },
         )
+        expect(wakeBatchSpy).toHaveBeenCalledTimes(1)
         expect(wakeBatchSpy).toHaveBeenCalledWith(expect.anything(), ["b_m1", "b_m2"])
+        expect(multiPushed.filter((t) => t === "agent:event")).toHaveLength(1)
         expect(multiRes.dmIds.get("b_m1")).toBe("dm_multi")
         expect(multiRes.onlineBotIds).toEqual(new Set(["b_m1"]))
         wakeBatchSpy.mockRestore()

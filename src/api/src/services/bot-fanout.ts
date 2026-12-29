@@ -565,37 +565,34 @@ export async function fanOutBotActivation(
     bots: readonly BotLifecycleFanoutTarget[]
     emitFollowUpdates?: boolean
     freshlyCreated?: boolean
-    skipBotAdded?: boolean
   },
 ): Promise<ReadonlySet<string> | null> {
-  const { ownerId, bots, emitFollowUpdates, freshlyCreated, skipBotAdded } = input
+  const { ownerId, bots, emitFollowUpdates, freshlyCreated } = input
   if (bots.length === 0) return new Set()
-  if (!skipBotAdded) {
-    const owner = input.owner !== undefined
-      ? input.owner
-      : await queries.user.getUserPublic(deps.db, ownerId).catch((err) => {
-          log.warn("bot_activation_owner_lookup_failed", { ownerId, err: String(err) })
-          return null
-        })
-    if (owner) {
-      await Promise.all(
-        bots.map((bot) =>
-          bot.machineId
-            ? pushBotEventToMachine(deps.env, bot.machineId, {
-                type: "bot:added",
-                botId: bot.id,
-                name: bot.name,
-                discriminator: bot.discriminator,
-                description: bot.description || undefined,
-                ownerName: owner.name,
-                ownerDiscriminator: owner.discriminator,
-              }).catch((err) => {
-                log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
-              })
-            : Promise.resolve(),
-        ),
-      )
-    }
+  const owner = input.owner !== undefined
+    ? input.owner
+    : await queries.user.getUserPublic(deps.db, ownerId).catch((err) => {
+        log.warn("bot_activation_owner_lookup_failed", { ownerId, err: String(err) })
+        return null
+      })
+  if (owner) {
+    await Promise.all(
+      bots.map((bot) =>
+        bot.machineId
+          ? pushBotEventToMachine(deps.env, bot.machineId, {
+              type: "bot:added",
+              botId: bot.id,
+              name: bot.name,
+              discriminator: bot.discriminator,
+              description: bot.description || undefined,
+              ownerName: owner.name,
+              ownerDiscriminator: owner.discriminator,
+            }).catch((err) => {
+              log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
+            })
+          : Promise.resolve(),
+      ),
+    )
   }
   const readOnlineBotIds = (ids: readonly string[]): Promise<ReadonlySet<string> | null> =>
     queries.communityMachine

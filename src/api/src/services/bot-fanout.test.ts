@@ -765,7 +765,7 @@ describe("unified lifecycle fanout exits", () => {
   it(
     "fanOutBotActivation freshlyCreated fast path batches owner presence+runtime in 1 RPC with TOCTOU parity",
     async () => {
-      // 1. Online (partial multi-bot): skips peer/server D1 reads, reads presence once, batches deliveries
+      // 1. Online (partial multi-bot): pushes bot:added, skips peer/server D1 reads, batches owner deliveries
       vi.clearAllMocks()
       mocks.getBotPresenceStates.mockResolvedValueOnce({ onlineBotUserIds: new Set(["bot_1"]) })
       const online = await fanOutBotActivation(deps, {
@@ -776,10 +776,9 @@ describe("unified lifecycle fanout exits", () => {
           { id: "bot_2", name: "B", discriminator: "0002", machineId: "m_2" },
         ],
         freshlyCreated: true,
-        skipBotAdded: true,
       })
       expect(online).toEqual(new Set(["bot_1"]))
-      expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+      expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(2)
       expect(mocks.listDirectPresencePeersForUsers).not.toHaveBeenCalled()
       expect(mocks.listServerIdsForUsers).not.toHaveBeenCalled()
       expect(mocks.getBotPresenceStates).toHaveBeenCalledTimes(1)
@@ -805,7 +804,6 @@ describe("unified lifecycle fanout exits", () => {
         owner: { name: "Alice", discriminator: "0001" },
         bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
         freshlyCreated: true,
-        skipBotAdded: true,
       })
       expect(offline).toEqual(new Set())
       expect(mocks.getBotPresenceStates).toHaveBeenCalledTimes(1)
@@ -819,7 +817,6 @@ describe("unified lifecycle fanout exits", () => {
         owner: { name: "Alice", discriminator: "0001" },
         bots: [{ id: "bot_1", name: "A", discriminator: "0001", machineId: "m_1" }],
         freshlyCreated: true,
-        skipBotAdded: true,
       })
       expect(failed).toBeNull()
       expect(mocks.broadcastDeliveriesSafe).not.toHaveBeenCalled()

@@ -1748,6 +1748,66 @@ describe("static HTML page host", () => {
     expect([...storedVersions].sort((a, b) => a.localeCompare(b))).toEqual(
       [v2.ver, v3.ver].sort((a, b) => a.localeCompare(b)),
     );
+
+    // 4. Peak R2 concurrency stays <= 6 across manifest+puts, and mid-upload failure aborts remaining puts
+    // and settles all in-flight sibling puts BEFORE deletePrefix starts cleanup
+    const manyFiles = [
+      { name: "index.html", data: "<h1>Many</h1>" },
+      ...Array.from({ length: 14 }, (_, i) => ({ name: `a${i}.txt`, data: `file-${i}` })),
+    ];
+    const manyZip = makeZip(manyFiles);
+    let activeR2 = 0;
+    let peakR2 = 0;
+    let putCount = 0;
+    let activeWhenCleanupStarted = -1;
+    const origList = bucket.list.bind(bucket);
+    bucket.get = async (key) => {
+      activeR2 += 1;
+      peakR2 = Math.max(peakR2, activeR2);
+      try {
+        await new Promise((r) => setTimeout(r, 4));
+        return await origGet(key);
+      } finally {
+        activeR2 -= 1;
+      }
+    };
+    bucket.put = async (key, value, opts) => {
+      activeR2 += 1;
+      peakR2 = Math.max(peakR2, activeR2);
+      const seq = ++putCount;
+      try {
+        await new Promise((r) => setTimeout(r, seq === 2 ? 2 : 12));
+        if (seq === 2) throw new Error("mid_upload_r2_failure");
+        return await origPut(key, value, opts);
+      } finally {
+        activeR2 -= 1;
+      }
+    };
+    bucket.list = async (opts) => {
+      if (activeWhenCleanupStarted === -1) activeWhenCleanupStarted = activeR2;
+      return origList(opts);
+    };
+    const midFailRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        body: manyZip,
+      }),
+      env,
+    );
+    expect(midFailRes.status).toBe(500);
+    expect(peakR2).toBeGreaterThan(1);
+    expect(peakR2).toBeLessThanOrEqual(6);
+    expect(putCount).toBeLessThan(manyFiles.length);
+    expect(activeWhenCleanupStarted).toBe(0);
+    const versionsAfterMidFail = new Set(
+      [...bucket.store.keys()]
+        .map((k) => /^pages\/art_optcommit1234\/([a-f0-9]{12})\//.exec(k)?.[1])
+        .filter(Boolean),
+    );
+    expect([...versionsAfterMidFail].sort((a, b) => a.localeCompare(b))).toEqual(
+      [v2.ver, v3.ver].sort((a, b) => a.localeCompare(b)),
+    );
   });
 
   it("sets default-src 'none' CSP on .pdf and non-HTML assets and rejects bare headerless private /_p/ requests", async () => {
