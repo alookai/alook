@@ -4,8 +4,10 @@ import { createMockWebSocket } from "../__mocks__/cf"
 import {
   cleanupHarness,
   createDO,
+  mockGetBotBinding,
   mockGetBotPresenceStates,
   mockGetFriendUserIds,
+  mockGetProfile,
   mockListActiveBotIdsForOwner,
   mockListDmPeerUserIds,
   mockListGroupDmPeerUserIds,
@@ -16,7 +18,7 @@ import {
   mockStubFetch,
   resetHarness,
 } from "./test-harness"
-import { broadcastWakeTyping } from "./machine-control"
+import { broadcastWakeTyping } from "./machine-wake-typing"
 import { sendPresenceSnapshot } from "./presence-typing"
 import { broadcastBotStatusUpdate, broadcastBotStatusUpdates, filterPresenceSnapshotBots } from "./ws-actor-egress"
 
@@ -39,6 +41,7 @@ function makeWsDoContext(durable: ReturnType<typeof createDO>["durable"], env: R
     ctx: (durable as unknown as { ctx: never }).ctx,
     log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
     subrequestBatchSize: 10,
+    typingFanoutChains: new Map<string, Promise<void>>(),
   } as never
 }
 
@@ -539,4 +542,393 @@ describe("Hide My Bots WS-DO security regression suite", () => {
       migrated.sqlite.close()
     }
   })
+
+  it(
+    "P1-3(a): emits immediate TYPING_STOP on silent completion for custom-status bots visible to spectators",
+    async () => {
+    const { durable, env, store, machineWs } = createMachineDo()
+    store.set("community-machine-identity", {
+      userId: "owner_u",
+      machineId: "m-1",
+      credentialHash: "hash-p13a",
+    })
+    store.set("community-machine-handle", { userId: "owner_u", machineId: "m-1" })
+    mockGetBotBinding.mockResolvedValue({ machineId: "m-1", runtime: "claude", isActive: true } as never)
+    // Owner-authored custom status suppresses STATUS_UPDATE on activity transitions.
+    mockGetProfile.mockResolvedValue({ statusEmoji: "🎨", statusText: "Designing" })
+    mockResolveHiddenBotChannelKeys.mockResolvedValue(new Map())
+    const { dispatches } = spyWsDoDispatches(env)
+
+    const wakeResp = await durable.fetch(new Request("http://internal/forward-agent-wake", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(makeStealthWakeCmd("ch_public_spectator")),
+    }))
+    expect(wakeResp.status).toBe(200)
+    expect(dispatches.some((d) => {
+      if (d.doName !== "room:channel:ch_public_spectator" || !d.url.endsWith("/room/typing")) return false
+      const parsed = JSON.parse(d.body) as { event?: { type?: string; userId?: string } }
+      return parsed.event?.type === WS_EVENTS.TYPING_START && parsed.event.userId === "bot_1"
+    })).toBe(true)
+
+    dispatches.length = 0
+    await durable.webSocketMessage(
+      machineWs as never,
+      JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running", mainState: "running" }),
+    )
+    expect(dispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_STOP))).toBe(false)
+    expect(dispatches.some((d) => d.body.includes(WS_EVENTS.STATUS_UPDATE))).toBe(false)
+
+    dispatches.length = 0
+    await durable.webSocketMessage(
+      machineWs as never,
+      JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "idle", mainState: "idle" }),
+    )
+    expect(dispatches.some((d) => d.body.includes(WS_EVENTS.STATUS_UPDATE))).toBe(false)
+    const stopDispatch = dispatches.find(
+      (d) => d.doName === "room:channel:ch_public_spectator" && d.url.endsWith("/room/typing"),
+    )
+    expect(stopDispatch).toBeDefined()
+    expect(JSON.parse(stopDispatch!.body)).toEqual({
+      senderUserId: "bot_1",
+      event: {
+        type: WS_EVENTS.TYPING_STOP,
+        channelId: "ch_public_spectator",
+        userId: "bot_1",
+      },
+    })
+  })
+
+  it(
+    "P1-3(b): emits per-channel TYPING_STOP when main or clone finishes silently while preserving Hide My Bots",
+    async () => {
+      vi.useFakeTimers()
+      const baseMs = Date.UTC(2026, 11, 29, 12, 0, 0)
+      vi.setSystemTime(baseMs)
+      try {
+        const { durable, env, store, machineWs } = createMachineDo()
+        store.set("community-machine-identity", {
+          userId: "owner_u",
+          machineId: "m-1",
+          credentialHash: "hash-p13b",
+        })
+        store.set("community-machine-handle", { userId: "owner_u", machineId: "m-1" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "m-1", runtime: "claude", isActive: true } as never)
+        mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+        mockResolveHiddenBotChannelKeys.mockResolvedValue(
+          new Map<string, string | null>([
+            ["bot_1\u0000gdm_hidden_owner", "owner_u"],
+            ["bot_1\u0000gdm_hidden_no_owner", null],
+          ]),
+        )
+        const { dispatches } = spyWsDoDispatches(env)
+
+        const sidechatClone = (status: "working" | "idle", channelId = "ch_sidechat") => ({
+          handle: "bot_1#side",
+          purpose: "Sidechat work",
+          status,
+          createdAt: "2026-12-29T12:00:00.000Z",
+          channelId,
+        })
+        const sendActivity = (payload: Record<string, unknown>) =>
+          durable.webSocketMessage(
+            machineWs as never,
+            JSON.stringify({ type: "agent_activity", agentId: "bot_1", ...payload }),
+          )
+        const sendWake = (channelId: string) =>
+          durable.fetch(new Request("http://internal/forward-agent-wake", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(makeStealthWakeCmd(channelId)),
+          }))
+        const readStops = () =>
+          dispatches
+            .filter((d) => d.body.includes(WS_EVENTS.TYPING_STOP))
+            .map((d) => ({ doName: d.doName, url: d.url, body: JSON.parse(d.body) as Record<string, unknown> }))
+
+        // Seed active clone on ch_sidechat, then wake public ch_general, hidden gdm_hidden_owner,
+        // hidden gdm_hidden_no_owner, and clone-bound ch_sidechat.
+        await sendActivity({ state: "running", mainState: "idle", clones: [sidechatClone("working")] })
+        await sendWake("ch_general")
+        await sendWake("gdm_hidden_owner")
+        await sendWake("gdm_hidden_no_owner")
+        await sendWake("ch_sidechat")
+        await sendActivity({ state: "running", mainState: "running", clones: [sidechatClone("working")] })
+
+        // 1. Main finishes silently while sidechat clone stays working:
+        //    ch_general -> channelRoom TYPING_STOP, gdm_hidden_owner -> owner unicast TYPING_STOP,
+        //    gdm_hidden_no_owner -> 0 frames, ch_sidechat -> still working (no stop).
+        dispatches.length = 0
+        await sendActivity({ state: "running", mainState: "idle", clones: [sidechatClone("working")] })
+        const mainStops = readStops()
+        expect(mainStops).toContainEqual({
+          doName: "room:channel:ch_general",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_general", userId: "bot_1" },
+          },
+        })
+        expect(mainStops).toContainEqual({
+          doName: "user:owner_u",
+          url: "http://internal/community-broadcast",
+          body: expect.objectContaining({
+            type: WS_EVENTS.TYPING_STOP,
+            channelId: "gdm_hidden_owner",
+            userId: "bot_1",
+          }),
+        })
+        expect(dispatches.some((d) => d.doName === "room:channel:gdm_hidden_owner")).toBe(false)
+        expect(dispatches.some((d) => d.doName === "room:channel:gdm_hidden_no_owner")).toBe(false)
+        expect(dispatches.some((d) => d.doName === "room:channel:ch_sidechat")).toBe(false)
+        expect(mainStops.some((d) => JSON.stringify(d).includes("gdm_hidden_no_owner"))).toBe(false)
+        expect(mainStops.some((d) => JSON.stringify(d).includes("ch_sidechat"))).toBe(false)
+
+        // 2. Main starts working on ch_general again; clone on ch_sidechat exits silently:
+        //    ONLY ch_sidechat receives TYPING_STOP; ch_general stays active.
+        await sendWake("ch_general")
+        await sendActivity({ state: "running", mainState: "running", clones: [sidechatClone("working")] })
+        dispatches.length = 0
+        await sendActivity({ state: "running", mainState: "running", clones: [] })
+        const cloneStops = readStops()
+        expect(cloneStops).toEqual([{
+          doName: "room:channel:ch_sidechat",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_sidechat", userId: "bot_1" },
+          },
+        }])
+
+        // 3. New sidechat clone spawned AFTER wake reclassifies channel out of main and stops on idle.
+        await sendWake("ch_new_clone")
+        await sendActivity({
+          state: "running",
+          mainState: "running",
+          clones: [sidechatClone("working", "ch_new_clone")],
+        })
+        dispatches.length = 0
+        await sendActivity({
+          state: "running",
+          mainState: "running",
+          clones: [sidechatClone("idle", "ch_new_clone")],
+        })
+        expect(readStops()).toEqual([{
+          doName: "room:channel:ch_new_clone",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_new_clone", userId: "bot_1" },
+          },
+        }])
+
+        // 4. After 30s TTL expiry, idle transition emits 0 stale TYPING_STOP frames.
+        vi.advanceTimersByTime(31_000)
+        dispatches.length = 0
+        await sendActivity({ state: "idle", mainState: "idle" })
+        expect(readStops()).toEqual([])
+
+        // 5. /push bot:removed emits best-effort TYPING_STOP (fail-closed) and clears tracked state.
+        await sendWake("ch_removed_bot")
+        await sendWake("gdm_hidden_no_owner")
+        await sendActivity({ state: "running", mainState: "running" })
+        dispatches.length = 0
+        await durable.fetch(new Request("http://internal/push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "bot:removed", botId: "bot_1" }),
+        }))
+        expect(readStops()).toEqual([{
+          doName: "room:channel:ch_removed_bot",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_removed_bot", userId: "bot_1" },
+          },
+        }])
+        expect(dispatches.some((d) => d.body.includes("gdm_hidden_no_owner"))).toBe(false)
+        dispatches.length = 0
+        await sendActivity({ state: "idle", mainState: "idle" })
+        expect(readStops()).toEqual([])
+
+        // 6. /force-close revokes/closes sockets BEFORE emitStop D1 await and emits fail-closed TYPING_STOP.
+        await sendWake("ch_force_closed")
+        await sendWake("gdm_hidden_no_owner")
+        await sendActivity({ state: "running", mainState: "running" })
+        dispatches.length = 0
+        let releaseForceCloseLookup!: (v: Map<string, string | null>) => void
+        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+          () => new Promise<Map<string, string | null>>((resolve) => { releaseForceCloseLookup = resolve }),
+        )
+        const forceCloseP = durable.fetch(new Request("http://internal/force-close", { method: "POST" }))
+        await vi.waitFor(() => expect(releaseForceCloseLookup).toBeTypeOf("function"))
+        expect(machineWs.close).toHaveBeenCalledWith(1008, "Revoked")
+        expect((machineWs.deserializeAttachment() as { authenticated?: boolean }).authenticated).toBe(false)
+        const concurrentWakeResp = await sendWake("ch_concurrent_after_revoke")
+        expect(concurrentWakeResp.status).toBe(200)
+        await expect(concurrentWakeResp.json()).resolves.toEqual({ attempted: 0, sent: 0 })
+        releaseForceCloseLookup(new Map<string, string | null>([["bot_1\u0000gdm_hidden_no_owner", null]]))
+        await forceCloseP
+        expect(readStops()).toEqual([{
+          doName: "room:channel:ch_force_closed",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_force_closed", userId: "bot_1" },
+          },
+        }])
+        expect(dispatches.some((d) => d.body.includes("gdm_hidden_no_owner"))).toBe(false)
+        machineWs.serializeAttachment({
+          type: "community-machine",
+          authenticated: true,
+          machineId: "m-1",
+          userId: "owner_u",
+        })
+        store.set("community-machine-identity", {
+          userId: "owner_u",
+          machineId: "m-1",
+          credentialHash: "hash-p13b",
+        })
+        store.set("community-machine-handle", { userId: "owner_u", machineId: "m-1" })
+
+        // 7. Removing an idle clone with a tracked wake-typing channel emits TYPING_STOP cleanly.
+        await sendActivity({
+          state: "running",
+          mainState: "running",
+          clones: [sidechatClone("idle", "ch_idle_removed")],
+        })
+        await sendWake("ch_idle_removed")
+        dispatches.length = 0
+        await sendActivity({ state: "running", mainState: "running", clones: [] })
+        expect(readStops()).toEqual([{
+          doName: "room:channel:ch_idle_removed",
+          url: "http://internal/room/typing",
+          body: {
+            senderUserId: "bot_1",
+            event: { type: WS_EVENTS.TYPING_STOP, channelId: "ch_idle_removed", userId: "bot_1" },
+          },
+        }])
+
+        // 8. Transient D1 failure during TYPING_STOP target resolution is swallowed non-fatally.
+        await sendWake("ch_stop_err")
+        await sendActivity({ state: "running", mainState: "running" })
+        mockResolveHiddenBotChannelKeys.mockRejectedValueOnce(new Error("d1 transient"))
+        dispatches.length = 0
+        await expect(sendActivity({ state: "idle", mainState: "idle" })).resolves.toBeUndefined()
+        expect(readStops()).toEqual([])
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it(
+    "P1-1: aborts late TYPING_START after fast silent idle and serializes in-flight start before stop",
+    async () => {
+      const { durable, env, store, machineWs } = createMachineDo()
+      store.set("community-machine-identity", {
+        userId: "owner_u",
+        machineId: "m-1",
+        credentialHash: "hash-p11",
+      })
+      store.set("community-machine-handle", { userId: "owner_u", machineId: "m-1" })
+      mockGetBotBinding.mockResolvedValue({ machineId: "m-1", runtime: "claude", isActive: true } as never)
+      mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+
+      const sendActivity = (state: "running" | "idle") =>
+        durable.webSocketMessage(
+          machineWs as never,
+          JSON.stringify({ type: "agent_activity", agentId: "bot_1", state, mainState: state }),
+        )
+      const sendWake = (channelId: string) =>
+        durable.fetch(new Request("http://internal/forward-agent-wake", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(makeStealthWakeCmd(channelId)),
+        }))
+
+      // (a) Fast silent completion during in-flight resolveWakeTypingTargets suppresses late TYPING_START.
+      let releaseHiddenLookup!: (val: Map<string, string | null>) => void
+      mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+        () => new Promise<Map<string, string | null>>((resolve) => { releaseHiddenLookup = resolve }),
+      )
+      const { dispatches, restore } = spyWsDoDispatches(env)
+      const wakePromise = sendWake("ch_fast_silent")
+      await vi.waitFor(() => expect(releaseHiddenLookup).toBeTypeOf("function"))
+
+      await sendActivity("running")
+      await sendActivity("idle")
+      releaseHiddenLookup(new Map())
+      await wakePromise
+      expect(dispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_START))).toBe(false)
+      restore()
+
+      // (b) Concurrent in-flight TYPING_START fetch completes strictly before TYPING_STOP dispatches.
+      mockResolveHiddenBotChannelKeys.mockResolvedValue(new Map())
+      const eventsInOrder: string[] = []
+      let releaseStartFetch!: () => void
+      const origIdFromName = env.WS_DO.idFromName
+      const origGet = env.WS_DO.get
+      env.WS_DO.idFromName = ((name: string) => name as unknown as DurableObjectId) as typeof env.WS_DO.idFromName
+      env.WS_DO.get = (() => ({
+        fetch: async (req: Request) => {
+          const body = await req.clone().text().catch(() => "")
+          if (req.url.endsWith("/room/typing")) {
+            const parsed = JSON.parse(body) as { event?: { type?: string } }
+            const kind = parsed.event?.type ?? "unknown"
+            eventsInOrder.push(`begin:${kind}`)
+            if (kind === WS_EVENTS.TYPING_START) {
+              await new Promise<void>((resolve) => { releaseStartFetch = resolve })
+            }
+            eventsInOrder.push(`end:${kind}`)
+          }
+          return new Response(JSON.stringify({ sent: 1 }), { status: 200 })
+        },
+      })) as unknown as typeof env.WS_DO.get
+      try {
+        const startWakeP = sendWake("ch_serial")
+        await vi.waitFor(() => expect(releaseStartFetch).toBeTypeOf("function"))
+        await sendActivity("running")
+        const stopActivityP = sendActivity("idle")
+        // Give stop a tick to hit the chain — it must wait for start to finish.
+        await new Promise((r) => setTimeout(r, 10))
+        expect(eventsInOrder).toEqual([`begin:${WS_EVENTS.TYPING_START}`])
+        releaseStartFetch()
+        await Promise.all([startWakeP, stopActivityP])
+        expect(eventsInOrder).toEqual([
+          `begin:${WS_EVENTS.TYPING_START}`,
+          `end:${WS_EVENTS.TYPING_START}`,
+          `begin:${WS_EVENTS.TYPING_STOP}`,
+          `end:${WS_EVENTS.TYPING_STOP}`,
+        ])
+      } finally {
+        env.WS_DO.idFromName = origIdFromName
+        env.WS_DO.get = origGet
+      }
+
+      // (c) Slow Turn-1 emitStop does NOT cancel a newer Turn-2 wake's TYPING_START.
+      {
+        const { dispatches: cDispatches, restore: restoreC } = spyWsDoDispatches(env)
+        mockResolveHiddenBotChannelKeys.mockResolvedValue(new Map())
+        await sendWake("ch_turn_overlap")
+        await sendActivity("running")
+        cDispatches.length = 0
+        let releaseTurn1StopLookup!: (val: Map<string, string | null>) => void
+        mockResolveHiddenBotChannelKeys.mockImplementationOnce(
+          () => new Promise<Map<string, string | null>>((resolve) => { releaseTurn1StopLookup = resolve }),
+        )
+        const turn1StopP = sendActivity("idle")
+        await vi.waitFor(() => expect(releaseTurn1StopLookup).toBeTypeOf("function"))
+
+        // Turn 2 wakes the same channel while Turn 1's stop D1 lookup is still in flight.
+        await sendWake("ch_turn_overlap")
+        expect(cDispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_START))).toBe(true)
+
+        releaseTurn1StopLookup(new Map())
+        await turn1StopP
+        expect(cDispatches.some((d) => d.body.includes(WS_EVENTS.TYPING_STOP))).toBe(false)
+        restoreC()
+      }
+    },
+  )
 })

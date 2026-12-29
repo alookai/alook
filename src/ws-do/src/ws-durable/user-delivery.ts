@@ -6,6 +6,7 @@ import {
   encodeCommunityBrowserEvent,
   encodeCommunityBrowserEventBatchForContract,
   isValidCommunityUserTarget,
+  prepareValidatedCommunityDeliveryEvents,
 } from "@alook/shared"
 import { createDb, withD1Retry } from "@alook/shared/db"
 import {
@@ -224,10 +225,8 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
-  const blockSdk = bundle.prepared.events.some(
-    (event) => SDK_BLOCKED_WS_EVENTS.has(event.type) || event.type === WS_EVENTS.BOT_RUNTIME_UPDATE,
-  )
-  const targetSockets: WebSocket[] = []
+  const browserSockets: WebSocket[] = []
+  const sdkSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (!state?.authenticated) continue
@@ -237,11 +236,25 @@ async function deliverCommunityBundle(
       }
       continue
     }
-    if (blockSdk && state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) continue
-    if (isCurrentBusinessSocket(context, ws, state)) targetSockets.push(ws)
+    if (!isCurrentBusinessSocket(context, ws, state)) continue
+    if (state.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)) sdkSockets.push(ws)
+    else browserSockets.push(ws)
   }
 
-  if (targetSockets.length === 0) {
+  const needsSdkProjection = sdkSockets.length > 0 && bundle.prepared.events.some(
+    (event) => SDK_BLOCKED_WS_EVENTS.has(event.type) || event.type === WS_EVENTS.BOT_RUNTIME_UPDATE,
+  )
+  const sdkEvents = needsSdkProjection
+    ? bundle.prepared.events.flatMap<ValidCommunityBundle["prepared"]["events"][number]>((event) => {
+        if (SDK_BLOCKED_WS_EVENTS.has(event.type)) return []
+        if (event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) return [projectSdkBotRuntimeUpdate(event)]
+        return [event]
+      })
+    : bundle.prepared.events
+  const effectiveSdkSockets = needsSdkProjection && sdkEvents.length === 0 ? [] : sdkSockets
+
+  const matched = browserSockets.length + effectiveSdkSockets.length
+  if (matched === 0) {
     return jsonResponse(createCommunityDeliveryReceipt({
       status: "complete",
       operationId: bundle.operationId,
@@ -253,50 +266,69 @@ async function deliverCommunityBundle(
     }), 200)
   }
 
-  const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
-    operationId: bundle.operationId,
-    prepared: bundle.prepared,
-    contract: BUSINESS_SCHEMA_VERSION,
-    skipReverify: true,
-  })
-  if (!encodedBatch.ok) {
-    context.log.error("community_delivery_batch_encoder_invariant_failed", {
-      operationId: bundle.operationId,
-      reason: encodedBatch.reason,
-      ...(encodedBatch.byteLength === undefined ? {} : { byteLength: encodedBatch.byteLength }),
-      eventCount: bundle.eventCount,
-      matched: targetSockets.length,
-    })
-    return jsonResponse(createCommunityDeliveryReceipt({
-      status: "incomplete",
-      operationId: bundle.operationId,
-      operationDigest: bundle.operationDigest,
-      eventCount: bundle.eventCount,
-      matched: targetSockets.length,
-      enqueued: 0,
-      failed: targetSockets.length,
-    }), 503)
-  }
-
   let enqueued = 0
   let failed = 0
-  for (const ws of targetSockets) {
-    try {
-      ws.send(encodedBatch.body)
-      enqueued += 1
-    } catch {
-      failed += 1
+
+  const deliverPreparedToSockets = async (
+    prepared: ValidCommunityBundle["prepared"],
+    sockets: readonly WebSocket[],
+  ): Promise<void> => {
+    const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
+      operationId: bundle.operationId,
+      prepared,
+      contract: BUSINESS_SCHEMA_VERSION,
+      skipReverify: true,
+    })
+    if (!encodedBatch.ok) {
+      context.log.error("community_delivery_batch_encoder_invariant_failed", {
+        operationId: bundle.operationId,
+        reason: encodedBatch.reason,
+        ...(encodedBatch.byteLength === undefined ? {} : { byteLength: encodedBatch.byteLength }),
+        eventCount: prepared.events.length,
+        matched: sockets.length,
+      })
+      failed += sockets.length
+      return
+    }
+    for (const ws of sockets) {
       try {
-        ws.close(4000, "Delivery failed")
-      } catch {}
+        ws.send(encodedBatch.body)
+        enqueued += 1
+      } catch {
+        failed += 1
+        try {
+          ws.close(4000, "Delivery failed")
+        } catch {}
+      }
     }
   }
+
+  if (!needsSdkProjection || browserSockets.length > 0) {
+    const targets = needsSdkProjection ? browserSockets : [...browserSockets, ...effectiveSdkSockets]
+    await deliverPreparedToSockets(bundle.prepared, targets)
+  }
+
+  if (needsSdkProjection && effectiveSdkSockets.length > 0) {
+    const sdkPrepared = await prepareValidatedCommunityDeliveryEvents(sdkEvents, BUSINESS_SCHEMA_VERSION)
+    if (sdkPrepared.ok) {
+      await deliverPreparedToSockets(sdkPrepared.prepared, effectiveSdkSockets)
+    } else {
+      context.log.error("community_delivery_sdk_prepare_failed", {
+        operationId: bundle.operationId,
+        reason: sdkPrepared.reason,
+        eventCount: sdkEvents.length,
+        matched: effectiveSdkSockets.length,
+      })
+      failed += effectiveSdkSockets.length
+    }
+  }
+
   return jsonResponse(createCommunityDeliveryReceipt({
     status: failed === 0 ? "complete" : "incomplete",
     operationId: bundle.operationId,
     operationDigest: bundle.operationDigest,
     eventCount: bundle.eventCount,
-    matched: targetSockets.length,
+    matched,
     enqueued,
     failed,
   }), failed === 0 ? 200 : 503)

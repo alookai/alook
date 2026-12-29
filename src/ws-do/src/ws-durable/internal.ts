@@ -47,7 +47,6 @@ export type ConnectionState =
     machineStop?: boolean
     remoteComputer?: boolean
     controlHeartbeat?: boolean
-    runtimeSynced?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
     presenceRenewedAt?: number
@@ -101,7 +100,6 @@ export interface MachineRuntimeSyncState {
   pendingClearedStatusBotIds: Set<string>
   pendingStatusUpdates: Map<string, PendingBotStatusUpdate>
   offlineRetryCount: number
-  firstReadySeqBySocket: WeakMap<WebSocket, number>
   latestActivitySeqByBotId: Map<string, number>
   frameQueue: Promise<void>
   rpcQueue: Promise<void>
@@ -124,7 +122,6 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     pendingClearedStatusBotIds: new Set(),
     pendingStatusUpdates: new Map(),
     offlineRetryCount: 0,
-    firstReadySeqBySocket: new WeakMap(),
     latestActivitySeqByBotId: new Map(),
     frameQueue: Promise.resolve(),
     rpcQueue: Promise.resolve(),

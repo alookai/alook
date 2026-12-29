@@ -190,6 +190,11 @@ export const botsSessionRoutes = new Hono<AppEnv>()
     const bot = await queries.communityBot.getBotOwnedBy(db, botId, authUser.userId)
     if (!bot?.machineId) return c.json({ error: "BOT_NOT_FOUND" }, 404)
 
+    const op = payload.data.operation
+    if (!bot.isActive && (op.action === "runNow" || (op.action === "setEnabled" && op.enabled))) {
+      return c.json({ error: "BOT_INACTIVE" }, 409)
+    }
+
     const machine = await queries.communityMachine.getMachineByIdForUser(
       db,
       authUser.userId,
@@ -225,9 +230,11 @@ export const botsSessionRoutes = new Hono<AppEnv>()
       const status =
         result.code === "BOT_NOT_FOUND" || result.code === "TRIGGER_NOT_FOUND"
           ? 404
-          : result.code === "INVALID_REQUEST"
-            ? 400
-            : 503
+          : result.code === "BOT_INACTIVE"
+            ? 409
+            : result.code === "INVALID_REQUEST"
+              ? 400
+              : 503
       return Response.json(
         {
           error: result.code,

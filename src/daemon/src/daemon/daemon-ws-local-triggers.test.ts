@@ -1,7 +1,12 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HostCommand, LocalTriggerOperation, LocalTriggerResultFrame, LocalTriggerSummary } from "@alook/shared";
 import { WS_CONTROL_COMMAND_CONSUMED } from "../server/ws-control-channel.js";
+import { LocalTriggerManager } from "../triggers/manager.js";
 import { LocalTriggerError } from "../triggers/types.js";
+import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { registerDaemonWsHandlers, type RegisterDaemonWsHandlersDeps } from "./daemon-ws-handlers.js";
 
 const triggerItem: LocalTriggerSummary = {
@@ -30,12 +35,17 @@ const triggerItem: LocalTriggerSummary = {
 };
 
 function setupHarness(overrides: {
+  bots?: Array<{ id: string; isActive?: boolean }>;
   boundBotIds?: string[];
+  activeBotIds?: string[];
   localTriggers?: RegisterDaemonWsHandlersDeps["localTriggers"];
 } = {}) {
   const listeners: Array<(cmd: HostCommand) => unknown> = [];
   const reported: LocalTriggerResultFrame[] = [];
-  const listMyBotsHttp = vi.fn(async () => (overrides.boundBotIds ?? ["bot-1"]).map((id) => ({ id })));
+  const boundIds = overrides.boundBotIds ?? ["bot-1"];
+  const activeIds = overrides.activeBotIds ?? boundIds;
+  const listMyBotsHttp = vi.fn(async () => overrides.bots ?? boundIds.map((id) => ({ id })));
+  const hasBot = vi.fn((id: string) => activeIds.includes(id));
   const makeTriggers = (item: LocalTriggerSummary = triggerItem) => ({
     status: vi.fn(() => ({ triggers: [item] })),
     start: vi.fn(() => item),
@@ -69,7 +79,7 @@ function setupHarness(overrides: {
     localTriggers,
     inboxAckBeacons: { clearAgent: noop },
     selfSleepScheduler: null,
-    botSync: { listMyBotsHttp, handleBotFrame: noop },
+    botSync: { listMyBotsHttp, hasBot, handleBotFrame: noop },
     recovery: {},
     stopSignal: new AbortController().signal,
     log: { info: noop, warn: noop, error: noop, debug: noop, child: noop },
@@ -176,5 +186,126 @@ describe("daemon WS local_triggers:manage handler", () => {
     expect(
       (await notFound.sendOp("r-err", { action: "setEnabled", triggerId: "lt_abcdef", enabled: false }))?.result,
     ).toEqual({ status: "error", code: "TRIGGER_UNAVAILABLE" });
+  });
+
+  it(
+    "refuses setEnabled(true) and runNow with BOT_INACTIVE on inactive bots without sleep lock or paused_failures",
+    async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "alook-lt-inactive-"));
+    const setTimer = vi.fn(
+      (_cb: () => void, _ms: number) => ({ unref: vi.fn() }) as unknown as ReturnType<typeof setTimeout>,
+    );
+    const clearTimer = vi.fn();
+    const selfSleep = new DaemonSelfSleepScheduler({
+      onSleep: vi.fn(),
+      clock: { setTimer, clearTimer },
+    });
+    selfSleep.start();
+
+    const manager = new LocalTriggerManager({
+      stateRootDir: rootDir,
+      workdirFor: (agentId) => join(rootDir, "bots", agentId),
+      deliverWake: async () => false,
+      onActiveCountChange: (count) => {
+        selfSleep.setHasActiveLocalTriggers(count > 0);
+      },
+      maxConsecutiveFailures: 1,
+    });
+    try {
+      const created = manager.add("bot-1", {
+        name: "Inactive guard trigger",
+        intervalSec: 60,
+        source: 'export default () => ({ fire: true, summary: "ping" });',
+        start: true,
+      });
+      expect(manager.activeTriggerCount()).toBe(1);
+
+      // Simulate bot deactivation teardown: timers stop and sleep lock releases.
+      await manager.stopForAgent("bot-1");
+      expect(manager.activeTriggerCount()).toBe(0);
+      setTimer.mockClear();
+      clearTimer.mockClear();
+
+      const { sendOp } = setupHarness({
+        boundBotIds: ["bot-1"],
+        activeBotIds: [],
+        localTriggers: manager,
+      });
+
+      expect((await sendOp("r-start", { action: "setEnabled", triggerId: created.id, enabled: true }))?.result)
+        .toEqual({ status: "error", code: "BOT_INACTIVE" });
+      expect((await sendOp("r-run", { action: "runNow", triggerId: created.id }))?.result)
+        .toEqual({ status: "error", code: "BOT_INACTIVE" });
+
+      // Sleep lock was never re-activated and persisted trigger was never executed or paused_failures.
+      expect(manager.activeTriggerCount()).toBe(0);
+      expect(clearTimer).not.toHaveBeenCalled();
+
+      const listed = (await sendOp("r-list", { action: "list" }))?.result;
+      expect(listed?.status).toBe("complete");
+      if (listed?.status === "complete") {
+        expect(listed.triggers).toHaveLength(1);
+        expect(listed.triggers[0]).toMatchObject({
+          id: created.id,
+          running: false,
+          inFlight: false,
+          lastStatus: "never",
+          consecutiveFailures: 0,
+          runCount: 0,
+        });
+      }
+
+      const disabled = (
+        await sendOp("r-stop", { action: "setEnabled", triggerId: created.id, enabled: false })
+      )?.result;
+      expect(disabled?.status).toBe("complete");
+      if (disabled?.status === "complete") {
+        expect(disabled.triggers[0]?.enabled).toBe(false);
+      }
+
+      const deleted = (await sendOp("r-del", { action: "delete", triggerId: created.id }))?.result;
+      expect(deleted).toEqual({ status: "complete", triggers: [] });
+    } finally {
+      selfSleep.stop();
+      await manager.stopAll();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses primary-DB isActive to close deactivation TOCTOU and reconnect-warmup false BOT_INACTIVE", async () => {
+    // 1. Deactivation TOCTOU: primary DB says isActive=false while local botSync.hasBot is still true.
+    const toctou = setupHarness({
+      bots: [{ id: "bot-1", isActive: false }],
+      activeBotIds: ["bot-1"],
+    });
+    expect((await toctou.sendOp("r-toctou-start", {
+      action: "setEnabled",
+      triggerId: "lt_abcdef",
+      enabled: true,
+    }))?.result).toEqual({ status: "error", code: "BOT_INACTIVE" });
+    expect((await toctou.sendOp("r-toctou-run", {
+      action: "runNow",
+      triggerId: "lt_abcdef",
+    }))?.result).toEqual({ status: "error", code: "BOT_INACTIVE" });
+    expect(toctou.localTriggers!.start).not.toHaveBeenCalled();
+    expect(toctou.localTriggers!.runNow).not.toHaveBeenCalled();
+    expect((await toctou.sendOp("r-toctou-list", { action: "list" }))?.result?.status).toBe("complete");
+
+    // 2. Reconnect warmup: primary DB says isActive=true while local botSync.hasBot is temporarily false.
+    const warmup = setupHarness({
+      bots: [{ id: "bot-1", isActive: true }],
+      activeBotIds: [],
+    });
+    expect((await warmup.sendOp("r-warmup-start", {
+      action: "setEnabled",
+      triggerId: "lt_abcdef",
+      enabled: true,
+    }))?.result?.status).toBe("complete");
+    expect((await warmup.sendOp("r-warmup-run", {
+      action: "runNow",
+      triggerId: "lt_abcdef",
+    }))?.result?.status).toBe("complete");
+    expect(warmup.localTriggers!.start).toHaveBeenCalledWith("bot-1", "lt_abcdef");
+    expect(warmup.localTriggers!.runNow).toHaveBeenCalledWith("bot-1", "lt_abcdef");
   });
 });

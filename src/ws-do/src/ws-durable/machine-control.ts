@@ -16,7 +16,6 @@ import { AGENT_WAKE_BATCH_BODY_MAX_BYTES } from "@alook/shared/wake-dispatch"
 import { PRIVATE_INBOX_PUSH_BATCH_MAX_BYTES } from "@alook/shared/bot-private-inbox-dispatch"
 import {
   ImCommandSchema,
-  isValidCommunityUserTarget,
   isReactiveOnlyAccountPool,
   MACHINE_ACCOUNTS_REQUEST_MAX_BYTES,
   MachineAccountsManageCommandSchema,
@@ -34,18 +33,14 @@ import {
   REMOTE_TUNNEL_TIMEOUT_MS,
   RuntimeModelDiscoveryCommandSchema,
   RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
-  WS_EVENTS,
   type MachineTunnelReqFrame,
   type MachineTunnelResFrame,
 } from "@alook/shared"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { createDb, queries } from "@alook/shared/db"
 import { recordWsDoAnalyticsEvent } from "./analytics"
-import { settleInBatches } from "../settle-in-batches"
-import { channelRoomDoName } from "./scope-room"
-import { notifyUserDO } from "./presence-typing"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
-import { resolveWakeTypingTargets } from "./ws-actor-egress"
+import { broadcastWakeTyping, clearWakeTypingState } from "./machine-wake-typing"
 import {
   clearMachinePendingSync,
   HANDLE_KEY,
@@ -66,55 +61,6 @@ import type {
 import { registerDiagnosticDeadline, scheduleHeartbeatAlarm } from "./machine-lifecycle"
 import { markRuntimeErrorOverlayPresence } from "./machine-ready"
 import { clearAllPendingRestarts, putPendingRestart } from "./machine-restart"
-
-const BOT_WAKE_TYPING_TTL_MS = 30_000
-
-export async function broadcastWakeTyping(context: WsDurableContext, commands: readonly unknown[]): Promise<void> {
-  const dedup = new Map<string, { agentId: string; channelId: string; name?: string; discriminator?: string }>()
-  for (const raw of commands) {
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue
-    const cmd = raw as Record<string, unknown>
-    const notice = cmd.unreadNotice as Record<string, unknown> | undefined
-    if (cmd.type !== "agent:wake" || !isValidCommunityUserTarget(cmd.agentId) || typeof notice?.channelId !== "string" || !notice.channelId) continue
-    const cfg = cmd.config && typeof cmd.config === "object" ? cmd.config as Record<string, unknown> : null
-    const name = typeof cfg?.agentName === "string" && cfg.agentName.trim() ? cfg.agentName.trim() : undefined
-    const handle = typeof cfg?.agentHandle === "string" ? cfg.agentHandle : ""
-    const hash = handle.lastIndexOf("#")
-    const discriminator = hash >= 0 && hash < handle.length - 1 ? handle.slice(hash + 1).trim() || undefined : undefined
-    dedup.set(`${cmd.agentId}\u0000${notice.channelId}`, {
-      agentId: cmd.agentId,
-      channelId: notice.channelId,
-      ...(name ? { name } : {}),
-      ...(discriminator ? { discriminator } : {}),
-    })
-  }
-  if (dedup.size === 0) return
-  const routed = await resolveWakeTypingTargets(context, [...dedup.values()])
-  if (routed.length === 0) return
-  const deliveries: Array<() => Promise<unknown>> = routed.map((t) => {
-    const event = {
-      type: WS_EVENTS.TYPING_START,
-      channelId: t.channelId,
-      userId: t.agentId,
-      ...(t.name ? { name: t.name } : {}),
-      ...(t.discriminator ? { discriminator: t.discriminator } : {}),
-      ttlMs: BOT_WAKE_TYPING_TTL_MS,
-    }
-    if (t.route === "channel_room") {
-      return () =>
-        context.env.WS_DO.get(context.env.WS_DO.idFromName(channelRoomDoName(t.channelId))).fetch(new Request("http://internal/room/typing", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            senderUserId: t.agentId,
-            event,
-          }),
-        })).then(() => { }, () => { })
-    }
-    return () => notifyUserDO(context, t.ownerUserId, event).then(() => { }, () => { })
-  })
-  await settleInBatches(deliveries, (deliver) => deliver(), context.subrequestBatchSize)
-}
 
 export type MachineControlHooks = Readonly<{
   recordPendingRestarts: (body: string) => Promise<void>
@@ -265,6 +211,7 @@ export async function handleMachineControlFetch(
           const isLifecycle = parsed.type === "bot:added" || parsed.type === "bot:removed"
           context.telemetryCache?.invalidateAgent(targetId, isLifecycle ? { lifecycle: true } : undefined)
           if (parsed.type === "bot:removed") {
+            await clearWakeTypingState(context, targetId, { emitStop: true })
             const sync = context.machineRuntimeSync
             if (sync) {
               try {
@@ -544,7 +491,6 @@ async function forceCloseCommunityMachine(
   }
   context.quotaPersistenceCache?.clear()
   context.telemetryCache?.clear()
-  const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   const frame = JSON.stringify({
     type: "error",
     code: "AUTH_REJECTED",
@@ -556,6 +502,9 @@ async function forceCloseCommunityMachine(
     const s = ws.deserializeAttachment() as ConnectionState
     if (s?.type === "community-machine") {
       try {
+        ws.serializeAttachment({ ...s, authenticated: false })
+      } catch { /* ok */ }
+      try {
         ws.send(frame)
         ws.close(1008, "Revoked")
         closed++
@@ -563,9 +512,11 @@ async function forceCloseCommunityMachine(
     }
   }
   clearPendingTunnels(context)
+  const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   await context.ctx.storage.delete(IDENTITY_KEY)
   if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
   await context.ctx.storage.delete(HANDLE_KEY)
+  await clearWakeTypingState(context, undefined, { emitStop: true })
   const hadError = (await context.ctx.storage.get(RUNTIME_ERROR_KEY)) !== undefined
   await context.ctx.storage.delete(RUNTIME_ERROR_KEY)
   markRuntimeErrorOverlayPresence(context.ctx, "absent")
