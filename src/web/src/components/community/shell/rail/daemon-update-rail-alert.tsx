@@ -41,7 +41,7 @@ export function DaemonUpdatePanel({
   }
   const retryCount = update.failedMachineIds.length
   const initialCount = update.targetMachineIds.length
-  const { retry, updating, Icon } = updateDisplay(update)
+  const { retry, updating } = updateDisplay(update)
   const allFailedOffline = retry && retryCount > 0 && update.failedMachineIds.every((id) => {
     const machine = eligibleMachines.find((item) => item.id === id)
     return Boolean(machine && !isPresenceOnline(machine.status))
@@ -68,21 +68,16 @@ export function DaemonUpdatePanel({
 
   return (
     <div data-testid={tid.daemonUpdateNotice} className="flex flex-col gap-4 p-4">
-      <div className="flex items-start gap-3">
-        <div className={cn("grid size-8 shrink-0 place-items-center rounded-lg", retry ? "bg-warning/15 text-warning" : "bg-secondary text-secondary-foreground")}>
-          <Icon className={cn("size-4", updating && "animate-spin motion-reduce:animate-none")} aria-hidden />
-        </div>
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold leading-snug text-foreground">
-            {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
-          {eligibleMachines.length > 0 && (
-            <p className="mt-2 truncate text-xs text-muted-foreground">
-              {eligibleMachines.map((machine) => machine.displayName || machine.hostname).join(", ")}
-            </p>
-          )}
-        </div>
+      <div className="min-w-0">
+        <h2 className="text-sm font-semibold leading-snug text-foreground">
+          {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
+        {eligibleMachines.length > 0 && (
+          <p className="mt-2 truncate text-xs text-muted-foreground">
+            {eligibleMachines.map((machine) => machine.displayName || machine.hostname).join(", ")}
+          </p>
+        )}
       </div>
       {(!updating || retry || availableCount > 0) && (
         <Button

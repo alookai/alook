@@ -600,7 +600,12 @@ function useMessageRowView({
                 compact={compact}
               />
             ) : m.botError ? (
-              <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
+              <BotErrorCard
+                key={m.id}
+                card={m.botError}
+                readOnly={readOnly}
+                canEdit={!readOnly && isOwnBotMessage && m.botError.botId === m.authorId}
+              />
             ) : (
               <>
                 {visibleContent && (

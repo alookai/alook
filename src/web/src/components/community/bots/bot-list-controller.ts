@@ -42,7 +42,19 @@ import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export function useBotListController(): BotListController {
   const client = useQueryClient()
-  const protocol = useMemo(() => createStore({ scrolledFor: null as string | null, suppressedAudit: null as string | null, targetAudit: null as string | null, activityOpen: false, activityGeneration: 0 }), [])
+  const protocol = useMemo(
+    () =>
+      createStore({
+        scrolledFor: null as string | null,
+        suppressedAudit: null as string | null,
+        targetAudit: null as string | null,
+        suppressedEdit: null as string | null,
+        activeUrlEdit: null as string | null,
+        activityOpen: false,
+        activityGeneration: 0,
+      }),
+    [],
+  )
   const patchProtocol = useCallback((patch: Partial<ReturnType<typeof protocol.get>>) => protocol.setState((state) => ({ ...state, ...patch })), [protocol])
   const source = useCommunityViewSource("bot-list")
   const uiHandlers = useUiHandlers()
@@ -82,7 +94,7 @@ export function useBotListController(): BotListController {
   const [editingBotId, setEditingBotId] = useAtom(useCreateAtom<string | null>(null))
   const editingBot = bots.find((bot) => bot.id === editingBotId) ?? null
   const setEditingBot = (bot: BotSummary | null) => setEditingBotId(bot?.id ?? null)
-  const [editOpen, setEditOpen] = useAtom(useCreateAtom(false))
+  const [editOpen, setEditOpenState] = useAtom(useCreateAtom(false))
   const [membershipBotId, setMembershipBotId] = useAtom(useCreateAtom<string | null>(null))
   const [membershipsOpen, setMembershipsOpen] = useAtom(useCreateAtom(false))
   const [membershipsGeneration, setMembershipsGeneration] = useAtom(useCreateAtom(0))
@@ -251,11 +263,13 @@ export function useBotListController(): BotListController {
 
   const targetMachineId = searchParams.get("machineId")
   const targetAuditBotId = searchParams.get("audit")
+  const targetEditBotId = searchParams.get("edit")
+  const effectiveAuditBotId = targetEditBotId ? null : targetAuditBotId
   const [highlightId, setHighlightId] = useAtom(useCreateAtom<string | null>(null))
   const groupRefs = useRef<Record<string, HTMLDivElement | null>>({})
   useLayoutEffect(() => {
-    patchProtocol({ targetAudit: targetAuditBotId })
-  }, [patchProtocol, protocol, targetAuditBotId])
+    patchProtocol({ targetAudit: effectiveAuditBotId })
+  }, [patchProtocol, protocol, effectiveAuditBotId])
   useEffect(() => {
     if (!routeCommitted || !targetMachineId || bots.length === 0) return
     const assert = source.tryCapture()
@@ -282,19 +296,47 @@ export function useBotListController(): BotListController {
 
   useEffect(() => {
     if (!routeCommitted || !botsResolved) return
-    if (!targetAuditBotId) {
+
+    if (!targetEditBotId) {
+      if (protocol.get().suppressedEdit !== null) {
+        patchProtocol({ suppressedEdit: null })
+      }
+      if (protocol.get().activeUrlEdit !== null) {
+        patchProtocol({ activeUrlEdit: null })
+        if (editOpen) setEditOpenState(false)
+      }
+    } else if (protocol.get().suppressedEdit !== targetEditBotId) {
+      const targetEditBot = bots.find((bot) => bot.id === targetEditBotId)
+      if (!targetEditBot) {
+        if (botsObserved) {
+          const wasUrlEdit = protocol.get().activeUrlEdit !== null
+          patchProtocol({ suppressedEdit: targetEditBotId, activeUrlEdit: null })
+          if (editOpen && (wasUrlEdit || editingBotId === targetEditBotId)) {
+            setEditOpenState(false)
+          }
+          const query = searchParams.toString()
+          router.replace(removeCommunityParam(`/c/me/bots${query ? `?${query}` : ""}`, "edit"))
+        }
+      } else {
+        patchProtocol({ suppressedEdit: null, activeUrlEdit: targetEditBot.id })
+        if (editingBotId !== targetEditBot.id) setEditingBotId(targetEditBot.id)
+        if (!editOpen) setEditOpenState(true)
+      }
+    }
+
+    if (!effectiveAuditBotId) {
       patchProtocol({ suppressedAudit: null })
       if (activityOpen) {
         setActivityOpen(false)
       }
       return
     }
-    if (protocol.get().suppressedAudit === targetAuditBotId) return
+    if (protocol.get().suppressedAudit === effectiveAuditBotId) return
 
-    const targetBot = bots.find((bot) => bot.id === targetAuditBotId)
+    const targetBot = bots.find((bot) => bot.id === effectiveAuditBotId)
     if (!targetBot) {
       if (!botsObserved) return
-      patchProtocol({ suppressedAudit: targetAuditBotId })
+      patchProtocol({ suppressedAudit: effectiveAuditBotId })
       if (activityOpen) {
         setActivityOpen(false)
       }
@@ -313,7 +355,46 @@ export function useBotListController(): BotListController {
     if (!activityOpen) {
       setActivityOpen(true)
     }
-  }, [routeCommitted, activityBot, activityOpen, bots, botsResolved, botsObserved, patchProtocol, protocol, router, searchParams, setActivityBot, setActivityGeneration, setActivityOpen, targetAuditBotId])
+  }, [
+    routeCommitted,
+    activityBot,
+    activityOpen,
+    bots,
+    botsResolved,
+    botsObserved,
+    editOpen,
+    editingBotId,
+    effectiveAuditBotId,
+    patchProtocol,
+    protocol,
+    router,
+    searchParams,
+    setActivityBot,
+    setActivityGeneration,
+    setActivityOpen,
+    setEditOpenState,
+    setEditingBotId,
+    targetEditBotId,
+  ])
+
+  const setEditOpen = useCallback(
+    (open: boolean) => {
+      setEditOpenState(open)
+      if (open) {
+        patchProtocol({ activeUrlEdit: null })
+        return
+      }
+      patchProtocol({
+        activeUrlEdit: null,
+        ...(targetEditBotId ? { suppressedEdit: targetEditBotId } : {}),
+      })
+      if (targetEditBotId) {
+        const query = searchParams.toString()
+        router.replace(removeCommunityParam(`/c/me/bots${query ? `?${query}` : ""}`, "edit"))
+      }
+    },
+    [patchProtocol, router, searchParams, setEditOpenState, targetEditBotId],
+  )
 
   const openActivity = (bot: BotSummary) => {
     uiHandlers.cancelPendingNavigation?.()

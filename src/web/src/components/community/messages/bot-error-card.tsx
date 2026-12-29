@@ -1,8 +1,15 @@
 "use client"
 
 import { memo } from "react"
-import { botErrorActivityHref, formatBotErrorFixPrompt, formatBotErrorTitle, type BotErrorEmbed } from "@alook/shared"
-import { Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
+import {
+  botErrorActivityHref,
+  botErrorEditHref,
+  formatBotErrorFixPrompt,
+  formatBotErrorTitle,
+  type BotErrorEmbed,
+} from "@alook/shared"
+import * as m from "#paraglide/messages"
+import { Bot, Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -31,22 +38,30 @@ function formatErrorClock(iso: string): { short: string; full: string } {
 interface BotErrorCardProps {
   card: BotErrorEmbed
   readOnly?: boolean
+  canEdit?: boolean
   onOpenActivity?: (href: string) => void
+  onEditBot?: (href: string) => void
   className?: string
 }
 
 export function BotErrorCard({
   card,
   readOnly = false,
+  canEdit = false,
   onOpenActivity,
+  onEditBot,
   className,
 }: BotErrorCardProps) {
   const uiHandlers = useUiHandlers()
   const [copied, setCopied] = useTransientState<boolean>(COPY_FEEDBACK_MS)
   const href = botErrorActivityHref(card.botId)
+  const editHref = botErrorEditHref(card.botId)
+  const showEdit = !readOnly && canEdit
   const title = formatBotErrorTitle(card.code)
   const time = formatErrorClock(card.occurredAt)
   const showModel = Boolean(card.model)
+  const copyLabel = m.community_messages_bot_error_copy_aria()
+  const editLabel = m.community_messages_bot_error_edit_aria()
 
   const handleOpen = () => {
     if (readOnly) return
@@ -56,6 +71,16 @@ export function BotErrorCard({
     }
     uiHandlers.cancelPendingNavigation?.()
     uiHandlers.navigatePath?.(href)
+  }
+
+  const handleEdit = () => {
+    if (!showEdit) return
+    if (onEditBot) {
+      onEditBot(editHref)
+      return
+    }
+    uiHandlers.cancelPendingNavigation?.()
+    uiHandlers.navigatePath?.(editHref)
   }
 
   const handleCopy = async () => {
@@ -108,23 +133,48 @@ export function BotErrorCard({
 
             {!readOnly && (
               <div className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  data-testid={tid.botErrorCardCopy}
-                  data-copied={copied ? "true" : undefined}
-                  tooltip={copied ? "Copied" : "Copy error details"}
-                  aria-label="Copy error details"
-                  onClick={() => void handleCopy()}
-                  className="pointer-events-auto relative z-20 size-6 rounded-md text-muted-foreground/75 hover:bg-accent hover:text-foreground"
+                <div
+                  data-slot="button-group"
+                  className="pointer-events-auto relative z-20 inline-flex items-center gap-0.5"
                 >
-                  {copied ? (
-                    <Check aria-hidden="true" className="size-3 text-primary" />
-                  ) : (
-                    <Copy aria-hidden="true" className="size-3" />
+                  {showEdit && (
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      data-testid={tid.botErrorCardEdit}
+                      tooltip={editLabel}
+                      aria-label={editLabel}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        handleEdit()
+                      }}
+                      className="size-6 rounded-md text-muted-foreground/75 hover:bg-accent hover:text-foreground"
+                    >
+                      <Bot aria-hidden="true" className="size-3" />
+                    </IconButton>
                   )}
-                </IconButton>
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    data-testid={tid.botErrorCardCopy}
+                    data-copied={copied ? "true" : undefined}
+                    tooltip={copied ? m.common_state_copied() : copyLabel}
+                    aria-label={copyLabel}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      void handleCopy()
+                    }}
+                    className="size-6 rounded-md text-muted-foreground/75 hover:bg-accent hover:text-foreground"
+                  >
+                    {copied ? (
+                      <Check aria-hidden="true" className="size-3 text-primary" />
+                    ) : (
+                      <Copy aria-hidden="true" className="size-3" />
+                    )}
+                  </IconButton>
+                </div>
                 <ChevronRight
                   aria-hidden="true"
                   className="size-3.5 text-muted-foreground/45 transition-transform duration-150 group-hover/bot-error-card:translate-x-0.5 group-hover/bot-error-card:text-muted-foreground motion-reduce:transition-none motion-reduce:group-hover/bot-error-card:translate-x-0"
@@ -145,7 +195,7 @@ export function BotErrorCard({
             {showModel ? (
               <span className="max-w-full truncate font-mono">{card.model}</span>
             ) : !readOnly ? (
-              <span>View activity</span>
+              <span>{m.community_messages_bot_error_view_activity()}</span>
             ) : null}
           </div>
           <time

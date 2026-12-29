@@ -50,7 +50,7 @@ export type BotListController = {
   editingBot: BotSummary | null
   setEditingBot: (bot: BotSummary | null) => void
   editOpen: boolean
-  setEditOpen: Atom<boolean>["set"]
+  setEditOpen: (open: boolean) => void
   membershipBot: BotSummary | null
   membershipsOpen: boolean
   setMembershipsOpen: (open: boolean) => void
