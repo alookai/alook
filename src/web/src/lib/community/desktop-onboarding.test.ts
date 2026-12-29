@@ -15,6 +15,7 @@ import {
   MANUAL_BUTLER_WAKE_PROMPT,
   clearDesktopOnboardingSetupReplies,
   desktopOnboardingCompletedKey,
+  extractFailedDetectedDesktopAgents,
   extractHealthyDesktopAgents,
   formatDesktopAgentLabel,
   handleDesktopOnboardingBotAuditError,
@@ -204,6 +205,36 @@ describe("formatDesktopAgentLabel and extractHealthyDesktopAgents", () => {
       { id: "pi-durable", label: "Pi (Background)", defaultModelId: "anthropic/claude-sonnet-4-6" },
       { id: "cursor-sdk", label: "Cursor (Built-in)", defaultModelId: null },
     ])
+  })
+
+  it("extracts only detected-but-failed agents and ignores missing/not-installed errors", () => {
+    expect(extractFailedDetectedDesktopAgents(null)).toEqual([])
+    expect(extractFailedDetectedDesktopAgents(undefined)).toEqual([])
+
+    const machine = machineResourceFixture({
+      id: "machine-win-0rt",
+      status: "online",
+      availableRuntimes: [
+        { id: "claude", status: "unhealthy", lastError: "not_on_path" },
+        { id: "codex", status: "unhealthy", lastError: "not_installed" },
+        { id: "cursor-sdk", status: "unhealthy", lastError: "sdk_not_installed" },
+        { id: "gemini", status: "unhealthy", lastError: "ENOENT" },
+        { id: "opencode", status: "unhealthy", lastError: "UNKNOWN_spawn_-4094_exe_direct" },
+        { id: "codex-cli", status: "unhealthy", lastError: "1" },
+        { id: "agy", status: "healthy" },
+      ],
+    })
+    expect(extractFailedDetectedDesktopAgents(machine)).toEqual(["OpenCode", "Codex CLI"])
+
+    const onlyMissing = machineResourceFixture({
+      id: "machine-clean",
+      status: "online",
+      availableRuntimes: [
+        { id: "claude", status: "unhealthy", lastError: "not_on_path" },
+        { id: "opencode", status: "unhealthy" },
+      ],
+    })
+    expect(extractFailedDetectedDesktopAgents(onlyMissing)).toEqual([])
   })
 })
 

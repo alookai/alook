@@ -10,6 +10,7 @@ use tauri::WebviewWindow;
 const PROTOCOL_VERSION: u64 = 1;
 const STATUS_TIMEOUT: Duration = Duration::from_millis(500);
 const WAKE_TIMEOUT: Duration = Duration::from_millis(1_500);
+const REPROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WAKE_FRAMES: usize = 32;
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
@@ -160,6 +161,43 @@ struct HealthResponse {
     owner_user_id: Option<String>,
     #[serde(default)]
     install_source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBridgeReprobeResult {
+    pub ok: bool,
+    pub healthy_count: u32,
+    pub changed: bool,
+    pub unsupported: bool,
+}
+
+impl LocalBridgeReprobeResult {
+    fn unavailable() -> Self {
+        Self {
+            ok: false,
+            healthy_count: 0,
+            changed: false,
+            unsupported: false,
+        }
+    }
+
+    fn unsupported() -> Self {
+        Self {
+            ok: false,
+            healthy_count: 0,
+            changed: false,
+            unsupported: true,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReprobeResponse {
+    ok: Option<bool>,
+    healthy_count: u32,
+    changed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -805,6 +843,158 @@ pub async fn daemon_local_bridge_push_wakes(
     Ok(result)
 }
 
+fn evaluate_reprobe_ipc_outcome(
+    ipc: IpcHttpOutcome,
+) -> (LocalBridgeReprobeResult, WakeTelemetryOutcome) {
+    match ipc {
+        IpcHttpOutcome::Timeout => (
+            LocalBridgeReprobeResult::unavailable(),
+            WakeTelemetryOutcome {
+                outcome: "timeout",
+                error_code: Some("ipc_timeout".to_string()),
+            },
+        ),
+        IpcHttpOutcome::TransportError => (
+            LocalBridgeReprobeResult::unavailable(),
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("unavailable".to_string()),
+            },
+        ),
+        IpcHttpOutcome::Response(response) if response.status == 404 => (
+            LocalBridgeReprobeResult::unsupported(),
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("http_404".to_string()),
+            },
+        ),
+        IpcHttpOutcome::Response(response) if response.status != 200 => (
+            LocalBridgeReprobeResult::unavailable(),
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some(format!("http_{}", response.status)),
+            },
+        ),
+        IpcHttpOutcome::Response(response) => {
+            let Ok(parsed) = serde_json::from_slice::<ReprobeResponse>(&response.body) else {
+                return (
+                    LocalBridgeReprobeResult::unavailable(),
+                    WakeTelemetryOutcome {
+                        outcome: "error",
+                        error_code: Some("invalid_response".to_string()),
+                    },
+                );
+            };
+            if parsed.ok != Some(true) {
+                return (
+                    LocalBridgeReprobeResult::unavailable(),
+                    WakeTelemetryOutcome {
+                        outcome: "error",
+                        error_code: Some("reprobe_failed".to_string()),
+                    },
+                );
+            }
+            (
+                LocalBridgeReprobeResult {
+                    ok: true,
+                    healthy_count: parsed.healthy_count,
+                    changed: parsed.changed,
+                    unsupported: false,
+                },
+                WakeTelemetryOutcome {
+                    outcome: "ok",
+                    error_code: None,
+                },
+            )
+        }
+    }
+}
+
+pub(crate) async fn reprobe_runtimes_for_target(
+    target: &ResolvedBridgeTarget,
+    machine_id: String,
+    timeout: Duration,
+    auth_guard: Option<(&str, u64)>,
+) -> LocalBridgeReprobeResult {
+    let trimmed_id = machine_id.trim();
+    if trimmed_id.is_empty() || trimmed_id.len() > 128 {
+        return LocalBridgeReprobeResult::unavailable();
+    }
+    if let Some((owner, generation)) = auth_guard {
+        if ensure_active_account_unchanged(owner, generation).is_err() {
+            return LocalBridgeReprobeResult::unavailable();
+        }
+    }
+    let Ok(payload) = serde_json::to_vec(&serde_json::json!({
+        "machineId": trimmed_id,
+    })) else {
+        return LocalBridgeReprobeResult::unavailable();
+    };
+    let token = read_bridge_token_for_target(target);
+    let request = format_http_request_with_owner(
+        "POST",
+        "/v1/runtimes/reprobe",
+        Some(&payload),
+        token.as_deref(),
+        target.expected_owner.as_deref(),
+    );
+    let started = std::time::Instant::now();
+    let ipc = send_ipc_http_bounded_outcome(
+        &target.endpoint,
+        request,
+        timeout,
+        MAX_RESPONSE_BYTES,
+        auth_guard,
+    )
+    .await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (result, telemetry) = evaluate_reprobe_ipc_outcome(ipc);
+    crate::native_telemetry::report_analytics_event(
+        "operation",
+        "native.local_bridge",
+        "reprobe",
+        "ipc",
+        telemetry.outcome,
+        telemetry.error_code.as_deref(),
+        Some(elapsed_ms),
+    );
+    result
+}
+
+#[tauri::command]
+pub async fn daemon_local_bridge_reprobe_runtimes(
+    window: WebviewWindow,
+    machine_id: String,
+) -> Result<LocalBridgeReprobeResult, String> {
+    crate::native_command_guard::guard(&window)?;
+    let trimmed_id = machine_id.trim();
+    if trimmed_id.is_empty() || trimmed_id.len() > 128 {
+        return Ok(LocalBridgeReprobeResult::unavailable());
+    }
+    let Some((target, status, owner, auth_gen)) =
+        resolve_active_bridge_target_and_status(STATUS_TIMEOUT).await
+    else {
+        return Ok(LocalBridgeReprobeResult::unavailable());
+    };
+    if status.machine_id.as_deref() != Some(trimmed_id) {
+        return Ok(LocalBridgeReprobeResult::unavailable());
+    }
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgeReprobeResult::unavailable());
+    }
+    let result = reprobe_runtimes_for_target(
+        &target,
+        trimmed_id.to_string(),
+        REPROBE_TIMEOUT,
+        Some((&owner, auth_gen)),
+    )
+    .await;
+    if ensure_active_account_unchanged(&owner, auth_gen).is_err() {
+        return Ok(LocalBridgeReprobeResult::unavailable());
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,7 +1021,7 @@ mod tests {
             prod_source
                 .matches("crate::native_command_guard::guard(&window)?;")
                 .count(),
-            2
+            3
         );
         assert!(caller_allowed(
             "main",
@@ -867,6 +1057,7 @@ mod tests {
         let commands = [
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
+            "daemon_local_bridge_reprobe_runtimes",
         ];
         let retired_commands = [
             "daemon_local_bridge_work_command",
@@ -1646,5 +1837,248 @@ mod tests {
                 error_code: Some("undelivered".to_string()),
             }
         );
+    }
+
+    #[test]
+    fn reprobe_timeout_and_outcome_classification_cover_ok_404_timeout_and_errors() {
+        assert_eq!(REPROBE_TIMEOUT, Duration::from_secs(15));
+
+        let (ok_res, ok_tel) = evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
+            status: 200,
+            body: br#"{"ok":true,"healthyCount":2,"changed":true}"#.to_vec(),
+        }));
+        assert_eq!(
+            ok_res,
+            LocalBridgeReprobeResult {
+                ok: true,
+                healthy_count: 2,
+                changed: true,
+                unsupported: false,
+            }
+        );
+        assert_eq!(
+            ok_tel,
+            WakeTelemetryOutcome {
+                outcome: "ok",
+                error_code: None,
+            }
+        );
+
+        let (n1_res, n1_tel) = evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
+            status: 404,
+            body: br#"{"error":"not found"}"#.to_vec(),
+        }));
+        assert_eq!(n1_res, LocalBridgeReprobeResult::unsupported());
+        assert_eq!(
+            n1_tel,
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("http_404".to_string()),
+            }
+        );
+
+        let (to_res, to_tel) = evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Timeout);
+        assert_eq!(to_res, LocalBridgeReprobeResult::unavailable());
+        assert_eq!(
+            to_tel,
+            WakeTelemetryOutcome {
+                outcome: "timeout",
+                error_code: Some("ipc_timeout".to_string()),
+            }
+        );
+
+        let (err_res, err_tel) =
+            evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
+                status: 409,
+                body: br#"{"error":"machine mismatch"}"#.to_vec(),
+            }));
+        assert_eq!(err_res, LocalBridgeReprobeResult::unavailable());
+        assert_eq!(
+            err_tel,
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("http_409".to_string()),
+            }
+        );
+
+        let (bad_res, bad_tel) =
+            evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
+                status: 200,
+                body: b"not-json".to_vec(),
+            }));
+        assert_eq!(bad_res, LocalBridgeReprobeResult::unavailable());
+        assert_eq!(
+            bad_tel,
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("invalid_response".to_string()),
+            }
+        );
+
+        let (false_res, false_tel) =
+            evaluate_reprobe_ipc_outcome(IpcHttpOutcome::Response(HttpResponse {
+                status: 200,
+                body: br#"{"ok":false,"healthyCount":0,"changed":false}"#.to_vec(),
+            }));
+        assert_eq!(false_res, LocalBridgeReprobeResult::unavailable());
+        assert_eq!(
+            false_tel,
+            WakeTelemetryOutcome {
+                outcome: "error",
+                error_code: Some("reprobe_failed".to_string()),
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_socket_reprobe_roundtrip_handles_ok_404_auth_and_timeout() {
+        let (path, handle) = spawn_unix_mock_server(|req| async move {
+            if !req.starts_with("POST /v1/runtimes/reprobe ") {
+                return http_json(404, r#"{"error":"not found"}"#);
+            }
+            if !req.contains("Authorization: Bearer reprobe_tok_1\r\n") {
+                return http_json(401, r#"{"error":"unauthorized"}"#);
+            }
+            if !req.contains("X-Alook-Expected-Owner: u_alice\r\n") {
+                return http_json(403, r#"{"error":"owner mismatch"}"#);
+            }
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+            let parsed: serde_json::Value = serde_json::from_str(body).unwrap();
+            assert_eq!(parsed.as_object().unwrap().len(), 1);
+            match parsed["machineId"].as_str() {
+                Some("cm_ok") => http_json(200, r#"{"ok":true,"healthyCount":2,"changed":true}"#),
+                Some("cm_n1") => http_json(404, r#"{"error":"not found"}"#),
+                Some("cm_slow") => {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    http_json(200, r#"{"ok":true,"healthyCount":1,"changed":false}"#)
+                }
+                _ => http_json(409, r#"{"error":"machine mismatch"}"#),
+            }
+        })
+        .await;
+
+        let token_path = path.parent().unwrap().join(format!(
+            "alook-reprobe-tok-{}.token",
+            std::process::id()
+        ));
+        std::fs::write(&token_path, "reprobe_tok_1\n").unwrap();
+
+        let target = ResolvedBridgeTarget {
+            endpoint: path.to_string_lossy().into_owned(),
+            token_path: Some(token_path.clone()),
+            expected_owner: Some("u_alice".to_string()),
+        };
+
+        let ok = reprobe_runtimes_for_target(
+            &target,
+            "cm_ok".to_string(),
+            REPROBE_TIMEOUT,
+            None,
+        )
+        .await;
+        assert_eq!(
+            ok,
+            LocalBridgeReprobeResult {
+                ok: true,
+                healthy_count: 2,
+                changed: true,
+                unsupported: false,
+            }
+        );
+
+        let n1 = reprobe_runtimes_for_target(
+            &target,
+            "cm_n1".to_string(),
+            REPROBE_TIMEOUT,
+            None,
+        )
+        .await;
+        assert_eq!(n1, LocalBridgeReprobeResult::unsupported());
+
+        let timed_out = reprobe_runtimes_for_target(
+            &target,
+            "cm_slow".to_string(),
+            Duration::from_millis(25),
+            None,
+        )
+        .await;
+        assert_eq!(timed_out, LocalBridgeReprobeResult::unavailable());
+
+        let wrong_owner = ResolvedBridgeTarget {
+            expected_owner: Some("u_bob".to_string()),
+            ..target.clone()
+        };
+        assert_eq!(
+            reprobe_runtimes_for_target(&wrong_owner, "cm_ok".to_string(), REPROBE_TIMEOUT, None)
+                .await,
+            LocalBridgeReprobeResult::unavailable()
+        );
+
+        assert_eq!(
+            reprobe_runtimes_for_target(&target, "   ".to_string(), REPROBE_TIMEOUT, None).await,
+            LocalBridgeReprobeResult::unavailable()
+        );
+
+        handle.abort();
+        let _ = std::fs::remove_file(&token_path);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reprobe_aborts_before_writing_when_auth_generation_changes() {
+        use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+        use std::sync::Arc;
+        use tokio::io::AsyncReadExt;
+        use tokio::net::UnixListener;
+
+        let dir = std::env::temp_dir().join(format!(
+            "alook-reprobe-auth-guard-{}-{}",
+            std::process::id(),
+            current_auth_session_generation()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("local-bridge.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+
+        let saw_bytes = Arc::new(AtomicBool::new(false));
+        let saw_bytes_task = saw_bytes.clone();
+        let server = tokio::spawn(async move {
+            if let Ok(Ok((mut stream, _))) =
+                tokio::time::timeout(Duration::from_millis(250), listener.accept()).await
+            {
+                let mut buf = [0u8; 64];
+                if let Ok(Ok(n)) =
+                    tokio::time::timeout(Duration::from_millis(100), stream.read(&mut buf)).await
+                {
+                    if n > 0 {
+                        saw_bytes_task.store(true, AtomicOrdering::SeqCst);
+                    }
+                }
+            }
+        });
+
+        let _lock = ACTIVE_ACCOUNT_TEST_LOCK.lock().await;
+        let gen1 = set_active_account_user_id(Some("u_alice".to_string()));
+        let target = ResolvedBridgeTarget {
+            endpoint: sock.to_string_lossy().into_owned(),
+            token_path: None,
+            expected_owner: Some("u_alice".to_string()),
+        };
+        let _gen2 = set_active_account_user_id(Some("u_bob".to_string()));
+        let res = reprobe_runtimes_for_target(
+            &target,
+            "cm_alice01".to_string(),
+            Duration::from_millis(200),
+            Some(("u_alice", gen1)),
+        )
+        .await;
+        assert_eq!(res, LocalBridgeReprobeResult::unavailable());
+        let _ = set_active_account_user_id(None);
+        let _ = server.await;
+        assert!(!saw_bytes.load(AtomicOrdering::SeqCst));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

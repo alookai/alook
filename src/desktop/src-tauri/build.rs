@@ -79,6 +79,7 @@ fn main() {
             "desktop_runtime_boot_retry",
             "daemon_local_bridge_status",
             "daemon_local_bridge_push_wakes",
+            "daemon_local_bridge_reprobe_runtimes",
             "set_window_theme",
             "close_splashscreen",
             "desktop_clipboard_write_image",

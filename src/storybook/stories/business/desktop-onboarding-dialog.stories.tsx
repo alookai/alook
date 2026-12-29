@@ -136,6 +136,17 @@ export const NoAgentsWindows: Story = {
   },
 }
 
+export const NoAgentsWindowsDetectedFailed: Story = {
+  args: {
+    platform: "windows",
+    state: {
+      kind: "no-agents",
+      detectedFailedAgents: ["OpenCode"],
+      refreshFeedback: "none-found",
+    },
+  },
+}
+
 export const ConnectionError: Story = {
   args: {
     state: {

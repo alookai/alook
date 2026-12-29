@@ -12,7 +12,7 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
 import { normalizeRuntimes } from "./bots/machines"
-import { compactRuntimeLabel } from "./bots/runtime-label"
+import { compactRuntimeLabel, visibleRuntimes } from "./bots/runtime-label"
 import {
   readNavigationMemory,
   subscribeNavigationMemory,
@@ -201,7 +201,13 @@ export type DesktopOnboardingViewState =
       startingAgentId?: string | null
       error?: string | null
     }
-  | { kind: "no-agents"; refreshing?: boolean }
+  | {
+      kind: "no-agents"
+      refreshing?: boolean
+      detectedFailedAgents?: readonly string[]
+      refreshFeedback?: "none-found" | null
+      reprobeUnsupported?: boolean
+    }
   | { kind: "error"; message: string; retrying?: boolean }
 
 export function resolveDesktopOnboardingConnectProgress({
@@ -256,6 +262,39 @@ export function formatDesktopAgentLabel(id: string, allIds: readonly string[]): 
     default:
       return compactRuntimeLabel(id)
   }
+}
+
+const NOT_INSTALLED_RUNTIME_ERRORS = new Set([
+  "not_on_path",
+  "not_installed",
+  "sdk_not_installed",
+  "missing",
+  "not_found",
+  "enoent",
+])
+
+export function extractFailedDetectedDesktopAgents(
+  machine: MachineSummary | null | undefined,
+): string[] {
+  if (!machine?.availableRuntimes?.length) return []
+  const candidates = machine.availableRuntimes
+    .filter((rt) => {
+      if (typeof rt === "string" || rt.status !== "unhealthy") return false
+      const code = typeof rt.lastError === "string" ? rt.lastError.trim().toLowerCase() : ""
+      return code.length > 0 && !NOT_INSTALLED_RUNTIME_ERRORS.has(code)
+    })
+    .map((rt) => ({ id: rt.id }))
+  const visible = visibleRuntimes(candidates)
+  const allIds = visible.map((rt) => rt.id)
+  const labels: string[] = []
+  const seen = new Set<string>()
+  for (const rt of visible) {
+    const label = formatDesktopAgentLabel(rt.id, allIds)
+    if (seen.has(label)) continue
+    seen.add(label)
+    labels.push(label)
+  }
+  return labels
 }
 
 export function extractHealthyDesktopAgents(

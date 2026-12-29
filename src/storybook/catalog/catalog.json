@@ -13474,6 +13474,12 @@
       "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
     },
     {
+      "id": "web-business-desktop-onboarding--no-agents-windows-detected-failed",
+      "title": "Web/Business/Desktop Onboarding",
+      "name": "No Agents Windows Detected Failed",
+      "source": "src/storybook/stories/business/desktop-onboarding-dialog.stories.tsx"
+    },
+    {
       "id": "web-business-desktop-onboarding--connection-error",
       "title": "Web/Business/Desktop Onboarding",
       "name": "Connection Error",

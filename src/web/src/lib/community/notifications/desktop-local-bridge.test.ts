@@ -27,9 +27,11 @@ import {
   getCachedLocalBridgeStatus,
   getLocalBridgeHeader,
   getSyncedDesktopAccountSnapshot,
+  isLocalBridgeReprobeUnsupported,
   markLocalBridgeUnavailable,
   pushLocalWakesBestEffort,
   refreshLocalBridgeStatus,
+  reprobeLocalBridgeRuntimes,
   resetDesktopLocalBridgeForTest,
   subscribeLocalBridgeStatus,
   syncDesktopActiveAccount,
@@ -277,5 +279,117 @@ describe("desktop-local-bridge", () => {
     await Promise.all([clearPromise, bobPromise])
     expect(order).toEqual(["start:null", "done:null", "start:u_bob", "done:u_bob"])
     expect(getSyncedDesktopAccountSnapshot()).toEqual({ userId: "u_bob", authGeneration: 3 })
+  })
+
+  it("reprobeLocalBridgeRuntimes skips non-Desktop/empty IDs, returns ok counts, and isolates unsupported from outdatedBinary", async () => {
+    // Non-Desktop browser never invokes Tauri.
+    expect(await reprobeLocalBridgeRuntimes("cm_web_1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+
+    runtime.tauri = true
+    runtime.desktop = true
+
+    // Blank machineId fails closed without invoking Tauri.
+    expect(await reprobeLocalBridgeRuntimes("   ")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+
+    // Happy path.
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      ok: true,
+      healthyCount: 2,
+      changed: true,
+      unsupported: false,
+    })
+    expect(await reprobeLocalBridgeRuntimes("cm_win_1")).toEqual({
+      ok: true,
+      healthyCount: 2,
+      changed: true,
+      unsupported: false,
+    })
+    expect(runtime.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_reprobe_runtimes", {
+      machineId: "cm_win_1",
+    })
+
+    // Non-outdated transient error does not latch reprobeUnsupported.
+    runtime.tauriInvoke.mockRejectedValueOnce(new Error("ipc timeout"))
+    expect(await reprobeLocalBridgeRuntimes("cm_win_1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    expect(isLocalBridgeReprobeUnsupported()).toBe(false)
+
+    // Non-ok response returns unavailable cleanly.
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    expect(await reprobeLocalBridgeRuntimes("cm_win_1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: false,
+    })
+    expect(isLocalBridgeReprobeUnsupported()).toBe(false)
+
+    // Outdated native command error latches ONLY reprobeUnsupported, NEVER global outdatedBinary.
+    runtime.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_bridge_status") {
+        return { available: true, machineId: "cm_win_1" }
+      }
+      if (cmd === "daemon_local_bridge_reprobe_runtimes") {
+        throw new Error("Command daemon_local_bridge_reprobe_runtimes not found")
+      }
+      return undefined
+    })
+
+    expect(await reprobeLocalBridgeRuntimes("cm_win_1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: true,
+    })
+    expect(isLocalBridgeReprobeUnsupported()).toBe(true)
+
+    // Repeat reprobe skips Tauri, while status & header remain fully functional!
+    const invokesBefore = runtime.tauriInvoke.mock.calls.length
+    expect(await reprobeLocalBridgeRuntimes("cm_win_1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: true,
+    })
+    expect(runtime.tauriInvoke.mock.calls.length).toBe(invokesBefore)
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: true, machineId: "cm_win_1" })
+    expect(getLocalBridgeHeader()).toEqual({ [LOCAL_MACHINE_ID_HEADER]: "cm_win_1" })
+
+    // N-1 daemon HTTP 404 ({ unsupported: true }) also latches reprobeUnsupported cleanly.
+    resetDesktopLocalBridgeForTest()
+    runtime.tauriInvoke.mockResolvedValueOnce({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: true,
+    })
+    expect(await reprobeLocalBridgeRuntimes("cm_win_n1")).toEqual({
+      ok: false,
+      healthyCount: 0,
+      changed: false,
+      unsupported: true,
+    })
+    expect(isLocalBridgeReprobeUnsupported()).toBe(true)
   })
 })
