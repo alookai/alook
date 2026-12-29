@@ -1713,7 +1713,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     const { reconcileCommunityWsReconnect } = await import("./reconnect")
     const { communityWsReconnectPolicies } = await import("./registry")
     const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
-    const { canonicalChannelRow } = await import("@/lib/community-db/schema")
+    const { canonicalChannelMembershipRow, canonicalChannelRow } = await import("@/lib/community-db/schema")
     const { channelResourceFixture } = await import("@/test/community-resource-fixtures")
     const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
 
@@ -1722,10 +1722,10 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       { id: "fr_dm_bot", userId: "bot_dm_peer", kind: "accepted" },
     ])
     await writeCommunityCollectionChanges(registry, "channels", [
-      canonicalChannelRow({
-        ...channelResourceFixture({ id: "dm_peer_ch", serverId: null, name: "PeerDM", type: "dm" }),
-        otherUserId: "bot_dm_peer",
-      }),
+      canonicalChannelRow(channelResourceFixture({ id: "dm_peer_ch", serverId: null, name: "PeerDM", type: "dm" })),
+    ])
+    await writeCommunityCollectionChanges(registry, "channelMemberships", [
+      canonicalChannelMembershipRow("dm_peer_ch", "bot_dm_peer", "access", { source: "explicit" }),
     ])
     await writeCommunityCollectionChanges(registry, "profiles", [
       {
