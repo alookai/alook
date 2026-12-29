@@ -17,11 +17,15 @@ describe("discord-alternative landing page", () => {
     const children = Array.isArray(page.props.children) ? page.props.children : [page.props.children]
     const clientChild = children.find((child: { type?: unknown }) => child?.type === DiscordAlternativePage)
     expect(clientChild?.props.releasePreview).toBe(LANDING_RELEASE_PREVIEW)
+    expect(clientChild?.props.pillarSlot).toBeDefined()
     const html = renderToStaticMarkup(page)
     expect(mocks.headers).not.toHaveBeenCalled()
     expect(html).toContain('"@type":"WebPage"')
     expect(html).toContain('"@type":"BreadcrumbList"')
     expect(html).toContain('"url":"https://alook.ai/discord-alternative"')
+    expect(html).toContain('"dateModified":"2026-12-29"')
+    expect(html).toContain('"isPartOf":{"@id":"https://alook.ai/#website"}')
+    expect(html).toContain('"about":{"@id":"https://alook.ai/#software"}')
   })
 
   it("exports canonical SEO metadata and markdown alternate for /discord-alternative", () => {

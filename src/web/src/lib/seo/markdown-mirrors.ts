@@ -26,11 +26,13 @@ import {
   CAMPAIGN_LANDING_PAGES,
   type CampaignLandingVariant,
 } from "@/components/home/campaign-landing-content";
-import { CAMPAIGN_PILLAR_CONTENT } from "@/components/home/campaign-pillar-content";
+import {
+  CAMPAIGN_PILLAR_CONTENT,
+  DISCORD_ALTERNATIVE_PILLAR,
+  type CampaignPillarContent,
+} from "@/components/home/campaign-pillar-content";
 import type { LandingValue } from "@/components/home/landing-content";
 import {
-  DISCORD_ALTERNATIVE_FAQS,
-  DISCORD_ALTERNATIVE_HERO,
   DISCORD_ALTERNATIVE_META_DESCRIPTION,
   DISCORD_ALTERNATIVE_META_TITLE,
   DISCORD_ALTERNATIVE_VALUES,
@@ -391,12 +393,23 @@ export function buildAgentRuntimeMd(
   ].join("\n");
 }
 
-function buildCampaignLandingMd(
-  variant: CampaignLandingVariant,
-  siteUrl: string = MARKDOWN_SITE_URL,
-): string {
-  const page = CAMPAIGN_LANDING_PAGES[variant];
-  const pillar = CAMPAIGN_PILLAR_CONTENT[variant];
+function buildPillarMirrorMd({
+  title,
+  description,
+  path,
+  highlightsHeading,
+  values,
+  pillar,
+  siteUrl,
+}: {
+  title: string;
+  description: string;
+  path: `/${string}`;
+  highlightsHeading: string;
+  values: readonly LandingValue[];
+  pillar: CampaignPillarContent;
+  siteUrl: string;
+}): string {
   const headerCells = pillar.comparison.columns.map(escapeTableCell);
   const tableRows = pillar.comparison.rows.map(
     (row) =>
@@ -404,11 +417,11 @@ function buildCampaignLandingMd(
   );
 
   return [
-    `# ${page.meta.title}`,
+    `# ${title}`,
     "",
-    `> ${page.meta.description}`,
+    `> ${description}`,
     "",
-    m.seo_md_canonical_line({ url: `${siteUrl}${page.path}` }),
+    m.seo_md_canonical_line({ url: `${siteUrl}${path}` }),
     m.legal_last_updated({ date: pillar.lastModified }),
     m.seo_md_full_llm_index_line({ url: `${siteUrl}/llms.txt` }),
     "",
@@ -417,9 +430,9 @@ function buildCampaignLandingMd(
     pillar.opener.directAnswer,
     "",
     ...pillar.opener.paragraphs.flatMap((paragraph) => [paragraph, ""]),
-    `## ${m.seo_md_campaign_highlights_heading()}`,
+    `## ${highlightsHeading}`,
     "",
-    ...renderValueSectionsMd(page.values),
+    ...renderValueSectionsMd(values),
     `## ${pillar.comparison.heading}`,
     "",
     pillar.comparison.lead,
@@ -479,36 +492,29 @@ function buildCampaignLandingMd(
 }
 
 export function buildDiscordAlternativeMd(siteUrl: string = MARKDOWN_SITE_URL): string {
-  const mdLabel = m.seo_md_link_markdown();
-
-  return [
-    `# ${DISCORD_ALTERNATIVE_META_TITLE}`,
-    "",
-    `> ${DISCORD_ALTERNATIVE_META_DESCRIPTION}`,
-    "",
-    m.seo_md_canonical_line({ url: `${siteUrl}/discord-alternative` }),
-    m.legal_last_updated({ date: "2026-12-21" }),
-    m.seo_md_full_llm_index_line({ url: `${siteUrl}/llms.txt` }),
-    "",
-    DISCORD_ALTERNATIVE_HERO.subline,
-    "",
-    `## ${m.seo_md_discord_why_heading()}`,
-    "",
-    ...renderValueSectionsMd(DISCORD_ALTERNATIVE_VALUES),
-    ...renderFaqsMd(DISCORD_ALTERNATIVE_FAQS),
-    `## ${m.seo_md_related_pages_heading()}`,
-    "",
-    `- [${m.nav_multiplayer_ai()}](${siteUrl}/multiplayer-ai) ([${mdLabel}](${siteUrl}/multiplayer-ai.md))`,
-    `- [${m.nav_pricing()}](${siteUrl}/pricing) ([${mdLabel}](${siteUrl}/pricing.md))`,
-    `- [${m.security_breadcrumb_title()}](${siteUrl}/security) ([${mdLabel}](${siteUrl}/security.md))`,
-    "",
-  ].join("\n");
+  return buildPillarMirrorMd({
+    title: DISCORD_ALTERNATIVE_META_TITLE,
+    description: DISCORD_ALTERNATIVE_META_DESCRIPTION,
+    path: "/discord-alternative",
+    highlightsHeading: m.seo_md_discord_why_heading(),
+    values: DISCORD_ALTERNATIVE_VALUES,
+    pillar: DISCORD_ALTERNATIVE_PILLAR,
+    siteUrl,
+  });
 }
 
 export function createCampaignMarkdownResponse(variant: CampaignLandingVariant): Response {
   const page = CAMPAIGN_LANDING_PAGES[variant];
   return createMarkdownResponse(
-    buildCampaignLandingMd(variant),
+    buildPillarMirrorMd({
+      title: page.meta.title,
+      description: page.meta.description,
+      path: page.path,
+      highlightsHeading: m.seo_md_campaign_highlights_heading(),
+      values: page.values,
+      pillar: CAMPAIGN_PILLAR_CONTENT[variant],
+      siteUrl: MARKDOWN_SITE_URL,
+    }),
     `${MARKDOWN_SITE_URL}${page.path}`,
   );
 }

@@ -113,6 +113,12 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
           | { "@graph": Array<Record<string, unknown>> }
           | undefined
         expect(graphDoc?.["@graph"].map((node) => node["@type"])).toEqual(["WebPage", "BreadcrumbList"])
+        expect(graphDoc?.["@graph"][0]).toMatchObject({
+          "@type": "WebPage",
+          dateModified: pillarData.lastModified,
+          isPartOf: { "@id": "https://alook.ai/#website" },
+          about: { "@id": "https://alook.ai/#software" },
+        })
 
         // Custom FAQ 1:1 parity with FAQPage JSON-LD and 0 overlap with homepage FAQs
         const faqSection = doc.querySelector('[data-testid="landing-faq"]')
@@ -230,7 +236,9 @@ describe("CampaignPillarRoute & CampaignLandingPage render", () => {
           }
 
           const stepLabels = Array.from(doc.querySelectorAll('section[aria-labelledby="pillar-setup-heading"] span.font-mono'))
-          if (variant === "claude-group-chat") expect(stepLabels.length).toBeGreaterThan(0)
+          if (variant === "claude-group-chat" || variant === "chatgpt-group-chat") {
+            expect(stepLabels.length).toBeGreaterThan(0)
+          }
           for (const label of stepLabels) {
             const classes = (label.getAttribute("class") ?? "").split(/\s+/)
             expect(classes).toContain("text-(--landing-accent-dim)")

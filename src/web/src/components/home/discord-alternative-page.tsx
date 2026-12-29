@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import * as m from "#paraglide/messages"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { useSession } from "@/lib/auth-client"
@@ -15,8 +16,10 @@ import {
 import styles from "./landing-page.module.css"
 
 export function DiscordAlternativePage({
+  pillarSlot,
   releasePreview,
 }: {
+  pillarSlot?: ReactNode
   releasePreview?: LandingReleasePreview
 }) {
   const session = useSession()
@@ -52,8 +55,9 @@ export function DiscordAlternativePage({
         </>
       )}
       showUseCases={false}
-      valuesBeforeTestimonials
+      showTestimonialsAndGallery={false}
       values={DISCORD_ALTERNATIVE_VALUES}
+      bodySlot={pillarSlot}
       faq={{
         faqs: DISCORD_ALTERNATIVE_FAQS,
         kicker: m.common_faq(),
