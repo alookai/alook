@@ -1,17 +1,26 @@
-import { isPublicAnalyticsPath } from "@alook/shared/attribution-validation"
+import {
+  ANALYTICS_CONSENT_COOKIE,
+  analyticsConsentCookieValue,
+  isPublicAnalyticsPath,
+  parseAnalyticsConsentCookie,
+  readAnalyticsConsentCookie,
+  type AnalyticsConsentDecision,
+} from "@alook/shared/attribution-validation"
 import { isTauri } from "@alook/shared/mode"
 import { clearFirstTouchAttribution, recordFirstTouchAttribution } from "./first-touch-attribution"
 import { ANALYTICS_ORIGIN, GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "./product-analytics-contract"
 
-export { isPublicAnalyticsPath }
-export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
-const ANALYTICS_CONSENT_VERSION = "v1"
+export {
+  ANALYTICS_CONSENT_COOKIE,
+  analyticsConsentCookieValue,
+  isPublicAnalyticsPath,
+  parseAnalyticsConsentCookie,
+  type AnalyticsConsentDecision,
+}
 export const ANALYTICS_CONSENT_CHANGE_EVENT = "alook:analytics-consent-change"
 export const GOOGLE_ADS_SIGNUP_FRAME_ID = "alook-ads-signup"
 const LANDING_ATTRIBUTION_KEY = "alook:landing-attribution"
 const LANDING_ATTRIBUTION_TTL_MS = 30 * 60 * 1000
-
-export type AnalyticsConsentDecision = "granted" | "denied"
 
 const adsScriptId = "alook-google-ads"
 const clickKeys = ["gclid", "gbraid", "wbraid", "gad_source"]
@@ -172,31 +181,9 @@ export function bootstrapGoogleAnalytics(): void {
   if (!embedded) updateGooglePageFields(window.location.href)
 }
 
-export function analyticsConsentCookieValue(decision: AnalyticsConsentDecision): string {
-  return `${ANALYTICS_CONSENT_VERSION}.${decision}`
-}
-
-export function parseAnalyticsConsentCookie(value: string | null | undefined): AnalyticsConsentDecision | null {
-  if (value === analyticsConsentCookieValue("granted")) return "granted"
-  if (value === analyticsConsentCookieValue("denied")) return "denied"
-  return null
-}
-
 export function readAnalyticsConsent(cookieHeader?: string): AnalyticsConsentDecision | null {
   const source = cookieHeader ?? (typeof document === "undefined" ? "" : document.cookie ?? "")
-  let value: string | null = null
-  for (const part of source.split(";")) {
-    const separator = part.indexOf("=")
-    if (separator < 0) continue
-    const name = part.slice(0, separator).trim()
-    if (name !== ANALYTICS_CONSENT_COOKIE) continue
-    try {
-      value = decodeURIComponent(part.slice(separator + 1).trim())
-    } catch {
-      return null
-    }
-  }
-  return parseAnalyticsConsentCookie(value)
+  return readAnalyticsConsentCookie(source)
 }
 
 export function hasAnalyticsConsent(cookieHeader?: string): boolean {
@@ -220,6 +207,7 @@ export function applyGoogleConsent(
 let pendingConsentSave = Promise.resolve()
 
 export function persistAnalyticsConsent(decision: AnalyticsConsentDecision): Promise<void> {
+  if (decision === "denied") clearLandingAttribution()
   const save = pendingConsentSave.then(async () => {
     const response = await fetch("/api/privacy/analytics-consent", {
       method: "POST",
@@ -236,6 +224,7 @@ export function persistAnalyticsConsent(decision: AnalyticsConsentDecision): Pro
 
 export function announceAnalyticsConsent(decision: AnalyticsConsentDecision): void {
   if (typeof window === "undefined") return
+  if (decision === "denied") clearLandingAttribution()
   window.dispatchEvent(new CustomEvent<AnalyticsConsentDecision>(
     ANALYTICS_CONSENT_CHANGE_EVENT,
     { detail: decision },

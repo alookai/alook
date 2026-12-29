@@ -201,4 +201,17 @@ describe("account-local-storage", () => {
     expect(sessionBacking.has("alook:native-system-notification:last")).toBe(false)
     expect(sessionBacking.get("unrelated-tab-key")).toBe("keep")
   })
+
+  it("synchronously expires the __Host-alook_ft cookie on clearAccountLocalStorage", () => {
+    const cookieWrites: string[] = []
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { location: { protocol: "https:" } }))
+    vi.stubGlobal("document", {
+      get cookie() { return cookieWrites.at(-1) ?? "__Host-alook_ft=existing" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    })
+
+    clearAccountLocalStorage("user-a")
+
+    expect(cookieWrites).toContain("__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+  })
 })

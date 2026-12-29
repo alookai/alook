@@ -30,11 +30,17 @@ describe("analytics consent browser contract", () => {
     expect(parseAnalyticsConsentCookie("v1.maybe")).toBeNull()
   })
 
-  it("reads the exact first-party cookie without accepting malformed values", () => {
+  it("reads the exact first-party cookie fail-closed across duplicate and malformed values", () => {
     expect(readAnalyticsConsent("session=x; alook_analytics_consent=v1.granted; other=y")).toBe("granted")
     expect(hasAnalyticsConsent("alook_analytics_consent=v1.denied")).toBe(false)
     expect(readAnalyticsConsent("alook_analytics_consent=%E0%A4%A")).toBeNull()
     expect(readAnalyticsConsent("other=v1.granted")).toBeNull()
+    expect(readAnalyticsConsent("alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted")).toBe("denied")
+    expect(readAnalyticsConsent("alook_analytics_consent=v1.granted; alook_analytics_consent=v1.denied")).toBe("denied")
+    expect(readAnalyticsConsent("alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A")).toBe("denied")
+    expect(readAnalyticsConsent("alook_analytics_consent=%E0%A4%A; alook_analytics_consent=v1.denied")).toBe("denied")
+    expect(readAnalyticsConsent("alook_analytics_consent=v1.granted; alook_analytics_consent=%E0%A4%A")).toBeNull()
+    expect(hasAnalyticsConsent("alook_analytics_consent=v1.granted; alook_analytics_consent=%E0%A4%A")).toBe(false)
   })
 
   it("queues the exact Google Consent Mode command", () => {
@@ -402,5 +408,58 @@ describe("embedded analytics context gating", () => {
         analytics_storage: "denied", ad_storage: "denied", ad_user_data: "denied", ad_personalization: "denied",
       },
     ])
+  })
+
+  it(
+    "synchronously clears first-touch storage and expires __Host-alook_ft when consent switches to denied",
+    async () => {
+    const local = createMemoryStorage()
+    const session = createMemoryStorage()
+    const cookieWrites: string[] = []
+    local.setItem("alook:first-touch-v1", JSON.stringify({ firstLandingPage: "/pricing" }))
+    vi.stubGlobal("window", {
+      location: new URL("https://alook.ai/privacy"),
+      localStorage: local,
+      sessionStorage: session,
+      dispatchEvent: vi.fn(),
+    })
+    vi.stubGlobal("document", {
+      get cookie() { return cookieWrites.at(-1) ?? "__Host-alook_ft=existing" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    })
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(
+      JSON.stringify({ decision: "denied" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    )))
+
+    const pending = persistAnalyticsConsent("denied")
+    expect(local.getItem("alook:first-touch-v1")).toBeNull()
+    expect(cookieWrites).toContain("__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure")
+    await pending
+  })
+
+  it("blocks writing first-touch cookie and storage when duplicate/malformed consent cookies include denied", () => {
+    for (const cookie of [
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted",
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A",
+      "alook_analytics_consent=%E0%A4%A; alook_analytics_consent=v1.denied",
+    ]) {
+      const local = createMemoryStorage()
+      const cookieWrites: string[] = []
+      vi.stubGlobal("window", {
+        location: new URL("https://alook.ai/blog/openclaw"),
+        dataLayer: [] as unknown[],
+        localStorage: local,
+      })
+      vi.stubGlobal("document", {
+        referrer: "https://chatgpt.com/",
+        get cookie() { return cookie },
+        set cookie(value: string) { cookieWrites.push(value) },
+      })
+
+      updateGooglePageFields("/blog/openclaw?utm_source=chatgpt")
+      expect(local.getItem("alook:first-touch-v1")).toBeNull()
+      expect(cookieWrites).toEqual([])
+    }
   })
 })

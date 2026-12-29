@@ -136,4 +136,22 @@ describe("auth client sign out", () => {
     expect(mocks.clearWeb).toHaveBeenCalledWith("viewer_1")
   })
 
+  it("expires alook_ft on successful sign-out only", async () => {
+    const cookieWrites: string[] = []
+    vi.stubGlobal("document", {
+      get cookie() { return cookieWrites.at(-1) ?? "alook_ft=existing" },
+      set cookie(value: string) { cookieWrites.push(value) },
+    })
+    try {
+      mocks.underlyingSignOut.mockResolvedValueOnce({ data: null, error: { message: "failed" } })
+      await signOut()
+      expect(cookieWrites).toEqual([])
+
+      await signOut()
+      expect(cookieWrites).toContain("alook_ft=; Path=/; Max-Age=0; SameSite=Lax")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
 })

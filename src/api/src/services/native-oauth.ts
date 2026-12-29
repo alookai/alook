@@ -8,7 +8,10 @@ import {
   type NativeOauthPlatform,
   type NativeOauthProvider,
 } from "@alook/shared"
-import { formatLastLoginMethodSetCookie } from "@alook/shared/attribution-validation"
+import {
+  formatFirstTouchClearSetCookie,
+  formatLastLoginMethodSetCookie,
+} from "@alook/shared/attribution-validation"
 import { AUTH_STATUS_PAGE_CSP, renderAuthStatusPage } from "@alook/shared/auth-status-page"
 
 export {
@@ -256,6 +259,10 @@ function isMobilePlatform(platform: NativeOauthPlatform): boolean {
   return platform === "ios" || platform === "android"
 }
 
+export function nativeClientType(platform: NativeOauthPlatform): "mobile" | "desktop" {
+  return isMobilePlatform(platform) ? "mobile" : "desktop"
+}
+
 export function nativeOauthReturnUrl(
   platform: NativeOauthPlatform,
   attemptId: string,
@@ -284,6 +291,7 @@ export function expireBrowserAnalyticsCookies(headers: Headers, secure: boolean)
   const suffix = `Max-Age=0; Path=/; SameSite=Lax${secure ? "; Secure" : ""}`
   headers.append("Set-Cookie", `is_new_signup=; ${suffix}`)
   headers.append("Set-Cookie", `is_sign_in=; ${suffix}`)
+  headers.append("Set-Cookie", formatFirstTouchClearSetCookie(secure))
 }
 
 export function isNativeOauthAttemptId(value: string | null): value is string {

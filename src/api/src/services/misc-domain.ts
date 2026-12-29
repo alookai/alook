@@ -3,6 +3,10 @@ import {
   type DiagnosticReportFailureCode,
   type OwnerDiagnosticReport,
 } from "@alook/shared"
+import {
+  readAnalyticsConsentCookie,
+  type AnalyticsConsentDecision,
+} from "@alook/shared/attribution-validation"
 import { z } from "zod"
 
 export const PUSH_INSTALLATION_ID_HEADER = "X-Alook-Push-Installation-Id"
@@ -65,28 +69,9 @@ export async function hashProviderToken(token: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent"
-const ANALYTICS_CONSENT_VERSION = "v1"
+export type ApiAnalyticsConsentDecision = AnalyticsConsentDecision
 
-export type ApiAnalyticsConsentDecision = "granted" | "denied"
-
-export function readAnalyticsConsent(cookieHeader: string): ApiAnalyticsConsentDecision | null {
-  let value: string | null = null
-  for (const part of cookieHeader.split(";")) {
-    const separator = part.indexOf("=")
-    if (separator < 0) continue
-    const name = part.slice(0, separator).trim()
-    if (name !== ANALYTICS_CONSENT_COOKIE) continue
-    try {
-      value = decodeURIComponent(part.slice(separator + 1).trim())
-    } catch {
-      return null
-    }
-  }
-  if (value === `${ANALYTICS_CONSENT_VERSION}.granted`) return "granted"
-  if (value === `${ANALYTICS_CONSENT_VERSION}.denied`) return "denied"
-  return null
-}
+export const readAnalyticsConsent = readAnalyticsConsentCookie
 
 export type ApiOwnerDiagnosticReportSource = Readonly<{
   id: string

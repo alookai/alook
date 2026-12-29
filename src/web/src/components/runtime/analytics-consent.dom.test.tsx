@@ -31,9 +31,10 @@ import { tid } from "@/lib/community/testids"
 import { GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "@/lib/product-analytics-contract"
 
 function clearCookies() {
+  const secure = window.location.protocol === "https:" ? "; Secure" : ""
   for (const cookie of document.cookie.split(";")) {
     const name = cookie.split("=", 1)[0]?.trim()
-    if (name) document.cookie = `${name}=; Max-Age=0; Path=/`
+    if (name) document.cookie = `${name}=; Max-Age=0; Path=/${secure}`
   }
 }
 
@@ -200,6 +201,7 @@ describe("AnalyticsConsent", () => {
     route.pathname = pathname
     window.history.replaceState({}, "", pathname)
     clearCookies()
+    localStorage.clear()
     bootstrapGoogleAnalytics()
     render(<AnalyticsConsent />)
     expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()
@@ -374,6 +376,7 @@ describe("AnalyticsConsent", () => {
   ])("skips consent POST and scripts inside $label", async ({ url, readTop }) => {
     route.pathname = url.split("?", 1)[0]!
     window.history.replaceState({}, "", url)
+    clearCookies()
     const fetcher = vi.fn(successfulFetch("granted"))
     vi.stubGlobal("fetch", fetcher)
     await withWindowTopOverride(readTop, async () => {

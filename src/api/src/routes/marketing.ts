@@ -1,3 +1,4 @@
+import { formatFirstTouchClearSetCookie } from "@alook/shared/attribution-validation"
 import { queries } from "@alook/shared/db"
 import { Hono } from "hono"
 import { optionalHumanAuth } from "../middleware/auth"
@@ -194,5 +195,8 @@ export const privacyRoutes = new Hono<AppEnv>()
         { secure, httpOnly: true },
       ),
     )
+    if (decision === "denied") {
+      headers.append("Set-Cookie", formatFirstTouchClearSetCookie(secure))
+    }
     return new Response(JSON.stringify({ decision }), { status: 200, headers })
   })

@@ -1,12 +1,15 @@
 import { createHmac } from "node:crypto"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { formatFirstTouchSetCookie } from "@alook/shared/attribution-validation"
 import { queries } from "@alook/shared/db"
 import type Stripe from "stripe"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import type { ApiEnv } from "../types"
+import * as betterAuthService from "./better-auth"
 import { createCheckout } from "./billing/service"
 import { createCommunityMessage } from "./message-create"
+import { pkceChallenge, sha256Hex } from "./native-oauth"
 
 const realDbHolder = vi.hoisted(() => ({ current: null as unknown }))
 
@@ -386,6 +389,131 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
         skewSpy.mockRestore()
       }
     } finally {
+      sqlite.close()
+    }
+  })
+
+  it(
+    "enriches desktop OAuth signup from alook_ft in /auth/native/callback and preserves it across /native/exchange",
+    async () => {
+    const { sqlite, db } = createMigratedDb({ foreignKeys: true })
+    realDbHolder.current = db
+    const now = new Date().toISOString()
+    const expiresAt = new Date(Date.now() + 3600_000).toISOString()
+    const attemptId = `native_${"d".repeat(24)}`
+    const state = "s".repeat(43)
+    const verifier = "v".repeat(43)
+    const ott = "t".repeat(32)
+    let signupCallbackUrl = ""
+
+    const authSpy = vi.spyOn(betterAuthService, "getAuth").mockReturnValue({
+      api: {
+        signInSocial: vi.fn(async (input: { body: { newUserCallbackURL: string } }) => {
+          signupCallbackUrl = input.body.newUserCallbackURL
+          return { response: { url: "https://accounts.google.com/o/oauth2/v2/auth" }, headers: new Headers() }
+        }),
+        generateOneTimeToken: vi.fn(async () => ({
+          response: { token: ott },
+          headers: new Headers(),
+        })),
+        verifyOneTimeToken: vi.fn(async () => ({
+          response: { user: { id: "u_desk_ft", createdAt: now } },
+          headers: new Headers(),
+        })),
+      },
+    } as never)
+
+    try {
+      sqlite.prepare(
+        "INSERT INTO user (id, name, email, isBot, createdAt) VALUES ('u_desk_ft', 'Desk', 'desk@test.local', 0, ?)",
+      ).run(now)
+      sqlite.prepare(
+        "INSERT INTO session (id, token, userId, expiresAt, createdAt, updatedAt) "
+          + "VALUES ('s_desk', 'tok_desk', 'u_desk_ft', ?, ?, ?)",
+      ).run(expiresAt, now, now)
+      await queries.productAnalytics.recordSignupBaseline(db, {
+        userId: "u_desk_ft",
+        signupMethod: "google",
+        appVersion: "0.1.118",
+        now,
+      })
+      await queries.nativeOauth.registerAttempt(db, {
+        id: attemptId,
+        instanceKeyHash: await sha256Hex("desktop-instance"),
+        stateHash: await sha256Hex(state),
+        pkceChallenge: await pkceChallenge(verifier),
+        provider: "google",
+        platform: "macos",
+        redirectPath: "/c/me",
+      })
+
+      const env = makeEnv()
+      const startRes = await app.request(
+        `https://alook.ai/auth/native/start?attempt=${attemptId}`,
+        {},
+        env,
+      )
+      expect(startRes.status).toBe(302)
+      const bindPair = startRes.headers.getSetCookie()
+        .find((c) => c.startsWith("alook_native_oauth_bind="))!
+        .split(";", 1)[0]!
+      const ftPair = formatFirstTouchSetCookie({
+        firstLandingPage: "/blog/openclaw",
+        firstReferrerHost: "chatgpt.com",
+        utmSource: "chatgpt",
+        utmMedium: "referral",
+        utmCampaign: "desktop-oauth",
+        utmContent: null,
+        utmTerm: null,
+        firstTouchAt: now,
+      }, true)!.split(";", 1)[0]!
+
+      const cbRes = await app.request(
+        signupCallbackUrl,
+        { headers: { Cookie: `${bindPair}; ${signedSessionCookie("tok_desk")}; ${ftPair}` } },
+        env,
+      )
+      expect(cbRes.status).toBe(302)
+      expect(cbRes.headers.getSetCookie()).toContain(
+        "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      )
+
+      const afterCallback = sqlite.prepare(
+        "SELECT entry_source, client_type, signup_method, first_landing_page, "
+          + "first_referrer_host, utm_source, utm_campaign, first_touch_at, attributed_at "
+          + "FROM user_attribution WHERE user_id = 'u_desk_ft'",
+      ).get() as Record<string, unknown>
+      expect(afterCallback).toMatchObject({
+        entry_source: "desktop",
+        client_type: "desktop",
+        signup_method: "google",
+        first_landing_page: "/blog/openclaw",
+        first_referrer_host: "chatgpt.com",
+        utm_source: "chatgpt",
+        utm_campaign: "desktop-oauth",
+        first_touch_at: now,
+      })
+      expect(afterCallback.attributed_at).toEqual(expect.any(String))
+
+      const exchangeRes = await app.request(
+        "https://alook.ai/api/auth/native/exchange",
+        {
+          method: "POST",
+          headers: { Origin: "https://alook.ai", "Content-Type": "application/json" },
+          body: JSON.stringify({ attemptId, state, verifier, code: ott }),
+        },
+        env,
+      )
+      expect(exchangeRes.status).toBe(200)
+
+      const afterExchange = sqlite.prepare(
+        "SELECT entry_source, client_type, signup_method, first_landing_page, "
+          + "first_referrer_host, utm_source, utm_campaign, first_touch_at, attributed_at "
+          + "FROM user_attribution WHERE user_id = 'u_desk_ft'",
+      ).get()
+      expect(afterExchange).toEqual(afterCallback)
+    } finally {
+      authSpy.mockRestore()
       sqlite.close()
     }
   })
