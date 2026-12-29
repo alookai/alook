@@ -218,6 +218,7 @@ type VirtualListHarnessProps = {
   scrollerStyle?: React.CSSProperties
   setupScroller?: (node: HTMLDivElement) => void
   onVirtualizer?: (instance: VirtualizerInstance) => void
+  onRender?: () => void
   onMountLayout?: (scroller: HTMLElement | null) => void
   onRowsLayout?: (rows: number[], totalSize: number) => void
   onRowRef?: (node: HTMLElement | null, measureRowElement: (node: HTMLElement | null) => void) => void
@@ -241,6 +242,7 @@ function VirtualListHarness({
   scrollerStyle,
   setupScroller = installScrollerMetrics,
   onVirtualizer,
+  onRender,
   onMountLayout,
   onRowsLayout,
   onRowRef,
@@ -281,6 +283,7 @@ function VirtualListHarness({
   }, [measureRowElement, onRowRef])
 
   const rows = virtualizer.getVirtualItems()
+  onRender?.()
   const rowIndexes = rows.map((row) => row.index)
   const totalSize = virtualizer.getTotalSize()
 
@@ -2262,5 +2265,119 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     } finally {
       raf.restore()
     }
+  })
+
+  it("mounts tail rows on prevRange collision with cb(offset, false) and zero extra steady-state renders", () => {
+    const scopeKey = "test:prev-range-collision-tail-clip"
+    const width = 446
+    const height = 608
+    scrollerSize = { width, height }
+    const baseItems = makeMessageItems("tail", 80)
+    seedWarmScope(scopeKey, baseItems, width, height, 72)
+
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    const control = createMockScrollBridgeControl()
+    let renderCount = 0
+    let instance: VirtualizerInstance | null = null
+    const view = render(
+      <VirtualListHarness
+        items={baseItems}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        bridgeProxy={bridgeProxy}
+        deferWarmScrollAttach={false}
+        onRender={() => { renderCount += 1 }}
+        onVirtualizer={(v) => { instance = v }}
+      />,
+    )
+    const scroller = view.getByTestId("scroller")
+    const mountedIndexes = () => Array.from(scroller.querySelectorAll<HTMLElement>("[data-index]"))
+      .map((el) => Number(el.getAttribute("data-index")))
+
+    // Jump to bottom so directRef.prevRange locks onto the tail range.
+    const maxScroll1 = Math.max(0, instance!.getTotalSize() - height)
+    act(() => { bridgeProxy.syncScrollOffset(maxScroll1) })
+    expect(mountedIndexes().at(-1)).toBe(79)
+    const tailRange = { ...instance!.range! }
+
+    // Steady-state scroll & same-range resize must not add extra renders beyond TanStack's single rerender.
+    const beforeScrollRenders = renderCount
+    act(() => { bridgeProxy.syncScrollOffset(maxScroll1 - 144) })
+    expect(renderCount - beforeScrollRenders).toBe(1)
+
+    const beforeSameRangeRenders = renderCount
+    act(() => { instance!.resizeItem(0, 72) })
+    expect(renderCount - beforeSameRangeRenders).toBe(0)
+
+    // Return to bottom so directRef.prevRange matches tailRange again.
+    act(() => { bridgeProxy.syncScrollOffset(maxScroll1) })
+    expect(instance!.range).toEqual(tailRange)
+    expect(mountedIndexes().at(-1)).toBe(79)
+
+    // Expand earlier items with fresh warm-cached keys so React renders an intermediate range
+    // while applyPremeasuredBatch sees delta === 0 and leaves directRef.prevRange at tailRange.
+    const expandedPrefix = makeMessageItems("unfolded", 16)
+    for (const item of expandedPrefix) {
+      rowHeightByKey.set(item.key, 144)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 144, width)
+    }
+    const nextItems = [...expandedPrefix, ...baseItems.slice(16)]
+    view.rerender(
+      <VirtualListHarness
+        items={nextItems}
+        scopeKey={scopeKey}
+        scrollBridgeControl={control}
+        bridgeProxy={bridgeProxy}
+        deferWarmScrollAttach={false}
+        onRender={() => { renderCount += 1 }}
+        onVirtualizer={(v) => { instance = v }}
+      />,
+    )
+    expect(mountedIndexes().at(-1)).toBeLessThan(79)
+
+    // Syncing scrollOffset to the new bottom produces range === tailRange === stale directRef.prevRange.
+    const maxScroll2 = Math.max(0, instance!.getTotalSize() - height)
+    act(() => { bridgeProxy.syncScrollOffset(maxScroll2) })
+    expect(instance!.range).toEqual(tailRange)
+    expect(mountedIndexes().at(-1)).toBe(79)
+    for (const vr of instance!.getVirtualItems()) {
+      expect(scroller.querySelector(`[data-index="${vr.index}"]`)).not.toBeNull()
+    }
+    view.unmount()
+  })
+
+  it("flushes mount-batch total size with defer=false when following and defer=true when detached", () => {
+    const scopeKey = "test:mount-flush-total-size-defer-mode"
+    const items = makeMessageItems("mount-defer", 6)
+    for (const item of items) rowHeightByKey.set(item.key, 84)
+
+    const runWithMode = (mode: "following" | "detached") => {
+      const notifyCalls: Array<{ defer: boolean; totalSize: number }> = []
+      const control: ScrollBridgeControl = {
+        ...createMockScrollBridgeControl(),
+        getMode: () => mode,
+        notifyTotalSizeChanged: (payload) => {
+          notifyCalls.push({ defer: Boolean(payload?.defer), totalSize: payload?.totalSize ?? 0 })
+        },
+      }
+      const view = render(
+        <VirtualListHarness
+          items={items}
+          scopeKey={`${scopeKey}:${mode}`}
+          scrollBridgeControl={control}
+          deferWarmScrollAttach={false}
+        />,
+      )
+      view.unmount()
+      return notifyCalls
+    }
+
+    const followingCalls = runWithMode("following")
+    expect(followingCalls.length).toBeGreaterThan(0)
+    expect(followingCalls.every((c) => c.defer === false)).toBe(true)
+
+    const detachedCalls = runWithMode("detached")
+    expect(detachedCalls.length).toBeGreaterThan(0)
+    expect(detachedCalls.every((c) => c.defer === true)).toBe(true)
   })
 })

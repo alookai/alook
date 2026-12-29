@@ -1,34 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
-  defaultRangeExtractor,
-  observeElementOffset,
-  useVirtualizer,
-  type Range,
-  type ReactVirtualizer,
-  type VirtualItem,
-  type Virtualizer,
+  defaultRangeExtractor, observeElementOffset, useVirtualizer,
+  type Range, type ReactVirtualizer, type VirtualItem, type Virtualizer,
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
-  computeWarmTailRowLimit,
-  isFlatItemLayoutEquivalent,
-  resolveItemCacheKey as defaultResolveItemCacheKey,
+  computeWarmTailRowLimit, isFlatItemLayoutEquivalent, resolveItemCacheKey as defaultResolveItemCacheKey,
 } from "@/lib/community/messages/message-list-height-key"
 import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElementWithStatus,
-  observeCommunityVirtualizerRect,
-  readCommunityVirtualizerElementSize,
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS, measureCommunityVirtualizerElementWithStatus,
+  observeCommunityVirtualizerRect, readCommunityVirtualizerElementSize,
 } from "./virtualizer-react-options"
 import { useAnimationFrameStage } from "@/hooks/use-deferred-mount"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
 import {
-  createVirtualizerBridgeProxy,
-  findFirstVirtualMessageAtOrBelow,
-  findLastVirtualIndexAbove,
-  type VirtualizerBridgeProxy,
-  type VirtualizerItemBounds,
-  type VirtualizerScrollBridge,
+  createVirtualizerBridgeProxy, findFirstVirtualMessageAtOrBelow, findLastVirtualIndexAbove,
+  type VirtualizerBridgeProxy, type VirtualizerItemBounds, type VirtualizerScrollBridge,
 } from "./use-conversation-scroll-geometry"
 
 export { createVirtualizerBridgeProxy, type VirtualizerBridgeProxy }
@@ -129,6 +116,7 @@ export function useMessageListVirtualizer({
   }, [heightCache, scopeKey])
   const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(scopeObserved.widthBucket)
   const [remeasureRevision, setRemeasureRevision] = useState(0)
+  const [, bumpRangeSync] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const { stage: compactStage } = useAnimationFrameStage(scopeKey, COMPACT_INITIAL_STEPS.length, compactOverscan)
   const compactInitialRowLimit = compactStage < COMPACT_INITIAL_STEPS.length ? COMPACT_INITIAL_STEPS[compactStage]! : null
@@ -615,12 +603,35 @@ export function useMessageListVirtualizer({
   }, [])
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
+    const prev = lastOnChangeRangeRef.current
+    const range = instance.range
+    const next = range
+      ? { startIndex: range.startIndex, endIndex: range.endIndex, isScrolling: instance.isScrolling }
+      : null
+    const tanStackRerendered = !prev || prev.isScrolling !== instance.isScrolling
+      || prev.startIndex !== next?.startIndex || prev.endIndex !== next?.endIndex
+    if (tanStackRerendered) {
+      lastOnChangeRangeRef.current = next
+    } else {
+      const rendered = renderedRangeRef.current
+      if (!rendered || rendered.startIndex !== next?.startIndex || rendered.endIndex !== next?.endIndex) {
+        bumpRangeSync((n) => n + 1)
+      }
+    }
     flushPendingMeasured()
     if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
     flushTotalSizeNotification(instance, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [flushPendingMeasured, flushTotalSizeNotification])
 
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null)
+  const renderedRangeRef = useRef<{ startIndex: number; endIndex: number } | null>(null)
+  const lastOnChangeRangeRef = useRef<{ startIndex: number; endIndex: number; isScrolling: boolean } | null>(null)
   const mountMeasuredInCommitRef = useRef<WeakSet<HTMLElement> | null>(null)
+
+  useLayoutEffect(() => {
+    const v = virtualizerRef.current
+    if (v) renderedRangeRef.current = v.range ? { startIndex: v.range.startIndex, endIndex: v.range.endIndex } : null
+  }, [renderGeneration])
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
@@ -665,6 +676,11 @@ export function useMessageListVirtualizer({
   )
 
   useLayoutEffect(() => {
+    if (!virtualizerRef.current) {
+      virtualizerRef.current = virtualizer
+      const r = virtualizer.range
+      renderedRangeRef.current = r ? { startIndex: r.startIndex, endIndex: r.endIndex } : null
+    }
     isCommittingRowsRef.current = false
     mountMeasuredInCommitRef.current = null
     const pendingNodes = pendingMountNodesRef.current
@@ -689,7 +705,8 @@ export function useMessageListVirtualizer({
         && prevLen > 0
         && itemsRef.current.length > prevLen
         && itemsRef.current[prevLen - 1]?.key === prevItemsRef.current[prevLen - 1]?.key
-      const isScrollStepMount = isSameItemsMount && pendingNodes.length <= 4 && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
+      const isScrollStepMount = isDetached && isSameItemsMount && pendingNodes.length <= 4
+        && scrollOffset !== null && scrollOffset > 0 && hasObservedRect
       const isWarmMount = hasWarmTailCache || switchedScope || hadPreviousScopeRef.current || compactOverscan
       const isColdWarmupBatch = coldDesktopSwitchOnMount
         && !coldSwitchExpandedRef.current
@@ -746,7 +763,7 @@ export function useMessageListVirtualizer({
         })
       }
     }
-    flushTotalSizeNotification(virtualizer)
+    flushTotalSizeNotification(virtualizer, scrollBridgeControlRef.current?.getMode() !== "following")
   }, [applyPremeasuredBatch, coldDesktopSwitchOnMount, compactOverscan, deferInitialRowRead, flushTotalSizeNotification, hasExplicitJumpTarget, hasWarmTailCache, readScrollViewportRect, renderGeneration, scopeKey, scopeObserved.hasObserved, virtualizer, warmSwitchOverscanReady])
 
   useLayoutEffect(() => {
