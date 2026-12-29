@@ -8,7 +8,7 @@ import {
   type ChannelFollowMutation,
   type ChannelFollowWatchdogOptions,
 } from "./channel-follow-watchdog.js";
-import { hasLiveOrStartingSession, isAgentBusy } from "./daemon-types.js";
+import { deliverToRegisteredAgent, hasLiveOrStartingSession, isAgentBusy } from "./daemon-types.js";
 import type { LocalChannelFollowService } from "./local-services.js";
 
 const FOLLOW_HYDRATION_TIMEOUT_MS = 10_000;
@@ -178,11 +178,8 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
         deliver: (agentId, message) => {
           if (deps.isStopping() || !deps.hasBot(agentId)) return false;
           const manager = deps.getManager();
-          if (hasLiveOrStartingSession(manager, agentId)) {
-            return (
-              manager!.deliver(agentId, message)
-              || Boolean(manager!.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
-            );
+          if (manager && hasLiveOrStartingSession(manager, agentId)) {
+            return deliverToRegisteredAgent(manager, agentId, message);
           }
           return deps.deliverLocalMessage(agentId, message);
         },

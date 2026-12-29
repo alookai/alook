@@ -18,7 +18,7 @@ import { syncWorkspaceGuides } from "../drivers/workspace-guides.js";
 import type { Logger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
 import type { AgentProcessManager, SessionFactory } from "../manager/index.js";
-import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
+import { isActivelyWorking, type AgentMsg, type AgentState } from "../manager/manager-policy.js";
 import { runtimeModelName, toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
 import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
@@ -314,6 +314,17 @@ export function hasLiveOrStartingSession(
   );
 }
 
+export function deliverToRegisteredAgent(
+  manager: Pick<AgentProcessManager, "deliver" | "snapshot">,
+  agentId: string,
+  message: AgentMsg,
+): boolean {
+  return (
+    manager.deliver(agentId, message)
+    || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
+  );
+}
+
 export function registerInactiveBotForDelivery(
   manager: Pick<
     AgentProcessManager,
@@ -326,11 +337,13 @@ export function registerInactiveBotForDelivery(
   if (hasLiveOrStartingSession(manager, botId)) return false;
   const nextConfig = buildBotRuntimeConfig(bot);
   const existing = manager.snapshot().agents[botId];
-  const keepExistingConfig = Boolean(
-    existing && shouldKeepExistingRuntimeConfig(manager.agentRuntimeConfig?.(botId), nextConfig),
-  );
-  const cleared = !keepExistingConfig && existing ? (manager.forgetAgent?.(botId) ?? false) : true;
-  const passRuntimeConfig = !keepExistingConfig && (!existing || cleared);
+  const existingConfig = manager.agentRuntimeConfig?.(botId);
+  const keepExistingConfig = shouldKeepExistingRuntimeConfig(existingConfig, nextConfig);
+  const hasManagerState = Boolean(existing || existingConfig);
+  const cleared = !keepExistingConfig && hasManagerState
+    ? (manager.forgetAgent?.(botId) ?? false)
+    : true;
+  const passRuntimeConfig = !keepExistingConfig && (!hasManagerState || cleared);
   manager.register(botId, {
     ...(passRuntimeConfig ? { runtimeConfig: nextConfig } : {}),
     launchId,

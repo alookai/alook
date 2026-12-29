@@ -8,7 +8,7 @@ import {
   createDaemonRouter,
   createEffectiveActivitySync,
 } from "./daemon-manager-wiring.js";
-import { deliverToRegisteredAgent } from "./daemon-recovery.js";
+import { deliverToRegisteredAgent } from "./daemon-types.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
 import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
 
@@ -1102,5 +1102,56 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     h.fire({ type: "agent:stop", agentId: "bot-live" });
     expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-live");
     expect(clearFollowAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("A2-P1-2 R3: idle & locallyStopped cleanup for removed bot clears scheduler/router with 0 WS frames", () => {
+    const observeAgentActivity = vi.fn();
+    const clearActiveTurn = vi.fn();
+    const observeRuntimeActivity = vi.fn();
+    const recordAgentActivity = vi.fn();
+    const syncEffectiveActivity = vi.fn();
+    const clearMemoryTurn = vi.fn();
+    const markLocallyStopped = vi.fn();
+
+    const managerOpts = createDaemonManagerOptions({
+      opts: { driverFor: vi.fn() } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:0",
+      channel: { recordAgentActivity } as never,
+      inboxAckBeacons: { clearActiveTurn } as never,
+      timeline: {} as never,
+      memoryTurnTracker: { clearAgent: clearMemoryTurn } as never,
+      telemetry: {
+        activeRuntimeTracker: { observeActivity: observeRuntimeActivity },
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+      } as never,
+      botSync: { hasBot: () => false } as never,
+      diagnosticTrace: {} as never,
+      log: { child: () => ({}) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => ({ markLocallyStopped }) as never,
+      getFollowWatchdog: () => null,
+      workdirFor: () => "/tmp",
+      syncEffectiveActivity,
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      prepareUnreadDelivery: vi.fn(),
+      resolvedCliPath: undefined,
+      selfSleepScheduler: { observeAgentActivity } as never,
+      sessionFactory: vi.fn() as never,
+    });
+
+    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "idle" });
+    managerOpts.onAgentLocallyStopped?.({ agentId: "bot-rm", reason: "stop" });
+
+    expect(observeAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", false);
+    expect(clearActiveTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(observeRuntimeActivity).toHaveBeenCalledTimes(1);
+    expect(recordAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", "idle");
+    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+    expect(clearMemoryTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(markLocallyStopped).toHaveBeenCalledExactlyOnceWith("bot-rm");
   });
 });

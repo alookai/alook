@@ -5,7 +5,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeRuntimeConfig } from "@alook/shared";
 import { createDaemonLocalCloneRuntime } from "../clones/daemon-runtime.js";
 import { CredentialBroker } from "../credentials/credential-broker.js";
-import { AgentProcessManager, type DaemonAgentSession } from "../manager/index.js";
+import {
+  AgentProcessManager,
+  type AgentActivityState,
+  type DaemonAgentSession,
+  type ManagerTraceRecord,
+} from "../manager/index.js";
 import { fakeSession, taggedStubLogger } from "../test-utils/daemon-test-harness.js";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
 import { createDaemonRecovery } from "./daemon-recovery.js";
@@ -1496,6 +1501,288 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       await startMgr.stopAll();
       await readdMgr.stopAll();
       await manager.stopAll();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it(
+    "A2-P1-3 R3: clearAgentConfig aborts active turn, emits idle/locallyStopped, and honors saved_for_start",
+    async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-p1-3-r3-"));
+    try {
+      const broker = new CredentialBroker({
+        upstreamBaseUrl: "http://127.0.0.1:1",
+        voucherDir: path.join(tmpDir, "vouchers"),
+      });
+
+      // 1. P1-1 + P1-2: clearAgentConfig synchronously aborts active turn with requested_stop BEFORE stop() settles,
+      //    fires onAgentActivity("idle") + onAgentLocallyStopped("stop") synchronously, clears handshakeTimer,
+      //    and late exit after re-add does not clobber the new bot's active turn.
+      const slowStopGate = makeDeferred<void>();
+      const slowStopSession = fakeSession({
+        immediateStart: true,
+        establish: true,
+        emitOnImmediateStart: true,
+        closeOnStop: false,
+      });
+      const origStop = slowStopSession.stop.bind(slowStopSession);
+      slowStopSession.stop = async (input) => {
+        await slowStopGate.promise;
+        return origStop(input);
+      };
+      const nextSession = fakeSession({
+        immediateStart: true,
+        establish: true,
+        emitOnImmediateStart: true,
+        closeOnStop: true,
+      });
+      const handshakeSession = fakeSession({
+        immediateStart: true,
+        establish: false,
+        closeOnStop: true,
+      });
+
+      const traces: ManagerTraceRecord[] = [];
+      const activities: Array<{ agentId: string; state: AgentActivityState }> = [];
+      const locallyStopped: Array<{ agentId: string; reason: string }> = [];
+      const auditScopes: string[] = [];
+      let abortBotSpawns = 0;
+
+      const mgr = new AgentProcessManager({
+        handshakeTimeoutMs: 40,
+        driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_r3", capabilities: ["read"] },
+        }),
+        sessionFactory: ({ ctx }) => {
+          if (ctx.agentId === "bot_handshake") return handshakeSession as unknown as DaemonAgentSession;
+          abortBotSpawns += 1;
+          return (abortBotSpawns === 1 ? slowStopSession : nextSession) as unknown as DaemonAgentSession;
+        },
+        onFsmTransition: (rec) => traces.push(rec),
+        onAgentActivity: (info) => activities.push(info),
+        onAgentLocallyStopped: (info) => locallyStopped.push(info),
+        onBotAuditEvent: (_agentId, evt) => {
+          if (evt.kind === "error") auditScopes.push(evt.payload.scope);
+        },
+        logger: taggedStubLogger(),
+      });
+
+      const botSync = createDaemonBotSync({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+          typeof createTimelineRecorder
+        >,
+        isStopping: () => false,
+        getBroker: () => broker,
+        getManager: () => mgr,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+      });
+
+      mgr.register("bot_sync_abort", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_abort_1",
+      });
+      mgr.deliver("bot_sync_abort", { id: "m_abort_1", text: "work" });
+      await vi.waitFor(() =>
+        expect(traces.some((t) => t.recordKind === "turn_span" && t.event === "turn_begin")).toBe(true),
+      );
+      await vi.waitFor(() =>
+        expect(activities.some((a) => a.agentId === "bot_sync_abort" && a.state === "running")).toBe(true),
+      );
+      const firstBegin = traces.find((t) => t.recordKind === "turn_span" && t.event === "turn_begin");
+
+      // bot:removed triggers stopAgent(..., { clearAgentConfig: true }) — verify synchronous abort & cleanup.
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_sync_abort" });
+      const syncAborts = traces.filter(
+        (t) => t.recordKind === "turn_span" && t.event === "turn_abort" && t.agentId === "bot_sync_abort",
+      );
+      expect(syncAborts).toHaveLength(1);
+      expect(syncAborts[0]).toMatchObject({
+        event: "turn_abort",
+        abortCause: "requested_stop",
+        traceTurnId: firstBegin?.traceTurnId,
+      });
+      expect(activities.at(-1)).toEqual({ agentId: "bot_sync_abort", state: "idle" });
+      expect(locallyStopped).toContainEqual({ agentId: "bot_sync_abort", reason: "stop" });
+
+      // Re-add and start a new active turn BEFORE old session.stop() settles; old exit must not abort new turn.
+      botSync.handleBotFrame({
+        type: "bot:added",
+        botId: "bot_sync_abort",
+        name: "ReaddedAbort",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+      });
+      mgr.register("bot_sync_abort", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
+        launchId: "l_abort_2",
+      });
+      mgr.deliver("bot_sync_abort", { id: "m_abort_2", text: "new work" });
+      await vi.waitFor(() =>
+        expect(
+          traces.filter(
+            (t) => t.recordKind === "turn_span" && t.event === "turn_begin" && t.agentId === "bot_sync_abort",
+          ),
+        ).toHaveLength(2),
+      );
+      slowStopGate.resolve();
+      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(
+        traces.filter(
+          (t) => t.recordKind === "turn_span" && t.event === "turn_abort" && t.agentId === "bot_sync_abort",
+        ),
+      ).toHaveLength(1);
+      expect(mgr.snapshot().agents.bot_sync_abort?.turnActive).toBe(true);
+
+      // Pre-handshake bot removed clears handshakeTimer synchronously (no handshake_timeout audit fires).
+      mgr.register("bot_handshake", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_hs",
+      });
+      mgr.deliver("bot_handshake", { id: "m_hs", text: "boot" });
+      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_handshake")).toBe(true));
+      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_handshake" });
+      await new Promise((r) => setTimeout(r, 60));
+      expect(auditScopes).not.toContain("handshake_timeout");
+
+      // 2. P1-3: saved_for_start on unregistered bots is honored by clone openSession/resolveMainAgent,
+      //    preserved by IM delivery when matching, and replaced cleanly via forgetAgent when differing.
+      const sfsKeepBot: DaemonBot = {
+        ...makeBot("bot_sfs_keep"),
+        runtime: "claude",
+        modelName: null,
+        runtimeConfigRevision: 1,
+      };
+      const sfsReplaceBot: DaemonBot = {
+        ...makeBot("bot_sfs_replace"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        runtimeConfigRevision: 1,
+      };
+      const sfsRecBot: DaemonBot = {
+        ...makeBot("bot_sfs_rec"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        runtimeConfigRevision: 1,
+      };
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return new Response(JSON.stringify({ runnerKey: "crk_sfs" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ bots: [sfsKeepBot, sfsReplaceBot, sfsRecBot] }), { status: 200 });
+      }));
+      await botSync.refreshBotCache();
+      await botSync.enrollAgent("bot_sfs_keep");
+
+      expect(
+        await mgr.updateRuntimeConfig(
+          "bot_sfs_keep",
+          makeRuntimeConfig({
+            runtime: "codex",
+            model: { kind: "named", name: "gpt-5" },
+            mode: { kind: "fast" },
+            runtimeConfigRevision: 2,
+          }),
+        ),
+      ).toBe("saved_for_start");
+      expect(
+        await mgr.updateRuntimeConfig(
+          "bot_sfs_replace",
+          makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        ),
+      ).toBe("saved_for_start");
+      expect(
+        await mgr.updateRuntimeConfig(
+          "bot_sfs_rec",
+          makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        ),
+      ).toBe("saved_for_start");
+      expect(mgr.snapshot().agents.bot_sfs_keep).toBeUndefined();
+      expect(mgr.snapshot().agents.bot_sfs_replace).toBeUndefined();
+      expect(mgr.snapshot().agents.bot_sfs_rec).toBeUndefined();
+
+      const openedConfigs: Array<{ runtime: string; modeKind: string; revision?: number }> = [];
+      const localClones = createDaemonLocalCloneRuntime({
+        stateRootDir: tmpDir,
+        broker,
+        capabilities: ["read", "send"],
+        agentCliPath: undefined,
+        workdirFor: () => tmpDir,
+        daemonSessionFactory: async ({ runtimeConfig }) => {
+          openedConfigs.push({
+            runtime: runtimeConfig.runtime,
+            modeKind: runtimeConfig.mode.kind,
+            revision: runtimeConfig.runtimeConfigRevision,
+          });
+          return fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession;
+        },
+        getBot: (id) => botSync.getBot(id),
+        ensureBotRuntime: vi.fn(async () => {}),
+        getEnrolledKey: (id) => botSync.getEnrolledKey(id),
+        deliverLocalMessage: vi.fn(async () => true),
+        getManager: () => mgr,
+        log: taggedStubLogger(),
+      });
+      localClones.setProxyUrl("http://127.0.0.1:1");
+      await localClones.runtime.createClone("bot_sfs_keep", "Honor saved_for_start before main wake");
+      expect(openedConfigs).toEqual([{ runtime: "codex", modeKind: "fast", revision: 2 }]);
+      await localClones.runtime.closeAll();
+
+      const imManager = createDaemonImConnectorManager({
+        stateRootDir: tmpDir,
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        isStopping: () => false,
+        getChannel: () => null,
+        getManager: () => mgr,
+        getRouter: () => null,
+        getBotSync: () => botSync,
+      });
+      const deliverIm = (
+        imManager as unknown as {
+          opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
+        }
+      ).opts.onDeliverImEvent;
+      await expect(deliverIm("bot_sfs_keep", "[IM] keep sfs")).resolves.toBeUndefined();
+      expect(mgr.agentRuntimeConfig("bot_sfs_keep")).toMatchObject({
+        runtime: "codex",
+        mode: { kind: "fast" },
+        runtimeConfigRevision: 2,
+      });
+      await expect(deliverIm("bot_sfs_replace", "[IM] replace sfs")).resolves.toBeUndefined();
+      expect(mgr.agentRuntimeConfig("bot_sfs_replace")?.runtime).toBe("codex");
+
+      const recovery = createDaemonRecovery({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        botSync,
+        isStopping: () => false,
+        getManager: () => mgr,
+        cancelFollowHydrationRetry: vi.fn(),
+        getFollowMutationGeneration: () => 0,
+        fetchBotFollowsHttp: async () => ({ ok: true, follows: {} }),
+        applyFollowSnapshot: vi.fn(),
+        scheduleFollowHydrationRetry: vi.fn(),
+      });
+      expect(await recovery.deliverLocalMessage("bot_sfs_rec", { id: "sfs_rec_1", text: "wake" })).toBe(true);
+      expect(mgr.agentRuntimeConfig("bot_sfs_rec")?.runtime).toBe("codex");
+
+      await mgr.stopAll();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -8,6 +8,7 @@ import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
 import {
   buildBotRuntimeConfig,
+  deliverToRegisteredAgent,
   hasLiveOrStartingSession,
   shouldKeepExistingRuntimeConfig,
   type DaemonBot,
@@ -85,10 +86,7 @@ export function createDaemonLocalCloneRuntime(
     const manager = deps.getManager();
     if (manager && hasLiveOrStartingSession(manager, agentId)) {
       try {
-        return (
-          manager.deliver(agentId, message)
-          || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
-        );
+        return deliverToRegisteredAgent(manager, agentId, message);
       } catch (err) {
         deps.log.warn("local clone main wake delivery failed", { agentId, error: String(err) });
         return false;
@@ -112,7 +110,7 @@ export function createDaemonLocalCloneRuntime(
     const cfg = manager?.agentRuntimeConfig(agentId) ?? null;
     if (!cfg) return null;
     if (hasLiveMain) return cfg;
-    if (!manager?.snapshot().agents[agentId] || !botMeta?.runtime) return null;
+    if (!botMeta?.runtime) return null;
     return shouldKeepExistingRuntimeConfig(
       cfg,
       buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),

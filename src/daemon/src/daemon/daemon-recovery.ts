@@ -15,6 +15,7 @@ import {
 } from "../manager/manager-policy.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
 import {
+  deliverToRegisteredAgent,
   hasLiveOrStartingSession,
   isAgentBusy,
   registerInactiveBotForDelivery,
@@ -61,17 +62,6 @@ export interface DaemonRecoveryController {
   resyncPendingDiagnostics: () => Promise<void>;
   clearInterruptedTurnBestEffort: (agentId: string) => void;
   snapshotInterruptedTurnsForShutdown: (manager: AgentProcessManager) => void;
-}
-
-export function deliverToRegisteredAgent(
-  manager: AgentProcessManager,
-  agentId: string,
-  message: AgentMsg,
-): boolean {
-  return (
-    manager.deliver(agentId, message)
-    || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
-  );
 }
 
 export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryController {

@@ -54,11 +54,12 @@ import {
   parseRuntimeRawTraceAgentIds,
   RUNTIME_RAW_TRACE_AGENT_IDS_ENV,
 } from "./daemon-raw-trace.js";
-import { createDaemonRecovery, deliverToRegisteredAgent } from "./daemon-recovery.js";
+import { createDaemonRecovery } from "./daemon-recovery.js";
 import { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import { createDaemonTelemetry } from "./daemon-telemetry.js";
 import {
   createBuiltinDaemonSessionFactory,
+  deliverToRegisteredAgent,
   hasLiveOrStartingSession,
   resolveDaemonAccountStoreOptions,
   type CreateDaemonOptions,

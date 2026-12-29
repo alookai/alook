@@ -382,7 +382,7 @@ export async function stopAgent(
   if (opts?.clearAgentConfig) {
     const capturedSession = host.sessions.get(agentId);
     const capturedOwner = host.activeSpawnState.get(agentId);
-    if (capturedSession) host.sessions.delete(agentId);
+    const prevActivity = host.publishedAgentActivity.get(agentId);
     if (capturedOwner) {
       capturedOwner.superseded = true;
       capturedOwner.discardEvents = true;
@@ -393,14 +393,23 @@ export async function stopAgent(
       .map((m) => m.unreadLaunchId!);
     if (capturedSession) {
       host.abortCurrentTurn(agentId, "requested_stop");
+      host.sessions.delete(agentId);
     } else if (capturedOwner && !capturedOwner.session && !capturedOwner.torndown) {
       capturedOwner.torndown = true;
     }
     if (capturedOwner) {
+      if (capturedOwner.handshakeTimer) {
+        clearTimeout(capturedOwner.handshakeTimer);
+        capturedOwner.handshakeTimer = null;
+      }
       host.dropPendingUnreadForState(agentId, capturedOwner);
       capturedOwner.pendingDeliverySpans.clear();
+      capturedOwner.inputDeliveries.clear();
       capturedOwner.pendingUnreadMessages.clear();
       capturedOwner.unreadHooks.clear();
+      capturedOwner.acceptedCallbacks.clear();
+      capturedOwner.pendingTimelineInboxPulls.clear();
+      capturedOwner.retriedCommandIds.clear();
       if (capturedOwner.initialUnreadLaunchId && !strippedInboxUnread.includes(capturedOwner.initialUnreadLaunchId)) {
         host.notifyUnreadDropped(agentId, capturedOwner.initialUnreadLaunchId, false);
       }
@@ -408,6 +417,12 @@ export async function stopAgent(
       host.activeSpawnState.delete(agentId);
     }
     clearAgentStateInHost(host, agentId);
+    if (prevActivity && prevActivity !== "idle") {
+      host.opts.onAgentActivity?.({ agentId, state: "idle" });
+    }
+    if (capturedSession || capturedOwner) {
+      host.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
+    }
     if (!opts.skipTeardown && host.opts.onAgentTeardown) {
       await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
     }
