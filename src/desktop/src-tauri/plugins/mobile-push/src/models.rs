@@ -83,3 +83,9 @@ pub struct SetBadgeRequest {
     pub count: u32,
     pub has_unread: bool,
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerHapticRequest {
+    pub style: String,
+}

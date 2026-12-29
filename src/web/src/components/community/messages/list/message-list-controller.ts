@@ -3,6 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { isImeConfirming } from "@/lib/ime"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
@@ -363,6 +364,7 @@ export function useMessageListController({
     if (!text) return
     try {
       await copyTextToClipboard(text)
+      triggerMobileHaptic("success")
       toast(
         selectedMessages.length === 1
           ? "Copied to clipboard"

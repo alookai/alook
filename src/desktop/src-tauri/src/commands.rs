@@ -314,6 +314,7 @@ fn try_close_splashscreen(
         eprintln!("startup main window unavailable: {error}");
         return false;
     }
+    crate::window_state::note_main_shown();
     #[cfg(all(target_os = "macos", debug_assertions))]
     if let Some(captured) = diagnostic_main.as_deref_mut() {
         *captured = Some(main.clone());

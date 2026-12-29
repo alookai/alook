@@ -1,4 +1,5 @@
 import { isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   downloadUrl,
   fetchAttachmentResponse,
@@ -157,6 +158,7 @@ export async function copyImage(
       await writeShareCardToClipboard(pngBlob, options.assertActive)
     }
     options.assertActive?.()
+    triggerMobileHaptic("success")
     return { status: "ok", message: "Copied" }
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return { status: "cancelled" }

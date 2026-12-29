@@ -1,7 +1,7 @@
 use crate::{
     AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
     DismissConversationRequest, DismissRequest, Error, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, SetBadgeRequest, UnlistenRequest,
+    RegistrationSnapshot, SetBadgeRequest, TriggerHapticRequest, UnlistenRequest,
 };
 use serde::de::DeserializeOwned;
 use tauri::{
@@ -140,6 +140,13 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn set_badge_count(&self, count: u32, has_unread: bool) -> Result<(), Error> {
         self.0
             .run_mobile_plugin_async("setBadgeCount", SetBadgeRequest { count, has_unread })
+            .await
+            .map_err(Into::into)
+    }
+
+    pub async fn trigger_haptic(&self, style: String) -> Result<(), Error> {
+        self.0
+            .run_mobile_plugin_async("triggerHaptic", TriggerHapticRequest { style })
             .await
             .map_err(Into::into)
     }

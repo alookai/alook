@@ -67,4 +67,8 @@ impl<R: Runtime> MobilePush<R> {
     pub async fn set_badge_count(&self, _count: u32, _has_unread: bool) -> Result<(), Error> {
         Err(Error::unavailable("Mobile push is unavailable"))
     }
+
+    pub async fn trigger_haptic(&self, _style: String) -> Result<(), Error> {
+        Err(Error::unavailable("Mobile push is unavailable"))
+    }
 }

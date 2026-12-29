@@ -5,6 +5,7 @@ import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { useOpenDesktopPane, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
 import { copyTextToClipboard } from "@/lib/clipboard"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { formatLocalPreviewLabel, parseLocalPreviewUrl } from "@/lib/community/media/local-preview-url"
 import {
   EXTERNAL_LINK_OPEN_ERROR,
@@ -72,6 +73,7 @@ export async function copyMessageExternalLink(
 
   try {
     await writeText(target.href)
+    triggerMobileHaptic("success")
     onSuccess()
     return true
   } catch {

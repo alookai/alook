@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react"
 import type React from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { triggerMobileHapticOrVibrate } from "@/lib/mobile-haptics"
 import { movedBeyondLongPressTolerance } from "./mobile-message-gesture"
 
 const AVATAR_MENTION_LONG_PRESS_MS = 500
@@ -81,7 +82,7 @@ export function useMobileAvatarMention({
             blurCleanupRef.current?.()
             blurCleanupRef.current = null
             suppressClickRef.current = true
-            navigator.vibrate?.(10)
+            triggerMobileHapticOrVibrate("medium", 10)
             onMentionRef.current?.()
           }, AVATAR_MENTION_LONG_PRESS_MS)
         }

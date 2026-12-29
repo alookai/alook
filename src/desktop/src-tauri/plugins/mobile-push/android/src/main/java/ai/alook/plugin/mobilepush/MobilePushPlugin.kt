@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
@@ -68,6 +69,35 @@ class MobilePushUnlistenArgs {
 class SetBadgeCountArgs {
     var count: Int = 0
     var hasUnread: Boolean = false
+}
+
+@InvokeArg
+class TriggerHapticArgs {
+    var style: String = ""
+}
+
+// HapticFeedbackConstants.CONFIRM (16) and REJECT (17) were added in API 30 (Android 11).
+private const val MOBILE_PUSH_HAPTIC_CONFIRM_API30 = 16
+private const val MOBILE_PUSH_HAPTIC_REJECT_API30 = 17
+
+internal fun mobilePushAndroidHapticConstant(
+    style: String,
+    sdkInt: Int,
+): Int? = when (style) {
+    "light" -> HapticFeedbackConstants.KEYBOARD_TAP
+    "medium" -> HapticFeedbackConstants.LONG_PRESS
+    "selection" -> HapticFeedbackConstants.CLOCK_TICK
+    "success" -> if (sdkInt >= Build.VERSION_CODES.R) {
+        MOBILE_PUSH_HAPTIC_CONFIRM_API30
+    } else {
+        HapticFeedbackConstants.CONTEXT_CLICK
+    }
+    "warning", "error" -> if (sdkInt >= Build.VERSION_CODES.R) {
+        MOBILE_PUSH_HAPTIC_REJECT_API30
+    } else {
+        HapticFeedbackConstants.LONG_PRESS
+    }
+    else -> null
 }
 
 internal fun mobilePushShouldClearAndroidNotificationsForBadge(
@@ -375,6 +405,37 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         invoke.resolve()
+    }
+
+    @Command
+    fun triggerHaptic(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(TriggerHapticArgs::class.java)
+        } catch (_: Exception) {
+            invoke.reject("Haptic style is invalid", "invalid_request")
+            return
+        }
+        val feedbackConstant = mobilePushAndroidHapticConstant(args.style, Build.VERSION.SDK_INT)
+        if (feedbackConstant == null) {
+            invoke.reject("Haptic style is invalid", "invalid_request")
+            return
+        }
+        if (activity.isDestroyed || activity.isFinishing) {
+            invoke.resolve()
+            return
+        }
+        activity.runOnUiThread {
+            try {
+                if (!activity.isDestroyed && !activity.isFinishing) {
+                    val targetView = presentationWebView?.get() ?: activity.window?.decorView
+                    targetView?.performHapticFeedback(feedbackConstant)
+                }
+            } catch (_: Exception) {
+                // Best-effort tactile feedback only.
+            } finally {
+                invoke.resolve()
+            }
+        }
     }
 
     private fun resolvePermission(invoke: Invoke) {

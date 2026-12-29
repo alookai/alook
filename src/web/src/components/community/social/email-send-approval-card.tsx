@@ -10,6 +10,7 @@ import { WebhookProviderIcon } from "@/components/community/bots/webhook-provide
 import { useEmailSendApprovalDecision } from "@/hooks/community/mutations/bot-trigger-request"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { formatAttachmentSize } from "@/lib/community/media/attachment-presentation"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 
@@ -58,6 +59,7 @@ export function EmailSendApprovalCard({
     setSubmitting(decision)
     try {
       await onDecision?.(decision)
+      triggerMobileHaptic(decision === "approve" ? "success" : "warning")
     } catch (cause) {
       if (!isAbortError(cause)) {
         setError(

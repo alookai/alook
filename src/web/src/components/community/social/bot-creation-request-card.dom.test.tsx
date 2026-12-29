@@ -8,9 +8,21 @@ import { BotCreationRequestCard } from "./bot-creation-request-card"
 
 const profiles = vi.hoisted(() => new Map<string, { id: string; name: string; discriminator: string; avatar?: string | null }>())
 const command = vi.hoisted(() => ({ mutate: vi.fn(), isPending: false, error: null as Error | null, variables: undefined as { decision: string } | undefined }))
+const triggerMobileHaptic = vi.hoisted(() => vi.fn())
 vi.mock("@/hooks/community/mutations/bot-creation", () => ({ useBotCreationDecision: () => command }))
+vi.mock("@/lib/mobile-haptics", async (original) => ({
+  ...(await original<typeof import("@/lib/mobile-haptics")>()),
+  triggerMobileHaptic,
+}))
 vi.mock("@/lib/community-db/projections", async (original) => ({ ...await original<typeof import("@/lib/community-db/projections")>(), useCanonicalCommunityProfile: (id?: string) => id ? profiles.get(id) : undefined }))
-beforeEach(() => { profiles.clear(); command.mutate.mockReset(); command.isPending = false; command.error = null; command.variables = undefined })
+beforeEach(() => {
+  profiles.clear()
+  command.mutate.mockReset()
+  command.isPending = false
+  command.error = null
+  command.variables = undefined
+  triggerMobileHaptic.mockReset()
+})
 
 describe("bot creation request gallery", () => {
   it("refreshes a memoized message when only its request resolution changes", async () => {
@@ -76,9 +88,20 @@ describe("bot creation request gallery", () => {
     expect(view.queryByText("Local default")).toBeNull()
     expect(view.queryByText("Offline")).toBeNull()
     fireEvent.click(view.getByRole("button", { name: "Create 2 bots" }))
-    expect(command.mutate).toHaveBeenCalledExactlyOnceWith({ requestId: "request-1", messageId: "message-1", decision: "approve" })
+    expect(command.mutate).toHaveBeenCalledExactlyOnceWith(
+      { requestId: "request-1", messageId: "message-1", decision: "approve" },
+      { onSuccess: expect.any(Function) },
+    )
+    expect(triggerMobileHaptic).not.toHaveBeenCalled()
+    ;(command.mutate.mock.calls[0]?.[1] as { onSuccess?: () => void } | undefined)?.onSuccess?.()
+    expect(triggerMobileHaptic).toHaveBeenCalledExactlyOnceWith("success")
     fireEvent.click(view.getByRole("button", { name: "Decline" }))
-    expect(command.mutate).toHaveBeenLastCalledWith({ requestId: "request-1", messageId: "message-1", decision: "decline" })
+    expect(command.mutate).toHaveBeenLastCalledWith(
+      { requestId: "request-1", messageId: "message-1", decision: "decline" },
+      { onSuccess: expect.any(Function) },
+    )
+    ;(command.mutate.mock.calls[1]?.[1] as { onSuccess?: () => void } | undefined)?.onSuccess?.()
+    expect(triggerMobileHaptic).toHaveBeenLastCalledWith("warning")
   })
 
   it("keeps single creation in the same gallery and displays untrusted text literally", () => {

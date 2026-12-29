@@ -378,6 +378,7 @@ describe("unified outbound transfer actions", () => {
         }
       }
       if (cmd === "desktop_clipboard_write_image") return undefined
+      if (cmd === "trigger_mobile_haptic") return undefined
       throw new Error(`unexpected ${cmd}`)
     })
 
@@ -410,7 +411,14 @@ describe("unified outbound transfer actions", () => {
       name: "shot.png",
     })
     expect(magicBytesOctetStreamResult).toEqual({ status: "ok", message: "Copied" })
-    expect(invoke).toHaveBeenCalledTimes(3)
+    const mobileCopyCalls = invoke.mock.calls.filter(([cmd]) => cmd === "mobile_share_image_copy")
+    const mobileHapticCalls = invoke.mock.calls.filter(([cmd]) => cmd === "trigger_mobile_haptic")
+    expect(mobileCopyCalls).toHaveLength(3)
+    expect(mobileHapticCalls).toEqual([
+      ["trigger_mobile_haptic", { style: "success" }],
+      ["trigger_mobile_haptic", { style: "success" }],
+      ["trigger_mobile_haptic", { style: "success" }],
+    ])
 
     resetTransferCapabilitiesForTest()
     invoke.mockClear()
@@ -422,6 +430,7 @@ describe("unified outbound transfer actions", () => {
     })
     expect(desktopResult).toEqual({ status: "ok", message: "Copied" })
     expect(invoke).toHaveBeenCalledWith("desktop_clipboard_write_image", expect.anything())
+    expect(invoke).not.toHaveBeenCalledWith("trigger_mobile_haptic", expect.anything())
   })
 
   it("returns concise curly-apostrophe error messages when copy, save, or share fail", async () => {

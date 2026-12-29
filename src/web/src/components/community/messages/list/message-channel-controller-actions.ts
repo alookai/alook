@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { failAnalyticsTimer, startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { toastApiError } from "@/lib/api/client"
 import { copyTextToClipboard } from "@/lib/clipboard"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   buildTextSelectionQuote,
   type ComposerQuoteInput,
@@ -220,6 +221,7 @@ export function createMessageActions({
         try {
           await copyTextToClipboard(content)
           original()
+          triggerMobileHaptic("success")
           toast("Copied to clipboard")
         } catch (error) {
           if (!isAbortError(error)) toastApiError(error, "Failed to copy message", original)

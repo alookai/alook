@@ -6,6 +6,7 @@ import { Check, Copy, WrapText } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { copyTextToClipboard } from "@/lib/clipboard"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import type { CodeHighlightResult } from "@/lib/community/messages/code-highlight"
 import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/media/attachment-presentation"
 import { tid } from "@/lib/community/testids"
@@ -36,6 +37,7 @@ export function CodePreview({
     try {
       await copyTextToClipboard(content)
       original()
+      triggerMobileHaptic("success")
       setCopyState("copied")
     } catch {
       try { original() } catch { return }

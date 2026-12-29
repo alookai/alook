@@ -7,6 +7,7 @@ import { useCallback } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { beginCommunityCommandRevision, publishCommunityMessageReaction, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { webSdk } from "@/lib/alook-sdk"
 import { useCommunityMutationOrigin } from "../community-origin"
@@ -72,6 +73,7 @@ function useReactionIntent(intent: "toggle" | "add") {
     if (intent === "add" && wasMe) return
     const first = queued.find((command) => !command.protocol.get().requestStarted)
     const originalMe = first?.originalMe ?? (last?.protocol.get().requestStarted ? last.nextMe : wasMe)
+    triggerMobileHaptic("selection")
     mutateReaction({ ...args, token: origin.begin().token, originalMe, nextMe: intent === "add" || !wasMe, readyAt: Date.now() + 300, protocol: createStore<ReactionProtocol>({ requestStarted: false, transaction: null }) })
   }, [intent, mutateReaction, origin, pending])
 }

@@ -821,6 +821,38 @@ private struct SetBadgeCountArgs: Decodable {
   let hasUnread: Bool
 }
 
+private struct TriggerHapticArgs: Decodable {
+  let style: String
+}
+
+enum MobilePushIosHapticKind: Equatable {
+  case impactLight
+  case impactMedium
+  case selection
+  case notificationSuccess
+  case notificationWarning
+  case notificationError
+}
+
+func mobilePushIosHapticKind(style: String) -> MobilePushIosHapticKind? {
+  switch style {
+  case "light":
+    return .impactLight
+  case "medium":
+    return .impactMedium
+  case "selection":
+    return .selection
+  case "success":
+    return .notificationSuccess
+  case "warning":
+    return .notificationWarning
+  case "error":
+    return .notificationError
+  default:
+    return nil
+  }
+}
+
 func mobilePushIosBadgeCount(count: Int, hasUnread _: Bool) -> Int {
   max(0, min(count, 9999))
 }
@@ -1134,6 +1166,47 @@ final class MobilePushPlugin: Plugin {
       }
     } catch {
       invoke.reject("Unread badge update is invalid", code: "invalid_request")
+    }
+  }
+
+  @objc public func triggerHaptic(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(TriggerHapticArgs.self)
+      guard let kind = mobilePushIosHapticKind(style: args.style) else {
+        invoke.reject("Haptic style is invalid", code: "invalid_request")
+        return
+      }
+      DispatchQueue.main.async {
+        switch kind {
+        case .impactLight:
+          let generator = UIImpactFeedbackGenerator(style: .light)
+          generator.prepare()
+          generator.impactOccurred()
+        case .impactMedium:
+          let generator = UIImpactFeedbackGenerator(style: .medium)
+          generator.prepare()
+          generator.impactOccurred()
+        case .selection:
+          let generator = UISelectionFeedbackGenerator()
+          generator.prepare()
+          generator.selectionChanged()
+        case .notificationSuccess:
+          let generator = UINotificationFeedbackGenerator()
+          generator.prepare()
+          generator.notificationOccurred(.success)
+        case .notificationWarning:
+          let generator = UINotificationFeedbackGenerator()
+          generator.prepare()
+          generator.notificationOccurred(.warning)
+        case .notificationError:
+          let generator = UINotificationFeedbackGenerator()
+          generator.prepare()
+          generator.notificationOccurred(.error)
+        }
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject("Haptic style is invalid", code: "invalid_request")
     }
   }
 
