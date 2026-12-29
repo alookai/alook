@@ -157,13 +157,21 @@ describe("DailyTokenUsageStore turn-end attribution & midnight day_split", () =>
   it("rejects invalid turn-end reasons, non-finite timestamps, and corrupt persisted turnEnds", async () => {
     const root = mkRoot("alook-turn-end-bad-");
     const store = new DailyTokenUsageStore(root, () => new Date("2026-12-29T12:00:00.000Z"), "UTC");
-    await expect(store.recordTurnEndReason("bot-1", "raw_secret" as TurnEndReason)).rejects.toThrow(/invalid turn end reason/);
+    await expect(
+      store.recordTurnEndReason("bot-1", "raw_secret" as TurnEndReason),
+    ).rejects.toThrow(/invalid turn end reason/);
     await expect(store.recordTurnEndReason("bot-1", "completed", Number.NaN)).rejects.toThrow(/finite/);
 
     const corruptCases = [
       JSON.stringify({ version: 1, bots: {}, turnEnds: [] }),
       JSON.stringify({ version: 1, bots: {}, turnEnds: { "bot-1": "bad" } }),
-      JSON.stringify({ version: 1, bots: {}, turnEnds: { "bot-1": [{ botId: "other", day: "2026-12-29", reasons: { completed: 1 } }] } }),
+      JSON.stringify({
+        version: 1,
+        bots: {},
+        turnEnds: {
+          "bot-1": [{ botId: "other", day: "2026-12-29", reasons: { completed: 1 } }],
+        },
+      }),
     ];
     for (const payload of corruptCases) {
       const dir = mkRoot("alook-turn-end-corrupt-");
@@ -264,9 +272,19 @@ describe("daemon-telemetry D3 same-day token preservation on unavailable status"
     // Unsupported backend ("cursor") keeps null tokens with activeMs.
     backend = "cursor";
     sent.length = 0;
-    await telemetry.dailyTokenUsage.recordActiveDuration("bot-cur", Date.now() - 12_000, Date.now(), { backendId: "cursor" });
+    await telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-cur",
+      Date.now() - 12_000,
+      Date.now(),
+      { backendId: "cursor" },
+    );
     telemetry.recordTurnEndReason("bot-cur", "usage_unavailable");
-    await vi.waitFor(() => expect(sent.some((f) => f.agentId === "bot-cur" && f.dailyTurnEnds?.[0]?.reasons.usage_unavailable === 1)).toBe(true));
+    await vi.waitFor(() => {
+      const matched = sent.some((f) =>
+        f.agentId === "bot-cur" && f.dailyTurnEnds?.[0]?.reasons.usage_unavailable === 1,
+      );
+      expect(matched).toBe(true);
+    });
     const latestCur = sent.at(-1)!;
     expect(latestCur.dailyUsage?.[0]?.metrics).toMatchObject({ input: null, output: null, cache: null });
     expect(latestCur.dailyUsage?.[0]?.metrics.activeMs).toBeGreaterThanOrEqual(12_000);
@@ -287,7 +305,11 @@ describe("AgentProcessManager turn-end classification & WAE endReason (D2 + D4)"
       driverFor: (agentId) => ({ id: agentId === "bot_cursor" ? "cursor" : agentId === "bot_agy" ? "agy" : "claude" }),
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: ({ agentId }) => {
-        const backend: BuiltinBackendId = agentId === "bot_cursor" ? "cursor" : agentId === "bot_agy" ? "agy" : "claude";
+        const backend: BuiltinBackendId = agentId === "bot_cursor"
+          ? "cursor"
+          : agentId === "bot_agy"
+            ? "agy"
+            : "claude";
         const fake = makeFakeSession(backend);
         if (agentId === "bot_force") {
           fake.session.stop = vi.fn(async () => ({ status: "stopped" as const }));
@@ -307,7 +329,14 @@ describe("AgentProcessManager turn-end classification & WAE endReason (D2 + D4)"
     manager.start();
 
     const register = (id: string, runtime: BuiltinBackendId) => {
-      manager.register(id, { runtimeConfig: { version: 1, runtime, model: { kind: "default" }, mode: { kind: "default" } } });
+      manager.register(id, {
+        runtimeConfig: {
+          version: 1,
+          runtime,
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+      });
     };
 
     // 1. completed (with token_usage), completed_no_usage, errored, interrupted on claude

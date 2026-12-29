@@ -74,7 +74,15 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
         [],
         { kind: "operation", name: "bot.ttft", actorId: "spoofed", clientType: "web", platform: "web", outcome: "ok", durationMs: 320 },
         { kind: "lifecycle", name: "daemon.ws_reconnect", outcome: "ok", value: 2 },
-        { kind: "operation", name: "daemon.agent_turn", surface: "agy", target: "bot_turn", outcome: "ok", endReason: "usage_unavailable", durationMs: 410 },
+        {
+          kind: "operation",
+          name: "daemon.agent_turn",
+          surface: "agy",
+          target: "bot_turn",
+          outcome: "ok",
+          endReason: "usage_unavailable",
+          durationMs: 410,
+        },
         { kind: "operation", name: "daemon.agent_turn", surface: "agy", outcome: "ok", endReason: "raw_pii_text" },
         { kind: "operation", name: "bot.ttft", outcome: "ok", value: 1.5 },
         { kind: "operation", name: "bot.ttft", outcome: "ok", value: ANALYTICS_PUBLIC_MAX_VALUE + 1 },
@@ -88,7 +96,20 @@ describe("ws-do analytics helpers and frame instrumentation", () => {
     expect(writeDataPoint.mock.calls.map((c) => c[0].blobs)).toEqual([
       ["operation", "bot.ttft", "u_owner", "daemon", "macos", "0.1.114", "", "", "ok", "", ""],
       ["lifecycle", "daemon.ws_reconnect", "u_owner", "daemon", "macos", "0.1.114", "", "", "ok", "", ""],
-      ["operation", "daemon.agent_turn", "u_owner", "daemon", "macos", "0.1.114", "agy", "bot_turn", "ok", "", "", "usage_unavailable"],
+      [
+        "operation",
+        "daemon.agent_turn",
+        "u_owner",
+        "daemon",
+        "macos",
+        "0.1.114",
+        "agy",
+        "bot_turn",
+        "ok",
+        "",
+        "",
+        "usage_unavailable",
+      ],
     ])
 
     writeDataPoint.mockClear()

@@ -627,7 +627,9 @@ it("reads daily activity and usage only for live owned bots from the requested d
       outputTokens: 2,
       cacheTokens: null,
       breakdowns: row.botId === "target" && row.day === "2026-09-08" ? JSON.stringify(breakdowns) : null,
-      endReasons: row.botId === "target" && row.day === "2026-09-08" ? JSON.stringify({ completed: 2, day_split: 1 }) : null,
+      endReasons: row.botId === "target" && row.day === "2026-09-08"
+        ? JSON.stringify({ completed: 2, day_split: 1 })
+        : null,
       updatedAt: row.day + "T12:00:00Z",
     }))).run()
     const usage = await q.getBotDailyTokenUsageForOwner(db, "owner_1", since)

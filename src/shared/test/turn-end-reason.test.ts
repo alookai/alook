@@ -4,6 +4,7 @@ import {
   DailyUsageSnapshotSchema,
   TURN_END_REASONS,
   TurnEndReasonSchema,
+  isTurnEndReason,
   DailyTurnEndSummarySchema,
   DailyTurnEndSummaryListSchema,
   canonicalizeDailyTurnEndReasons,
@@ -27,7 +28,10 @@ describe("TurnEndReason & DailyTurnEndSummary contracts", () => {
     ]);
     for (const reason of TURN_END_REASONS) {
       expect(TurnEndReasonSchema.safeParse(reason).success).toBe(true);
+      expect(isTurnEndReason(reason)).toBe(true);
     }
+    expect(isTurnEndReason("custom_error: secret prompt")).toBe(false);
+    expect(isTurnEndReason(42)).toBe(false);
     expect(TurnEndReasonSchema.safeParse("custom_error: secret prompt").success).toBe(false);
     expect(DailyTurnEndSummarySchema.safeParse({
       botId: "bot_1",
@@ -87,7 +91,13 @@ describe("TurnEndReason & DailyTurnEndSummary contracts", () => {
       state: "idle",
       usageTimeZone: "UTC",
       usageDay: "2026-12-29",
-      dailyUsage: [{ botId: "bot_1", day: "2026-12-29", metrics: { input: null, output: null, cache: null, activeMs: 42_000 } }],
+      dailyUsage: [
+        {
+          botId: "bot_1",
+          day: "2026-12-29",
+          metrics: { input: null, output: null, cache: null, activeMs: 42_000 },
+        },
+      ],
       dailyTurnEnds: [{ botId: "bot_1", day: "2026-12-29", reasons: { completed_no_usage: 1 } }],
     }).success).toBe(true);
 

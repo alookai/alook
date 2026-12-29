@@ -537,7 +537,12 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     // and codex-cli breakdown & totals stay intact alongside claude.
     telemetry.setTokenUsageAvailability({ agentId: "bot-1", backendId: "claude", status: "unavailable" });
     telemetry.recordTurnEndReason("bot-1", "usage_unavailable");
-    await vi.waitFor(() => expect(sent.some((f) => f.dailyTurnEnds?.some((t) => t.reasons.usage_unavailable === 1))).toBe(true));
+    await vi.waitFor(() => {
+      const hasUnavailable = sent.some((f) =>
+        f.dailyTurnEnds?.some((t) => t.reasons.usage_unavailable === 1),
+      );
+      expect(hasUnavailable).toBe(true);
+    });
 
     const latest = sent.at(-1)!;
     expect(AgentActivityMessageSchema.safeParse({ type: "agent_activity", ...latest }).success).toBe(true);

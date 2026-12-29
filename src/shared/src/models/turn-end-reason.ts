@@ -1,20 +1,8 @@
 import { z } from "zod";
 import { DAILY_TOKEN_USAGE_WINDOW_DAYS } from "./provider-telemetry";
+import { TURN_END_REASONS, isTurnEndReason, type TurnEndReason } from "./turn-end-reason-values";
 
-export const TURN_END_REASONS = [
-  "completed",
-  "completed_no_usage",
-  "usage_unavailable",
-  "errored",
-  "interrupted",
-  "stall_timeout",
-  "admission_timeout",
-  "abnormal_exit",
-  "lifecycle_reset",
-  "day_split",
-] as const;
-
-export type TurnEndReason = (typeof TURN_END_REASONS)[number];
+export { TURN_END_REASONS, isTurnEndReason, type TurnEndReason };
 
 export const TurnEndReasonSchema = z.enum(TURN_END_REASONS);
 

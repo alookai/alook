@@ -1,5 +1,5 @@
 import { assertNever } from "../lib/assert-never"
-import { TURN_END_REASONS, type TurnEndReason } from "../models/turn-end-reason"
+import { TURN_END_REASONS, type TurnEndReason } from "../models/turn-end-reason-values"
 
 export const ANALYTICS_EVENT_KINDS = [
   "activity",
