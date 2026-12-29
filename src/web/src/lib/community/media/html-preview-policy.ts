@@ -3,14 +3,18 @@ import {
   hasForbiddenHtmlPreviewViewportHeight,
   HTML_PREVIEW_SANDBOX_VERSION,
   HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR,
-  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
   readHtmlPreview,
 } from "@alook/shared/html-preview-rules"
 import { registerAccountStorageResetListener } from "@/lib/account-storage-reset"
 import { webSdk } from "@/lib/alook-sdk"
 import { createEpochScopedLruCache } from "./preview-cache-utils"
 
-export { MAX_HTML_PREVIEW_BYTES, isHtmlPreviewFile } from "@alook/shared/html-preview-rules"
+export {
+  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
+  isHtmlPreviewFile,
+} from "@alook/shared/html-preview-rules"
 export { EMBED_THEME_VARIABLES as HTML_PREVIEW_THEME_VARIABLES } from "@/lib/theme/embed-theme"
 export { HTML_PREVIEW_SANDBOX } from "@alook/shared/html-preview-csp"
 
@@ -148,22 +152,87 @@ export function buildHtmlPreviewSandboxUrl(
   return `${origin}/_sandbox?v=${encodeURIComponent(HTML_PREVIEW_SANDBOX_VERSION)}`
 }
 
-async function readBoundedHtmlBody(res: Response, signal?: AbortSignal): Promise<string> {
-  const rawLength = res.headers?.get("content-length")
-  if (rawLength !== null && rawLength !== undefined) {
-    const contentLength = Number(rawLength)
-    if (Number.isFinite(contentLength) && contentLength > MAX_HTML_PREVIEW_BYTES) {
-      void res.body?.cancel?.().catch(() => undefined)
-      throw new Error("HTML exceeds the preview limit")
+export const MAX_HTML_SOURCE_PREVIEW_BYTES = 512 * 1024
+
+export type HtmlSourcePreview = {
+  text: string
+  truncated: boolean
+}
+
+export function canFallbackToWorkerHtmlPreview(sizeBytes?: number | null): boolean {
+  return sizeBytes == null || sizeBytes <= MAX_WORKER_HTML_PREVIEW_BYTES
+}
+
+export function truncateHtmlSourcePreview(
+  source: string,
+  maxBytes = MAX_HTML_SOURCE_PREVIEW_BYTES,
+): HtmlSourcePreview {
+  if (source.length * 3 <= maxBytes) return { text: source, truncated: false }
+  const buffer = new Uint8Array(maxBytes)
+  const { read, written } = new TextEncoder().encodeInto(source, buffer)
+  if (read >= source.length) return { text: source, truncated: false }
+  return {
+    text: new TextDecoder("utf-8", { fatal: false }).decode(buffer.subarray(0, written)),
+    truncated: true,
+  }
+}
+
+export async function readHtmlSourcePreview(
+  res: Response,
+  signal?: AbortSignal,
+  maxBytes = MAX_HTML_SOURCE_PREVIEW_BYTES,
+): Promise<HtmlSourcePreview> {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const buffer = await res.arrayBuffer()
+    signal?.throwIfAborted()
+    const bytes = new Uint8Array(buffer)
+    const truncated = bytes.byteLength > maxBytes
+    const slice = truncated ? bytes.subarray(0, maxBytes) : bytes
+    return {
+      text: new TextDecoder("utf-8", { fatal: false }).decode(slice),
+      truncated,
     }
   }
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder("utf-8", { fatal: false })
+  let size = 0
+  let text = ""
+  let truncated = false
+  let finished = false
+  const abort = () => { void reader.cancel().catch(() => undefined) }
+  signal?.addEventListener("abort", abort, { once: true })
+  try {
+    while (true) {
+      signal?.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) {
+        finished = true
+        break
+      }
+      const remaining = maxBytes - size
+      if (value.byteLength > remaining) {
+        if (remaining > 0) text += decoder.decode(value.subarray(0, remaining), { stream: true })
+        truncated = true
+        break
+      }
+      size += value.byteLength
+      text += decoder.decode(value, { stream: true })
+    }
+    text += decoder.decode()
+    return { text, truncated }
+  } finally {
+    signal?.removeEventListener("abort", abort)
+    if (!finished) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+}
+
+async function readLocalHtmlBody(res: Response, signal?: AbortSignal): Promise<string> {
   if (res.body && typeof res.body.getReader === "function") {
-    return readHtmlPreview(res.body, signal)
+    return readHtmlPreview(res.body, signal, { maxBytes: null })
   }
   const buffer = await res.arrayBuffer()
-  if (buffer.byteLength > MAX_HTML_PREVIEW_BYTES) {
-    throw new Error("HTML exceeds the preview limit")
-  }
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(buffer)
   if (!text.trim() || text.includes("\0")) {
     throw new Error("Invalid HTML document")
@@ -182,7 +251,7 @@ export async function fetchHtmlPreviewSource(
   if (!res.ok) {
     throw new Error(`Failed to fetch HTML preview (${res.status})`)
   }
-  const text = await readBoundedHtmlBody(res, signal)
+  const text = await readLocalHtmlBody(res, signal)
   if (hasForbiddenHtmlPreviewViewportHeight(text)) {
     throw new Error(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)
   }

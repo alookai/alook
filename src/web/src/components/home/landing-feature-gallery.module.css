@@ -19,6 +19,25 @@
   max-width: var(--landing-content-max);
   margin-inline: auto;
 }
+.intro {
+  margin-bottom: 24px;
+}
+.section .intro .eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.33;
+  color: var(--gallery-muted);
+}
+.sectionHeading {
+  margin-top: 8px;
+  font-family: var(--font-heading);
+  font-size: clamp(2.5rem, 4.3vw, 3.85rem);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  color: var(--gallery-ink);
+  text-wrap: balance;
+}
 .controls {
   position: relative;
   z-index: 1;
@@ -59,7 +78,7 @@
   align-items: center;
   gap: 48px;
 }
-.copy h2 {
+.copy h3 {
   max-width: 18ch;
   font-family: var(--font-heading);
   font-size: clamp(2rem, 3.2vw, 2.75rem);
@@ -130,7 +149,14 @@
   max-width: 1120px;
   align-self: center;
   height: auto;
+  overflow: hidden;
+  border: 1px solid var(--landing-border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+.poster > img {
+  border-radius: calc(var(--radius-lg) - 1px);
+  clip-path: inset(0 round calc(var(--radius-lg) - 1px));
 }
 .runtimeBadges {
   display: flex;
@@ -163,6 +189,9 @@
   .section {
     padding: var(--landing-section-space, 96px) 24px;
   }
+  .intro {
+    margin-bottom: 20px;
+  }
   .controls {
     margin-bottom: 24px;
   }
@@ -177,7 +206,7 @@
   .identityMedia {
     justify-items: start;
   }
-  .copy h2 {
+  .copy h3 {
     max-width: 100%;
     font-size: 2rem;
   }

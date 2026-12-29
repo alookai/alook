@@ -209,6 +209,7 @@ export function ShellFrame(props: ShellFrameProps) {
     activeServerId,
   })
   const [userBarExtension, setUserBarExtension] = useAtom(useCreateAtom(initialUserBarExtensionState))
+  const userBarExtensionActiveRef = useLatestRef(userBarExtension.active)
   const dispatchUserBarExtension = useCallback((action: Parameters<typeof userBarExtensionReducer>[1]) => {
     setUserBarExtension((state) => userBarExtensionReducer(state, action))
   }, [setUserBarExtension])
@@ -252,17 +253,19 @@ export function ShellFrame(props: ShellFrameProps) {
       dispatchUserBarExtension({ type: "extension.close", extension: "inbox" })
       return
     }
-    if (userBarExtension.active === "profile") closeProfile()
-    if (userBarExtension.active === "update") collapseDaemonUpdate()
+    const active = userBarExtensionActiveRef.current
+    if (active === "profile") closeProfile()
+    if (active === "update") collapseDaemonUpdate()
     inboxOnOpenChange(true)
     dispatchUserBarExtension({ type: "extension.open", extension: "inbox" })
-  }, [closeProfile, collapseDaemonUpdate, dispatchUserBarExtension, inboxOnOpenChange, userBarExtension.active])
+  }, [closeProfile, collapseDaemonUpdate, dispatchUserBarExtension, inboxOnOpenChange, userBarExtensionActiveRef])
   const [inboxOpenRequest, setInboxOpenRequest] = useAtom(useCreateAtom<{
     viewerId: string
     href: string
     currentFrameOnly?: boolean
     isCurrent: () => boolean
   } | null>(null))
+  const inboxOpenRequestRef = useLatestRef(inboxOpenRequest)
   const requestInboxOpen = useCallback((fromUserBar: boolean) => {
     setInboxOpenRequest(null)
     const published = normalizeCommunityHref(navigation.publishedHref)
@@ -311,8 +314,15 @@ export function ShellFrame(props: ShellFrameProps) {
       applyInboxOpenChange(true)
       return
     }
-    onUserBarInboxOpenChange(!(userBarExtension.active === "inbox" || inboxOpenRequest !== null))
-  }, [applyInboxOpenChange, desktopTabBridge, inboxOpenRequest, onUserBarInboxOpenChange, slotId, userBarExtension.active])
+    onUserBarInboxOpenChange(!(userBarExtensionActiveRef.current === "inbox" || inboxOpenRequestRef.current !== null))
+  }, [
+    applyInboxOpenChange,
+    desktopTabBridge,
+    inboxOpenRequestRef,
+    onUserBarInboxOpenChange,
+    slotId,
+    userBarExtensionActiveRef,
+  ])
   useInboxShortcut(true, onToggleInboxShortcut)
   useEffect(() => {
     if (!inboxOpenRequest) return
@@ -334,14 +344,22 @@ export function ShellFrame(props: ShellFrameProps) {
     navigation.navigationPending, navigation.pendingHref, navigation.publishedHref, setInboxOpenRequest])
   const dismissUserBarExtension = useCallback(() => {
     setInboxOpenRequest(null)
-    if (userBarExtension.active === "inbox") inboxOnOpenChange(false)
-    if (userBarExtension.active === "profile") closeProfile()
-    if (userBarExtension.active === "update") collapseDaemonUpdate()
+    const active = userBarExtensionActiveRef.current
+    if (active === "inbox") inboxOnOpenChange(false)
+    if (active === "profile") closeProfile()
+    if (active === "update") collapseDaemonUpdate()
     dispatchUserBarExtension({
       type: "extension.close",
-      extension: userBarExtension.active,
+      extension: active,
     })
-  }, [closeProfile, collapseDaemonUpdate, dispatchUserBarExtension, inboxOnOpenChange, setInboxOpenRequest, userBarExtension.active])
+  }, [
+    closeProfile,
+    collapseDaemonUpdate,
+    dispatchUserBarExtension,
+    inboxOnOpenChange,
+    setInboxOpenRequest,
+    userBarExtensionActiveRef,
+  ])
   const onUserBarOpenProfile = useCallback<ReturnType<typeof useShellProfileController>["openProfile"]>((
     name,
     event,
@@ -349,19 +367,20 @@ export function ShellFrame(props: ShellFrameProps) {
     targetUserId,
     scopeServerId,
   ) => {
-    if (inboxOpenRequest !== null || userBarExtension.active !== "none") {
+    if (inboxOpenRequestRef.current !== null || userBarExtensionActiveRef.current !== "none") {
       dismissUserBarExtension()
       return
     }
     openProfile(name, event, discriminator, targetUserId, scopeServerId)
     dispatchUserBarExtension({ type: "extension.open", extension: "profile" })
-  }, [dismissUserBarExtension, dispatchUserBarExtension, inboxOpenRequest, openProfile, userBarExtension.active])
+  }, [dismissUserBarExtension, dispatchUserBarExtension, inboxOpenRequestRef, openProfile, userBarExtensionActiveRef])
   const onUserBarOpenUpdate = useCallback(() => {
     setInboxOpenRequest(null)
-    if (userBarExtension.active === "inbox") inboxOnOpenChange(false)
-    if (userBarExtension.active === "profile") closeProfile()
+    const active = userBarExtensionActiveRef.current
+    if (active === "inbox") inboxOnOpenChange(false)
+    if (active === "profile") closeProfile()
     openDaemonUpdate()
-  }, [closeProfile, inboxOnOpenChange, openDaemonUpdate, setInboxOpenRequest, userBarExtension.active])
+  }, [closeProfile, inboxOnOpenChange, openDaemonUpdate, setInboxOpenRequest, userBarExtensionActiveRef])
   useEffect(() => {
     if (breakpoint !== "mobile" || checkpoint.surface !== "detail" || userBarExtension.active === "none") return
     dismissUserBarExtension()
@@ -377,10 +396,19 @@ export function ShellFrame(props: ShellFrameProps) {
       return true
     }
     if (breakpoint === "mobile" && checkpoint.surface === "detail") return false
-    if (userBarExtension.active === "none") return false
+    if (userBarExtensionActiveRef.current === "none") return false
     dismissUserBarExtension()
     return true
-  }, [breakpoint, checkpoint.surface, committedFrame.href, dismissUserBarExtension, navigation.navigationPending, parentReturnPending, replacePath, userBarExtension.active])
+  }, [
+    breakpoint,
+    checkpoint.surface,
+    committedFrame.href,
+    dismissUserBarExtension,
+    navigation.navigationPending,
+    parentReturnPending,
+    replacePath,
+    userBarExtensionActiveRef,
+  ])
   const pageBack = useRef<MobilePageBack | null>(null)
   const pageBackRegistry = useMemo(() => ({ register: (request: MobilePageBack) => {
     pageBack.current = request
@@ -497,6 +525,13 @@ export function ShellFrame(props: ShellFrameProps) {
     [scopedThemeActive, shellScope],
   )
 
+  const desktopTabsLoadControl = useMemo(() => ({
+    onFailure: () => {
+      setDesktopTabBridge(null)
+      void discoverDocumentUpdate({ reloadIfClean: true, force: true })
+    },
+  }), [])
+
   return (
     <CommunityRouteContext value={routeContextValue}>
     <MobilePageBackContext value={pageBackRegistry}>
@@ -511,12 +546,7 @@ export function ShellFrame(props: ShellFrameProps) {
       >
         <LazyDesktopTabsHost
           key={currentUser.id}
-          loadControl={{
-            onFailure: () => {
-              setDesktopTabBridge(null)
-              void discoverDocumentUpdate({ reloadIfClean: true, force: true })
-            },
-          }}
+          loadControl={desktopTabsLoadControl}
           accountId={currentUser.id}
           frameHref={frameHref}
           frameTabId={frameTabId}

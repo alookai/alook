@@ -51,6 +51,8 @@ describe("HTTP cache configuration", () => {
   it.each([
     ["public/_headers", "/landing/people/lin.webp"],
     ["public/_headers", "/alook.svg"],
+    ["public/_headers", "/official-server-badge-flat.svg"],
+    ["public/_headers", "/partner-server-badge-flat.svg"],
     ["public/_headers", "/contact/gus-photo.jpeg"],
     ["public/_headers", "/fonts/jgs5/jgs5.ttf"],
     ["public/_headers", "/manifest.json"],

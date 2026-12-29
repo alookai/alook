@@ -764,6 +764,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
   const activeMainAgentIds = (): string[] => {
     const active = new Set<string>();
     for (const info of deps.getManager()?.liveAgentActivities() ?? []) {
+      if (isBotRemoved(info.agentId)) continue;
       if (info.state === "starting" || info.state === "running") {
         active.add(info.agentId);
       }
@@ -891,6 +892,7 @@ export function createDaemonTelemetry(deps: DaemonTelemetryDeps): DaemonTelemetr
     activeAgentIds: () => {
       const active = new Set<string>(activeMainAgentIds());
       for (const agentId of deps.getLocalClones?.()?.workingCloneAgentIds() ?? []) {
+        if (isBotRemoved(agentId)) continue;
         active.add(agentId);
       }
       return [...active];

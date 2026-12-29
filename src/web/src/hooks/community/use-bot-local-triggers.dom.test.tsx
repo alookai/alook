@@ -74,17 +74,20 @@ const sampleTrigger: LocalTriggerSummary = {
   nextRunAt: "2026-12-29T12:00:00.000Z",
 }
 
-function renderTriggers(initialOnline = true) {
+function renderTriggers(initialOnline = true, initialBotActive = true) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <CommunityTestProvider client={client}>{children}</CommunityTestProvider>
   )
-  const hook = renderHook(({ online }) => useBotLocalTriggers("bot-1", "mach-1", online), {
-    initialProps: { online: initialOnline },
-    wrapper: Wrapper,
-  })
+  const hook = renderHook(
+    ({ online, botActive }) => useBotLocalTriggers("bot-1", "mach-1", online, botActive),
+    {
+      initialProps: { online: initialOnline, botActive: initialBotActive },
+      wrapper: Wrapper,
+    },
+  )
   return { ...hook, client }
 }
 
@@ -192,8 +195,8 @@ describe("useBotLocalTriggers", () => {
       if (mode === "invalidate") {
         await act(async () => { await h.client.invalidateQueries() })
       } else {
-        h.rerender({ online: false })
-        h.rerender({ online: true })
+        h.rerender({ online: false, botActive: true })
+        h.rerender({ online: true, botActive: true })
       }
       await waitFor(() => expect(h.result.current.machineOffline).toBe(false))
       expect(h.result.current.unavailable).toBeUndefined()
@@ -214,5 +217,54 @@ describe("useBotLocalTriggers", () => {
     await waitFor(() =>
       expect(mutateFail.result.current.error).toBe("Could not confirm the change. Reload to refresh the list."),
     )
+  })
+
+  it("blocks enable and runNow while inactive, allows disable/delete, and clears BOT_INACTIVE cleanly", async () => {
+    const inactiveNotice = "This bot is turned off. Activate it in My Bots to turn triggers on or run checks."
+    const inFlightTrigger = { ...sampleTrigger, inFlight: true }
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [inFlightTrigger] })
+    const inactive = renderTriggers(true, false)
+    await waitFor(() => expect(inactive.result.current.triggers).toEqual([inFlightTrigger]))
+
+    // Inactive bot blocks setEnabled(true) and runNow locally without calling the API.
+    const callsAfterLoad = mocks.runLocalTriggersOperation.mock.calls.length
+    await act(async () => {
+      expect(await inactive.result.current.setEnabled("lt_build_1", true)).toBe(false)
+      expect(await inactive.result.current.runNow("lt_build_1")).toBe(false)
+    })
+    expect(mocks.runLocalTriggersOperation).toHaveBeenCalledTimes(callsAfterLoad)
+
+    // Inactive bot still allows setEnabled(false) and delete.
+    const disabledTrigger = { ...sampleTrigger, enabled: false, running: false }
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [disabledTrigger] })
+    await act(async () => {
+      expect(await inactive.result.current.setEnabled("lt_build_1", false)).toBe(true)
+    })
+    await waitFor(() => expect(inactive.result.current.triggers).toEqual([disabledTrigger]))
+
+    mocks.runLocalTriggersOperation.mockResolvedValueOnce({ triggers: [] })
+    await act(async () => {
+      expect(await inactive.result.current.remove("lt_build_1")).toBe(true)
+    })
+    await waitFor(() => expect(inactive.result.current.triggers).toEqual([]))
+
+    // Stale-tab 409 BOT_INACTIVE surfaces plain-language error and clears on list success or active transition.
+    for (const clearMode of ["list_success", "bot_active_change"] as const) {
+      const stale = await renderLoaded(inFlightTrigger)
+      mocks.runLocalTriggersOperation
+        .mockRejectedValueOnce(classifiedApiError(409, "BOT_INACTIVE"))
+        .mockResolvedValueOnce({ triggers: [sampleTrigger] })
+      await act(async () => {
+        expect(await stale.result.current.runNow("lt_build_1")).toBe(false)
+      })
+      await waitFor(() => expect(stale.result.current.error).toBe(inactiveNotice))
+      if (clearMode === "list_success") {
+        await act(async () => { await stale.client.invalidateQueries() })
+      } else {
+        stale.rerender({ online: true, botActive: false })
+        stale.rerender({ online: true, botActive: true })
+      }
+      await waitFor(() => expect(stale.result.current.error).toBeUndefined())
+    }
   })
 })

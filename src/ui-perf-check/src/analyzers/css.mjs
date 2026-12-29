@@ -595,6 +595,51 @@ function splitTopLevelWhitespace(str) {
   return tokens
 }
 
+function extractTargetCompoundSelector(selector) {
+  let depthParen = 0
+  let depthBracket = 0
+  let quote = null
+  let lastSplit = -1
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (quote) {
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '(') depthParen += 1
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
+    else if (ch === '[') depthBracket += 1
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1)
+    else if (depthParen === 0 && depthBracket === 0 && /[\s>+~]/.test(ch)) {
+      lastSplit = i
+    }
+  }
+  const tail = selector.slice(lastSplit + 1).trim() || selector.trim()
+  // Strip trailing pseudo-classes/elements and attribute predicates from the compound tail
+  // so `.cardHalo` and `:global(.dark) .cardHalo[data-open]` resolve to the same class/id target,
+  // while bare element tails like `.a > div` and `.b > div` retain their full selector.
+  const withoutAttrAndPseudo = tail
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/:{1,2}[a-zA-Z-]+(?:\([^)]*\))?/g, '')
+  const classOrIdTokens = withoutAttrAndPseudo.match(/[.#][a-zA-Z0-9_-]+/g)
+  if (classOrIdTokens && classOrIdTokens.length > 0) {
+    return [...new Set(classOrIdTokens)].sort().join('')
+  }
+  const dataSlotMatch = tail.match(/\[data-(?:slot|testid)\s*=\s*["']?([^"'\]]+)["']?\]/)
+  if (dataSlotMatch) {
+    return dataSlotMatch[0]
+  }
+  return selector.trim()
+}
+
 export function extractTransitionProperties(property, value) {
   const cleanValue = stripImportantSuffix(value)
   if (
@@ -642,6 +687,8 @@ export function analyzeCssContent(filePath, content, options = {}) {
       : buildAllowlistBudget(options.legacyNonCompositedTransitions)
   const hazards = []
   const hasSelectors = []
+  const selectorBackdropBlur = new Map()
+  const selectorMaskImage = new Map()
 
   for (const kf of parsed.keyframes) {
     if (legacyKeyframes.has(`${filePath}::${kf.name}`)) continue
@@ -722,7 +769,21 @@ export function analyzeCssContent(filePath, content, options = {}) {
 
     if (!inReducedMotion) {
       const ruleSelector = rule.selectors.map(s => s.selector).join(', ')
+      let ruleBlurDecl = null
+      let ruleMaskDecl = null
       for (const decl of rule.declarations) {
+        if (
+          (decl.property === 'backdrop-filter' || decl.property === '-webkit-backdrop-filter')
+          && /\bblur\(/i.test(decl.value)
+        ) {
+          ruleBlurDecl = decl
+        }
+        if (
+          (decl.property === 'mask-image' || decl.property === '-webkit-mask-image' || decl.property === 'mask')
+          && !/^(?:none|initial|unset|inherit|revert|revert-layer)(?:\s*!important)?$/i.test(decl.value.trim())
+        ) {
+          ruleMaskDecl = decl
+        }
         if (decl.property === 'transition' || decl.property === 'transition-property') {
           const props = extractTransitionProperties(decl.property, decl.value)
           const offendingAll = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))
@@ -762,7 +823,37 @@ export function analyzeCssContent(filePath, content, options = {}) {
           }
         }
       }
+      if (ruleBlurDecl || ruleMaskDecl) {
+        for (const sel of rule.selectors) {
+          const targetKey = extractTargetCompoundSelector(sel.selector)
+          if (ruleBlurDecl && !selectorBackdropBlur.has(targetKey)) {
+            selectorBackdropBlur.set(targetKey, { decl: ruleBlurDecl, selector: sel.selector })
+          }
+          if (ruleMaskDecl && !selectorMaskImage.has(targetKey)) {
+            selectorMaskImage.set(targetKey, { decl: ruleMaskDecl, selector: sel.selector })
+          }
+        }
+      }
     }
+  }
+
+  for (const [targetKey, blurEntry] of selectorBackdropBlur.entries()) {
+    const maskEntry = selectorMaskImage.get(targetKey)
+    if (!maskEntry) continue
+    hazards.push({
+      ruleId: 'css-masked-backdrop-blur',
+      category: 'compositor-pipeline',
+      severity: 'error',
+      file: filePath,
+      line: Math.min(blurEntry.decl.line, maskEntry.decl.line),
+      selector: blurEntry.selector,
+      declaration:
+        `${blurEntry.decl.property}: ${blurEntry.decl.value}; `
+        + `${maskEntry.decl.property}: ${maskEntry.decl.value}`,
+      reason:
+        'Combining backdrop-filter: blur(...) with mask-image triggers offscreen masked backdrop '
+        + 'rasterization on WebKit/Retina compositors; use a pure radial-gradient veil instead.',
+    })
   }
 
   return {

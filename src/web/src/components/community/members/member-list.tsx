@@ -445,7 +445,7 @@ export function MemberList({
       <aside className="flex h-full flex-col alook-rounded-inherit bg-background">
         {failed && (
           <div role="alert" className="flex shrink-0 items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
-            <span>{getErrorMessage(error, known ? "Could not refresh members." : "Could not load members.")}</span>
+            <span>{getErrorMessage(error, known ? "Couldn't refresh members." : "Couldn't load members.")}</span>
             <Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>
               {retrying ? "Retrying…" : "Retry"}
             </Button>

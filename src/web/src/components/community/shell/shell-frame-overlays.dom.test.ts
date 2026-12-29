@@ -415,4 +415,46 @@ describe("ShellFrameOverlays", () => {
     expect(hostProps.get("dialog-root")?.modal).toBe(true)
     view.unmount()
   })
+
+  it("skips re-render on same controller ref while propagating billingReturn and callback updates", () => {
+    const initialSave = vi.fn()
+    const nextSave = vi.fn()
+    const firstController = makeController({
+      userSettingsProps: {
+        ...controllerData.userSettingsProps,
+        billingReturn: null,
+        onSave: initialSave,
+      },
+    })
+    const view = render(createElement(ShellFrameOverlays, {
+      controller: firstController,
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.get("user-settings")?.billingReturn).toBeNull()
+    expect(hostProps.get("user-settings")?.onSave).toBe(initialSave)
+
+    // Same memoized controller reference bails out cleanly via plain React.memo.
+    hostProps.delete("user-settings")
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: firstController,
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.has("user-settings")).toBe(false)
+
+    // Updated billingReturn and refreshed source-bound onSave callback propagate immediately.
+    const nextController = makeController({
+      userSettingsProps: {
+        ...controllerData.userSettingsProps,
+        billingReturn: { status: "success" },
+        onSave: nextSave,
+      },
+    })
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: nextController,
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.get("user-settings")?.billingReturn).toEqual({ status: "success" })
+    expect(hostProps.get("user-settings")?.onSave).toBe(nextSave)
+    view.unmount()
+  })
 })

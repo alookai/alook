@@ -122,7 +122,11 @@ type ServerSidebarProps = {
 
 const MemoServerSidebar = memo(ServerSidebar)
 
-export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { serverId: string | null; href?: string; routeCommitted?: boolean }) {
+export const ServerSidebarSlot = memo(function ServerSidebarSlot({
+  serverId,
+  href,
+  routeCommitted = true,
+}: { serverId: string | null; href?: string; routeCommitted?: boolean }) {
   const { frame, navigation, ownerDeleteRouteScope, breakpoint } = useCommunityRouteFrame()
   const { pathname, searchParams } = useCommunityApplicationLocation()
   const target = normalizeCommunityHref(href ?? frame.href)
@@ -166,7 +170,7 @@ export function ServerSidebarSlot({ serverId, href, routeCommitted = true }: { s
     : targetProps
   if (!displayed) return null
   return <MemoServerSidebar {...displayed} />
-}
+})
 
 function ServerSidebar({
   serverId,
@@ -502,6 +506,7 @@ function ServerSidebar({
     serverName: currentServer?.name ?? "",
     serverIcon: currentServer?.icon ?? null,
     official: currentServer?.official ?? false,
+    badge: currentServer?.badge ?? null,
     activeChannel: currentChannelMeta?.parentChannelId ?? currentChannelId ?? "",
     isAdmin,
     canInvite,

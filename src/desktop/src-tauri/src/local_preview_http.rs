@@ -5,55 +5,113 @@ use http::{Method, Request, Response, StatusCode, Version};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::rt::TokioIo;
 use std::collections::{HashSet, VecDeque};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::{convert::Infallible, future::Future, io, pin::Pin, task::{Context, Poll}, time::Duration};
+use std::{convert::Infallible, io, pin::Pin, task::{Context, Poll}, time::Duration};
 use subtle::ConstantTimeEq;
-use tokio::{net::TcpStream, sync::watch, task::JoinHandle, time::{timeout, Sleep}};
+use tokio::{net::TcpStream, sync::watch, task::JoinHandle, time::timeout};
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-const MAX_HTML_INJECT_BYTES: usize = 8 * 1024 * 1024;
-const MAX_REQ_BODY_BYTES: usize = 16 * 1024 * 1024;
-const IO_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-const IO_BODY_TIMEOUT: Duration = Duration::from_secs(30);
+const HTML_INJECT_STREAM_THRESHOLD: usize = 32 * 1024 * 1024;
 const BR: StatusCode = StatusCode::BAD_REQUEST;
 const FB: StatusCode = StatusCode::FORBIDDEN;
 const BG: StatusCode = StatusCode::BAD_GATEWAY;
 type HttpErr = (StatusCode, &'static str);
+type ReqErrSlot = Arc<Mutex<Option<HttpErr>>>;
+
+struct AbortOnDrop(JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 struct ProxyBody {
     prefix: VecDeque<Bytes>,
     rest: Option<Incoming>,
-    idle: Option<Duration>,
-    sleep: Option<Pin<Box<Sleep>>>,
+    req_err: Option<ReqErrSlot>,
+    _up_conn: Option<AbortOnDrop>,
 }
 fn full_body(b: Bytes) -> ProxyBody {
-    ProxyBody { prefix: (!b.is_empty()).then_some(b).into_iter().collect(), rest: None, idle: None, sleep: None }
+    ProxyBody {
+        prefix: (!b.is_empty()).then_some(b).into_iter().collect(),
+        rest: None,
+        req_err: None,
+        _up_conn: None,
+    }
+}
+fn has_forbidden_trailer(t: &HeaderMap) -> bool {
+    t.keys().any(|k| {
+        matches!(k.as_str(), "content-length" | "transfer-encoding" | "host" | "connection")
+    })
+}
+fn set_req_err(slot: &ReqErrSlot, err: HttpErr) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
 }
 impl Body for ProxyBody {
     type Data = Bytes;
     type Error = io::Error;
-    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
-        if let Some(c) = self.prefix.pop_front() { return Poll::Ready(Some(Ok(Frame::data(c)))); }
-        let Some(rest) = self.rest.as_mut() else { return Poll::Ready(None); };
-        match Pin::new(rest).poll_frame(cx) {
-            Poll::Ready(res) => { self.sleep = None; Poll::Ready(res.map(|r| r.map_err(io::Error::other))) }
-            Poll::Pending => {
-                if let Some(d) = self.idle {
-                    if self.sleep.get_or_insert_with(|| Box::pin(tokio::time::sleep(d))).as_mut().poll(cx).is_ready() {
-                        return Poll::Ready(Some(Err(io::Error::new(io::ErrorKind::TimedOut, "idle"))));
-                    }
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        if let Some(c) = self.prefix.pop_front() {
+            return Poll::Ready(Some(Ok(Frame::data(c))));
+        }
+        loop {
+            let Some(rest) = self.rest.as_mut() else {
+                return Poll::Ready(None);
+            };
+            match Pin::new(rest).poll_frame(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => {
+                    self.rest = None;
+                    return Poll::Ready(None);
                 }
-                Poll::Pending
+                Poll::Ready(Some(Err(e))) => {
+                    if let Some(slot) = &self.req_err {
+                        set_req_err(slot, (BR, "Invalid request body"));
+                    }
+                    self.rest = None;
+                    return Poll::Ready(Some(Err(io::Error::other(e))));
+                }
+                Poll::Ready(Some(Ok(frame))) => {
+                    if let Some(t) = frame.trailers_ref() {
+                        if let Some(slot) = &self.req_err {
+                            if has_forbidden_trailer(t) {
+                                set_req_err(slot, (BR, "Forbidden trailer"));
+                                self.rest = None;
+                                return Poll::Ready(Some(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "Forbidden trailer",
+                                ))));
+                            }
+                        }
+                        continue;
+                    }
+                    return Poll::Ready(Some(Ok(frame)));
+                }
             }
         }
     }
-    fn is_end_stream(&self) -> bool { self.prefix.is_empty() && self.rest.as_ref().is_none_or(Body::is_end_stream) }
+    fn is_end_stream(&self) -> bool {
+        self.prefix.is_empty() && self.rest.as_ref().is_none_or(Body::is_end_stream)
+    }
     fn size_hint(&self) -> SizeHint {
-        if self.rest.is_none() { SizeHint::with_exact(self.prefix.iter().map(Bytes::len).sum::<usize>() as u64) }
-        else { SizeHint::default() }
+        let pre = self.prefix.iter().map(Bytes::len).sum::<usize>() as u64;
+        match &self.rest {
+            None => SizeHint::with_exact(pre),
+            Some(rest) => {
+                let mut h = rest.size_hint();
+                h.set_lower(h.lower().saturating_add(pre));
+                if let Some(u) = h.upper() {
+                    h.set_upper(u.saturating_add(pre));
+                }
+                h
+            }
+        }
     }
 }
 pub(super) async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
@@ -93,7 +151,6 @@ fn validate_request(req: &Request<Incoming>, cfg: &ProxyConfig) -> Result<bool, 
         return Err((BR, "Conflicting framing headers"));
     }
     let cl = parse_cl(h);
-    if cl.is_some_and(|n| n > MAX_REQ_BODY_BYTES as u64) { return Err((StatusCode::PAYLOAD_TOO_LARGE, "Too large")); }
     let upg: Vec<&str> = hdr_tokens(h, header::UPGRADE).collect();
     let ws = !upg.is_empty() && hdr_has(h, header::CONNECTION, "upgrade");
     if ws && (!upg.iter().all(|t| t.eq_ignore_ascii_case("websocket"))
@@ -234,29 +291,57 @@ fn serve_annotate_script(method: &Method, path: &str, cfg: &ProxyConfig) -> Resp
     }
     r
 }
-async fn collect_req_body(mut body: Incoming) -> Result<Bytes, HttpErr> {
-    if body.is_end_stream() { return Ok(Bytes::new()); }
-    let mut out = Vec::new();
-    while let Some(frame) = timeout(IO_BODY_TIMEOUT, body.frame()).await.map_err(|_| (BG, "Body timeout"))? {
-        let f = frame.map_err(|_| (BR, "Invalid request body"))?;
-        if let Some(d) = f.data_ref() {
-            if out.len().saturating_add(d.len()) > MAX_REQ_BODY_BYTES {
-                return Err((StatusCode::PAYLOAD_TOO_LARGE, "Too large"));
-            }
-            out.extend_from_slice(d);
-        } else if f.trailers_ref().is_some_and(|t| t.keys()
-            .any(|k| matches!(k.as_str(), "content-length" | "transfer-encoding" | "host" | "connection")))
-        { return Err((BR, "Forbidden trailer")); }
+async fn prepare_req_body(
+    mut body: Incoming,
+    chunked: bool,
+) -> Result<(ProxyBody, Option<ReqErrSlot>), HttpErr> {
+    if body.is_end_stream() {
+        return Ok((full_body(Bytes::new()), None));
     }
-    Ok(Bytes::from(out))
+    let mut prefix = VecDeque::new();
+    if chunked {
+        loop {
+            match body.frame().await {
+                None => return Ok((full_body(Bytes::new()), None)),
+                Some(Err(_)) => return Err((BR, "Invalid request body")),
+                Some(Ok(frame)) => {
+                    if let Some(t) = frame.trailers_ref() {
+                        if has_forbidden_trailer(t) {
+                            return Err((BR, "Forbidden trailer"));
+                        }
+                        continue;
+                    }
+                    if let Ok(data) = frame.into_data() {
+                        if !data.is_empty() {
+                            prefix.push_back(data);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let slot = Arc::new(Mutex::new(None));
+    let stream = ProxyBody {
+        prefix,
+        rest: Some(body),
+        req_err: Some(Arc::clone(&slot)),
+        _up_conn: None,
+    };
+    Ok((stream, Some(slot)))
 }
 fn build_upstream_req(
-    method: &Method, pq: &str, h: &HeaderMap, body: Bytes, is_ws: bool, cfg: &ProxyConfig,
+    method: &Method,
+    pq: &str,
+    h: &HeaderMap,
+    body: ProxyBody,
+    is_ws: bool,
+    cfg: &ProxyConfig,
 ) -> Result<Request<ProxyBody>, HttpErr> {
     let force_id = !is_ws && (h.get(header::ACCEPT).is_none() || h.get_all(header::ACCEPT).iter()
         .filter_map(|v| v.to_str().ok()).any(|v| v.to_ascii_lowercase().contains("text/html") || v.contains("*/*")));
     let conn: Vec<String> = hdr_tokens(h, header::CONNECTION).map(str::to_ascii_lowercase).collect();
-    let mut req = Request::builder().method(method.clone()).uri(pq).body(full_body(body)).map_err(|_| (BR, "Bad req"))?;
+    let mut req = Request::builder().method(method.clone()).uri(pq).body(body).map_err(|_| (BR, "Bad req"))?;
     let dst = req.headers_mut();
     dst.insert(header::HOST, HeaderValue::from_str(&cfg.target.upstream_host_header).map_err(|_| (BR, "Bad host"))?);
     for (k, v) in h {
@@ -274,12 +359,15 @@ fn build_upstream_req(
     Ok(req)
 }
 async fn proxy_http_response(
-    method: &Method, up: Response<Incoming>, cfg: &ProxyConfig,
+    method: &Method,
+    up: Response<Incoming>,
+    cfg: &ProxyConfig,
+    up_conn: AbortOnDrop,
 ) -> Result<Response<ProxyBody>, HttpErr> {
     let (status, uh, up_cl) = (up.status(), up.headers(), parse_cl(up.headers()));
     let media = uh.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
         .unwrap_or("").split(';').next().unwrap_or("").trim();
-    let (is_html, is_sse) = (media.eq_ignore_ascii_case("text/html"), media.eq_ignore_ascii_case("text/event-stream"));
+    let is_html = media.eq_ignore_ascii_case("text/html");
     let is_comp = uh.get_all(header::CONTENT_ENCODING).iter()
         .any(|v| { let e = v.to_str().unwrap_or("").trim(); !e.is_empty() && !e.eq_ignore_ascii_case("identity") });
     let conn: Vec<String> = hdr_tokens(uh, header::CONNECTION).map(str::to_ascii_lowercase).collect();
@@ -303,27 +391,48 @@ async fn proxy_http_response(
     headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
     let has_body = *method != Method::HEAD && !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED);
     let mut up_body = up.into_body();
-    let body = if has_body && is_html && !is_comp && up_cl.is_none_or(|n| n <= MAX_HTML_INJECT_BYTES as u64) {
+    let body = if has_body
+        && is_html
+        && !is_comp
+        && up_cl.is_none_or(|n| n <= HTML_INJECT_STREAM_THRESHOLD as u64)
+    {
         let (mut buf, mut ov) = (Vec::new(), None);
-        while let Some(f) = timeout(IO_BODY_TIMEOUT, up_body.frame()).await.map_err(|_| (BG, "HTML timeout"))? {
+        while let Some(f) = up_body.frame().await {
             if let Some(d) = f.map_err(|_| (BG, "HTML read failed"))?.data_ref() {
-                if buf.len().saturating_add(d.len()) > MAX_HTML_INJECT_BYTES { ov = Some(d.clone()); break; }
+                if buf.len().saturating_add(d.len()) > HTML_INJECT_STREAM_THRESHOLD {
+                    ov = Some(d.clone());
+                    break;
+                }
                 buf.extend_from_slice(d);
             }
         }
         if let Some(d) = ov {
             let prefix = (!buf.is_empty()).then(|| Bytes::from(buf)).into_iter().chain([d]).collect();
-            ProxyBody { prefix, rest: Some(up_body), idle: Some(IO_BODY_TIMEOUT), sleep: None }
-        } else { full_body(Bytes::from(inject_annotate_script_tag(&buf, &cfg.proxy_origin, &cfg.bridge_token))) }
+            ProxyBody {
+                prefix,
+                rest: Some(up_body),
+                req_err: None,
+                _up_conn: Some(up_conn),
+            }
+        } else {
+            full_body(Bytes::from(inject_annotate_script_tag(&buf, &cfg.proxy_origin, &cfg.bridge_token)))
+        }
     } else {
         if !matches!(status, StatusCode::NO_CONTENT | StatusCode::NOT_MODIFIED) {
             if let Some(cl) = up_cl.and_then(|n| HeaderValue::from_str(&n.to_string()).ok()) {
                 headers.insert(header::CONTENT_LENGTH, cl);
             }
         }
-        let idle = (!is_sse).then_some(IO_BODY_TIMEOUT);
-        if !has_body { full_body(Bytes::new()) }
-        else { ProxyBody { prefix: VecDeque::new(), rest: Some(up_body), idle, sleep: None } }
+        if !has_body {
+            full_body(Bytes::new())
+        } else {
+            ProxyBody {
+                prefix: VecDeque::new(),
+                rest: Some(up_body),
+                req_err: None,
+                _up_conn: Some(up_conn),
+            }
+        }
     };
     let mut r = Response::new(body);
     (*r.status_mut(), *r.headers_mut()) = (status, headers);
@@ -340,16 +449,40 @@ async fn handle_request(
     let cl_upg = wants_ws.then(|| hyper::upgrade::on(&mut req));
     let (parts, incoming) = req.into_parts();
     let pq = parts.uri.path_and_query().map_or("/", |p| p.as_str());
-    let body = if wants_ws { Bytes::new() } else { collect_req_body(incoming).await? };
+    let (body, req_err) = if wants_ws {
+        (full_body(Bytes::new()), None)
+    } else {
+        let chunked = parts.headers.contains_key(header::TRANSFER_ENCODING);
+        prepare_req_body(incoming, chunked).await?
+    };
     let up_req = build_upstream_req(&parts.method, pq, &parts.headers, body, wants_ws, &cfg)?;
     fn bg<E>(_: E) -> HttpErr { (BG, "Upstream HTTP error") }
     let up = connect_loopback(&cfg.target, Duration::from_secs(5)).await.map_err(bg)?;
-    let (mut sender, conn) = timeout(
-        IO_HEADER_TIMEOUT, hyper::client::conn::http1::Builder::new().handshake(TokioIo::new(up)),
-    ).await.map_err(bg)?.map_err(bg)?;
+    let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
+        .handshake(TokioIo::new(up))
+        .await
+        .map_err(bg)?;
     let mut rx = shutdown_rx.clone();
-    tokio::spawn(async move { tokio::select! { _ = wait_shutdown(&mut rx) => {} _ = conn.with_upgrades() => {} } });
-    let mut up_resp = timeout(IO_HEADER_TIMEOUT, sender.send_request(up_req)).await.map_err(bg)?.map_err(bg)?;
+    let up_conn = AbortOnDrop(tokio::spawn(async move {
+        tokio::select! {
+            _ = wait_shutdown(&mut rx) => {}
+            _ = conn.with_upgrades() => {}
+        }
+    }));
+    let take_req_err = || {
+        req_err
+            .as_ref()
+            .and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take())
+    };
+    let mut up_resp = match sender.send_request(up_req).await {
+        Ok(resp) => {
+            if let Some(err) = take_req_err() {
+                return Err(err);
+            }
+            resp
+        }
+        Err(_) => return Err(take_req_err().unwrap_or((BG, "Upstream HTTP error"))),
+    };
     if up_resp.status() == StatusCode::SWITCHING_PROTOCOLS {
         let ws_ok = wants_ws && hdr_has(up_resp.headers(), header::UPGRADE, "websocket")
             && hdr_has(up_resp.headers(), header::CONNECTION, "upgrade");
@@ -360,6 +493,7 @@ async fn handle_request(
         let mut resp = Response::new(full_body(Bytes::new()));
         (*resp.status_mut(), *resp.headers_mut()) = (StatusCode::SWITCHING_PROTOCOLS, up_resp.headers().clone());
         let h = tokio::spawn(async move {
+            let _up_conn = up_conn;
             if let (Ok(cl), Ok(up)) = tokio::join!(cl_upg, up_upg) {
                 let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(cl), &mut TokioIo::new(up)).await;
             }
@@ -367,7 +501,7 @@ async fn handle_request(
         *ws_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
         return Ok(resp);
     }
-    proxy_http_response(&parts.method, up_resp, &cfg).await
+    proxy_http_response(&parts.method, up_resp, &cfg, up_conn).await
 }
 pub(super) async fn handle_connection(
     client: TcpStream, cfg: Arc<ProxyConfig>, mut shutdown_rx: watch::Receiver<bool>,
@@ -378,9 +512,11 @@ pub(super) async fn handle_connection(
         let (c, r, s) = (Arc::clone(&cfg_s), rx_s.clone(), Arc::clone(&slot_s));
         async move { Ok::<_, Infallible>(handle_request(req, c, r, s).await.unwrap_or_else(|(e, m)| text_resp(e, m))) }
     });
-    let conn = hyper::server::conn::http1::Builder::new().keep_alive(false).timer(TokioTimer::new())
-        .header_read_timeout(IO_HEADER_TIMEOUT).max_buf_size(MAX_HEADER_BYTES)
-        .serve_connection(TokioIo::new(client), svc).with_upgrades();
+    let conn = hyper::server::conn::http1::Builder::new()
+        .keep_alive(false)
+        .max_buf_size(MAX_HEADER_BYTES)
+        .serve_connection(TokioIo::new(client), svc)
+        .with_upgrades();
     tokio::select! {
         _ = wait_shutdown(&mut shutdown_rx) => {
             if let Some(h) = ws_slot.lock().unwrap_or_else(|e| e.into_inner()).take() { h.abort(); }

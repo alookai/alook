@@ -122,11 +122,9 @@ function createScrollEngine(
   const clearAllPagination = () => {
     paginationByDirection.older = null
     paginationByDirection.newer = null
-    uiStore.setState((cur) => (
-      !cur.olderPaginationPending && !cur.newerPaginationPending
-        ? cur
-        : { ...cur, olderPaginationPending: false, newerPaginationPending: false }
-    ))
+    uiStore.setState((cur) => (!cur.olderPaginationPending && !cur.newerPaginationPending
+      ? cur
+      : { ...cur, olderPaginationPending: false, newerPaginationPending: false }))
   }
   const setOlderFillRetired = (next: boolean, retiredWindow?: object) => {
     olderFillRetiredWindow = next ? retiredWindow : undefined
@@ -250,14 +248,9 @@ function createScrollEngine(
       rafId = null
       const root = getRoot()
       if (
-        pendingInitialResizeSync
-        && !entryResolved
-        && root
-        && props.visible
-        && root.clientHeight > 0
-        && root.clientWidth > 0
-        && !props.initialPositionMessageId
-        && !props.scrollToMessageId
+        pendingInitialResizeSync && !entryResolved && root && props.visible
+        && root.clientHeight > 0 && root.clientWidth > 0
+        && !props.initialPositionMessageId && !props.scrollToMessageId
       ) {
         const hasMsgs = props.items.some((item) => item.kind === "message")
         if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
@@ -337,6 +330,7 @@ function createScrollEngine(
       return
     }
     if (writeFence?.smooth) writeFence = null
+    if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(geo.scrollTop)
     setGeometry(geo)
   }
 
@@ -399,6 +393,7 @@ function createScrollEngine(
         }
       }
       if (writeFence?.smooth || Math.abs(root.scrollTop - top) > 0.5) writeScrollTop(top, false)
+      else props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
       clearSmoothSnapTimer()
       jumpPassCount = 0
       writeFence = null
@@ -589,7 +584,15 @@ function createScrollEngine(
       return idx !== null ? props.items[idx]?.key ?? null : null
     },
     notifyTotalSizeChanged(options) {
-      if (!entryResolved || !props.visible || state.mode !== "following") return
+      if (!entryResolved || !props.visible) return
+      if (state.mode === "jumping") {
+        if (!presentOp && (state.kind === "present" || state.kind === "initial" || state.align === "end")) {
+          if (options?.defer || state.notifyTarget) scheduleFrame()
+          else reconcileScroll("jump", { allowNotify: false })
+        }
+        return
+      }
+      if (state.mode !== "following") return
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) return
       const nextTotal = options?.totalSize
       if (typeof nextTotal === "number" && Number.isFinite(nextTotal) && nextTotal >= 0) {
@@ -889,11 +892,8 @@ function createScrollEngine(
         }
       }
       if (
-        !entryResolved
-        && root
-        && !props.initialPositionMessageId
-        && !props.scrollToMessageId
-        && props.virtualizerBridge?.hasWarmObservedRect?.()
+        !entryResolved && root && !props.initialPositionMessageId
+        && !props.scrollToMessageId && props.virtualizerBridge?.hasWarmObservedRect?.()
       ) {
         if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
         pendingInitialResizeSync = true

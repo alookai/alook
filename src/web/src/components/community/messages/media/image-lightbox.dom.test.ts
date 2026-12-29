@@ -550,17 +550,163 @@ describe("ImageLightbox", () => {
     fireEvent.keyDown(frame, { key: "ArrowRight" })
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/c")
   })
-  it("preserves zoomed keyboard pan and resets zoom when the image changes", async () => {
+  it("navigates zoomed gallery images with unmodified arrows after wheel or button zoom and resets zoom", async () => {
     const { renderer } = renderLightbox({ ...gallery[0], images: gallery })
-    const frame = renderer.getByTestId(tid.imageLightbox)
-    mockElementGeometry(frame, { left: 100, top: 100, width: 400, height: 300 })
+    let frame = renderer.getByTestId(tid.imageLightbox)
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
     await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600, () => Promise.resolve())
-    fireEvent.click(renderer.getByRole("button", { name: "Zoom in" }))
+
+    // Wheel-zoom while focus sits on a toolbar button: focus moves to frame and ArrowRight navigates
+    const zoomInButton = renderer.getByRole("button", { name: "Zoom in" })
+    zoomInButton.focus()
+    expect(zoomInButton).toHaveFocus()
+    const wheel = dispatchWheel(frame, { clientX: 300, clientY: 250, deltaY: -Math.log(2) / 0.002 })
+    expect(wheel.defaultPrevented).toBe(true)
+    expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
+    expect(frame).toHaveFocus()
+
     fireEvent.keyDown(frame, { key: "ArrowRight" })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    frame = renderer.getByTestId(tid.imageLightbox)
+    expect(frame.dataset.zoomScale).toBe("1")
+    expect(frame).toHaveFocus()
+
+    // Button-zoom keeps ArrowRight navigation working even while focus stays on the toolbar button
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
+    await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600, () => Promise.resolve())
+    const secondZoomIn = renderer.getByRole("button", { name: "Zoom in" })
+    secondZoomIn.focus()
+    fireEvent.click(secondZoomIn)
+    expect(frame.dataset.zoomScale).toBe("1.5")
+    expect(secondZoomIn).toHaveFocus()
+
+    fireEvent.keyDown(secondZoomIn, { key: "ArrowRight" })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/c")
+    frame = renderer.getByTestId(tid.imageLightbox)
+    expect(frame.dataset.zoomScale).toBe("1")
+    expect(frame).toHaveFocus()
+
+    // Wheel-zoom on last image then ArrowLeft navigates back and resets zoom
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
+    await loadImage(image(renderer, tid.imageLightboxOriginal), 800, 600, () => Promise.resolve())
+    dispatchWheel(frame, { clientX: 300, clientY: 250, deltaY: -Math.log(2) / 0.002 })
+    expect(Number(frame.dataset.zoomScale)).toBeCloseTo(2)
+    fireEvent.keyDown(frame, { key: "ArrowLeft" })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    frame = renderer.getByTestId(tid.imageLightbox)
+    expect(frame.dataset.zoomScale).toBe("1")
+    expect(frame).toHaveFocus()
+  })
+
+  it("pans zoomed gallery with Shift+Arrow and unmodified ArrowUp/ArrowDown without navigating", async () => {
+    const { renderer } = renderLightbox({ ...gallery[1], images: gallery })
+    const frame = renderer.getByTestId(tid.imageLightbox)
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
+    const original = image(renderer, tid.imageLightboxOriginal)
+    await loadImage(original, 800, 600, () => Promise.resolve())
+
+    fireEvent.click(renderer.getByRole("button", { name: "Zoom in" }))
+    expect(frame.dataset.zoomScale).toBe("1.5")
+
+    fireEvent.keyDown(frame, { key: "ArrowRight", shiftKey: true })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    expect(original.style.transform).toBe("translate(-40px, 0px) scale(1.5)")
+
+    fireEvent.keyDown(frame, { key: "ArrowLeft", shiftKey: true })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    fireEvent.keyDown(frame, { key: "ArrowUp" })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    expect(original.style.transform).toBe("translate(0px, 40px) scale(1.5)")
+
+    fireEvent.keyDown(frame, { key: "ArrowDown" })
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    fireEvent.keyDown(frame, { key: "ArrowUp", shiftKey: true })
+    expect(original.style.transform).toBe("translate(0px, 40px) scale(1.5)")
+    fireEvent.keyDown(frame, { key: "ArrowDown", shiftKey: true })
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    for (const modifier of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "ArrowRight",
+        bubbles: true,
+        cancelable: true,
+        ...modifier,
+      })
+      fireEvent(frame, event)
+      expect(event.defaultPrevented).toBe(false)
+      expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/b")
+      expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+    }
+  })
+
+  it("clamps zoomed gallery boundary arrows without crashing or erroneously panning", async () => {
+    const { renderer } = renderLightbox({ ...gallery[0], images: gallery })
+    let frame = renderer.getByTestId(tid.imageLightbox)
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
+    let original = image(renderer, tid.imageLightboxOriginal)
+    await loadImage(original, 800, 600, () => Promise.resolve())
+
+    fireEvent.click(renderer.getByRole("button", { name: "Zoom in" }))
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    const leftAtStart = new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true })
+    fireEvent(frame, leftAtStart)
+    expect(leftAtStart.defaultPrevented).toBe(true)
     expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/a")
     expect(frame.dataset.zoomScale).toBe("1.5")
-    fireEvent.click(renderer.getByRole("button", { name: "Next image" }))
-    expect(renderer.getByTestId(tid.imageLightbox).dataset.zoomScale).toBe("1")
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    fireEvent.keyDown(frame, { key: "ArrowRight" })
+    fireEvent.keyDown(renderer.getByTestId(tid.imageLightbox), { key: "ArrowRight" })
+    frame = renderer.getByTestId(tid.imageLightbox)
+    mockElementGeometry(frame, DEFAULT_FRAME_RECT)
+    original = image(renderer, tid.imageLightboxOriginal)
+    await loadImage(original, 800, 600, () => Promise.resolve())
+
+    fireEvent.click(renderer.getByRole("button", { name: "Zoom in" }))
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+
+    const rightAtEnd = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })
+    fireEvent(frame, rightAtEnd)
+    expect(rightAtEnd.defaultPrevented).toBe(true)
+    expect(image(renderer, tid.imageLightboxOriginal)).toHaveAttribute("src", "/c")
+    expect(frame.dataset.zoomScale).toBe("1.5")
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+  })
+
+  it("pans zoomed single-image previews with unmodified arrow keys in all four directions", async () => {
+    const { frame, original } = await readyPreview()
+    fireEvent.keyDown(frame, { key: "+" })
+    expect(frame.dataset.zoomScale).toBe("1.5")
+
+    fireEvent.keyDown(frame, { key: "ArrowRight" })
+    expect(original.style.transform).toBe("translate(-40px, 0px) scale(1.5)")
+    fireEvent.keyDown(frame, { key: "ArrowLeft" })
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+    fireEvent.keyDown(frame, { key: "ArrowUp" })
+    expect(original.style.transform).toBe("translate(0px, 40px) scale(1.5)")
+    fireEvent.keyDown(frame, { key: "ArrowDown" })
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1.5)")
+  })
+
+  it("announces accurate keyboard instructions in gallery and single-image aria-labels", () => {
+    const multi = renderLightbox({ ...gallery[0], images: gallery })
+    expect(multi.renderer.getByTestId(tid.imageLightbox)).toHaveAttribute(
+      "aria-label",
+      "Image preview. Use left and right arrows to change image, plus and minus to zoom, "
+      + "Shift plus arrow keys or up and down arrows to pan, and zero to fit.",
+    )
+    multi.renderer.unmount()
+
+    const single = renderLightbox(gallery[0])
+    expect(single.renderer.getByTestId(tid.imageLightbox)).toHaveAttribute(
+      "aria-label",
+      "Image preview. Use plus and minus to zoom, arrow keys to pan, and zero to fit.",
+    )
   })
   it("swipes fitted images left to next and right to previous, clamps at ends, and ignores short drags, pinches, or cancellations", async () => {
     const { renderer, onClose } = renderLightbox({ ...gallery[0], images: gallery })

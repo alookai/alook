@@ -2,7 +2,16 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react"
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react"
 import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -255,6 +264,23 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     onClose()
   }
 
+  function handleGalleryArrowKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (
+      !onNavigate
+      || event.defaultPrevented
+      || event.shiftKey
+      || event.altKey
+      || event.ctrlKey
+      || event.metaKey
+      || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+    ) {
+      return false
+    }
+    event.preventDefault()
+    onNavigate(event.key === "ArrowRight" ? 1 : -1, true)
+    return true
+  }
+
   return (
     <div
       className="relative flex size-full min-h-0 flex-col gap-2"
@@ -265,6 +291,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
       onLostPointerCaptureCapture={handleRootPointerEnd}
       onContextMenuCapture={handleRootContextMenu}
       onClick={handleBackdropClick}
+      onKeyDown={handleGalleryArrowKey}
     >
       <div
         role="toolbar"
@@ -403,16 +430,18 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         data-zoom-scale={view.scale}
         data-native-context-menu="true"
         role="region"
-        aria-label={onNavigate ? "Image preview. Use left and right arrows to change image when fitted, plus and minus to zoom, arrow keys to pan when zoomed, and zero to fit." : "Image preview. Use plus and minus to zoom, arrow keys to pan, and zero to fit."}
+        aria-label={
+          onNavigate
+            ? "Image preview. Use left and right arrows to change image, plus and minus to zoom, "
+              + "Shift plus arrow keys or up and down arrows to pan, and zero to fit."
+            : "Image preview. Use plus and minus to zoom, arrow keys to pan, and zero to fit."
+        }
         tabIndex={canInteract || onNavigate ? 0 : -1}
         className={`relative z-0 min-h-0 w-full flex-1 select-none overflow-visible ${canInteract ? "cursor-grab active:cursor-grabbing" : "cursor-default"}`}
         style={{ touchAction: canInteract ? "none" : undefined }}
         {...handlers}
         onKeyDown={event => {
-          if (onNavigate && view.scale === 1 && !event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-            event.preventDefault()
-            onNavigate(event.key === "ArrowRight" ? 1 : -1, true)
-          } else handlers.onKeyDown(event)
+          if (!handleGalleryArrowKey(event)) handlers.onKeyDown(event)
         }}
       >
         <div

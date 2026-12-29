@@ -8,7 +8,7 @@ import {
   createDaemonRouter,
   createEffectiveActivitySync,
 } from "./daemon-manager-wiring.js";
-import { deliverToRegisteredAgent } from "./daemon-recovery.js";
+import { deliverToRegisteredAgent } from "./daemon-types.js";
 import { createDaemonCredentialProxyOptions, createDaemonLocalServices } from "./daemon-unread-wiring.js";
 import { registerDaemonWsHandlers } from "./daemon-ws-handlers.js";
 
@@ -168,7 +168,7 @@ function makeSyncHarness(options?: {
   parentActivity?: "idle" | "starting" | "running" | "stopping";
 }) {
   let hasWorkingClones = options?.hasWorkingClones ?? false;
-  let hasLiveSession = options?.hasLiveSession ?? true;
+  const hasLiveSession = options?.hasLiveSession ?? true;
   let parentActivity: "idle" | "starting" | "running" | "stopping" = options?.parentActivity ?? "idle";
   const spies = {
     reportAgentActivity: vi.fn(),
@@ -982,5 +982,178 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(observeTurnOutcome).not.toHaveBeenCalled();
     expect(setTokenUsageAvailability).not.toHaveBeenCalled();
     expect(recordTokenUsage).not.toHaveBeenCalled();
+  });
+
+  it("A2-P2-2: suppresses onAgentSession and onBotAuditEvent when bot is removed or daemon is stopping", () => {
+    let stopping = false;
+    const activeBots = new Set(["bot-live"]);
+    const clearTokenUsageAvailability = vi.fn();
+    const observeMainSession = vi.fn();
+    const observeReminderSession = vi.fn();
+    const observeTurnStart = vi.fn();
+    const beginTurn = vi.fn();
+    const reportAgentSession = vi.fn(async () => {});
+    const emitBotAuditEvent = vi.fn();
+    const observeTurnOutcome = vi.fn();
+
+    const managerOpts = createDaemonManagerOptions({
+      opts: { driverFor: vi.fn() } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:0",
+      channel: { reportAgentSession } as never,
+      inboxAckBeacons: {} as never,
+      timeline: {} as never,
+      memoryTurnTracker: {
+        beginTurn,
+        finishTurn: vi.fn(async () => {}),
+        fenceReminder: vi.fn(),
+        clearAgent: vi.fn(),
+        observeFileWrite: vi.fn(),
+      } as never,
+      memoryReminder: {
+        observeMainSession: observeReminderSession,
+        observeTurnStart,
+        observeTokenUsage: vi.fn(),
+        cancelPending: vi.fn(),
+        clearSession: vi.fn(),
+      },
+      telemetry: {
+        clearTokenUsageAvailability,
+        observeMainSession,
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+      } as never,
+      botSync: { hasBot: (id: string) => activeBots.has(id) } as never,
+      diagnosticTrace: {} as never,
+      log: { child: () => ({}) } as never,
+      isStopping: () => stopping,
+      getManager: () => null,
+      getRouter: () => null,
+      getFollowWatchdog: () => ({ observeTurnOutcome }) as never,
+      workdirFor: () => "/tmp",
+      syncEffectiveActivity: vi.fn(),
+      emitBotAuditEvent,
+      invalidateAgentUnreadBoundary: vi.fn(),
+      prepareUnreadDelivery: vi.fn(),
+      resolvedCliPath: undefined,
+      selfSleepScheduler: null,
+      sessionFactory: vi.fn() as never,
+    });
+
+    // Removed bot is suppressed for session, turn-start, and audit events.
+    managerOpts.onAgentSession?.({ agentId: "bot-rm", sessionId: "s-rm", launchId: "l-rm" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-rm" });
+    managerOpts.onBotAuditEvent?.("bot-rm", {
+      kind: "error",
+      payload: { scope: "runtime", code: "err", message: "boom", model: null },
+    }, { sessionId: null, launchId: null });
+    expect(clearTokenUsageAvailability).not.toHaveBeenCalled();
+    expect(observeMainSession).not.toHaveBeenCalled();
+    expect(observeReminderSession).not.toHaveBeenCalled();
+    expect(observeTurnStart).not.toHaveBeenCalled();
+    expect(beginTurn).not.toHaveBeenCalled();
+    expect(reportAgentSession).not.toHaveBeenCalled();
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+    expect(observeTurnOutcome).not.toHaveBeenCalled();
+
+    // Stopping daemon suppresses even live bots.
+    stopping = true;
+    managerOpts.onAgentSession?.({ agentId: "bot-live", sessionId: "s-1", launchId: "l-1" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-live" });
+    managerOpts.onBotAuditEvent?.("bot-live", {
+      kind: "error",
+      payload: { scope: "runtime", code: "err", message: "boom", model: null },
+    }, { sessionId: null, launchId: null });
+    expect(reportAgentSession).not.toHaveBeenCalled();
+    expect(observeTurnStart).not.toHaveBeenCalled();
+    expect(beginTurn).not.toHaveBeenCalled();
+    expect(emitBotAuditEvent).not.toHaveBeenCalled();
+    expect(observeTurnOutcome).not.toHaveBeenCalled();
+
+    // Live bot when not stopping emits normally.
+    stopping = false;
+    managerOpts.onAgentSession?.({ agentId: "bot-live", sessionId: "s-2", launchId: "l-2" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-live" });
+    managerOpts.onBotAuditEvent?.("bot-live", {
+      kind: "error",
+      payload: { scope: "runtime", code: "err", message: "boom", model: null },
+    }, { sessionId: null, launchId: null });
+    expect(observeMainSession).toHaveBeenCalledExactlyOnceWith("bot-live", "s-2");
+    expect(observeReminderSession).toHaveBeenCalledExactlyOnceWith("bot-live", "s-2");
+    expect(observeTurnStart).toHaveBeenCalledExactlyOnceWith("bot-live");
+    expect(beginTurn).toHaveBeenCalledExactlyOnceWith("bot-live");
+    expect(reportAgentSession).toHaveBeenCalledTimes(1);
+    expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
+    expect(observeTurnOutcome).toHaveBeenCalledExactlyOnceWith("bot-live", false);
+  });
+
+  it(
+    "A2-P1-5: registerDaemonWsHandlers delegates bot:removed to onBotRemoved and clears watchdog on agent:stop",
+    () => {
+    const onBotRemoved = vi.fn();
+    const watchdogClear = vi.fn();
+    const h = makeWsHandlersHarness({
+      onBotRemoved,
+      getFollowWatchdog: () => ({ clearAgent: watchdogClear }) as never,
+    });
+
+    h.fire({ type: "bot:removed", botId: "bot-rm" });
+    expect(onBotRemoved).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(watchdogClear).not.toHaveBeenCalled();
+
+    h.fire({ type: "agent:stop", agentId: "bot-live" });
+    expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-live");
+    expect(onBotRemoved).toHaveBeenCalledTimes(1);
+  });
+
+  it("A2-P1-2 R3: idle & locallyStopped cleanup for removed bot clears scheduler/router with 0 WS frames", () => {
+    const observeAgentActivity = vi.fn();
+    const clearActiveTurn = vi.fn();
+    const observeRuntimeActivity = vi.fn();
+    const recordAgentActivity = vi.fn();
+    const syncEffectiveActivity = vi.fn();
+    const clearMemoryTurn = vi.fn();
+    const markLocallyStopped = vi.fn();
+
+    const managerOpts = createDaemonManagerOptions({
+      opts: { driverFor: vi.fn() } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:0",
+      channel: { recordAgentActivity } as never,
+      inboxAckBeacons: { clearActiveTurn } as never,
+      timeline: {} as never,
+      memoryTurnTracker: { clearAgent: clearMemoryTurn } as never,
+      telemetry: {
+        activeRuntimeTracker: { observeActivity: observeRuntimeActivity },
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+      } as never,
+      botSync: { hasBot: () => false } as never,
+      diagnosticTrace: {} as never,
+      log: { child: () => ({}) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => ({ markLocallyStopped }) as never,
+      getFollowWatchdog: () => null,
+      workdirFor: () => "/tmp",
+      syncEffectiveActivity,
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      prepareUnreadDelivery: vi.fn(),
+      resolvedCliPath: undefined,
+      selfSleepScheduler: { observeAgentActivity } as never,
+      sessionFactory: vi.fn() as never,
+    });
+
+    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "idle" });
+    managerOpts.onAgentLocallyStopped?.({ agentId: "bot-rm", reason: "stop" });
+
+    expect(observeAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", false);
+    expect(clearActiveTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(observeRuntimeActivity).toHaveBeenCalledTimes(1);
+    expect(recordAgentActivity).toHaveBeenCalledExactlyOnceWith("bot-rm", "idle");
+    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+    expect(clearMemoryTurn).toHaveBeenCalledExactlyOnceWith("bot-rm");
+    expect(markLocallyStopped).toHaveBeenCalledExactlyOnceWith("bot-rm");
   });
 });

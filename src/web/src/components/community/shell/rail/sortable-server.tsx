@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NumberTicker } from "@/components/ui/number-ticker";
 import { RailServerIcon } from "./rail-server-icon"
 import { RailFolderIcon } from "./rail-folder"
+import { getServerBadgeLabel } from "../../official-server-badge"
 import { tid } from "@/lib/community/testids";
 import type { NavigationServer } from "@/lib/community/models/navigation"
 import type { RailOperation } from "@/lib/community/navigation/server-rail-model"
@@ -77,6 +78,7 @@ function SortableServerImpl({
   useEffect(() => { if (isDragActive) setTooltipOpen(false) }, [isDragActive, setTooltipOpen])
 
   const activate = activated ? undefined : () => setActivated(true);
+  const badgeLabel = getServerBadgeLabel({ badge: server.badge, official: server.official });
 
   const icon = (
     <div
@@ -116,7 +118,7 @@ function SortableServerImpl({
           data-slot="server-rail-icon"
           data-testid={tid.serverIcon(server.id)}
           data-dragging={isDragActive || undefined}
-          aria-label={server.official ? `${server.name}, Official server` : server.name}
+          aria-label={badgeLabel ? `${server.name}, ${badgeLabel}` : server.name}
           aria-describedby={dragDescriptionId}
           onActivate={() => { if (!active) onClick() }}
           className={[
@@ -259,6 +261,7 @@ export function serverPropsEqual(prev: SortableServerProps, next: SortableServer
     a.initial === b.initial &&
     a.icon === b.icon &&
     a.official === b.official &&
+    a.badge === b.badge &&
     a.unread === b.unread &&
     a.mentions === b.mentions &&
     a.isOwner === b.isOwner &&

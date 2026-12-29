@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import {
   assertLocalUrl,
   installPerfObservers,
+  settleFrames,
 } from './lib.mjs'
 import { ALL_DECLARED_SURFACES } from './config.mjs'
 import { BENCH_PASSWORD, OWNER_EMAIL, seedDataset } from './probes/dataset-seeder.mjs'
@@ -12,8 +13,10 @@ import {
   collectCommunityBootJsChunks,
   runBootAndScalingProbes,
   runChannelInteractionProbes,
+  runInboxPopoverProbes,
   runMemberForumAndDmProbes,
   runServerResizeAndDragProbes,
+  withAlookCdpTrace,
 } from './probes/shell-and-channel-probes.mjs'
 import {
   createLiveActiveSessionsFixture,
@@ -132,6 +135,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
     communityBootApis = boot.communityBootApis
     cssomAnalysis = boot.cssomAnalysis
 
+    await runInboxPopoverProbes({
+      page,
+      cdp,
+      coveredSurfaces,
+      scenarioTraces,
+      withCdpTraceFn: withAlookCdpTrace,
+      settleFramesFn: settleFrames,
+    })
+
     await runThreadFirstOpenAndCreateProbe({
       page,
       cdp,
@@ -155,6 +167,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
       coveredSurfaces,
       scenarioTraces,
       leakProbes,
+      includeInboxProbes: false,
     })
 
     await runQuickSwitcherProbe({ page, cdp, coveredSurfaces, scenarioTraces, leakProbes })

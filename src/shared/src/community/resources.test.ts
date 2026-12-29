@@ -21,6 +21,8 @@ import {
   CommunityResourceProfileSchema,
   CommunityServerResourceSchema,
   CommunityThreadsReadSchema,
+  ServerBadgeSchema,
+  resolveServerBadge,
 } from "./resources"
 
 const timestamp = "2026-12-11T12:00:00.000Z"
@@ -74,10 +76,19 @@ describe("community read schemas forward compatibility", () => {
       ownerId: "u1",
       icon: null,
       official: false,
+      badge: "partner",
       isOwner: true,
       futureBannerUrl: "https://example.test/banner.png",
     })
+    expect(server.badge).toBe("partner")
     expect(server).not.toHaveProperty("futureBannerUrl")
+    expect(ServerBadgeSchema.safeParse("official").success).toBe(true)
+    expect(ServerBadgeSchema.safeParse("partner").success).toBe(true)
+    expect(ServerBadgeSchema.safeParse("verified").success).toBe(false)
+    expect(resolveServerBadge({ badge: "partner", official: true })).toBe("partner")
+    expect(resolveServerBadge({ badge: null, official: true })).toBeNull()
+    expect(resolveServerBadge({ official: true })).toBe("official")
+    expect(resolveServerBadge({ official: false })).toBeNull()
 
     const category = CommunityCategoryResourceSchema.parse({
       id: "cat1",

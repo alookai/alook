@@ -8,6 +8,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { cn } from "@/lib/utils"
 import type { SignInMobileCode } from "./sign-in-mobile-code"
 import type { SignInOtpField } from "./sign-in-otp-field"
+import stepsStyles from "./sign-in-steps.module.css"
 
 const loadSignInOtpField = () =>
   import("./sign-in-otp-field").then((module) => ({
@@ -51,26 +52,28 @@ const SIGN_IN_STEPS = [
 
 export function SignInSteps() {
   return (
-    <ol
-      aria-label={m.auth_steps_aria()}
-      className="flex w-full items-center justify-between gap-1 text-xs text-muted-foreground"
-    >
-      {SIGN_IN_STEPS.map((item, index) => (
-        <Fragment key={item.step}>
-          {index > 0 ? (
-            <li aria-hidden="true" className="shrink-0 text-muted-foreground/50">
-              <ArrowRight className="size-3" />
+    <div className={stepsStyles.root}>
+      <ol
+        aria-label={m.auth_steps_aria()}
+        className={cn(stepsStyles.list, "text-xs text-muted-foreground")}
+      >
+        {SIGN_IN_STEPS.map((item, index) => (
+          <Fragment key={item.step}>
+            {index > 0 ? (
+              <li aria-hidden="true" className={cn(stepsStyles.arrow, "text-muted-foreground/50")}>
+                <ArrowRight className="size-3" />
+              </li>
+            ) : null}
+            <li className={stepsStyles.step}>
+              <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">
+                {item.step}
+              </Kbd>
+              <span className="font-medium text-foreground">{item.label}</span>
             </li>
-          ) : null}
-          <li className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-            <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">
-              {item.step}
-            </Kbd>
-            <span className="font-medium text-foreground">{item.label}</span>
-          </li>
-        </Fragment>
-      ))}
-    </ol>
+          </Fragment>
+        ))}
+      </ol>
+    </div>
   )
 }
 

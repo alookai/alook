@@ -2,8 +2,9 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-import { SignInEmailField } from "./sign-in-fields"
+import { SignInEmailField, SignInSteps } from "./sign-in-fields"
 import { SignInOtpField } from "./sign-in-otp-field"
+import stepsStyles from "./sign-in-steps.module.css"
 
 describe("sign-in field errors and focus policy", () => {
   it("renders an email error once after its input, hides the visual label for screen readers, and omits initial autofocus", () => {
@@ -58,5 +59,18 @@ describe("sign-in field errors and focus policy", () => {
     expect(email).not.toContain("aria-describedby")
     expect(otp).not.toContain('role="alert"')
     expect(otp).not.toContain("aria-describedby")
+  })
+
+  it("hides inter-step arrows inside narrow containers and prevents label shrinkage collisions", () => {
+    const html = renderToStaticMarkup(createElement(SignInSteps))
+
+    expect(html).toContain(`class="${stepsStyles.root}"`)
+    expect(html).toContain(stepsStyles.list)
+    expect(html).toContain(`aria-hidden="true" class="${stepsStyles.arrow}`)
+    expect(html).toContain(`class="${stepsStyles.step}"`)
+    expect(html).not.toContain("min-w-0")
+    expect(html).toContain("Create room")
+    expect(html).toContain("Connect AI")
+    expect(html).toContain("Invite &amp; chat")
   })
 })

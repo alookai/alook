@@ -37,7 +37,7 @@ export function SignInProductGallery() {
   return (
     <div className={`${galleryStyles.galleryContainer} flex h-full min-h-0 flex-col items-center justify-center p-4 lg:p-8`}>
       <div
-        className={`${galleryStyles.galleryFrame} w-full bg-background ring-1 ring-border/60 shadow-lg`}
+        className={`${galleryStyles.galleryFrame} w-full ring-1 ring-border/60 shadow-lg`}
         role="img"
         aria-label={activeScene.label}
       >

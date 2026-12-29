@@ -26,7 +26,15 @@ export const CLEAN_WARM_STARTUP_BACKGROUND: Readonly<{ light: string; dark: stri
 
 export type ThemeMode = "light" | "dark"
 type ThemePreference = ThemeMode | "system"
-export type ThemePackId = "technostalgia" | "shipmas" | "ai-builders"
+export type ThemePackId =
+  | "technostalgia"
+  | "studio"
+  | "forest"
+  | "terminal"
+  | "nordic"
+  | "terracotta"
+  | "shipmas"
+  | "ai-builders"
 
 export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
 
@@ -45,6 +53,51 @@ export const THEME_PACK_RUNTIME_META: Readonly<Record<ThemePackId, ThemePackRunt
     startupBackground: {
       light: "#faf6ee",
       dark: "#000000",
+    },
+  },
+  studio: {
+    id: "studio",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
+    startupBackground: {
+      light: "#f9f9f8",
+      dark: "#111113",
+    },
+  },
+  forest: {
+    id: "forest",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
+    startupBackground: {
+      light: "#f5f8f5",
+      dark: "#0c130f",
+    },
+  },
+  terminal: {
+    id: "terminal",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
+    startupBackground: {
+      light: "#faf6ee",
+      dark: "#0b0c0e",
+    },
+  },
+  nordic: {
+    id: "nordic",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
+    startupBackground: {
+      light: "#f5f8fb",
+      dark: "#0c1219",
+    },
+  },
+  terracotta: {
+    id: "terracotta",
+    supportedModes: ["light", "dark"],
+    defaultMode: "light",
+    startupBackground: {
+      light: "#faf5f0",
+      dark: "#130e0c",
     },
   },
   shipmas: {
@@ -119,14 +172,12 @@ export function buildThemePackBootstrapScript(): string {
   const packMeta = Object.fromEntries(
     Object.values(THEME_PACK_RUNTIME_META).map((pack) => [
       pack.id,
-      [
-        pack.supportedModes.length === 1 && pack.supportedModes[0] === "dark" ? 1 : 0,
-        pack.startupBackground.light,
-        pack.startupBackground.dark,
-      ],
+      `${pack.supportedModes.length === 1 && pack.supportedModes[0] === "dark" ? "!" : ""}`
+        + `${pack.startupBackground.light.slice(1)}${pack.startupBackground.dark.slice(1)}`,
     ]),
   )
-  const cleanBg = [CLEAN_WARM_STARTUP_BACKGROUND.light, CLEAN_WARM_STARTUP_BACKGROUND.dark]
+  const cleanBg =
+    `${CLEAN_WARM_STARTUP_BACKGROUND.light.slice(1)}${CLEAN_WARM_STARTUP_BACKGROUND.dark.slice(1)}`
   const bootstrapVarPattern = [
     "^--(primary(-foreground)?|ring|link|accent|sidebar(-accent)?",
     "|surface-(selected|base|raised|recessed)",
@@ -135,45 +186,42 @@ export function buildThemePackBootstrapScript(): string {
     "|background|card|popover|secondary|muted(-foreground)?",
     "|foreground|border|input|app-frame|settings-frame)$",
   ].join("")
+  const stripData = (attr: string) => (attr.startsWith("data-") ? attr.slice(5) : attr)
   return [
-    '(function(){try{var p=location.pathname||"",',
-    'd=/^\\/(?:c\\/)?demo(?:\\/|$)/.test(p),',
-    'c=!d&&/^\\/c(?:\\/|$)/.test(p),',
+    '(function(){try{var p=location.pathname||"",D="dark",L="light",C="clean-warm",W="true",O="object",',
+    'd=/^\\/(?:c\\/)?demo(?:\\/|$)/.test(p),c=!d&&/^\\/c(?:\\/|$)/.test(p),',
     'b=/^\\/brand-visual(?:\\/|$)/.test(p),',
     'l=/^\\/(?:$|pricing$|contact$|download$|(?:agents|compare)(?:\\/|$))/.test(p),',
     `k=${serializeInlineScriptValue(packMeta)},`,
     `o=({}).hasOwnProperty,def=${serializeInlineScriptValue(DEFAULT_THEME_PACK_ID)},id=def;`,
-    'if(d||b){var q=new URLSearchParams(location.search).get("theme");',
-    'if(q==="default")id=def;else if(q&&o.call(k,q))id=q}',
-    'var u=document,r=u.documentElement,cl=r.classList;',
-    'function sa(a,v){r.setAttribute(a,v)}function sp(a,v){r.style.setProperty(a,v)}',
-    `sa(${serializeInlineScriptValue(THEME_PACK_ATTR)},id);`,
-    'if(c)sa("data-community-shell-active","true");',
-    'if(d)sa("data-preview-root","true");',
-    'if(l)sa("data-landing-page","true");',
-    'var s=o.call(k,id)?k[id]:k[def],f=!!(s&&s[0]);',
-    `if(f){cl.add("dark");cl.remove("light");sa(${serializeInlineScriptValue(THEME_MODE_ATTR)},"dark");`,
-    'sa("data-tn-mode","dark")}',
-    'var t=null,pd=false;try{t=localStorage.getItem("theme")}catch(e){}',
-    'try{pd=!!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}',
-    'var dk=f||cl.contains("dark")||t==="dark"||(t!=="light"&&pd);',
-    'r.style.colorScheme=dk?"dark":"light";var bg=s?s[dk?2:1]:"";',
+    'if(d||b){var q=new URLSearchParams(location.search).get("theme");if(q&&o.call(k,q))id=q}',
+    'var u=document,r=u.documentElement,cl=r.classList,S=r.style,w=window;',
+    'function sa(a,v){r.setAttribute("data-"+a,v)}function sp(a,v){S.setProperty(a,v)}',
+    `sa(${serializeInlineScriptValue(stripData(THEME_PACK_ATTR))},id);`,
+    'if(c)sa("community-shell-active",W);if(d)sa("preview-root",W);if(l)sa("landing-page",W);',
+    'var s=o.call(k,id)?k[id]:k[def],f=!!s&&s[0]==="!",bi=f?1:0;',
+    `if(f){cl.add(D);cl.remove(L);sa(${serializeInlineScriptValue(stripData(THEME_MODE_ATTR))},D);`,
+    'sa("tn-mode",D)}',
+    'var t,pd;try{t=localStorage.getItem("theme")}catch(e){}',
+    'try{pd=!!(w.matchMedia&&w.matchMedia("(prefers-color-scheme: dark)").matches)}catch(e){}',
+    'var dk=f||cl.contains(D)||t===D||(t!==L&&pd),j=dk?6:0;',
+    'S.colorScheme=dk?D:L;var bg=s?"#"+s.slice(bi+j,bi+j+6):"";',
     `if((c||d||b)&&id===def){var ps=${serializeInlineScriptValue(DEFAULT_PERSONAL_STYLE_PACK)},`,
     `pp=${serializeInlineScriptValue(DEFAULT_PERSONAL_PRESET_ID)},`,
-    `cb=${serializeInlineScriptValue(cleanBg)},pr=null;`,
+    `cb=${serializeInlineScriptValue(cleanBg)},pr;`,
     `try{pr=JSON.parse(localStorage.getItem(${serializeInlineScriptValue(PERSONAL_APPEARANCE_STORAGE_KEY)})||"null")}`,
-    'catch(e){}if(pr&&typeof pr==="object"){if(pr.stylePack==="clean-warm")ps="clean-warm";',
+    'catch(e){}if(pr&&typeof pr===O){if(pr.stylePack===C)ps=C;',
     'if(/^(cobalt|terracotta|matcha|amber|slate|plum)$/.test(pr.preset||""))pp=pr.preset;',
-    'if(ps==="clean-warm")bg=cb[dk?1:0];',
+    'if(ps===C)bg="#"+cb.slice(j,j+6);',
     'var ca=pr.cache,cbg=ca&&ca.bg&&(dk?ca.bg.dark:ca.bg.light);',
     'if(/^#[0-9a-fA-F]{6}$/.test(cbg||""))bg=cbg;',
     'var vm=ca&&ca.vars&&(dk?ca.vars.dark:ca.vars.light);',
-    `if(vm&&typeof vm==="object"){for(var vk in vm){if(o.call(vm,vk)&&/${bootstrapVarPattern}/.test(vk)){`,
+    `if(vm&&typeof vm===O){for(var vk in vm){if(o.call(vm,vk)&&/${bootstrapVarPattern}/.test(vk)){`,
     'var vv=vm[vk];if(typeof vv==="string"&&vv.length<65&&!/[;{}<>]/.test(vv))sp(vk,vv)}}}}',
-    `sa(${serializeInlineScriptValue(PERSONAL_STYLE_ATTR)},ps);`,
-    `sa(${serializeInlineScriptValue(PERSONAL_PRESET_ATTR)},pp)}`,
-    'if(bg){sp("--app-startup-background",bg);r.style.backgroundColor=bg;',
-    'var ms=u.querySelectorAll(\'meta[name="theme-color"]\');for(var i=0;i<ms.length;i++)ms[i].remove();',
+    `sa(${serializeInlineScriptValue(stripData(PERSONAL_STYLE_ATTR))},ps);`,
+    `sa(${serializeInlineScriptValue(stripData(PERSONAL_PRESET_ATTR))},pp)}`,
+    'if(bg){sp("--app-startup-background",bg);S.backgroundColor=bg;',
+    'for(var ms=u.querySelectorAll(\'meta[name="theme-color"]\'),i=0;i<ms.length;i++)ms[i].remove();',
     'var m=u.createElement("meta");m.name="theme-color";m.content=bg;(u.head||r).appendChild(m)}}catch(e){}})();',
   ].join("")
 }

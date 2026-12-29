@@ -1,7 +1,7 @@
 "use client"
 
 import { overlayLoad } from "@/lib/overlay-load"
-import { useCallback, useId, useState, type ReactNode } from "react"
+import { memo, useCallback, useId, useState, type ReactNode } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
@@ -75,19 +75,21 @@ function LazyDesktopOnboardingGate({
 
 type ProfileController = ReturnType<typeof useShellProfileController>
 
-export function ShellFrameOverlays({
-  controller,
-  breakpoint,
-  extraDialogs,
-  suppressProfileCard = false,
-  serverThemeScope = null,
-}: {
+type ShellFrameOverlaysProps = {
   controller: ProfileController
   breakpoint: Breakpoint
   extraDialogs?: ReactNode
   suppressProfileCard?: boolean
   serverThemeScope?: ResolvedThemeScope | null
-}) {
+}
+
+export const ShellFrameOverlays = memo(function ShellFrameOverlays({
+  controller,
+  breakpoint,
+  extraDialogs,
+  suppressProfileCard = false,
+  serverThemeScope = null,
+}: ShellFrameOverlaysProps) {
   const settingsTitleId = useId()
   const { profile, currentUser } = controller
   const pendingAvatarCrop = controller.pendingAvatarCrop
@@ -241,4 +243,4 @@ export function ShellFrameOverlays({
       />
     </>
   )
-}
+})

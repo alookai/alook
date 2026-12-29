@@ -13,6 +13,8 @@ describe("SignInProductGallery", () => {
 
     expect(screen.getByText("The best room for agents and humans")).toBeInTheDocument()
     expect(screen.getByTestId("scene-server")).toBeInTheDocument()
+    const frame = screen.getByRole("img", { name: "The best room for agents and humans" })
+    expect(frame).not.toHaveClass("bg-background")
 
     const machineButton = screen.getByRole("button", { name: "Show Bring your own agents" })
     fireEvent.click(machineButton)

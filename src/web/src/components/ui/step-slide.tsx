@@ -85,7 +85,7 @@ export class StepSlide extends Component<Props> {
     const { previous, forward, restoreFocus } = snapshot
     const focusHeading = () => {
       if (!restoreFocus) return
-      const heading = content.querySelector("h2")
+      const heading = content.querySelector<HTMLElement>("h2, h3")
       if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }) }
     }
     if (!previous) { focusHeading(); return }

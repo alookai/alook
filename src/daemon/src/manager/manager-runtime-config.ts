@@ -344,17 +344,148 @@ export async function switchModel(
   });
 }
 
+export function clearAgentStateInHost(host: ManagerRuntimeHost, agentId: string): void {
+  if (agentId in host.state.agents) {
+    const { [agentId]: _removed, ...restAgents } = host.state.agents;
+    host.state = {
+      ...host.state,
+      agents: restAgents,
+      activeDailyReset: host.state.activeDailyReset?.agentId === agentId
+        ? null
+        : host.state.activeDailyReset,
+    };
+  }
+  host.runtimeConfigs.delete(agentId);
+  host.appliedRuntimeConfigs.delete(agentId);
+  host.pendingRuntimeConfigUpdates.delete(agentId);
+  host.pendingAccountRollover.delete(agentId);
+  host.resumeSessions.delete(agentId);
+  host.launchIds.delete(agentId);
+  host.liveSessions.delete(agentId);
+  host.liveBackendIds.delete(agentId);
+  host.publishedAgentActivity.delete(agentId);
+  host.nonCleanEndMarker.delete(agentId);
+}
+
+function extractStrippedInboxUnread(host: ManagerRuntimeHost, agentId: string): string[] {
+  return (host.state.agents[agentId]?.inbox ?? [])
+    .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+    .map((m) => m.unreadLaunchId!);
+}
+
+async function awaitSessionStopCompletion(
+  lifecycle: ManagedSessionLifecycle,
+  throwOnStopFailure: boolean,
+): Promise<void> {
+  const receipt = await lifecycle.session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
+  if (receipt?.status === "failed") {
+    if (throwOnStopFailure) throw new Error("Agent session stop failed", { cause: receipt.error });
+    return;
+  }
+  if (throwOnStopFailure) await lifecycle.done;
+  else await lifecycle.done.catch(() => {});
+}
+
+async function stopAndAwaitAgentResources(
+  lifecyclesToStop: readonly ManagedSessionLifecycle[],
+  pendingSpawns: readonly Promise<void>[],
+  opts: { awaitPendingSpawn: boolean; throwOnStopFailure: boolean },
+): Promise<void> {
+  const work: Promise<void>[] = [];
+  for (const lifecycle of lifecyclesToStop) {
+    work.push(awaitSessionStopCompletion(lifecycle, opts.throwOnStopFailure));
+  }
+  if (opts.awaitPendingSpawn) {
+    for (const pending of pendingSpawns) {
+      work.push(opts.throwOnStopFailure ? pending : pending.catch(() => {}));
+    }
+  }
+  if (work.length === 0) return;
+  const results = await Promise.allSettled(work);
+  if (!opts.throwOnStopFailure) return;
+  const failures = results
+    .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+    .map((r) => r.reason);
+  if (failures.length > 0) {
+    throw failures.length === 1 ? failures[0] : new AggregateError(failures, "Agent stop failed");
+  }
+}
+
 export async function stopAgent(
   host: ManagerRuntimeHost,
   agentId: string,
   opts?: {
     awaitPendingSpawn?: boolean;
     throwOnStopFailure?: boolean;
+    clearAgentConfig?: boolean;
     expectedSession?: DaemonAgentSession;
     skipTeardown?: boolean;
   },
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
+  if (opts?.clearAgentConfig) {
+    const capturedOwner = host.activeSpawnState.get(agentId);
+    const capturedSession = host.sessions.get(agentId) ?? capturedOwner?.session ?? undefined;
+    const lifecyclesToStop = [...host.sessionLifecycles.values()].filter((l) => l.agentId === agentId);
+    const pendingSpawns = new Set<Promise<void>>(host.pendingSpawns.get(agentId));
+    if (capturedOwner?.pendingFactory) pendingSpawns.add(capturedOwner.pendingFactory);
+    const prevActivity = host.publishedAgentActivity.get(agentId);
+    if (capturedOwner) {
+      capturedOwner.superseded = true;
+      capturedOwner.discardEvents = true;
+      capturedOwner.terminationSemantics = "owner_request";
+    }
+    const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
+    if (capturedSession) {
+      if (capturedOwner?.activeSpan) {
+        host.closeTurn(capturedOwner, capturedOwner.activeSpan, {
+          event: "turn_abort",
+          abortCause: "requested_stop",
+        });
+      }
+      if (host.sessions.get(agentId) === capturedSession) host.sessions.delete(agentId);
+    } else if (capturedOwner && !capturedOwner.session && !capturedOwner.torndown) {
+      capturedOwner.torndown = true;
+    }
+    if (capturedOwner) {
+      if (capturedOwner.handshakeTimer) {
+        clearTimeout(capturedOwner.handshakeTimer);
+        capturedOwner.handshakeTimer = null;
+      }
+      host.dropPendingUnreadForState(agentId, capturedOwner);
+      capturedOwner.pendingDeliverySpans.clear();
+      capturedOwner.inputDeliveries.clear();
+      capturedOwner.pendingUnreadMessages.clear();
+      capturedOwner.unreadHooks.clear();
+      capturedOwner.acceptedCallbacks.clear();
+      capturedOwner.pendingTimelineInboxPulls.clear();
+      capturedOwner.retriedCommandIds.clear();
+      if (
+        !capturedOwner.session
+        && capturedOwner.initialUnreadLaunchId
+        && !strippedInboxUnread.includes(capturedOwner.initialUnreadLaunchId)
+      ) {
+        host.notifyUnreadDropped(agentId, capturedOwner.initialUnreadLaunchId, false);
+      }
+      host.activeSpawnState.delete(agentId);
+    }
+    for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
+    clearAgentStateInHost(host, agentId);
+    if (prevActivity && prevActivity !== "idle") {
+      host.opts.onAgentActivity?.({ agentId, state: "idle" });
+    }
+    if (capturedSession || capturedOwner) {
+      host.opts.onAgentLocallyStopped?.({ agentId, reason: "stop" });
+    }
+    if (!opts.skipTeardown && host.opts.onAgentTeardown) {
+      await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
+    }
+    await stopAndAwaitAgentResources(lifecyclesToStop, [...pendingSpawns], {
+      awaitPendingSpawn: Boolean(opts.awaitPendingSpawn),
+      throwOnStopFailure: Boolean(opts.throwOnStopFailure),
+    });
+    return;
+  }
   if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
   }
@@ -366,14 +497,15 @@ export async function stopAgent(
       owner.superseded = true;
       owner.torndown = true;
       owner.terminationSemantics = "owner_request";
-      const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
-        .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
-        .map((m) => m.unreadLaunchId!);
+      const strippedInboxUnread = extractStrippedInboxUnread(host, agentId);
       host.liveBackendIds.delete(agentId);
       host.activeSpawnState.delete(agentId);
       host.pendingAccountRollover.delete(agentId);
       try {
-        host.dispatch({ type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true }, owner);
+        host.dispatch(
+          { type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true },
+          owner,
+        );
       } finally {
         if (owner.initialUnreadLaunchId && !strippedInboxUnread.includes(owner.initialUnreadLaunchId)) {
           host.notifyUnreadDropped(agentId, owner.initialUnreadLaunchId, false);

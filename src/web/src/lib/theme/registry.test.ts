@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { contrastRatioHex, hexToOklch } from "@alook/shared/server-theme"
 import {
   DEFAULT_THEME_PACK_ID,
   THEME_PACKS,
@@ -18,6 +19,7 @@ import {
   buildThemePackBootstrapScript,
   serializeInlineScriptValue,
 } from "./registry-core"
+import { ensureThemePackLoaded } from "./theme-styles"
 
 const themePackBootstrapScript = buildThemePackBootstrapScript()
 const cleanWarmBodyClassBootstrapScript = buildCleanWarmBodyClassBootstrapScript()
@@ -224,5 +226,73 @@ describe("theme registry", () => {
     const source = readFileSync(resolve(__dirname, "./theme-scope.tsx"), "utf8")
     expect(source).toContain('"@alook/shared/server-theme"')
     expect(source).not.toMatch(/from\s+["']@alook\/shared["']/)
+  })
+
+  it("categorizes general vs partner packs and lazily loads all five native Light+Dark themes", async () => {
+    const defaultIds = THEME_PACKS.filter((p) => p.category === "default").map((p) => p.id)
+    const partnerIds = THEME_PACKS.filter((p) => p.category === "partner").map((p) => p.id)
+    expect(defaultIds).toEqual(["technostalgia", "studio", "forest", "terminal", "nordic", "terracotta"])
+    expect(partnerIds).toEqual(["shipmas", "ai-builders"])
+
+    const newGeneralIds = ["studio", "forest", "terminal", "nordic", "terracotta"] as const
+    const parseTokens = (block: string) => {
+      const vars: Record<string, string> = {}
+      for (const m of block.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) {
+        vars[m[1]!] = m[2]!.trim()
+      }
+      return vars
+    }
+
+    for (const id of newGeneralIds) {
+      expect(isThemePackId(id)).toBe(true)
+      expect(resolveThemePackId(id)).toBe(id)
+      const pack = getThemePack(id)
+      expect(pack.category).toBe("default")
+      expect(pack.supportedModes).toEqual(["light", "dark"])
+      expect(pack.defaultMode).toBe("light")
+      expect(pack.lightFallbackAccent).toMatch(/^#[0-9a-f]{6}$/)
+      expect(pack.swatch.dots.length).toBeGreaterThan(0)
+      expect(pack.darkSwatch.dots.length).toBeGreaterThan(0)
+
+      const loaded = await ensureThemePackLoaded(id)
+      expect(loaded).not.toBeNull()
+      expect(typeof loaded?.bodyClass).toBe("string")
+
+      const css = readFileSync(resolve(__dirname, `../../components/brand/${id}.module.css`), "utf8")
+      expect(css).not.toContain("!important")
+      expect(css).not.toContain("data-server-theme")
+
+      const lightMatch = /\.theme\s*\{([^}]*)\}/.exec(css)
+      const darkMatch = /\.theme\[data-theme-mode="dark"\]\s*\{([^}]*)\}/.exec(css)
+      expect(lightMatch).not.toBeNull()
+      expect(darkMatch).not.toBeNull()
+      for (const [mode, vars] of [
+        ["light", parseTokens(lightMatch![1]!)],
+        ["dark", parseTokens(darkMatch![1]!)],
+      ] as const) {
+        const bg = vars["--background"]!
+        const sidebar = vars["--sidebar"]!
+        const card = vars["--card"]!
+        const fg = vars["--foreground"]!
+        const mutedFg = vars["--muted-foreground"]!
+        const primary = vars["--primary"]!
+        const primaryFg = vars["--primary-foreground"]!
+        const link = vars["--link"]!
+
+        const bgO = hexToOklch(bg)
+        const sbO = hexToOklch(sidebar)
+        expect(bgO.c, `${id} ${mode} bgC`).toBeLessThanOrEqual(0.018)
+        expect(sbO.c, `${id} ${mode} sbC`).toBeLessThanOrEqual(0.036)
+        expect(Math.abs(bgO.l - sbO.l), `${id} ${mode} Lsep`).toBeGreaterThanOrEqual(mode === "light" ? 0.02 : 0.03)
+        expect(contrastRatioHex(fg, bg), `${id} ${mode} fg/bg`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(fg, sidebar), `${id} ${mode} fg/sb`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(fg, card), `${id} ${mode} fg/card`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(mutedFg, bg), `${id} ${mode} muted/bg`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(mutedFg, sidebar), `${id} ${mode} muted/sb`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(primary, primaryFg), `${id} ${mode} primary/fg`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(link, bg), `${id} ${mode} link/bg`).toBeGreaterThanOrEqual(4.5)
+        expect(contrastRatioHex(link, sidebar), `${id} ${mode} link/sb`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
   })
 })

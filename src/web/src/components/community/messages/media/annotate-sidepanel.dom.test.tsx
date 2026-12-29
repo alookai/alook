@@ -335,7 +335,7 @@ describe("LocalhostSidepanelPane", () => {
     assertCleanTelemetry(/localhost|3000|tok_sess_1/)
   })
 
-  it("handles outdated native, max-4 limit vs unreachable errors, and late session unmount", async () => {
+  it("handles outdated native, unreachable errors with retry, and late session unmount", async () => {
     m.invoke.mockRejectedValueOnce(new Error("Command local_preview_open not found"))
     const onClose = vi.fn()
     renderInPane(<LocalhostSidepanelPane targetUrl="http://localhost:5173/" onClose={onClose} />)
@@ -343,13 +343,9 @@ describe("LocalhostSidepanelPane", () => {
     await waitFor(() => expect(m.openExt).toHaveBeenCalledWith("http://localhost:5173/", { tauri: true }))
     expect(onClose).toHaveBeenCalledOnce()
 
-    m.invoke
-      .mockRejectedValueOnce(new Error("Too many local preview sessions active (max 4)"))
-      .mockRejectedValueOnce(new Error("Connection refused"))
+    m.invoke.mockRejectedValueOnce(new Error("Connection refused"))
     const view = renderInPane(<LocalhostSidepanelPane targetUrl="http://localhost:3000/" onClose={vi.fn()} />)
     fireEvent.click(view.getAllByRole("button", { name: "Open preview" }).at(-1)!)
-    await expectAlert("Too many local preview panels open (max 4).")
-    clickBtn("Retry")
     await expectAlert("Couldn't reach this local server.")
 
     let resolveLate!: (s: ReturnType<typeof makeSession>) => void

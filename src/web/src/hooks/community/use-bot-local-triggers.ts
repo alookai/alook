@@ -40,6 +40,7 @@ export function extractLocalTriggerErrorCode(error: unknown): string | undefined
 function formatLocalTriggersError(action: LocalTriggerOperation["action"], code: string | undefined): string {
   if (code === "UPGRADE_REQUIRED") return m.community_bots_local_triggers_error_upgrade()
   if (code === "MACHINE_OFFLINE") return m.community_bots_local_triggers_error_offline()
+  if (code === "BOT_INACTIVE") return m.community_bots_local_triggers_error_bot_inactive()
   if (code === "LOCAL_TRIGGERS_TIMEOUT") return m.community_bots_local_triggers_error_timeout()
   if (code === "TRIGGER_NOT_FOUND") return m.community_bots_local_triggers_error_not_found()
   if (code === "RATE_LIMITED") return m.auth_error_rate_limited()
@@ -52,20 +53,26 @@ export function analyticsTargetForLocalTriggerAction(action: LocalTriggerOperati
   return ANALYTICS_TARGET_BY_ACTION[action]
 }
 
-export function useBotLocalTriggers(botId: string, machineId: string, online: boolean) {
+export function useBotLocalTriggers(botId: string, machineId: string, online: boolean, botActive = true) {
   const client = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`local-triggers:${machineId}:${botId}`, online)
   const key = useMemo(() => communityKeys.botLocalTriggers(machineId, botId), [machineId, botId])
   const [mutationFailure, setMutationFailure] = useState<{ code?: string; message: string } | undefined>()
   const [prevOnline, setPrevOnline] = useState(online)
+  const [prevBotActive, setPrevBotActive] = useState(botActive)
 
   if (prevOnline !== online) {
     setPrevOnline(online)
     if (online && isUnavailableCode(mutationFailure?.code)) setMutationFailure(undefined)
   }
+  if (prevBotActive !== botActive) {
+    setPrevBotActive(botActive)
+    if (mutationFailure?.code === "BOT_INACTIVE") setMutationFailure(undefined)
+  }
 
   const unavailableMutation = isUnavailableCode(mutationFailure?.code)
+  const botInactiveFailure = mutationFailure?.code === "BOT_INACTIVE"
   const errorCode = (err: unknown) => extractLocalTriggerErrorCode(err)?.toLowerCase()
 
   const query = useQuery<LocalTriggerSummary[]>({
@@ -75,7 +82,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     staleTime: 0,
     retry: false,
     refetchInterval: (q) => {
-      if (q.state.status === "error" || unavailableMutation) return false
+      if (q.state.status === "error" || unavailableMutation || botInactiveFailure || !botActive) return false
       return q.state.data?.some((t) => t.inFlight) ? IN_FLIGHT_POLL_MS : false
     },
     queryFn: async ({ signal }) => {
@@ -91,7 +98,9 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
       )
       view()
       const triggers = LocalTriggersResponseSchema.parse(raw).triggers
-      setMutationFailure((prev) => (isUnavailableCode(prev?.code) ? undefined : prev))
+      setMutationFailure((prev) =>
+        isUnavailableCode(prev?.code) || prev?.code === "BOT_INACTIVE" ? undefined : prev,
+      )
       return triggers
     },
   })
@@ -145,14 +154,16 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
   }, [online, query])
 
   const runMutation = useCallback(async (operation: LocalTriggerOperation): Promise<boolean> => {
-    if (!online || mutation.isPending) return false
+    const blockedWhileInactive = !botActive
+      && (operation.action === "runNow" || (operation.action === "setEnabled" && operation.enabled))
+    if (!online || mutation.isPending || blockedWhileInactive) return false
     try {
       await mutation.mutateAsync(operation)
       return true
     } catch {
       return false
     }
-  }, [online, mutation])
+  }, [online, botActive, mutation])
 
   return {
     triggers: query.data,

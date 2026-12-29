@@ -19,7 +19,14 @@ import type { ServerRow } from "@/lib/community-db/schema"
 import { webSdk } from "@/lib/alook-sdk"
 import { communityKeys } from "@/lib/query-keys"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { isServerOwner, type CommunityRole, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
+import {
+  isServerOwner,
+  resolveServerBadge,
+  type CommunityRole,
+  type ServerBadge,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
+} from "@alook/shared"
 import type { NavigationServer,NavigationChannel,ServersResponse,ServerDetail } from "@/lib/community/models/navigation"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -52,6 +59,7 @@ type RawServerRow = {
   discriminator: string
   icon: string | null
   official?: boolean
+  badge?: ServerBadge | null
   role?: string
   memberId?: string
   mentions?: number
@@ -76,32 +84,42 @@ export const serversQueryFn = async (
   const data = await webSdk.servers.list<{ servers: RawServerRow[] }>(
     communityRequestOptions(context.client, token, context.signal),
   )
-  const servers: NavigationServer[] = data.servers.map((s, position) => ({
-    ...serverSchema.parse({
-      id: s.id,
-      position,
-      name: s.name,
-      discriminator: s.discriminator,
-      description: s.description,
-      ownerId: s.ownerId,
-      icon: s.icon,
-      official: s.official,
+  const servers: NavigationServer[] = data.servers.map((s, position) => {
+    const resolvedBadge = resolveServerBadge({ badge: s.badge, official: s.official })
+    const official = resolvedBadge === "official"
+    return {
+      ...serverSchema.parse({
+        id: s.id,
+        position,
+        name: s.name,
+        discriminator: s.discriminator,
+        description: s.description,
+        ownerId: s.ownerId,
+        icon: s.icon,
+        official,
+        ...(s.badge !== undefined ? { badge: s.badge } : {}),
+        isOwner: isServerOwner(s.role),
+        ...(s.invitePolicy !== undefined ? { invitePolicy: s.invitePolicy } : {}),
+        ...(s.privateChannelCreatePolicy !== undefined
+          ? { privateChannelCreatePolicy: s.privateChannelCreatePolicy }
+          : {}),
+        ...(s.defaultNotificationLevel !== undefined
+          ? { defaultNotificationLevel: s.defaultNotificationLevel }
+          : {}),
+        ...(s.theme !== undefined ? { theme: s.theme } : {}),
+      }),
+      initial: avatarInitial(s.name),
+      active: false,
+      unread: false,
+      mentions: 0,
       isOwner: isServerOwner(s.role),
-      ...(s.invitePolicy !== undefined ? { invitePolicy: s.invitePolicy } : {}),
-      ...(s.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: s.privateChannelCreatePolicy } : {}),
-      ...(s.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: s.defaultNotificationLevel } : {}),
-      ...(s.theme !== undefined ? { theme: s.theme } : {}),
-    }),
-    initial: avatarInitial(s.name),
-    active: false,
-    unread: false,
-    mentions: 0,
-    isOwner: isServerOwner(s.role),
-    ...(["owner", "admin", "member"].includes(s.role ?? "") ? { role: s.role as CommunityRole } : {}),
-    ...(s.memberId ? { memberId: s.memberId } : {}),
-    icon: s.icon,
-    official: s.official,
-  }))
+      ...(["owner", "admin", "member"].includes(s.role ?? "") ? { role: s.role as CommunityRole } : {}),
+      ...(s.memberId ? { memberId: s.memberId } : {}),
+      icon: s.icon,
+      official,
+      ...(s.badge !== undefined ? { badge: s.badge } : {}),
+    }
+  })
   return { servers }
 }
 

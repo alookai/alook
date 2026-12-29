@@ -25,6 +25,14 @@ import { channelReadableSql } from "./channel";
 import { buildServerRailSnapshotStatements, projectServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community/server-rail";
 
+function withDerivedOfficial<T extends { badge: unknown; official: boolean }>(row: T): T {
+  if (!("badge" in row)) return row;
+  return {
+    ...row,
+    official: row.badge === "official",
+  };
+}
+
 export async function createServer(
   db: Database,
   data: { name: string; description?: string; ownerId: string }
@@ -105,7 +113,7 @@ export async function createServer(
     ]),
     ["community_server.name", "community_server.discriminator"],
   );
-  const server = serverRows[0]!;
+  const server = withDerivedOfficial(serverRows[0]!);
   const memberRow = memberRows[0]!;
 
   const [userRow] = await db
@@ -139,7 +147,7 @@ export async function getServer(db: Database, serverId: string) {
     .select()
     .from(communityServer)
     .where(eq(communityServer.id, serverId));
-  return rows[0] ?? null;
+  return rows[0] ? withDerivedOfficial(rows[0]) : null;
 }
 
 export async function updateServer(
@@ -159,7 +167,7 @@ export async function updateServer(
     .set(data)
     .where(eq(communityServer.id, serverId))
     .returning();
-  return rows[0] ?? null;
+  return rows[0] ? withDerivedOfficial(rows[0]) : null;
 }
 
 export type TransferServerOwnershipResult =
@@ -311,7 +319,7 @@ export async function transferServerOwnership(
   }
   return {
     ok: true,
-    server: updatedServer,
+    server: withDerivedOfficial(updatedServer),
     oldOwnerMember,
     newOwnerMember,
   };
@@ -373,7 +381,10 @@ const USER_SERVER_SUMMARY_COLUMNS = {
   discriminator: communityServer.discriminator,
   description: communityServer.description,
   icon: communityServer.icon,
-  official: communityServer.official,
+  badge: communityServer.badge,
+  official: sql<boolean>`CASE WHEN ${communityServer.badge} = 'official' THEN 1 ELSE 0 END`
+    .mapWith(Boolean)
+    .as("official"),
   ownerId: communityServer.ownerId,
   invitePolicy: communityServer.invitePolicy,
   privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
@@ -562,7 +573,8 @@ export async function resolveServerByNameForMember(
 }
 
 export async function getServersByIds(db: Database, serverIds: string[]) {
-  return queryInChunks(serverIds, D1_MAX_IN_PARAMS, (ids) =>
+  const rows = await queryInChunks(serverIds, D1_MAX_IN_PARAMS, (ids) =>
     db.select().from(communityServer).where(inArray(communityServer.id, ids))
   );
+  return rows.map(withDerivedOfficial);
 }

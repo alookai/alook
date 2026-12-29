@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo } from "react"
+import { memo, useMemo } from "react"
 import { desktopSlotId, type DesktopTabNavigationBridge } from "@/contexts/community/desktop-tabs"
 import { useDesktopPaneToggle } from "@/contexts/community/desktop-pane-context"
 import type { DesktopHistorySlot } from "@/lib/community/navigation/application-location"
@@ -34,7 +34,7 @@ const HOME_TITLES: Record<"root" | "friends" | "machines" | "bots" | "privacy" |
   schedule: "Schedule",
 }
 
-export function DesktopTabsHost({
+export const DesktopTabsHost = memo(function DesktopTabsHost({
   accountId,
   frameHref,
   frameTabId,
@@ -212,4 +212,4 @@ export function DesktopTabsHost({
       sidePaneToggle={sidePaneToggle}
     />
   )
-}
+})

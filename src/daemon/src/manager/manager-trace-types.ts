@@ -154,6 +154,7 @@ export function isTurnBoundarySteeringCancellation(code: string): boolean {
 }
 
 export interface ManagedSessionLifecycle {
+  agentId: string;
   session: DaemonAgentSession;
   done: Promise<void>;
   stopping?: Promise<void>;

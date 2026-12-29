@@ -213,11 +213,51 @@ describe("UserBarPopover", () => {
         [{ opacity: 0 }, { opacity: 1 }],
         expect.objectContaining({ duration: 140, fill: "backwards" }),
       )
+      // Same-commit bindCardRef + useLayoutEffect must fire open morph only once (2 animations: transform + opacity).
+      expect(animateSpy).toHaveBeenCalledTimes(2)
       renderer.unmount()
     } finally {
       HTMLElement.prototype.animate = originalAnimate
       rectSpy.mockRestore()
       matchMediaSpy.mockRestore()
+    }
+  })
+
+  it("checks inline positioner opacity via microtask without getComputedStyle forced layout", async () => {
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const originalAnimate = HTMLElement.prototype.animate
+    const computedSpy = vi.spyOn(window, "getComputedStyle")
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation(createMatchMediaMock(false))
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 8, top: 364, width: 399, height: 524, right: 407, bottom: 888, x: 8, y: 364, toJSON: () => ({}),
+    } as DOMRect)
+    HTMLElement.prototype.animate = animateSpy as unknown as typeof HTMLElement.prototype.animate
+    const host = document.createElement("div")
+    host.setAttribute("data-slot", "popover-positioner")
+    host.style.opacity = "0"
+    document.body.appendChild(host)
+    try {
+      const renderer = render(
+        <UserBarPopover open anchor={{ current: null }} inbox onDismiss={vi.fn()} onEscape={vi.fn()}>
+          <div data-testid="inbox-microtask-body">Inbox</div>
+        </UserBarPopover>,
+        { container: host },
+      )
+      expect(computedSpy).not.toHaveBeenCalled()
+      expect(animateSpy).not.toHaveBeenCalled()
+      host.style.opacity = ""
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(animateSpy).toHaveBeenCalledTimes(2)
+      expect(computedSpy).not.toHaveBeenCalled()
+      renderer.unmount()
+    } finally {
+      HTMLElement.prototype.animate = originalAnimate
+      computedSpy.mockRestore()
+      rectSpy.mockRestore()
+      matchMediaSpy.mockRestore()
+      host.remove()
     }
   })
 

@@ -89,11 +89,58 @@ async function rawList() {
 
 describe("useServers / serversQueryFn", () => {
   it("materialises raw server rows into render-ready Server shape", async () => {
-    apiFetchMock.mockResolvedValueOnce(serverRailResponseFixture({ servers: [{ ...identity, official: true, role: "owner", mentions: 3, unread: true }, { ...identity, id: "srv_2", name: "Beta", discriminator: "12345", role: "member", description: "", official: false }] }, "viewer"))
+    apiFetchMock.mockResolvedValueOnce(
+      serverRailResponseFixture(
+        {
+          servers: [
+            {
+              ...identity,
+              official: true,
+              badge: "official",
+              role: "owner",
+              mentions: 3,
+              unread: true,
+              privateChannelCreatePolicy: "everyone",
+              defaultNotificationLevel: "all",
+            },
+            {
+              ...identity,
+              id: "srv_2",
+              name: "Beta",
+              discriminator: "12345",
+              role: "member",
+              description: "",
+              official: false,
+              badge: "partner",
+            },
+          ],
+        },
+        "viewer",
+      ),
+    )
     const data = await rawList()
-    expect(apiFetchMock).toHaveBeenCalledWith("/api/community/servers", expect.objectContaining({ signal: expect.any(AbortSignal), assertActive: expect.any(Function) }))
-    expect(data.servers[0]).toMatchObject({ ...identity, official: true, initial: "A", isOwner: true, mentions: 0, active: false, unread: false })
-    expect(data.servers[1]).toMatchObject({ official: false, mentions: 0, isOwner: false, unread: false, description: "" })
+    expect(apiFetchMock).toHaveBeenCalledWith(
+      "/api/community/servers",
+      expect.objectContaining({ signal: expect.any(AbortSignal), assertActive: expect.any(Function) }),
+    )
+    expect(data.servers[0]).toMatchObject({
+      ...identity,
+      official: true,
+      badge: "official",
+      initial: "A",
+      isOwner: true,
+      mentions: 0,
+      active: false,
+      unread: false,
+    })
+    expect(data.servers[1]).toMatchObject({
+      official: false,
+      badge: "partner",
+      mentions: 0,
+      isOwner: false,
+      unread: false,
+      description: "",
+    })
     expect(client.getQueryData(["server-transform"])).toEqual(["srv_1", "srv_2"])
   })
 

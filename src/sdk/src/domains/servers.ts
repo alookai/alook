@@ -9,6 +9,7 @@ import type {
   CommunityRole,
   CommunityServerMemberSearchRead,
   CommunityServerMembersRead,
+  ServerBadge,
   ServerDefaultNotificationLevel,
   ServerPolicyScope,
 } from "@alook/shared"
@@ -32,6 +33,7 @@ export type AlookServerRecord = {
   description: string | null
   icon: string | null
   official: boolean
+  badge?: ServerBadge | null
   ownerId: string
   createdAt: string
   invitePolicy: string

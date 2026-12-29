@@ -11,7 +11,7 @@ import { createContext, createElement, useContext, useEffect, useMemo, useCallba
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { DbProvider, and, eq, inArray, isNull, useLiveQuery } from "@tanstack/react-db"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
-import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay } from "@alook/shared"
+import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay, resolveServerBadge } from "@alook/shared"
 import { applyLiveBotRuntimeToProfile } from "@/lib/community/bots/bot-activity-status"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import {
@@ -232,17 +232,12 @@ export function useServerRailStructure() {
       .filter(({ server }) => roleByServer.has(server.id))
       .map(({ server }) => {
         const role = roleByServer.get(server.id)
+        const badge = resolveServerBadge(server)
         return {
-          id: server.id,
-          name: server.name,
-          discriminator: server.discriminator,
-          description: server.description,
-          ownerId: server.ownerId,
-          initial: avatarInitial(server.name),
-          active: false,
-          unread: false,
-          mentions: 0,
-          official: server.official,
+          id: server.id, name: server.name, discriminator: server.discriminator,
+          description: server.description, ownerId: server.ownerId,
+          initial: avatarInitial(server.name), active: false, unread: false, mentions: 0,
+          official: badge === "official", badge,
           isOwner: role !== undefined ? role === "owner" : server.isOwner,
           ...(role !== undefined ? { role } : {}),
           icon: server.icon,
@@ -365,9 +360,10 @@ export function useServerTreeProjection(serverId: string | null) {
     if (uncategorized.length > 0) {
       categories.push({ id: "__uncategorized__", name: "", private: false, channels: uncategorized })
     }
+    const badge = resolveServerBadge(server)
     const view = {
       id: server.id, name: server.name, discriminator: server.discriminator,
-      description: server.description, icon: server.icon, official: server.official,
+      description: server.description, icon: server.icon, official: badge === "official", badge,
       ownerId: server.ownerId,
       ...(server.invitePolicy !== undefined ? { invitePolicy: server.invitePolicy } : {}),
       ...(server.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: server.privateChannelCreatePolicy } : {}),
@@ -911,7 +907,9 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
     if (!userId) return undefined
     if (preview) return preview.get(userId)
     const missingHydratedOwned = Boolean(live?.[3]) && !live?.[2] && isViewerOwnedBotProfile(profile, viewerId)
-    return applyLiveBotRuntimeToProfile(profile, userId, live?.[0], live?.[1], live?.[2], missingHydratedOwned)
+    return applyLiveBotRuntimeToProfile(
+      profile, userId, live?.[0], live?.[1], live?.[2], missingHydratedOwned, live?.[4],
+    )
   }, [userId, preview, profile, live, viewerId])
 }
 

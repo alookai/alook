@@ -95,6 +95,39 @@ mod suite {
         assert_eq!(rewrite_location_header("//localhost/home", 80, true, proxy), format!("{proxy}/home"));
     }
 
+    #[test]
+    fn rewrite_csp_header_never_emits_duplicate_csp3_directives() {
+        assert_eq!(rewrite_csp_header("frame-ancestors 'none'; frame-ancestors 'self'"), None);
+        for raw in [
+            "default-src 'none'; default-src 'self'",
+            "DEFAULT-SRC 'none'; default-src 'self'; SCRIPT-SRC 'none'; script-src 'self'",
+            "default-src 'none'; script-src 'none'; script-src 'self'; \
+                script-src-elem 'strict-dynamic' 'nonce-a'; script-src-elem 'self'",
+            "default-src 'none'; style-src 'none'; style-src 'self'; \
+                style-src-elem 'nonce-x'; style-src-elem 'self'; \
+                style-src-attr 'sha256-y'; style-src-attr 'self'",
+            "default-src 'none'; style-src-elem 'self'",
+            "default-src 'none'; style-src-attr 'self'",
+            "default-src 'none'; script-src-elem 'self'",
+            "default-src 'none'; default-src 'self'; frame-ancestors 'none'; \
+                script-src-elem 'strict-dynamic' 'nonce-abc', \
+                frame-ancestors 'self'; style-src 'self' 'nonce-1' 'sha256-xyz'; style-src 'none'",
+        ] {
+            let rewritten = rewrite_csp_header(raw).expect("expected rewritten CSP");
+            for policy in rewritten.split(',') {
+                let mut seen = std::collections::HashSet::new();
+                for dir in policy.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+                    let name = dir.split_ascii_whitespace().next().unwrap().to_ascii_lowercase();
+                    assert_ne!(name, "frame-ancestors", "leaked frame-ancestors in {rewritten:?}");
+                    assert!(
+                        seen.insert(name.clone()),
+                        "duplicate CSP3 directive {name:?} in {rewritten:?} (input: {raw:?})",
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn proxy_http_ws_sse_smuggling_and_shutdown_contracts() {
         let (smuggled, up) = (Arc::new(AtomicBool::new(false)), TcpListener::bind(("127.0.0.1", 0)).await.unwrap());
@@ -106,17 +139,46 @@ mod suite {
                     let (head, trailing) = read_head_raw(&mut sock).await;
                     let low = head.to_ascii_lowercase();
                     match head.lines().next().unwrap_or("").split(' ').nth(1).unwrap_or("/") {
+                        "/mid-chunked-html" => {
+                            let n = 3 * 1024 * 1024;
+                            let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                Transfer-Encoding: chunked\r\n\r\n";
+                            let (part, ch) = (vec![b'M'; n], format!("{n:x}\r\n"));
+                            let _ = sock.write_all(head).await;
+                            let _ = sock.write_all(b"c\r\n<html><body>\r\n").await;
+                            for _ in 0..3 {
+                                let _ = sock.write_all(ch.as_bytes()).await;
+                                let _ = sock.write_all(&part).await;
+                                let _ = sock.write_all(b"\r\n").await;
+                            }
+                            let _ = sock.write_all(b"e\r\n</body></html>\r\n0\r\n\r\n").await;
+                        }
                         "/big-chunked-html" => {
-                            let (n, h) = (3 * 1024 * 1024, b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
-                                Transfer-Encoding: chunked\r\n\r\n");
+                            let n = 11 * 1024 * 1024;
+                            let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                Transfer-Encoding: chunked\r\n\r\n";
                             let (part, ch) = (vec![b'X'; n], format!("{n:x};ext=dropme\r\n"));
-                            let _ = sock.write_all(h).await;
+                            let _ = sock.write_all(head).await;
                             for _ in 0..3 {
                                 let _ = sock.write_all(ch.as_bytes()).await;
                                 let _ = sock.write_all(&part).await;
                                 let _ = sock.write_all(b"\r\n").await;
                             }
                             let _ = sock.write_all(b"4\r\nEND!\r\n0\r\n\r\n").await;
+                        }
+                        "/big-cl-html" => {
+                            let n = 11 * 1024 * 1024;
+                            let total = n * 3 + 7;
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                Content-Length: {total}\r\n\r\n"
+                            );
+                            let part = vec![b'Y'; n];
+                            let _ = sock.write_all(head.as_bytes()).await;
+                            for _ in 0..3 {
+                                let _ = sock.write_all(&part).await;
+                            }
+                            let _ = sock.write_all(b"END_CL!").await;
                         }
                         "/max-chunk" => { let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
                             Transfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n").await; }
@@ -181,7 +243,6 @@ mod suite {
             (req("GET", "/", "Sec-Fetch-Site: none\r\nSec-Fetch-Dest: document\r\n"), "HTTP/1.1 403"),
             (req("POST", "/", ""), "HTTP/1.1 403"),
             (req("POST", "/", "Sec-Fetch-Site: cross-site\r\n"), "HTTP/1.1 403"),
-            (req("POST", "/", &format!("{orig}Content-Length: 16777217\r\n")), "HTTP/1.1 413"),
             (req("GET", "/", nav), "HTTP/1.1 200"),
             (req("GET", "/", "Referer: https://example.com/\u{4e2d}\u{6587}\u{8def}\u{5f84}\r\n"), "HTTP/1.1 200"),
             (req("GET", "/hmr", &format!("{orig}Upgrade: h2c, websocket\r\nConnection: Upgrade\r\n")), "HTTP/1.1 400"),
@@ -210,9 +271,20 @@ mod suite {
         let fast = tokio::time::timeout(Duration::from_secs(1),
             send_raw(addr, &format!("{}2\r\nhi\r\n0\r\n\r\n", req("POST", "/chunked-json", &te_ex)))).await.unwrap();
         assert!(fast.to_ascii_lowercase().contains("transfer-encoding: chunked\r\n") && fast.contains("{\"a\":123}"));
+        let mid = send_raw(addr, &req("GET", "/mid-chunked-html", "")).await;
+        let expected_tag = format!(
+            r#"<script src="{}/__alook_annotate_{}.js" defer></script></body></html>"#,
+            session.proxy_origin, session.bridge_token
+        );
+        assert!(mid.starts_with("HTTP/1.1 200 OK\r\n") && mid.len() > 9 * 1024 * 1024);
+        assert!(mid.ends_with(&expected_tag));
         let big = send_raw(addr, &req("GET", "/big-chunked-html", "")).await;
-        assert!(big.starts_with("HTTP/1.1 200 OK\r\n") && big.ends_with("END!\r\n0\r\n\r\n")
-            && big.len() > 9 * 1024 * 1024 && !big.contains("ext=dropme"));
+        assert!(big.starts_with("HTTP/1.1 200 OK\r\n") && big.ends_with("END!\r\n0\r\n\r\n"));
+        assert!(big.len() > 33 * 1024 * 1024 && !big.contains("ext=dropme"));
+        let big_cl = send_raw(addr, &req("GET", "/big-cl-html", "")).await;
+        let big_cl_len = 33 * 1024 * 1024 + 7;
+        assert!(big_cl.starts_with("HTTP/1.1 200 OK\r\n") && big_cl.ends_with("END_CL!"));
+        assert!(big_cl.to_ascii_lowercase().contains(&format!("content-length: {big_cl_len}\r\n")));
         assert!(send_raw(addr, &req("GET", "/redirect", "")).await.to_ascii_lowercase()
             .contains(&format!("location: {}/app\r\n", session.proxy_origin)));
         for (p2, st) in [("/no-content", "HTTP/1.1 204"), ("/not-modified", "HTTP/1.1 304")] {
@@ -249,7 +321,213 @@ mod suite {
     }
 
     #[tokio::test]
-    async fn preflight_cap_and_command_registration_contracts() {
+    async fn streaming_large_request_bodies_and_client_disconnect_contracts() {
+        let up = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let up_port = up.local_addr().unwrap().port();
+        let trailer_seen = Arc::new(AtomicBool::new(false));
+        let slow_started = Arc::new(tokio::sync::Notify::new());
+        let slow_closed = Arc::new(tokio::sync::Notify::new());
+        let (t_flag, s_start, s_close) = (
+            Arc::clone(&trailer_seen),
+            Arc::clone(&slow_started),
+            Arc::clone(&slow_closed),
+        );
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = up.accept().await {
+                let (t_flag, s_start, s_close) = (
+                    Arc::clone(&t_flag),
+                    Arc::clone(&s_start),
+                    Arc::clone(&s_close),
+                );
+                tokio::spawn(async move {
+                    let (head, initial) = read_head_raw(&mut sock).await;
+                    let low = head.to_ascii_lowercase();
+                    let path = head.lines().next().unwrap_or("").split(' ').nth(1).unwrap_or("/");
+                    match path {
+                        "/upload-cl" => {
+                            let cl: usize = low
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse().ok())
+                                .unwrap_or(0);
+                            let mut total = initial.len();
+                            let first = initial.first().copied();
+                            let mut last = initial.last().copied();
+                            let mut buf = vec![0u8; 64 * 1024];
+                            while total < cl {
+                                let n = sock.read(&mut buf).await.unwrap_or(0);
+                                if n == 0 {
+                                    break;
+                                }
+                                total += n;
+                                last = Some(buf[n - 1]);
+                            }
+                            let f = first.unwrap_or(b'?') as char;
+                            let l = last.unwrap_or(b'?') as char;
+                            let body = format!("cl:{cl}:{total}:{f}:{l}");
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = sock.write_all(resp.as_bytes()).await;
+                        }
+                        "/upload-chunked" => {
+                            assert!(low.contains("transfer-encoding: chunked"));
+                            let mut pending = initial;
+                            let mut total = 0usize;
+                            let mut first = None;
+                            let mut last = None;
+                            let mut tmp = vec![0u8; 64 * 1024];
+                            loop {
+                                while !pending.windows(2).any(|w| w == b"\r\n") {
+                                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                                    if n == 0 {
+                                        return;
+                                    }
+                                    pending.extend_from_slice(&tmp[..n]);
+                                }
+                                let crlf = pending.windows(2).position(|w| w == b"\r\n").unwrap();
+                                let line = String::from_utf8_lossy(&pending[..crlf]);
+                                let sz = usize::from_str_radix(line.trim(), 16).unwrap();
+                                pending.drain(..crlf + 2);
+                                if sz == 0 {
+                                    break;
+                                }
+                                let mut rem = sz;
+                                while rem > 0 {
+                                    if pending.is_empty() {
+                                        let n = sock.read(&mut tmp).await.unwrap_or(0);
+                                        if n == 0 {
+                                            return;
+                                        }
+                                        pending.extend_from_slice(&tmp[..n]);
+                                    }
+                                    let take = rem.min(pending.len());
+                                    if first.is_none() {
+                                        first = Some(pending[0]);
+                                    }
+                                    last = Some(pending[take - 1]);
+                                    pending.drain(..take);
+                                    total += take;
+                                    rem -= take;
+                                }
+                                while pending.len() < 2 {
+                                    let n = sock.read(&mut tmp).await.unwrap_or(0);
+                                    if n == 0 {
+                                        return;
+                                    }
+                                    pending.extend_from_slice(&tmp[..n]);
+                                }
+                                pending.drain(..2);
+                            }
+                            let f = first.unwrap_or(b'?') as char;
+                            let l = last.unwrap_or(b'?') as char;
+                            let body = format!("chunked:{total}:{f}:{l}");
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = sock.write_all(resp.as_bytes()).await;
+                        }
+                        "/upload-trailer-smuggle" => {
+                            let mut raw = initial;
+                            let mut tmp = [0u8; 256];
+                            while let Ok(n) = sock.read(&mut tmp).await {
+                                if n == 0 {
+                                    break;
+                                }
+                                raw.extend_from_slice(&tmp[..n]);
+                            }
+                            let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+                            if text.contains("transfer-encoding") || text.contains("0\r\n") {
+                                t_flag.store(true, Ordering::SeqCst);
+                            }
+                        }
+                        "/slow-upstream" => {
+                            s_start.notify_one();
+                            let mut tmp = [0u8; 16];
+                            let _ = sock.read(&mut tmp).await;
+                            s_close.notify_one();
+                        }
+                        _ => {}
+                    }
+                });
+            }
+        });
+
+        let state = LocalPreviewProxyState::new();
+        let session = open_proxy(&state, &format!("http://localhost:{up_port}/")).await.unwrap();
+        let p = Url::parse(&session.proxy_url).unwrap().port().unwrap();
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, p));
+        let total = 17 * 1024 * 1024 + 37;
+        let chunk = vec![b'M'; 256 * 1024];
+
+        let mut cl_sock = TcpStream::connect(addr).await.unwrap();
+        let cl_head = format!(
+            "POST /upload-cl HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\
+            Origin: http://127.0.0.1:{p}\r\nContent-Length: {total}\r\n\r\n"
+        );
+        cl_sock.write_all(cl_head.as_bytes()).await.unwrap();
+        cl_sock.write_all(b"A").await.unwrap();
+        let mut rem = total - 2;
+        while rem > 0 {
+            let take = rem.min(chunk.len());
+            cl_sock.write_all(&chunk[..take]).await.unwrap();
+            rem -= take;
+        }
+        cl_sock.write_all(b"Z").await.unwrap();
+        cl_sock.flush().await.unwrap();
+        let mut cl_resp = Vec::new();
+        cl_sock.read_to_end(&mut cl_resp).await.unwrap();
+        let cl_text = String::from_utf8_lossy(&cl_resp);
+        assert!(cl_text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(cl_text.ends_with(&format!("cl:{total}:{total}:A:Z")));
+
+        let mut ch_sock = TcpStream::connect(addr).await.unwrap();
+        let ch_head = format!(
+            "POST /upload-chunked HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\
+            Origin: http://127.0.0.1:{p}\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        ch_sock.write_all(ch_head.as_bytes()).await.unwrap();
+        ch_sock.write_all(b"1\r\nB\r\n").await.unwrap();
+        let mut rem = total - 2;
+        while rem > 0 {
+            let take = rem.min(chunk.len());
+            let hdr = format!("{take:x}\r\n");
+            ch_sock.write_all(hdr.as_bytes()).await.unwrap();
+            ch_sock.write_all(&chunk[..take]).await.unwrap();
+            ch_sock.write_all(b"\r\n").await.unwrap();
+            rem -= take;
+        }
+        ch_sock.write_all(b"1\r\nY\r\n0\r\n\r\n").await.unwrap();
+        ch_sock.flush().await.unwrap();
+        let mut ch_resp = Vec::new();
+        ch_sock.read_to_end(&mut ch_resp).await.unwrap();
+        let ch_text = String::from_utf8_lossy(&ch_resp);
+        assert!(ch_text.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(ch_text.ends_with(&format!("chunked:{total}:B:Y")));
+
+        let smuggle = format!(
+            "POST /upload-trailer-smuggle HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\
+            Origin: http://127.0.0.1:{p}\r\nTransfer-Encoding: chunked\r\n\r\n\
+            2\r\nhi\r\n0\r\nTransfer-Encoding: chunked\r\n\r\n"
+        );
+        let smuggle_resp = send_raw(addr, &smuggle).await;
+        assert!(smuggle_resp.starts_with("HTTP/1.1 400"));
+        assert!(!trailer_seen.load(Ordering::SeqCst));
+
+        let mut slow_client = TcpStream::connect(addr).await.unwrap();
+        let slow_req = format!("GET /slow-upstream HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n");
+        slow_client.write_all(slow_req.as_bytes()).await.unwrap();
+        slow_client.flush().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), slow_started.notified()).await.unwrap();
+        drop(slow_client);
+        tokio::time::timeout(Duration::from_secs(2), slow_closed.notified()).await.unwrap();
+        state.close_all_sessions();
+    }
+
+    #[tokio::test]
+    async fn preflight_unbounded_sessions_and_command_registration_contracts() {
         let state = LocalPreviewProxyState::new();
         let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let dead = closed.local_addr().unwrap().port();
@@ -257,13 +535,40 @@ mod suite {
         assert!(open_proxy(&state, &format!("http://127.0.0.1:{dead}")).await.is_err());
         let live = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let url = format!("http://127.0.0.1:{}", live.local_addr().unwrap().port());
-        tokio::spawn(async move { while live.accept().await.is_ok() {} });
-        let mut ids = Vec::new();
-        for _ in 0..MAX_ACTIVE_SESSIONS { ids.push(open_proxy(&state, &url).await.unwrap().session_id); }
-        assert!(open_proxy(&state, &url).await.unwrap_err().contains("max 4"));
-        state.close_session(&ids[0]);
-        assert!(open_proxy(&state, &url).await.is_ok());
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = live.accept().await {
+                tokio::spawn(async move {
+                    let _ = read_head_raw(&mut sock).await;
+                    let body = "<html><body>panel-ok</body></html>";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                        Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+        let mut sessions = Vec::new();
+        for _ in 0..6 {
+            sessions.push(open_proxy(&state, &url).await.unwrap());
+        }
+        assert!(open_proxy(&state, &sessions[0].proxy_url).await.unwrap_err().contains("proxy port"));
+        for s in &sessions {
+            let p = Url::parse(&s.proxy_url).unwrap().port().unwrap();
+            let req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{p}\r\n\r\n");
+            let resp = send_raw(SocketAddr::from((Ipv4Addr::LOCALHOST, p)), &req).await;
+            assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(resp.contains(&s.bridge_token));
+        }
+        state.close_session(&sessions[0].session_id);
+        let kept = &sessions[5];
+        let kept_port = Url::parse(&kept.proxy_url).unwrap().port().unwrap();
+        let kept_req = format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{kept_port}\r\n\r\n");
+        let kept_resp = send_raw(SocketAddr::from((Ipv4Addr::LOCALHOST, kept_port)), &kept_req).await;
+        assert!(kept_resp.starts_with("HTTP/1.1 200 OK\r\n") && kept_resp.contains(&kept.bridge_token));
         state.close_all_sessions();
+        assert!(!state.is_active_proxy_url(&Url::parse(&kept.proxy_url).unwrap()));
         for cmd in ["local_preview_open", "local_preview_close"] {
             assert!(include_str!("../permissions/desktop-commands.toml").contains(&format!("\"{cmd}\"")));
             assert!(include_str!("../build.rs").contains(&format!("\"{cmd}\"")));

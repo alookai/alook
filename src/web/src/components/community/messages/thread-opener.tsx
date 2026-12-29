@@ -91,6 +91,10 @@ export function ThreadOpener({
 
   const openerMsgId = msg?.id
   const openerMsgSeq = msg?.seq
+  const openerAuthorId = msg?.authorId
+  const openerAuthorName = msg?.authorId
+    ? (authorProfile?.name ?? msg.authorName ?? "Deleted user")
+    : (msg?.authorName ?? "Deleted user")
   const handleQuoteBlock = useCallback(
     (block: BlockQuotePayload) => {
       if (openerMsgId) onQuoteBlock?.(openerMsgId, block, openerMsgSeq)
@@ -102,8 +106,10 @@ export function ThreadOpener({
     ...(openerMsgId ? { messageId: openerMsgId } : {}),
     ...(typeof openerMsgSeq === "number" ? { messageSeq: openerMsgSeq } : {}),
     ...(parentChannelId ? { channelId: parentChannelId } : {}),
+    ...(openerAuthorId ? { authorId: openerAuthorId } : {}),
+    ...(openerAuthorName ? { authorName: openerAuthorName } : {}),
     ...(onQuoteBlock && openerMsgId ? { onQuoteBlock: handleQuoteBlock } : {}),
-  }), [handleQuoteBlock, onQuoteBlock, openerMsgId, openerMsgSeq, parentChannelId])
+  }), [handleQuoteBlock, onQuoteBlock, openerAuthorId, openerAuthorName, openerMsgId, openerMsgSeq, parentChannelId])
 
   if (isLoading && !msg) return <ThreadOpenerSkeleton />
 
@@ -187,8 +193,8 @@ export function ThreadOpener({
             timestampProps={{ dateTime: msg.createdAt }}
           />
 
-          {visibleContent && (
-            <MessageBlockActionsContext value={blockActions}>
+          <MessageBlockActionsContext value={blockActions}>
+            {visibleContent && (
               <MessageBody
                 key={msg.id}
                 messageId={msg.id}
@@ -198,34 +204,34 @@ export function ThreadOpener({
                 onOpenProfile={onOpenProfile}
                 perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
               />
-            </MessageBlockActionsContext>
-          )}
+            )}
 
-          {msg.attachments && msg.attachments.length > 0 && (
-            <div className="flex flex-col gap-2">
-              {msg.attachments.map((a, i) => {
-                if (a.id && embeddedPreviewIds.has(a.id)) return null
-                if (a.kind === "image") {
-                  return (
-                    <MessageImageAttachment
-                      key={`${msg.id}:${i}`}
-                      testId={tid.threadOpenerImage(i)}
-                      attachment={a}
-                      onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
-                        key: `${msg.id}:${i}`,
-                        originalUrl: a.url,
-                        thumbnailUrl: a.thumbnailUrl,
-                        name: a.name,
-                        width: a.width,
-                        height: a.height,
-                      }, [msg])))}
-                    />
-                  )
-                }
-                return <AttachmentCard key={i} attachment={a} onPreview={onPreviewAttachment} />
-              })}
-            </div>
-          )}
+            {msg.attachments && msg.attachments.length > 0 && (
+              <div className="flex flex-col gap-2">
+                {msg.attachments.map((a, i) => {
+                  if (a.id && embeddedPreviewIds.has(a.id)) return null
+                  if (a.kind === "image") {
+                    return (
+                      <MessageImageAttachment
+                        key={`${msg.id}:${i}`}
+                        testId={tid.threadOpenerImage(i)}
+                        attachment={a}
+                        onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
+                          key: `${msg.id}:${i}`,
+                          originalUrl: a.url,
+                          thumbnailUrl: a.thumbnailUrl,
+                          name: a.name,
+                          width: a.width,
+                          height: a.height,
+                        }, [msg])))}
+                      />
+                    )
+                  }
+                  return <AttachmentCard key={i} attachment={a} onPreview={onPreviewAttachment} />
+                })}
+              </div>
+            )}
+          </MessageBlockActionsContext>
 
           {msg.reactions && msg.reactions.length > 0 && (
             <div>

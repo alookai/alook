@@ -14,6 +14,8 @@ export type MessageBlockActionsContextValue =
       messageId?: string
       messageSeq?: number
       channelId?: string
+      authorId?: string
+      authorName?: string
       onQuoteBlock?: (payload: BlockQuotePayload) => void
     }
 
@@ -27,6 +29,8 @@ export function useMessageBlockActions(): {
   messageId?: string
   messageSeq?: number
   channelId?: string
+  authorId?: string
+  authorName?: string
   onQuoteBlock?: (payload: BlockQuotePayload) => void
 } {
   const value = useContext(MessageBlockActionsContext)

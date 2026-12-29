@@ -31,12 +31,14 @@ import { PrivacyStatusBanner } from "./bot-privacy-panel-shell"
 function TriggerRowMenu({
   trigger,
   disabled,
+  runNowDisabled = false,
   hoverCapable,
   onRunNow,
   onRequestDelete,
 }: {
   trigger: LocalTriggerSummary
   disabled: boolean
+  runNowDisabled?: boolean
   hoverCapable: boolean
   onRunNow?: (id: string) => void
   onRequestDelete: (id: string) => void
@@ -67,7 +69,7 @@ function TriggerRowMenu({
         {onRunNow ? (
           <DropdownMenuItem
             className="whitespace-nowrap"
-            disabled={trigger.inFlight}
+            disabled={trigger.inFlight || runNowDisabled}
             onClick={() => onRunNow(trigger.id)}
           >
             <Play className="size-4" />
@@ -93,6 +95,7 @@ export function BotLocalTriggersList({
   botName,
   triggers,
   pending,
+  botInactive = false,
   unavailable,
   machineOffline = false,
   reconnectAction,
@@ -106,6 +109,7 @@ export function BotLocalTriggersList({
   botName: string
   triggers: readonly LocalTriggerSummary[]
   pending: boolean
+  botInactive?: boolean
   unavailable?: string
   machineOffline?: boolean
   reconnectAction?: ReactNode
@@ -125,6 +129,9 @@ export function BotLocalTriggersList({
   return (
     <div className="flex flex-col gap-4" data-testid="local-triggers-list" aria-busy={pending}>
       {unavailable ? <PrivacyStatusBanner message={unavailable} action={reconnectAction} /> : null}
+      {botInactive && !unavailable ? (
+        <PrivacyStatusBanner message={m.community_bots_local_triggers_error_bot_inactive()} />
+      ) : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
 
       {triggers.length === 0 ? (
@@ -201,7 +208,7 @@ export function BotLocalTriggersList({
                     <div className="flex size-11 items-center justify-center">
                       <Switch
                         checked={active}
-                        disabled={disabled}
+                        disabled={disabled || (botInactive && !active)}
                         onCheckedChange={(enabled) => onSetEnabled(trigger.id, enabled)}
                         aria-label={m.community_bots_local_triggers_switch_label({ name: trigger.name })}
                         aria-describedby={bodyCopy ? `local-trigger-description-${trigger.id}` : undefined}
@@ -211,6 +218,7 @@ export function BotLocalTriggersList({
                     <TriggerRowMenu
                       trigger={trigger}
                       disabled={disabled}
+                      runNowDisabled={botInactive}
                       hoverCapable={hoverCapable}
                       onRunNow={onRunNow}
                       onRequestDelete={setDeletingId}

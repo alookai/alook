@@ -190,6 +190,7 @@ export function useHtmlPreviewBridge({
   const sandboxFallbackTriggeredRef = useRef(false)
   const shellFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearLoadTimersRef = useRef<(() => void) | null>(null)
+  const failSandboxRef = useRef<(() => void) | null>(null)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
   const warmOnLoadRef = useRef(warmOnLoad)
   const annotateRef = useRef({
@@ -279,7 +280,11 @@ export function useHtmlPreviewBridge({
     if (sandboxFallbackTriggeredRef.current || shellReadyRef.current || readyRef.current) return
     sandboxFallbackTriggeredRef.current = true
     clearShellFallbackTimer()
-    latestRef.current.onSandboxUnavailable?.()
+    if (latestRef.current.onSandboxUnavailable) {
+      latestRef.current.onSandboxUnavailable()
+      return
+    }
+    failSandboxRef.current?.()
   }, [clearShellFallbackTimer])
 
   const trySendRenderHtml = useCallback(() => {
@@ -364,16 +369,19 @@ export function useHtmlPreviewBridge({
       const target = frameRef.current ?? lastFrame
       if (target) latestRef.current.onSelectionClear?.(target)
     }
-    const timeout = setTimeout(() => {
-      if (!readyRef.current) {
-        timedOut = true
-        clearWarmSpinnerTimer()
-        clearRevealFallback()
-        clearHostedSelection()
-        latestRef.current.onError?.()
-        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
-      }
-    }, 15_000)
+    const markError = (force = false) => {
+      if ((!force && readyRef.current) || timedOut) return
+      timedOut = true
+      clearTimeout(timeout)
+      clearWarmSpinnerTimer()
+      clearRevealFallback()
+      clearShellFallbackTimer()
+      clearHostedSelection()
+      latestRef.current.onError?.()
+      setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
+    }
+    failSandboxRef.current = markError
+    const timeout = setTimeout(() => markError(), 15_000)
     if (skipReadyTimeout) clearTimeout(timeout)
     clearLoadTimersRef.current = () => {
       clearTimeout(timeout)
@@ -401,14 +409,7 @@ export function useHtmlPreviewBridge({
         return
       }
       if (sandboxMode && data.type === "alook-html-render-error") {
-        timedOut = true
-        clearTimeout(timeout)
-        clearWarmSpinnerTimer()
-        clearRevealFallback()
-        clearShellFallbackTimer()
-        clearHostedSelection()
-        latestRef.current.onError?.()
-        setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
+        markError(true)
         return
       }
       if (data.type === "alook-html-theme-request") {
@@ -515,7 +516,7 @@ export function useHtmlPreviewBridge({
           ann.onAnnotateEscape?.()
         }
       }
-      if (data.type === "alook-html-selection" && readyRef.current) {
+      if (data.type === "alook-html-selection" && readyRef.current && !ann.annotating) {
         const parsed = parseHtmlPreviewSelectionPayload(data)
         const frame = frameRef.current
         if (parsed && frame) {
@@ -540,6 +541,7 @@ export function useHtmlPreviewBridge({
       shellReadyRef.current = false
       renderHtmlSentRef.current = false
       sandboxFallbackTriggeredRef.current = false
+      failSandboxRef.current = null
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
       clearWarmSpinnerTimer()
@@ -611,8 +613,9 @@ export function useHtmlPreviewBridge({
   }, [active, resolvedTheme, themeRevisionKey, fontSheet, expectedOrigin, postTheme])
 
   useEffect(() => {
+    if (annotating && frameRef.current) latestRef.current.onSelectionClear?.(frameRef.current)
     if (active && frameListeningRef.current) postToFrame({ type: "alook-html-annotate-mode", enabled: annotating })
-  }, [active, annotating, postToFrame])
+  }, [active, annotating, frameRef, postToFrame])
 
   useEffect(() => {
     if (!active || !frameListeningRef.current || activePinId === undefined) return
@@ -672,11 +675,9 @@ export type LocalPreviewSession = {
 type LocalPreviewState = {
   status: "idle" | "loading" | "ready" | "error"
   session: LocalPreviewSession | null
-  errorKind: "limit" | "unreachable" | null
 }
-const SESSION_LIMIT_RE = /max\s+\d+|too many|session limit/i
-const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null, errorKind: null }
-const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null, errorKind: null }
+const IDLE_LOCAL: LocalPreviewState = { status: "idle", session: null }
+const LOADING_LOCAL: LocalPreviewState = { status: "loading", session: null }
 const closeLocal = (sessionId: string) =>
   void tauriInvoke<void>("local_preview_close", { sessionId }).catch(() => undefined)
 
@@ -703,7 +704,7 @@ export function useLocalPreviewSession(
         if (cancelled) return closeLocal(session.sessionId)
         activeSessionId = session.sessionId
         track("ok")
-        setSettled({ key: requestKey, state: { status: "ready", session, errorKind: null } })
+        setSettled({ key: requestKey, state: { status: "ready", session } })
       },
       (error: unknown) => {
         if (cancelled) return
@@ -712,10 +713,8 @@ export function useLocalPreviewSession(
           onUnsupportedRef.current()
           return
         }
-        const msg = typeof error === "string" ? error : error instanceof Error ? error.message : ""
-        const errorKind = SESSION_LIMIT_RE.test(msg) ? "limit" : "unreachable"
-        track("error", errorKind === "limit" ? "session_limit" : "open_failed")
-        setSettled({ key: requestKey, state: { status: "error", session: null, errorKind } })
+        track("error", "open_failed")
+        setSettled({ key: requestKey, state: { status: "error", session: null } })
       },
     )
     return () => {

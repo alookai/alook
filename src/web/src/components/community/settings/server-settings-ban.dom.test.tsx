@@ -108,4 +108,28 @@ describe("SettingsMembers Ban / Unban UI", () => {
     expect(screen.queryByTestId(tid.serverBansTab)).toBeNull()
     expect(screen.queryByTestId(tid.serverMemberActions("u_owner"))).toBeNull()
   })
+
+  it("shows contracted error copy and Retry when banned users fail to load", async () => {
+    const user = userEvent.setup()
+    const onRetryBans = vi.fn()
+
+    renderCommunity(
+      <SettingsMembers
+        known
+        members={members}
+        currentUserId="u_owner"
+        myRole="owner"
+        onBanMember={vi.fn()}
+        bans={[]}
+        bansFailed
+        bansError={new Error("raw bans error")}
+        onRetryBans={onRetryBans}
+      />,
+    )
+
+    await user.click(screen.getByTestId(tid.serverBansTab))
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load banned users.")
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(onRetryBans).toHaveBeenCalledOnce()
+  })
 })

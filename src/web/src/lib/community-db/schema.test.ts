@@ -139,6 +139,25 @@ describe("canonical full resource admission", () => {
       afterIncludeRefs,
     )
     expect(resetTheme.theme).toBeNull()
+
+    const partnered = canonicalServerRow({
+      ...serverResourceFixture({ id: themed.id, name: "Holiday HQ" }),
+      badge: "partner",
+    })
+    expect(partnered.badge).toBe("partner")
+    const afterPartialOmitBadge = canonicalServerRow(
+      serverResourceFixture({ id: themed.id, name: "Holiday HQ" }),
+      partnered,
+    )
+    expect(afterPartialOmitBadge.badge).toBe("partner")
+    const clearedBadge = canonicalServerRow(
+      { ...serverResourceFixture({ id: themed.id, name: "Holiday HQ" }), badge: null },
+      afterPartialOmitBadge,
+    )
+    expect(clearedBadge.badge).toBeNull()
+    expect(
+      serverSchema.safeParse({ ...serverResourceFixture(), badge: "verified" }).success,
+    ).toBe(false)
   })
   it("requires profile identity facts and accepts actual nullable fields without markers", () => {
     const profile = { id: "author", name: "Author", discriminator: "0042", avatar: null, avatarVersion: 0 }

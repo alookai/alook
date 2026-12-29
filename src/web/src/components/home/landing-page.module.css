@@ -393,10 +393,13 @@ main.page:global(.landing) > :nth-child(n + 5):not(:global(#value), :global(#pro
 }
 
 .galleryFrame {
+  --gallery-frame-radius: calc(var(--radius-lg) - 1px);
+  --motion-shell-border-width: 0;
+
   overflow: hidden;
   border: 1px solid var(--landing-border);
   border-radius: var(--radius-lg);
-  background: var(--background);
+  background: transparent;
   box-shadow: var(--shadow-md);
 }
 

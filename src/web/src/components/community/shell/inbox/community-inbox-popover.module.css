@@ -72,44 +72,46 @@
 }
 
 .cardHalo {
+  --h-t: color-mix(in oklab, var(--background) 84%, rgb(198 182 154));
+  --h-g: rgb(46 34 20 / 0.06);
+  --h-0: 86%;
+  --h-1: 58%;
+  --h-2: 24%;
+  --h-3: 6%;
   position: absolute;
-  inset: -34px -34px -26px -34px;
+  inset: -44px -40px -32px -40px;
   z-index: -1;
   pointer-events: none;
-  transform: translateZ(0);
-  will-change: opacity;
-  background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
-  backdrop-filter: blur(12px) saturate(92%);
-  mask-image: radial-gradient(
-    50% 48% at 50% 50%,
-    black 48%,
-    rgb(0 0 0 / 0.52) 70%,
-    rgb(0 0 0 / 0.14) 87%,
-    transparent 100%
-  );
+  background:
+    radial-gradient(42% 40% at 48% 50%, var(--h-g), transparent 86%),
+    radial-gradient(
+      49% 48% at 50% 51%,
+      color-mix(in oklab, var(--h-t) var(--h-0), transparent) 0% 52%,
+      color-mix(in oklab, var(--h-t) var(--h-1), transparent) 66%,
+      color-mix(in oklab, var(--h-t) var(--h-2), transparent) 81%,
+      color-mix(in oklab, var(--h-t) var(--h-3), transparent) 92%,
+      transparent 100%
+    );
 }
 
 :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo {
-  animation: alook-fade-in 140ms ease-out 140ms backwards;
+  animation: alook-fade-in 160ms ease-out 40ms backwards;
 }
 
 @media (min-width: 640px) {
   .cardHalo {
-    inset: -38px -42px -28px -46px;
-    backdrop-filter: blur(18px) saturate(92%);
-    mask-image: radial-gradient(
-      49% 48% at 49% 50%,
-      black 46%,
-      rgb(0 0 0 / 0.5) 68%,
-      rgb(0 0 0 / 0.14) 86%,
-      transparent 100%
-    );
+    inset: -64px -76px -44px -64px;
   }
 }
 
 :global(.dark) .cardHalo,
 :global([data-theme-mode="dark"]) .cardHalo {
-  background: rgb(0 0 0 / 0.52);
+  --h-t: rgb(4 4 6);
+  --h-g: transparent;
+  --h-0: 91%;
+  --h-1: 67%;
+  --h-2: 32%;
+  --h-3: 9%;
 }
 
 .mobileInboxSlot {
@@ -850,7 +852,6 @@
   pointer-events: none;
   opacity: 0;
   transform: translate3d(-44%, 0, 0);
-  will-change: transform, opacity;
   background-image: linear-gradient(
     108deg,
     transparent 24%,
@@ -962,9 +963,46 @@
     opacity 220ms ease-out;
 }
 
-/* Seamless matte body placeholder (continuous with parent .deckCardRear surface, 0 divider seams) */
+@media (prefers-reduced-motion: no-preference) {
+  .deckViewport:is(
+    [data-deck-phase="dragging"],
+    [data-deck-commit="next"],
+    [data-deck-commit="prev"]
+  ) .deckSlot:is([data-deck-slot="1"], [data-deck-slot="-1"]) .deckCardRear::after {
+    will-change: transform, opacity;
+  }
+}
+
+/* Matte rear body with pure-CSS soft message silhouettes (0 blur, 0 animation, 0 dividers) */
 .deckCardFrostedBody {
   pointer-events: none;
+  --r-i: rgb(72 60 44 / 0.16);
+  --r-is: rgb(72 60 44 / 0.11);
+  --r-w: rgb(198 134 86 / 0.34);
+  --r-c: rgb(88 128 182 / 0.32);
+  --r-s: rgb(92 152 124 / 0.32);
+}
+
+:global(.dark) .deckCardFrostedBody,
+:global([data-theme-mode="dark"]) .deckCardFrostedBody {
+  --r-i: rgb(235 230 222 / 0.16);
+  --r-is: rgb(235 230 222 / 0.1);
+  --r-w: rgb(224 148 102 / 0.32);
+  --r-c: rgb(118 156 232 / 0.32);
+  --r-s: rgb(104 188 150 / 0.3);
+}
+
+.rearSilhouetteAvatar {
+  background: radial-gradient(
+    circle,
+    var(--r-at) 0% 44%,
+    color-mix(in oklab, var(--r-at) 42%, transparent) 72%,
+    transparent
+  );
+}
+
+.rearSilhouetteBar {
+  background: linear-gradient(transparent, var(--r-bi, var(--r-is)) 33% 67%, transparent);
 }
 
 .deckCardRearFooter {

@@ -48,8 +48,14 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
     ).then(async (response) => {
       origin.assert(token)
       const result = RuntimeModelDiscoveryResultSchema.safeParse(response.result)
-      if (response.requestId !== requestId || response.machineId !== machineId || response.backendId !== runtimeId || !result.success
-        || !["cached_report", "fresh_discovery"].includes(response.source) || !Number.isFinite(Date.parse(response.observedAt))) throw new Error("Could not load models.")
+      if (
+        response.requestId !== requestId || response.machineId !== machineId
+        || response.backendId !== runtimeId || !result.success
+        || !["cached_report", "fresh_discovery"].includes(response.source)
+        || !Number.isFinite(Date.parse(response.observedAt))
+      ) {
+        throw new Error("Couldn't load models.")
+      }
       await handleRuntimeModels({ type: "community:runtime.models", requestId, machineId, runtimeId, result: result.data }, { queryClient }, "http")
     }).catch((error: unknown) => {
       if (isAbortError(error)) return
@@ -59,7 +65,7 @@ export function useRuntimeModels(machineId: string, runtimeId: string, options?:
           ? "Update Alook on this machine to see available models."
           : isApiErrorCode(error, "MACHINE_OFFLINE")
             ? "This machine is offline."
-            : error instanceof Error ? error.message : "Could not load models."
+            : error instanceof Error ? error.message : "Couldn't load models."
       finishError(requestId, message)
     })
   }, [finishError, machineId, origin, queryClient, queryKey, runtimeId])
