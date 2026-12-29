@@ -1,4 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+
+const modeMocks = vi.hoisted(() => ({
+  isMobile: vi.fn(() => false),
+  tauriInvoke: vi.fn(),
+}))
+
+vi.mock("@alook/shared/mode", () => ({
+  isMobile: modeMocks.isMobile,
+  tauriInvoke: modeMocks.tauriInvoke,
+}))
+
 import {
   buildMobileAppTrampolineUrl,
   claimMobileHandoff,
@@ -9,8 +20,10 @@ import {
   exchangeMobileHandoff,
   formatSixDigitCode,
   getMobileHandoffStatus,
+  listenNativeMobileHandoff,
   MOBILE_STORE_URLS,
   parseMobileHandoffFragment,
+  takeNativeMobileHandoffToken,
 } from "./mobile-handoff-client"
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -147,5 +160,57 @@ describe("mobile-handoff-client", () => {
 
     fetchMock.mockRejectedValueOnce(new DOMException("aborted", "AbortError"))
     await expect(createMobileHandoff()).rejects.toThrow("aborted")
+  })
+
+  it("reads and listens for native mobile handoff tokens only on native mobile", async () => {
+    modeMocks.isMobile.mockReturnValue(false)
+    modeMocks.tauriInvoke.mockReset()
+    expect(await takeNativeMobileHandoffToken()).toBeNull()
+    const noopStop = await listenNativeMobileHandoff(vi.fn())
+    noopStop()
+    expect(modeMocks.tauriInvoke).not.toHaveBeenCalled()
+
+    modeMocks.isMobile.mockReturnValue(true)
+    const token = "native_token_" + "a".repeat(32)
+    modeMocks.tauriInvoke.mockResolvedValueOnce(token)
+    expect(await takeNativeMobileHandoffToken()).toBe(token)
+    expect(modeMocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_take_token")
+
+    modeMocks.tauriInvoke.mockResolvedValueOnce("too_short")
+    expect(await takeNativeMobileHandoffToken()).toBeNull()
+
+    modeMocks.tauriInvoke.mockResolvedValueOnce(null)
+    expect(await takeNativeMobileHandoffToken()).toBeNull()
+
+    modeMocks.tauriInvoke.mockRejectedValueOnce(new Error("untrusted_caller"))
+    expect(await takeNativeMobileHandoffToken()).toBeNull()
+
+    vi.stubGlobal("window", {})
+    const noChannelStop = await listenNativeMobileHandoff(vi.fn())
+    noChannelStop()
+
+    class FakeChannel {
+      onmessage: (payload?: unknown) => void = () => {}
+    }
+    vi.stubGlobal("window", { __TAURI__: { core: { Channel: FakeChannel } } })
+
+    modeMocks.tauriInvoke.mockRejectedValueOnce(new Error("listener_unavailable"))
+    const failedStop = await listenNativeMobileHandoff(vi.fn())
+    failedStop()
+
+    const onPending = vi.fn()
+    modeMocks.tauriInvoke.mockResolvedValueOnce(42)
+    modeMocks.tauriInvoke.mockResolvedValueOnce(undefined)
+    const stop = await listenNativeMobileHandoff(onPending)
+    const listenCall = modeMocks.tauriInvoke.mock.calls.findLast(([cmd]) => cmd === "mobile_handoff_listen")
+    expect(listenCall?.[1]).toEqual({ channel: expect.any(FakeChannel) })
+    const createdChannel = (listenCall?.[1] as { channel: FakeChannel }).channel
+    createdChannel.onmessage()
+    expect(onPending).toHaveBeenCalledTimes(1)
+
+    stop()
+    expect(modeMocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_unlisten", {
+      registrationId: 42,
+    })
   })
 })

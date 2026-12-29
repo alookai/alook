@@ -69,6 +69,7 @@ targets:
       properties:
         com.apple.developer.associated-domains:
           - applinks:auth.alook.ai
+          - applinks:alook.ai
           - webcredentials:auth.alook.ai
         com.apple.security.application-groups:
           - group.ai.alook.ios

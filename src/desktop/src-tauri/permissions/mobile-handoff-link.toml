@@ -1,0 +1,8 @@
+[[permission]]
+identifier = "mobile-handoff-link"
+description = "Native mobile QR sign-in handoff intake bridge for the trusted main WebView"
+commands.allow = [
+  "mobile_handoff_listen",
+  "mobile_handoff_unlisten",
+  "mobile_handoff_take_token",
+]

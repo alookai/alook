@@ -9,6 +9,7 @@ const verifier = resolve(import.meta.dirname, "verify-ios-unsigned-build.py")
 const validEntitlements = {
   "com.apple.developer.associated-domains": [
     "applinks:auth.alook.ai",
+    "applinks:alook.ai",
     "webcredentials:auth.alook.ai",
   ],
   "com.apple.security.application-groups": ["group.ai.alook.ios"],
@@ -203,6 +204,20 @@ describe("verify-ios-unsigned-build.py", () => {
     expect(result.status).not.toBe(0)
     expect(result.stderr).toContain("Actual entitlements:")
     expect(result.stderr).toContain('"com.apple.developer.associated-domains": ["applinks:auth.alook.ai"]')
+
+    const missingAlookAppLinks = runVerifier(
+      {
+        ...validEntitlements,
+        "com.apple.developer.associated-domains": [
+          "applinks:auth.alook.ai",
+          "webcredentials:auth.alook.ai",
+        ],
+      },
+      validSourceInfo,
+      validPackagedInfo,
+    )
+    expect(missingAlookAppLinks.status).not.toBe(0)
+    expect(missingAlookAppLinks.stderr).toContain("Actual entitlements:")
   })
 
   it("fails when a plugin overwrites CFBundleURLName in source or packaged Info.plist", () => {
