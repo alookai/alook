@@ -254,10 +254,8 @@ export function useAlookDocEditor({
     setSlashIndex(0)
   }, [])
 
-  const editor = useEditor({
-    immediatelyRender: false,
-    injectCSS: false,
-    extensions: [
+  const extensions = useMemo(
+    () => [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         link: {
@@ -275,11 +273,32 @@ export function useAlookDocEditor({
       DocImage,
       DocPlaceholder,
     ],
-    content: initialContent,
-    editorProps: {
+    [],
+  )
+
+  const syncAfterDocEdit = useCallback((current: Editor) => {
+    if (!dirtyReportedRef.current) {
+      dirtyReportedRef.current = true
+      stateRef.current.onDirtyChange(true)
+    }
+    const nextSlash = detectSlashTrigger(current, articleRef.current)
+    setSlash(nextSlash)
+    setSlashIndex(0)
+  }, [articleRef])
+
+  const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
+    () => ({
       attributes: {
         "aria-label": "Document body",
         spellcheck: "true",
+      },
+      handleDOMEvents: {
+        keydown: (view, event) => Boolean(event.isComposing || view.composing),
+        compositionend: () => {
+          const current = stateRef.current.editor
+          if (current && !current.isDestroyed) syncAfterDocEdit(current)
+          return false
+        },
       },
       handleKeyDown: (_view, event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -316,17 +335,22 @@ export function useAlookDocEditor({
         }
         return false
       },
-    },
+    }),
+    [executeSlashItem, syncAfterDocEdit],
+  )
+
+  const editor = useEditor({
+    immediatelyRender: false,
+    injectCSS: false,
+    extensions,
+    content: initialContent,
+    editorProps,
     onUpdate: ({ editor: current }) => {
-      if (!dirtyReportedRef.current) {
-        dirtyReportedRef.current = true
-        stateRef.current.onDirtyChange(true)
-      }
-      const nextSlash = detectSlashTrigger(current, articleRef.current)
-      setSlash(nextSlash)
-      setSlashIndex(0)
+      if (current.view?.composing) return
+      syncAfterDocEdit(current)
     },
     onSelectionUpdate: ({ editor: current }) => {
+      if (current.view?.composing) return
       const nextSlash = detectSlashTrigger(current, articleRef.current)
       setSlash(nextSlash)
       if (!nextSlash) setSlashIndex(0)

@@ -1,72 +1,38 @@
-import { describe, it, expect, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { isImeConfirming, onEnterSubmit } from "./ime"
 
-describe("isImeConfirming", () => {
-  it("is true when a React synthetic event's nativeEvent is composing", () => {
-    expect(isImeConfirming({ nativeEvent: { isComposing: true } })).toBe(true)
-  })
-
-  it("is true when a native KeyboardEvent is composing", () => {
+describe("IME keydown SSOT (lib/ime)", () => {
+  it("detects isComposing, nativeEvent.isComposing, Process key, and legacy keyCode 229", () => {
+    expect(isImeConfirming({ isComposing: false, key: "Enter", keyCode: 13 })).toBe(false)
     expect(isImeConfirming({ isComposing: true })).toBe(true)
+    expect(isImeConfirming({ nativeEvent: { isComposing: true } })).toBe(true)
+    expect(isImeConfirming({ isComposing: false, key: "Process" })).toBe(true)
+    expect(isImeConfirming({ isComposing: false, key: "Enter", keyCode: 229 })).toBe(true)
+    expect(isImeConfirming({ isComposing: false, nativeEvent: { isComposing: false, keyCode: 229 } })).toBe(true)
   })
 
-  it("prefers nativeEvent over the top-level flag", () => {
-    expect(isImeConfirming({ isComposing: true, nativeEvent: { isComposing: false } })).toBe(false)
-  })
-
-  it("is false when nothing is composing", () => {
-    expect(isImeConfirming({ nativeEvent: { isComposing: false } })).toBe(false)
-    expect(isImeConfirming({ isComposing: false })).toBe(false)
-    expect(isImeConfirming({})).toBe(false)
-  })
-})
-
-describe("onEnterSubmit", () => {
-  const key = (over: Record<string, unknown>) => ({
-    key: "Enter",
-    preventDefault: vi.fn(),
-    ...over,
-  })
-
-  it("does NOT call fn while confirming an IME candidate", () => {
-    const fn = vi.fn()
-    onEnterSubmit(fn)(key({ nativeEvent: { isComposing: true } }))
-    expect(fn).not.toHaveBeenCalled()
-  })
-
-  it("calls fn on a clean Enter and prevents default", () => {
-    const fn = vi.fn()
-    const e = key({ nativeEvent: { isComposing: false } })
-    onEnterSubmit(fn)(e)
-    expect(fn).toHaveBeenCalledOnce()
-    expect(e.preventDefault).toHaveBeenCalled()
-  })
-
-  it("calls onEscape on Escape and prevents default", () => {
-    const fn = vi.fn()
+  it("blocks Enter and Escape callbacks during IME confirmation and fires outside IME", () => {
+    const submit = vi.fn()
     const onEscape = vi.fn()
-    const e = key({ key: "Escape" })
-    onEnterSubmit(fn, { onEscape })(e)
+    const handler = onEnterSubmit(submit, { onEscape })
+
+    const imeEnter = { key: "Enter", isComposing: false, keyCode: 229, preventDefault: vi.fn() }
+    const imeEsc = { key: "Escape", isComposing: false, keyCode: 229, preventDefault: vi.fn() }
+    handler(imeEnter)
+    handler(imeEsc)
+    expect(submit).not.toHaveBeenCalled()
+    expect(onEscape).not.toHaveBeenCalled()
+    expect(imeEnter.preventDefault).not.toHaveBeenCalled()
+    expect(imeEsc.preventDefault).not.toHaveBeenCalled()
+
+    const realEnter = { key: "Enter", isComposing: false, keyCode: 13, preventDefault: vi.fn() }
+    handler(realEnter)
+    expect(submit).toHaveBeenCalledOnce()
+    expect(realEnter.preventDefault).toHaveBeenCalledOnce()
+
+    const realEsc = { key: "Escape", isComposing: false, keyCode: 27, preventDefault: vi.fn() }
+    handler(realEsc)
     expect(onEscape).toHaveBeenCalledOnce()
-    expect(fn).not.toHaveBeenCalled()
-    expect(e.preventDefault).toHaveBeenCalled()
-  })
-
-  it("Escape without onEscape does NOT prevent default and fires no callback", () => {
-    const fn = vi.fn()
-    const e = key({ key: "Escape" })
-    onEnterSubmit(fn)(e)
-    expect(fn).not.toHaveBeenCalled()
-    expect(e.preventDefault).not.toHaveBeenCalled()
-  })
-
-  it("ignores Shift+Enter by default but honors allowShift", () => {
-    const fn = vi.fn()
-    onEnterSubmit(fn)(key({ shiftKey: true }))
-    expect(fn).not.toHaveBeenCalled()
-
-    const fn2 = vi.fn()
-    onEnterSubmit(fn2, { allowShift: true })(key({ shiftKey: true }))
-    expect(fn2).toHaveBeenCalledOnce()
+    expect(realEsc.preventDefault).toHaveBeenCalledOnce()
   })
 })

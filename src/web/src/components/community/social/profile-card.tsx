@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode } from "react"
 import { Bot, Check, Eye, EyeOff, LoaderCircle, MessagesSquare, Shield, UserPlus, UserRound } from "@/components/icons/lucide";
@@ -578,7 +579,7 @@ function ProfileCardContent({
                     value={msg}
                     onChange={(e) => setMsg(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                      if (e.key !== "Enter" || isImeConfirming(e)) return
                       send()
                     }}
                     className="h-9 pr-9 placeholder:text-sm"

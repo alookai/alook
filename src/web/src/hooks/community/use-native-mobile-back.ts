@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { isMobile } from "@alook/shared/mode"
 import {
   hasNativeBackOwner,
   requestNativeBack,
@@ -8,15 +9,22 @@ import { useAndroidTauriBackListener } from "@/hooks/use-blocking-native-back"
 
 export const NATIVE_MOBILE_BACK_EVENT = "alook:native-back"
 
+const isAndroidMobile = () =>
+  typeof navigator !== "undefined" && isMobile() && /android/i.test(navigator.userAgent)
+
 const dispatchNativeMobileBack = () => {
   window.dispatchEvent(new Event(NATIVE_MOBILE_BACK_EVENT, { cancelable: true }))
 }
 
 const subscribeNativeBackLayer = (callback: () => void) => (
-  typeof document === "undefined" ? () => {} : subscribeNativeBackOwners(document, callback)
+  typeof document === "undefined" || !isAndroidMobile()
+    ? () => {}
+    : subscribeNativeBackOwners(document, callback)
 )
 const getNativeBackLayerSnapshot = () => (
-  typeof document === "undefined" ? false : hasNativeBackOwner(document)
+  typeof document === "undefined" || !isAndroidMobile()
+    ? false
+    : hasNativeBackOwner(document)
 )
 const getServerNativeBackLayerSnapshot = () => false
 

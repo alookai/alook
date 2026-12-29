@@ -208,6 +208,36 @@ describe("Tauri public Android Back entry", () => {
     renderer.unmount()
   })
 
+  it("causes 0 host re-renders on Desktop when native-back-layer owners toggle during IME composition", async () => {
+    const { register } = installBridge()
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh")
+    const onRender = vi.fn()
+    function CountingHarness(props: Parameters<typeof useNativeMobileBack>[0] & { onRender: () => void }) {
+      props.onRender()
+      useNativeMobileBack(props)
+      return null
+    }
+    const baseProps = { dismissShellOverlay: () => false, parentPath: null, replacePath: vi.fn(), onRender }
+    const renderer = render(createElement("div", null, createElement(CountingHarness, baseProps)))
+    expect(register).not.toHaveBeenCalled()
+    const initialRenders = onRender.mock.calls.length
+
+    renderer.rerender(createElement("div", null,
+      createElement(CountingHarness, baseProps),
+      createElement(Dialog, { defaultOpen: true },
+        createElement(DialogContent, null,
+          createElement(DialogTitle, null, "Desktop dialog"),
+          createElement(DialogDescription, null, "No back-layer subscription"),
+        ),
+      ),
+    ))
+    await screen.findByRole("dialog", { name: "Desktop dialog" })
+    // Only the explicit rerender above runs CountingHarness; native-back-layer notify adds 0 extra renders.
+    expect(onRender).toHaveBeenCalledTimes(initialRenders + 1)
+    expect(register).not.toHaveBeenCalled()
+    renderer.unmount()
+  })
+
   it.each([undefined, { app: {} }])("preserves the existing event path without a public API: %s", (bridge) => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android WebView")
     vi.stubGlobal("__TAURI__", bridge)

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 const SWALLOW_AFTER_RELEASE_MS = 450
 const SWALLOW_HELD_MAX_MS = 4000
@@ -218,7 +219,12 @@ export function useOutsideDismiss(
     )
     if (!escape) return stopOutside
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || escapeExemptRef.current?.()) return
+      if (
+        event.key !== "Escape"
+        || event.defaultPrevented
+        || isImeConfirming(event)
+        || escapeExemptRef.current?.()
+      ) return
       event.preventDefault()
       event.stopPropagation()
       onDismissRef.current("escape")

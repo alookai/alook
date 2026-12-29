@@ -1997,4 +1997,54 @@ describe("useConversationScroll", () => {
     runFrames(1)
     expect(smooth.targets().at(-1)).toBe(secondGrownMax)
   })
+
+  it("skips onFooterInput geometry reads during IME composition and syncs cleanly on compositionend", async () => {
+    const h = mount()
+    const footer = h.view.container.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
+    const editable = document.createElement("div")
+    editable.setAttribute("contenteditable", "true")
+    footer.appendChild(editable)
+    await actMicrotasks()
+    fireEvent.focusIn(editable)
+
+    const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get")
+    clientHeightSpy.mockClear()
+
+    await actMicrotasks(() => {
+      editable.dispatchEvent(new InputEvent("input", {
+        bubbles: true,
+        isComposing: true,
+        inputType: "insertCompositionText",
+        data: "ni",
+      }))
+    })
+    expect(clientHeightSpy).not.toHaveBeenCalled()
+
+    await actMicrotasks(() => {
+      editable.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "\u4f60\u597d" }))
+    })
+    expect(clientHeightSpy).toHaveBeenCalled()
+    clientHeightSpy.mockRestore()
+  })
+
+  it("attaches document pointermove only during active touch gestures and detaches on blur", () => {
+    const addSpy = vi.spyOn(document, "addEventListener")
+    const removeSpy = vi.spyOn(document, "removeEventListener")
+    const count = (spy: typeof addSpy, type: string) =>
+      spy.mock.calls.filter(([name]) => name === type).length
+    const h = mount()
+    try {
+      h.root.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", pointerId: 1, clientY: 100 }))
+      expect(count(addSpy, "pointermove")).toBe(0)
+
+      h.root.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", pointerId: 2, clientY: 100 }))
+      expect(count(addSpy, "pointermove")).toBe(1)
+
+      window.dispatchEvent(new Event("blur"))
+      expect(count(removeSpy, "pointermove")).toBe(1)
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
+  })
 })

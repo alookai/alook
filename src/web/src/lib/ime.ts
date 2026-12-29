@@ -1,10 +1,18 @@
 type ComposingEvent = {
   isComposing?: boolean
-  nativeEvent?: { isComposing?: boolean }
+  key?: string
+  keyCode?: number
+  nativeEvent?: { isComposing?: boolean; keyCode?: number }
 }
 
 export function isImeConfirming(e: ComposingEvent): boolean {
-  return e.nativeEvent?.isComposing ?? e.isComposing ?? false
+  const native = e.nativeEvent
+  return (
+    Boolean(native?.isComposing ?? e.isComposing)
+    || e.key === "Process"
+    || native?.keyCode === 229
+    || e.keyCode === 229
+  )
 }
 
 type EnterKeyEvent = ComposingEvent & {

@@ -190,9 +190,13 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
     touchFired = false
   }
 
-  const onPointerDown = (ev: PointerEvent) => {
-    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return
-    pointerStarts.set(ev.pointerId, { startY: ev.clientY, fired: false })
+  let docPointerAttached = false
+  const detachDocPointer = () => {
+    if (!docPointerAttached) return
+    docPointerAttached = false
+    root.ownerDocument?.removeEventListener("pointermove", onPointerMove)
+    root.ownerDocument?.removeEventListener("pointerup", onPointerUp)
+    root.ownerDocument?.removeEventListener("pointercancel", onPointerUp)
   }
 
   const onPointerMove = (ev: PointerEvent) => {
@@ -206,6 +210,18 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
 
   const onPointerUp = (ev: PointerEvent) => {
     pointerStarts.delete(ev.pointerId)
+    if (pointerStarts.size === 0) detachDocPointer()
+  }
+
+  const onPointerDown = (ev: PointerEvent) => {
+    if (ev.pointerType !== "touch" && ev.pointerType !== "pen") return
+    pointerStarts.set(ev.pointerId, { startY: ev.clientY, fired: false })
+    if (!docPointerAttached) {
+      docPointerAttached = true
+      root.ownerDocument?.addEventListener("pointermove", onPointerMove, { passive: true })
+      root.ownerDocument?.addEventListener("pointerup", onPointerUp, { passive: true })
+      root.ownerDocument?.addEventListener("pointercancel", onPointerUp, { passive: true })
+    }
   }
 
   const onKeyDown = (ev: KeyboardEvent) => {
@@ -223,9 +239,6 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
   root.addEventListener("touchend", onTouchEnd, { passive: true })
   root.addEventListener("touchcancel", onTouchEnd, { passive: true })
   root.addEventListener("pointerdown", onPointerDown, { passive: true })
-  root.ownerDocument?.addEventListener("pointermove", onPointerMove, { passive: true })
-  root.ownerDocument?.addEventListener("pointerup", onPointerUp, { passive: true })
-  root.ownerDocument?.addEventListener("pointercancel", onPointerUp, { passive: true })
   root.addEventListener("keydown", onKeyDown)
 
   return () => {
@@ -235,9 +248,7 @@ function attachGateUserIntentListeners(root: HTMLDivElement, gate: Bidirectional
     root.removeEventListener("touchend", onTouchEnd)
     root.removeEventListener("touchcancel", onTouchEnd)
     root.removeEventListener("pointerdown", onPointerDown)
-    root.ownerDocument?.removeEventListener("pointermove", onPointerMove)
-    root.ownerDocument?.removeEventListener("pointerup", onPointerUp)
-    root.ownerDocument?.removeEventListener("pointercancel", onPointerUp)
+    detachDocPointer()
     root.removeEventListener("keydown", onKeyDown)
     pointerStarts.clear()
   }

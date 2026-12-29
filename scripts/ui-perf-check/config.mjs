@@ -11,6 +11,7 @@ export const ALL_DECLARED_SURFACES = [
   'message_click',
   'message_hover',
   'composer_typing',
+  'composer_cjk_ime',
   'message_scroll',
   'thread_split_panel',
   'inbox_popover',
@@ -286,6 +287,7 @@ export const alookConfig = defineUiPerfCheckConfig({
     localO1Scenarios: [
       'message_hover_sweep',
       'composer_typing',
+      'composer_cjk_ime',
       'message_click',
       'sidebar_drag_resize',
       'server_rail_folder_toggle',
@@ -305,6 +307,7 @@ export const alookConfig = defineUiPerfCheckConfig({
     zeroFullLayoutScenarios: [
       'message_hover_sweep',
       'composer_typing',
+      'composer_cjk_ime',
     ],
     switchScenarios: [
       'warm_channel_switch',
@@ -322,6 +325,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'member_profile_card',
       'message_click',
       'composer_typing',
+      'composer_cjk_ime',
       'message_list_scroll',
       'thread_panel_toggle',
       'thread_first_open_and_create',

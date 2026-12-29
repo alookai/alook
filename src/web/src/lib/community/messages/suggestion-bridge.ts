@@ -118,7 +118,7 @@ export function createSuggestionBridge<
         } as TPopupState)
       },
       onUpdate: (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
-        if (!eligible(props.editor) || !popupRef.current.command) return
+        if (!eligible(props.editor) || !popupRef.current.command || props.editor.view?.composing) return
         const query = props.query ?? ""
         if (queryRef) queryRef.current = query
         const nextItems = props.items ?? []

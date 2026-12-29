@@ -16,6 +16,7 @@ import { copyTextWithFeedback } from "@/lib/clipboard"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { resolvePaneQuoteSourceRef } from "@/lib/community/messages/sidepane-selection-quote"
 import { useActiveSlotComposer } from "@/lib/community/messages/slot-composer"
+import { isImeConfirming } from "@/lib/ime"
 import { cn } from "@/lib/utils"
 import { ComposerSendButton } from "../composer/composer-send-button"
 
@@ -34,8 +35,6 @@ export type AnnotatePopoverPosition = {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-const isImeKey = (e: ReactKeyboardEvent) =>
-  e.nativeEvent.isComposing || e.key === "Process" || (e.nativeEvent as unknown as { keyCode?: number }).keyCode === 229
 
 export function computeAnnotatePopoverPosition(
   stage: { left: number; top: number; width: number; height: number },
@@ -180,7 +179,7 @@ export function AnnotateSidepanelShell({
     return true
   }
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (isImeKey(e)) {
+    if (isImeConfirming(e)) {
       if (e.key === "Escape") e.stopPropagation()
       return
     }
@@ -258,7 +257,7 @@ export function AnnotateSidepanelShell({
                       if (e.key !== "Enter" || e.shiftKey) return
                       e.preventDefault()
                       e.stopPropagation()
-                      if (!isImeKey(e)) submitNote()
+                      if (!isImeConfirming(e)) submitNote()
                     }}
                     placeholder={m.community_messages_annotate_note_placeholder()}
                     aria-label={m.community_messages_annotate_note_aria()}

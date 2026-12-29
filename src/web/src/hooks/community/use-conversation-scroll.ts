@@ -12,11 +12,12 @@ import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-b
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
 import {
-  PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX, captureDetachAnchor,
+  PHYSICAL_BOTTOM_TOLERANCE_PX, WHEEL_UPWARD_THRESHOLD_PX, bindConversationDragListeners, captureDetachAnchor,
   buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
-  computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot, distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
-  firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
-  isInteractiveScrollTarget, isLeadingFirstKeyFoldTransition, isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry, resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
+  computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot,
+  distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
+  firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isCompositionInputEvent,
+  isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition, isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry, resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
   type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
@@ -1097,20 +1098,9 @@ function createScrollEngine(
         if (ev.key === "ArrowUp" || ev.key === "PageUp" || ev.key === "Home" || (ev.key === " " && ev.shiftKey)) onUpward()
         else if (ev.key === "ArrowDown" || ev.key === "PageDown" || ev.key === "End" || (ev.key === " " && !ev.shiftKey)) onDownward()
       }
-      const applyDragMove = (drag: ActiveDrag | undefined | null, y: number) => {
-        if (!drag || drag.interactive || drag.draggedUp || drag.draggedDown) return
-        const dy = y - drag.startY
-        if (Math.abs(dy) < TOUCH_DRAG_THRESHOLD_PX) return
-        if (dy > 0) { drag.draggedUp = true; onUpward() } else { drag.draggedDown = true; onDownward() }
-      }
-      const onTouchStart = (ev: TouchEvent) => { activeTouch = { startY: ev.touches[0]?.clientY ?? 0, interactive: isInteractiveScrollTarget(ev.target), draggedUp: false, draggedDown: false } }
-      const onTouchMove = (ev: TouchEvent) => { if (ev.touches[0]) applyDragMove(activeTouch, ev.touches[0].clientY) }
-      const onTouchEnd = (ev: TouchEvent) => { const prev = activeTouch; if (ev.touches.length > 0) return; activeTouch = null; if (prev && (prev.draggedUp || prev.draggedDown)) tryReattach(prev.draggedDown, true) }
-      const onPointerDown = (ev: PointerEvent) => { if (ev.pointerType === "touch" || ev.pointerType === "pen") activePointers.set(ev.pointerId, { startY: ev.clientY, interactive: isInteractiveScrollTarget(ev.target), draggedUp: false, draggedDown: false }) }
-      const onPointerMove = (ev: PointerEvent) => applyDragMove(activePointers.get(ev.pointerId), ev.clientY)
-      const onPointerUp = (ev: PointerEvent) => { const entry = activePointers.get(ev.pointerId); if (!entry) return; activePointers.delete(ev.pointerId); if ((entry.draggedUp || entry.draggedDown) && activePointers.size === 0) tryReattach(entry.draggedDown, true) }
-      const onBlur = () => { activeTouch = null; activePointers.clear() }
-
+      const ac = new AbortController()
+      const opts = { signal: ac.signal }
+      const passive = { passive: true, signal: ac.signal }
       activePreScroll = () => {
         if (!alive || !root.isConnected || state.mode !== "detached") return
         scrollHandledInPrePass = false
@@ -1118,22 +1108,14 @@ function createScrollEngine(
         scrollHandledInPrePass = true
         queueMicrotask(() => { scrollHandledInPrePass = false })
       }
-      const ac = new AbortController()
-      const opts = { signal: ac.signal }
-      const passive = { passive: true, signal: ac.signal }
       root.addEventListener("scroll", onScroll, passive)
       root.addEventListener("scrollend", onScrollEnd, passive)
       root.addEventListener("wheel", onWheel, passive)
       root.addEventListener("keydown", onKeyDown, opts)
-      root.addEventListener("touchstart", onTouchStart, passive)
-      root.addEventListener("touchmove", onTouchMove, passive)
-      root.addEventListener("touchend", onTouchEnd, passive)
-      root.addEventListener("touchcancel", onTouchEnd, passive)
-      root.addEventListener("pointerdown", onPointerDown, opts)
-      root.ownerDocument.addEventListener("pointermove", onPointerMove, passive)
-      root.ownerDocument.addEventListener("pointerup", onPointerUp, opts)
-      root.ownerDocument.addEventListener("pointercancel", onPointerUp, opts)
-      root.ownerDocument.defaultView?.addEventListener("blur", onBlur, opts)
+      bindConversationDragListeners({
+        root, activePointers, getTouch: () => activeTouch, setTouch: (next) => { activeTouch = next },
+        onUpward, onDownward, onDragEnd: (draggedDown) => tryReattach(draggedDown, true), opts, passive,
+      })
 
       const footer = (root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR) ?? root.closest<HTMLElement>('[data-slot="community-message-list-clip"]')?.parentElement)?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
       let footerQueued = false
@@ -1178,7 +1160,10 @@ function createScrollEngine(
         obs(footer.querySelector<HTMLElement>(COMPOSER_HEIGHT_SLOT_SELECTOR), { attributes: true, attributeFilter: [COMPOSER_MORPHING_ATTR], subtree: false })
         return obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
       }
-      const onFooterInput = () => { attachFooter(); queueFooter() }
+      const onFooterSync = () => { attachFooter(); queueFooter() }
+      const onFooterInput = (event: Event) => {
+        if (!isCompositionInputEvent(event)) onFooterSync()
+      }
 
       const ro = new ResizeObserver((entries) => {
         if (!props.visible || root.clientHeight <= 0) return
@@ -1222,7 +1207,13 @@ function createScrollEngine(
       syncDomObservers = resyncDomObservers
       mo.observe(root, { childList: true })
       if (contentEl) mo.observe(contentEl, { childList: true })
-      if (footer) { ro.observe(footer); attachFooter(); footer.addEventListener("input", onFooterInput, opts); footer.addEventListener("focusin", attachFooter, opts) }
+      if (footer) {
+        ro.observe(footer)
+        attachFooter()
+        footer.addEventListener("input", onFooterInput, opts)
+        footer.addEventListener("compositionend", onFooterSync, opts)
+        footer.addEventListener("focusin", attachFooter, opts)
+      }
       if (pendingReadReady) scheduleFrame()
 
       return () => {

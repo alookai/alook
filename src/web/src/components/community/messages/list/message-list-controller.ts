@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { isApprovalCardMessage, type RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
@@ -321,17 +322,17 @@ export function useMessageListController({
     setSelectedIds(new Set<string>())
   }, [setSelectMode, setSelectedIds])
   useEffect(() => {
-    if (!selectMode || shareOpen || forwardOpen) return
+    if (active === false || !selectMode || shareOpen || forwardOpen) return
     if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return
+      if (event.key !== "Escape" || event.defaultPrevented || event.repeat || isImeConfirming(event)) return
       if (isEventInDesktopSidePane(event)) return
       event.preventDefault()
       exitSelect()
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [exitSelect, forwardOpen, selectMode, shareOpen])
+  }, [active, exitSelect, forwardOpen, selectMode, shareOpen])
   const selectedMessages = useMemo<RenderMsg[]>(() => {
     if (selectedIds.size === 0) return []
     const picked = items.flatMap((item) => (

@@ -1,6 +1,7 @@
 "use client"
 
 import { useRef } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { EditorContent } from "@tiptap/react"
 import { BubbleMenu } from "@tiptap/react/menus"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -66,6 +67,7 @@ export function AlookDocEditor({
               placeholder="Untitled doc"
               onChange={(event) => onTitleChange(event.target.value)}
               onKeyDown={(event) => {
+                if (isImeConfirming(event)) return
                 if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
                   event.preventDefault()
                   onSave()

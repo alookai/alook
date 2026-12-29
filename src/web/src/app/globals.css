@@ -18,9 +18,12 @@
    * tree-shake @theme / default-theme custom properties referenced via var(...)
    * in CSS modules, inline styles, shadcn/tw-animate utilities, and brand marks. */
   --spacing: 0.25rem;
-  --font-sans: var(--font-dm-sans);
-  --font-mono: var(--font-dm-mono);
-  --font-heading: var(--font-dm-sans);
+  --fc: "PingFang SC","Hiragino Sans GB","Microsoft YaHei";
+  --fs: var(--font-dm-sans),-apple-system,BlinkMacSystemFont,var(--fc),sans-serif;
+  --fm: var(--font-dm-mono),ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,var(--fc),monospace;
+  --font-sans: var(--fs);
+  --font-mono: var(--fm);
+  --font-heading: var(--fs);
   --font-brand: var(--font-caveat), "Ma Shan Zheng", cursive;
   --measure-prose: 65ch;
   --radius-xs: 0.125rem;
@@ -803,12 +806,6 @@
   animation-play-state: paused;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tw-key:not(.tw-return-key) {
-    animation: none !important;
-  }
-}
-
 
 /* ── Responsive ── */
 @media (max-width: 1024px) {
@@ -1000,12 +997,6 @@
   animation-delay: var(--stagger-delay, 0ms);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .animate-token-bar-rise {
-    animation: none;
-  }
-}
-
 
 /* iMessage-style typing dots for the presence line. */
 @keyframes typing-dot {
@@ -1059,13 +1050,6 @@
   animation: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :where([data-slot="skeleton"], [data-skeleton-shimmer="true"])::after {
-    display: none;
-    animation: none;
-  }
-}
-
 /* ── Utility: hide scrollbar ── */
 .scrollbar-none,
 .base-ui-disable-scrollbar {
@@ -1109,6 +1093,13 @@
     text-autospace: normal;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  input,
+  textarea,
+  [contenteditable="true"],
+  [data-message-body-streaming] {
+    text-autospace: no-autospace;
   }
 
   time {
@@ -1413,12 +1404,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .platform-link-badge {
-    transition-duration: 0ms;
-  }
-}
-
 .markdown hr {
   margin-top: 1.25em;
   margin-bottom: 1.25em;
@@ -1494,13 +1479,6 @@
 
 .avatar-anim-float {
   animation: avatar-float 800ms ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .avatar-anim-pulse,
-  .avatar-anim-float {
-    animation: none !important;
-  }
 }
 
 /* ── Mobile optimizations ── */
@@ -2169,6 +2147,25 @@ html[data-alook-desktop-tab-chrome="active"] .app-native-caption {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tw-key:not(.tw-return-key),
+  .avatar-anim-pulse,
+  .avatar-anim-float {
+    animation: none !important;
+  }
+
+  .animate-token-bar-rise {
+    animation: none;
+  }
+
+  :where([data-slot="skeleton"], [data-skeleton-shimmer="true"])::after {
+    display: none;
+    animation: none;
+  }
+
+  .platform-link-badge {
+    transition-duration: 0ms;
+  }
+
   .alook-rail-active-tab,
   .alook-rail-active-tab-scoop {
     transition: none !important;

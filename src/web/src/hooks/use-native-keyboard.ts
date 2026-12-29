@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react"
-import { isTauri } from "@alook/shared/mode"
+import { isMobile, isTauri } from "@alook/shared/mode"
 import {
   KEYBOARD_GPU_LAYER_ATTR,
   KEYBOARD_GPU_LAYER_SELECTOR,
@@ -190,7 +190,7 @@ function createKeyboardOwner() {
     setVisualOpen(false)
   }
   const start = () => {
-    if (!isTauri()) return () => {}
+    if (!isTauri() || (!isMobile() && !keyboardBridge())) return () => {}
     let active = true
     let animating = false
     let initialized = false

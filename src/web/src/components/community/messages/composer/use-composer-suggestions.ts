@@ -32,6 +32,7 @@ type ComposerSuggestionsOptions = {
   canSuggest: (editor: Editor) => boolean
   scope: string
   isComposing?: boolean
+  isComposingRef?: { current: boolean }
   members: Member[]
   context: MentionContext
   mentionCandidates?: MentionCandidateSource
@@ -84,6 +85,7 @@ export function useComposerSuggestions({
   canSuggest,
   scope,
   isComposing = false,
+  isComposingRef: externalComposingRef,
   members,
   context,
   mentionCandidates,
@@ -217,20 +219,24 @@ export function useComposerSuggestions({
   const isComposingRef = useRef(isComposing)
   const retiredBackEditor = useRef<Editor | null>(null)
   const popupOpen = Boolean(mentionPopup.command || channelRefPopup.command)
+  const isCurrentlyComposing = useCallback(
+    (editor: Editor) => Boolean(externalComposingRef?.current || isComposingRef.current || editor.view.composing),
+    [externalComposingRef],
+  )
   const readBackEditor = useCallback(() => {
     const editor = editorRef.current
     if (!editor || retiredBackEditor.current === editor || editor.isDestroyed || !eligible(editor) || !editor.view.hasFocus()) return null
     return popupOpen || mentionPopupRef.current.command || channelRefPopupRef.current.command
-      || isComposingRef.current || editor.view.composing ? editor : null
-  }, [editorRef, eligible, popupOpen])
+      || isCurrentlyComposing(editor) ? editor : null
+  }, [editorRef, eligible, isCurrentlyComposing, popupOpen])
   const backElement = useCallback(() => readBackEditor()?.view.dom ?? null, [readBackEditor])
   const requestBack = useCallback(() => {
     const editor = readBackEditor()
     if (!editor) return "none"
-    if (isComposingRef.current || editor.view.composing) return "blocked"
+    if (isCurrentlyComposing(editor)) return "blocked"
     resetPopups(editor)
     return "requested"
-  }, [readBackEditor, resetPopups])
+  }, [isCurrentlyComposing, readBackEditor, resetPopups])
   const refreshBackOwner = useNativeBackOwner(backElement, requestBack)
   const [boundEditor, setBoundEditor] = useAtom(useCreateAtom<Editor | null>(null))
   const bindEditor = useCallback((next: Editor | null) => {
@@ -318,5 +324,6 @@ export function useComposerSuggestions({
     channelRefExtension,
     resetPopups,
     bindEditor,
+    refreshBackOwner,
   }
 }

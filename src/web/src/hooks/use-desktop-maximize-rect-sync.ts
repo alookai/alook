@@ -36,56 +36,85 @@ export function useDesktopMaximizeRectSync({
     }
     if (typeof window === "undefined" || typeof document === "undefined") return
 
-    const sync = () => {
-      if (hasOpenTopLayerOverlay()) {
+    let rafId: number | null = null
+    let lastOverlayOpen: boolean | null = null
+    let lastReportedRect: DesktopMaximizeButtonRect | null = null
+
+    const sync = (forceMeasure = false) => {
+      const overlayOpen = hasOpenTopLayerOverlay()
+      if (overlayOpen) {
+        lastOverlayOpen = true
+        lastReportedRect = null
         reportRect(null)
         return
       }
+      if (!forceMeasure && lastOverlayOpen === false && lastReportedRect !== null) {
+        return
+      }
+      lastOverlayOpen = false
       const element = buttonRef.current
       if (!element || !element.isConnected) {
+        lastReportedRect = null
         reportRect(null)
         return
       }
       const rect = element.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) {
+        lastReportedRect = null
         reportRect(null)
         return
       }
-      reportRect({
+      lastReportedRect = {
         x: Math.round(rect.left * 100) / 100,
         y: Math.round(rect.top * 100) / 100,
         width: Math.round(rect.width * 100) / 100,
         height: Math.round(rect.height * 100) / 100,
+      }
+      reportRect(lastReportedRect)
+    }
+
+    let pendingForceMeasure = false
+    const scheduleSync = (forceMeasure = false) => {
+      if (forceMeasure) pendingForceMeasure = true
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        const measure = pendingForceMeasure
+        pendingForceMeasure = false
+        sync(measure)
       })
     }
 
-    sync()
+    sync(true)
+
+    const onResize = () => scheduleSync(true)
+    const onOverlayMutation = () => scheduleSync(false)
 
     let resizeObserver: ResizeObserver | null = null
     if (typeof ResizeObserver !== "undefined" && buttonRef.current) {
-      resizeObserver = new ResizeObserver(sync)
+      resizeObserver = new ResizeObserver(onResize)
       resizeObserver.observe(buttonRef.current)
     }
 
+    // Observe only direct body children (top-layer portals) so chat/IME/streaming
+    // mutations inside the app subtree never trigger sync or forced reflow.
     let mutationObserver: MutationObserver | null = null
     if (typeof MutationObserver !== "undefined" && document.body) {
-      mutationObserver = new MutationObserver(sync)
-      mutationObserver.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["data-open", "role"],
-      })
+      mutationObserver = new MutationObserver(onOverlayMutation)
+      mutationObserver.observe(document.body, { childList: true, subtree: false })
     }
 
-    window.addEventListener("resize", sync)
-    window.addEventListener("alook:geometry-change", sync)
+    window.addEventListener("resize", onResize)
+    window.addEventListener("alook:geometry-change", onResize)
 
     return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId)
+      }
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
-      window.removeEventListener("resize", sync)
-      window.removeEventListener("alook:geometry-change", sync)
+      window.removeEventListener("resize", onResize)
+      window.removeEventListener("alook:geometry-change", onResize)
       reportRect(null)
     }
   }, [buttonRef, enabled, reportRect])

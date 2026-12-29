@@ -244,6 +244,10 @@ export function useMessageSelectionQuote({
   }, [clearActiveIframeQuote, quoteAtom, scopeKey, setActiveSelectionMessageId])
 
   useEffect(() => {
+    if (!enabled) {
+      setActiveSelectionMessageId(null)
+      return
+    }
     const container = containerRef.current
     if (!container) {
       setActiveSelectionMessageId(null)
@@ -253,15 +257,11 @@ export function useMessageSelectionQuote({
 
     const syncActiveSelectionFromDom = () => {
       const selection = typeof window !== "undefined" ? window.getSelection() : null
-      if (!selection || !selection.anchorNode) {
+      if (!selection || !selection.anchorNode || selection.isCollapsed) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return
       }
       if (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode))) {
-        if (!pointerSelecting) setActiveSelectionMessageId(null)
-        return
-      }
-      if (selection.isCollapsed) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return
       }
@@ -298,7 +298,7 @@ export function useMessageSelectionQuote({
       window.removeEventListener("pointerup", handlePointerEnd)
       window.removeEventListener("pointercancel", handlePointerEnd)
     }
-  }, [containerRef, setActiveSelectionMessageId])
+  }, [containerRef, enabled, setActiveSelectionMessageId])
 
   useEffect(() => {
     if (!enabled) {
@@ -391,8 +391,11 @@ export function useMessageSelectionQuote({
       if (
         !selection
         || !selection.anchorNode
-        || (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode)))
         || selection.isCollapsed
+        || (
+          !container.contains(selection.anchorNode)
+          && (!selection.focusNode || !container.contains(selection.focusNode))
+        )
       ) {
         if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
           quoteAtom.set(null)

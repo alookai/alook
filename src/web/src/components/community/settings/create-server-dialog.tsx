@@ -1,6 +1,7 @@
 "use client"
 
 import { overlayLoad } from "@/lib/overlay-load"
+import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useRef } from "react"
 import { ImagePlus } from "@/components/icons/lucide";
@@ -195,7 +196,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
                 value={name}
                 onChange={(e) => onNameChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) submit()
+                  if (e.key === "Enter" && !isImeConfirming(e)) submit()
                 }}
                 placeholder="My community"
                 autoFocus={previewName === undefined}

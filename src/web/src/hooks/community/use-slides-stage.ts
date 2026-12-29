@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, type RefObject } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 export function useSlideStageScale(
   ref: RefObject<HTMLDivElement | null>,
@@ -38,7 +39,7 @@ export function useSlideKeyboardNav(options: {
   useEffect(() => {
     if (!enabled) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.metaKey || e.ctrlKey || e.altKey || isImeConfirming(e)) return
       const el = e.target instanceof Element ? e.target : null
       if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" || (el instanceof HTMLElement && el.isContentEditable)) return
       if (e.key === "Escape" && showGrid) {

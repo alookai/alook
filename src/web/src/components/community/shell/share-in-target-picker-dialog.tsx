@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import {
   FileIcon,
   FileSpreadsheet,
@@ -290,7 +291,7 @@ function ShareInTargetPickerView({
             disabled={sending}
             className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && !sendDisabled) {
+              if (event.key === "Enter" && !event.shiftKey && !isImeConfirming(event) && !sendDisabled) {
                 event.preventDefault()
                 onSend()
               }

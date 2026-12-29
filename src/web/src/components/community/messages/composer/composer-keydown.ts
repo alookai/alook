@@ -142,7 +142,7 @@ export function createComposerDomKeyDownGuard({
       const isDeletionKey = event.key === "Delete" || event.key === "Backspace"
 
       if (event.isComposing || view.composing) {
-        return isDeletionKey
+        return true
       }
 
       if (pendingConfirmUntil > 0) {

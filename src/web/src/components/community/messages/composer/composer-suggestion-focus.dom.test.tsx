@@ -1239,4 +1239,59 @@ describe("composer suggestion focus with installed TipTap", () => {
     editor.view.dom.removeEventListener("blur", onBlur)
     view.unmount()
   })
+
+  it("pauses mention/channel-ref suggestion opening, re-ranking, and remote search during IME composition", async () => {
+    const search = vi.fn()
+    const probeRef: Probe = { current: null }
+    const view = render(
+      <Harness
+        {...props}
+        probeRef={probeRef}
+        mentionCandidates={{ loading: false, failed: false, search, searchQuery: "", searchStatus: "ready" }}
+      />,
+    )
+    const editor = await editorOf(probeRef)
+
+    // Typing @ or / while composing does not open a suggestion popup mid-composition.
+    const setComposing = (value: boolean) => {
+      Object.defineProperty(editor.view, "composing", { configurable: true, get: () => value })
+    }
+    try {
+      setComposing(true)
+      await act(async () => {
+        editor.commands.insertContent("@a")
+      })
+      expect(probeRef.current!.mentionPopup.command).toBeNull()
+      expect(search).not.toHaveBeenCalled()
+
+      await act(async () => {
+        editor.commands.clearContent()
+        editor.commands.insertContent("/g")
+      })
+      expect(probeRef.current!.channelRefPopup.command).toBeNull()
+
+      // When @ popup is already open, composing updates pause remote search and re-ranking until compositionend.
+      setComposing(false)
+      await act(async () => { editor.commands.clearContent() })
+      await type(editor, "@a")
+      await screen.findByTestId("community-mention-option-member-ada")
+      search.mockClear()
+
+      setComposing(true)
+      await act(async () => {
+        editor.commands.insertContent("ni")
+      })
+      expect(search).not.toHaveBeenCalled()
+      expect(probeRef.current!.mentionPopup.query).toBe("a")
+
+      setComposing(false)
+      await act(async () => {
+        editor.commands.insertContent("x")
+      })
+      await waitFor(() => expect(search).toHaveBeenCalled())
+    } finally {
+      Reflect.deleteProperty(editor.view, "composing")
+      view.unmount()
+    }
+  })
 })
