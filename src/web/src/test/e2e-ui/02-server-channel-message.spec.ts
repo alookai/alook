@@ -772,7 +772,7 @@ test("ordinary message deletion syncs realtime, preserves threaded tombstones, e
   await alice.getByRole("menuitem", { name: "Delete Message", exact: true }).click()
   const cancelThreadDialog = alice.getByRole("alertdialog", { name: "Delete message and thread?", exact: true })
   await expect(cancelThreadDialog).toBeVisible()
-  await expect(cancelThreadDialog).toContainText("side thread")
+  await expect(cancelThreadDialog).toContainText("all replies in its thread")
   await cancelThreadDialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(cancelThreadDialog).toHaveCount(0)
   await expect(threadedRowAlice).toBeVisible()

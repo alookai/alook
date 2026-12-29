@@ -33,6 +33,7 @@ export function GroupDmHeader({
     <ChannelHeader
       channel={group.displayName}
       kind="text"
+      conversationKind="group"
       leadingIcon={<GroupDmAvatar members={group.memberPreviews} size={24} />}
       badge={(
         <Badge
@@ -121,7 +122,7 @@ export function GroupDmSidePanel({
         viewerUserId,
         viewerIsCreator: group.isCreator,
         unitLabel: group.displayName,
-        unitKind: "channel",
+        unitKind: "group",
         onLeave: group.leaveGroup,
         onRemove: group.onRemoveMember,
       }}

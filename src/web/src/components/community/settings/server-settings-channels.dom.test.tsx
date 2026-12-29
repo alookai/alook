@@ -106,7 +106,7 @@ describe("read-only channel metadata", () => {
     query.forbidden = true
     query.channels = [{ id: "private", name: "secret-name", category: null, creator: null, createdAt: "2026-10-01T00:00:00.000Z" }]
     render(createElement(ServerSettingsChannels, { serverId: "server-1" }))
-    expect(screen.getByRole("alert")).toHaveTextContent("Only server administrators")
+    expect(screen.getByRole("alert")).toHaveTextContent("Only server admins")
     expect(screen.queryByText("secret-name")).not.toBeInTheDocument()
   })
 

@@ -4,7 +4,7 @@ import type { BotWebhookDelivery } from "@alook/shared"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { EmailAccountCredentialInputs } from "./bot-email-trigger-fields"
-import { ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
+import { DisclosureToggle, ExternalSecretSaveForm, ImPairingCodeWell } from "./bot-trigger-shared"
 import {
   BotTriggerHistoryList,
   BotTriggersListPanel,
@@ -315,5 +315,31 @@ describe("BotTriggersListPanel mobile readability", () => {
         "Could not save security key. Try again.",
       ),
     )
+  })
+
+  it("wraps long DisclosureToggle labels inside card bounds with top-aligned chevron", () => {
+    const onToggle = vi.fn()
+    const ui = render(
+      <DisclosureToggle
+        open={false}
+        onToggle={onToggle}
+        label="What happens when you approve this trigger proposal?"
+      />,
+    )
+    const btn = ui.getByRole("button", {
+      name: "What happens when you approve this trigger proposal?",
+    })
+    expect(btn).toHaveAttribute("aria-expanded", "false")
+    expect(btn).toHaveClass(
+      "max-w-full",
+      "whitespace-normal",
+      "text-left",
+      "items-start",
+      "leading-snug",
+    )
+    expect(btn.querySelector("svg")).toHaveClass("mt-0.5")
+    fireEvent.click(btn)
+    expect(onToggle).toHaveBeenCalledOnce()
+    ui.unmount()
   })
 })

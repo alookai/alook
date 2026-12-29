@@ -16,7 +16,7 @@ export type MemberManageContext = {
   unitLabel?: string
   // Whether this roster controls access (private channel) or notification
   // participation (thread), so Leave/Remove confirmation describes the real effect.
-  unitKind?: "channel" | "thread"
+  unitKind?: "channel" | "group" | "thread"
   // Return a promise so the confirm dialog can show a loading state until the
   // remove settles. Resolved value is ignored (mutateAsync resolves to the API
   // payload) — the dialog only awaits settlement.

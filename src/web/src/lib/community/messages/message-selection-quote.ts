@@ -354,7 +354,7 @@ export function buildMermaidBlockQuote(source: string): BlockQuotePayload | null
   if (!quotedText) return null
   return {
     kind: "mermaid",
-    preview: "Mermaid diagram",
+    preview: "Diagram",
     quotedText,
   }
 }
@@ -418,11 +418,11 @@ export function buildTableBlockQuote(data: {
 }
 
 export function buildHtmlPreviewBlockQuote(filename: string): BlockQuotePayload {
-  const cleanName = filename.replace(/[\r\n]+/g, " ").trim() || "HTML preview"
+  const cleanName = filename.replace(/[\r\n]+/g, " ").trim() || "Web preview"
   return {
     kind: "html",
     preview: cleanName,
-    quotedText: `[HTML preview: ${cleanName}]`,
+    quotedText: `[Web preview: ${cleanName}]`,
   }
 }
 

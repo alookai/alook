@@ -244,11 +244,11 @@ describe("BotCardView", () => {
     const value = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-value"]')!
     const barWrap = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context-bar"]')!
     expect(ctx).not.toBeNull()
-    expect(ctx).toHaveAttribute("title", "Current context: 42,500 / 272,000 tokens (16%)")
+    expect(ctx).toHaveAttribute("title", "Chat memory: 16% full (42,500 / 272,000 tokens)")
     expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-2")
     expect(ctx).not.toHaveClass("font-mono")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
-    const contextLabel = within(ctx).getByText("Context")
+    const contextLabel = within(ctx).getByText("Chat memory")
     expect(contextLabel).toHaveClass("@md:sr-only")
     expect(contextLabel).not.toHaveClass("sm:hidden", "hidden")
     const slash = within(value).getByText("/")
@@ -258,7 +258,7 @@ describe("BotCardView", () => {
 
     expect(barWrap).toHaveClass("pointer-events-none", "absolute", "inset-0", "overflow-hidden")
     expect(barWrap.style.borderRadius).toBe("inherit")
-    expect(barWrap.contains(view.getByRole("progressbar", { name: "Current context length" }))).toBe(true)
+    expect(barWrap.contains(view.getByRole("progressbar", { name: "Current chat memory used" }))).toBe(true)
     expect(barWrap.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-foreground/35")
 
     // Clicking the read-only context label still activates the card click
@@ -281,7 +281,7 @@ describe("BotCardView", () => {
         <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used, limit: 100_000 }} />,
       )
       expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-        .toHaveAttribute("title", `Current context: ${used.toLocaleString()} / 100,000 tokens (${pct}%)`)
+        .toHaveAttribute("title", `Chat memory: ${pct}% full (${used.toLocaleString()} / 100,000 tokens)`)
       expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-warning/85")
       const val = view.container.querySelector('[data-slot="bot-card-context-value"]')!
       expect(val).toHaveTextContent(label)
@@ -293,7 +293,7 @@ describe("BotCardView", () => {
       <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 90_000, limit: 100_000 }} />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-      .toHaveAttribute("title", "Current context: 90,000 / 100,000 tokens (90%)")
+      .toHaveAttribute("title", "Chat memory: 90% full (90,000 / 100,000 tokens)")
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("90K / 100K")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveClass("text-destructive/80")
@@ -303,8 +303,8 @@ describe("BotCardView", () => {
       <BotCardView bot={makeBot()} online statusKnown contextUsage={{ used: 240_000, limit: 200_000 }} />,
     )
     expect(view.container.querySelector('[data-slot="bot-card-context"]'))
-      .toHaveAttribute("title", "Current context: 240,000 / 200,000 tokens (100%)")
-    expect(view.getByRole("progressbar", { name: "Current context length" }))
+      .toHaveAttribute("title", "Chat memory: 100% full (240,000 / 200,000 tokens)")
+    expect(view.getByRole("progressbar", { name: "Current chat memory used" }))
       .toHaveAttribute("aria-valuenow", "100")
     expect(view.container.querySelector('[data-slot="progress-indicator"]')).toHaveClass("bg-destructive/85")
     expect(view.container.querySelector('[data-slot="bot-card-context-value"]')).toHaveTextContent("240K / 200K")
@@ -340,10 +340,10 @@ describe("BotCardView", () => {
       />,
     )
     const ctx = view.container.querySelector<HTMLElement>('[data-slot="bot-card-context"]')!
-    expect(ctx).toHaveAttribute("title", "Current context: 64,200 tokens")
+    expect(ctx).toHaveAttribute("title", "Chat memory: 64,200 tokens")
     expect(ctx).toHaveClass("font-sans", "tabular-nums", "col-start-2", "row-start-3")
     expect(ctx.querySelectorAll(".font-mono")).toHaveLength(0)
-    const noLimitLabel = within(ctx).getByText("Context")
+    const noLimitLabel = within(ctx).getByText("Chat memory")
     expect(noLimitLabel).toHaveClass("@md:sr-only")
     expect(noLimitLabel).not.toHaveClass("sm:hidden", "hidden")
     expect(ctx).toHaveTextContent("64.2K")

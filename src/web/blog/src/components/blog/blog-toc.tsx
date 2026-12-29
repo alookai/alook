@@ -325,7 +325,7 @@ export function BlogToc({
       <div
         className={cn(
           technostalgia.theme,
-          resolvedHeadings.length > 0 && "mt-5 border-t border-dashed border-border pt-4",
+          resolvedHeadings.length > 0 && "mt-6",
         )}
       >
         <div className="flex items-center gap-2">

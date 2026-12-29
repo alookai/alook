@@ -103,7 +103,7 @@ export function BotRemoteMachinesField({
   disabled?: boolean
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 border-t border-border/60 pt-4">
+    <div className="flex items-start justify-between gap-3 pt-2">
       <div className="min-w-0 flex-1 space-y-1">
         <div className="text-sm font-medium text-foreground">Work on other machines</div>
         <p className="text-xs leading-snug text-muted-foreground">

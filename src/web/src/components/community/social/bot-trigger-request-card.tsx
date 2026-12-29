@@ -49,33 +49,22 @@ function actionEyebrow(request: BotTriggerRequestPayload, providerLabel: string)
   const pending = request.status === "pending"
   const isIm = request.category === "im"
   const isEmail = request.category === "email"
+  const kindLabel = isEmail ? "email connection" : isIm ? "chat connection" : "app connection"
   switch (request.action) {
     case "create":
-      return isEmail
-        ? pending
-          ? `New ${providerLabel} email connection`
-          : `${providerLabel} email connection`
-        : pending
-          ? `New ${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
-          : `${providerLabel} ${isIm ? "chat connection" : "app trigger"}`
+      return pending
+        ? `New ${providerLabel} ${kindLabel}`
+        : `${providerLabel} ${kindLabel}`
     case "update":
-      return isEmail
-        ? pending
-          ? `Update ${providerLabel} connection`
-          : `${providerLabel} connection update`
-        : pending
-          ? `Update ${providerLabel} trigger`
-          : `${providerLabel} trigger update`
+      return pending
+        ? `Update ${providerLabel} ${isEmail || isIm ? "connection" : "app connection"}`
+        : `${providerLabel} ${isEmail || isIm ? "connection" : "app connection"} update`
     case "allow_sender":
       return pending ? `Allow ${providerLabel} sender` : `${providerLabel} sender access`
     case "delete":
-      return isEmail
-        ? pending
-          ? `Delete ${providerLabel} connection`
-          : `${providerLabel} connection removal`
-        : pending
-          ? `Delete ${providerLabel} trigger`
-          : `${providerLabel} trigger removal`
+      return pending
+        ? `Delete ${providerLabel} ${isEmail || isIm ? "connection" : "app connection"}`
+        : `${providerLabel} ${isEmail || isIm ? "connection" : "app connection"} removal`
   }
 }
 
@@ -525,7 +514,7 @@ export function BotTriggerRequestCard({
       />
 
       {showSecretInputs ? (
-        <div className="space-y-3 border-t border-border/60 pt-3">
+        <div className="space-y-3 pt-1">
           {isEmail ? (
             <EmailAccountCredentialInputs
               idPrefix={`${idPrefix}-email`}
@@ -599,7 +588,7 @@ export function BotTriggerRequestCard({
       {showCredentialsPanel ? (
         <div
           data-testid={tid.botTriggerCredentialsPanel}
-          className="space-y-3 border-t border-border/60 pt-3"
+          className="space-y-3 pt-1"
         >
           {revealedUrl || revealedSecret ? (
             <p className="text-xs leading-5 text-muted-foreground">
@@ -665,7 +654,7 @@ export function BotTriggerRequestCard({
       {showPairingPanel && activePairingCode ? (
         <div
           data-testid={tid.botTriggerPairingPanel}
-          className="space-y-2.5 border-t border-border/60 pt-3"
+          className="space-y-2.5 pt-1"
         >
           <ImPairingCodeWell
             sourceKey={`bot-trigger-pair:${effectiveRequest.provider}:${activePairingCode}`}
@@ -688,7 +677,7 @@ export function BotTriggerRequestCard({
         qrOpen ? (
           <div
             data-testid={tid.botTriggerQrPanel}
-            className="space-y-3 border-t border-border/60 pt-3"
+            className="space-y-3 pt-1"
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-foreground">Link WeChat via QR</p>
@@ -711,7 +700,7 @@ export function BotTriggerRequestCard({
             />
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+          <div className="flex items-center justify-between gap-2 pt-1">
             <span className="text-xs text-muted-foreground">
               {effectiveRequest.result?.connectionStatus === "connected"
                 ? "WeChat connected."
@@ -742,7 +731,7 @@ export function BotTriggerRequestCard({
         (effectiveRequest.action === "create" ||
           (effectiveRequest.action === "update" && Boolean(effectiveRequest.update?.updateCredentials))) ? (
           isEmailConnected ? (
-            <div className="flex items-start gap-2 border-t border-border/60 pt-2.5 text-xs">
+            <div className="flex items-start gap-2 pt-1 text-xs">
               <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-status-online" />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <p className="font-medium text-foreground">{meta.label} connected</p>
@@ -767,7 +756,7 @@ export function BotTriggerRequestCard({
               </div>
             </div>
           ) : isOwner && triggerId ? (
-            <div className="space-y-3 border-t border-border/60 pt-3">
+            <div className="space-y-3 pt-1">
               <EmailAccountCredentialInputs
                 idPrefix={`${idPrefix}-post-email`}
                 accountEmail={emailAddress}
@@ -805,12 +794,12 @@ export function BotTriggerRequestCard({
               </Button>
             </div>
           ) : (
-            <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+            <div className="pt-1 text-xs text-muted-foreground">
               Finish connecting {meta.label} from your computer.
             </div>
           )
         ) : (
-          <div className="border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
+          <div className="pt-1 text-xs text-muted-foreground">
             {effectiveRequest.action === "delete"
               ? "Connection removed."
               : effectiveRequest.action === "allow_sender"

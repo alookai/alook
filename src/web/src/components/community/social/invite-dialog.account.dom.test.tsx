@@ -311,14 +311,14 @@ it("uses toastApiError on send/add failures and shows classified error on custom
   await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't add bot"))
   expect(mocks.toast).not.toHaveBeenCalledWith("raw internal db failure")
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit link" }))
-  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+  fireEvent.click(screen.getByRole("button", { name: "Create new link" }))
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong."),
   )
   expect(screen.queryByText(/Ref:/)).toBeNull()
 
-  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  fireEvent.click(screen.getByRole("button", { name: "Create new link" }))
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent("You don't have permission."),
   )
@@ -352,7 +352,7 @@ it("shows inline Copied on Copy without toast and uses toast.error / toast.succe
   fireEvent.click(screen.getByRole("button", { name: "Copied" }))
   await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn't copy — copy manually"))
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit link" }))
-  fireEvent.click(screen.getByRole("button", { name: "Generate" }))
+  fireEvent.click(screen.getByRole("button", { name: "New link options" }))
+  fireEvent.click(screen.getByRole("button", { name: "Create new link" }))
   await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("New invite link created"))
 })

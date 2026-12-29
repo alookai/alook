@@ -645,7 +645,7 @@ test("mobile reply, avatar mention, and typing rail keep exact backend and WS id
   const shareMessages = await expectTouchActionMenu(
     alice.page,
     finalChannelMessage,
-    "Share Messages",
+    "Select messages",
   )
   await shareMessages.click({ timeout: 3_000 })
   await expect(alice.page.getByTestId(tid.messageSelectionToolbar)).toBeVisible()

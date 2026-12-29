@@ -1,4 +1,5 @@
 "use client"
+import * as m from "#paraglide/messages"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -121,20 +122,25 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
         title="Clear temporary files?"
         description="Deletes saved copies on this device to free space or fix loading glitches. Your messages stay safe and reload automatically."
         confirmLabel="Clear temporary files"
-        loadingLabel="Clearing..."
+        loadingLabel="Clearing…"
         loading={storage.clearingTemporaryFiles}
         onConfirm={storage.clearTemporaryFiles}
       />
       <div className="flex min-h-full w-full flex-col">
         <section aria-label="Storage" className="space-y-3">
           {storage.clearError ? <Alert variant="error" compact>{storage.clearError}</Alert> : null}
-          <div className="divide-y divide-border">
-            <div className="flex items-center justify-between gap-4 py-3 first:pt-0">
-              <span className="min-w-0 text-sm font-medium text-foreground">Temporary files</span>
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-0.5">
+                <span className="block text-sm font-medium text-foreground">Temporary files</span>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {m.community_settings_storage_temp_files_desc()}
+                </p>
+              </div>
               <div className="flex shrink-0 items-center gap-3">
                 <span
                   data-testid={tid.settingsCacheSize}
-                  className="font-mono text-sm tabular-nums text-muted-foreground"
+                  className="text-sm tabular-nums text-muted-foreground"
                 >
                   {formatStorageSize(storage.temporaryFilesSize)}
                 </span>
@@ -150,12 +156,17 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                 </Button>
               </div>
             </div>
-            <div className="flex items-center justify-between gap-4 py-3">
-              <span className="min-w-0 text-sm font-medium text-foreground">Cached images</span>
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-0.5">
+                <span className="block text-sm font-medium text-foreground">Saved images</span>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {m.community_settings_storage_saved_images_desc()}
+                </p>
+              </div>
               <div className="flex shrink-0 items-center gap-3">
                 <span
                   data-testid={tid.settingsMediaCacheSize}
-                  className="font-mono text-sm tabular-nums text-muted-foreground"
+                  className="text-sm tabular-nums text-muted-foreground"
                 >
                   {formatStorageSize(storage.mediaCacheSize)}
                 </span>
@@ -163,7 +174,7 @@ export function AdvancedSettings({ showVersionFooter = true }: { showVersionFoot
                   variant="outline"
                   size="sm"
                   data-testid={tid.settingsMediaCacheClear}
-                  aria-label="Clear cached images"
+                  aria-label="Clear saved images"
                   disabled={storage.clearingMediaCache}
                   loading={storage.clearingMediaCache}
                   onClick={() => { void storage.clearMediaCache() }}

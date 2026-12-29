@@ -77,22 +77,22 @@ type BugReportFailure =
   | { type: "deadline" }
 
 const errorMessages: Record<BugReportUiErrorCode, string> = {
-  offline: "Make sure this machine is online in Machines, then try again.",
-  timeout: "Collection timed out. Try again.",
-  upload_conflict: "The report could not be uploaded safely. Try again.",
-  invalid_upload: "The report upload was rejected. Try again.",
-  diagnostics_unavailable: "Diagnostics are unavailable right now. Try again.",
-  collector_busy: "Another report is being collected. Try again shortly.",
+  offline: "Make sure this machine is online in Machines.",
+  timeout: "Creating the bug report took too long.",
+  upload_conflict: "Couldn't upload the bug report safely.",
+  invalid_upload: "The bug report upload was rejected.",
+  diagnostics_unavailable: "Bug reports aren't available right now.",
+  collector_busy: "Another bug report is already in progress. Wait a moment.",
   bot_not_bound: "This bot is no longer available on that machine.",
-  collection_failed: "Diagnostics could not be collected. Try again.",
-  local_artifact_invalid: "Couldn't package the error logs. Try again.",
+  collection_failed: "Couldn't gather details for the bug report.",
+  local_artifact_invalid: "Couldn't prepare the bug report.",
   bundle_too_large: "The error logs were too large to send.",
-  upload_failed: "The report upload failed. Try again.",
-  internal_error: "The report could not be completed. Try again.",
+  upload_failed: "Couldn't upload the bug report.",
+  internal_error: "Couldn't finish the bug report.",
   rate_limited: "You can send another report in a minute.",
-  target_unavailable: "Diagnostics aren't available for this bot right now.",
-  nonce_conflict: "Something got out of sync. Please try sending the report again.",
-  network_error: "Unable to connect — check your network",
+  target_unavailable: "Bug reports aren't available for this bot right now.",
+  nonce_conflict: "Something got out of sync. Send the report again.",
+  network_error: "Unable to connect — check your internet connection.",
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

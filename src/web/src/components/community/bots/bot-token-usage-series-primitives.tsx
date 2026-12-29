@@ -45,7 +45,7 @@ function buildTokenMixSegments(input: number, output: number, cache: number, raw
     },
     {
       key: "cache",
-      label: "Cached",
+      label: "Reused",
       value: cache,
       display: rawDay ? formatMetricValue(rawDay.metrics.cache, "compact") : formatCompactTokens(cache),
       isNull: rawDay ? rawDay.metrics.cache === null : false,

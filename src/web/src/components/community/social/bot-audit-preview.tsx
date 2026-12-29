@@ -20,7 +20,7 @@ import { ThreeBodyIndicator } from "./three-body-indicator"
 type BotAuditTone = "default" | "note"
 
 const BOT_NOTE_ROW_CLASS = "grid min-h-5 shrink-0 grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-2 px-[2px] text-xs leading-5"
-const BOT_NOTE_TIME_CLASS = "whitespace-nowrap font-mono text-[10px] tabular-nums text-black"
+const BOT_NOTE_TIME_CLASS = "whitespace-nowrap font-mono text-2xs tabular-nums text-black"
 
 export function BotAuditPreview({
   botId,
@@ -61,10 +61,10 @@ export function BotAuditPreview({
           ? "Bot activity in progress. Open full bot activity log. "
           : "Bot at rest. Open full bot activity log. "}
       </span>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 px-3">
+      <div className="flex h-9 shrink-0 items-center gap-2 px-3">
         <Activity className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="shrink-0 text-xs font-medium text-foreground">Recent activity</span>
-        <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] text-muted-foreground">
+        <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-2xs text-muted-foreground">
           <Lock className="size-3" aria-hidden />
           Only you can see this
         </span>
@@ -129,7 +129,7 @@ function BotAuditTimeline({
               dateTime={event.createdAt}
               className={tone === "note"
                 ? BOT_NOTE_TIME_CLASS
-                : "font-mono text-[10px] tabular-nums text-muted-foreground/70"}
+                : "font-mono text-2xs tabular-nums text-muted-foreground/70"}
             >
               {formatAuditPreviewTime(event.createdAt)}
             </time>
@@ -191,7 +191,7 @@ export function BotAuditActiveRow({
         suppressHydrationWarning
         className={tone === "note"
           ? BOT_NOTE_TIME_CLASS
-          : "font-mono text-[10px] tabular-nums text-muted-foreground/70"}
+          : "font-mono text-2xs tabular-nums text-muted-foreground/70"}
       >
         {formatAuditPreviewTime(displayedAt)}
       </time>}

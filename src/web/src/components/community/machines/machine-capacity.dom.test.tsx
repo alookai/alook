@@ -15,11 +15,11 @@ describe("Machine capacity", () => {
     const viewPlan = vi.fn()
     const view = render(<MachineCapacityUsage summary={summary} onViewPlan={viewPlan} />)
     const user = setupUser()
-    const trigger = view.getByRole("button", { name: "Online machines: 1 of 1 allowed, 5 owned, Free plan" })
+    const trigger = view.getByRole("button", { name: "Machines: 5 of 1 used, 1 online, Free plan" })
     expect(trigger).toHaveTextContent("5/1 machines· Free")
     await user.click(trigger)
-    expect(view.getByText("5 machines owned")).toBeInTheDocument()
-    expect(view.getByLabelText("1 of 1 online machine slots used")).toBeInTheDocument()
+    expect(view.getByText("1 online")).toBeInTheDocument()
+    expect(view.getByLabelText("5 of 1 machine slots used")).toBeInTheDocument()
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "100 100")
     await user.click(view.getByRole("button", { name: "View plan" }))
     expect(viewPlan).toHaveBeenCalledOnce()
@@ -34,7 +34,7 @@ describe("Machine capacity", () => {
     view.rerender(<MachineCapacityUsage summary={{ ...summary, isFounder: true, limit: 10, ownedCount: 0, onlineCount: 0 }} onViewPlan={vi.fn()} />)
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "0 100")
     view.rerender(<MachineCapacityUsage summary={null} onViewPlan={vi.fn()} />)
-    expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
+    expect(view.getByRole("button", { name: "Machines loading" })).toBeDisabled()
   })
   it("shows upgrade tiers for Free connect and closes before opening plans", async () => {
     const close = vi.fn(), viewPlan = vi.fn()
@@ -104,7 +104,7 @@ describe("Machine capacity", () => {
 
   it("hides machine unit and plan name below sm while keeping compact ratio and full aria-label", () => {
     const view = render(<MachineCapacityUsage summary={{ ...summary, ownedCount: 2, limit: 3 }} onViewPlan={vi.fn()} />)
-    const trigger = view.getByRole("button", { name: "Online machines: 1 of 3 allowed, 2 owned, Free plan" })
+    const trigger = view.getByRole("button", { name: "Machines: 2 of 3 used, 1 online, Free plan" })
     expect(trigger).toHaveClass("max-w-full", "min-w-0")
     expect(trigger.textContent).toContain("2/3")
     expect(view.getByText("machines")).toHaveClass("hidden", "sm:inline")

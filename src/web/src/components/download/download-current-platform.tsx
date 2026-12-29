@@ -87,7 +87,7 @@ export function DownloadCurrentPlatform({ installers, initialEnvironment }: { in
     )
   }
   return (
-    <a data-variant="default" className={PRIMARY} href="#desktop">
+    <a data-variant="default" data-fallback-platform="true" className={PRIMARY} href="#desktop">
       <DesktopPlatformIcon platform="unknown" className="size-4" />
       {m.download_choose_platform()}
     </a>

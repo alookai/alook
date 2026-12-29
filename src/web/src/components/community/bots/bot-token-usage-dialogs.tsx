@@ -99,7 +99,7 @@ function UsageDetailRankedRows({ heading, rows }: { heading: string; rows: Ranke
   if (rows.length === 0) return null
   const peak = rows.reduce((max, row) => Math.max(max, row.total), 0)
   return (
-    <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+    <div className="flex min-w-0 flex-col gap-2 pt-2">
       <span className="text-xs font-medium text-muted-foreground">{heading}</span>
       <div className="flex min-w-0 flex-col">
         {rows.map((item, idx) => (
@@ -216,7 +216,7 @@ function BotUsageDetailDialog({
   return (
     <UsageDetailDialogShell
       testId={tid.botUsageDialog(bot.id)}
-      title={`${bot.name} · ${isActiveMode ? "Agent time" : "Token usage"}`}
+      title={`${bot.name} · ${isActiveMode ? "Active time" : "Token usage"}`}
       description={dialogDescription}
       beforeScroll={<DetailMetricTabs value={metricMode} onChange={setMetricMode} />}
       onClose={onClose}
@@ -235,16 +235,16 @@ function BotUsageDetailDialog({
         summaryTestId={tid.botUsageDialogSummary(bot.id)}
         rawDaysByKey={rawDaysByKey}
         ariaLabel={isActiveMode
-          ? `Daily agent time for ${bot.name} over the last ${windowDays} days`
+          ? `Daily active time for ${bot.name} over the last ${windowDays} days`
           : `Daily token usage for ${bot.name} over the last ${windowDays} days`}
       />
 
       {sortedBreakdowns.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+        <div className="flex min-w-0 flex-col gap-2 pt-2">
           <span className="text-xs font-medium text-muted-foreground">
-            By agent and model
+            By AI agent and model
           </span>
-          <div className="flex min-w-0 flex-col divide-y divide-dashed divide-border/70">
+          <div className="flex min-w-0 flex-col gap-1">
             {sortedBreakdowns.map((entry) => (
               <div key={entry.key} className="flex min-w-0 items-center justify-between gap-2 py-1.5 text-xs">
                 <div className="flex min-w-0 items-center gap-2">

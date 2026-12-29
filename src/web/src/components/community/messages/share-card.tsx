@@ -361,7 +361,7 @@ export const ShareCard = memo(function ShareCard({
         </ShareImageRenderContext>
         </MessageBlockActionsContext>
 
-        <div className="mt-4 flex shrink-0 items-center gap-1.5 border-t border-border/50 pt-3">
+        <div className="mt-5 flex shrink-0 items-center gap-1.5">
           <AnimatedAlookLogo className="size-4 shrink-0" />
           <span
             data-share-brand

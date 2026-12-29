@@ -35,8 +35,8 @@ export function OfflineMachineRailAlert({
 
   const count = affected.length
   const label = count === 1
-    ? "1 offline machine with active bots"
-    : `${count} offline machines with active bots`
+    ? "1 offline machine (bots offline)"
+    : `${count} offline machines (bots offline)`
 
   const handleOpenMachines = () => {
     setOpen(false)

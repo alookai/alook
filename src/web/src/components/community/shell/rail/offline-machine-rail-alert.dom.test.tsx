@@ -190,7 +190,7 @@ describe("OfflineMachineRailAlert", () => {
     )
 
     const trigger = getByTestId(tid.serverRailOfflineMachines)
-    expect(trigger).toHaveAttribute("aria-label", "1 offline machine with active bots")
+    expect(trigger).toHaveAttribute("aria-label", "1 offline machine (bots offline)")
     expect(queryByTestId(tid.serverRailOfflineMachinesPopover)).toBeNull()
 
     fireEvent.click(trigger)
@@ -235,5 +235,23 @@ describe("OfflineMachineRailAlert", () => {
     )
 
     expect(queryByTestId(tid.serverRailOfflineMachines)).toBeNull()
+  })
+
+  it("uses plural aria-label when multiple offline machines have active bots", () => {
+    const { getByTestId } = renderWithState(
+      [
+        makeMachine({ id: "m1", displayName: "Work Mac", status: "offline" }),
+        makeMachine({ id: "m2", displayName: "Home Mac", status: "offline" }),
+      ],
+      [
+        makeBot({ id: "b1", machineId: "m1", isActive: true }),
+        makeBot({ id: "b2", machineId: "m2", isActive: true }),
+      ],
+      <OfflineMachineRailAlert onOpenMachines={vi.fn()} />,
+    )
+    expect(getByTestId(tid.serverRailOfflineMachines)).toHaveAttribute(
+      "aria-label",
+      "2 offline machines (bots offline)",
+    )
   })
 })

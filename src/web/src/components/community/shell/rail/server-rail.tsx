@@ -821,7 +821,12 @@ function ServerRailContent({
               label={<Search className="size-5" />}
               round
               accent
-              tooltip="Quick Switcher (⌘K)"
+              tooltip={
+                hydratedClient && typeof navigator !== "undefined"
+                && !/Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+                  ? "Quick Switcher (Ctrl+K)"
+                  : "Quick Switcher (⌘K)"
+              }
               testId={tid.serverRailQuickSwitcher}
               onClick={openQuickSwitcher}
             />

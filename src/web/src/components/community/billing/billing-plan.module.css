@@ -64,12 +64,12 @@
 }
 .name {
   font-family: var(--font-brand);
-  font-size: 36px;
+  font-size: 2.25rem;
   font-weight: 700;
   line-height: 1;
 }
-.price { font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.limit { font-size: 14px; line-height: 1.5; }
+.price { font-size: 1rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.limit { font-size: 0.875rem; line-height: 1.5; }
 .action {
   width: 100%;
   min-height: 44px;
@@ -85,10 +85,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  border-top: 1px dashed color-mix(in oklab, var(--ink) 28%, transparent);
   padding-top: 12px;
-  font-size: 11px;
-  line-height: 1;
+  font-size: 0.6875rem;
+  line-height: 1.2;
 }
 .botDots { width: 80px; height: 32px; flex-shrink: 0; opacity: .55; }
 

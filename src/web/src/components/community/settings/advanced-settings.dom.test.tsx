@@ -142,11 +142,29 @@ describe("AdvancedSettings cache size", () => {
       expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("Unavailable")
     })
 
-    await user.click(screen.getByRole("button", { name: "Clear cached images" }))
+    await user.click(screen.getByRole("button", { name: "Clear saved images" }))
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Couldn’t finish clearing cached images. Refresh the page and try again.",
+        "Couldn’t finish clearing saved images. Refresh the page and try again.",
       )
     })
+  })
+
+  it("renders Storage rows without divide-y hairlines, with Paraglide descriptions and sans tabular-nums sizes", async () => {
+    cache.size.mockResolvedValue(2048)
+    cache.mediaSize.mockResolvedValue(4096)
+    const { container } = render(<AdvancedSettings />)
+    await waitFor(() => {
+      expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("2048 B")
+      expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveTextContent("4 KB")
+    })
+    expect(container.querySelector(".divide-y")).toBeNull()
+    expect(screen.getByText("Saved images")).toBeInTheDocument()
+    expect(screen.getByText("App data saved on this device to load chats faster.")).toBeInTheDocument()
+    expect(screen.getByText("Images saved on this device so they open faster.")).toBeInTheDocument()
+    expect(screen.getByTestId(tid.settingsCacheSize)).toHaveClass("tabular-nums")
+    expect(screen.getByTestId(tid.settingsCacheSize)).not.toHaveClass("font-mono")
+    expect(screen.getByTestId(tid.settingsMediaCacheSize)).toHaveClass("tabular-nums")
+    expect(screen.getByTestId(tid.settingsMediaCacheSize)).not.toHaveClass("font-mono")
   })
 })

@@ -44,7 +44,7 @@ const BOARD_TABS: ReadonlyArray<{
 }> = [
   { value: "bot", label: "By bot", columnLabel: "Bot", countUnit: "bots", icon: BotIcon },
   { value: "machine", label: "By machine", columnLabel: "Machine", countUnit: "machines", icon: Monitor },
-  { value: "agent", label: "By agent", columnLabel: "Agent", countUnit: "agents", icon: Terminal },
+  { value: "agent", label: "By AI agent", columnLabel: "AI agent", countUnit: "AI agents", icon: Terminal },
   { value: "model", label: "By model", columnLabel: "Model", countUnit: "models", icon: Brain },
 ]
 
@@ -238,27 +238,27 @@ export function BotTokenUsagePanel({
             </span>
             <p className="text-sm font-medium text-foreground">
               {boardTab === "bot"
-                ? "No agent time recorded yet"
+                ? "No active time recorded yet"
                 : boardTab === "agent"
-                  ? "No agent breakdown recorded yet"
+                  ? "No AI agent breakdown recorded yet"
                   : "No model breakdown recorded yet"}
             </p>
             <p className="max-w-sm text-xs text-muted-foreground">
               {boardTab === "bot"
-                ? "Agent time counts active work across your bots and their background tasks."
+                ? "Active time counts work across your bots and their background tasks."
                 : "Update your machines on the Machines page to see usage by AI agent and model."}
             </p>
           </div>
         ) : (
         <div className="flex flex-col">
-          <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 border-b border-dashed border-border pb-2 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]">
+          <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 pb-2 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]">
             <span>Rank</span>
             <span>{activeBoardMeta.columnLabel}</span>
             <span className="hidden text-right sm:block">Share</span>
-            <span className="text-right">{isBotActiveTimeBoard ? "Agent time" : "Tokens"}</span>
+            <span className="text-right">{isBotActiveTimeBoard ? "Active time" : "Tokens"}</span>
           </div>
 
-          <div className="-mx-2 flex flex-col divide-y divide-dashed divide-border/70">
+          <div className="-mx-2 flex flex-col gap-1">
             {boardTab === "bot" ? (
               pageOf(rankedBots).map((item, idx) => (
                 <LeaderboardRowButton
@@ -349,7 +349,7 @@ export function BotTokenUsagePanel({
             )}
           </div>
           {(boardTab === "agent" || boardTab === "model") && breakdowns.unattributedTotal > 0 && (
-            <p className="mt-2 border-t border-dashed border-border/70 pt-2 text-xs text-muted-foreground">
+            <p className="mt-3 text-xs text-muted-foreground">
               {formatCompactTokens(breakdowns.unattributedTotal)} tokens from earlier days have no agent/model breakdown.
             </p>
           )}
@@ -357,7 +357,7 @@ export function BotTokenUsagePanel({
         )}
 
         {totalPages > 1 && (
-          <div className="flex items-center justify-between gap-2 border-t border-dashed border-border pt-4">
+          <div className="flex items-center justify-between gap-2 pt-2">
             <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
               Page {safePage} / {totalPages}
               <span className="hidden sm:inline">

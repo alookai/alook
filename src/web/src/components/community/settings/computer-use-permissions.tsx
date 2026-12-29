@@ -118,7 +118,7 @@ export function ComputerUsePermissions({
   const step3State: StepNumberState = allGranted ? "done" : "pending"
 
   const returnHint: ReactNode = allGranted
-    ? "Both macOS permissions are active. Your assistant can interact with desktop apps when you ask."
+    ? "Both macOS permissions are active. Your bot can interact with desktop apps when you ask."
     : (
       <>
         Turn on <span className="font-medium text-foreground">{targetAppName}</span> in System Settings,
@@ -191,7 +191,7 @@ export function ComputerUsePermissions({
               description={(
                 <>
                   Turn on <span className="font-medium text-foreground">{targetAppName}</span> so your
-                  assistant can capture window screenshots to see what is on screen.
+                  bot can capture window screenshots to see what is on screen.
                 </>
               )}
               granted={scGranted}

@@ -117,7 +117,7 @@ describe("message-selection-quote formatting", () => {
     const mermaidQuote = buildMermaidBlockQuote("flowchart TD\n  A --> B")!
     expect(mermaidQuote).toEqual({
       kind: "mermaid",
-      preview: "Mermaid diagram",
+      preview: "Diagram",
       quotedText: "```mermaid\nflowchart TD\n  A --> B\n```",
     })
 
@@ -140,7 +140,7 @@ describe("message-selection-quote formatting", () => {
     expect(buildHtmlPreviewBlockQuote("dashboard.html")).toEqual({
       kind: "html",
       preview: "dashboard.html",
-      quotedText: "[HTML preview: dashboard.html]",
+      quotedText: "[Web preview: dashboard.html]",
     })
   })
 })

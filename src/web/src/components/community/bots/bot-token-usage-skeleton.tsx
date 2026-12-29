@@ -60,7 +60,7 @@ export function BotTokenUsageSkeleton() {
           <Skeleton className="h-11 w-44 rounded-lg sm:h-9" />
         </div>
 
-        <div className="flex flex-col divide-y divide-dashed divide-border/70">
+        <div className="flex flex-col gap-1">
           {Array.from({ length: LEADERBOARD_PAGE_SIZE }, (_, index) => (
             <div key={index} className="grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 py-2 sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]">
               <Skeleton className="h-5 w-10 rounded-full" />

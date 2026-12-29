@@ -101,7 +101,7 @@ it("shows filters and playground together and spins refresh while waiting", () =
   expect(screen.queryByRole("tablist")).toBeNull()
   expect(screen.getByText("Checks outgoing messages, files, and images on your computer and blocks anything that matches.")).toBeVisible()
   const headings = Array.from(screen.getByRole("region", { name: "Privacy" }).querySelectorAll("h2,h3")).map(heading => heading.textContent)
-  expect(headings).toEqual(["Active filters", "Test a message"])
+  expect(headings).toEqual(["Your filters", "Test a message"])
   expect(screen.getByRole("heading", { name: "Test a message", level: 3 })).toBeVisible()
   expect(screen.getByLabelText("Message to test")).toBeVisible()
   state.pending = true

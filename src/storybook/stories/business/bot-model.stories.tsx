@@ -548,7 +548,7 @@ export const ContextLengthDark: Story = {
     const root = canvasElement.closest("[data-tn-mode]") ?? document.documentElement
     await expect(root.getAttribute("data-tn-mode")).toBe("dark")
     const canvas = within(canvasElement)
-    await expect(canvas.getAllByRole("progressbar", { name: "Current context length" })).toHaveLength(5)
+    await expect(canvas.getAllByRole("progressbar", { name: "Current chat memory used" })).toHaveLength(5)
     await expect(canvas.getByText("64.2K")).toBeInTheDocument()
   },
 }

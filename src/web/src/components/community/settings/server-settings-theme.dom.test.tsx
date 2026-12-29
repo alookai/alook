@@ -249,9 +249,7 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(toggle).toHaveAttribute("aria-checked", "true")
     expect(screen.getByText(/Using your light background with Shipmas's accent colors\./i)).toBeInTheDocument()
     expect(
-      screen.getByText(
-        /Shipmas HQ uses a dark theme \(Shipmas\)\. Keep your light background with its accent colors/i,
-      ),
+      screen.getByText(/Shipmas HQ uses the Shipmas theme\./i),
     ).toBeInTheDocument()
 
     const darkOptIn = screen.getByTestId(tid.serverThemeDarkOptIn)
@@ -275,7 +273,7 @@ describe("ServerSettings theme & personal appearance", () => {
     await user.click(toggle)
     expect(toggle).toHaveAttribute("aria-checked", "false")
     expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-theme-1": true }))
-    expect(screen.getByText(/Custom theme hidden for you/i)).toBeInTheDocument()
+    expect(screen.getByText(/Custom theme hidden — viewing/i)).toBeInTheDocument()
     expect(screen.queryByTestId(tid.serverThemeDarkOptIn)).toBeNull()
 
     await user.click(toggle)
@@ -529,5 +527,15 @@ describe("ServerSettings theme & personal appearance", () => {
       view.unmount()
       window.matchMedia = origMatchMedia
     }
+  })
+
+  it("shows default Alook theme notice when server has no custom theme", () => {
+    const view = renderCommunity(
+      <SettingsHarness isAdmin={false} initialSection="appearance" serverTheme={null} />,
+    )
+    expect(
+      screen.getByText(/currently uses the default Alook theme\. If an admin sets a custom/i),
+    ).toBeInTheDocument()
+    view.unmount()
   })
 })

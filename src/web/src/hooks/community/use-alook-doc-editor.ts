@@ -86,8 +86,8 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "callout-note",
-    label: "Note callout",
-    hint: "[!NOTE]",
+    label: "Note box",
+    hint: "Info",
     keywords: "note callout info alert",
     run: (editor) => {
       editor.chain().focus().insertContent({
@@ -99,8 +99,8 @@ const DOC_SLASH_COMMANDS: SlashCommandItem[] = [
   },
   {
     id: "callout-warning",
-    label: "Warning callout",
-    hint: "[!WARNING]",
+    label: "Warning box",
+    hint: "Alert",
     keywords: "warning alert caution callout",
     run: (editor) => {
       editor.chain().focus().insertContent({

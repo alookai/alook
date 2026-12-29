@@ -166,7 +166,7 @@ describe("Concept help galleries", () => {
     const onOpenChange = vi.fn()
     const view = render(<BotPrivacyHelpGallery open onOpenChange={onOpenChange} />)
 
-    expect(view.getByText("How bot permissions work")).toBeInTheDocument()
+    expect(view.getByText("How bot privacy works")).toBeInTheDocument()
     expect(BOT_PRIVACY_HELP_SLIDES).toHaveLength(3)
     for (const slide of BOT_PRIVACY_HELP_SLIDES) {
       fireEvent.click(view.getByRole("button", { name: `Go to ${slide.title}` }))

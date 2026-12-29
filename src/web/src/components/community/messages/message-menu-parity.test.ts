@@ -80,14 +80,14 @@ describe("the menu a content message produces on any surface", () => {
       "Create Thread",
       "Pin Message",
       "Copy Text",
-      "Share Messages",
+      "Select messages",
     ])
   })
 
   it("gives an icon only to the high-frequency actions (Reply, Share)", () => {
     expect(items.filter((it) => it.icon).map((it) => it.label)).toEqual([
       "Reply",
-      "Share Messages",
+      "Select messages",
     ])
   })
 
@@ -99,7 +99,7 @@ describe("the menu a content message produces on any surface", () => {
       onOpenLink: () => {},
     })
 
-    expect(items.map((item) => item.label).at(-1)).toBe("Share Messages")
+    expect(items.map((item) => item.label).at(-1)).toBe("Select messages")
     expect(suffix.map((item) => item.label)).toEqual(["Copy Link", "Open Link"])
   })
 })

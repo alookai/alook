@@ -214,7 +214,7 @@ export function AlookSlidesSheetSurface({
                       ))}
                     </div>
                     <label className="mt-3 flex items-center justify-between gap-2 text-xs text-foreground">
-                      <span>Step-by-step clicks</span>
+                      <span>Reveal bullets one by one</span>
                       <Checkbox checked={currentSlide.clicks} onCheckedChange={(checked) => updateCurrentSlide({ clicks: Boolean(checked) })} />
                     </label>
                   </PopoverContent>

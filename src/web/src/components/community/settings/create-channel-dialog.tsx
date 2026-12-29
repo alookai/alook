@@ -121,7 +121,7 @@ export function CreateChannelDialog({
   const permissionFields = (
     <>
           {canEditPostingPolicy && (
-            <div className={cn("flex items-center gap-2.5", editing && "border-t border-border/60 pt-3")}>
+            <div className="flex items-center gap-2.5">
               <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -140,7 +140,7 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditBotDefaultPermission && (
-            <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy) && "border-t border-border/60 pt-3")}>
+            <div className="flex items-center gap-2.5">
               <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -212,7 +212,7 @@ export function CreateChannelDialog({
             </div>
           )}
           {canEditDefaultNotificationLevel && (
-            <div className={cn("flex items-center gap-2.5", (editing || canEditPostingPolicy || canEditBotDefaultPermission) && "border-t border-border/60 pt-3")}>
+            <div className="flex items-center gap-2.5">
               <Bell className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -247,7 +247,7 @@ export function CreateChannelDialog({
         </>
       )}
     >
-        <div className="min-w-0 space-y-4 px-5 pb-5 pt-2">
+        <div className="min-w-0 space-y-5 px-5 pb-5 pt-2">
           {/* Channel name = hero: large inline title input, glyph in front. */}
           <div>
             <div className="flex items-center gap-2">
@@ -298,7 +298,7 @@ export function CreateChannelDialog({
             editing ? (
               permissionFields
             ) : (
-              <div className="border-t border-border/60 pt-2">
+              <div className="pt-1">
                 <button
                   type="button"
                   data-testid={tid.createChannelAdvancedToggle}
@@ -326,7 +326,7 @@ export function CreateChannelDialog({
                 {advancedOpen && (
                   <div
                     id={advancedPanelId}
-                    className="mt-2.5 space-y-3 rounded-xl bg-muted/30 p-3"
+                    className="mt-2.5 space-y-5 rounded-xl bg-muted/30 p-3.5"
                   >
                     {permissionFields}
                   </div>

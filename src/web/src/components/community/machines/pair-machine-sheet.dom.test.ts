@@ -176,7 +176,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     await user.keyboard("{Escape}")
     await waitFor(() => expect(view.queryByTestId(tid.machinePairHelpContent)).not.toBeInTheDocument())
     await user.click(help)
-    expect(await view.findByTestId(tid.machinePairHelpContent)).toHaveTextContent("your existing setup")
+    expect(await view.findByTestId(tid.machinePairHelpContent)).toHaveTextContent("send and receive Alook messages.")
     expect(view.getByTestId(tid.machinePairCommand)).toHaveTextContent(command)
     expect(onCopy).not.toHaveBeenCalled()
     // First click outside dismisses the open help popover without clicking through to Copy.
@@ -580,7 +580,7 @@ describe("portable pairing commands", () => {
 
     await user.click(renderer.getByRole("button", { name: "Is this safe?" }))
     const agentHelp = await renderer.findByTestId(tid.machinePairHelpContent)
-    expect(agentHelp).toHaveTextContent("Only chat messages pass through Alook — your files stay on your computer.")
+    expect(agentHelp).toHaveTextContent("Only chat messages pass through Alook — nothing else is uploaded.")
     expect(agentHelp.querySelector("a")).toBeNull()
     await user.keyboard("{Escape}")
 
@@ -589,7 +589,7 @@ describe("portable pairing commands", () => {
 
     await user.click(renderer.getByRole("button", { name: "Why run this?" }))
     const manualHelp = await renderer.findByTestId(tid.machinePairHelpContent)
-    expect(manualHelp).toHaveTextContent("Only chat messages pass through Alook — your files stay on your computer.")
+    expect(manualHelp).toHaveTextContent("Only chat messages pass through Alook — nothing else is uploaded.")
     expect(manualHelp.querySelector("a")).toBeNull()
   })
 

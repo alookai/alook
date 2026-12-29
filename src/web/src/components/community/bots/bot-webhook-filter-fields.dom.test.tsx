@@ -53,6 +53,7 @@ describe("BotWebhookFilterFields", () => {
   it("shows inline validation errors for forbidden path segments, excessive depth, and invalid cooldown", () => {
     const view = render(<Harness />)
     fireEvent.click(view.getByTestId(tid.botWebhookPayloadFilterAdd))
+    expect(view.getByText("Field name")).toBeInTheDocument()
     const pathInput = view.getByTestId(tid.botWebhookPayloadFilterPath(0))
 
     fireEvent.change(pathInput, { target: { value: "workflow.__proto__.name" } })

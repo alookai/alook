@@ -248,7 +248,7 @@ export function HealthyRuntimePopoverChip({
             viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y scroll-fade-4"
             contentClassName="flex flex-col gap-3.5 p-4"
           >
-            <div className="border-b border-border/60 pb-3">{versionAndUpdateHeader}</div>
+            <div>{versionAndUpdateHeader}</div>
             <MachineRuntimeAccountsSection
               loadControl={overlayLoad(() => setOpen(false), open)}
               machineId={machineId}

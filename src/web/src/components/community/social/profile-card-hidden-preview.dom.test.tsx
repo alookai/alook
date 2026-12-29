@@ -232,7 +232,7 @@ describe("ProfileCard hidden-server owner preview toggle", () => {
     await waitFor(() => {
       const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
       expect(tooltip?.textContent).toBe(
-        "Hidden from non-friends in this group. Click to preview how they see it.",
+        "Shown as a normal member to people who aren't your friends. Click to preview how they see it.",
       )
     })
 

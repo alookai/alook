@@ -212,7 +212,7 @@ export function InboxPinnedTab({
           <InboxEmptyCard
             icon={Pin}
             label="No pinned chats"
-            description="Pin a DM from the sidebar to keep it handy here."
+            description="Pin a chat from the sidebar to keep it handy here."
           />
         )
       ) : (

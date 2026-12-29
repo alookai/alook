@@ -105,6 +105,8 @@ function webhookProviderMeta(
   }
 }
 
+const PASTE_SECRET_STEP = "Copy the secret key it gives you and paste it below."
+
 function feishuFamilyMeta(id: "feishu" | "lark", label: string): BotWebhookProviderMeta {
   return webhookProviderMeta(id, {
     label,
@@ -118,8 +120,8 @@ function feishuFamilyMeta(id: "feishu" | "lark", label: string): BotWebhookProvi
     secretPlaceholder: `Paste ${label} App Secret`,
     setupSteps: [
       `In ${label} Open Platform, create a Custom App and copy its App ID and App Secret.`,
-      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
-      "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
+      "Under Events & Callbacks, choose HTTP Callback and paste the Trigger link from Alook.",
+      "Turn on receiving messages (im.message.receive_v1), enable Bot capability, and publish the app.",
     ],
   })
 }
@@ -151,10 +153,11 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretLabel: "Signing Secret",
     secretPlaceholder: "Paste Slack Signing Secret",
     setupSteps: [
-      "In Slack App → Basic Information, copy the Signing Secret; in OAuth & Permissions, copy the Bot User " +
-        "OAuth Token (xoxb-...) with chat:write, app_mentions:read, im:history, and files:read / files:write scopes.",
+      "In your Slack app, copy the Signing Secret (under Basic Information) and the Bot User OAuth Token " +
+        "(under OAuth & Permissions) with permissions to read/send messages and files " +
+        "(chat:write, app_mentions:read, im:history, files:read, files:write).",
       "Save them here, then open Event Subscriptions in Slack and paste the Trigger link.",
-      "Subscribe to app_mention and message.im events and save.",
+      "Turn on app_mention (when @mentioned) and message.im (direct messages), then save.",
     ],
   }),
   wechat: webhookProviderMeta("wechat", {
@@ -192,12 +195,13 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
   }),
   github: webhookProviderMeta("github", {
     label: "GitHub",
-    shortDescription: "CI runs, PR reviews, issues, and releases",
+    shortDescription: "Automated checks, pull requests, issues, and releases",
     defaultNamePlaceholder: "e.g. alook CI",
     secretMode: "generated",
     setupSteps: [
       "In GitHub, open repository Settings → Webhooks → Add webhook.",
-      "Paste the Trigger link into Payload URL, pick application/json, and paste the Security key into Secret.",
+      "Paste the Trigger link into Payload URL, choose JSON (application/json), " +
+        "and paste the Security key into Secret.",
       "Pick the GitHub events you want and save.",
     ],
   }),
@@ -209,7 +213,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Linear, open Settings → API → Webhooks → New webhook.",
       "Paste the Trigger link, pick the events you want, and create it.",
-      "Copy the key Linear gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   sentry: webhookProviderMeta("sentry", {
@@ -220,7 +224,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Sentry, open Settings → Developer Settings → Custom Integrations.",
       "Paste the Trigger link and turn on the alerts or issues you want.",
-      "Copy the Client Secret from Sentry and paste it here to finish setup.",
+      "Copy the Client Secret Sentry gives you and paste it below.",
     ],
   }),
   stripe: webhookProviderMeta("stripe", {
@@ -230,7 +234,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Stripe Dashboard, open Developers → Webhooks → Add destination.",
       "Paste the Trigger link and pick the billing events you want.",
-      "Copy the key (whsec_...) Stripe gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   vercel: webhookProviderMeta("vercel", {
@@ -241,7 +245,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Vercel, open Team Settings → Webhooks → Create Webhook.",
       "Paste the Trigger link, pick the events you want, and create it.",
-      "Copy the key Vercel shows and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   gitlab: webhookProviderMeta("gitlab", {
@@ -252,7 +256,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In GitLab, open project Settings → Webhooks → Add new webhook.",
       "Paste the Trigger link into URL and the Security key into Secret token.",
-      "Pick the triggers you want and save.",
+      "Pick the events you want and save.",
     ],
   }),
   openai: webhookProviderMeta("openai", {
@@ -263,7 +267,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In OpenAI Platform, open Settings → Webhooks → Create.",
       "Paste the Trigger link and pick the events you want.",
-      "Copy the key (whsec_...) OpenAI gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   resend: webhookProviderMeta("resend", {
@@ -274,7 +278,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Resend Dashboard, open Webhooks → Add Webhook.",
       "Paste the Trigger link and pick the email events you want.",
-      "Copy the key (whsec_...) Resend gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   clerk: webhookProviderMeta("clerk", {
@@ -285,7 +289,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Clerk Dashboard, open Configure → Webhooks → Add Endpoint.",
       "Paste the Trigger link and pick the user or org events you want.",
-      "Copy the key (whsec_...) Clerk gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   polar: webhookProviderMeta("polar", {
@@ -296,7 +300,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "In Polar Dashboard, open Settings → Webhooks → Add Endpoint.",
       "Paste the Trigger link and pick the events you want.",
-      "Copy the key (whsec_...) Polar gives you and paste it here to finish setup.",
+      PASTE_SECRET_STEP,
     ],
   }),
   cloudflare: webhookProviderMeta("cloudflare", {
@@ -307,7 +311,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretMode: "optional",
     setupSteps: [
       "In Cloudflare Dashboard, open Notifications → Destinations → Webhooks.",
-      "Paste the Trigger link (and the key if you turned on protection).",
+      "Paste the Trigger link (and the Security key if you turned on protection).",
       "Attach it to any Cloudflare alert policy.",
     ],
   }),
@@ -319,32 +323,32 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretMode: "optional",
     setupSteps: [
       "In Grafana, open Alerting → Contact points → Add contact point (Webhook).",
-      "Paste the Trigger link (add the key as a Bearer token if protected).",
+      "Paste the Trigger link (include the Security key as a Bearer token if protected).",
       "Save and route your alert rules to this contact point.",
     ],
   }),
   datadog: webhookProviderMeta("datadog", {
     label: "Datadog",
-    shortDescription: "Monitors, SLOs, and infra alerts",
+    shortDescription: "Monitors, uptime goals, and server alerts",
     defaultNamePlaceholder: "e.g. Datadog monitors",
     protocol: "generic",
     secretMode: "optional",
     setupSteps: [
       "In Datadog, open Integrations → Webhooks → New.",
-      "Paste the Trigger link (add X-Webhook-Secret header if protected).",
+      "Paste the Trigger link (include the Security key in the X-Webhook-Secret header if protected).",
       "Mention this integration in any Datadog monitor.",
     ],
   }),
   n8n: webhookProviderMeta("n8n", {
     label: "n8n",
-    shortDescription: "Workflow automations and triggers",
+    shortDescription: "Workflow automations and alerts",
     defaultNamePlaceholder: "e.g. n8n workflow",
     protocol: "generic",
     secretMode: "optional",
     setupSteps: [
-      "Add an HTTP Request node (POST) in your n8n workflow.",
-      "Paste the Trigger link and send your message or data in the body.",
-      "If protected, include the key in X-Webhook-Secret or Authorization: Bearer.",
+      "Add an HTTP Request step (POST) in your n8n workflow.",
+      "Paste the Trigger link and send your message or data in the request body.",
+      "If you turned on a Security key, include it in the header (X-Webhook-Secret or Authorization: Bearer).",
     ],
   }),
   generic: webhookProviderMeta("generic", {
@@ -353,8 +357,8 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     defaultNamePlaceholder: "e.g. Deploy alert",
     secretMode: "optional",
     setupSteps: [
-      "Send a POST request with text or JSON to the Trigger link.",
-      "If you turned on a key, send it in X-Webhook-Secret or Authorization: Bearer.",
+      "Send a web request (POST) with text or JSON to the Trigger link.",
+      "If you turned on a Security key, include it in the header (X-Webhook-Secret or Authorization: Bearer).",
     ],
   }),
 }

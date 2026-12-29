@@ -380,7 +380,7 @@ function ProfileCardContent({
                 {effectiveHiddenScope === "group"
                   ? previewingAsOthers
                     ? "Previewing how non-friends see this bot. Click to go back."
-                    : "Hidden from non-friends in this group. Click to preview how they see it."
+                    : "Shown as a normal member to people who aren't your friends. Click to preview how they see it."
                   : previewingAsOthers
                     ? "Previewing how other members see this bot. Click to go back."
                     : "Shown as a normal member here. Click to preview how others see it."}

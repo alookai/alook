@@ -208,7 +208,7 @@ test.describe("invite accept", () => {
     const initialUrl = await inviteInput.inputValue()
     await expect(dialog.locator('[data-slot="invite-link-summary"]')).toHaveText("Never expires · Unlimited uses")
 
-    await dialog.getByRole("button", { name: "Edit link" }).click()
+    await dialog.getByRole("button", { name: "New link options" }).click()
     await expect(dialog.locator('[data-slot="invite-link-settings"]')).toBeVisible()
 
     await dialog.getByRole("combobox", { name: "Expire after" }).click()
@@ -220,7 +220,7 @@ test.describe("invite accept", () => {
       response.request().method() === "POST"
       && new URL(response.url()).pathname === `/api/community/servers/${serverId}/invites`,
     )
-    await dialog.getByRole("button", { name: "Generate", exact: true }).click()
+    await dialog.getByRole("button", { name: "Create new link", exact: true }).click()
     const createResponse = await createResponsePromise
     expect(createResponse.status()).toBe(201)
     const reqBody = createResponse.request().postDataJSON() as { maxUses?: number; expiresAt?: string }

@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "@/components/ui/slider"
 import { Textarea } from "@/components/ui/textarea"
 import { useTransientState } from "@/hooks/use-transient-state"
@@ -113,33 +112,41 @@ export function ClaudeContextCalculatorWorkbench() {
                 <div className="flex h-5 w-full overflow-hidden rounded-lg bg-muted" role="progressbar" aria-label="Context window utilization" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(wf.usedPct))}>
                   {wf.segments.map((seg) => <div key={seg.id} className={`h-full ${seg.tokens > 0 ? "min-w-1.5" : ""} ${seg.barClass}`} style={{ width: `${seg.pct}%` }} title={`${seg.label}: ${formatTokens(seg.tokens)} tokens`} />)}
                 </div>
-                <Separator orientation="vertical" className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-destructive/80" style={{ left: `${wf.model.compactPct}%` }} aria-hidden="true" />
+                <span
+                  className="pointer-events-none absolute top-0 bottom-0 w-0.5 bg-destructive/80"
+                  style={{ left: `${wf.model.compactPct}%` }}
+                  aria-hidden="true"
+                />
               </div>
               <div className="flex items-center justify-between font-mono text-xs text-muted-foreground"><span>0%</span><span className="text-destructive">{wf.model.compactPct}% /compact ({formatTokens(wf.compactThreshold)})</span><span>100%</span></div>
             </div>
 
-            <ul className="m-0 flex list-none flex-col divide-y divide-border/60 border-t border-border p-0">
+            <ul className="m-0 flex list-none flex-col gap-1 px-4 py-1 sm:px-5">
               {wf.segments.map((seg) => (
-                <li key={seg.id} className="flex items-center justify-between gap-2 px-4 py-2 text-xs sm:px-5">
+                <li key={seg.id} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs odd:bg-muted/20">
                   <span className="inline-flex items-center gap-2 font-medium text-foreground"><span className={`size-2 rounded-full ${seg.barClass}`} aria-hidden="true" />{seg.label}</span>
                   <span className="font-mono text-muted-foreground tabular-nums">{formatTokens(seg.tokens)} ({seg.pct}%)</span>
                 </li>
               ))}
             </ul>
 
-            <div className="grid grid-cols-3 divide-x divide-border border-t border-border text-center">
+            <div className="grid grid-cols-3 gap-2.5 px-4 py-3 text-center sm:px-5">
               {[["Pre-turn tax", `${wf.overheadPct}%`, `${formatTokens(wf.fixedOverhead)} tok`], ["Est. turns left", wf.isCompactionZone ? "0" : `~${wf.remainingTurns}`, "to /compact"], ["Bloat score", `${audit.score}/100`, `Grade ${audit.grade}`]].map(([label, val, sub]) => (
-                <div key={label} className="px-2 py-3"><span className="block text-xs text-muted-foreground">{label}</span><span className="mt-0.5 block font-heading text-lg font-semibold tabular-nums">{val}</span><span className="block font-mono text-xs text-muted-foreground">{sub}</span></div>
+                <div key={label} className="rounded-xl bg-muted/30 px-2 py-3">
+                  <span className="block text-xs text-muted-foreground">{label}</span>
+                  <span className="mt-0.5 block font-heading text-lg font-semibold tabular-nums">{val}</span>
+                  <span className="block font-mono text-xs text-muted-foreground">{sub}</span>
+                </div>
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5 sm:px-5">
+            <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5">
               <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => copyText("report", reportMd)} data-testid="context-copy-btn">{copiedState === "report" ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy summary</>}</Button>
               <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => downloadTextFile("context-window-audit.md", reportMd)}><Download className="size-3.5" aria-hidden="true" />Export .md</Button>
               {shareButton}
             </div>
 
-            <p className="m-0 flex items-center gap-2 border-t border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground sm:px-5">
+            <p className="m-0 flex items-center gap-2 bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground sm:px-5">
               <InfoIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
               <span>Code-aware browser heuristic (zero API key, zero upload); use Anthropic <code>/v1/messages/count_tokens</code> for exact billing counts.</span>
             </p>
@@ -164,10 +171,19 @@ export function ClaudeContextCalculatorWorkbench() {
           </ToolSteps>
 
           <div className="flex min-w-0 flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-3"><span className="font-heading text-sm font-semibold">5-min vs. 1-hour cache break-even</span><Badge variant="secondary" className="font-mono text-xs" data-testid="cache-winner-badge">Best fit: {cache.winner === "1h" ? "1-hour TTL" : cache.winner === "5m" ? "5-min TTL" : "No cache"}</Badge></div>
-            <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/20 px-4 py-3">
+              <span className="font-heading text-sm font-semibold">5-min vs. 1-hour cache break-even</span>
+              <Badge variant="secondary" className="font-mono text-xs" data-testid="cache-winner-badge">
+                Best fit: {cache.winner === "1h" ? "1-hour TTL" : cache.winner === "5m" ? "5-min TTL" : "No cache"}
+              </Badge>
+            </div>
+            <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
               {cacheCards.map((c) => (
-                <div key={c.id} className={`flex flex-col gap-1.5 p-4 ${c.active ? "bg-primary/6" : ""}`} data-testid={`cache-card-${c.id}`}>
+                <div
+                  key={c.id}
+                  className={`flex flex-col gap-1.5 rounded-xl p-4 ${c.active ? "bg-primary/8" : "bg-muted/30"}`}
+                  data-testid={`cache-card-${c.id}`}
+                >
                   <div className="flex items-center justify-between gap-1.5"><span className="font-heading text-sm font-semibold">{c.title}</span>{c.active ? <Badge variant="secondary" className="font-mono text-xs">Lowest</Badge> : null}</div>
                   <span className="font-mono text-xs text-muted-foreground">{c.badge}</span>
                   <span className="font-heading text-2xl font-semibold tabular-nums">${c.data.usd.toFixed(3)}</span>
@@ -183,7 +199,7 @@ export function ClaudeContextCalculatorWorkbench() {
         <div className={TOOL_SPLIT_CLASS}>
           <ToolAuditScoreCard score={audit.score} grade={audit.grade} scoreLabel="/ 100 context health" progressLabel="Context bloat health score" summary={audit.summary} metaText={`${wf.usedPct}% used · ${config.mcpTools} MCP tools`} checks={audit.checks} emptyHint="Adjust your CLAUDE.md, MCP tool count, or pasted prompt in Waterfall to inspect bloat diagnostics." />
           <div className="flex min-w-0 flex-col">
-            <div className="border-b border-border p-4">
+            <div className="p-4">
               <span className="block font-heading text-sm font-semibold">Select stacks for .claudeignore / .cursorignore</span>
               <div className="mt-2 grid grid-cols-2 gap-1.5">
                 {IGNORE_STACKS.map((st) => <label key={st.id} htmlFor={`ig-${st.id}`} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted"><Checkbox id={`ig-${st.id}`} checked={config.ignoreStacks.includes(st.id)} onCheckedChange={() => toggleStack(st.id)} /><span>{st.label}</span></label>)}

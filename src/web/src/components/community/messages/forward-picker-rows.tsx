@@ -119,7 +119,7 @@ export function QuickPickPill({
       </span>
       <span
         className={cn(
-          "w-full truncate text-xs leading-tight transition-colors duration-150",
+          "w-full truncate text-xs leading-snug transition-colors duration-150",
           selected
             ? "font-semibold text-foreground"
             : "font-medium text-foreground/80 group-hover:text-foreground",

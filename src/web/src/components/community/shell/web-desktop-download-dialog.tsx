@@ -173,7 +173,7 @@ export function WebDesktopDownloadDialog({
         data-testid={tid.webDesktopDownloadDialog}
         className="sm:max-w-105"
       >
-        <div className="mt-1 flex flex-col items-center gap-4">
+        <div className="mt-1 flex min-w-0 flex-col items-center gap-4">
           <div
             data-slot="web-desktop-download-emblem"
             className="grid size-18 place-items-center rounded-2xl p-2"
@@ -185,12 +185,12 @@ export function WebDesktopDownloadDialog({
             <AlookLogoMark className="size-14" />
           </div>
 
-          <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/70 px-3 py-1 font-mono text-xs font-medium text-muted-foreground">
+          <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-muted/70 px-3 py-1 text-xs font-medium tabular-nums text-muted-foreground">
             <PlatformBadgeIcon kind={action.platformIcon} />
-            <span className="truncate">{action.specLabel}</span>
+            <span className="truncate leading-snug">{action.specLabel}</span>
           </div>
 
-          <DialogHeader className="items-center gap-2 text-center">
+          <DialogHeader className="min-w-0 max-w-full items-center gap-2 text-center">
             <DialogTitle>Want a smoother start?</DialogTitle>
             <DialogDescription className="max-w-[34ch] text-balance leading-relaxed">
               Download the desktop app for guided step-by-step setup on your computer.
@@ -198,10 +198,10 @@ export function WebDesktopDownloadDialog({
           </DialogHeader>
         </div>
 
-        <div className="flex flex-col items-center gap-3">
+        <div className="flex min-w-0 flex-col items-center gap-3">
           <Button
             size="lg"
-            className="h-10 w-full"
+            className="h-10 w-full px-3"
             nativeButton={false}
             data-testid={tid.webDesktopDownloadPrimary}
             render={
@@ -250,10 +250,10 @@ export function WebDesktopDownloadDialog({
                 type="button"
                 data-testid={tid.webDesktopDownloadUseTerminal}
                 onClick={onUseTerminal}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-sm px-2 py-1 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="max-w-full cursor-pointer rounded-sm px-2 py-1 text-center leading-snug transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Terminal className="size-3.5" aria-hidden="true" />
-                I know how to use the terminal
+                <Terminal className="mr-1.5 inline size-3.5 align-[-0.18em]" aria-hidden="true" />
+                Connect using a terminal command
               </button>
             ) : null}
             {action.showAllPlatforms ? (
@@ -304,7 +304,7 @@ export function WebMobileWelcomeDialog({
         data-testid={tid.webMobileWelcomeDialog}
         className="gap-5 p-5 sm:max-w-97.5 sm:p-6"
       >
-        <div className="mt-1 flex flex-col items-center gap-4">
+        <div className="mt-1 flex min-w-0 flex-col items-center gap-4">
           <div
             data-slot="web-mobile-welcome-emblem"
             className="grid size-16 place-items-center rounded-2xl p-2"

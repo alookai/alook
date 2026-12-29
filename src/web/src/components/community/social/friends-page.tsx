@@ -479,10 +479,10 @@ export function FriendsPage({
             <Button variant="ghost" size="icon-sm" onClick={onBack} className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden" aria-label="Back"><ChevronLeft className="size-5" /></Button>
           )}
           <TabsList>
-            <TabsTrigger value="all" className="px-3.5">All</TabsTrigger>
+            <TabsTrigger value="all" className="px-3.5">Friends</TabsTrigger>
             <TabsTrigger value="new" className="px-3.5">
               <span className="inline-flex items-center gap-1.5">
-                <span>New</span>
+                <span>Requests</span>
                 {incomingCount && (
                   <TabsCount data-testid={tid.friendsNewBadge}>
                     {incomingCount}

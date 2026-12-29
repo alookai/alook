@@ -159,30 +159,30 @@ export function ServerSettingsTrust({
         onValueChange={(value) => setActiveTab(value as TrustTab)}
         className="w-full gap-6"
       >
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList scrollable className="min-w-full">
           <TabsTrigger
             value="access"
             data-testid={tid.serverTrustTabAccess}
-            className="min-w-0 gap-1.5 text-xs sm:text-sm"
+            className="flex-1 gap-1.5 text-xs sm:text-sm"
           >
             <Shield className="size-3.5 shrink-0" />
-            <span className="truncate">Access</span>
+            <span>Access</span>
           </TabsTrigger>
           <TabsTrigger
             value="notifications"
             data-testid={tid.serverTrustTabNotifications}
-            className="min-w-0 gap-1.5 text-xs sm:text-sm"
+            className="flex-1 gap-1.5 text-xs sm:text-sm"
           >
             <Bell className="size-3.5 shrink-0" />
-            <span className="truncate">Alerts</span>
+            <span>Notifications</span>
           </TabsTrigger>
           <TabsTrigger
             value="ownership"
             data-testid={tid.serverTrustTabOwnership}
-            className="min-w-0 gap-1.5 text-xs sm:text-sm"
+            className="flex-1 gap-1.5 text-xs sm:text-sm"
           >
             <KeyRound className="size-3.5 shrink-0" />
-            <span className="truncate">Owner</span>
+            <span>Owner</span>
           </TabsTrigger>
         </TabsList>
 

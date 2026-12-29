@@ -55,7 +55,7 @@ function SessionTurnRow({ turn, index }: { turn: SessionTurn; index: number }) {
       {turn.thinking.map((thought, idx) => (
         <details key={`${turn.id}-think-${idx}`} className="rounded-lg border border-border bg-muted/40">
           <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} px-3 py-2 text-xs font-medium text-muted-foreground`}><span className="inline-flex items-center gap-1.5"><Brain className="size-3.5" aria-hidden="true" />Thinking</span><ChevronDown className="size-3.5" aria-hidden="true" /></summary>
-          <p className="m-0 border-t border-border px-3 py-2 text-xs leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"><RedactedText text={thought} formatInlineCode /></p>
+          <p className="m-0 px-3 pb-2.5 pt-1 text-xs leading-relaxed wrap-break-word whitespace-pre-wrap text-muted-foreground"><RedactedText text={thought} formatInlineCode /></p>
         </details>
       ))}
       {turn.toolCalls.map((call) => (
@@ -64,7 +64,7 @@ function SessionTurnRow({ turn, index }: { turn: SessionTurn; index: number }) {
             <span className="inline-flex min-w-0 items-center gap-1.5 font-mono"><Terminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="truncate">{call.name}</span>{call.isError ? <Badge variant="destructive" className="text-xs">Error</Badge> : null}</span>
             <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </summary>
-          <div className="flex flex-col gap-2 border-t border-border px-3 py-2">
+          <div className="flex flex-col gap-2 px-3 pb-2.5 pt-1">
             {call.input ? <pre className="m-0 rounded-md bg-muted px-2.5 py-2 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"><RedactedText text={call.input} /></pre> : null}
             {call.output ? <div className="flex flex-col gap-1"><span className="font-mono text-xs text-muted-foreground">Output</span><pre className="m-0 rounded-md bg-muted/70 px-2.5 py-2 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"><RedactedText text={call.output} /></pre></div> : null}
           </div>
@@ -124,7 +124,7 @@ export function SessionViewerWorkbench() {
                     <span>Paste or edit raw JSONL</span>
                     <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </summary>
-                  <div className="border-t border-border p-2.5">
+                  <div className="px-2.5 pb-2.5 pt-1">
                     <Label htmlFor="session-jsonl-input" className="sr-only">Paste or drop a Claude Code / Codex .jsonl file</Label>
                     <Textarea id="session-jsonl-input" value={rawInput} onChange={(e) => { setRawInput(e.target.value); setActiveSampleId(null); setUploadError(null) }} placeholder='{"type":"user","message":{"role":"user","content":"..."}}' className="min-h-40 font-mono text-xs leading-relaxed" />
                   </div>
@@ -158,7 +158,7 @@ export function SessionViewerWorkbench() {
           </div>
 
           <div className="flex min-w-0 flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/20 px-4 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-muted-foreground tabular-nums">
                 <span><strong className="text-foreground" data-testid="stat-turns">{parsed.stats.turnCount}</strong> turns</span>
                 <span><strong className="text-foreground" data-testid="stat-tools">{parsed.stats.toolCallCount}</strong> tools</span>
@@ -166,7 +166,7 @@ export function SessionViewerWorkbench() {
               </div>
               <Badge variant={parsed.stats.redactionCounts.total > 0 ? "destructive" : "secondary"} className="font-mono text-xs tabular-nums" data-testid="stat-redacted">{pluralize(parsed.stats.redactionCounts.total, "secret")} redacted</Badge>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <Tabs value={filter} onValueChange={(v) => { if (FILTER_OPTIONS.some((o) => o.id === v)) setFilter(v as SessionFilterId) }} className="max-w-full">
                 <div className={TOOL_TABS_SCROLL_CLASS}>
                   <TabsList size="sm" aria-label="Filter transcript turns" className={TOOL_TABS_LIST_CLASS}>
@@ -180,7 +180,9 @@ export function SessionViewerWorkbench() {
               {visibleTurns.length === 0 ? (
                 <div className="p-5 text-sm text-muted-foreground">{parsed.turns.length === 0 ? "Paste a Claude Code or Codex .jsonl log on the left, drop a file, or pick a preset from Load sample." : "No turns match the current filter. Switch back to All to inspect the full transcript."}</div>
               ) : (
-                <div className="flex flex-col divide-y divide-border" data-testid="session-timeline">{visibleTurns.map((turn, idx) => <SessionTurnRow key={turn.id} turn={turn} index={idx} />)}</div>
+                <div className="flex flex-col gap-3 p-3" data-testid="session-timeline">
+                  {visibleTurns.map((turn, idx) => <SessionTurnRow key={turn.id} turn={turn} index={idx} />)}
+                </div>
               )}
             </ScrollArea>
             {!isEmbed ? (

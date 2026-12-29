@@ -65,7 +65,9 @@ it.each([
   { platform: "linux", architecture: "unsupported" },
 ] satisfies DownloadEnvironment[])("keeps manual platforms available for %j", initialEnvironment => {
   render(<DownloadCurrentPlatform installers={installers} initialEnvironment={initialEnvironment} />)
-  expect(screen.getByRole("link", { name: "Choose your platform" })).toHaveAttribute("href", "#desktop")
+  const link = screen.getByRole("link", { name: "Choose your platform" })
+  expect(link).toHaveAttribute("href", "#desktop")
+  expect(link.closest('[data-fallback-platform="true"]')).not.toBeNull()
 })
 
 it("never invents a URL when the catalog failed", () => {

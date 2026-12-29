@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { validateStepGuide } from "./validate-step-guides";
 
@@ -22,5 +24,15 @@ describe("step guide rendered contract", () => {
     ['<h2>four</h2>', '', 'step headings'],
   ])("rejects incomplete output %s", (from, to, expected) => {
     expect(validateStepGuide(html.replace(from, to), guide).join()).toContain(expected);
+  });
+
+  it("keeps guide.module.css on rem type scale without close border-top divider", () => {
+    const css = readFileSync(
+      path.resolve(import.meta.dirname, "../src/components/guides/guide.module.css"),
+      "utf8",
+    );
+    expect(css).not.toMatch(/\.close\s*\{[^}]*border-top\s*:/);
+    expect(css).not.toMatch(/margin:\s*0\s+0\s+0\s+-40px/);
+    expect(css).toContain("font-size: 0.75rem;");
   });
 });

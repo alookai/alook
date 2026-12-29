@@ -217,7 +217,7 @@ export function useBotListController(): BotListController {
         if (canShowLimit) {
           setBillingOpen(true)
         } else {
-          toast.error("Active bot limit reached — pause another bot to activate this one.")
+          toast.error("Active bot limit reached — deactivate another bot to activate this one.")
         }
       } else {
         toastApiError(error, `Couldn't make ${bot.name} ${active ? "active" : "inactive"}`)

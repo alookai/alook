@@ -107,6 +107,29 @@ describe("schedule client mapping", () => {
           createdAt: "2026-11-25T04:00:00.000Z",
           updatedAt: "2026-11-25T04:00:00.000Z",
         },
+        {
+          id: "sch_no_access",
+          title: "Revoked-access reminder",
+          description: "",
+          createdBy: { id: "bot_elwira", handle: "@Elwira#8700", name: "Elwira", avatarVersion: 1, isBot: true },
+          startAt: "2026-11-26T06:00:00.000Z",
+          durationMinutes: 30,
+          timeZone: "Asia/Shanghai",
+          recurrence: null,
+          nextRunAt: null,
+          sourceMessage: {
+            id: "msg_revoked",
+            accessible: false,
+            status: "inaccessible",
+            ref: null,
+            channelRef: null,
+            seq: null,
+            preview: null,
+          },
+          lastExecution: null,
+          createdAt: "2026-11-25T04:00:00.000Z",
+          updatedAt: "2026-11-25T04:00:00.000Z",
+        },
       ],
       occurrences: [
         {
@@ -135,6 +158,9 @@ describe("schedule client mapping", () => {
     expect(lost?.sourceMessage.excerpt).toBeNull()
     expect(lost?.sourceMessage.channelLabel).toBeNull()
     expect(lost?.sourceMessage.unavailableReason).toContain("deleted")
+
+    const noAccess = mapped.events.find((e) => e.id === "sch_no_access")
+    expect(noAccess?.sourceMessage.unavailableReason).toContain("no longer have access to the original chat")
   })
 
   it("invalidates active schedule queries on community:schedule.changed", async () => {

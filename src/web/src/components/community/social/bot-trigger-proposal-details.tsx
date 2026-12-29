@@ -92,7 +92,7 @@ export function BotTriggerProposalDetails({
     if (!hasDetails) return null
 
     return (
-      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
+      <div className="space-y-2 pt-1 text-xs">
         {badges.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             {badges.map((item) => (
@@ -171,7 +171,7 @@ export function BotTriggerProposalDetails({
     ].filter((row): row is { key: string; label: string; value: string; mono?: boolean } => Boolean(row))
 
     return (
-      <div className="space-y-2 border-t border-border/60 pt-2.5 text-xs">
+      <div className="space-y-2 pt-1 text-xs">
         <p className="font-medium text-foreground">Proposed changes</p>
         {rows.length > 0 ? (
           <dl className="space-y-1.5">
@@ -205,7 +205,7 @@ export function BotTriggerProposalDetails({
       ...(chatLabel ? [["Chat", chatLabel, false] as [string, string, boolean]] : []),
     ]
     return (
-      <dl className="space-y-1.5 border-t border-border/60 pt-2.5 text-xs">
+      <dl className="space-y-1.5 pt-1 text-xs">
         {items.map(([label, value, mono]) => <KeyValueRow key={label} label={label} value={value} mono={mono} />)}
       </dl>
     )

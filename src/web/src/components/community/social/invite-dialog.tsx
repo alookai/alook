@@ -539,7 +539,7 @@ export function InviteDialog({
                   onClick={() => setEditingLink(!editingLink)}
                   className="-mr-1.5 gap-1 text-muted-foreground hover:text-foreground"
                 >
-                  <span>Edit link</span>
+                  <span>New link options</span>
                   <ChevronDown
                     aria-hidden
                     className={`size-3.5 transition-transform ${editingLink ? "rotate-0" : "-rotate-90"}`}
@@ -597,12 +597,12 @@ export function InviteDialog({
                       size="sm"
                       variant="secondary"
                       loading={isGeneratingCustom}
-                      loadingText="Generating…"
+                      loadingText="Creating…"
                       disabled={resolver.isPending}
                       onClick={generateCustomLink}
                       className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"
                     >
-                      <span>Generate</span>
+                      <span>Create new link</span>
                     </Button>
                   </div>
                   {resolveFailure ? (

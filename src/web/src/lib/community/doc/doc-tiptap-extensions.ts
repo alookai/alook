@@ -228,7 +228,7 @@ export const DocPlaceholder = Extension.create<{ placeholder: string }>({
   name: "docPlaceholder",
 
   addOptions() {
-    return { placeholder: "Write Markdown or type / for blocks…" }
+    return { placeholder: "Start writing, or type / to add headings, lists, or tables…" }
   },
 
   addProseMirrorPlugins() {

@@ -350,7 +350,7 @@ export function OpenArtifactSheet({
             titleSlot={(title) => (
               <>
                 <SheetTitle className="truncate text-sm font-medium">{title}</SheetTitle>
-                <SheetDescription className="sr-only">Markdown document</SheetDescription>
+                <SheetDescription className="sr-only">Document</SheetDescription>
               </>
             )}
             tocTrigger={(headings) => <DocTocPopover headings={headings} />}

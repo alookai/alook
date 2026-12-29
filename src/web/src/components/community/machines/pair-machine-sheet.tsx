@@ -589,12 +589,16 @@ function MachinePairHelpPopover({
         >
           <div className="flex flex-col gap-2">
             <PopoverTitle className="text-lg leading-tight tracking-tight">{title}</PopoverTitle>
-            <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Your AI agent runs on your computer. This setup only lets it send and receive Alook messages.
+            </p>
           </div>
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
             <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-            <p className="text-sm leading-relaxed text-muted-foreground">Only chat messages pass through Alook — your files stay on your computer.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Only chat messages pass through Alook — nothing else is uploaded.
+            </p>
           </div>
         </ScrollArea>
       </PopoverContent>

@@ -347,8 +347,8 @@ function PlanCapacityComparisonPanel({
   const firstDay = chart?.timelineDays[0] ?? null
   const lastDay = chart?.timelineDays.at(-1) ?? null
   const chartAriaLabel = isMulti
-    ? `Daily API value comparison across ${readyEstimates.map(agentDisplayName).join(", ")}`
-    : `${single.label} daily API value trend, 30d average ${formatBadgeMetric(single).text}`
+    ? `Daily estimated value comparison across ${readyEstimates.map(agentDisplayName).join(", ")}`
+    : `${single.label} daily estimated value trend, 30-day average ${formatBadgeMetric(single).text}`
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">

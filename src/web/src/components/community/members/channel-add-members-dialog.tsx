@@ -40,7 +40,7 @@ export function ChannelAddMembersDialog({
   return (
     <AddMembersDialog
       title={`Add members to /${channelName}`}
-      subtitle="Added members can see and post in this channel."
+      subtitle="Added members can access this channel."
       candidates={candidates}
       hiddenBotIds={hiddenBotIds.size > 0 ? hiddenBotIds : undefined}
       emptyDescription={

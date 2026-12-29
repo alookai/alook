@@ -9,7 +9,6 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { copyTextToClipboard } from "@/lib/clipboard"
@@ -128,8 +127,20 @@ export function CodexConfigBuilderWorkbench() {
                 <label htmlFor="codex-history-save" className="flex min-h-8 cursor-pointer items-center gap-2 text-xs"><Checkbox id="codex-history-save" checked={config.historyPersistence === "save-all"} onCheckedChange={(v) => updateConfig((p) => ({ ...p, historyPersistence: v ? "save-all" : "none" }))} /><span>Save <code>[history]</code></span></label>
                 {CODEX_FALLBACK_CHOICES.map((f) => <label key={f} htmlFor={`codex-fb-${f}`} className="flex min-h-8 cursor-pointer items-center gap-1.5 font-mono text-xs"><Checkbox id={`codex-fb-${f}`} checked={config.fallbackFilenames.includes(f)} onCheckedChange={() => toggleFallback(f)} /><span>{f}</span></label>)}
               </div>
-              <Separator />
-              <label htmlFor="codex-custom-provider" className="flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium"><Checkbox id="codex-custom-provider" checked={config.useCustomProvider} onCheckedChange={(v) => updateConfig((p) => ({ ...p, useCustomProvider: Boolean(v) }))} /><span>Custom <code>[model_providers.&lt;id&gt;]</code> (<code>wire_api = &quot;responses&quot;</code> + <code>env_key</code>)</span></label>
+              <label
+                htmlFor="codex-custom-provider"
+                className="mt-1 flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium"
+              >
+                <Checkbox
+                  id="codex-custom-provider"
+                  checked={config.useCustomProvider}
+                  onCheckedChange={(v) => updateConfig((p) => ({ ...p, useCustomProvider: Boolean(v) }))}
+                />
+                <span>
+                  Custom <code>[model_providers.&lt;id&gt;]</code> (<code>wire_api = &quot;responses&quot;</code>
+                  {" + "}<code>env_key</code>)
+                </span>
+              </label>
               {config.useCustomProvider ? (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="flex flex-col gap-1"><Label htmlFor="codex-prov-id" className="text-xs">Provider ID</Label><Input id="codex-prov-id" value={config.providerId} onChange={(e) => updateConfig((p) => ({ ...p, providerId: e.target.value }))} className="h-8 font-mono text-xs" /></div>
@@ -162,9 +173,13 @@ export function CodexConfigBuilderWorkbench() {
             emptyHint="Paste your config.toml on the left to diagnose 'codex configuration could not be loaded' startup errors offline."
             action={validation.canAutoFix ? <Button type="button" size="sm" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} data-testid="codex-autofix-btn" onClick={() => { const res = autoFixCodexToml(rawToml, validateScope); setRawToml(res.fixed); setSplitProfiles(res.profiles); setActiveSampleId(null); setFixedState("fixed") }}><Shield className="size-3.5" aria-hidden="true" />Auto-Fix issues</Button> : fixedState === "fixed" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />Fixed</Badge> : null}
             footer={splitProfiles.length > 0 ? (
-              <div className="flex flex-col divide-y divide-border border-t border-border">
+              <div className="flex flex-col gap-3 p-4">
                 {splitProfiles.map((prof) => (
-                  <div key={prof.name} className="flex flex-col gap-2 bg-muted/15 p-4" data-testid="codex-split-profile-card">
+                  <div
+                    key={prof.name}
+                    className="flex flex-col gap-2 rounded-xl bg-muted/25 p-4"
+                    data-testid="codex-split-profile-card"
+                  >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-xs font-semibold">Extracted standalone profile: {prof.path}</span>
                       <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => { void copyTextToClipboard(prof.content).then(() => setCopiedProfile(prof.name)).catch(() => {}) }}>{copiedProfile === prof.name ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy profile</>}</Button>
@@ -179,8 +194,11 @@ export function CodexConfigBuilderWorkbench() {
       ) : (
         <div className={TOOL_SPLIT_CLASS}>
           <div className="flex min-w-0 flex-col">
-            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-2.5"><span className="font-heading text-sm font-semibold">7-layer Codex CLI precedence</span><Badge variant="secondary" className="font-mono text-xs">Layer 7 wins</Badge></div>
-            <ol className="m-0 flex list-none flex-col divide-y divide-border p-0" data-testid="codex-precedence-list">
+            <div className="flex items-center justify-between gap-2 bg-muted/20 px-4 py-2.5">
+              <span className="font-heading text-sm font-semibold">7-layer Codex CLI precedence</span>
+              <Badge variant="secondary" className="font-mono text-xs">Layer 7 wins</Badge>
+            </div>
+            <ol className="m-0 flex list-none flex-col gap-2 p-2" data-testid="codex-precedence-list">
               {CODEX_PRECEDENCE_LAYERS.map((layer) => (
                 <li key={layer.rank} className="flex items-start gap-2.5 px-4 py-2.5">
                   <span className={`mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold tabular-nums ${layer.rank === 7 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{layer.rank}</span>
@@ -193,7 +211,7 @@ export function CodexConfigBuilderWorkbench() {
             </ol>
           </div>
           <div className="flex min-w-0 flex-col">
-            <div className="flex flex-col gap-2.5 border-b border-border p-4">
+            <div className="flex flex-col gap-2.5 p-4">
               <span className="inline-flex items-center gap-1.5 font-heading text-sm font-semibold"><Terminal className="size-4 text-primary" aria-hidden="true" />Single-run CLI <code>-c</code> override builder</span>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="flex flex-col gap-1"><Label htmlFor="codex-cli-profile" className="text-xs">Optional --profile</Label><Input id="codex-cli-profile" value={cliProfile} onChange={(e) => setCliProfile(e.target.value)} placeholder="review" className="h-8.5 font-mono text-xs" /></div>

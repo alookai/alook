@@ -34,7 +34,8 @@ describe("responsive settings navigation", () => {
     expect(SETTINGS_TAB_CLASS).toContain("px-0")
     // The "User Settings" / server-name label is a screen-reader name only (Gus #2375).
     expect(SETTINGS_NAV_LABEL_CLASS).toBe("sr-only")
-    expect(SETTINGS_NAV_FOOTER_CLASS).toContain("sm:border-t")
+    expect(SETTINGS_NAV_FOOTER_CLASS).not.toContain("sm:border-t")
+    expect(SETTINGS_NAV_FOOTER_CLASS).toContain("sm:pt-4")
     expect(SETTINGS_NAV_FOOTER_CLASS).toContain("sm:flex-col")
     expect(SETTINGS_LOGOUT_CLASS).toContain("size-11")
     expect(SETTINGS_LOGOUT_CLASS).toContain("sm:h-9")

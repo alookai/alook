@@ -62,12 +62,12 @@ describe("ChannelHeader — overflow Leave action", () => {
     }))
     expect(screen.queryByRole("dialog")).toBeNull()
 
-    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(screen.getByRole("button", { name: "More options" }))
     const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
     expect(document.querySelector('[data-slot="dropdown-menu-separator"]')).not.toBeNull()
     await user.click(leaveItem)
 
-    expect(await screen.findByText("Leave /design-review?")).toBeVisible()
+    expect(await screen.findByText('Leave "design-review"?')).toBeVisible()
     expect(screen.getByText("You'll stop receiving notifications for new replies.")).toBeVisible()
     const confirmBtn = screen.getByRole("button", { name: "Leave" })
     fireEvent.click(confirmBtn)
@@ -81,7 +81,7 @@ describe("ChannelHeader — overflow Leave action", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leave" }))
     expect(onLeave).toHaveBeenCalledTimes(2)
     await act(async () => { resolveLeave() })
-    await waitFor(() => expect(screen.queryByText("Leave /design-review?")).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Leave "design-review"?')).toBeNull())
     view.unmount()
   })
 
@@ -544,7 +544,7 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
       deleteTestId: tid.dmBotSidechatHeaderDelete,
     }))
 
-    const trigger = screen.getByRole("button", { name: "More channel options" })
+    const trigger = screen.getByRole("button", { name: "More options" })
     expect(trigger).not.toHaveClass("sm:hidden")
     await user.click(trigger)
     const deleteItem = await screen.findByTestId(tid.dmBotSidechatHeaderDelete)
@@ -608,5 +608,25 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
     expect(innerSpan).toHaveClass("min-w-0", "truncate")
     expect(innerSpan).toHaveTextContent(longTopic)
     view.unmount()
+  })
+
+  it("scopes leave dialog title for group chats and notification label for chat scope", async () => {
+    const user = setupUser()
+    const groupView = renderHeader({
+      channel: "Launch Crew",
+      conversationKind: "group",
+      onLeave: vi.fn(),
+    })
+    await user.click(screen.getByRole("button", { name: "More options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    expect(await screen.findByText("Leave Launch Crew?")).toBeVisible()
+    groupView.unmount()
+
+    const chatView = renderHeader({
+      channel: "Direct Chat",
+      conversationKind: "chat",
+    })
+    expect(screen.getByRole("button", { name: "Chat notifications" })).toBeVisible()
+    chatView.unmount()
   })
 })

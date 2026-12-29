@@ -143,7 +143,7 @@ describe("Group DM thread notification inheritance", () => {
     expect(mocks.threadSurfaceProps?.notificationLevel).toBe(USE_SERVER_DEFAULT)
     expect(mocks.threadSurfaceProps?.inheritedNotificationLevel).toBe("Nothing")
 
-    const trigger = screen.getByRole("button", { name: "Channel notifications" })
+    const trigger = screen.getByRole("button", { name: "Thread notifications" })
     expect(trigger).toHaveAttribute("data-notif-state", "muted")
 
     fireEvent.click(trigger)
@@ -151,7 +151,7 @@ describe("Group DM thread notification inheritance", () => {
     expect(groupDefault).toHaveAttribute("aria-checked", "true")
     expect(groupDefault).toHaveTextContent("Currently: Muted")
 
-    fireEvent.click(screen.getByRole("menuitem", { name: "Unmute channel" }))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unmute thread" }))
     expect(mocks.setNotifMutate).toHaveBeenCalledWith(
       { channelId: "th-gdm-1", level: "All Messages" },
       expect.any(Object),
@@ -169,7 +169,7 @@ describe("Group DM thread notification inheritance", () => {
     expect(mocks.threadSurfaceProps?.notificationLevel).toBe("All Messages")
     expect(mocks.threadSurfaceProps?.inheritedNotificationLevel).toBe("Only @mentions")
 
-    fireEvent.click(screen.getByRole("button", { name: "Channel notifications" }))
+    fireEvent.click(screen.getByRole("button", { name: "Thread notifications" }))
     const groupDefault = await screen.findByRole("menuitemradio", { name: /Use group default/ })
     expect(groupDefault).toHaveAttribute("aria-checked", "false")
     expect(groupDefault).toHaveTextContent("Currently: Mentions only")

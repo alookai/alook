@@ -178,12 +178,12 @@ function hasQuotaLimits(entry: MachineBackendQuota): boolean {
 
 function quotaPlaceholder(entries: MachineBackendQuota[] | undefined): string | null {
   if (entries?.some(hasQuotaLimits)) return null
-  if (!entries?.length) return "Quota unavailable"
+  if (!entries?.length) return "Usage limits unavailable"
   if (entries.some((entry) => entry.capability === "supported" && entry.snapshot.status === "pending")) {
-    return "Quota pending"
+    return "Checking usage limits…"
   }
-  if (entries.every((entry) => entry.capability === "unsupported")) return "Quota not supported"
-  return "Quota unavailable"
+  if (entries.every((entry) => entry.capability === "unsupported")) return "Usage limits not supported"
+  return "Usage limits unavailable"
 }
 
 function backendPlaceholder(entry: MachineBackendQuota): string {
@@ -492,7 +492,7 @@ export function MachineQuotaCard({
       )}
 
       {selectedPoint ? (
-        <div className="flex min-w-0 flex-col gap-1 border-t border-border/50 pt-2 text-xs">
+        <div className="flex min-w-0 flex-col gap-1 pt-2 text-xs">
           {!selectedPoint.entry || selectedPoint.entry.limits.length === 0 ? (
             <span className="text-muted-foreground">No usage recorded for this day</span>
           ) : (
@@ -507,7 +507,7 @@ export function MachineQuotaCard({
           )}
         </div>
       ) : (
-        <div className="flex min-w-0 flex-col gap-3 border-t border-border/50 pt-2.5">
+        <div className="flex min-w-0 flex-col gap-3 pt-2">
           {groups.map((group) => (
             <div key={group.key} className="flex min-w-0 flex-col gap-2">
               {group.model && (
@@ -567,8 +567,8 @@ export function MachineQuotaSummary({
       <div
         data-testid={tid.machineQuota(machineId)}
         role="img"
-        aria-label="Quota unavailable"
-        title="Quota unavailable"
+        aria-label="Usage limits unavailable"
+        title="Usage limits unavailable"
         className="flex h-11 items-center text-muted-foreground sm:h-7"
       >
         <Gauge aria-hidden="true" className="size-3.5 shrink-0" />
@@ -660,7 +660,7 @@ export function MachineQuotaSummary({
           contentClassName="flex flex-col gap-3 p-4"
         >
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-sm font-medium text-foreground">Machine quota</h3>
+            <h3 className="text-sm font-medium text-foreground">AI usage limits</h3>
             {hasAnyHistory && (
               <span className="text-xs text-muted-foreground">30d daily history</span>
             )}

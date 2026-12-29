@@ -53,8 +53,10 @@ describe("billing sheet", () => {
   it("shows server offers without fixed plan IDs and sends only the selected price", () => {
     const billing = state()
     const ui = view(billing)
-    expect(ui.queryByText("Up to 1 online machine")).not.toBeInTheDocument()
-    expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 5 online machines")).toBeInTheDocument()
+    expect(ui.queryByText("Up to 1 machine")).not.toBeInTheDocument()
+    expect(
+      ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 5 machines"),
+    ).toBeInTheDocument()
     expect(ui.getByText(`${priceFormat.format(20)} USD / month`, { collapseWhitespace: false })).toBeInTheDocument()
     expect(ui.getByText((_text, element) => element?.tagName === "P" && element.textContent === "Up to 10 active bots")).toBeInTheDocument()
     expect(ui.getByRole("img", { name: "10 bot slots" })).toBeInTheDocument()

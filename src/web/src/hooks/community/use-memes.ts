@@ -99,9 +99,13 @@ export function isAnimatedMeme(item: { contentType?: string | null; url?: string
 }
 
 function toastMemeMutationError(error: unknown, fallback: string): void {
-  if (error instanceof ApiError && error.status === 409) toast.error(`Meme limit reached (max ${MAX_USER_MEMES}). Remove an older sticker first.`)
-  else if (error instanceof ApiError && error.status === 413) toast.error("Stickers must be 2 MB or smaller.")
-  else toastApiError(error, error instanceof Error ? error.message : fallback)
+  if (error instanceof ApiError && error.status === 409) {
+    toast.error(`Meme limit reached (max ${MAX_USER_MEMES}). Remove an older meme first.`)
+  } else if (error instanceof ApiError && error.status === 413) {
+    toast.error("Memes must be 2 MB or smaller.")
+  } else {
+    toastApiError(error, error instanceof Error ? error.message : fallback)
+  }
 }
 
 function upsertMeme(list: CommunityMemeResource[], meme: CommunityMemeResource): CommunityMemeResource[] {
@@ -145,7 +149,7 @@ export function useMemesPanel(enabled: boolean) {
       if (data.meme) setMemes((list) => upsertMeme(list, data.meme))
       toast(data.deduped ? "Already in Memes" : "Added to Memes")
     },
-    onError: (error) => toastMemeMutationError(error, "Couldn’t upload sticker"),
+    onError: (error) => toastMemeMutationError(error, "Couldn’t upload meme"),
   })
 
   const remove = useMutation({

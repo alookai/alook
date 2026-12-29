@@ -703,4 +703,18 @@ describe("DecisionCard", () => {
       analytics.restore()
     }
   })
+
+  it("renders optional footer slot below expanded decision card body", () => {
+    const view = render(
+      <DecisionCard
+        card={sampleCard()}
+        messageId="m_footer"
+        authorId="bot_evan"
+        viewerUserId="u_gus"
+        footer={<div data-testid="dc-custom-footer">Custom footer</div>}
+      />,
+    )
+    expect(view.getByTestId("dc-custom-footer")).toHaveTextContent("Custom footer")
+    view.unmount()
+  })
 })

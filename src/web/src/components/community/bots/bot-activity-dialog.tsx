@@ -192,7 +192,7 @@ export function BotActivityModal({
           role="group"
           aria-label="Filter activity events"
           data-slot="bot-activity-filter"
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-background px-4 py-2"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 bg-background px-4 py-2"
         >
           {(
             [
@@ -277,7 +277,7 @@ function DayDivider({ date }: { date: string }) {
   return (
     <div
       data-activity-date={dayKey(date)}
-      className="border-b border-border/40 bg-background/95 px-4 py-1 backdrop-blur supports-backdrop-filter:bg-background/80"
+      className="bg-background/95 px-4 py-1 backdrop-blur supports-backdrop-filter:bg-background/80"
       style={{ height: DAY_DIVIDER_HEIGHT }}
     >
       <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-wider text-muted-foreground">

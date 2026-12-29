@@ -92,7 +92,7 @@ export function DetailMetricTabs({
           Tokens
         </TabsTrigger>
         <TabsTrigger value="active_time" data-testid={metricTestId("active_time")}>
-          Agent time
+          Active time
         </TabsTrigger>
       </TabsList>
     </Tabs>

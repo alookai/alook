@@ -87,7 +87,11 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           {summary.isFounder ? <p className="text-sm text-muted-foreground">Permanent {summary.plan.displayName} access</p> : currentOffer && <p className="text-sm text-muted-foreground">{formatOffer(currentOffer)}</p>}
           {subscription && !summary.isFounder && <Button variant="outline" onClick={() => void billing.portal()} disabled={billing.isBusy || !currentRead} data-testid={tid.billingPortal}>Manage billing<ExternalLink className="size-3.5" /></Button>}
         </div>}
-        {(subscription?.scheduledChange || subscription?.cancelAt || subscription?.currentPeriodEnd || subscription?.status === "past_due") && <div className="mt-5 flex flex-col gap-3 border-t border-border pt-4 text-sm">
+        {(subscription?.scheduledChange
+          || subscription?.cancelAt
+          || subscription?.currentPeriodEnd
+          || subscription?.status === "past_due") && (
+          <div className="mt-5 flex flex-col gap-3 rounded-xl bg-muted/35 p-3.5 text-sm">
           {subscription?.scheduledChange && <div className="flex flex-wrap items-center justify-between gap-3">
             <p>Changes to {subscription.scheduledChange.plan.displayName} on {dateLabel(subscription.scheduledChange.effectiveAt)}</p>
             {!summary.isFounder && (
@@ -107,7 +111,8 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           {subscription?.cancelAt && <p>Ends {dateLabel(subscription.cancelAt)}. Your current access stays until then.</p>}
           {subscription && !subscription.cancelAt && !subscription.scheduledChange && subscription.currentPeriodEnd && <p className="text-muted-foreground">Current period ends {dateLabel(subscription.currentPeriodEnd)}</p>}
           {subscription?.status === "past_due" && <p>Your renewal payment needs attention. Update your payment method in billing management.</p>}
-        </div>}
+        </div>
+        )}
       </>}
       <p className="mt-4 text-sm text-muted-foreground">Questions about your plan? <a href="/contact" target="_blank" rel="noopener noreferrer" aria-label="Contact us (opens in a new tab)" onClick={(event) => { void handleMessageExternalLinkClick(event, event.currentTarget.href) }} className="inline-flex min-h-11 items-center gap-1 rounded-sm text-foreground underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">Contact us<ExternalLink className="size-3.5" aria-hidden="true" /></a></p>
     </section>
@@ -157,7 +162,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
                 <Skeleton className="h-4 w-40" />
               </div>
               <Skeleton className="mt-auto h-11 w-full rounded-lg" />
-              <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-3">
+              <div className="flex items-center justify-between gap-2 pt-3">
                 <Skeleton className="h-3 w-20" />
                 <Skeleton className="h-6 w-20" />
               </div>
@@ -181,7 +186,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
               </div>
               <div className="flex flex-col gap-2">
                 <p className={styles.limit}>Up to <strong>{offer.botLimit}</strong> active bots</p>
-                <p className={styles.limit}>Up to <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "online machine" : "online machines"}</p>
+                <p className={styles.limit}>
+                  Up to <strong>{offer.machineLimit}</strong> {offer.machineLimit === 1 ? "machine" : "machines"}
+                </p>
               </div>
               <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
                 {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}

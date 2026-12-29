@@ -481,7 +481,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
             </Button>
           </div>
 
-          <ul className="divide-y divide-border/70">
+          <ul className="space-y-6">
             {visibleTriggers.map((webhook) => {
               const isIm = webhook.category === "im"
               const isEmail = webhook.category === "email"
@@ -516,7 +516,7 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
                       : null
 
               return (
-                <li key={webhook.id} data-testid={tid.botWebhookCard(webhook.id)} className="space-y-3 py-4 first:pt-0">
+                <li key={webhook.id} data-testid={tid.botWebhookCard(webhook.id)} className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">

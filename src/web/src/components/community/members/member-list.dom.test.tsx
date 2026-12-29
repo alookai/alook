@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -533,6 +533,98 @@ describe("MemberList deferred scroll-element attachment", () => {
       </CommunityTestProvider>,
     )
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
+    view.unmount()
+  })
+
+  it("uses scrollable TabsList without grid-cols-3 collision or stacked header border-b dividers", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-1",
+        userId: "u-1",
+        name: "Alice",
+        discriminator: "0001",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "owner",
+        status: "online",
+        sub: "",
+      },
+    ]
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="scrollable-tabs-check"
+            members={roster}
+            myRole="admin"
+            currentUserId="u-1"
+            onSearch={vi.fn()}
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: true,
+              botDefaultPermission: "write",
+              onSetBotDefaultPermission: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    const tablist = view.getByRole("tablist")
+    expect(tablist).toHaveClass("min-w-full")
+    expect(tablist).not.toHaveClass("grid-cols-3")
+    expect(tablist.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
+    expect(view.container.querySelectorAll(".border-b")).toHaveLength(0)
+    view.unmount()
+  })
+
+  it.each([
+    ["group", "Leave Launch Crew?"],
+    ["thread", 'Leave "Launch Crew"?'],
+    ["channel", "Leave /Launch Crew?"],
+  ] as const)("formats self-leave confirmation title for %s manageContext", async (unitKind, expectedTitle) => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      {
+        id: "m-1",
+        userId: "u-1",
+        name: "Alice",
+        discriminator: "0001",
+        avatar: "A",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+      },
+    ]
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId={`leave-title-${unitKind}`}
+            members={roster}
+            currentUserId="u-1"
+            manageContext={{
+              viewerUserId: "u-1",
+              viewerIsCreator: false,
+              unitLabel: "Launch Crew",
+              unitKind,
+              onLeave: vi.fn(),
+              onRemove: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    const row = view.getByTestId(tid.memberRow("u-1"))
+    fireEvent.contextMenu(row)
+    const leaveItem = await waitFor(() => screen.getByRole("menuitem", { name: "Leave" }))
+    fireEvent.click(leaveItem)
+    expect(await waitFor(() => screen.getByText(expectedTitle))).toBeVisible()
     view.unmount()
   })
 })

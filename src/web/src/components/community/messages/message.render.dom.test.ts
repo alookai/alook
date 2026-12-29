@@ -298,7 +298,7 @@ describe("Message memo comparator", () => {
     expect(screen.queryByRole("menu")).toBeNull()
     view.rerender(makeTree(props))
     await contextMenu(view)
-    expect(screen.getByRole("menuitem", { name: /^Share Messages$/ })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: /^Select messages$/ })).toBeVisible()
     expect(row(view)).toBe(originalRow)
     expect(view.container.querySelector("[data-avatar-kind]")).toBe(avatar)
   })
@@ -518,7 +518,9 @@ describe("Message ordinary-link gesture ownership", () => {
       await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
     }
     await tapLink()
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share Messages", "Copy Link", "Open Link"])
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent?.trim()).slice(-3),
+    ).toEqual(["Share message", "Copy Link", "Open Link"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
     fireEvent.click(screen.getByRole("menuitem", { name: /^Copy Link$/ }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(secondHref))
@@ -536,7 +538,9 @@ describe("Message ordinary-link gesture ownership", () => {
     const view = mount({ m: baseMsg({ content: `first https://example.com/first second ${secondHref}` }), hoverCapable: false, onCopy: vi.fn(), onShareSingle: vi.fn() })
     const link = await view.findByRole("link", { name: `Link: ${secondHref}` })
     await contextMenu(view, link)
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share Messages", "Copy Link", "Open Link"])
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent?.trim()).slice(-3),
+    ).toEqual(["Share message", "Copy Link", "Open Link"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
     expect(openWindow).not.toHaveBeenCalled()
     await closeMenu()

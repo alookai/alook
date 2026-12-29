@@ -758,11 +758,11 @@ function TriggerForm({
                   },
                   {
                     value: "anyone",
-                    label: "Anyone",
+                    label: provider === "wechat" ? "Scanned account" : "Anyone",
                     description:
                       provider === "wechat"
                         ? "Messages from the WeChat account that scans this QR code are accepted automatically."
-                        : "Anyone who finds this bot can wake it and run tasks on your machine.",
+                        : "Anyone who finds this bot can reach it and run tasks on your machine.",
                   },
                 ] as const
               ).map((option) => {

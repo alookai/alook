@@ -224,7 +224,7 @@ export function ChannelPinnedBar(props: PinnedFeedProps & { open: boolean; onOpe
     : undefined
 
   const header = (
-    <div className="flex shrink-0 items-center justify-between border-b border-border/65 px-4 py-2.5">
+    <div className="flex shrink-0 items-center justify-between px-4 pt-3 pb-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <Pin aria-hidden="true" className="size-4 shrink-0 text-primary" />
         {isMobile ? (

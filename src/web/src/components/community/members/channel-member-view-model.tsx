@@ -622,7 +622,7 @@ export function useChannelMemberViewModel({
       return (
         <AddMembersDialog
           scopeId={`${serverId}:${channelId}:notify`}
-          title={`Add participants to /${currentChannelMeta?.name ?? channelName}`}
+          title={`Add people to ${currentChannelMeta?.name ?? channelName}`}
           subtitle="Added people are notified of new replies. Anyone with access can already read it."
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
@@ -662,7 +662,7 @@ export function useChannelMemberViewModel({
         <AddMembersDialog
           scopeId={`${serverId}:${channelId}:access`}
           title={`Add members to /${channelName}`}
-          subtitle="Added members can see and post here."
+          subtitle="Added members can access this channel."
           candidates={candidates}
           hiddenBotIds={hiddenBotIds}
           hiddenBotScope={hiddenBotScope}

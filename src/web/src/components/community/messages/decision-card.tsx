@@ -591,7 +591,8 @@ export function DecisionCard({
     )
   }
 
-  const collapsedTitle = card.summary ?? card.questions[0]?.question ?? "Decision card"
+  const questionFallback = card.questions.length === 1 ? "Question" : "Questions"
+  const collapsedTitle = card.summary ?? card.questions[0]?.question ?? "Question"
   const statusBadge = viewerHasResponded ? (
     <Badge variant="secondary" className="shrink-0 gap-1 text-2xs font-medium">
       <Check isAnimated={false} className="size-3 text-primary" aria-hidden />
@@ -648,7 +649,7 @@ export function DecisionCard({
       return (
         <div
           role="region"
-          aria-label={card.summary ?? "Decision card"}
+          aria-label={card.summary ?? questionFallback}
           data-testid={tid.decisionCard}
           data-collapsed={isCollapsed ? "true" : undefined}
           data-message-controls=""
@@ -663,7 +664,7 @@ export function DecisionCard({
         size="sm"
         surface="sticker"
         role="region"
-        aria-label={card.summary ?? "Decision card"}
+        aria-label={card.summary ?? questionFallback}
         data-testid={tid.decisionCard}
         data-collapsed={isCollapsed ? "true" : undefined}
         data-message-controls=""
@@ -844,7 +845,7 @@ export function DecisionCard({
       )}
 
       {footer && (
-        <div className="border-t border-border/60 pt-3">
+        <div className="pt-2">
           {footer}
         </div>
       )}

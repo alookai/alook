@@ -77,9 +77,11 @@ export function ChannelHeaderSkeleton({ kind = "text" }: { kind?: EntityKind } =
 // drift from the notif-level bijection.
 export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 
+export type ChannelHeaderConversationKind = "channel" | "group" | "thread" | "chat"
+
 export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel, defaultNotifHint,
-  kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
+  kind = "text", conversationKind, server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, onDelete, deleteLabel, deleteTitle, deleteDescription, deleteTestId,
   leaveDescription, leaveDisabledReason,
   leadingIcon, badge, secondaryTopic, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
@@ -92,6 +94,7 @@ export function ChannelHeader({
   isPrivate?: boolean
   isReadOnly?: boolean
   kind?: EntityKind
+  conversationKind?: ChannelHeaderConversationKind
   rightPanel: RightPanel
   onToggle: (k: Exclude<RightPanel, null>) => void
   notifLevel?: ChannelNotifLevel
@@ -253,10 +256,13 @@ export function ChannelHeader({
       )}
     </>
   )
+  const resolvedConversationKind: ChannelHeaderConversationKind =
+    conversationKind ?? (kind === "thread" ? "thread" : "channel")
   const actions = (
     <span data-channel-header-full className="contents">
       {tools?.members !== false && tool("members", Users, "Member list")}
       <ChannelNotifDropdown
+        conversationKind={resolvedConversationKind}
         level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
         onSetLevel={onSetNotifLevel}
         includeServerDefault={!noServerDefaultNotif}
@@ -267,6 +273,7 @@ export function ChannelHeader({
       <ChannelOverflowMenu
         channel={channel}
         kind={kind}
+        conversationKind={resolvedConversationKind}
         rightPanel={rightPanel}
         onToggle={onToggle}
         showThreads={tools?.threads !== false}
@@ -297,12 +304,13 @@ export function ChannelHeader({
 }
 
 function ChannelOverflowMenu({
-  channel, kind, rightPanel, onToggle, showThreads, showPinned, onMobileRename, mobileRenameLabel,
+  channel, kind, conversationKind, rightPanel, onToggle, showThreads, showPinned, onMobileRename, mobileRenameLabel,
   onLeave, showLeave, onDissolve, onDelete, deleteLabel, deleteTitle, deleteDescription, deleteTestId,
   leaveDescription, leaveDisabledReason,
 }: {
   channel: string
   kind: EntityKind
+  conversationKind: ChannelHeaderConversationKind
   rightPanel: RightPanel
   onToggle: (k: Exclude<RightPanel, null>) => void
   showThreads: boolean
@@ -352,11 +360,12 @@ function ChannelOverflowMenu({
     }
   }
 
+  const moreOptionsLabel = conversationKind === "channel" ? "More channel options" : "More options"
   const triggerButton = (
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label="More channel options"
+      aria-label={moreOptionsLabel}
       className={`text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""} ${!hasDesktopItems && onMobileRename ? "sm:hidden" : ""}`}
     />
   )
@@ -369,7 +378,7 @@ function ChannelOverflowMenu({
             <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
               <MoreHorizontal className="size-4" />
             </DropdownMenuTrigger>
-            <TooltipContent>More channel options</TooltipContent>
+            <TooltipContent>{moreOptionsLabel}</TooltipContent>
           </Tooltip>
         ) : (
           <DropdownMenuTrigger render={triggerButton}>
@@ -461,7 +470,12 @@ function ChannelOverflowMenu({
                 disabled: !onDelete,
               }
             : {
-                title: `Leave /${channel}?`,
+                title:
+                  conversationKind === "channel"
+                    ? `Leave /${channel}?`
+                    : conversationKind === "thread"
+                      ? `Leave "${channel}"?`
+                      : `Leave ${channel}?`,
                 description: leaveDescription ?? (kind === "thread"
                   ? "You'll stop receiving notifications for new replies."
                   : "You'll lose access until you're added back."),
@@ -525,7 +539,16 @@ export function NotifBellGlyph({ state }: { state: "all" | "mentions" | "muted" 
   return <Bell className="size-4" aria-hidden="true" />
 }
 
-function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, inheritedLevel, defaultLabel = "Use default", defaultHint }: {
+function ChannelNotifDropdown({
+  conversationKind,
+  level,
+  onSetLevel,
+  includeServerDefault = true,
+  inheritedLevel,
+  defaultLabel = "Use default",
+  defaultHint,
+}: {
+  conversationKind: ChannelHeaderConversationKind
   level: ChannelNotifLevel
   onSetLevel?: (l: ChannelNotifLevel) => void
   includeServerDefault?: boolean
@@ -554,18 +577,28 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
   const unmuteTarget: ChannelNotifLevel = includeServerDefault && inheritedLevel !== MUTED_LEVEL
     ? USE_SERVER_DEFAULT
     : "All Messages"
+  const scopePrefix =
+    conversationKind === "group"
+      ? "Group"
+      : conversationKind === "thread"
+        ? "Thread"
+        : conversationKind === "chat"
+          ? "Chat"
+          : "Channel"
+  const scopeNoun = scopePrefix.toLowerCase()
+  const notifLabel = `${scopePrefix} notifications`
   const tooltipLabel = isMuted
-    ? "Channel notifications · Muted"
+    ? `${notifLabel} · Muted`
     : isMentionsOnly
-      ? "Channel notifications · Mentions & replies"
-      : "Channel notifications · Every message"
+      ? `${notifLabel} · Mentions & replies`
+      : `${notifLabel} · Every message`
   const triggerButton = (
     <Button
       variant="ghost"
       size="icon-sm"
       data-notif-state={notifState}
       className={isMuted ? "text-destructive hover:text-destructive" : isMentionsOnly ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
-      aria-label="Channel notifications"
+      aria-label={notifLabel}
     />
   )
   const triggerIcon = <NotifBellGlyph state={notifState} />
@@ -586,7 +619,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, 
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? unmuteTarget : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
-          <span>{isMuted ? "Unmute channel" : "Mute channel"}</span>
+          <span>{isMuted ? `Unmute ${scopeNoun}` : `Mute ${scopeNoun}`}</span>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup

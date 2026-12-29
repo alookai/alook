@@ -173,9 +173,9 @@ function mapActor(
 
 function unavailableSourceReason(status: ScheduleSourceMessageStatus): string {
   if (status === "deleted") {
-    return "The original message was deleted. Content is hidden and automatic replies cannot be posted."
+    return "The original message was deleted, so its details are hidden and scheduled replies are paused."
   }
-  return "Access to the original conversation was lost. Content is hidden and automatic replies cannot be posted."
+  return "You no longer have access to the original chat, so its details are hidden and scheduled replies are paused."
 }
 
 function mapScheduleEventDto(

@@ -557,7 +557,7 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
     fireEvent.click(ownBadge!)
     await waitFor(() => {
       const tooltip = document.body.querySelector('[data-slot="tooltip-content"]')
-      expect(tooltip?.textContent).toBe("Hidden from non-friends in this group. Only you see this.")
+      expect(tooltip?.textContent).toBe("Shown as a normal member to people who aren't your friends. Only you can see it's a bot.")
       expect(tooltip?.getAttribute("data-touch-allowed")).toBe("true")
     })
     expect(onOpenProfile).not.toHaveBeenCalled()
