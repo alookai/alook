@@ -6284,7 +6284,9 @@ describe("local triggers daemon lifecycle wiring", () => {
       await vi.waitFor(() => {
         const readyFrames = frames().filter((f) => f.type === "ready");
         expect(readyFrames.length).toBe(readyBefore + 1);
-        const latest = readyFrames[readyFrames.length - 1] as { runtimeReport?: Array<{ id: string; status?: string; version?: string }> };
+        const latest = readyFrames[readyFrames.length - 1] as {
+          runtimeReport?: Array<{ id: string; status?: string; version?: string }>;
+        };
         expect(latest.runtimeReport).toContainEqual({ id: "opencode", status: "healthy", version: "1.4.0" });
       });
     });

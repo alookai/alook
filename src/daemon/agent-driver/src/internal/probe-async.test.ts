@@ -588,7 +588,9 @@ describe("async non-blocking probes", () => {
         kill: vi.fn(() => true),
       }) as unknown as ChildProcess;
       queueMicrotask(() => {
-        child.stderr!.emit("data", Buffer.from("Failed at C:\\Users\\Alice\\secret\\opencode.exe, token sk-ant-secret12345\n" + "x".repeat(8192), "utf8"));
+        const rawStderr =
+          "Failed at C:\\Users\\Alice\\secret\\opencode.exe, token sk-ant-secret12345\n" + "x".repeat(8192);
+        child.stderr!.emit("data", Buffer.from(rawStderr, "utf8"));
         child.emit("close", 1, null);
       });
       return child;
@@ -653,7 +655,12 @@ describe("async non-blocking probes", () => {
     const syncThrowDirect = (() => {
       throw Object.assign(new Error("unknown failure"), { errno: -4094 });
     }) as unknown as typeof spawn;
-    const directRes = await probeCommandVersionAsync("C:\\tools\\opencode", [], { spawnProcess: syncThrowDirect }, "win32");
+    const directRes = await probeCommandVersionAsync(
+      "C:\\tools\\opencode",
+      [],
+      { spawnProcess: syncThrowDirect },
+      "win32",
+    );
     expect(directRes.ok).toBe(false);
     if (!directRes.ok) {
       expect(directRes.error).toBe("version_probe_failed_spawn_-4094_bin_direct");

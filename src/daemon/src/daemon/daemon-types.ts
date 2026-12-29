@@ -206,7 +206,10 @@ export interface CreateDaemonOptions {
   /** Injectable runtime self-heal overrides; tests only. */
   runtimeSelfHeal?: Pick<RuntimeSelfHealOptions, "refreshPath" | "probeRuntime" | "cooldownMs" | "now">;
   /** Injectable runtime reprobe overrides; tests only. */
-  runtimeReprobe?: Pick<RuntimeReprobeOptions, "refreshLivePath" | "refreshShellProfile" | "detectAllRuntimes" | "platform">;
+  runtimeReprobe?: Pick<
+    RuntimeReprobeOptions,
+    "refreshLivePath" | "refreshShellProfile" | "detectAllRuntimes" | "platform"
+  >;
   /**
    * Share the credential proxy's 180s keep-alive HTTP/HTTPS agent for daemon
    * JIT inbox pull and background ack calls so they reuse the same warm TLS

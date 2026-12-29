@@ -250,9 +250,9 @@ function formatSpawnErrorDiagnostic(
     const errnoPart = typeof err?.errno === "number" && Number.isSafeInteger(err.errno) ? String(err.errno) : null;
     const parts = [rawCode ?? meta.defaultError, syscall, ...(errnoPart ? [errnoPart] : []), ext, meta.mode];
     const error = parts.join("_").slice(0, 100);
-    const detail = scrubDriverErrorMessage(
-      `${syscall} ${rawCode ?? meta.defaultError}${errnoPart ? ` errno ${errnoPart}` : ""} ext .${ext} mode ${meta.mode}`,
-    );
+    const errLabel = rawCode ?? meta.defaultError;
+    const errnoText = errnoPart ? ` errno ${errnoPart}` : "";
+    const detail = scrubDriverErrorMessage(`${syscall} ${errLabel}${errnoText} ext .${ext} mode ${meta.mode}`);
     return { error, detail, rawCode };
   }
   return { error: rawCode, rawCode };
@@ -409,7 +409,11 @@ function runSingleProbeAttempt(options: {
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {
-      const diag = formatSpawnErrorDiagnostic(err as NodeJS.ErrnoException, { command: executable, mode, defaultError });
+      const diag = formatSpawnErrorDiagnostic(err as NodeJS.ErrnoException, {
+        command: executable,
+        mode,
+        defaultError,
+      });
       resolve({
         ok: false,
         error: diag.error,
@@ -505,7 +509,8 @@ function runSingleProbeAttempt(options: {
 
     child.stderr?.on("data", (chunk: Buffer) => {
       if (failureCode || stderrBytes >= PROBE_STDERR_MAX_BYTES) return;
-      const slice = chunk.length > PROBE_STDERR_MAX_BYTES - stderrBytes ? chunk.subarray(0, PROBE_STDERR_MAX_BYTES - stderrBytes) : chunk;
+      const remaining = PROBE_STDERR_MAX_BYTES - stderrBytes;
+      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
       stderrBytes += slice.length;
       stderrChunks.push(slice);
     });
@@ -516,7 +521,13 @@ function runSingleProbeAttempt(options: {
         return;
       }
       const diag = formatSpawnErrorDiagnostic(err, { command: executable, mode, defaultError });
-      finish({ ok: false, error: diag.error, ...(diag.detail ? { detail: diag.detail } : {}), spawnErrorCode: diag.rawCode, isSpawnError: true });
+      finish({
+        ok: false,
+        error: diag.error,
+        ...(diag.detail ? { detail: diag.detail } : {}),
+        spawnErrorCode: diag.rawCode,
+        isSpawnError: true,
+      });
     });
 
     child.once("close", (code, signal) => {
@@ -770,7 +781,10 @@ export function resolveUserLocalCliFallback(
       : binary === "opencode"
         ? [joinForBase(home, ".opencode", "bin", "opencode.exe"), joinForBase(home, ".opencode", "bin", "opencode.cmd")]
         : binary === "cursor-agent"
-          ? [joinForBase(localAppData, "cursor-agent", "cursor-agent.exe"), joinForBase(localAppData, "cursor-agent", "cursor-agent.cmd")]
+          ? [
+              joinForBase(localAppData, "cursor-agent", "cursor-agent.exe"),
+              joinForBase(localAppData, "cursor-agent", "cursor-agent.cmd"),
+            ]
           : binary === "devin"
             ? [joinForBase(localAppData, "devin", "cli", "devin.exe")]
             : binary === "agy"
@@ -783,7 +797,8 @@ export function resolveUserLocalCliFallback(
                   joinForBase(appData, "npm", "agy.exe"),
                 ]
               : [];
-    return firstExistingPath([...nativePrefix, ...windowsCommonCliFallbackCandidates(binary, env, home, joinForBase)], existsFn);
+    const commonCandidates = windowsCommonCliFallbackCandidates(binary, env, home, joinForBase);
+    return firstExistingPath([...nativePrefix, ...commonCandidates], existsFn);
   }
   const candidates = binary === "claude"
     ? [joinForBase(home, ".local", "bin", "claude"), joinForBase(home, ".claude", "local", "claude")]

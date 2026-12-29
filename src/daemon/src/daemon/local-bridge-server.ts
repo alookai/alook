@@ -30,7 +30,13 @@ export interface LocalBridgeServerOptions {
   installSource?: DaemonInstallSource;
   localServices: Pick<
     DaemonLocalServices,
-    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "reprobeRuntimes" | "getWakeCounters" | "recordLocalWakeError"
+    | "machineId"
+    | "ownerUserId"
+    | "installSource"
+    | "wakeIngress"
+    | "reprobeRuntimes"
+    | "getWakeCounters"
+    | "recordLocalWakeError"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
   socketTimeoutMs?: number;
