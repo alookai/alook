@@ -14,7 +14,10 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { createBatchPlan, dedupNonEmptyIds, runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
-import { effectiveBotFlagSql } from "./channel-readable-sql";
+import {
+  createServerBotVisibilityJoinPlan,
+  effectiveBotFlagSql,
+} from "./channel-readable-sql";
 import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import { CHANNEL_PERMISSION_OVERRIDE_RELATIONS } from "../../../lib/community-capabilities";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -62,7 +65,6 @@ export type BatchedPinnedSidebarThreadRow = BatchedSidebarThreadRow & {
 };
 
 const sidebarParentChannel = aliasedTable(communityChannel, "sidebar_parent_channel");
-const sidebarBotMember = alias(communityServerMember, "sidebar_bot_member");
 const sidebarBotOwnerMember = alias(communityServerMember, "sidebar_bot_owner_member");
 const sidebarBotOwnerAccess = alias(communityChannelMember, "sidebar_bot_owner_access");
 
@@ -345,29 +347,29 @@ export async function batchReadSidebarHydration(
   );
   const authorProfileSlot = plan.addIf(
     hasMessages,
-    () =>
-      db
-        .selectDistinct({
-          ...RESOURCE_PROFILE_COLUMNS,
-          ownerHideMyBots: sidebarBotMember.hideMyBots,
-        })
-        .from(communityMessage)
-        .innerJoin(user, eq(user.id, communityMessage.authorId))
-        .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-        .leftJoin(
-          sidebarBotMember,
-          and(
-            sql`+${user.isBot} = 1`,
-            eq(sidebarBotMember.serverId, input.serverId),
-            eq(sidebarBotMember.userId, user.id),
-          ),
+    () => {
+      const serverVis = createServerBotVisibilityJoinPlan("sidebar_author", {
+        botUser: user,
+        serverId: input.serverId,
+      });
+      return serverVis
+        .apply(
+          db
+            .selectDistinct({
+              ...RESOURCE_PROFILE_COLUMNS,
+              ownerHideMyBots: serverVis.ownerHideMyBots,
+            })
+            .from(communityMessage)
+            .innerJoin(user, eq(user.id, communityMessage.authorId))
+            .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id)),
         )
         .where(
           and(
             inArray(communityMessage.id, jsonTextSet(db, uniqueMessageIds)),
             inArray(sql`+${communityMessage.channelId}`, jsonTextSet(db, uniqueAllowedIds)),
           ),
-        ),
+        );
+    },
     [],
   );
   const serverSlot = plan.add(buildUserServerSummariesByIdsQuery(db, input.viewerId, [input.serverId]));

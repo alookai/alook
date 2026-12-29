@@ -300,10 +300,11 @@ describe("Track 1 security regressions: delegated bot auth, bots marks scope, st
     ).toEqual({ cnt: 0 })
     expect(store.sqlite.prepare("SELECT uses FROM community_server_invite WHERE id='inv_stale'").get()).toEqual({ uses: 0 })
 
-    // Clearing a channel override on an orphaned bot in a bot_default_permission='none' channel fails closed to "none".
+    // Clearing a channel override on an orphaned bot keeps viewer-facing human parity ("write")
+    // while actual enforcement fails closed to "none" (verified via 404 below).
     const clearOrphan = await callApi("DELETE", "/channels/ch_none/permissions/orphan_bot", ownerAuth)
     expect(clearOrphan.status).toBe(200)
-    await expect(clearOrphan.json()).resolves.toMatchObject({ resultingPermission: "none" })
+    await expect(clearOrphan.json()).resolves.toMatchObject({ permission: null, resultingPermission: "write" })
 
     const readMsg = (ch: string) => `/channels/resolve/messages?ref=${encodeURIComponent(`/SecGuild#3001/${ch}`)}`
     const sendBody = (ch: string) => ({ channel: `/SecGuild#3001/${ch}`, content: { text: "x" } })

@@ -904,4 +904,83 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(ready.runningAgents).toEqual(["bot-main", "bot-clone-only"]);
     expect(ready.runningMainAgents).toEqual(["bot-main"]);
   });
+
+  it("suppresses post-bot:removed teardown callbacks when botSync.hasBot is false", () => {
+    const observeActivity = vi.fn();
+    const checkpointWorker = vi.fn();
+    const syncDailyUsage = vi.fn();
+    const setTokenUsageAvailability = vi.fn();
+    const recordTokenUsage = vi.fn();
+    const observeSuccessfulTurn = vi.fn();
+    const syncEffectiveActivity = vi.fn();
+    const observeTurnOutcome = vi.fn();
+    const clearWaitingForPull = vi.fn();
+    const recordAgentActivity = vi.fn();
+    const clearActiveTurn = vi.fn();
+
+    const managerOpts = createDaemonManagerOptions({
+      opts: { driverFor: vi.fn() } as never,
+      broker: {} as never,
+      proxyUrl: "http://127.0.0.1:0",
+      channel: { clearWaitingForPull, recordAgentActivity } as never,
+      inboxAckBeacons: { clearActiveTurn } as never,
+      timeline: {} as never,
+      telemetry: {
+        activeRuntimeTracker: { observeActivity, checkpointWorker },
+        syncDailyUsage,
+        setTokenUsageAvailability,
+        recordTokenUsage,
+        observeSuccessfulTurn,
+        handleProviderQuota: vi.fn(),
+        recordOpTelemetry: vi.fn(),
+      } as never,
+      botSync: { hasBot: (id: string) => id === "bot-live" } as never,
+      diagnosticTrace: {} as never,
+      log: { child: () => ({}) } as never,
+      isStopping: () => false,
+      getManager: () => null,
+      getRouter: () => null,
+      getFollowWatchdog: () => ({ observeTurnOutcome }) as never,
+      workdirFor: () => "/tmp",
+      syncEffectiveActivity,
+      emitBotAuditEvent: vi.fn(),
+      invalidateAgentUnreadBoundary: vi.fn(),
+      prepareUnreadDelivery: vi.fn(),
+      resolvedCliPath: undefined,
+      selfSleepScheduler: null,
+      sessionFactory: vi.fn() as never,
+    });
+
+    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "running" });
+    expect(observeActivity).not.toHaveBeenCalled();
+    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+
+    managerOpts.onAgentActivity?.({ agentId: "bot-rm", state: "idle" });
+    expect(clearActiveTurn).toHaveBeenCalledWith("bot-rm");
+    expect(observeActivity).toHaveBeenCalledWith("bot-rm", "idle", { backendId: null, model: null });
+    expect(syncEffectiveActivity).not.toHaveBeenCalled();
+
+    managerOpts.onTurnCompleted?.({
+      agentId: "bot-rm",
+      ok: true,
+      interrupted: false,
+      sessionClosing: false,
+      sessionId: "s-1",
+      launchId: "l-1",
+    });
+    managerOpts.onTokenUsageStatus?.({ agentId: "bot-rm", backendId: "claude", status: "available" });
+    managerOpts.onTokenUsage?.({
+      agentId: "bot-rm",
+      backendId: "claude",
+      usage: { input: 100, output: 50, cache: 0 },
+    });
+
+    expect(clearWaitingForPull).toHaveBeenCalledWith("bot-rm");
+    expect(observeSuccessfulTurn).not.toHaveBeenCalled();
+    expect(checkpointWorker).not.toHaveBeenCalled();
+    expect(syncDailyUsage).not.toHaveBeenCalled();
+    expect(observeTurnOutcome).not.toHaveBeenCalled();
+    expect(setTokenUsageAvailability).not.toHaveBeenCalled();
+    expect(recordTokenUsage).not.toHaveBeenCalled();
+  });
 });

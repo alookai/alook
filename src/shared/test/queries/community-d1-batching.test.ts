@@ -41,7 +41,15 @@ import {
   listServerChannelsForViewer,
 } from "../../src/db/queries/community/channel";
 import { listEligibleUnreadChannels } from "../../src/db/queries/community/inbox";
-import { listMessagesAround } from "../../src/db/queries/community/message";
+import {
+  buildMessagesWithAuthorProfilesByIdsInChannelsQuery,
+  extractAuthorProfileRows,
+  listMessagesAround,
+} from "../../src/db/queries/community/message";
+import {
+  hiddenBotIdsFromServerProfileRows,
+  parseResourceProfileRows,
+} from "../../src/db/queries/community/user-profile";
 import { listPinnedMessageIds } from "../../src/db/queries/community/pin";
 import { setChannelLevel } from "../../src/db/queries/community/notification-setting";
 import {
@@ -1147,4 +1155,115 @@ describe("Community D1 batching queries (real migrated SQLite)", () => {
       loggedHandle.sqlite.close();
     }
   });
+
+  it(
+    "fails closed for orphan/deleted-owner/self-owned bots with hide_my_bots=0 in reply profiles and sidebar hydration",
+    async () => {
+      const loggedHandle = createMigratedDb();
+      try {
+        const ldb = loggedHandle.db;
+        const lsql = loggedHandle.sqlite;
+        const t0 = "2026-01-01T00:00:00.000Z";
+        const t1 = "2026-01-01T00:01:00.000Z";
+
+        lsql.exec(`
+          INSERT INTO user (id, name, email, "emailVerified", discriminator, "isBot", "ownerUserId", "deletedAt") VALUES
+            ('viewer', 'Viewer', 'v@test.dev', 1, '0001', 0, NULL, NULL),
+            ('owner_active', 'ActiveOwner', 'oa@test.dev', 1, '0002', 0, NULL, NULL),
+            ('owner_left', 'LeftOwner', 'ol@test.dev', 1, '0003', 0, NULL, NULL),
+            ('owner_del', 'DeletedOwner', 'od@test.dev', 1, '0004', 0, NULL, '${t0}'),
+            ('bot_visible', 'VisBot', 'bv@bot.dev', 1, '6001', 1, 'owner_active', NULL),
+            ('bot_hidden', 'HidBot', 'bh@bot.dev', 1, '6002', 1, 'owner_active', NULL),
+            ('bot_left', 'LeftBot', 'bl@bot.dev', 1, '6003', 1, 'owner_left', NULL),
+            ('bot_del', 'DelBot', 'bd@bot.dev', 1, '6004', 1, 'owner_del', NULL),
+            ('bot_self', 'SelfBot', 'bs@bot.dev', 1, '6005', 1, 'bot_self', NULL);
+          INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+            ('bot_visible', 'vis bio', '⚡', 'visible'),
+            ('bot_hidden', 'hid bio', '🤖', 'hidden'),
+            ('bot_left', 'left bio', '🤖', 'left'),
+            ('bot_del', 'del bio', '🤖', 'deleted'),
+            ('bot_self', 'self bio', '🤖', 'self');
+          INSERT INTO community_server (id, name, owner_id, created_at)
+          VALUES ('srv_orph', 'OrphSrv', 'viewer', '${t0}');
+          INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+            ('sm_v', 'srv_orph', 'viewer', 'owner', 0, '${t0}'),
+            ('sm_oa', 'srv_orph', 'owner_active', 'member', 0, '${t0}'),
+            ('sm_od', 'srv_orph', 'owner_del', 'member', 0, '${t0}'),
+            ('sm_bv', 'srv_orph', 'bot_visible', 'member', 0, '${t0}'),
+            ('sm_bh', 'srv_orph', 'bot_hidden', 'member', 1, '${t0}'),
+            ('sm_bl', 'srv_orph', 'bot_left', 'member', 0, '${t0}'),
+            ('sm_bd', 'srv_orph', 'bot_del', 'member', 0, '${t0}'),
+            ('sm_bs', 'srv_orph', 'bot_self', 'member', 0, '${t0}');
+          INSERT INTO community_channel (
+            id, server_id, name, type, parent_channel_id, parent_message_id, created_at
+          ) VALUES
+            ('ch_f', 'srv_orph', 'forum', 'forum', NULL, NULL, '${t0}');
+          INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+            ('m_bv', 'ch_f', 'bot_visible', 'vis', 1, '${t1}'),
+            ('m_bh', 'ch_f', 'bot_hidden', 'hid', 2, '${t1}'),
+            ('m_bl', 'ch_f', 'bot_left', 'left', 3, '${t1}'),
+            ('m_bd', 'ch_f', 'bot_del', 'del', 4, '${t1}'),
+            ('m_bs', 'ch_f', 'bot_self', 'self', 5, '${t1}');
+          INSERT INTO community_channel (
+            id, server_id, name, type, parent_channel_id, parent_message_id, created_at
+          ) VALUES
+            ('th_bv', 'srv_orph', 't1', 'thread', 'ch_f', 'm_bv', '${t0}'),
+            ('th_bh', 'srv_orph', 't2', 'thread', 'ch_f', 'm_bh', '${t0}'),
+            ('th_bl', 'srv_orph', 't3', 'thread', 'ch_f', 'm_bl', '${t0}'),
+            ('th_bd', 'srv_orph', 't4', 'thread', 'ch_f', 'm_bd', '${t0}'),
+            ('th_bs', 'srv_orph', 't5', 'thread', 'ch_f', 'm_bs', '${t0}');
+        `);
+
+        const msgIds = ["m_bv", "m_bh", "m_bl", "m_bd", "m_bs"];
+        const replyQuery = buildMessagesWithAuthorProfilesByIdsInChannelsQuery(
+          ldb,
+          msgIds,
+          ["ch_f"],
+          "srv_orph",
+        );
+        const { sql: replySql, params: replyParams } = replyQuery.toSQL();
+        const replyEqp = lsql
+          .prepare(`EXPLAIN QUERY PLAN ${replySql}`)
+          .all(...replyParams) as Array<{ detail: string }>;
+        expect(replyEqp.some((r) => /\bSCAN (?:user|community_server_member)\b/.test(r.detail))).toBe(false);
+
+        const rawReplyRows = await replyQuery;
+        const extracted = extractAuthorProfileRows(rawReplyRows, true);
+        const replyProfiles = parseResourceProfileRows(
+          extracted,
+          hiddenBotIdsFromServerProfileRows(extracted),
+        );
+        const replyKinds = Object.fromEntries(replyProfiles.map((p) => [p.id, p.kind]));
+        expect(replyKinds).toEqual({
+          bot_visible: "bot",
+          bot_hidden: "human",
+          bot_left: "human",
+          bot_del: "human",
+          bot_self: "human",
+        });
+
+        const hydrated = await batchReadSidebarHydration(ldb, {
+          viewerId: "viewer",
+          serverId: "srv_orph",
+          allowedChannelIds: ["ch_f", "th_bv", "th_bh", "th_bl", "th_bd", "th_bs"],
+          parentMessageIds: msgIds,
+          threadIds: ["th_bv", "th_bh", "th_bl", "th_bd", "th_bs"],
+        });
+        const sidebarKinds = Object.fromEntries(
+          hydrated.initialProfiles
+            .filter((p) => p.id.startsWith("bot_"))
+            .map((p) => [p.id, p.kind]),
+        );
+        expect(sidebarKinds).toEqual({
+          bot_visible: "bot",
+          bot_hidden: "human",
+          bot_left: "human",
+          bot_del: "human",
+          bot_self: "human",
+        });
+      } finally {
+        loggedHandle.sqlite.close();
+      }
+    },
+  );
 });

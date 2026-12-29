@@ -157,15 +157,8 @@ export class ActiveRuntimeTracker {
     this.active.clear();
     const byBot = new Map<string, ActiveRuntimeSegment[]>();
     for (const entry of entries) {
-      const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
-      entry.attribution = mergeAttribution(entry.attribution, resolved);
-      const window = this.computeCreditedWindow(entry, wallNow, monoNow);
-      if (!window || window.endMs <= window.startMs) continue;
-      const segment: ActiveRuntimeSegment = {
-        startMs: window.startMs,
-        endMs: window.endMs,
-        attribution: { ...entry.attribution },
-      };
+      const segment = this.collectEntrySegment(entry, wallNow, monoNow);
+      if (!segment) continue;
       const list = byBot.get(entry.botId);
       if (list) list.push(segment);
       else byBot.set(entry.botId, [segment]);
@@ -174,6 +167,36 @@ export class ActiveRuntimeTracker {
       void this.flushBotSegments(botId, segments);
     }
     await Promise.allSettled([...this.inFlight]);
+  }
+
+  clearAgent(botId: string): Promise<void> {
+    const wallNow = this.nowWallMs();
+    const monoNow = this.nowMonoMs();
+    const segments: ActiveRuntimeSegment[] = [];
+    for (const [workerKey, entry] of this.active) {
+      if (entry.botId !== botId) continue;
+      this.active.delete(workerKey);
+      const segment = this.collectEntrySegment(entry, wallNow, monoNow);
+      if (segment) segments.push(segment);
+    }
+    if (this.active.size === 0) this.clearTimer();
+    return this.flushBotSegments(botId, segments);
+  }
+
+  private collectEntrySegment(
+    entry: ActiveRunEntry,
+    wallNow: number,
+    monoNow: number,
+  ): ActiveRuntimeSegment | null {
+    const resolved = this.opts.resolveAttribution?.(entry.botId, entry.workerKey);
+    entry.attribution = mergeAttribution(entry.attribution, resolved);
+    const window = this.computeCreditedWindow(entry, wallNow, monoNow);
+    if (!window || window.endMs <= window.startMs) return null;
+    return {
+      startMs: window.startMs,
+      endMs: window.endMs,
+      attribution: { ...entry.attribution },
+    };
   }
 
   isRunning(botId: string, workerKey?: string): boolean {

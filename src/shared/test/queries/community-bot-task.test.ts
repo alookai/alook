@@ -22,6 +22,7 @@ import {
   unmarkMessage,
 } from "../../src/db/queries/community/mark"
 import { getUsersByHandlesInternal } from "../../src/db/queries/user"
+import { getMessageIdentityByChannelAndSeq } from "../../src/db/queries/community/message"
 import { softDeleteMessage } from "../../src/db/queries/community/message-delete"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -1127,5 +1128,73 @@ describe("communityBotTask queries (migrated SQLite + EQP + soft-delete)", () =>
       maxDone: 2,
     })
     expect(res.recentDoneEvents.map((r) => r.messageId)).toEqual(["m_fb_2", "m_fb_1"])
+  })
+
+  it(
+    "fails closed for orphan/deleted-owner/self-owned bots with hide_my_bots=0 in createAuthorVisibleBotPlan",
+    async () => {
+    const { sqlite, db } = seedFixture()
+    const t0 = "2026-12-20T00:00:00.000Z"
+    sqlite.exec(`
+      INSERT INTO user (id, email, name, discriminator, isBot, ownerUserId, deletedAt) VALUES
+        ('u_left', 'left@test.dev', 'LeftOwner', '0011', 0, NULL, NULL),
+        ('u_del', 'del@test.dev', 'DelOwner', '0012', 0, NULL, '${t0}'),
+        ('b_vis', 'bvis@bot.dev', 'VisBot', '6100', 1, 'u_other', NULL),
+        ('b_left', 'bleft@bot.dev', 'LeftBot', '6101', 1, 'u_left', NULL),
+        ('b_del', 'bdel@bot.dev', 'DelBot', '6102', 1, 'u_del', NULL),
+        ('b_self', 'bself@bot.dev', 'SelfBot', '6103', 1, 'b_self', NULL);
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_u_other', 'srv_1', 'u_other', 'member', 0, '${t0}'),
+        ('sm_u_del', 'srv_1', 'u_del', 'member', 0, '${t0}'),
+        ('sm_b_vis', 'srv_1', 'b_vis', 'member', 0, '${t0}'),
+        ('sm_b_left', 'srv_1', 'b_left', 'member', 0, '${t0}'),
+        ('sm_b_del', 'srv_1', 'b_del', 'member', 0, '${t0}'),
+        ('sm_b_self', 'srv_1', 'b_self', 'member', 0, '${t0}');
+      INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq) VALUES
+        ('m_vis', 'b_vis', 'Visible bot msg', 'default', '${t0}', 'ch_pub', 40),
+        ('m_left', 'b_left', 'Owner-left bot msg', 'default', '${t0}', 'ch_pub', 41),
+        ('m_del', 'b_del', 'Owner-deleted bot msg', 'default', '${t0}', 'ch_pub', 42),
+        ('m_self', 'b_self', 'Self-owned bot msg', 'default', '${t0}', 'ch_pub', 43);
+    `)
+
+    for (const messageId of ["m_vis", "m_left", "m_del", "m_self"]) {
+      await markMessage(db, { userId: "b_alli", channelId: "ch_pub", messageId, note: "running" })
+    }
+
+    expect(await hasOwnerBotTasks(db, "u_owner", ["b_alli"], "2026-12-15T00:00:00.000Z")).toBe(true)
+
+    const listed = await listOwnerBotTaskData(db, {
+      ownerUserId: "u_owner",
+      botIds: ["b_alli"],
+      visibleAnchorChannelIds: ["ch_pub"],
+      doneSinceIso: "2026-12-15T00:00:00.000Z",
+    })
+    expect(listed.activeMarks.map((r) => [r.messageId, Boolean(r.messageAuthorIsVisibleBot)]).sort()).toEqual([
+      ["m_del", false],
+      ["m_left", false],
+      ["m_self", false],
+    ])
+
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_vis")).sourceMessage?.authorIsVisibleBot).toBe(1)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_left")).sourceMessage?.authorIsVisibleBot).toBe(0)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_del")).sourceMessage?.authorIsVisibleBot).toBe(0)
+    expect((await getOwnerBotTaskDetailPreflight(db, "u_owner", "m_self")).sourceMessage?.authorIsVisibleBot).toBe(0)
+
+    const visId = await getMessageIdentityByChannelAndSeq(db, { channelId: "ch_pub" }, 40, {
+      visibilityForUserId: "u_owner",
+    })
+    const leftId = await getMessageIdentityByChannelAndSeq(db, { channelId: "ch_pub" }, 41, {
+      visibilityForUserId: "u_owner",
+    })
+    const delId = await getMessageIdentityByChannelAndSeq(db, { channelId: "ch_pub" }, 42, {
+      visibilityForUserId: "u_owner",
+    })
+    const selfId = await getMessageIdentityByChannelAndSeq(db, { channelId: "ch_pub" }, 43, {
+      visibilityForUserId: "u_owner",
+    })
+    expect(visId?.authorIsVisibleBot).toBe(true)
+    expect(leftId?.authorIsVisibleBot).toBe(false)
+    expect(delId?.authorIsVisibleBot).toBe(false)
+    expect(selfId?.authorIsVisibleBot).toBe(false)
   })
 })

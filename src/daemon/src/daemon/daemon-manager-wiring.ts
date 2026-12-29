@@ -233,11 +233,15 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         inboxAckBeacons.clearActiveTurn(info.agentId);
       }
       const manager = deps.getManager();
-      void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
-        backendId: manager?.agentBackendId(info.agentId) ?? null,
-        model: manager?.agentCurrentModel(info.agentId) ?? null,
-      });
+      const hasBot = deps.botSync.hasBot(info.agentId);
+      if (info.state !== "running" || hasBot) {
+        void telemetry.activeRuntimeTracker.observeActivity(info.agentId, info.state, {
+          backendId: manager?.agentBackendId(info.agentId) ?? null,
+          model: manager?.agentCurrentModel(info.agentId) ?? null,
+        });
+      }
       channel.recordAgentActivity(info.agentId, info.state);
+      if (!hasBot) return;
       deps.syncEffectiveActivity(info.agentId, info.state);
     },
     onAgentIdleSettled: (agentId) => {
@@ -259,25 +263,28 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         inboxAckBeacons.clearActiveTurn(agentId);
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
       }
-      if (!deps.isStopping()) {
-        if (!ok || interrupted) deps.memoryReminder?.cancelPending(agentId);
-        void deps.memoryTurnTracker?.finishTurn(agentId, {
-          sessionId,
-          launchId,
-          sessionClosing: sessionClosing === true || !ok || interrupted === true,
-        });
-        if (ok) {
-          telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
-        }
-        void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
-        telemetry.syncDailyUsage(agentId);
-        deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
+      if (deps.isStopping() || !deps.botSync.hasBot(agentId)) return;
+      if (!ok || interrupted) deps.memoryReminder?.cancelPending(agentId);
+      void deps.memoryTurnTracker?.finishTurn(agentId, {
+        sessionId,
+        launchId,
+        sessionClosing: sessionClosing === true || !ok || interrupted === true,
+      });
+      if (ok) {
+        telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
       }
+      void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
+      telemetry.syncDailyUsage(agentId);
+      deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
     },
-    onTokenUsageStatus: telemetry.setTokenUsageAvailability,
+    onTokenUsageStatus: (info) => {
+      if (deps.isStopping() || !deps.botSync.hasBot(info.agentId)) return;
+      telemetry.setTokenUsageAvailability(info);
+    },
     onTokenUsage: (info) => {
+      if (!deps.botSync.hasBot(info.agentId)) return;
       telemetry.recordTokenUsage(info);
-      if (!deps.isStopping() && deps.botSync.hasBot(info.agentId)) {
+      if (!deps.isStopping()) {
         deps.memoryReminder?.observeTokenUsage(info.agentId, info.usage, info.identity);
       }
     },

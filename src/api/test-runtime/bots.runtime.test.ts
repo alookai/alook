@@ -512,4 +512,137 @@ describe("alook-api bots workerd runtime", () => {
       `@${outsideBot.name}#${outsideBot.discriminator} is not in the parent channel and cannot see your message.`,
     )
   })
+
+  it(
+    "hides orphan bots on channel permissions/override clear while enforcing botDefaultPermission cleanup in workerd",
+    async () => {
+    const primaryDb = getPrimaryDb(runtimeEnv.DB)
+    const adminSession = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "OrphPermAdmin",
+      tokenPrefix: "rt_orph_admin",
+    })
+    const leftOwner = await createRuntimeHuman(runtimeEnv.DB, runtimeEnv.BETTER_AUTH_SECRET, {
+      name: "OrphLeftOwner",
+      tokenPrefix: "rt_orph_left",
+    })
+    const machineId = await insertRuntimeMachine(runtimeEnv.DB, {
+      userId: leftOwner.user.id,
+      displayName: "OrphHost",
+      hostname: "orph.local",
+      availableRuntimes: [{ id: "claude", status: "healthy" }],
+    })
+    const orphanBotRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/bots", {
+        method: "POST",
+        headers: { ...leftOwner.headers(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "OrphRuntimeBot",
+          description: "Orphan bot",
+          machineId,
+          runtime: "claude",
+          greet: false,
+        }),
+      }),
+    )
+    expect(orphanBotRes.status).toBe(201)
+    const orphanBot = ((await orphanBotRes.json()) as { bot: { id: string } }).bot
+    const headers = adminSession.headers()
+
+    const srvRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/servers", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "OrphPermSrv" }),
+      }),
+    )
+    expect(srvRes.status).toBe(201)
+    const srvJson = (await srvRes.json()) as { server?: { id: string }; id?: string }
+    const serverId = srvJson.server?.id ?? srvJson.id!
+
+    // Add orphanBot directly to server with hide_my_bots = 0 while leftOwner is NOT a member.
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at)
+       VALUES (?, ?, ?, 'member', 0, ?)`,
+    )
+      .bind(`sm_orph_${orphanBot.id}`, serverId, orphanBot.id, new Date().toISOString())
+      .run()
+
+    const chRes = await worker.fetch(
+      new Request("https://alook.ai/api/community/channels", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ serverId, name: "orph-policy", type: "text" }),
+      }),
+    )
+    expect(chRes.status).toBe(201)
+    const chJson = (await chRes.json()) as { id?: string; channel?: { id: string } }
+    const channelId = chJson.channel?.id ?? chJson.id!
+
+    // Seed a follow for orphanBot, then tighten botDefaultPermission -> "none".
+    const nowIso = new Date().toISOString()
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(orphanBot.id, channelId, serverId, nowIso, nowIso)
+      .run()
+
+    const patchRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channelId}`, {
+        method: "PATCH",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ botDefaultPermission: "none" }),
+      }),
+    )
+    expect(patchRes.status).toBe(200)
+
+    // A-P2-1: orphanBot's follow was cleaned up when tightening to "none".
+    const followRow = await runtimeEnv.DB.prepare(
+      `SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = ? AND bot_id = ?`,
+    )
+      .bind(channelId, orphanBot.id)
+      .first()
+    expect(followRow).toBeNull()
+
+    // A-P1-2: GET /permissions omits orphanBot from noAccessUserIds.
+    const permListRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channelId}/permissions`, { headers }),
+    )
+    expect(permListRes.status).toBe(200)
+    const permListJson = (await permListRes.json()) as { noAccessUserIds: string[] }
+    expect(permListJson.noAccessUserIds).not.toContain(orphanBot.id)
+
+    // A-P1-2: Grant read override, re-add follow, then DELETE override -> human parity response + follow cleaned up.
+    const putRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channelId}/permissions/${orphanBot.id}`, {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ permission: "read" }),
+      }),
+    )
+    expect(putRes.status).toBe(200)
+    await runtimeEnv.DB.prepare(
+      `INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(orphanBot.id, channelId, serverId, nowIso, nowIso)
+      .run()
+
+    const delRes = await worker.fetch(
+      new Request(`https://alook.ai/api/community/channels/${channelId}/permissions/${orphanBot.id}`, {
+        method: "DELETE",
+        headers,
+      }),
+    )
+    expect(delRes.status).toBe(200)
+    const delJson = (await delRes.json()) as { permission: string | null; resultingPermission: string }
+    expect(delJson).toMatchObject({ permission: null, resultingPermission: "write" })
+
+    const followAfterClear = await runtimeEnv.DB.prepare(
+      `SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = ? AND bot_id = ?`,
+    )
+      .bind(channelId, orphanBot.id)
+      .first()
+    expect(followAfterClear).toBeNull()
+  })
 })

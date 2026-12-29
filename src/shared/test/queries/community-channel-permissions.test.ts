@@ -25,7 +25,9 @@ import {
   resolveAndAuthorize,
 } from "../../src/community/kernel";
 import * as channelQueries from "../../src/db/queries/community/channel";
+import * as channelPostersQueries from "../../src/db/queries/community/channel-posters";
 import * as markQueries from "../../src/db/queries/community/mark";
+import * as memberQueries from "../../src/db/queries/community/member";
 import * as membersResolver from "../../src/db/queries/community/members-resolver";
 import {
   loadNotificationSettingLookupsForUsers,
@@ -688,4 +690,272 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       sqlite.close();
     }
   });
+
+  it(
+    "hides orphan bots from permission lists while cleaning up their follows/marks when tightening to none",
+    async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "u_owner", name: "Owner", email: "owner@o.test", isBot: false },
+        { id: "u_left", name: "Left", email: "left@o.test", isBot: false },
+        { id: "b_vis", name: "VisBot", email: "bvis@o.test", isBot: true, ownerUserId: "u_owner" },
+        { id: "b_hid", name: "HidBot", email: "bhid@o.test", isBot: true, ownerUserId: "u_owner" },
+        { id: "b_orph0", name: "Orph0", email: "bo0@o.test", isBot: true, ownerUserId: "u_left" },
+        { id: "b_orph1", name: "Orph1", email: "bo1@o.test", isBot: true, ownerUserId: "u_left" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv", name: "OrphHQ", ownerId: "u_owner" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_o", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
+        { id: "sm_bv", serverId: "srv", userId: "b_vis", role: "member", hideMyBots: false },
+        { id: "sm_bh", serverId: "srv", userId: "b_hid", role: "member", hideMyBots: true },
+        { id: "sm_bo0", serverId: "srv", userId: "b_orph0", role: "member", hideMyBots: false },
+        { id: "sm_bo1", serverId: "srv", userId: "b_orph1", role: "member", hideMyBots: true },
+      ]).run();
+      await db.insert(communityCategory).values({
+        id: "cat_priv", serverId: "srv", name: "Priv", position: 1, private: 1, creatorId: "u_owner",
+      }).run();
+      await db.insert(communityChannel).values([
+        {
+          id: "ch_pub",
+          serverId: "srv",
+          name: "pub",
+          type: "text",
+          creatorId: "u_owner",
+          botDefaultPermission: "read",
+        },
+        {
+          id: "ch_priv",
+          serverId: "srv",
+          categoryId: "cat_priv",
+          name: "priv",
+          type: "text",
+          creatorId: "u_owner",
+          botDefaultPermission: "write",
+        },
+        {
+          id: "th_pub",
+          serverId: "srv",
+          name: "child",
+          type: "thread",
+          parentChannelId: "ch_pub",
+          creatorId: "u_owner",
+        },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "cm_p_o", channelId: "ch_priv", userId: "u_owner", relation: "access" },
+        { id: "cm_p_bo0", channelId: "ch_priv", userId: "b_orph0", relation: "access" },
+        { id: "cm_p_bh", channelId: "ch_priv", userId: "b_hid", relation: "access" },
+        { id: "cm_n_bo0", channelId: "th_pub", userId: "b_orph0", relation: "notify", source: "reply" },
+        { id: "cm_n_bo1", channelId: "th_pub", userId: "b_orph1", relation: "notify", source: "reply" },
+        { id: "cm_n_bh", channelId: "th_pub", userId: "b_hid", relation: "notify", source: "reply" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m_pub", channelId: "ch_pub", authorId: "u_owner", content: "hi", seq: 1 },
+        { id: "m_priv", channelId: "ch_priv", authorId: "u_owner", content: "secret", seq: 1 },
+      ]).run();
+      await db.insert(communityBotChannelFollow).values([
+        { botId: "b_orph0", channelId: "ch_pub", serverId: "srv" },
+        { botId: "b_orph1", channelId: "ch_pub", serverId: "srv" },
+        { botId: "b_hid", channelId: "ch_pub", serverId: "srv" },
+        { botId: "b_orph0", channelId: "ch_priv", serverId: "srv" },
+      ]).run();
+      await db.insert(communityMessageMark).values([
+        { id: "mk_o0", userId: "b_orph0", channelId: "ch_pub", messageId: "m_pub", note: "w" },
+        { id: "mk_o1", userId: "b_orph1", channelId: "ch_pub", messageId: "m_pub", note: "w" },
+        { id: "mk_bh", userId: "b_hid", channelId: "ch_pub", messageId: "m_pub", note: "w" },
+        { id: "mk_po0", userId: "b_orph0", channelId: "ch_priv", messageId: "m_priv", note: "w" },
+      ]).run();
+
+      // A-P1-2: listServerChannelPermissionStates omits orphan bots (ownerHideMyBots === null) from implicit lists.
+      const pubAnchor = { id: "ch_pub", serverId: "srv", creatorId: "u_owner", postingPolicy: "everyone" };
+      const readState = await channelQueries.listServerChannelPermissionStates(
+        db,
+        { ...pubAnchor, botDefaultPermission: "read" },
+        false,
+      );
+      expect(readState.readOnlyUserIds).toEqual(["b_vis"]);
+      expect(readState.noAccessUserIds).toEqual([]);
+
+      const noneState = await channelQueries.listServerChannelPermissionStates(
+        db,
+        { ...pubAnchor, botDefaultPermission: "none" },
+        false,
+      );
+      expect(noneState.noAccessUserIds).toEqual(["b_vis"]);
+      expect(noneState.readOnlyUserIds).toEqual([]);
+
+      // A-P2-1: tightening read -> none revokes & cleans up orphan bots, preserving active hidden bot.
+      const pubTightened = await channelQueries.transitionChannelBotDefaultPermission(db, {
+        channelId: "ch_pub",
+        serverId: "srv",
+        previousPermission: "read",
+        nextPermission: "none",
+        actorUserId: "u_owner",
+        isPrivate: false,
+        creatorId: "u_owner",
+      });
+      expect(pubTightened?.preservedAdminBotIds).toEqual([]);
+      expect([...(pubTightened?.revokedReadBotIds ?? [])].sort()).toEqual(["b_orph0", "b_orph1", "b_vis"]);
+      expect(pubTightened?.removedFollows.map((f) => f.botId).sort()).toEqual(["b_orph0", "b_orph1"]);
+      expect(pubTightened?.removedMarks.map((m) => m.userId).sort()).toEqual(["b_orph0", "b_orph1"]);
+      const remainingNotifies = sqlite
+        .prepare("SELECT user_id FROM community_channel_member WHERE channel_id = 'th_pub' AND relation = 'notify'")
+        .all() as Array<{ user_id: string }>;
+      expect(remainingNotifies.map((r) => r.user_id)).toEqual(["b_hid"]);
+
+      // A-P2-1: tightening write -> none on private channel includes orphan bot in revokedReadBotIds
+      // without adding it to preservedAdminBotIds, and cleans up its follow + mark while preserving active hidden bot.
+      const privTightened = await channelQueries.transitionChannelBotDefaultPermission(db, {
+        channelId: "ch_priv",
+        serverId: "srv",
+        previousPermission: "write",
+        nextPermission: "none",
+        actorUserId: "u_owner",
+        isPrivate: true,
+        creatorId: "u_owner",
+      });
+      expect(privTightened?.preservedAdminBotIds).toEqual([]);
+      expect(privTightened?.revokedReadBotIds).toEqual(["b_orph0"]);
+      expect(privTightened?.removedFollows.map((f) => f.botId)).toEqual(["b_orph0"]);
+      expect(privTightened?.removedMarks.map((m) => m.userId)).toEqual(["b_orph0"]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it(
+    "fails closed for soft-deleted admin owners and self-owned bots across member, poster, permission, and leave SQL",
+    async () => {
+      const { db, sqlite } = createMigratedDb();
+      try {
+        const t0 = "2026-12-20T00:00:00.000Z";
+        await db.insert(user).values([
+          { id: "u_owner", name: "Owner", email: "o@d.test", isBot: false },
+          { id: "u_del_admin", name: "DelAdmin", email: "da@d.test", isBot: false, deletedAt: t0 },
+          { id: "u_human", name: "Human", email: "h@d.test", isBot: false },
+          { id: "b_vis", name: "VisBot", email: "bv@d.test", isBot: true, ownerUserId: "u_owner" },
+          { id: "b_del_adm", name: "DelAdmBot", email: "bda@d.test", isBot: true, ownerUserId: "u_del_admin" },
+          { id: "b_self", name: "SelfBot", email: "bs@d.test", isBot: true, ownerUserId: "b_self" },
+        ]).run();
+        await db.insert(communityServer).values({ id: "srv", name: "DelHQ", ownerId: "u_owner" }).run();
+        await db.insert(communityServerMember).values([
+          { id: "sm_o", serverId: "srv", userId: "u_owner", role: "owner", hideMyBots: false },
+          { id: "sm_da", serverId: "srv", userId: "u_del_admin", role: "admin", hideMyBots: false },
+          { id: "sm_h", serverId: "srv", userId: "u_human", role: "member", hideMyBots: false },
+          { id: "sm_bv", serverId: "srv", userId: "b_vis", role: "member", hideMyBots: false },
+          { id: "sm_bda", serverId: "srv", userId: "b_del_adm", role: "member", hideMyBots: false },
+          { id: "sm_bs", serverId: "srv", userId: "b_self", role: "member", hideMyBots: true },
+        ]).run();
+        await db.insert(communityCategory).values({
+          id: "cat_p", serverId: "srv", name: "Priv", position: 1, private: 1, creatorId: "u_owner",
+        }).run();
+        await db.insert(communityChannel).values([
+          {
+            id: "ch_pub",
+            serverId: "srv",
+            name: "pub",
+            type: "text",
+            creatorId: "u_owner",
+            botDefaultPermission: "write",
+          },
+          { id: "ch_p_del", serverId: "srv", categoryId: "cat_p", name: "pdel", type: "text", creatorId: "u_human" },
+          { id: "ch_p_self", serverId: "srv", categoryId: "cat_p", name: "pself", type: "text", creatorId: "u_human" },
+          { id: "ch_p_vis", serverId: "srv", categoryId: "cat_p", name: "pvis", type: "text", creatorId: "u_human" },
+        ]).run();
+        await db.insert(communityChannelMember).values([
+          { id: "cm_p1", channelId: "ch_pub", userId: "b_del_adm", relation: "poster" },
+          { id: "cm_d1", channelId: "ch_p_del", userId: "u_human", relation: "access" },
+          { id: "cm_d2", channelId: "ch_p_del", userId: "b_del_adm", relation: "access" },
+          { id: "cm_s1", channelId: "ch_p_self", userId: "u_human", relation: "access" },
+          { id: "cm_s2", channelId: "ch_p_self", userId: "b_self", relation: "access" },
+          { id: "cm_v1", channelId: "ch_p_vis", userId: "u_human", relation: "access" },
+          { id: "cm_v2", channelId: "ch_p_vis", userId: "b_vis", relation: "access" },
+        ]).run();
+        await db.insert(communityBotChannelFollow).values([
+          { botId: "b_del_adm", channelId: "ch_pub", serverId: "srv" },
+          { botId: "b_self", channelId: "ch_pub", serverId: "srv" },
+        ]).run();
+
+        // 1. member.ts (getMembersByUserIds, listMembersPaginated, searchMembers) returns ownerHideMyBots=null.
+        const byIds = await memberQueries.getMembersByUserIds(db, "srv", ["b_vis", "b_del_adm", "b_self"]);
+        expect(Object.fromEntries(byIds.map((r) => [r.userId, r.ownerHideMyBots]))).toEqual({
+          b_vis: false,
+          b_del_adm: null,
+          b_self: null,
+        });
+        const paged = await memberQueries.listMembersPaginated(db, "srv", { limit: 20 });
+        expect(paged.members.find((m) => m.userId === "b_del_adm")?.ownerHideMyBots).toBeNull();
+        expect(paged.members.find((m) => m.userId === "b_self")?.ownerHideMyBots).toBeNull();
+        const searched = await memberQueries.searchMembers(db, "srv", "DelAdmBot");
+        expect(searched.members[0]?.ownerHideMyBots).toBeNull();
+
+        // 2. channel-posters.ts (listChannelPosters & buildListReadableServerChannelMemberUserIdsQuery).
+        const posters = await channelPostersQueries.listChannelPosters(db, "ch_pub", "srv");
+        expect(posters.find((p) => p.userId === "b_del_adm")?.ownerHideMyBots).toBeNull();
+        const readableQuery = channelPostersQueries.buildListReadableServerChannelMemberUserIdsQuery(
+          db,
+          "srv",
+          "ch_pub",
+          "none",
+        );
+        const { sql: readableSql, params: readableParams } = readableQuery.toSQL();
+        const readableEqp = sqlite
+          .prepare(`EXPLAIN QUERY PLAN ${readableSql}`)
+          .all(...readableParams) as Array<{ detail: string }>;
+        expect(readableEqp.some((r) => /\bSCAN (?:user|community_server_member)\b/.test(r.detail))).toBe(false);
+        const readableIds = (await readableQuery).map((r) => r.userId);
+        // b_self has hide_my_bots=1 but is self-owned -> must fail closed and NOT be readable under "none".
+        expect(readableIds).not.toContain("b_self");
+
+        // 3. Remove explicit poster on b_del_adm, then check listServerChannelPermissionStates + transition -> none.
+        sqlite.exec("DELETE FROM community_channel_member WHERE id = 'cm_p1';");
+        const permState = await channelQueries.listServerChannelPermissionStates(
+          db,
+          {
+            id: "ch_pub",
+            serverId: "srv",
+            creatorId: "u_owner",
+            postingPolicy: "everyone",
+            botDefaultPermission: "none",
+          },
+          false,
+        );
+        expect(permState.noAccessUserIds).toEqual(["b_vis"]);
+
+        const tightened = await channelQueries.transitionChannelBotDefaultPermission(db, {
+          channelId: "ch_pub",
+          serverId: "srv",
+          previousPermission: "write",
+          nextPermission: "none",
+          actorUserId: "u_owner",
+          isPrivate: false,
+          creatorId: "u_owner",
+        });
+        // Active owner's bot (b_vis) is preserved, while soft-deleted admin's bot (b_del_adm) is NOT.
+        expect(tightened?.preservedAdminBotIds).toEqual(["b_vis"]);
+        expect([...(tightened?.revokedReadBotIds ?? [])].sort()).toEqual(["b_del_adm", "b_self"]);
+        expect(tightened?.removedFollows.map((f) => f.botId).sort()).toEqual(["b_del_adm", "b_self"]);
+
+        // 4. deleteChannelMemberAndChildParticipants survivingHumanGuard:
+        //    Orphan bots (even hide_my_bots=0) look human -> leaving does NOT leak "last-human",
+        //    while an active-owner visible bot (b_vis, hide_my_bots=0) DOES enforce "last-human".
+        sqlite.exec("UPDATE community_server_member SET hide_my_bots = 0 WHERE user_id = 'b_self';");
+        const leaveDel = await channelQueries.deleteChannelMemberAndChildParticipants(db, "ch_p_del", "u_human", {
+          requireSurvivingHuman: true,
+        });
+        expect(leaveDel.status).toBe("removed");
+        const leaveSelf = await channelQueries.deleteChannelMemberAndChildParticipants(db, "ch_p_self", "u_human", {
+          requireSurvivingHuman: true,
+        });
+        expect(leaveSelf.status).toBe("removed");
+        const leaveVis = await channelQueries.deleteChannelMemberAndChildParticipants(db, "ch_p_vis", "u_human", {
+          requireSurvivingHuman: true,
+        });
+        expect(leaveVis.status).toBe("last-human");
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
 });

@@ -5,8 +5,9 @@ import {
 } from "../../../community/actor-egress";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
+import { createServerBotVisibilityJoinPlan } from "./channel-readable-sql";
 import { runBatch } from "../../batch";
-import { aliasedTable, sql, and, inArray, eq, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { aliasedTable, sql, and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityBotBinding } from "../../community-machine-schema";
 import {
@@ -718,35 +719,16 @@ export function buildResourceProfilesQuery(
   serverId?: string | null,
 ) {
   if (serverId) {
-    const botMember = alias(communityServerMember, "res_profile_bot_member");
-    const ownerUser = alias(user, "res_profile_owner_user");
-    const ownerMember = alias(communityServerMember, "res_profile_owner_member");
-    return db
-      .select({ ...RESOURCE_PROFILE_COLUMNS, ownerHideMyBots: botMember.hideMyBots })
-      .from(user)
-      .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
-      .leftJoin(
-        ownerUser,
-        and(sql`+${user.isBot} = 1`, eq(ownerUser.id, user.ownerUserId), isNull(ownerUser.deletedAt)),
-      )
-      .leftJoin(
-        ownerMember,
-        and(
-          sql`+${user.isBot} = 1`,
-          eq(ownerMember.serverId, serverId),
-          eq(ownerMember.userId, user.ownerUserId),
-        ),
-      )
-      .leftJoin(
-        botMember,
-        and(
-          sql`+${user.isBot} = 1`,
-          eq(botMember.serverId, serverId),
-          eq(botMember.userId, user.id),
-          isNotNull(ownerUser.id),
-          isNotNull(ownerMember.id),
-          ne(user.ownerUserId, user.id),
-        ),
+    const serverVis = createServerBotVisibilityJoinPlan("res_profile", {
+      botUser: user,
+      serverId,
+    });
+    return serverVis
+      .apply(
+        db
+          .select({ ...RESOURCE_PROFILE_COLUMNS, ownerHideMyBots: serverVis.ownerHideMyBots })
+          .from(user)
+          .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id)),
       )
       .where(inArray(user.id, jsonTextSet(db, uniqueIds)));
   }

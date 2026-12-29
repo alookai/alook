@@ -234,8 +234,8 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     opts: { deleted: boolean; fromCacheSync: boolean },
   ): void {
     const manager = deps.getManager();
-    const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(botId, "removed"));
     botsById.delete(botId);
+    const clonesWipe = Promise.resolve(deps.getLocalClones?.()?.onBotCommand(botId, "removed"));
     revokeRemoteBot(botId);
     enrolledKeys.delete(botId);
     inFlightEnrollments.delete(botId);

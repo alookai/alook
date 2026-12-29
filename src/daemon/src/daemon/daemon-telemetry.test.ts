@@ -47,6 +47,8 @@ function makeTelemetry(options: {
   telemetryDir?: string;
   legacyTelemetryDir?: string;
   header?: string;
+  activityReassertMs?: number;
+  hasBot?: (agentId: string) => boolean;
   getManager?: () => unknown;
   getLocalClones?: () => unknown;
   getChannel?: () => unknown;
@@ -58,6 +60,7 @@ function makeTelemetry(options: {
     opts: {
       providerQuotaReader: options.providerQuotaReader ?? (async () => null),
       runtimeReport: (options.runtimeIds ?? []).map((id) => ({ id, status: "healthy" as const })),
+      ...(options.activityReassertMs !== undefined ? { activityReassertMs: options.activityReassertMs } : {}),
     },
     workingDirectoryBase: dir,
     ...(options.telemetryDir ? { telemetryDir: options.telemetryDir } : {}),
@@ -66,6 +69,7 @@ function makeTelemetry(options: {
     isStopping: () => false,
     getManager: () => (options.getManager ? options.getManager() : null) as never,
     ...(options.getLocalClones ? { getLocalClones: () => options.getLocalClones!() as never } : {}),
+    ...(options.hasBot ? { hasBot: options.hasBot } : {}),
     getChannel: () => (options.getChannel ? options.getChannel() : { sendReady }) as never,
     getRouter: () => (options.getRouter ? options.getRouter() : null) as never,
   });
@@ -1218,6 +1222,223 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     // 4. Once sent and marked reported, dirty sets clear and subsequent resync is empty.
     for (const activity of resynced) telemetry.markActivityReported(activity);
     expect(await telemetry.resyncActivities()).toEqual([]);
+    await telemetry.sealAndDrain();
+  });
+
+  it(
+    "clearAgent stops activityReassert, clears reportedClonesAgents/activeRuntimeTracker, and fences stale reports",
+    async () => {
+    vi.useFakeTimers();
+    try {
+      const dir = makeTempDir("daemon-telemetry-clear-agent-");
+      let working = true;
+      const sent: HostAgentActivity[] = [];
+      const { telemetry } = makeTelemetry({
+        workingDirectoryBase: dir,
+        header: "test-clear-agent",
+        activityReassertMs: 50,
+        getManager: () => makeClaudeManager({
+          agentActivity: () => "idle",
+          liveAgentActivities: () => [],
+        }),
+        getLocalClones: () => ({
+          workingCloneAgentIds: () => (working ? ["bot-rm"] : []),
+          loadedCloneAgentIds: () => [],
+          hasWorkingClones: (id: string) => working && id === "bot-rm",
+          activeBackendId: () => "claude",
+          listCloneSnapshots: (id: string) =>
+            working && id === "bot-rm"
+              ? [{
+                  handle: "Bot#0001#2002",
+                  purpose: "Task",
+                  status: "working",
+                  createdAt: "2026-12-28T00:00:00.000Z",
+                  workingSince: "2026-12-28T00:01:00.000Z",
+                  model: "claude-opus-4-6",
+                }]
+              : [],
+        }),
+        getChannel: () => ({
+          status: "open",
+          reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+            sent.push(payload);
+            return true;
+          }),
+        }),
+      });
+
+      await telemetry.activeRuntimeTracker.observeActivity(
+        "bot-rm",
+        "running",
+        { backendId: "claude", model: "claude-opus-4-6" },
+        "clone:bot-rm:Bot#0001#2002",
+      );
+      telemetry.recordContextUsage({ agentId: "bot-rm", used: 4_000, limit: 100_000 });
+      telemetry.reportClonesSnapshot("bot-rm");
+      telemetry.startActivityReassert("bot-rm");
+      // Immediately remove agent while the reportClonesSnapshot microtask is still pending.
+      working = false;
+      telemetry.clearAgent("bot-rm");
+      expect(telemetry.activeRuntimeTracker.isRunning("bot-rm")).toBe(false);
+
+      const sentAtClear = sent.length;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(sent.length).toBe(sentAtClear);
+      expect(await telemetry.resyncActivities()).toEqual([]);
+
+      // Re-adding the same bot after clearAgent gets a fresh uncancelled guard and reports cleanly.
+      working = true;
+      telemetry.reportClonesSnapshot("bot-rm");
+      await Promise.resolve();
+      expect(sent.length).toBe(sentAtClear + 1);
+      await telemetry.sealAndDrain();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resyncActivities filters removed trackedBotIds via deps.hasBot after clearAgent flushes activeMs", async () => {
+    const dir = makeTempDir("daemon-telemetry-hasbot-resync-");
+    const activeBots = new Set(["bot-rm", "bot-keep"]);
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-hasbot-resync",
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "idle",
+        liveAgentActivities: () => [],
+      }),
+    });
+
+    const now = Date.now();
+    await telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-rm",
+      now - 5_000,
+      now,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    await telemetry.dailyTokenUsage.recordActiveDuration(
+      "bot-keep",
+      now - 5_000,
+      now,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    activeBots.delete("bot-rm");
+    telemetry.clearAgent("bot-rm");
+
+    const resynced = await telemetry.resyncActivities();
+    expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
+    await telemetry.sealAndDrain();
+  });
+
+  it(
+    "drops bot removed mid-await in resyncActivities, suppresses idle quota when !hasBot, and isolates queuedUsageSync",
+    async () => {
+    const dir = makeTempDir("daemon-telemetry-r2-races-");
+    const activeBots = new Set(["bot-race", "bot-keep"]);
+    const sent: HostAgentActivity[] = [];
+    const { telemetry } = makeTelemetry({
+      workingDirectoryBase: dir,
+      header: "test-r2-races",
+      hasBot: (agentId) => activeBots.has(agentId),
+      getManager: () => makeClaudeManager({
+        agentActivity: () => "idle",
+        liveAgentActivities: () => [
+          { agentId: "bot-race", state: "idle" },
+          { agentId: "bot-keep", state: "idle" },
+        ],
+      }),
+      getChannel: () => ({
+        status: "open",
+        reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+          sent.push(payload);
+          return true;
+        }),
+      }),
+    });
+
+    // 1. resyncActivities post-await removal: bot-race is active when resync starts, removed while usageWindow awaits.
+    const origUsageWindow = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
+    let releaseUsage!: () => void;
+    const usageGate = new Promise<void>((resolve) => {
+      releaseUsage = resolve;
+    });
+    const usageSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
+      if (botId === "bot-race") await usageGate;
+      return origUsageWindow(botId);
+    });
+    const resyncPromise = telemetry.resyncActivities();
+    await Promise.resolve();
+    activeBots.delete("bot-race");
+    telemetry.clearAgent("bot-race");
+    releaseUsage();
+    const resynced = await resyncPromise;
+    expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
+    usageSpy.mockRestore();
+
+    // 2. reportTelemetryForIdleAgent (via handleProviderQuota) skips removed bot when hasBot === false.
+    const sentBeforeQuota = sent.length;
+    telemetry.handleProviderQuota({
+      agentId: "bot-race",
+      backendId: "claude",
+      quota: AVAILABLE_QUOTA,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent.length).toBe(sentBeforeQuota);
+
+    // 3. Remove/re-add queuedUsageSync isolation: stale cancelled syncDailyUsage does not suppress re-added bot's sync.
+    let releaseFirstSync!: () => void;
+    const firstSyncGate = new Promise<void>((resolve) => {
+      releaseFirstSync = resolve;
+    });
+    let blockedOnce = false;
+    const syncSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
+      if (botId === "bot-race" && !blockedOnce) {
+        blockedOnce = true;
+        await firstSyncGate;
+      }
+      return origUsageWindow(botId);
+    });
+    activeBots.add("bot-race");
+    await telemetry.dailyTokenUsage.record(
+      "bot-race",
+      { input: 10, output: 5, cache: 0 },
+      undefined,
+      { backendId: "claude", model: "claude-opus-4-6" },
+    );
+    telemetry.syncDailyUsage("bot-race");
+    telemetry.syncDailyUsage("bot-race");
+    telemetry.clearAgent("bot-race");
+    // Re-add immediately while first cancelled sync is still awaiting usageWindow.
+    telemetry.syncDailyUsage("bot-race");
+    releaseFirstSync();
+    await vi.waitFor(() => {
+      expect(sent.some((p) => p.agentId === "bot-race" && p.dailyUsage !== undefined)).toBe(true);
+    });
+    syncSpy.mockRestore();
+
+    // 4. recordTokenUsage resolving after bot:removed + clearAgent emits 0 phantom agent_activity frames.
+    const origRecord = telemetry.dailyTokenUsage.record.bind(telemetry.dailyTokenUsage);
+    let releaseRecord!: () => void;
+    const recordGate = new Promise<void>((resolve) => {
+      releaseRecord = resolve;
+    });
+    const recordSpy = vi.spyOn(telemetry.dailyTokenUsage, "record").mockImplementation(async (...args) => {
+      await recordGate;
+      return origRecord(...args);
+    });
+    const sentBeforeLateRecord = sent.length;
+    telemetry.recordTokenUsage({
+      agentId: "bot-race",
+      backendId: "claude",
+      usage: { input: 20, output: 10, cache: 0 },
+    });
+    activeBots.delete("bot-race");
+    telemetry.clearAgent("bot-race");
+    releaseRecord();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent.length).toBe(sentBeforeLateRecord);
+    recordSpy.mockRestore();
     await telemetry.sealAndDrain();
   });
 });
