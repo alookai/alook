@@ -1020,15 +1020,12 @@
     var(--deck-tail-grain),
     linear-gradient(180deg, rgb(255 252 246 / 0.45) 0%, rgb(214 198 172 / 0.22) 100%);
   background-size: 84px 84px, 100% 100%;
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
   box-shadow:
     0 18px 36px -14px rgb(46 34 20 / 0.2),
     0 4px 12px -4px rgb(46 34 20 / 0.1),
     0 0 0 1px rgb(92 75 56 / 0.18),
     inset 0 1px 0 0 rgb(255 255 255 / 0.68);
-}
-
-.deckTailCard {
-  color: color-mix(in oklab, var(--foreground) 72%, transparent);
 }
 
 .deckTailHeader::after {
@@ -1051,16 +1048,12 @@
     var(--deck-tail-grain),
     linear-gradient(180deg, rgb(255 255 255 / 0.06) 0%, rgb(0 0 0 / 0.28) 100%);
   background-size: 84px 84px, 100% 100%;
+  color: rgb(255 250 242 / 0.72);
   box-shadow:
     0 20px 42px -12px rgb(0 0 0 / 0.92),
     0 6px 16px -6px rgb(0 0 0 / 0.68),
     0 0 0 1px rgb(255 255 255 / 0.14),
     inset 0 1px 0 0 rgb(255 255 255 / 0.18);
-}
-
-:global(.dark) .deckTailCard,
-:global([data-theme-mode="dark"]) .deckTailCard {
-  color: rgb(255 250 242 / 0.72);
 }
 
 :global(.dark) .deckTailScript,
