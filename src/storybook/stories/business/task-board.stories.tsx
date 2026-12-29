@@ -398,11 +398,11 @@ const OVERFLOW_SERVERS = Array.from({ length: 15 }, (_, idx) => ({
 function TaskBoardScene({
   breakpoint = "desktop", themeMode = "light", snapshot = LIVE_SNAPSHOT,
   initialComboOpen = false, initialTasksOpen = false, initialTaskId = null,
-  overflowRail = false,
+  overflowRail = false, tasks = ALL_BOTS_TASKS,
 }: {
   breakpoint?: "desktop" | "mobile"; themeMode?: "light" | "dark"; snapshot?: ActiveSessionsSnapshot
   initialComboOpen?: boolean; initialTasksOpen?: boolean; initialTaskId?: string | null
-  overflowRail?: boolean
+  overflowRail?: boolean; tasks?: BotTask[]
 }) {
   const [activeChannel, setActiveChannel] = useState("demo-design-review")
   const [showCombo, setShowCombo] = useState(true)
@@ -440,7 +440,7 @@ function TaskBoardScene({
               footer={(
                 <RailStatusDockView
                   snapshot={snapshot}
-                  tasks={ALL_BOTS_TASKS}
+                  tasks={tasks}
                   showCombo={showCombo}
                   showTasks={showTasks}
                   initialComboOpen={initialComboOpen}
@@ -527,6 +527,9 @@ export const DesktopTasksCardLight: Story = {
     await expect(getComputedStyle(header).borderBottomWidth).toBe("0px")
     await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
     await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+    for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
+      await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+    }
 
     // Verify 0.5px optical left alignment between Tasks heading, Switch Group track, and first task row
     await waitFor(async () => {
@@ -538,7 +541,7 @@ export const DesktopTasksCardLight: Story = {
       await expect(Math.abs(rowLeft - trackLeft)).toBeLessThanOrEqual(0.5)
     })
 
-    // Switch to Active tab and verify #10099 layout: bots right after channel in kicker, no lonely actors footer on Running
+    // Switch to Active and verify #10099 layout: bots after channel in kicker, no footer on Running
     activeTab.click()
     const multiBotRow = await waitFor(() => {
       const row = popover.querySelector<HTMLElement>('[data-testid="overview-task-row-msg-standup"]')
@@ -577,6 +580,51 @@ export const DesktopTasksCardLight: Story = {
     await waitFor(async () => {
       await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
     })
+  },
+}
+export const DesktopTasksCardTwoDigitCountsLight: Story = {
+  args: {
+    breakpoint: "desktop",
+    themeMode: "light",
+    initialComboOpen: false,
+    initialTasksOpen: true,
+    initialTaskId: null,
+  },
+  render: (args) => {
+    const twoDigitTasks: BotTask[] = [
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        ...ALL_BOTS_TASKS[0]!,
+        id: `two-digit-by-you-${idx}`,
+        messageId: `two-digit-by-you-${idx}`,
+      })),
+      ...Array.from({ length: 18 }, (_, idx) => ({
+        ...ALL_BOTS_TASKS[3]!,
+        id: `two-digit-active-${idx}`,
+        messageId: `two-digit-active-${idx}`,
+      })),
+      ...Array.from({ length: 10 }, (_, idx) => ({
+        ...ALL_BOTS_TASKS[5]!,
+        id: `two-digit-hold-${idx}`,
+        messageId: `two-digit-hold-${idx}`,
+      })),
+    ]
+    return <TaskBoardScene {...args} tasks={twoDigitTasks} />
+  },
+  play: async () => {
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-testid="overview-status-tabs"]')) {
+        throw new Error("Waiting for 2-digit Tasks popover")
+      }
+      return el
+    })
+    const tabsList = popover.querySelector<HTMLElement>('[data-testid="overview-status-tabs"]')!
+    const needsYou = popover.querySelector<HTMLElement>('[data-testid="overview-tab-needs_you"]')!
+    await expect(needsYou.textContent).toContain("12")
+    await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+    for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
+      await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+    }
   },
 }
 export const DesktopTasksCardDark: Story = {
@@ -621,10 +669,27 @@ export const MobileTasksCardDark: Story = {
     const rowRect = firstRow.getBoundingClientRect()
     await expect(tabsRect.height).toBeGreaterThanOrEqual(44)
     await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+    for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
+      await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+    }
+
     await expect(tabsRect.bottom).toBeLessThanOrEqual(rowRect.top + 0.5)
     await expect(rowRect.bottom).toBeLessThanOrEqual(rows[1]!.getBoundingClientRect().top + 0.5)
     const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
     await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
+
+    // Verify 125% root text scale (20px) keeps every tab trigger unclipped on 390px mobile
+    const prevFontSize = document.documentElement.style.fontSize
+    document.documentElement.style.fontSize = "20px"
+    try {
+      await waitFor(async () => {
+        for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
+          await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+        }
+      })
+    } finally {
+      document.documentElement.style.fontSize = prevFontSize
+    }
 
     // Switch between tabs cleanly on mobile touch viewport
     activeTab.click()

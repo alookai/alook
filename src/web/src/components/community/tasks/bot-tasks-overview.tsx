@@ -290,6 +290,9 @@ export function BotTasksOverview({
 
   const openCount = buckets.needs_you.length + buckets.active.length + buckets.hold.length
   const showSwitchGroup = buckets.needs_you.length > 0 || buckets.hold.length > 0
+  if (!showSwitchGroup && selectedTab !== null) {
+    setSelectedTab(null)
+  }
   const defaultTab: OverviewTabKey = buckets.needs_you.length > 0
     ? "needs_you"
     : buckets.active.length > 0
@@ -373,7 +376,11 @@ export function BotTasksOverview({
       <ScrollAreaViewport
         data-slot="bot-tasks-overview-scroll"
         aria-label={m.community_bots_tasks_scroll_aria()}
-        className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
+        className={cn(
+          "h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y",
+          "overflow-x-hidden overflow-y-auto overscroll-y-contain",
+          "rounded-b-2xl scroll-fade-y scroll-fade-4",
+        )}
       >
         <ScrollAreaContent className="px-3 pt-1 pb-3">{content}</ScrollAreaContent>
       </ScrollAreaViewport>
@@ -434,6 +441,7 @@ export function BotTasksOverview({
         >
           <div className={styles.overviewSwitchWrap}>
             <TabsList
+              scrollable
               data-testid="overview-status-tabs"
               aria-label={m.community_bots_tasks_tabs_aria()}
               className={cn(

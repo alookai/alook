@@ -522,7 +522,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
   })
 
-  it("supports 3-tab Switch Group (Needs you / Active / On hold), smart default priority, empty tab states, switch telemetry with opt-out, and On hold pill & detail glyphs", async () => {
+  it(
+    "supports 3-tab Switch Group, smart default priority, empty tabs, telemetry, and On hold glyphs",
+    async () => {
     await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMe = makeTask({
         id: "h_by_you",
@@ -613,6 +615,33 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       fireEvent.click(activeAndHold.getByTestId("overview-tab-needs_you"))
       expect(activeAndHold.getByText("Nothing is waiting on you right now.")).toBeTruthy()
       activeAndHold.unmount()
+
+      // Stale selectedTab resets cleanly when Switch Group hides and later reappears (P2-1)
+      const transitionView = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMe, running, hold1]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      fireEvent.click(transitionView.getByTestId("overview-tab-hold"))
+      expect(transitionView.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
+      // Hide Switch Group (only active tasks remain)
+      transitionView.rerender(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[running]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(transitionView.queryByTestId("overview-status-tabs")).toBeNull()
+      expect(transitionView.getByTestId("overview-task-row-h_run")).toBeTruthy()
+      // Re-show Switch Group when a viewer-blocked task arrives -> lands on Needs you, not stale Hold
+      transitionView.rerender(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMe, running]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(transitionView.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+      expect(transitionView.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
+      expect(transitionView.queryByText("No tasks on hold.")).toBeNull()
+      transitionView.unmount()
 
       // Hold-only tasks default directly to On hold; clicking 0-count Active shows empty message
       const holdOnly = render(
@@ -2363,7 +2392,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(multiRow.getAttribute("title")).toContain("Gus")
     expect(multiRow.getAttribute("title")).toContain("Claudette +3")
 
-    // Switch to Active: legacy cached item without author falls back to primaryBot avatar and omits bottom actors footer
+    // Switch to Active: legacy item falls back to primaryBot avatar and omits bottom actors footer
     fireEvent.click(view.getByTestId("overview-tab-active"))
     const legacyRow = view.getByTestId("overview-task-row-v4_legacy_no_author")
     const legacyAvatar = legacyRow.querySelector('[data-slot="overview-task-avatar"]')!
