@@ -7,7 +7,7 @@
     "src/shared/src/db/queries/community/bot.ts": 1178,
     "src/shared/src/db/queries/community/channel.ts": 1535,
     "src/web/eslint.config.mjs": 1467,
-    "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1364,
+    "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1368,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1279,
     "src/web/src/components/home/landing-shell-motion.tsx": 1555,
     "src/web/src/hooks/community/use-conversation-scroll.ts": 1436,

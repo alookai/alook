@@ -77,10 +77,7 @@ export function BotLocalTriggerCreateCard({
               size="icon-sm"
               data-testid={tid.botWebhookChangeProvider}
               tooltip={m.community_bots_local_trigger_back_tooltip()}
-              className={cn(
-                "-ml-3 -mr-1.5 size-11 text-muted-foreground hover:text-foreground",
-                "sm:-ml-1.5 sm:mr-0 sm:size-7",
-              )}
+              className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
               onClick={onBack}
               disabled={pending}
             >
@@ -99,21 +96,21 @@ export function BotLocalTriggerCreateCard({
           </p>
         </div>
 
-        <div className="space-y-2.5 rounded-xl bg-muted/40 px-3 py-3.5 sm:p-3.5">
+        <div className="space-y-2.5 rounded-xl bg-muted/40 p-3.5">
           <div
             aria-label={m.community_bots_local_trigger_flow_aria()}
-            className="flex flex-wrap items-center gap-x-1 gap-y-1.5 sm:gap-1.5"
+            className="flex flex-wrap items-center gap-1 sm:gap-1.5"
           >
-            <Badge variant="secondary" className="gap-1 max-sm:px-1.5!">
+            <Badge variant="secondary" className="gap-1 px-1.5 sm:px-2">
               <Monitor aria-hidden="true" className="size-3" />
               {m.community_bots_local_triggers_info_computer()}
             </Badge>
             <span className="inline-flex items-center gap-1 sm:gap-1.5">
               <ArrowRight
                 aria-hidden="true"
-                className="size-3 shrink-0 text-muted-foreground sm:size-3.5"
+                className="size-3 shrink-0 text-muted-foreground"
               />
-              <Badge variant="outline" className="gap-1 bg-background max-sm:px-1.5!">
+              <Badge variant="outline" className="gap-1 bg-background px-1.5 sm:px-2">
                 <Activity aria-hidden="true" className="size-3" />
                 {m.community_bots_local_trigger_title()}
               </Badge>
@@ -121,9 +118,9 @@ export function BotLocalTriggerCreateCard({
             <span className="inline-flex items-center gap-1 sm:gap-1.5">
               <ArrowRight
                 aria-hidden="true"
-                className="size-3 shrink-0 text-muted-foreground sm:size-3.5"
+                className="size-3 shrink-0 text-muted-foreground"
               />
-              <Badge variant="secondary" className="gap-1 max-sm:px-1.5!">
+              <Badge variant="secondary" className="gap-1 px-1.5 sm:px-2">
                 <Bot aria-hidden="true" className="size-3" />
                 {m.community_bots_local_triggers_info_wake_bot()}
               </Badge>
@@ -141,7 +138,7 @@ export function BotLocalTriggerCreateCard({
           variant="ghost"
           className={cn(
             control,
-            "gap-1.5 px-2.5 text-muted-foreground hover:text-foreground sm:-ml-2.5",
+            "gap-1.5 px-2.5 text-muted-foreground hover:text-foreground",
           )}
           data-testid={tid.botLocalTriggerOpenPrivacy}
           disabled={pending}

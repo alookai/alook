@@ -1434,7 +1434,7 @@ describe("BotWebhooksSheet", () => {
     expect(encryptInput).toHaveValue("encrypt-key-456")
   })
 
-  it("shows Local trigger in Apps chooser even at cloud limit and starts bot chat or opens Privacy", () => {
+  it("shows Local trigger in Apps chooser even at cloud limit and starts bot chat or opens Privacy", async () => {
     mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
       webhookItem({ id: `wh_cap_${index}`, name: `Hook ${index}`, category: "im", provider: "telegram" }),
     )
@@ -1463,7 +1463,7 @@ describe("BotWebhooksSheet", () => {
       surface: "bot_triggers_sheet",
       target: "local_trigger",
     })
-    expect(view.getByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
+    expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
     expect(
       view.getByText(
         "Watch local files, logs, or tools on your computer and wake Maia only on matches.",
@@ -1474,7 +1474,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
-    fireEvent.click(view.getByTestId(tid.botLocalTriggerAskBot))
+    fireEvent.click(await view.findByTestId(tid.botLocalTriggerAskBot))
     expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
       kind: "interaction",
       name: "bot_triggers.local_ask_bot",
@@ -1504,7 +1504,7 @@ describe("BotWebhooksSheet", () => {
     expect(mocks.routerPush).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot_1")
   })
 
-  it("opens Local trigger from Connect an app chooser, returns to chooser on Back, and reflects pending state", () => {
+  it("opens Local trigger from Connect an app chooser, returns to chooser on Back, and reflects pending state", async () => {
     mocks.webhooks = [webhookItem({ id: "wh_existing", name: "GitHub CI", provider: "github" })]
     mocks.startBotChatPending = true
     const view = render(
@@ -1518,7 +1518,7 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
 
-    const askBtn = view.getByTestId(tid.botLocalTriggerAskBot)
+    const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
     expect(askBtn).toBeDisabled()
     expect(askBtn).toHaveTextContent("Opening chat…")
     expect(view.getByTestId(tid.botLocalTriggerOpenPrivacy)).toBeDisabled()
@@ -1528,8 +1528,12 @@ describe("BotWebhooksSheet", () => {
       <BotWebhooksSheet bot={{ id: "bot_2", name: "Maia", image: null }} open onOpenChange={() => {}} />,
     )
     fireEvent.click(view.getByTestId(tid.botWebhookChangeProvider))
-    expect(view.getByRole("button", { name: "Triggers" })).toBeInTheDocument()
+    const backToTriggers = view.getByRole("button", { name: "Triggers" })
+    expect(backToTriggers).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("local"))).toBeInTheDocument()
+
+    fireEvent.click(backToTriggers)
+    expect(view.getByTestId(tid.botWebhooksCreateOpen)).toBeInTheDocument()
   })
 
   it("omits Local trigger row when chooser does not wire onSelectLocalTrigger", () => {
@@ -1545,7 +1549,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
   })
 
-  it("keeps Connect an app and Local trigger reachable at cloud limit when app triggers exist", () => {
+  it("keeps Connect an app and Local trigger reachable at cloud limit when app triggers exist", async () => {
     mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
       webhookItem({ id: `wh_app_${index}`, name: `App ${index}`, category: "webhook", provider: "github" }),
     )
@@ -1563,7 +1567,7 @@ describe("BotWebhooksSheet", () => {
     expect(localOption).toBeEnabled()
 
     fireEvent.click(localOption)
-    expect(view.getByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
+    expect(await view.findByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
   })
 
   it("disables Connect messaging at cloud limit when messaging triggers exist", () => {
@@ -1589,7 +1593,7 @@ describe("BotWebhooksSheet", () => {
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
     fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
 
-    const askBtn = view.getByTestId(tid.botLocalTriggerAskBot)
+    const askBtn = await view.findByTestId(tid.botLocalTriggerAskBot)
     fireEvent.click(askBtn)
     fireEvent.click(askBtn)
 

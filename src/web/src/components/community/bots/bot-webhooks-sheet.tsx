@@ -42,6 +42,7 @@ import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { getErrorMessage } from "@/lib/api/client"
 import { tid } from "@/lib/community/testids"
 import { ApiError, isAbortError } from "@/lib/errors"
+import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { CommunitySheet } from "../shell/community-sheet"
@@ -57,9 +58,12 @@ import {
   WeChatQrStage,
 } from "./bot-trigger-shared"
 import { ImPairingPanel, ImPairingSection } from "./bot-im-pairing-panel"
-import { BotLocalTriggerCreateCard } from "./bot-local-trigger-create-card"
 import { BotTriggerHistoryPanel } from "./bot-trigger-history-panel"
 import { BotTriggerProviderChooser } from "./bot-trigger-provider-chooser"
+
+const BotLocalTriggerCreateCard = createPreloadableLazy(
+  () => import("./bot-local-trigger-create-card").then((m) => m.BotLocalTriggerCreateCard),
+).Component
 import {
   BotTriggersListPanel,
   effectiveWebhookProvider,
