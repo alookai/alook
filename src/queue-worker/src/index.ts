@@ -132,50 +132,96 @@ function extractDlqFields(msg: Message<unknown>): {
   }
 }
 
+function finalizeDlqMessage(
+  env: Env,
+  msg: Message<unknown>,
+  fields: { id: string; kind: string; messageId: string; targetId: string; payloadJson: string },
+  persisted: boolean,
+): void {
+  log.error("queue_dlq_exhausted", {
+    dlqId: fields.id,
+    kind: fields.kind,
+    messageId: fields.messageId,
+    targetId: fields.targetId,
+    persisted,
+  })
+  recordWorkerAnalyticsEvent(
+    env.ANALYTICS,
+    {
+      kind: "operation",
+      name: "queue.dlq_exhausted",
+      surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
+      outcome: "error",
+      errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
+    },
+    QUEUE_ANALYTICS_DEFAULTS,
+  )
+  msg.ack()
+}
+
+function logDlqPersistFailed(
+  fields: { id: string; kind: string; messageId: string; targetId: string },
+  err: unknown,
+): void {
+  log.error("queue_dlq_persist_failed", {
+    dlqId: fields.id,
+    kind: fields.kind,
+    messageId: fields.messageId,
+    targetId: fields.targetId,
+    errorName: err instanceof Error ? err.name : "unknown",
+  })
+}
+
 async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   if (batch.messages.length === 0) return
   const db = createPrimaryDb(env.DB)
-  await mapWithConcurrency(batch.messages, QUEUE_BATCH_CONCURRENCY, async (msg) => {
-    let fields = {
+  const valid: Array<{
+    msg: Message<unknown>
+    fields: { id: string; kind: string; messageId: string; targetId: string; payloadJson: string }
+  }> = []
+  for (const msg of batch.messages) {
+    const fallbackFields = {
       id: typeof msg.id === "string" && msg.id.length > 0 ? msg.id : "unknown",
       kind: "unknown",
       messageId: "",
       targetId: "",
       payloadJson: "[unserializable]",
     }
+    try {
+      valid.push({ msg, fields: extractDlqFields(msg) })
+    } catch (err) {
+      logDlqPersistFailed(fallbackFields, err)
+      finalizeDlqMessage(env, msg, fallbackFields, false)
+    }
+  }
+  if (valid.length === 0) return
+
+  if (valid.length > 1 && typeof queries.reliability.recordQueueDlqMessagesBatch === "function") {
+    let batchPersisted = false
+    try {
+      await queries.reliability.recordQueueDlqMessagesBatch(
+        db,
+        valid.map((entry) => entry.fields),
+      )
+      batchPersisted = true
+    } catch {
+      batchPersisted = false
+    }
+    if (batchPersisted) {
+      for (const entry of valid) finalizeDlqMessage(env, entry.msg, entry.fields, true)
+      return
+    }
+  }
+
+  await mapWithConcurrency(valid, QUEUE_BATCH_CONCURRENCY, async ({ msg, fields }) => {
     let persisted = false
     try {
-      fields = extractDlqFields(msg)
       await queries.reliability.recordQueueDlqMessage(db, fields)
       persisted = true
     } catch (err) {
-      log.error("queue_dlq_persist_failed", {
-        dlqId: fields.id,
-        kind: fields.kind,
-        messageId: fields.messageId,
-        targetId: fields.targetId,
-        errorName: err instanceof Error ? err.name : "unknown",
-      })
+      logDlqPersistFailed(fields, err)
     }
-    log.error("queue_dlq_exhausted", {
-      dlqId: fields.id,
-      kind: fields.kind,
-      messageId: fields.messageId,
-      targetId: fields.targetId,
-      persisted,
-    })
-    recordWorkerAnalyticsEvent(
-      env.ANALYTICS,
-      {
-        kind: "operation",
-        name: "queue.dlq_exhausted",
-        surface: sanitizeAnalyticsSlug(fields.kind.replace(/-/g, "_"), "unknown"),
-        outcome: "error",
-        errorCode: persisted ? "dlq_exhausted" : "dlq_persist_failed",
-      },
-      QUEUE_ANALYTICS_DEFAULTS,
-    )
-    msg.ack()
+    finalizeDlqMessage(env, msg, fields, persisted)
   })
 }
 

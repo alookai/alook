@@ -252,7 +252,20 @@ export class NativeExecutionReader {
   }
 }
 
-export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<SqliteStatementDb> {
+let cachedSqlitePromise: Promise<Sqlite> | undefined;
+
+function loadDefaultSqlite(): Promise<Sqlite> {
+  if (!cachedSqlitePromise) {
+    const module = "node:sqlite";
+    cachedSqlitePromise = import(module) as Promise<Sqlite>;
+  }
+  return cachedSqlitePromise;
+}
+
+export async function openNativeExecutionDatabase(
+  path: string,
+  loadBuiltin: () => Promise<Sqlite> = loadDefaultSqlite,
+): Promise<SqliteStatementDb> {
   let sqlite: Sqlite;
   try { sqlite = await loadBuiltin(); }
   catch (cause) {

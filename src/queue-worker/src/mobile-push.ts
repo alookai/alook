@@ -196,6 +196,27 @@ async function fetchDesktopActiveUsersChunked(
   return active
 }
 
+const MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT = 100
+
+interface QueuedMobilePushDispatch {
+  body: MobilePushQueueTaskV1
+  delaySeconds?: number
+}
+
+function flushQueuedMobilePushChunks(
+  env: Env,
+  items: readonly QueuedMobilePushDispatch[],
+): Promise<void>[] {
+  const promises: Promise<void>[] = []
+  for (let offset = 0; offset < items.length; offset += MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT) {
+    const chunk = items.slice(offset, offset + MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT)
+    const p = env.TASK_QUEUE.sendBatch(chunk).then(() => undefined)
+    p.catch(() => {})
+    promises.push(p)
+  }
+  return promises
+}
+
 export function createMobilePushBatchContext(
   db: Database,
   tasks: readonly MobilePushQueueTaskV1[],
@@ -302,12 +323,97 @@ export function createMobilePushBatchContext(
     return target ? buildPushNotificationCopy(target) : null
   })
 
+  const canCoalesceQueueRequeues =
+    tasks.length > 1 && Boolean(env?.TASK_QUEUE && typeof env.TASK_QUEUE.sendBatch === "function")
+
+  const flushCoalescedRequeues = memoizeOnce(async (): Promise<Map<MobilePushQueueTaskV1, Promise<void>> | null> => {
+    if (!canCoalesceQueueRequeues || !env?.TASK_QUEUE) return null
+    const groupResults = await Promise.all(
+      [...byMessage.entries()].map(async ([messageId, group]) => {
+        try {
+          const eligibilityMap = await loadEligibility(messageId)
+          const eligibleTasks = group.tasks.filter((task) => isEligiblePushState(eligibilityMap.get(task.userId)))
+          if (eligibleTasks.length === 0) return null
+          const devicesMap = await loadDevices(messageId)
+          const activeTasks = eligibleTasks.flatMap((task) => {
+            const devices = filterMatchingDevices(devicesMap.get(task.userId) ?? [], task.installationId)
+            return devices.length > 0 ? [{ task, devices }] : []
+          })
+          if (activeTasks.length === 0) return null
+          const desktopActive = await loadDesktopActive(messageId)
+          return { activeTasks, desktopActive }
+        } catch {
+          return null
+        }
+      }),
+    )
+
+    const queuedMessages: QueuedMobilePushDispatch[] = []
+    const taskChunkIndices = new Map<MobilePushQueueTaskV1, number[]>()
+    for (const resolved of groupResults) {
+      if (!resolved) continue
+      const { activeTasks, desktopActive } = resolved
+      for (const { task, devices } of activeTasks) {
+        if (desktopActive.has(task.userId)) {
+          if (task.deferredAfterDesktopActive) continue
+          const chunkIndex = Math.floor(queuedMessages.length / MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT)
+          queuedMessages.push({
+            body: { ...task, deferredAfterDesktopActive: true },
+            delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+          })
+          taskChunkIndices.set(task, [chunkIndex])
+        } else if (!task.installationId && devices.length > 1) {
+          const indices: number[] = []
+          for (const device of devices) {
+            const chunkIndex = Math.floor(queuedMessages.length / MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT)
+            queuedMessages.push({
+              body: { ...task, installationId: device.installationId },
+            })
+            if (indices[indices.length - 1] !== chunkIndex) indices.push(chunkIndex)
+          }
+          taskChunkIndices.set(task, indices)
+        }
+      }
+    }
+
+    if (queuedMessages.length === 0) return new Map()
+    const chunkPromises = flushQueuedMobilePushChunks(env, queuedMessages)
+    const outcomeByTask = new Map<MobilePushQueueTaskV1, Promise<void>>()
+    for (const [task, indices] of taskChunkIndices) {
+      const taskPromise = indices.length === 1
+        ? chunkPromises[indices[0]!]!
+        : Promise.all(indices.map((index) => chunkPromises[index]!)).then(() => undefined)
+      taskPromise.catch(() => {})
+      outcomeByTask.set(task, taskPromise)
+    }
+    return outcomeByTask
+  })
+
   return {
     getEligibility: async (messageId: string, userId: string) => (await loadEligibility(messageId)).get(userId),
     getActiveDevices: async (messageId: string, userId: string) => (await loadDevices(messageId)).get(userId) ?? [],
     isDesktopActive: async (messageId: string, userId: string) => (await loadDesktopActive(messageId)).has(userId),
     getTarget: (messageId: string) => loadTarget(messageId),
     getNotificationCopy: (messageId: string) => loadCopy(messageId),
+    enqueueRequeue: async (
+      task: MobilePushQueueTaskV1,
+      fallbackMessages: readonly QueuedMobilePushDispatch[],
+      targetEnv: Env,
+    ): Promise<void> => {
+      if (canCoalesceQueueRequeues) {
+        const coalesced = await flushCoalescedRequeues()
+        const taskPromise = coalesced?.get(task)
+        if (taskPromise) {
+          await taskPromise
+          return
+        }
+      }
+      for (let offset = 0; offset < fallbackMessages.length; offset += MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT) {
+        await targetEnv.TASK_QUEUE.sendBatch(
+          fallbackMessages.slice(offset, offset + MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT),
+        )
+      }
+    },
   }
 }
 
@@ -349,10 +455,14 @@ export async function processMobilePush(
       return { outcome: "skip", reason: "desktop_active" }
     }
     if (env.TASK_QUEUE && typeof env.TASK_QUEUE.sendBatch === "function") {
-      await env.TASK_QUEUE.sendBatch([{
-        body: { ...task, deferredAfterDesktopActive: true },
-        delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
-      }])
+      await ctx.enqueueRequeue(
+        task,
+        [{
+          body: { ...task, deferredAfterDesktopActive: true },
+          delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
+        }],
+        env,
+      )
       return {
         outcome: "deferred",
         reason: "desktop_active",
@@ -362,11 +472,13 @@ export async function processMobilePush(
   }
 
   if (!task.installationId && devices.length > 1) {
-    for (let offset = 0; offset < devices.length; offset += 100) {
-      await env.TASK_QUEUE.sendBatch(devices.slice(offset, offset + 100).map((device) => ({
+    await ctx.enqueueRequeue(
+      task,
+      devices.map((device) => ({
         body: { ...task, installationId: device.installationId },
-      })))
-    }
+      })),
+      env,
+    )
     return { outcome: "queued", devices: devices.length }
   }
 

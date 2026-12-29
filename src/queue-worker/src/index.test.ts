@@ -2,10 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import queueWorkerPkg from "../package.json"
 
 const mockCreateDb = vi.fn((..._args: unknown[]) => ({ database: true }))
-const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage, mockCreateUnreadWakeBatchContext } = vi.hoisted(() => ({
+const {
+  mockLogWarn,
+  mockLogError,
+  mockRecordQueueDlqMessage,
+  mockRecordQueueDlqMessagesBatch,
+  mockCreateUnreadWakeBatchContext,
+} = vi.hoisted(() => ({
   mockLogWarn: vi.fn(),
   mockLogError: vi.fn(),
   mockRecordQueueDlqMessage: vi.fn(),
+  mockRecordQueueDlqMessagesBatch: vi.fn(),
   mockCreateUnreadWakeBatchContext: vi.fn(),
 }))
 vi.mock("@alook/shared/wake-dispatch", async () => {
@@ -41,6 +48,7 @@ vi.mock("@alook/shared/db", async () => {
       reliability: {
         ...actual.queries.reliability,
         recordQueueDlqMessage: (...args: unknown[]) => mockRecordQueueDlqMessage(...args),
+        recordQueueDlqMessagesBatch: (...args: unknown[]) => mockRecordQueueDlqMessagesBatch(...args),
       },
     },
   }
@@ -91,9 +99,10 @@ describe("queue-worker queue consumer", () => {
     vi.clearAllMocks()
     mockExecuteQueueTask.mockResolvedValue(undefined)
     mockRecordQueueDlqMessage.mockResolvedValue({ inserted: true })
+    mockRecordQueueDlqMessagesBatch.mockResolvedValue({ inserted: 3 })
   })
 
-  it("persists exhausted DLQ messages, emits queue_dlq_exhausted error, and acks without executing", async () => {
+  it("persists exhausted DLQ messages in one batch, emits queue_dlq_exhausted, and acks", async () => {
     const validMsg = { id: "dlq-1", body: botWake, ack: vi.fn(), retry: vi.fn() }
     const circular: Record<string, unknown> = { kind: "weird" }
     circular.self = circular
@@ -108,24 +117,32 @@ describe("queue-worker queue consumer", () => {
     expect(mockExecuteQueueTask).not.toHaveBeenCalled()
     expect(mockWithSession).toHaveBeenCalledWith("first-primary")
     expect(mockCreateDb).toHaveBeenCalledWith(primarySession)
-    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(3)
-    expect(mockRecordQueueDlqMessage).toHaveBeenNthCalledWith(1, { database: true }, {
+    expect(mockRecordQueueDlqMessagesBatch).toHaveBeenCalledTimes(1)
+    expect(mockRecordQueueDlqMessage).not.toHaveBeenCalled()
+    const batchInputs = mockRecordQueueDlqMessagesBatch.mock.calls[0]![1] as Array<{
+      id: string
+      kind: string
+      messageId: string
+      targetId: string
+      payloadJson: string
+    }>
+    expect(batchInputs).toHaveLength(3)
+    expect(batchInputs[0]).toEqual({
       id: "dlq-1",
       kind: "bot-wake",
       messageId: "message-1",
       targetId: "bot-1",
       payloadJson: JSON.stringify(botWake),
     })
-    expect(mockRecordQueueDlqMessage).toHaveBeenNthCalledWith(2, { database: true }, {
+    expect(batchInputs[1]).toEqual({
       id: "dlq-2",
       kind: "weird",
       messageId: "",
       targetId: "",
       payloadJson: "[object Object]",
     })
-    const thirdPayload = (mockRecordQueueDlqMessage.mock.calls[2]![1] as { payloadJson: string }).payloadJson
-    expect(thirdPayload.length).toBeLessThanOrEqual(16 * 1024 + 2)
-    expect(thirdPayload.endsWith("...[truncated]")).toBe(true)
+    expect(batchInputs[2]!.payloadJson.length).toBeLessThanOrEqual(16 * 1024 + 2)
+    expect(batchInputs[2]!.payloadJson.endsWith("...[truncated]")).toBe(true)
     expect(mockLogError).toHaveBeenCalledWith("queue_dlq_exhausted", {
       dlqId: "dlq-1",
       kind: "bot-wake",
@@ -137,6 +154,36 @@ describe("queue-worker queue consumer", () => {
     expect(malformedMsg.ack).toHaveBeenCalledTimes(1)
     expect(hugeMsg.ack).toHaveBeenCalledTimes(1)
     expect(validMsg.retry).not.toHaveBeenCalled()
+  })
+
+  it("falls back to per-message DLQ persistence when batch write throws", async () => {
+    mockRecordQueueDlqMessagesBatch.mockRejectedValueOnce(new Error("batch D1 error"))
+    mockRecordQueueDlqMessage
+      .mockResolvedValueOnce({ inserted: true })
+      .mockRejectedValueOnce(new Error("single row D1 error"))
+    const msg1 = { id: "dlq-fb-1", body: botWake, ack: vi.fn(), retry: vi.fn() }
+    const msg2 = { id: "dlq-fb-2", body: mobilePush, ack: vi.fn(), retry: vi.fn() }
+
+    await handler.queue({ queue: "alook-queue-dlq", messages: [msg1, msg2] } as never, env)
+
+    expect(mockRecordQueueDlqMessagesBatch).toHaveBeenCalledTimes(1)
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(2)
+    expect(mockLogError).toHaveBeenCalledWith("queue_dlq_exhausted", {
+      dlqId: "dlq-fb-1",
+      kind: "bot-wake",
+      messageId: "message-1",
+      targetId: "bot-1",
+      persisted: true,
+    })
+    expect(mockLogError).toHaveBeenCalledWith("queue_dlq_exhausted", {
+      dlqId: "dlq-fb-2",
+      kind: "mobile-push",
+      messageId: "message-1",
+      targetId: "user-1",
+      persisted: false,
+    })
+    expect(msg1.ack).toHaveBeenCalledTimes(1)
+    expect(msg2.ack).toHaveBeenCalledTimes(1)
   })
 
   it("still logs and acks a DLQ message if D1 persistence throws", async () => {
@@ -645,7 +692,8 @@ describe("queue-worker development HTTP entrypoint", () => {
       env,
     )
 
-    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(2)
+    expect(mockRecordQueueDlqMessagesBatch).toHaveBeenCalledTimes(1)
+    expect(mockRecordQueueDlqMessagesBatch.mock.calls[0]![1]).toHaveLength(2)
     expect(badMsg.ack).toHaveBeenCalledTimes(1)
     expect(goodMsg.ack).toHaveBeenCalledTimes(1)
   })

@@ -993,4 +993,132 @@ describe("desktop-active mobile push deferral and suppression", () => {
       targetBatchSpy.mockRestore()
     }
   })
+
+  it("coalesces desktop-active deferrals and fanouts into chunked sendBatch RPCs", async () => {
+    const tasks = Array.from({ length: 105 }, (_, i) => ({
+      version: 1 as const,
+      kind: "mobile-push" as const,
+      messageId: "m-coalesce",
+      userId: `u-${i}`,
+    }))
+    const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
+      .mockResolvedValueOnce({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
+      .mockRejectedValueOnce(new Error("chunk 2 transient queue failure"))
+    const runtimeEnv = {
+      TASK_QUEUE: { sendBatch },
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => new Response(JSON.stringify({
+          activeUserIds: Array.from({ length: 95 }, (_, i) => `u-${i}`),
+        }))),
+      },
+    } as unknown as Env
+    const deps = {
+      resolveEligibility: vi.fn(async (_db, userIds: readonly string[]) => new Map(
+        userIds.map((id) => [
+          id,
+          { isReadable: true, isUnread: true, currentLevel: "all" as const, hasAttention: true },
+        ]),
+      )),
+      listDevicesForUsers: vi.fn(async (_db, userIds: readonly string[]) => new Map(
+        userIds.map((id) => {
+          const idx = Number(id.slice(2))
+          const count = idx >= 95 ? 2 : 1
+          return [
+            id,
+            Array.from({ length: count }, (_, d) => ({
+              installationId: `${id}-d${d}`,
+              platform: "ios" as const,
+              token: `tok-${id}-${d}`,
+            })),
+          ]
+        }),
+      )),
+      getTarget: vi.fn(async () => null),
+      buildPayload: vi.fn(async () => ({ title: "", body: "", data: {} })),
+      disableDevice: vi.fn(async () => {}),
+      decrypt: vi.fn(async () => ""),
+      getFcmAccessToken: vi.fn(async () => ""),
+      sendApns: vi.fn(async () => ({ ok: true as const })),
+      sendFcm: vi.fn(async () => ({ ok: true as const })),
+    } as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>
+
+    const batchCtx = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
+    const settled = await Promise.allSettled(
+      tasks.map((task) => processMobilePush({} as never, runtimeEnv, task, deps, batchCtx)),
+    )
+
+    // 95 desktop-active deferrals + 10*2=20 multi-device fanouts = 115 outbound messages -> 2 RPCs (100 + 15)
+    expect(sendBatch).toHaveBeenCalledTimes(2)
+    expect((sendBatch.mock.calls[0]![0] as unknown[]).length).toBe(100)
+    expect((sendBatch.mock.calls[1]![0] as unknown[]).length).toBe(15)
+    // First 95 desktop-active + first 2 two-device users (95..96 -> 99 msgs) land entirely in chunk 1 -> fulfilled
+    expect(settled.slice(0, 97).every((r) => r.status === "fulfilled")).toBe(true)
+    // User 97 spans chunk 1 & chunk 2, users 98..104 land in chunk 2 -> rejected so they retry
+    expect(settled.slice(97).every((r) => r.status === "rejected")).toBe(true)
+  })
+
+  it("skips device and desktop-active lookups for ineligible or no-device groups", async () => {
+    const tasks = [
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-deferred", userId: "u-deferred" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-muted", userId: "u-muted" },
+      { version: 1 as const, kind: "mobile-push" as const, messageId: "m-nodev", userId: "u-nodev" },
+    ]
+    const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
+      .mockResolvedValue({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
+    const desktopActiveFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { ids?: string[] }
+      return Response.json({
+        activeUserIds: (body.ids ?? []).filter((id) => id === "u-deferred"),
+      })
+    })
+    const runtimeEnv = {
+      TASK_QUEUE: { sendBatch },
+      WS_DO_WORKER: { fetch: desktopActiveFetch },
+    } as unknown as Env
+    const listDevicesForUsers = vi.fn(async (_db: unknown, userIds: readonly string[]) => new Map(
+      userIds.map((id) => [
+        id,
+        id === "u-deferred"
+          ? [{ installationId: "inst-def", platform: "ios" as const, token: "tok-def" }]
+          : [],
+      ]),
+    ))
+    const deps = {
+      resolveEligibility: vi.fn(async (_db: unknown, userIds: readonly string[], messageId: string) => new Map(
+        userIds.map((id) => [
+          id,
+          messageId === "m-muted"
+            ? { isReadable: true, isUnread: true, currentLevel: "nothing" as const, hasAttention: false }
+            : { isReadable: true, isUnread: true, currentLevel: "all" as const, hasAttention: true },
+        ]),
+      )),
+      listDevicesForUsers,
+      getTarget: vi.fn(async () => null),
+      buildPayload: vi.fn(async () => ({ title: "", body: "", data: {} })),
+      disableDevice: vi.fn(async () => {}),
+      decrypt: vi.fn(async () => ""),
+      getFcmAccessToken: vi.fn(async () => ""),
+      sendApns: vi.fn(async () => ({ ok: true as const })),
+      sendFcm: vi.fn(async () => ({ ok: true as const })),
+    } as unknown as NonNullable<Parameters<typeof processMobilePush>[3]>
+
+    const batchCtx = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
+    const outcomes = await Promise.all(
+      tasks.map((task) => processMobilePush({} as never, runtimeEnv, task, deps, batchCtx)),
+    )
+
+    expect(outcomes).toEqual([
+      { outcome: "deferred", reason: "desktop_active", delaySeconds: 120 },
+      { outcome: "skip", reason: "muted" },
+      { outcome: "skip", reason: "no_active_devices" },
+    ])
+    expect(sendBatch).toHaveBeenCalledTimes(1)
+    // Ineligible m-muted group must NOT trigger listDevicesForUsers; only m-deferred and m-nodev do
+    expect(listDevicesForUsers.mock.calls.map((c) => c[1])).toEqual([["u-deferred"], ["u-nodev"]])
+    // No-device m-nodev group must NOT trigger WS_DO desktop-active fetch; only m-deferred does
+    expect(desktopActiveFetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(desktopActiveFetch.mock.calls[0]?.[1]?.body))).toEqual({
+      ids: ["u-deferred"],
+    })
+  })
 })
