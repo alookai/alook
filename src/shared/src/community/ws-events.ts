@@ -769,6 +769,7 @@ export type BotAddedFrame = {
   description?: string
   ownerName: string
   ownerDiscriminator: string
+  seedMemoryMd?: string
 }
 
 export type BotUpdatedFrame = {

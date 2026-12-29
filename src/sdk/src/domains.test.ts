@@ -61,6 +61,15 @@ describe("@alook/sdk client & domains", () => {
       [bots.list(), "GET /bots"],
       [bots.getUsage(), "GET /bots/usage"],
       [bots.create({ name: "B", machineId: "m1", runtime: "claude" }), "POST /bots"],
+      [
+        bots.create({
+          name: "B",
+          machineId: "m1",
+          runtime: "claude",
+          memoryMd: "## Red Lines\n\n1. Ship cleanly.\n",
+        }),
+        "POST /bots",
+      ],
       [bots.update("b1", { name: "B2" }), "PATCH /bots/b1"],
       [bots.setActive("b1", false), "PATCH /bots/b1/active"],
       [bots.delete("b1"), "DELETE /bots/b1"],
@@ -82,6 +91,18 @@ describe("@alook/sdk client & domains", () => {
         "DELETE /bots/b1/notifications/channel/c1",
       ],
     ], calls)
+    const createCalls = calls.filter((c) => c.sig === "POST /bots")
+    expect(JSON.parse(String(createCalls[0]?.init?.body))).toEqual({
+      name: "B",
+      machineId: "m1",
+      runtime: "claude",
+    })
+    expect(JSON.parse(String(createCalls[1]?.init?.body))).toEqual({
+      name: "B",
+      machineId: "m1",
+      runtime: "claude",
+      memoryMd: "## Red Lines\n\n1. Ship cleanly.\n",
+    })
   })
 
   it("routes client.bots webhook, trigger, approval, diagnostics, and pii endpoints", async () => {

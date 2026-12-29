@@ -83,6 +83,7 @@
     "./attribution-validation": "./src/lib/attribution-validation.ts",
     "./public-share-constants": "./src/community/public-share-constants.ts",
     "./bot-model": "./src/community/bot-model.ts",
+    "./bot-templates": "./src/bot-templates.ts",
     "./machine-options": "./src/community/machine-options.ts",
     "./bot-webhook-meta": "./src/community/bot-webhook-meta.ts"
   },

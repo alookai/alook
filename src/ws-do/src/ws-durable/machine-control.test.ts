@@ -1064,4 +1064,56 @@ describe("on-demand model discovery dispatch", () => {
     }))
     expect(await refreshReady.json()).toEqual({ sent: 0, unsupported: 1 })
   })
+
+  it("forwards /push bot:added and agent:event frames with seedMemoryMd verbatim to machine sockets", async () => {
+    const { durable, getWebSockets } = createDO()
+    const socket = createMockWebSocket()
+    socket.serializeAttachment({
+      type: "community-machine",
+      authenticated: true,
+      machineId: "cm_1",
+      userId: "u_1",
+    })
+    getWebSockets.mockReturnValue([socket])
+
+    const seedMemoryMd = "## Red Lines\n\n1. Read memory first.\n"
+    const botAddedFrame = {
+      type: "bot:added",
+      botId: "bot_seeded",
+      name: "Helper",
+      discriminator: "0001",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+      seedMemoryMd,
+    }
+    const agentEventFrame = {
+      type: "agent:event",
+      agentId: "bot_seeded",
+      config: { v: 1, runtime: "claude-code" },
+      launchId: "launch_1",
+      prompt: "Read `memory.md` in your workspace first.",
+      seedMemoryMd,
+    }
+
+    const res1 = await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(botAddedFrame),
+    }))
+    expect(res1.status).toBe(200)
+    expect(await res1.json()).toEqual({ sent: 1 })
+
+    const res2 = await durable.fetch(new Request("http://internal/push", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(agentEventFrame),
+    }))
+    expect(res2.status).toBe(200)
+    expect(await res2.json()).toEqual({ sent: 1 })
+
+    expect(socket.send.mock.calls.map(([raw]) => JSON.parse(raw as string))).toEqual([
+      botAddedFrame,
+      agentEventFrame,
+    ])
+  })
 })

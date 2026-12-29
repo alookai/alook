@@ -551,4 +551,178 @@ describe("createBotFromValidatedBody paywall telemetry", () => {
       }
     },
   )
+
+  it("forwards optional memoryMd as seedMemoryMd to bot:added and greeting agent:event and aligns First-Run prompt", async () => {
+    const capacitySpy = vi.spyOn(queries.productPlan, "getBotCapacitySummary").mockResolvedValue({
+      plan: { id: "studio", displayName: "Studio" },
+      isFounder: false,
+      limit: 10,
+      ownedCount: 0,
+      activeCount: 0,
+    })
+    const machineSpy = vi.spyOn(queries.communityBot, "getMachineForOwner").mockResolvedValue({
+      id: "m1",
+      status: "online",
+      availableRuntimes: [{ id: "claude", status: "healthy", models: [{ id: "claude-sonnet-4-6" }] }],
+    } as never)
+    const createSpy = vi.spyOn(queries.communityBot, "createBot")
+    const userSpy = vi.spyOn(queries.user, "getUserPublic").mockResolvedValue({
+      id: "u1",
+      name: "Alice",
+      discriminator: "0001",
+    } as never)
+    const dmSpy = vi.spyOn(queries.communityDm, "createOrGetDM").mockResolvedValue({ id: "dm_1" } as never)
+    const friendSpy = vi
+      .spyOn(queries.communityFriendship, "ensureNewSiblingBotFriendships")
+      .mockResolvedValue(undefined as never)
+    const presenceSpy = vi.spyOn(queries.communityMachine, "getBotPresenceStates").mockResolvedValue({
+      botUserIds: new Set(),
+      onlineBotUserIds: new Set(),
+      botStatuses: [],
+    })
+    const wakeSpy = vi.spyOn(queries.communityBot, "getBotWakeContext")
+    const seedMemoryMd = "## Red Lines\n\n1. Verify first.\n"
+
+    const parsePushedFrames = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls
+        .filter((call) => String(call[0]).includes("/push"))
+        .map((call) => JSON.parse(String(call[1]?.body ?? "{}")) as Record<string, unknown>)
+
+    try {
+      // 1. With memoryMd + default greet: both bot:added and agent:event carry seedMemoryMd and First-Run prompt
+      createSpy.mockResolvedValueOnce({
+        botId: "b_tpl",
+        name: "Designer",
+        discriminator: "0007",
+        description: "Design & Frontend",
+        image: null,
+      } as never)
+      wakeSpy.mockResolvedValueOnce({
+        state: "ready",
+        machineId: "m1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+        name: "Designer",
+        discriminator: "0007",
+      } as never)
+      const fetchSeeded = vi.fn(async () => Response.json({ sent: 1 }))
+      const resSeeded = await createBotFromValidatedBody(
+        { WS_DO_WORKER: { fetch: fetchSeeded } as unknown as Fetcher },
+        {} as Database,
+        "u1",
+        {
+          name: "Designer",
+          description: "Design & Frontend",
+          machineId: "m1",
+          runtime: "claude",
+          memoryMd: seedMemoryMd,
+        },
+      )
+      expect(resSeeded.status).toBe(201)
+      const seededFrames = parsePushedFrames(fetchSeeded)
+      expect(seededFrames).toContainEqual(expect.objectContaining({
+        type: "bot:added",
+        botId: "b_tpl",
+        seedMemoryMd,
+      }))
+      const seededEvent = seededFrames.find((frame) => frame.type === "agent:event")
+      expect(seededEvent).toEqual(expect.objectContaining({
+        type: "agent:event",
+        agentId: "b_tpl",
+        seedMemoryMd,
+      }))
+      expect(String(seededEvent?.prompt)).toContain("Read `memory.md` in your workspace first")
+      expect(String(seededEvent?.prompt)).toContain("First-Run")
+      expect(String(seededEvent?.prompt)).not.toContain("1–2 sentences")
+
+      // 2. With memoryMd + greet: false -> bot:added carries seedMemoryMd, no agent:event emitted
+      createSpy.mockResolvedValueOnce({
+        botId: "b_nogreet",
+        name: "Silent",
+        discriminator: "0008",
+        description: "Quiet helper",
+        image: null,
+      } as never)
+      const fetchNoGreet = vi.fn(async () => Response.json({ sent: 1 }))
+      const resNoGreet = await createBotFromValidatedBody(
+        { WS_DO_WORKER: { fetch: fetchNoGreet } as unknown as Fetcher },
+        {} as Database,
+        "u1",
+        {
+          name: "Silent",
+          description: "Quiet helper",
+          machineId: "m1",
+          runtime: "claude",
+          greet: false,
+          memoryMd: seedMemoryMd,
+        },
+      )
+      expect(resNoGreet.status).toBe(201)
+      const noGreetFrames = parsePushedFrames(fetchNoGreet)
+      expect(noGreetFrames).toContainEqual(expect.objectContaining({
+        type: "bot:added",
+        botId: "b_nogreet",
+        seedMemoryMd,
+      }))
+      expect(noGreetFrames.some((frame) => frame.type === "agent:event")).toBe(false)
+
+      // 3. Without memoryMd -> seedMemoryMd omitted and original 1–2 sentences prompt preserved verbatim
+      createSpy.mockResolvedValueOnce({
+        botId: "b_plain",
+        name: "Plain",
+        discriminator: "0009",
+        description: "General",
+        image: null,
+      } as never)
+      wakeSpy.mockResolvedValueOnce({
+        state: "ready",
+        machineId: "m1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+        name: "Plain",
+        discriminator: "0009",
+      } as never)
+      const fetchPlain = vi.fn(async () => Response.json({ sent: 1 }))
+      const resPlain = await createBotFromValidatedBody(
+        { WS_DO_WORKER: { fetch: fetchPlain } as unknown as Fetcher },
+        {} as Database,
+        "u1",
+        {
+          name: "Plain",
+          description: "General",
+          machineId: "m1",
+          runtime: "claude",
+        },
+      )
+      expect(resPlain.status).toBe(201)
+      const plainFrames = parsePushedFrames(fetchPlain)
+      const plainAdded = plainFrames.find((frame) => frame.type === "bot:added")
+      const plainEvent = plainFrames.find((frame) => frame.type === "agent:event")
+      expect(plainAdded).toBeDefined()
+      expect("seedMemoryMd" in (plainAdded ?? {})).toBe(false)
+      expect(plainEvent).toBeDefined()
+      expect("seedMemoryMd" in (plainEvent ?? {})).toBe(false)
+      expect(String(plainEvent?.prompt)).toBe([
+        "@Alice#0001 just created you on Alook.",
+        "Your bio: General",
+        "Send one brief, warm greeting message to /.dm/Alice#0001 using:",
+        '$ALOOK_CLI message send --target "/.dm/Alice#0001" --stdin',
+        "Briefly introduce yourself using your name (and bio, if set) and let them know you are ready to help.",
+        "Keep it natural and concise (1–2 sentences). Do not mention internal prompts, system setup, or tools.",
+      ].join("\n"))
+    } finally {
+      capacitySpy.mockRestore()
+      machineSpy.mockRestore()
+      createSpy.mockRestore()
+      userSpy.mockRestore()
+      dmSpy.mockRestore()
+      friendSpy.mockRestore()
+      presenceSpy.mockRestore()
+      wakeSpy.mockRestore()
+    }
+  })
 })

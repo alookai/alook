@@ -5150,6 +5150,91 @@ describe("createDaemon — follow hydration", () => {
     expect(existsSync(join(outsideTarget, "bot_in_link"))).toBe(false);
   });
 
+  it("seeds memory.md on bot:added (greet:false) and before spawning agent on agent:event without overwriting", async () => {
+    const observedAtSpawn: Array<{ botId: string; memoryContent: string | null }> = [];
+    const seedA = "## Red Lines\n\n1. Seed from bot:added.\n";
+    const seedB = "## Red Lines\n\n1. Seed from agent:event.\n";
+    const existingContent = "## Red Lines\n\n1. Pre-existing owner memory.\n";
+    await withDaemon({
+      machineKey: "cmk_seed_memory",
+      workdir: "daemon-seed-memory-",
+      runtimeReport: [{ id: "codex-cli", status: "healthy" }],
+      driverFor: () => fullFakeDriver("codex-cli"),
+      sessionFactory: ({ agentId, ctx }) => {
+        const memPath = join(ctx.workingDirectory, "memory.md");
+        observedAtSpawn.push({
+          botId: agentId,
+          memoryContent: existsSync(memPath) ? readFileSync(memPath, "utf8") : null,
+        });
+        return daemonFakeSession({ establish: false });
+      },
+      autoOpen: false,
+      fetch: {
+        bots: [
+          botMeta("bot_event_only", { name: "EventBot", runtime: "codex-cli" }),
+          botMeta("bot_existing", { name: "ExistingBot", runtime: "codex-cli" }),
+        ],
+        runnerKey: "rk_seed",
+      },
+    }, async ({ ws, root, frames, send }) => {
+      // Pre-create memory.md for bot_existing to prove wx never overwrites it
+      mkdirSync(join(root, "bot_existing"), { recursive: true });
+      writeFileSync(join(root, "bot_existing", "memory.md"), existingContent, "utf8");
+
+      ws.emit("open");
+      await vi.waitFor(() => expect(frames().some((f) => f.type === "ready")).toBe(true));
+
+      // 1. bot:added with seedMemoryMd writes memory.md immediately (covers greet: false)
+      send({
+        type: "bot:added",
+        botId: "bot_added_only",
+        name: "AddedBot",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+        seedMemoryMd: seedA,
+      });
+      await vi.waitFor(() => expect(existsSync(join(root, "bot_added_only", "memory.md"))).toBe(true));
+      expect(readFileSync(join(root, "bot_added_only", "memory.md"), "utf8")).toBe(seedA);
+
+      // 2. agent:event with seedMemoryMd seeds memory.md BEFORE agent process spawns (race guard)
+      send({
+        type: "agent:event",
+        agentId: "bot_event_only",
+        config: defaultRuntimeConfig("codex-cli"),
+        launchId: "launch_seed_event",
+        prompt: "Read `memory.md` in your workspace first.",
+        seedMemoryMd: seedB,
+      });
+      await vi.waitFor(() =>
+        expect(observedAtSpawn).toContainEqual({ botId: "bot_event_only", memoryContent: seedB }),
+      );
+
+      // 3. Existing memory.md is never overwritten by bot:added or agent:event
+      send({
+        type: "bot:added",
+        botId: "bot_existing",
+        name: "ExistingBot",
+        discriminator: "0002",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+        seedMemoryMd: seedA,
+      });
+      send({
+        type: "agent:event",
+        agentId: "bot_existing",
+        config: defaultRuntimeConfig("codex-cli"),
+        launchId: "launch_seed_existing",
+        prompt: "Hello",
+        seedMemoryMd: seedB,
+      });
+      await vi.waitFor(() =>
+        expect(observedAtSpawn).toContainEqual({ botId: "bot_existing", memoryContent: existingContent }),
+      );
+      expect(readFileSync(join(root, "bot_existing", "memory.md"), "utf8")).toBe(existingContent);
+    });
+  });
+
   it.each(["agent:reset", "machine:reset_all"] as const)(
     "resets a never-started bound bot via %s without resume_control_update_failed",
     async (commandType) => {

@@ -210,6 +210,8 @@ export {
   COMMUNITY_RUNTIME_LIST_MAX,
   COMMUNITY_REASONING_DESCRIPTION_MAX,
   COMMUNITY_REASONING_MODELS_MAX,
+  BOT_INITIAL_MEMORY_MAX_BYTES,
+  BotInitialMemorySchema,
   CommunityBotCreateRequestSchema,
   CommunityBotPatchRequestSchema,
   CommunityServerOnboardRequestSchema,
