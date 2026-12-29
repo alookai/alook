@@ -870,4 +870,42 @@ describe("LocalCloneRuntime timeout, error attribution, and mid-turn steering", 
       await rt3.closeAll();
     }
   });
+
+  it("Round 12 P1-2 Path A: hibernateAgentClones clears mainWakeDirty so agent:stop never resurrects main bot", async () => {
+    let releaseFirstWake!: () => void;
+    let wakeCalls = 0;
+    const { runtime } = createTestRuntime("alook-r12-dirty-", {
+      runtimeOpts: {
+        deliverToMain: async () => {
+          wakeCalls += 1;
+          if (wakeCalls === 1) {
+            await new Promise<void>((resolve) => { releaseFirstWake = resolve; });
+          }
+          return true;
+        },
+      },
+    });
+    try {
+      const c1 = await runtime.createClone("bot-1", "Dirty wake worker");
+      // 1st message starts in-flight wakeMainBot; 2nd message while in-flight marks mainWakeDirty.
+      runtime.sendMessage(
+        "bot-1",
+        { isMain: false, cloneHandle: c1.handle },
+        { threadSeq: null, text: "first report to @Alex Rivera#6524" },
+      );
+      await vi.waitFor(() => expect(releaseFirstWake).toBeTypeOf("function"));
+      runtime.sendMessage(
+        "bot-1",
+        { isMain: false, cloneHandle: c1.handle },
+        { threadSeq: null, text: "second report to @Alex Rivera#6524" },
+      );
+      // agent:stop calls hibernateAgentClones (skipPinned=false) -> must clear mainWakeDirty!
+      await runtime.hibernateAgentClones("bot-1");
+      releaseFirstWake();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(wakeCalls).toBe(1);
+    } finally {
+      await runtime.closeAll();
+    }
+  });
 });

@@ -2323,7 +2323,7 @@ describe("WebSocketDurableObject", () => {
         }))
         expect(machineDo.store.get("machine_pending_sync")).toEqual({
           ownedBotRuntime: true,
-          pendingClearStaleBotIds: ["bot-ghost", "bot-live"],
+          pendingStaleClearByBotId: { "bot-ghost": "full", "bot-live": "full" },
         })
         // Simulate DO hibernation cold-wake (fresh DO instance -> empty in-memory latestActivitySeqByBotId).
         const coldDo = createConnectedMachineDO()
@@ -2350,7 +2350,7 @@ describe("WebSocketDurableObject", () => {
         })
         expect(coldDo.store.get("machine_pending_sync")).toEqual({
           ownedBotRuntime: true,
-          pendingClearStaleBotIds: ["bot-ghost"],
+          pendingStaleClearByBotId: { "bot-ghost": "full" },
         })
         // Second cold-wake (empty in-memory maps again) + alarm retry -> ONLY bot-ghost gets preserve=false;
         // bot-running (was running in ready) and bot-live (cleared by agent_activity) both get preserve=true!
@@ -2450,6 +2450,368 @@ describe("WebSocketDurableObject", () => {
           ],
         })
         expect(machineDo.store.has("machine_pending_sync")).toBe(false)
+
+        // 7. Round 12 P1-1 Path A: steady-state ready + User DO 503 persists "idle_only", so alarm clears
+        //    stale working state & ghost working clones while preserving genuinely idle clones & contextUsage.
+        await userDo.durable.fetch(new Request("http://internal/owned-bot-runtime", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_1" },
+          body: JSON.stringify({
+            op: "upsert_bot",
+            botId: "bot-steady",
+            machineId: "cm_1",
+            online: true,
+            state: "working",
+            clones: [workingClone, idleClone],
+            contextUsage: { used: 33_000, limit: 200_000 },
+          }),
+        }))
+        failOwnedRuntimeOnce = true
+        retryPayloads.length = 0
+        browserWs.send.mockClear()
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-steady", name: "Steady", discriminator: "0004", description: "" },
+        ])
+        await sendWsJson(machineDo.durable, retryWs, makeReadyFrame({
+          runningAgents: [],
+          runningMainAgents: [],
+          daemonVersion: "0.2.0",
+        }))
+        expect(machineDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearByBotId: { "bot-steady": "idle_only" },
+        })
+        mockOnlineHeartbeat("2026-12-29T10:03:00.000Z")
+        await machineDo.durable.alarm()
+        expect(retryPayloads).toContainEqual({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [{
+            botId: "bot-steady",
+            online: true,
+            state: "idle",
+            preserveExistingClones: "idle_only",
+            preserveExistingContextUsage: true,
+            preserveOnlineState: false,
+          }],
+        })
+        expect(readSentFrames(browserWs)).toContainEqual(expect.objectContaining({
+          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+          bots: [expect.objectContaining({
+            botId: "bot-steady",
+            online: true,
+            state: "idle",
+            clones: [idleClone],
+          })],
+        }))
+        expect(readSentFrames(browserWs).some((f) =>
+          f.type === WS_EVENTS.BOT_CONTEXT_USAGE
+          && (f.bots as Array<{ botId: string }> | undefined)?.some((b) => b.botId === "bot-steady"),
+        )).toBe(false)
+        expect(machineDo.store.has("machine_pending_sync")).toBe(false)
+
+        // 8. Round 12 P1-1 Path B: reconnect ready + listBotsForMachine D1 failure persists
+        //    pendingClearAllStaleMode="full" + exempt running bots, survives DO hibernation cold-wakes,
+        //    and exempts post-ready active bots via handleActivityFrame while clearing stale bots on alarm.
+        const d1FailDo = createConnectedMachineDO()
+        const d1FreshWs = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        d1FailDo.getWebSockets.mockReturnValue([d1FreshWs])
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 transient outage"))
+        await sendWsJson(d1FailDo.durable, d1FreshWs, makeReadyFrame({
+          runningAgents: ["bot-d1-run"],
+          runningMainAgents: ["bot-d1-run"],
+          daemonVersion: "0.2.0",
+        }))
+        expect(d1FailDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "full",
+          pendingStaleClearByBotId: { "bot-d1-run": "none" },
+        })
+        // Cold-wake DO #1 receives agent_activity for bot-d1-active -> adds "none" override on confirmed upsert_bot.
+        const coldD1Act = createConnectedMachineDO()
+        coldD1Act.ws.serializeAttachment({
+          ...(coldD1Act.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        coldD1Act.store.set("machine_pending_sync", structuredClone(d1FailDo.store.get("machine_pending_sync")))
+        mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "claude", isActive: true })
+        mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+        await sendWsJson(coldD1Act.durable, coldD1Act.ws, {
+          type: "agent_activity",
+          agentId: "bot-d1-active",
+          state: "running",
+          mainState: "running",
+        })
+        expect(coldD1Act.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "full",
+          pendingStaleClearByBotId: { "bot-d1-run": "none", "bot-d1-active": "none" },
+        })
+        // Cold-wake DO #2 runs alarm retry -> bot-d1-stale gets false/false/false, exempt bots get true/true/true!
+        const coldD1Alarm = createConnectedMachineDO()
+        coldD1Alarm.ws.serializeAttachment({
+          ...(coldD1Alarm.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        coldD1Alarm.store.set("machine_pending_sync", structuredClone(coldD1Act.store.get("machine_pending_sync")))
+        retryPayloads.length = 0
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-d1-stale", name: "Stale", discriminator: "0005", description: "" },
+          { id: "bot-d1-run", name: "Run", discriminator: "0006", description: "" },
+          { id: "bot-d1-active", name: "Active", discriminator: "0007", description: "" },
+        ])
+        mockOnlineHeartbeat("2026-12-29T10:04:00.000Z")
+        await coldD1Alarm.durable.alarm()
+        expect(retryPayloads).toContainEqual({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [
+            {
+              botId: "bot-d1-stale",
+              online: true,
+              state: "idle",
+              preserveExistingClones: false,
+              preserveExistingContextUsage: false,
+              preserveOnlineState: false,
+            },
+            {
+              botId: "bot-d1-run",
+              online: true,
+              state: "idle",
+              preserveExistingClones: true,
+              preserveExistingContextUsage: true,
+              preserveOnlineState: true,
+            },
+            {
+              botId: "bot-d1-active",
+              online: true,
+              state: "idle",
+              preserveExistingClones: true,
+              preserveExistingContextUsage: true,
+              preserveOnlineState: true,
+            },
+          ],
+        })
+        expect(coldD1Alarm.store.has("machine_pending_sync")).toBe(false)
+
+        // 9. Round 12 R2 P1-A: agent_activity hitting User DO 503 after Ready #1 503 MUST NOT exempt
+        //    stale working state (and an idle 503 on an exempt bot upgrades it to "idle_only").
+        const act503Do = createConnectedMachineDO()
+        const act503Ws = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        act503Do.getWebSockets.mockReturnValue([act503Ws])
+        let failAllOwnedRuntime = true
+        mockStubFetch.mockImplementation(async (req: Request) => {
+          const pathname = new URL(req.url).pathname
+          if (pathname === "/owned-bot-runtime") {
+            if (failAllOwnedRuntime) return new Response("unavailable", { status: 503 })
+            retryPayloads.push((await req.clone().json()) as Record<string, unknown>)
+            return userDo.durable.fetch(req)
+          }
+          return new Response("ok")
+        })
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-act-503", name: "Act503", discriminator: "0008", description: "" },
+          { id: "bot-exempt-idle", name: "ExIdle", discriminator: "0009", description: "" },
+        ])
+        await sendWsJson(act503Do.durable, act503Ws, makeReadyFrame({
+          runningAgents: ["bot-exempt-idle"],
+          runningMainAgents: ["bot-exempt-idle"],
+          daemonVersion: "0.2.0",
+        }))
+        // Both agent_activity frames hit 503 on upsert_bot:
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+        await sendWsJson(act503Do.durable, act503Ws, {
+          type: "agent_activity",
+          agentId: "bot-act-503",
+          state: "running",
+          mainState: "running",
+        })
+        await sendWsJson(act503Do.durable, act503Ws, {
+          type: "agent_activity",
+          agentId: "bot-exempt-idle",
+          state: "idle",
+          mainState: "idle",
+        })
+        expect(act503Do.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearByBotId: { "bot-act-503": "full", "bot-exempt-idle": "idle_only" },
+        })
+        failAllOwnedRuntime = false
+        retryPayloads.length = 0
+        mockOnlineHeartbeat("2026-12-29T10:05:00.000Z")
+        await act503Do.durable.alarm()
+        expect(retryPayloads).toContainEqual({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [
+            {
+              botId: "bot-act-503",
+              online: true,
+              state: "idle",
+              preserveExistingClones: false,
+              preserveExistingContextUsage: false,
+              preserveOnlineState: false,
+            },
+            {
+              botId: "bot-exempt-idle",
+              online: true,
+              state: "idle",
+              preserveExistingClones: "idle_only",
+              preserveExistingContextUsage: true,
+              preserveOnlineState: false,
+            },
+          ],
+        })
+
+        // 10. Round 12 R2 P1-B Trigger 1 & Trigger 2:
+        //     (a) boundBots===undefined Ready #1 (running:[B1]) -> boundBots===undefined steady Ready #2 (running:[])
+        //         upgrades B1 from "none" to "idle_only" (clearing stale working on alarm).
+        const t1Do = createConnectedMachineDO()
+        const t1Ws = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        t1Do.getWebSockets.mockReturnValue([t1Ws])
+        mockUpsertMachineByMachineId.mockResolvedValue(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
+        }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 fail #1"))
+        await sendWsJson(t1Do.durable, t1Ws, makeReadyFrame({
+          runningAgents: ["B1"], runningMainAgents: ["B1"], daemonVersion: "0.2.0",
+        }))
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 fail #2"))
+        await sendWsJson(t1Do.durable, t1Ws, makeReadyFrame({
+          runningAgents: [], runningMainAgents: [], daemonVersion: "0.2.0",
+        }))
+        expect(t1Do.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "full",
+          pendingStaleClearByBotId: { B1: "idle_only" },
+        })
+        //     (b) boundBots===undefined Ready #1 (running:[B_run]) -> steady Ready #2 503 (boundBots known, running:[])
+        //         keeps B_run at "idle_only" (NOT inheriting default="full") while B_stale stays "full".
+        const t2Do = createConnectedMachineDO()
+        const t2Ws = createMachineSocket({ userId: "u_1", machineId: "cm_1", authenticated: true })
+        t2Do.getWebSockets.mockReturnValue([t2Ws])
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 fail"))
+        await sendWsJson(t2Do.durable, t2Ws, makeReadyFrame({
+          runningAgents: ["B_run"], runningMainAgents: ["B_run"], daemonVersion: "0.2.0",
+        }))
+        failAllOwnedRuntime = true
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "B_run", name: "Run", discriminator: "0010", description: "" },
+          { id: "B_stale", name: "Stale", discriminator: "0011", description: "" },
+        ])
+        await sendWsJson(t2Do.durable, t2Ws, makeReadyFrame({
+          runningAgents: [], runningMainAgents: [], daemonVersion: "0.2.0",
+        }))
+        expect(t2Do.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "full",
+          pendingStaleClearByBotId: { B_run: "idle_only" },
+        })
+        failAllOwnedRuntime = false
+        retryPayloads.length = 0
+        mockOnlineHeartbeat("2026-12-29T10:06:00.000Z")
+        await t2Do.durable.alarm()
+        expect(retryPayloads).toContainEqual({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [
+            {
+              botId: "B_run",
+              online: true,
+              state: "idle",
+              preserveExistingClones: "idle_only",
+              preserveExistingContextUsage: true,
+              preserveOnlineState: false,
+            },
+            {
+              botId: "B_stale",
+              online: true,
+              state: "idle",
+              preserveExistingClones: false,
+              preserveExistingContextUsage: false,
+              preserveOnlineState: false,
+            },
+          ],
+        })
+
+        // 11. Round 12 R3 P1-2 & P2-2: overlapping frameQueue stale-clear mutation during alarm's
+        //     notifyUserOwnedBotRuntime preserves the newer obligation via pendingSyncMutationGen,
+        //     and boundBots prunes deleted bot IDs from pendingStaleClearByBotId.
+        const mutDo = createConnectedMachineDO()
+        mutDo.ws.serializeAttachment({
+          ...(mutDo.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        mutDo.store.set("machine_pending_sync", {
+          ownedBotRuntime: true,
+          pendingStaleClearByBotId: { "bot-a": "idle_only", "bot-deleted": "full" },
+        })
+        let releaseAlarmRuntime!: () => void
+        let gatedFirstAlarm = true
+        mockStubFetch.mockImplementation(async (req: Request) => {
+          if (new URL(req.url).pathname === "/owned-bot-runtime") {
+            if (gatedFirstAlarm) {
+              gatedFirstAlarm = false
+              await new Promise<void>((resolve) => { releaseAlarmRuntime = resolve })
+              return new Response("ok")
+            }
+            return new Response("unavailable", { status: 503 })
+          }
+          return new Response("ok")
+        })
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot-a", name: "A", discriminator: "0012", description: "" },
+          { id: "bot-b", name: "B", discriminator: "0013", description: "" },
+        ])
+        mockOnlineHeartbeat("2026-12-29T10:07:00.000Z")
+        const alarmP = mutDo.durable.alarm()
+        await vi.waitFor(() => expect(releaseAlarmRuntime).toBeTypeOf("function"))
+        // While alarm's replace_machine is in flight on rpcQueue, a newer steady ready hits D1
+        // listBotsForMachine failure -> bumps pendingSyncMutationGen without waiting on rpcQueue.
+        mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 fail during alarm"))
+        await sendWsJson(mutDo.durable, mutDo.ws, makeReadyFrame({
+          runningAgents: ["bot-b"], runningMainAgents: ["bot-b"], daemonVersion: "0.2.0",
+        }))
+        releaseAlarmRuntime()
+        await alarmP
+        expect(mutDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "idle_only",
+          pendingStaleClearByBotId: { "bot-deleted": "full", "bot-b": "none" },
+        })
+        // Next steady ready with known boundBots [bot-a, bot-b] (503) prunes deleted "bot-deleted":
+        await sendWsJson(mutDo.durable, mutDo.ws, makeReadyFrame({
+          runningAgents: [], runningMainAgents: [], daemonVersion: "0.2.0",
+        }))
+        expect(mutDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingStaleClearDefault: "idle_only",
+        })
       } finally {
         mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
       }

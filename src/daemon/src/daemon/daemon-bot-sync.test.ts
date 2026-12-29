@@ -2265,7 +2265,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await botSync.refreshBotCache();
     expect(resumedBatches[3]).toEqual(["bot-stopped", "bot-running"]);
 
-    // 4b. Mid-await agent:stop during enrollAgent -> returns cleanly without delivering or clearing stoppedBots.
+    // 4b. Mid-await agent:stop during enrollAgent -> rejects so IM/email connectors never advance cursor or mark dispatched.
     let releaseEnroll!: (res: Response) => void;
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       if (String(input).endsWith("/enroll-agent")) {
@@ -2282,7 +2282,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
     botSync.markBotStopped("bot-running");
     releaseEnroll(jsonRes({ runnerKey: "crk_raced_stop" }));
-    await expect(imStopP).resolves.toBeUndefined();
+    await expect(imStopP).rejects.toThrow(/stopped before IM delivery/);
     expect(delivered).toHaveLength(1);
     expect(
       botSync.writeFence.check(botSync.writeFence.capture("bot-running"), { requireNotStopped: true }),
@@ -2298,4 +2298,67 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     releaseBots(jsonRes({ bots: [{ id: "bot-rm-im", name: "RmIm", discriminator: "0009", runtime: "claude" }] }));
     await expect(imRmP).rejects.toThrow(/not bound to this machine/);
   });
+
+  it("Round 12 P1-2 Path B: deliverLocalMessage & restoreLocalWork(marked_reconnect) never wake stopped bots", () =>
+    withTmpDir("alook-r12-recovery-", async (tmpDir) => {
+      const sessions: ReturnType<typeof fakeSession>[] = [];
+      const { mgr, botSync } = makeRealHarness(tmpDir, {
+        brokerUpstream: "http://daemon-recovery.test",
+        mgrExtra: { runnerKey: "crk_rec" },
+        sessionFactory: () => {
+          const s = fakeSession({ immediateStart: true, closeOnStop: true });
+          sessions.push(s);
+          return s as unknown as DaemonAgentSession;
+        },
+      });
+      stubBotsFetch([makeBot("bot-stopped"), makeBot("bot-race")], "crk_rec");
+      await botSync.refreshBotCache();
+
+      const recovery = makeTestRecovery(botSync, mgr, { daemonDir: tmpDir });
+
+      // 1. Explicitly stopped bot: deliverLocalMessage & restoreLocalWork("marked_reconnect") both refuse
+      //    and never clear stoppedBots.
+      botSync.markBotStopped("bot-stopped");
+      const deliveredDirect = await recovery.deliverLocalMessage("bot-stopped", {
+        id: "m-local-1",
+        text: "local wake",
+      });
+      expect(deliveredDirect).toBe(false);
+
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/resync-wakes")) {
+          return jsonRes({ attempted: 0, markedBotIds: ["bot-stopped"] });
+        }
+        if (url.includes("/daemon/bots")) {
+          return jsonRes({ bots: [makeBot("bot-stopped"), makeBot("bot-race")] });
+        }
+        return jsonRes({ runnerKey: "crk_rec" });
+      }));
+      await recovery.restoreLocalWork({ isInitialConnect: true });
+      expect(sessions).toHaveLength(0);
+      expect(
+        botSync.writeFence.check(botSync.writeFence.capture("bot-stopped"), { requireNotStopped: true }),
+      ).toBe("stopped");
+
+      // 2. Mid-await agent:stop during enrollAgent in deliverLocalMessage -> returns false, 0 sessions!
+      let releaseEnroll!: (res: Response) => void;
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return await new Promise<Response>((resolve) => { releaseEnroll = resolve; });
+        }
+        return jsonRes({ bots: [makeBot("bot-race")] });
+      }));
+      const pendingLocal = recovery.deliverLocalMessage("bot-race", { id: "m-race-1", text: "raced wake" });
+      await vi.waitFor(() => expect(releaseEnroll).toBeTypeOf("function"));
+      botSync.markBotStopped("bot-race");
+      releaseEnroll(jsonRes({ runnerKey: "crk_race" }));
+      expect(await pendingLocal).toBe(false);
+      expect(sessions).toHaveLength(0);
+      expect(
+        botSync.writeFence.check(botSync.writeFence.capture("bot-race"), { requireNotStopped: true }),
+      ).toBe("stopped");
+
+      await mgr.stopAll();
+    }));
 });

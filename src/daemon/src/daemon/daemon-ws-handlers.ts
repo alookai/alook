@@ -72,14 +72,13 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
       }
       const botSync = deps.getBotSync();
       const fence = botSync.writeFence?.capture(botId);
-      const checkImFence = (): "ok" | "stopped" => {
+      const checkImFence = (): void => {
         if (deps.isStopping()) throw new Error(`Bot ${botId} is not bound to this machine`);
         if (fence && botSync.writeFence) {
           const status = botSync.writeFence.check(fence);
           if (status === "removed") throw new Error(`Bot ${botId} is not bound to this machine`);
-          if (status === "stopped") return "stopped";
+          if (status === "stopped") throw new Error(`Bot ${botId} was stopped before IM delivery`);
         }
-        return "ok";
       };
       const skipHydration = Boolean(botSync.getBot(botId)) && hasLiveOrStartingSession(manager, botId);
       if (!skipHydration) {
@@ -89,12 +88,12 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
           if (!botSync.getBot(botId) || !manager.agentRuntimeConfig?.(botId)) throw err;
         }
       }
-      if (checkImFence() === "stopped") return;
+      checkImFence();
       if (!botSync.getBot(botId)) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
       await botSync.enrollAgent(botId);
-      if (checkImFence() === "stopped") return;
+      checkImFence();
       const botMeta = botSync.getBot(botId);
       if (!botMeta) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
@@ -423,6 +422,51 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     ) {
       return;
     }
+    const reportImFenced = (status: "stopped" | "removed"): void => {
+      if (command.type === "email:connect") {
+        channel.reportEmailConnectResult({
+          type: "email:connect_result",
+          requestId: command.requestId,
+          botId: command.botId,
+          triggerId: command.triggerId,
+          provider: command.provider,
+          ok: false,
+          code: "machine_offline",
+          error: status === "removed"
+            ? "Bot is no longer bound to this computer."
+            : "Computer daemon is stopping.",
+        });
+      } else if (command.type === "email:approve_send") {
+        channel.reportEmailApproveSendResult({
+          type: "email:approve_send_result",
+          requestId: command.requestId,
+          botId: command.botId,
+          approvalId: command.approvalId,
+          ok: false,
+          code: status === "removed" ? "not_found" : deps.isStopping() ? "machine_offline" : "trigger_paused",
+          error: status === "removed"
+            ? "Bot is no longer bound to this computer."
+            : "Bot or computer daemon is stopped.",
+        });
+      }
+    };
+    if (deps.isStopping()) {
+      reportImFenced("stopped");
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
+    const isDeleteConfig = command.type === "im:config_sync" && command.action === "delete";
+    const fence = !isDeleteConfig ? botSync.writeFence?.capture(command.botId) : undefined;
+    if (fence) {
+      const cacheReady = botSync.isBotCacheReady?.() ?? false;
+      const status = botSync.writeFence.check(fence, {
+        requireCached: cacheReady,
+        requireNotStopped: command.type === "email:approve_send",
+      });
+      if (status !== "ok") {
+        reportImFenced(status);
+        return WS_CONTROL_COMMAND_CONSUMED;
+      }
+    }
     const needsAuthoritativeSync =
       (command.type === "im:qr_start" || command.type === "email:connect")
       && !imConnectorManager.hasTrigger?.(command.botId, command.triggerId);
@@ -531,7 +575,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
             : requiresActive && isInactive
               ? { status: "error", code: "BOT_INACTIVE" }
               : await executeLocalTriggersOperation(deps.localTriggers, command.botId, command.operation);
-        if (requiresActive && result.status === "complete") {
+        if (
+          requiresActive
+          && result.status === "complete"
+          && (!fence || botSync.writeFence.check(fence, { requireCached: cacheReady }) === "ok")
+        ) {
           botSync.clearBotStopped?.(command.botId);
         }
         channel.reportLocalTriggersResult({

@@ -329,7 +329,11 @@ describe("daemon WS local_triggers:manage handler", () => {
     const reported: LocalTriggerResultFrame[] = [];
     const piiReported: Array<{ requestId: string; result: { status: string; code?: string } }> = [];
     const piiManage = vi.fn(async () => ({ status: "complete" as const, snapshot: { revision: 0, plugins: [] } }));
+    const imHandleCommand = vi.fn(async () => {});
+    const emailConnectReported: Array<Record<string, unknown>> = [];
+    const emailApproveReported: Array<Record<string, unknown>> = [];
     let active = true;
+    let botStopped = false;
     let epoch = 0;
     let deletedEpoch = 0;
     let cacheReady = true;
@@ -353,14 +357,21 @@ describe("daemon WS local_triggers:manage handler", () => {
         },
         reportAccountsResult: noop,
         reportImStatus: noop,
-        reportEmailConnectResult: noop,
-        reportEmailApproveSendResult: noop,
+        reportEmailConnectResult: (frame: Record<string, unknown>) => { emailConnectReported.push(frame); },
+        reportEmailApproveSendResult: (frame: Record<string, unknown>) => { emailApproveReported.push(frame); },
         reportRuntimeModels: noop,
         reportMachineUpdateStatus: noop,
         sendTunnelRes: noop,
         invalidateAgentWakeCoverage: noop,
       },
-      imConnectorManager: { applyConfigSync: noop, startQrLogin: noop, connectEmail: noop, approveEmailSend: noop },
+      imConnectorManager: {
+        handleCommand: imHandleCommand,
+        hasTrigger: () => true,
+        applyConfigSync: noop,
+        startQrLogin: noop,
+        connectEmail: noop,
+        approveEmailSend: noop,
+      },
       localPiiStore: { manage: piiManage },
       localTriggers: manager,
       inboxAckBeacons: { clearAgent: noop },
@@ -374,12 +385,13 @@ describe("daemon WS local_triggers:manage handler", () => {
           capture: (botId: string) => ({ botId, lifecycleEpoch: epoch, deletedEpoch }),
           check: (
             token: { botId: string; lifecycleEpoch: number; deletedEpoch?: number },
-            opts?: { requireCached?: boolean },
+            opts?: { requireCached?: boolean; requireNotStopped?: boolean },
           ) => {
             if (stopping) return "stopped";
             if (token.deletedEpoch !== undefined && deletedEpoch !== token.deletedEpoch) return "removed";
             if (opts?.requireCached !== false && !active) return "removed";
             if (epoch !== token.lifecycleEpoch) return active ? "stopped" : "removed";
+            if (opts?.requireNotStopped && botStopped) return "stopped";
             return "ok";
           },
           wasDeletedSince: (token: { deletedEpoch?: number }) =>
@@ -527,6 +539,81 @@ describe("daemon WS local_triggers:manage handler", () => {
       await vi.waitFor(() => expect(piiReported).toHaveLength(3));
       expect(piiReported[2]?.result).toEqual({ status: "error", code: "PII_UNAVAILABLE" });
       expect(piiManage).toHaveBeenCalledTimes(1);
+
+      // 7. Round 12 P1-4: im:qr_start / im:config_sync / email:connect / email:approve_send fenced via writeFence!
+      stopping = false;
+      active = false;
+      botStopped = false;
+      imHandleCommand.mockClear();
+      const digest = "a".repeat(64);
+      dispatch({ type: "im:qr_start", requestId: "qr-rm", botId: "bot-1", triggerId: "t1", provider: "wechat" });
+      dispatch({
+        type: "im:config_sync", botId: "bot-1", triggerId: "t1", provider: "gmail", action: "upsert", enabled: true,
+      });
+      dispatch({
+        type: "email:connect",
+        requestId: "ec-rm",
+        botId: "bot-1",
+        triggerId: "t1",
+        provider: "gmail",
+        accountEmail: "bot@example.test",
+        appPassword: "abcd efgh ijkl mnop",
+      });
+      dispatch({
+        type: "email:approve_send",
+        requestId: "ea-rm",
+        botId: "bot-1",
+        approvalId: "ap-1",
+        decision: "approve",
+        digest,
+      });
+      expect(imHandleCommand).not.toHaveBeenCalled();
+      expect(emailConnectReported.at(-1)).toMatchObject({ requestId: "ec-rm", ok: false, code: "machine_offline" });
+      expect(emailApproveReported.at(-1)).toMatchObject({ requestId: "ea-rm", ok: false, code: "not_found" });
+
+      // im:config_sync delete still allowed for removed bot when daemon is NOT stopping.
+      dispatch({ type: "im:config_sync", botId: "bot-1", triggerId: "t1", provider: "gmail", action: "delete" });
+      expect(imHandleCommand).toHaveBeenCalledTimes(1);
+
+      // agent:stop (botStopped=true) blocks email:approve_send with trigger_paused without touching handleCommand.
+      active = true;
+      botStopped = true;
+      imHandleCommand.mockClear();
+      dispatch({
+        type: "email:approve_send",
+        requestId: "ea-stop",
+        botId: "bot-1",
+        approvalId: "ap-2",
+        decision: "approve",
+        digest,
+      });
+      expect(imHandleCommand).not.toHaveBeenCalled();
+      expect(emailApproveReported.at(-1)).toMatchObject({ requestId: "ea-stop", ok: false, code: "trigger_paused" });
+
+      // Daemon stopping blocks ALL 4 IM/email commands (including im:config_sync delete).
+      botStopped = false;
+      stopping = true;
+      dispatch({ type: "im:config_sync", botId: "bot-1", triggerId: "t1", provider: "gmail", action: "delete" });
+      dispatch({
+        type: "email:connect",
+        requestId: "ec-stop",
+        botId: "bot-1",
+        triggerId: "t1",
+        provider: "gmail",
+        accountEmail: "bot@example.test",
+        appPassword: "abcd efgh ijkl mnop",
+      });
+      dispatch({
+        type: "email:approve_send",
+        requestId: "ea-dstop",
+        botId: "bot-1",
+        approvalId: "ap-3",
+        decision: "approve",
+        digest,
+      });
+      expect(imHandleCommand).not.toHaveBeenCalled();
+      expect(emailConnectReported.at(-1)).toMatchObject({ requestId: "ec-stop", ok: false, code: "machine_offline" });
+      expect(emailApproveReported.at(-1)).toMatchObject({ requestId: "ea-dstop", ok: false, code: "machine_offline" });
     } finally {
       await manager.stopAll();
       rmSync(rootDir, { recursive: true, force: true });

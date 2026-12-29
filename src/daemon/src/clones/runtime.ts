@@ -723,6 +723,7 @@ export class LocalCloneRuntime {
     const skipPinned = options?.skipPinned === true;
     if (!skipPinned) {
       this.clearEpochs.set(agentId, (this.clearEpochs.get(agentId) ?? 0) + 1);
+      this.mainWakeDirty.delete(agentId);
     }
     const keyPrefix = `${agentId}::`;
     if (options?.clearRecovery) {
