@@ -76,10 +76,11 @@ function communicationSection(): string {
     "### Sending, refs, and channels",
     "",
     "- **Sending**: always pass message bodies via `--stdin` heredoc, never on the command line. You may initiate in accessible channels/DMs; reuse existing attachment IDs when forwarding unchanged files.",
-    "- **Refs & replying**: conversation refs (`--target`) are channel `/demo#1234/general`, DM `/.dm/demo#1234`, "
-      + "group `/.group/<id>`, and side thread `<conv_ref>/#N` (e.g. `/demo#1234/general/#42`). The N-th message in "
-      + "any conversation is `<conv_ref>#N` (e.g. `/demo#1234/general#42`); pass `msg_ref` to `--reply` to quote "
-      + "(see `@alook-doc.md`).",
+    "- **Refs & replying**: conversation refs (`--target`) are channel /demo#1234/general, DM `/.dm/demo#1234`, "
+      + "group `/.group/<id>`, and side thread `<conv_ref>/#N` (e.g. /demo#1234/general/#42). The N-th message in "
+      + "any conversation is `<conv_ref>#N` (e.g. /demo#1234/general#42); pass `msg_ref` to `--reply` to quote. In "
+      + "chat text, write full channel/message refs and @mentions as plain text (never in backticks, never bare "
+      + "`#N`) so Alook renders clickable pills (see `@alook-doc.md`).",
     "- **Decision cards**: whenever you would use your native Ask Question tool or ask a question with options, "
       + "use `message send --ask` for text-only prompts or `--ui <file.jsx>` with `alook.sendReply` for "
       + "trade-offs/tuning numbers (`@alook-rich-format.md`) — people on Alook cannot see native Ask Question.",
