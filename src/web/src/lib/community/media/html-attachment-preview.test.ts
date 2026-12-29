@@ -30,13 +30,17 @@ import {
 import { HTML_PREVIEW_SANDBOX_VERSION } from "@alook/shared/html-preview-rules"
 import {
   buildHtmlPreviewSandboxUrl,
+  canFallbackToWorkerHtmlPreview,
   clearHtmlPreviewSandboxUnavailable,
   fetchHtmlPreviewSource,
   HTML_PREVIEW_SANDBOX_COOLDOWN_MS,
   isHtmlPreviewSandboxUnavailable,
   markHtmlPreviewSandboxUnavailable,
   MAX_HTML_PREVIEW_BYTES,
+  MAX_HTML_SOURCE_PREVIEW_BYTES,
+  readHtmlSourcePreview,
   resolveHtmlPreviewSandboxOrigin,
+  truncateHtmlSourcePreview,
   verifyHtmlPreviewUrl,
 } from "./html-preview-policy"
 import { MAX_SELECTION_QUOTE_CHARS } from "../messages/message-selection-quote"
@@ -1075,7 +1079,11 @@ describe("generated HTML bootstrap", () => {
       errDom.window.close()
     }
 
-    // Sandbox URL resolution, cooldown TTL, and streaming/viewport-height validation
+    // Sandbox URL resolution, worker fallback guard, cooldown TTL, and unbounded local fetch validation
+    expect(canFallbackToWorkerHtmlPreview(undefined)).toBe(true)
+    expect(canFallbackToWorkerHtmlPreview(null)).toBe(true)
+    expect(canFallbackToWorkerHtmlPreview(MAX_HTML_PREVIEW_BYTES)).toBe(true)
+    expect(canFallbackToWorkerHtmlPreview(MAX_HTML_PREVIEW_BYTES + 1)).toBe(false)
     expect(resolveHtmlPreviewSandboxOrigin("https://alook.ai")).toBe("https://preview.alook.page")
     expect(resolveHtmlPreviewSandboxOrigin("https://staging.alook.ai")).toBe("https://staging-preview.alook.page")
     expect(resolveHtmlPreviewSandboxOrigin("http://localhost:3000")).toBe("http://preview.alook.page.localhost:3000")
@@ -1109,47 +1117,61 @@ describe("generated HTML bootstrap", () => {
       await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1"))
         .rejects.toThrow("viewport height")
 
-      // Upfront Content-Length rejection aborts before reading stream chunks
-      const cancelHeaderBody = vi.fn(async () => undefined)
-      const arrayBufferHeaderBody = vi.fn(async () => new ArrayBuffer(0))
-      fetchSpy.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        headers: new Headers({ "content-length": String(MAX_HTML_PREVIEW_BYTES + 1) }),
-        body: { cancel: cancelHeaderBody, getReader: vi.fn() },
-        arrayBuffer: arrayBufferHeaderBody,
-      } as unknown as Response)
-      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
-      expect(cancelHeaderBody).toHaveBeenCalledTimes(1)
-      expect(arrayBufferHeaderBody).not.toHaveBeenCalled()
-
-      // Streaming overflow cancels reader early without pulling subsequent chunks
-      let chunksPulled = 0
-      let cancelled = false
-      const halfPlus = new Uint8Array(Math.floor(MAX_HTML_PREVIEW_BYTES / 2) + 16).fill(97)
-      const stream = new ReadableStream<Uint8Array>({
-        pull(controller) {
-          chunksPulled += 1
-          controller.enqueue(halfPlus)
-        },
-        cancel() {
-          cancelled = true
+      // Large (>2 MiB) HTML succeeds on local client streaming and arrayBuffer paths (unbounded local /_sandbox)
+      const largePayload = `<p>${"a".repeat(MAX_HTML_PREVIEW_BYTES + 32)}</p>`
+      const largeBytes = new TextEncoder().encode(largePayload)
+      const mid = Math.floor(largeBytes.byteLength / 2)
+      const largeStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(largeBytes.subarray(0, mid))
+          controller.enqueue(largeBytes.subarray(mid))
+          controller.close()
         },
       })
-      fetchSpy.mockResolvedValueOnce(new Response(stream, { status: 200 }))
-      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
-      expect(cancelled).toBe(true)
-      expect(chunksPulled).toBeLessThanOrEqual(3)
+      fetchSpy.mockResolvedValueOnce(new Response(largeStream, {
+        status: 200,
+        headers: { "content-length": String(largeBytes.byteLength) },
+      }))
+      expect(await fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).toBe(largePayload)
 
-      // Null-body test-shim fallback enforces limit and validity via arrayBuffer()
+      // /_sandbox shell renders >2 MiB HTML directly without size rejection
+      const largePost = vi.fn()
+      const largeDom = new JSDOM(shellHtml, {
+        runScripts: "dangerously",
+        beforeParse(window) {
+          Object.defineProperty(window, "parent", { value: { postMessage: largePost } })
+        },
+      })
+      try {
+        const lOpen = vi.spyOn(largeDom.window.document, "open")
+          .mockImplementation((() => largeDom.window.document) as typeof largeDom.window.document.open)
+        const lWrite = vi.spyOn(largeDom.window.document, "write").mockImplementation(() => undefined)
+        const lClose = vi.spyOn(largeDom.window.document, "close").mockImplementation(() => undefined)
+        largeDom.window.dispatchEvent(new largeDom.window.MessageEvent("message", {
+          source: largeDom.window.parent,
+          origin: "https://alook.ai",
+          data: { type: "alook-html-render", html: largePayload },
+        }))
+        expect(lOpen).toHaveBeenCalledTimes(1)
+        expect(lWrite).toHaveBeenCalledTimes(1)
+        expect(lClose).toHaveBeenCalledTimes(1)
+        expect(largePost).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: "alook-html-render-error" }),
+          expect.anything(),
+        )
+      } finally {
+        largeDom.window.close()
+      }
+
+      // Null-body test-shim fallback accepts >2 MiB HTML and still enforces UTF-8 / non-empty validity
       fetchSpy.mockResolvedValueOnce({
         ok: true,
         status: 200,
         headers: new Headers(),
         body: null,
-        arrayBuffer: async () => new Uint8Array(MAX_HTML_PREVIEW_BYTES + 1).buffer,
+        arrayBuffer: async () => largeBytes.buffer.slice(0),
       } as unknown as Response)
-      await expect(fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).rejects.toThrow("limit")
+      expect(await fetchHtmlPreviewSource("/api/community/channels/c1/attachments/a1")).toBe(largePayload)
       fetchSpy.mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -1172,5 +1194,76 @@ describe("generated HTML bootstrap", () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("bounds HTML source preview via encodeInto and streaming reader cancellation", async () => {
+    expect(truncateHtmlSourcePreview("<p>hi</p>", 32)).toEqual({ text: "<p>hi</p>", truncated: false })
+    expect(truncateHtmlSourcePreview("abcdef", 10)).toEqual({ text: "abcdef", truncated: false })
+    expect(truncateHtmlSourcePreview("a€b", 3)).toEqual({ text: "a", truncated: true })
+    expect(truncateHtmlSourcePreview("x".repeat(MAX_HTML_SOURCE_PREVIEW_BYTES + 16))).toEqual({
+      text: "x".repeat(MAX_HTML_SOURCE_PREVIEW_BYTES),
+      truncated: true,
+    })
+
+    // Streamed body <= limit reads cleanly without truncation
+    expect(await readHtmlSourcePreview(new Response("<p>ok</p>"), undefined, 32)).toEqual({
+      text: "<p>ok</p>",
+      truncated: false,
+    })
+
+    // Streamed body > limit cancels reader early instead of buffering full payload
+    let chunksPulled = 0
+    let cancelled = false
+    const chunk = new Uint8Array(6).fill(97)
+    const bigStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled += 1
+        controller.enqueue(chunk)
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    expect(await readHtmlSourcePreview(new Response(bigStream), undefined, 10)).toEqual({
+      text: "aaaaaaaaaa",
+      truncated: true,
+    })
+    expect(cancelled).toBe(true)
+    expect(chunksPulled).toBeLessThanOrEqual(3)
+
+    // Exact-boundary first chunk followed by a second chunk still detects truncation
+    const exactBoundary = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("1234"))
+        controller.enqueue(new TextEncoder().encode("5"))
+        controller.close()
+      },
+    })
+    expect(await readHtmlSourcePreview(new Response(exactBoundary), undefined, 4)).toEqual({
+      text: "1234",
+      truncated: true,
+    })
+
+    // Aborted signal cancels streaming reader and rejects
+    let abortCancelled = false
+    const ac = new AbortController()
+    const pendingStream = new ReadableStream<Uint8Array>({
+      cancel() {
+        abortCancelled = true
+      },
+    })
+    const pendingRead = readHtmlSourcePreview(new Response(pendingStream), ac.signal, 32)
+    ac.abort()
+    await expect(pendingRead).rejects.toThrow()
+    expect(abortCancelled).toBe(true)
+
+    // Bodyless Response fallback handles both bounded and truncated arrayBuffer()
+    const smallShim = {
+      ok: true,
+      body: null,
+      arrayBuffer: async () => new TextEncoder().encode("abcd").buffer,
+    } as unknown as Response
+    expect(await readHtmlSourcePreview(smallShim, undefined, 4)).toEqual({ text: "abcd", truncated: false })
+    expect(await readHtmlSourcePreview(smallShim, undefined, 3)).toEqual({ text: "abc", truncated: true })
   })
 })

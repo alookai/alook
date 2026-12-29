@@ -6,7 +6,7 @@ import {
   HTML_PREVIEW_VIEWPORT_HEIGHT_RE,
   HtmlPreviewValidationError,
   isHtmlPreviewFile,
-  MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
   readHtmlPreview,
 } from "./html-preview-rules"
 import { HTML_PREVIEW_ANNOTATE_SCRIPT } from "./html-preview-annotate-script"
@@ -622,14 +622,12 @@ export function buildHtmlPreviewSandboxShell(options: {
   const shellScript = `(() => {
   const ALLOWED_PARENT_ORIGINS = ${serializeForInlineScript(allowedOrigins)};
   const READY_TARGET_ORIGIN = ${serializeForInlineScript(readyTargetOrigin)};
-  const MAX_BYTES = ${MAX_HTML_PREVIEW_BYTES};
   const PREFIX_HEAD = ${serializeForInlineScript(HTML_PREVIEW_PREFIX_HEAD)};
   const BOOTSTRAP_BODY = ${serializeForInlineScript(BOOTSTRAP_BODY)};
   const CSS_SOURCE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_CSS_SOURCE_RE.source)}, "gi");
   const VIEWPORT_HEIGHT = new RegExp(${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_RE.source)}, "i");
   const VIEWPORT_HEIGHT_ERROR = ${serializeForInlineScript(HTML_PREVIEW_VIEWPORT_HEIGHT_ERROR)};
   const DOCTYPE_RE = new RegExp(${serializeForInlineScript(HTML_PREVIEW_DOCTYPE_RE.source)}, "i");
-  const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
   let loaded = false;
   function notifyReady() {
     if (!loaded && window.parent !== window) {
@@ -654,11 +652,6 @@ export function buildHtmlPreviewSandboxShell(options: {
     const html = data.html;
     if (typeof html !== "string" || !html.trim() || html.includes("\\0")) {
       notifyError(event.origin, "Invalid HTML document");
-      return;
-    }
-    const byteLength = encoder ? encoder.encode(html).byteLength : html.length;
-    if (byteLength > MAX_BYTES) {
-      notifyError(event.origin, "HTML exceeds the preview limit");
       return;
     }
     for (const [, sheet, doubleQuoted, singleQuoted, unquoted] of html.matchAll(CSS_SOURCE)) {
@@ -788,7 +781,7 @@ export async function serveSandboxedHtmlPreview(
       { status: 415, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },
     )
   }
-  if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
+  if (row.size !== null && row.size > MAX_WORKER_HTML_PREVIEW_BYTES) {
     return Response.json(
       { error: "HTML exceeds the preview limit" },
       { status: 422, headers: { "Cache-Control": HTML_PREVIEW_CACHE_CONTROL } },

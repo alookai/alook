@@ -1105,7 +1105,7 @@ describe("HTML preview full message compositions", () => {
     frameMessage(frameA, { type: "alook-html-render-error", error: "fail" })
     expect(viewA.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
     expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
-    fireEvent.click(viewA.container.querySelector("button")!)
+    fireEvent.click(viewA.getByRole("button", { name: "Retry" }))
     expect(viewB.container.querySelector('[role="status"][aria-label="Loading preview"]')).not.toBeNull()
 
     resolveB(new Response("<!doctype html><html><body><p>B</p></body></html>", { status: 200 }))
@@ -1204,7 +1204,9 @@ describe("HTML preview full message compositions", () => {
     // Manual Retry clears cooldown and re-attempts /_sandbox immediately
     await act(async () => { await vi.advanceTimersByTimeAsync(15_100) })
     expect(siblingView.container.querySelector('[role="alert"]')).toHaveClass("mx-1")
-    fireEvent.click(siblingView.container.querySelector("button")!)
+    const siblingRetry = Array.from(siblingView.container.querySelectorAll("button"))
+      .find((b) => b.textContent === "Retry")!
+    fireEvent.click(siblingRetry)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(siblingView.getByTestId(tid.htmlPreviewFrame(siblingFile.id))).toHaveAttribute(
       "src",
@@ -1230,5 +1232,286 @@ describe("HTML preview full message compositions", () => {
     )
     recoveredView.unmount()
     clearHtmlPreviewSandboxUnavailable()
+  })
+
+  it("keeps >2 MiB HTML on /_sandbox with 0 Worker fallback and omits View source on blank URL", async () => {
+    vi.useFakeTimers()
+    clearHtmlPreviewSandboxUnavailable()
+    const tokenSpy = vi.fn()
+    const rawHtml = `<!doctype html><html><body><p>${"x".repeat(64)}</p></body></html>`
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("/preview-token")) {
+        tokenSpy(url)
+        return new Response(JSON.stringify({ error: "HTML exceeds the preview limit" }), { status: 422 })
+      }
+      return new Response(rawHtml, { status: 200, headers: { "content-type": "text/html" } })
+    }))
+
+    // Even with sandbox cooldown active for <=2 MiB siblings, >2 MiB stays on /_sandbox and never hits Worker
+    htmlPreviewPolicy.markHtmlPreviewSandboxUnavailable("http://preview.alook.page.localhost:3000")
+    const owner = createApplicationOwner("large-html-viewer")
+    owners.push(owner)
+    const largeFile = {
+      ...file,
+      id: "a-large",
+      name: "large-report.html",
+      size: "3.0 MB",
+      sizeBytes: 3 * 1024 * 1024,
+      url: "/api/community/channels/c1/attachments/a-large",
+    }
+    const openPane = vi.fn()
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <DesktopPaneContext value={openPane}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={largeFile} />
+          </MessageBlockActionsContext>
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frame = view.getByTestId(tid.htmlPreviewFrame(largeFile.id)) as HTMLIFrameElement
+    expect(frame).toHaveAttribute(
+      "src",
+      `http://preview.alook.page.localhost:3000/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
+    )
+
+    fireEvent.load(frame)
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    expect(tokenSpy).not.toHaveBeenCalled()
+    expect(view.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    expect(view.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "View source" }))
+    expect(openPane).toHaveBeenCalledWith(expect.objectContaining({
+      key: `attachment:${largeFile.id}:source`,
+      title: largeFile.name,
+      icon: "code",
+    }))
+    view.unmount()
+
+    // Blank attachment URL omits View source button on error
+    const blankView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={{ ...largeFile, id: "a-blank-url", url: "" }} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    expect(blankView.getByRole("alert")).toHaveTextContent("Preview didn't finish loading.")
+    expect(blankView.queryByRole("button", { name: "View source" })).toBeNull()
+    blankView.unmount()
+    clearHtmlPreviewSandboxUnavailable()
+  })
+
+  it(
+    "renders sidepanel HtmlSourceView with zero dividers, 512 KB cap, 2s Copy reset/failure, and Download status",
+    async () => {
+    vi.useFakeTimers()
+    clearHtmlPreviewSandboxUnavailable()
+    const oversizedHtml = `<p>${"z".repeat(htmlPreviewPolicy.MAX_HTML_SOURCE_PREVIEW_BYTES + 256)}</p>`
+    const fetchMock = vi.fn(async () => new Response(oversizedHtml, { status: 200 }))
+    vi.stubGlobal("fetch", fetchMock)
+    const owner = createApplicationOwner("source-pane-viewer")
+    owners.push(owner)
+    const largeFile = {
+      ...file,
+      id: "a-source-pane",
+      name: "huge.html",
+      size: "3.0 MB",
+      sizeBytes: 3 * 1024 * 1024,
+      url: "/api/community/channels/c1/attachments/a-source-pane",
+    }
+    const openPane = vi.fn()
+    const hostView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <DesktopPaneContext value={openPane}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={largeFile} />
+          </MessageBlockActionsContext>
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    const frame = hostView.getByTestId(tid.htmlPreviewFrame(largeFile.id)) as HTMLIFrameElement
+    fireEvent.load(frame)
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    fireEvent.click(hostView.getByRole("button", { name: "View source" }))
+    const paneEntry = openPane.mock.calls[0]?.[0] as { body: React.ReactElement }
+    const paneView = render(
+      <ApplicationOwnerProvider owner={owner}>{paneEntry.body}</ApplicationOwnerProvider>,
+    )
+
+    // Zero horizontal divider lines inside HtmlSourceView (P0-1)
+    expect(paneView.container.querySelector("hr")).toBeNull()
+    for (const el of Array.from(paneView.container.querySelectorAll("*"))) {
+      expect(el.getAttribute("class") ?? "").not.toMatch(/\b(border-b|border-t|divide-y)\b/)
+    }
+
+    // Oversized initialSource is truncated to 512 KB with notice (P1-2)
+    expect(paneView.getByRole("status")).toHaveTextContent("Showing the first 512 KB.")
+    expect(paneView.container.querySelector("pre")?.textContent?.length)
+      .toBe(htmlPreviewPolicy.MAX_HTML_SOURCE_PREVIEW_BYTES)
+
+    // Copy resets after 2s and surfaces Retry copy on clipboard rejection (P1-3)
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"))
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    fireEvent.click(paneView.getByRole("button", { name: "Copy" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(paneView.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(paneView.getByRole("button", { name: "Copy" })).toBeInTheDocument()
+    fireEvent.click(paneView.getByRole("button", { name: "Copy" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(paneView.getByRole("button", { name: "Retry copy" })).toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    expect(paneView.getByRole("button", { name: "Copy" })).toBeInTheDocument()
+
+    // Download shows Cancel while in-flight and cancels cleanly (P2-3)
+    let resolveDownload!: (res: Response) => void
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveDownload = resolve }))
+    fireEvent.click(paneView.getByRole("button", { name: "Download" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.click(paneView.getByRole("button", { name: "Cancel" }))
+    resolveDownload(new Response(oversizedHtml, { status: 200 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(paneView.getByRole("button", { name: "Download" })).toBeInTheDocument()
+
+    // Unmounting while a clipboard write is pending ignores late rejections cleanly
+    let rejectLateCopy!: (err: Error) => void
+    writeText.mockImplementationOnce(() => new Promise<void>((_res, rej) => { rejectLateCopy = rej }))
+    fireEvent.click(paneView.getByRole("button", { name: "Copy" }))
+    paneView.unmount()
+    rejectLateCopy(new Error("late failure"))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    hostView.unmount()
+  })
+
+  it("puts modal Copy/Download in toolbarControls, shows Retry spinner in-flight, and handles 401", async () => {
+    vi.useFakeTimers()
+    clearHtmlPreviewSandboxUnavailable()
+    const invalidVhHtml = "<!doctype html><style>body{height:100vh}</style><p>vh source</p>"
+    let resolveRetry!: (res: Response) => void
+    let calls = 0
+    const rawFile = {
+      ...file,
+      id: "a-vh-modal",
+      name: "vh-report.html",
+      size: "3.0 MB",
+      sizeBytes: 3 * 1024 * 1024,
+      url: "/api/community/channels/c1/attachments/a-vh-modal",
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      calls += 1
+      if (calls <= 2) return new Response("err", { status: 500 })
+      return new Promise<Response>((resolve) => { resolveRetry = resolve })
+    }))
+    const owner = createApplicationOwner("modal-source-viewer")
+    owners.push(owner)
+    const webView = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={rawFile} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.click(webView.getByRole("button", { name: "View source" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    // Source fetch failure uses distinct copy and places Download inside modal toolbar (P1-1, P2-3)
+    const toolbar = document.querySelector('[role="toolbar"]')!
+    expect(toolbar).not.toBeNull()
+    expect(toolbar.textContent).toContain("Download")
+    const alerts = Array.from(document.querySelectorAll('[role="alert"]'))
+    expect(alerts.some((node) => node.textContent?.includes("Couldn't load the HTML source."))).toBe(true)
+
+    // Clicking Retry transitions to loading spinner while refetch is in-flight (P1-4)
+    const sourceRetry = Array.from(document.querySelectorAll("button"))
+      .filter((btn) => btn.textContent === "Retry")
+    fireEvent.click(sourceRetry[sourceRetry.length - 1]!)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(document.querySelector('[data-message-block-fullscreen="code"] [role="status"]')).not.toBeNull()
+
+    // Resolving Retry renders source and mounts Copy inside the same modal toolbar (no Close overlap)
+    resolveRetry(new Response(invalidVhHtml, { status: 200, headers: { "content-type": "text/html" } }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(document.querySelector("pre")?.textContent).toBe(invalidVhHtml)
+    expect(toolbar.textContent).toContain("Copy")
+    expect(toolbar.textContent).toContain("Download")
+    webView.unmount()
+
+    // 401 while fetching raw source invalidates application authentication
+    const authOwner = createApplicationOwner("source-401-viewer")
+    owners.push(authOwner)
+    let authCalls = 0
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      authCalls += 1
+      return authCalls === 1
+        ? new Response("err", { status: 500 })
+        : new Response("unauthorized", { status: 401 })
+    }))
+    const authView = render(
+      <ApplicationOwnerProvider owner={authOwner}>
+        <MessageBlockActionsContext value={true}>
+          <HtmlAttachmentPreview attachment={{ ...rawFile, id: "a-auth-401" }} />
+        </MessageBlockActionsContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    fireEvent.click(authView.getByRole("button", { name: "View source" }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(authOwner.lifecycle.get().active).toBe(false)
+    authView.unmount()
+  })
+
+  it("offers View source from Desktop side panel HtmlPaneDocument on error", async () => {
+    vi.useFakeTimers()
+    clearHtmlPreviewSandboxUnavailable()
+    await import("./annotate-sidepanel-shell")
+    const rawHtml = "<!doctype html><html><body><p>pane doc</p></body></html>"
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(rawHtml, { status: 200 })))
+    const paneOwner = createApplicationOwner("large-pane-viewer")
+    owners.push(paneOwner)
+    const paneOpenSpy = vi.fn()
+    const paneFile = {
+      ...file,
+      id: "a-pane-large",
+      name: "pane-report.html",
+      size: "3.0 MB",
+      sizeBytes: 3 * 1024 * 1024,
+      url: "/api/community/channels/c1/attachments/a-pane-large",
+    }
+    const inlineHost = render(
+      <ApplicationOwnerProvider owner={paneOwner}>
+        <DesktopPaneContext value={paneOpenSpy}>
+          <MessageBlockActionsContext value={true}>
+            <HtmlAttachmentPreview attachment={paneFile} />
+          </MessageBlockActionsContext>
+        </DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    const inlineFrame = inlineHost.getByTestId(tid.htmlPreviewFrame(paneFile.id)) as HTMLIFrameElement
+    frameMessage(inlineFrame, { type: "alook-html-shell-ready" })
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    frameMessage(inlineFrame, { type: "alook-html-ready" })
+    frameMessage(inlineFrame, { type: "alook-html-theme-applied", colorScheme: "light" })
+    fireEvent.click(inlineHost.getByRole("button", { name: "Open in side panel" }))
+    const sidePaneBody = (paneOpenSpy.mock.calls[0]?.[0] as { body: React.ReactElement }).body
+    const sidePaneView = render(
+      <ApplicationOwnerProvider owner={paneOwner}>
+        <DesktopPaneContext value={paneOpenSpy}>{sidePaneBody}</DesktopPaneContext>
+      </ApplicationOwnerProvider>,
+    )
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    const sideFrame = sidePaneView.container.querySelector("iframe") as HTMLIFrameElement
+    fireEvent.load(sideFrame)
+    await act(async () => { await vi.advanceTimersByTimeAsync(650) })
+    fireEvent.click(sidePaneView.getByRole("button", { name: "View source" }))
+    expect(paneOpenSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      key: `attachment:${paneFile.id}:source`,
+      title: paneFile.name,
+      icon: "code",
+    }))
+    sidePaneView.unmount()
+    inlineHost.unmount()
   })
 })

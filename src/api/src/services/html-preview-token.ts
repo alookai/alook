@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer"
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview"
+import { isHtmlPreviewFile, MAX_WORKER_HTML_PREVIEW_BYTES } from "@alook/shared/html-preview"
 import { isD1OverloadError, isTransientD1Error } from "@alook/shared/db"
 import { createLogger } from "@alook/shared/logger"
 import { pageHostOrigin } from "@alook/shared/page-viewer"
@@ -296,7 +296,7 @@ export function validatePreviewableHtmlAttachment(row: {
   if (!isHtmlPreviewFile(row.filename, row.contentType)) {
     return Response.json({ error: "HTML preview unavailable" }, { status: 415 })
   }
-  if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
+  if (row.size !== null && row.size > MAX_WORKER_HTML_PREVIEW_BYTES) {
     return Response.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
   }
   return null

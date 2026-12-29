@@ -4,10 +4,7 @@ import type { Root, RootContent, Paragraph, Link } from "mdast"
 import type { CommunityMessageAttachment } from "../community/resources"
 import { CHAT_REMARK_PLUGINS } from "./chat-markdown"
 
-import {
-  isHtmlPreviewFile,
-  MAX_HTML_PREVIEW_BYTES,
-} from "./html-preview-rules"
+import { isHtmlPreviewFile } from "./html-preview-rules"
 
 export {
   GENUI_PREVIEW_RULES,
@@ -15,6 +12,7 @@ export {
   INLINE_HTML_PREVIEW_RULES,
   isHtmlPreviewFile,
   MAX_HTML_PREVIEW_BYTES,
+  MAX_WORKER_HTML_PREVIEW_BYTES,
 } from "./html-preview-rules"
 
 export type HtmlPreviewAttachment = Pick<CommunityMessageAttachment, "name"> & Partial<Pick<CommunityMessageAttachment, "id" | "contentType" | "sizeBytes">>
@@ -34,7 +32,7 @@ export interface AttachmentMarkerSpec<T extends HtmlPreviewAttachment> {
   text: string
   attachments?: readonly T[]
   label: string
-  maxBytes: number
+  maxBytes?: number | null
   isMatch: (name: string, contentType?: string | null) => boolean
   createNode: (attachmentId: string) => RootContent
 }
@@ -49,7 +47,7 @@ function collectEligiblePreviewAttachments<T extends HtmlPreviewAttachment>(
     if (
       attachment.id
       && spec.isMatch(attachment.name, attachment.contentType)
-      && (attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
+      && (spec.maxBytes == null || attachment.sizeBytes == null || attachment.sizeBytes <= spec.maxBytes)
       && spec.text.includes(`${marker}(${attachment.id})`)
     ) {
       files.set(attachment.id, attachment)
@@ -123,7 +121,7 @@ export function selectAttachmentPreviewMarkers<T extends HtmlPreviewAttachment>(
 
 const HTML_MARKER_CONFIG = {
   label: "alook-html-preview",
-  maxBytes: MAX_HTML_PREVIEW_BYTES,
+  maxBytes: null,
   isMatch: isHtmlPreviewFile,
   createNode: (dataAttachmentId: string): HtmlPreviewNode => ({
     type: "htmlPreview",
