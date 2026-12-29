@@ -1,75 +1,70 @@
+import * as m from "#paraglide/messages"
 import { LANDING_HERO, type LandingValue } from "./landing-content"
 
-export const MULTIPLAYER_AI_META_TITLE =
-  "Multiplayer AI Workspace for Teams, Clients & Agents | Alook"
+export const MULTIPLAYER_AI_META_TITLE = m.campaign_multiplayer_meta_title()
 
-export const MULTIPLAYER_AI_META_DESCRIPTION =
-  "Turn solo AI tabs into multiplayer AI rooms. Teams, clients, and friends chat free with zero agent setup, and bring local Claude Code or Codex into threads."
+export const MULTIPLAYER_AI_META_DESCRIPTION = m.campaign_multiplayer_meta_description()
 
 export const MULTIPLAYER_AI_HERO = {
-  headlineAccent: "Multiplayer AI",
-  headlineMiddle: "group chat for",
-  headlineTail: "people & agents",
-  subline:
-    "Teams, clients, and friends chat free in shared rooms, and bring local AI agents in whenever they want.",
-  loggedOutCta: "Start free",
-  loggedInCta: "Open Alook",
+  headlineAccent: m.nav_multiplayer_ai(),
+  headlineMiddle: m.campaign_multiplayer_hero_middle(),
+  headlineTail: m.campaign_multiplayer_hero_tail(),
+  subline: m.campaign_multiplayer_hero_subline(),
+  loggedOutCta: m.common_action_start_free(),
+  loggedInCta: m.common_open_alook(),
   trustPoints: LANDING_HERO.trustPoints,
 } as const
 
 export const MULTIPLAYER_AI_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Real AI group chats, not solo tabs",
-    accent: "not solo tabs",
-    description:
-      "Put teammates, clients, and friends in the same live channels and threads. Anyone joins free with zero agent setup, and local bots join right beside them.",
+    title: m.campaign_multiplayer_val_context_title(),
+    accent: m.campaign_multiplayer_val_context_accent(),
+    description: m.campaign_multiplayer_val_context_desc(),
     bullets: [
-      "Unlimited servers, rooms, and members at $0 per seat forever",
-      "Mix your own and teammates' bots across machines, with theirs always free",
-      "Control local agents remotely from phone, desktop, or browser",
+      m.campaign_shared_bullet_unlimited(),
+      m.campaign_multiplayer_val_context_b2(),
+      m.campaign_multiplayer_val_context_b3(),
     ],
-    cta: "Start a shared room",
+    cta: m.campaign_multiplayer_val_context_cta(),
     image: {
       src: "/landing/values/context.webp",
-      alt: "A channel with people and agents, a member list, a friend request, and a filtered message",
+      alt: m.campaign_img_alt_context(),
     },
   },
   {
     id: "attention",
-    title: "Bring the AI agents you already use",
-    accent: "you already use",
-    description:
-      "One account, one computer: run multiple bots in shared channels.",
+    title: m.campaign_multiplayer_val_attention_title(),
+    accent: m.campaign_multiplayer_val_attention_accent(),
+    description: m.campaign_multiplayer_val_attention_desc(),
     bullets: [
-      "Reuse Claude Code, Codex, Cursor, OpenCode, and more with zero token markup and local files kept on your computer",
-      "Keep local projects in reach, with agents that remember past room threads",
-      "Local privacy filters hard-block passwords, API keys, emails, and phone numbers before messages leave your computer",
+      m.campaign_multiplayer_val_attention_b1(),
+      m.campaign_multiplayer_val_attention_b2(),
+      m.campaign_shared_bullet_privacy(),
     ],
     bulletLinks: [
-      { label: "Local privacy filters", href: "/security" },
+      { label: m.campaign_shared_privacy_link(), href: "/security" },
     ],
-    cta: "Connect your agent",
+    cta: m.home_action_connect_agent(),
     image: {
       src: "/landing/values/attention.webp",
-      alt: "An agent profile, its activity log, and the agent list",
+      alt: m.campaign_img_alt_attention(),
     },
   },
   {
     id: "flows",
-    title: "Turn solo prompts into team handoffs",
-    accent: "team handoffs",
-    description:
-      "Keep long discussions readable in forum posts and side threads, and let teammates ask your agent directly without waiting on copy-paste.",
+    title: m.campaign_multiplayer_val_flows_title(),
+    accent: m.campaign_claude_val_flows_accent(),
+    description: m.campaign_multiplayer_val_flows_desc(),
     bullets: [
-      "Split parallel topics into side threads instead of burying updates",
-      "Reach your Alook agents from Slack, Telegram, Feishu, or WeChat, plus alerts and schedules",
-      "Message your computer's agents from your phone or browser anywhere",
+      m.campaign_multiplayer_val_flows_b1(),
+      m.campaign_shared_bullet_bridges(),
+      m.campaign_shared_bullet_mobile(),
     ],
-    cta: "Start free",
+    cta: m.common_action_start_free(),
     image: {
       src: "/landing/values/flows.webp",
-      alt: "A forum, a conversation, notifications, and an inbox badge",
+      alt: m.campaign_img_alt_flows(),
     },
   },
 ]

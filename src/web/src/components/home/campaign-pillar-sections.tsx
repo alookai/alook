@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { ArrowRight, Check } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
@@ -61,7 +62,7 @@ function RelatedGuideCard({ guide }: { guide: CampaignRelatedGuide }) {
         <p className="text-sm leading-relaxed text-(--landing-text-muted)">{guide.summary}</p>
       </div>
       <span className="inline-flex items-center gap-1.5 text-sm font-medium text-(--landing-accent-dim) dark:text-(--landing-accent)">
-        <span>Read guide</span>
+        <span>{m.campaign_pillar_read_guide()}</span>
         <ArrowRight size={14} aria-hidden="true" />
       </span>
     </LinkComponent>

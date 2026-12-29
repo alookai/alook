@@ -69,7 +69,9 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     if (billing.isBusy) return m.common_state_opening()
     if (plan === "free") {
       if (signedIn && summary?.subscription && !summary.isFounder) return m.pricing_action_manage_cancellation()
-      return signedIn && !sessionPending ? m.common_open_alook() : m.pricing_action_start_free()
+      return signedIn && !sessionPending
+        ? m.common_open_alook()
+        : m.common_action_start_free()
     }
     if (summary?.subscription?.scheduledChange?.plan.id === plan) return m.pricing_action_scheduled()
     if (!summary?.isFounder && summary?.plan.id === plan) return m.pricing_action_current_plan()

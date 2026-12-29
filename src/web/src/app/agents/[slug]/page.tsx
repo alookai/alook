@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import * as m from "#paraglide/messages"
 import { AgentDetailView } from "@/components/agents/agent-detail-view"
 import { AGENT_RUNTIME_PAGES, getAgentRuntimePage } from "@/lib/agents"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
@@ -17,7 +18,7 @@ export async function generateMetadata({
   const agent = getAgentRuntimePage(slug)
   if (!agent) return {}
   return buildPublicPageMetadata({
-    title: `${agent.name} in Alook — Local Multi-Agent Collaboration`,
+    title: m.agents_detail_meta_title({ name: agent.name }),
     description: agent.heroDescription,
     path: `/agents/${agent.slug}`,
     alternateTypes: { "text/markdown": `/agents/${agent.slug}.md` },
