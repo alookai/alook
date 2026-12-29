@@ -390,31 +390,36 @@ async function acquireManagedCurrentLock(
   const staleAgeMs = internalOpts.staleAgeMs ?? LOCK_STALE_DEAD_AGE_MS;
   const corruptAgeMs = internalOpts.corruptAgeMs ?? LOCK_STALE_CORRUPT_AGE_MS;
   const pollMs = internalOpts.pollIntervalMs ?? 25;
+  const sleep = internalOpts.sleepFn ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const probePid = internalOpts.probePidLiveness ?? probeManagedLockPidLiveness;
   const inspect = (p: string) => inspectStaleLock(p, now(), staleAgeMs, corruptAgeMs, probePid);
   const ownerToken = crypto.randomBytes(16).toString("hex");
   const payload = JSON.stringify({ pid: process.pid, ownerToken, acquiredAt: new Date(now()).toISOString() });
-  const deadline = now() + timeoutMs;
+  const tmp = path.join(managedRoot, `.current.lock.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
   let prevObs: StaleLockObs | null = null;
-  while (true) {
-    const tmp = path.join(managedRoot, `.current.lock.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`);
-    try {
-      writeExclusiveFile(tmp, payload, 0o600, true);
-      fs.linkSync(tmp, lockPath);
-      fs.rmSync(tmp, { force: true });
-      break;
-    } catch (err) {
-      fs.rmSync(tmp, { force: true });
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const obs = inspect(lockPath);
-      if (obs && sameObs(obs, prevObs) && now() < deadline) {
-        const evicted = tryEvictStaleNodeCurrentLock(managedRoot, lockPath, obs, now(), inspect);
-        prevObs = null;
-        if (evicted && now() < deadline) continue;
-      } else prevObs = obs;
-      if (now() >= deadline) throw new Error("managed runtime current.lock is busy");
-      await new Promise((r) => setTimeout(r, pollMs));
+  try {
+    // Stage & fsync the hardlink source once instead of repeating sync file creation on every contention poll.
+    writeExclusiveFile(tmp, payload, 0o600, true);
+    const deadline = now() + timeoutMs;
+    while (true) {
+      try {
+        fs.linkSync(tmp, lockPath);
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        const obs = inspect(lockPath);
+        if (obs && sameObs(obs, prevObs) && now() < deadline) {
+          const evicted = tryEvictStaleNodeCurrentLock(managedRoot, lockPath, obs, now(), inspect);
+          prevObs = null;
+          // Always make one acquire attempt after successful eviction even if eviction crossed deadline.
+          if (evicted) continue;
+        } else prevObs = obs;
+        if (now() >= deadline) throw new Error("managed runtime current.lock is busy");
+        await sleep(pollMs);
+      }
     }
+  } finally {
+    fs.rmSync(tmp, { force: true });
   }
   return () => releaseOwnedLockWithRetry(lockPath, ownerToken, internalOpts.unlinkSync, internalOpts.sleepFn);
 }

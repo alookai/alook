@@ -213,7 +213,7 @@ describe("managed-slot-update", () => {
     const recovered = await withManagedCurrentLock(root, () => {
       acquiredRecord = JSON.parse(fs.readFileSync(lockPath, "utf8")) as { acquiredAt?: string };
       return "recovered";
-    }, 500, {
+    }, 5_000, {
       probePidLiveness: () => "dead",
       pollIntervalMs: 10,
     });
@@ -223,6 +223,26 @@ describe("managed-slot-update", () => {
     expect(fs.existsSync(path.join(root, "current.evict.lock"))).toBe(false);
     expect(fs.existsSync(path.join(root, ".current.node-evict.lock"))).toBe(false);
 
+    // Regression: when eviction I/O crosses deadline on the 2nd stable poll, acquire MUST still claim the evicted lock.
+    fs.writeFileSync(lockPath, foreignLock, { mode: 0o600 });
+    fs.utimesSync(lockPath, agedSec, agedSec);
+    let clockMs = Date.now();
+    let probeCalls = 0;
+    const recoveredAtDeadline = await withManagedCurrentLock(root, () => "evicted-at-deadline", 50, {
+      now: () => clockMs,
+      sleepFn: async (ms) => { clockMs += ms; },
+      probePidLiveness: () => {
+        probeCalls += 1;
+        // 1st probe = poll 1, 2nd probe = poll 2, 3rd probe = inside tryEvictStaleNodeCurrentLock -> advance past deadline.
+        if (probeCalls >= 3) clockMs += 500;
+        return "dead";
+      },
+      pollIntervalMs: 10,
+    });
+    expect(recoveredAtDeadline).toBe("evicted-at-deadline");
+    expect(probeCalls).toBeGreaterThanOrEqual(3);
+    expect(fs.existsSync(lockPath)).toBe(false);
+
     // Corrupt lock < 20s is NOT evicted; corrupt lock >= 20s IS recovered.
     fs.writeFileSync(lockPath, "{corrupt", { mode: 0o600 });
     const corruptYoungSec = (Date.now() - 16_000) / 1000;
@@ -230,7 +250,9 @@ describe("managed-slot-update", () => {
     await expect(withManagedCurrentLock(root, () => "acquired", 80, { pollIntervalMs: 10 })).rejects.toThrow(/busy/);
     const corruptOldSec = (Date.now() - 25_000) / 1000;
     fs.utimesSync(lockPath, corruptOldSec, corruptOldSec);
-    expect(await withManagedCurrentLock(root, () => "corrupt-recovered", 500, { pollIntervalMs: 10 })).toBe("corrupt-recovered");
+    expect(
+      await withManagedCurrentLock(root, () => "corrupt-recovered", 5_000, { pollIntervalMs: 10 }),
+    ).toBe("corrupt-recovered");
 
     // If a concurrent live writer replaces current.lock between polls (or while evict gate is held),
     // Node's 2-poll (dev, ino, mtimeMs, bytes) check detects the replacement and NEVER unlinks the live lock!

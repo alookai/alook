@@ -27,6 +27,8 @@ export default defineProject({
   ],
   test: {
     name: "web-db-runtime",
+    // Align with vitest.shared.mts: first workerd request under Istanbul coverage can exceed Vitest's 5s default.
+    testTimeout: 30_000,
     // workerd rejects >16 MiB WebSocket RPC frames when @cloudflare/vitest-plugin inlines fsModuleCache warm modules.
     fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],

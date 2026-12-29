@@ -1,4 +1,9 @@
 import type { AgentMessage } from "@alook/agent-driver";
+import {
+  BOT_STEER_EVENT,
+  type BotSteerTarget,
+  type BotTelemetrySurface,
+} from "@alook/shared/analytics";
 import type { AgentMsg } from "./manager-policy.js";
 import type { FailedCommandOpts, ManagerRuntimeHost } from "./manager-context.js";
 import { hasPendingBoundaryUpdate } from "./manager-runtime-config.js";
@@ -92,6 +97,7 @@ export function beginPendingDelivery(
     span,
     mode,
     driverObserved: false,
+    submittedAtMs: host.now(),
   });
   host.dispatch({
     type: "admission_started",
@@ -135,6 +141,21 @@ export function settlePendingDelivery(
   const pending = owner.pendingDeliverySpans.get(commandId);
   if (!pending) return undefined;
   owner.pendingDeliverySpans.delete(commandId);
+  if (pending.mode === "busy" && outcome === "accepted") {
+    const surface: BotTelemetrySurface = "bot_wake";
+    const target: BotSteerTarget = "mid_turn";
+    const durationMs = Math.max(0, host.now() - (pending.submittedAtMs ?? host.now()));
+    try {
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface,
+        target,
+        outcome: "ok",
+        durationMs,
+      });
+    } catch {}
+  }
   host.dispatch({
     type: "admission_settled",
     agentId: owner.agentId,
@@ -284,6 +305,26 @@ export function handleFailedCommand(host: ManagerRuntimeHost, opts: FailedComman
         ? "rejected"
         : "failed",
   );
+  if (pending?.mode === "busy" && (pending.driverObserved || code === "send_failed")) {
+    const surface: BotTelemetrySurface = "bot_wake";
+    const target: BotSteerTarget = "mid_turn";
+    const steerOutcome = turnBoundarySteeringCancelled || nonOwnerAbortClose || cleanStopCancel
+      ? "cancelled"
+      : "error";
+    const errorCode = turnBoundarySteeringCancelled ? "turn_boundary_cancelled" : code;
+    const durationMs = Math.max(0, host.now() - (pending.submittedAtMs ?? host.now()));
+    try {
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface,
+        target,
+        outcome: steerOutcome,
+        errorCode,
+        durationMs,
+      });
+    } catch {}
+  }
   owner.inputDeliveries.delete(commandId);
   // On non-owner session aborts or abort+stopSession paths, keep `inFlightLaunchId` intact
   // until `onSessionBoundaryReset` runs so the wake is atomically preserved (established) or
@@ -348,6 +389,11 @@ export function submitSessionSend(
       stopSession: () => { void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS }); },
     });
   let sent: ReturnType<DaemonAgentSession["send"]>;
+  const pendingBeforeSend = owner.pendingDeliverySpans.get(input.id);
+  if (pendingBeforeSend) {
+    pendingBeforeSend.mode = hasExistingRoot ? "busy" : "idle";
+    pendingBeforeSend.submittedAtMs = host.now();
+  }
   try {
     sent = session.send(input);
     markPendingDeliveryObserved(owner, input.id);

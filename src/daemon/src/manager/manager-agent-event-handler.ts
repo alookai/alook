@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { BuiltinBackendId } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
+import {
+  BOT_STEER_EVENT,
+  BOT_TTFT_EVENT,
+  type BotSteerTarget,
+  type BotTelemetrySurface,
+  type BotTtftTarget,
+} from "@alook/shared/analytics";
 import type { ManagerEvent } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { enqueueAccountSwitchRecoveryIfIdle } from "./manager-runtime-config.js";
@@ -160,6 +167,7 @@ export function handleAgentEvent(
   if (event.type === "turn_started") {
     owner.turnStartedAtMs = host.now();
     owner.turnTtftRecorded = false;
+    owner.turnIsCold = owner.completedTurnsInSpawn === 0;
     owner.turnHasTokenUsage = false;
     owner.turnUsageUnavailable = false;
     owner.turnEndRecorded = false;
@@ -198,7 +206,33 @@ export function handleAgentEvent(
     )
   ) {
     owner.turnTtftRecorded = true;
-    try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_ttft", surface: runtimeId, target: "bot_turn", outcome: "ok", durationMs: Math.max(0, host.now() - owner.turnStartedAtMs) }); } catch {}
+    const turnTtftMs = Math.max(0, host.now() - owner.turnStartedAtMs);
+    const botTtftTarget: BotTtftTarget = owner.turnIsCold ? "cold" : "warm";
+    const botTtftMs = Math.max(
+      0,
+      host.now() - (owner.turnIsCold ? owner.spawnStartedAtMs : owner.turnStartedAtMs),
+    );
+    try {
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: "daemon.agent_ttft",
+        surface: runtimeId,
+        target: "bot_turn",
+        outcome: "ok",
+        durationMs: turnTtftMs,
+      });
+    } catch {}
+    try {
+      const surface: BotTelemetrySurface = "bot_wake";
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: BOT_TTFT_EVENT,
+        surface,
+        target: botTtftTarget,
+        outcome: "ok",
+        durationMs: botTtftMs,
+      });
+    } catch {}
   }
   if (event.type === "assistant_message_completed" && event.text.length > 0) {
     const timelineTurnOwner = owner.timelineTurnOwner;
@@ -216,6 +250,23 @@ export function handleAgentEvent(
     }
   }
   if (event.type === "command_returned" && !sessionSuperseded) {
+    const returnedPending = owner.pendingDeliverySpans.get(event.input.commandId);
+    if (returnedPending?.mode === "busy") {
+      const surface: BotTelemetrySurface = "bot_wake";
+      const target: BotSteerTarget = "mid_turn";
+      const durationMs = Math.max(0, host.now() - (returnedPending.submittedAtMs ?? host.now()));
+      try {
+        host.opts.onOpTelemetry?.({
+          kind: "operation",
+          name: BOT_STEER_EVENT,
+          surface,
+          target,
+          outcome: "cancelled",
+          errorCode: "steer_returned",
+          durationMs,
+        });
+      } catch {}
+    }
     const original = owner.inputDeliveries.get(event.input.commandId);
     const input = original?.preparedInput;
     if (!original || !input || (input.attemptId ?? input.id) !== event.input.attemptId) return;
@@ -364,6 +415,7 @@ export function handleAgentEvent(
             ? "usage_unavailable"
             : "completed_no_usage";
     owner.turnEndRecorded = true;
+    owner.completedTurnsInSpawn += 1;
     owner.turnHasTokenUsage = false;
     owner.turnUsageUnavailable = false;
     const turnDurationMs = owner.turnStartedAtMs !== null ? Math.max(0, host.now() - owner.turnStartedAtMs) : 0;

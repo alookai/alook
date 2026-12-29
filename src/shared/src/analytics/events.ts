@@ -36,6 +36,12 @@ export const ANALYTICS_MAX_VALUE = 1_000_000
 export const ANALYTICS_PUBLIC_MAX_VALUE = 1_000
 export const ANALYTICS_ANON_PREFIX = "anon_"
 
+export const BOT_TTFT_EVENT = "bot.ttft" as const
+export const BOT_STEER_EVENT = "bot.steer" as const
+export type BotTelemetrySurface = "bot_wake" | "local_clone"
+export type BotTtftTarget = "cold" | "warm"
+export type BotSteerTarget = "mid_turn"
+
 export type AnalyticsEventKind = (typeof ANALYTICS_EVENT_KINDS)[number]
 export type AnalyticsEventOutcome = (typeof ANALYTICS_EVENT_OUTCOMES)[number]
 export type AnalyticsClientType = (typeof ANALYTICS_CLIENT_TYPES)[number]

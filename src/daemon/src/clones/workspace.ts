@@ -24,7 +24,7 @@ export type CloneSessionEvent =
   | { type: "session_activity"; observation: SessionActivityObservation }
   | { type: "model_observed"; model: string }
   | { type: "turn_started" }
-  | { type: "turn_activity" }
+  | { type: "turn_activity"; output?: boolean }
   | { type: "turn_completed"; interrupted?: boolean }
   | { type: "steer_returned"; reason: string; commandId?: string }
   | { type: "turn_failed"; reason: string; code?: string }
@@ -401,11 +401,15 @@ export function adaptDaemonSessionForClone(
             case "turn_started":
               emit({ type: "turn_started" });
               break;
+            case "assistant_message_delta":
+            case "assistant_reasoning_delta":
+            case "assistant_message_completed":
+            case "assistant_reasoning_completed":
+            case "tool_started":
+              emit({ type: "turn_activity", output: true });
+              break;
             case "backend_turn_started":
             case "work_heartbeat":
-            case "assistant_reasoning_completed":
-            case "assistant_message_completed":
-            case "tool_started":
             case "tool_finished":
             case "compaction_started":
             case "compaction_finished":

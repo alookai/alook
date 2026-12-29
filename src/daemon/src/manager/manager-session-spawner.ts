@@ -163,6 +163,8 @@ export function spawnAgentSession(
     admissionExpired: false,
     spawnOrdinal: host.nextSpawnOrdinal(),
     spawnStartedAtMs: host.now(),
+    completedTurnsInSpawn: 0,
+    turnIsCold: false,
     turnStartedAtMs: null,
     turnTtftRecorded: false,
     launchIdSnapshot: typeof ctx.launchId === "string" && ctx.launchId.length > 0 ? ctx.launchId : null,

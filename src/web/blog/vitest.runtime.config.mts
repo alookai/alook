@@ -27,6 +27,8 @@ export default defineProject({
   ],
   test: {
     name: "blog-runtime",
+    // Align with vitest.shared.mts: first workerd request under Istanbul coverage can exceed Vitest's 5s default.
+    testTimeout: 30_000,
     fsModuleCache: false,
     include: ["test-runtime/**/*.runtime.test.ts"],
     sequence: { groupOrder: 17 },

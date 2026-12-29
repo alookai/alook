@@ -127,6 +127,7 @@ export interface LocalCloneRuntimeOptions {
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
   onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
+  onOpTelemetry?: CloneEventHost["onOpTelemetry"];
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
@@ -229,6 +230,7 @@ export class LocalCloneRuntime {
       tokenCounters: this.tokenCounters,
       rateLimitRecovery: this.rateLimitRecovery,
       onMemoryTokenTelemetry: opts.onMemoryTokenTelemetry,
+      onOpTelemetry: opts.onOpTelemetry,
       onRuntimeSpawnFailed: opts.onRuntimeSpawnFailed,
       onRuntimeSessionEstablished: opts.onRuntimeSessionEstablished,
       onRuntimeError: opts.onRuntimeError,

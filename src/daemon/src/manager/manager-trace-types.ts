@@ -102,6 +102,7 @@ export interface PendingDeliveryTrace {
   span: ActiveTurnSpan | null;
   mode: "busy" | "idle";
   driverObserved: boolean;
+  submittedAtMs?: number;
 }
 
 export interface ActiveSpawnState {
@@ -131,6 +132,8 @@ export interface ActiveSpawnState {
   admissionExpired: boolean;
   spawnOrdinal: number;
   spawnStartedAtMs: number;
+  completedTurnsInSpawn: number;
+  turnIsCold: boolean;
   turnStartedAtMs: number | null;
   turnTtftRecorded: boolean;
   launchIdSnapshot: string | null;

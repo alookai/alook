@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
-import { runInDurableObject } from "cloudflare:test"
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
 import {
   BUSINESS_SCHEMA_VERSION,
@@ -180,6 +180,9 @@ describe("ws-do workerd runtime", () => {
     await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
     await new Promise((resolve) => setTimeout(resolve, 40))
     await expect((await checkWarm()).json()).resolves.toEqual({ allowed: true })
+    // Drain the 25ms cleanup alarm so workerd never fires a lingering SQLite alarm during subsequent tests/teardown.
+    await new Promise((resolve) => setTimeout(resolve, 35))
+    await runDurableObjectAlarm(stub)
 
     const invalid = await stub.fetch(new Request("https://worker.test/check", {
       method: "POST",

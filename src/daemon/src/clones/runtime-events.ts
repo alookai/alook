@@ -1,6 +1,14 @@
 import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
 import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
-import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
+import {
+  ANALYTICS_PUBLIC_MAX_VALUE,
+  BOT_STEER_EVENT,
+  BOT_TTFT_EVENT,
+  type BotSteerTarget,
+  type BotTelemetrySurface,
+  type BotTtftTarget,
+} from "@alook/shared/analytics";
+import type { DaemonOpEvent } from "../telemetry/op-telemetry-buffer.js";
 import { isPoolRateLimitError } from "../accounts/account-autoswitch.js";
 import { clampTimeoutMs } from "../util/security.js";
 import {
@@ -46,6 +54,10 @@ export interface ActiveCloneEntry {
   committedSteerReverts: Array<{ commandId?: string; revert: () => void }>;
   workingReported: boolean;
   workingSince: string | null;
+  spawnStartedAtMs?: number;
+  completedTurnsInSession?: number;
+  turnIsCold?: boolean;
+  turnTtftRecorded?: boolean;
   turnStartedForCurrentSend: boolean;
   turnStartedAtMs?: number | null;
   turnHasTokenUsage?: boolean;
@@ -95,6 +107,7 @@ export interface CloneEventHost {
   readonly tokenCounters?: Map<string, TokenMilestoneCounter>;
   readonly rateLimitRecovery?: Map<string, CloneRateLimitRecoveryState>;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
+  onOpTelemetry?: (event: DaemonOpEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   onRuntimeError?: (info: { agentId: string; backendId: BuiltinBackendId; code: string; message: string; accountId?: string | null }) => void;
@@ -422,7 +435,28 @@ export function handleCloneSessionEvent(
       return;
     }
     case "turn_activity": {
-      if (entry.busy) armEntryStuckTurnTimer(host, entry);
+      if (entry.busy) {
+        armEntryStuckTurnTimer(host, entry);
+        if (event.output === true && !entry.turnTtftRecorded) {
+          entry.turnTtftRecorded = true;
+          const isCold = entry.turnIsCold === true;
+          const target: BotTtftTarget = isCold ? "cold" : "warm";
+          const surface: BotTelemetrySurface = "local_clone";
+          const startedAt = isCold
+            ? (entry.spawnStartedAtMs ?? entry.turnStartedAtMs ?? Date.now())
+            : (entry.turnStartedAtMs ?? Date.now());
+          try {
+            host.onOpTelemetry?.({
+              kind: "operation",
+              name: BOT_TTFT_EVENT,
+              surface,
+              target,
+              outcome: "ok",
+              durationMs: Math.max(0, Date.now() - startedAt),
+            });
+          } catch {}
+        }
+      }
       return;
     }
     case "steer_returned": {
@@ -483,6 +517,8 @@ export function handleCloneSessionEvent(
         host.rateLimitRecovery?.delete(recoveryKey);
       }
       entry.busy = false;
+      entry.completedTurnsInSession = (entry.completedTurnsInSession ?? 0) + 1;
+      entry.turnTtftRecorded = false;
       entry.turnStartedForCurrentSend = false;
       settleCloneTurnEnd(host, entry);
       return;
@@ -641,6 +677,23 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       if (pulled.messages.length > 0) entry.dirty = true;
       return true;
     };
+    const steerStartedAtMs = Date.now();
+    const emitCloneSteer = (outcome: "ok" | "cancelled" | "error", errorCode?: string): void => {
+      if (pulled.messages.length === 0) return;
+      const surface: BotTelemetrySurface = "local_clone";
+      const target: BotSteerTarget = "mid_turn";
+      try {
+        host.onOpTelemetry?.({
+          kind: "operation",
+          name: BOT_STEER_EVENT,
+          surface,
+          target,
+          outcome,
+          ...(errorCode ? { errorCode } : {}),
+          durationMs: Math.max(0, Date.now() - steerStartedAtMs),
+        });
+      } catch {}
+    };
     try {
       const outcome = await entry.session.send({ text, steer: true });
       if (abortIfStale()) return;
@@ -648,9 +701,11 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
         || Boolean(outcome?.commandId && entry.inFlightReturnedSteerIds.has(outcome.commandId));
       if (returnedThisSteer || (outcome && outcome.delivered === false)) {
         steerRefused = true;
+        emitCloneSteer("cancelled", returnedThisSteer ? "steer_returned" : "steer_refused");
         if (pulled.messages.length > 0) entry.dirty = true;
         return;
       }
+      emitCloneSteer("ok");
       if (pulled.messages.length > 0) {
         pulled.commitDelivery();
         host.rateLimitRecovery?.delete(cloneEntryKey(entry.agentId, entry.handle));
@@ -670,6 +725,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
     } catch (err) {
       if (abortIfStale()) return;
       steerRefused = true;
+      const errCode = typeof (err as { code?: unknown } | undefined)?.code === "string"
+        ? (err as { code: string }).code
+        : "send_failed";
+      emitCloneSteer("error", errCode);
       if (pulled.messages.length > 0) entry.dirty = true;
       host.onError?.(entry.agentId, entry.handle, err);
     } finally {
@@ -724,6 +783,8 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.dirty = pulled.hasMore;
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
+  entry.turnIsCold = (entry.completedTurnsInSession ?? 0) === 0;
+  entry.turnTtftRecorded = false;
   entry.turnStartedAtMs = Date.now();
   entry.turnHasTokenUsage = false;
   entry.turnUsageUnavailable = false;

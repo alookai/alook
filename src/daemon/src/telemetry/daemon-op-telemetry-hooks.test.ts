@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, BuiltinBackendId, BuiltinBackendSpecs } from "@alook/agent-driver";
 import { MachineTelemetryMessageSchema } from "@alook/shared";
+import { BOT_STEER_EVENT, BOT_TTFT_EVENT, parseAnalyticsEvent } from "@alook/shared/analytics";
 import { createDaemonTelemetry } from "../daemon/daemon-telemetry.js";
 import { WsControlChannel, type WebSocketLike } from "../server/ws-control-channel.js";
 import { PiiStore } from "../pii/store.js";
@@ -14,6 +15,7 @@ import { executeComputerPayload, type ComputerProxyController } from "../credent
 import { CredentialBroker } from "../credentials/credential-broker.js";
 import { loadOrCreateMachineE2eeKey } from "../clones/e2ee.js";
 import { PeerKeyPinStore } from "../clones/e2ee-trust.js";
+import { LocalCloneRuntime, adaptDaemonSessionForClone, type CloneSessionEvent } from "../clones/runtime.js";
 import { AgentProcessManager } from "../manager/manager-runtime.js";
 import type { DaemonOpEvent } from "./op-telemetry-buffer.js";
 
@@ -251,6 +253,14 @@ describe("Track 3 daemon op telemetry hooks", () => {
       });
       expect(events).toContainEqual({
         kind: "operation",
+        name: BOT_TTFT_EVENT,
+        surface: "bot_wake",
+        target: "cold",
+        outcome: "ok",
+        durationMs: 220,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
         name: "daemon.agent_turn",
         surface: "claude",
         target: "bot_turn",
@@ -277,6 +287,14 @@ describe("Track 3 daemon op telemetry hooks", () => {
         name: "daemon.agent_ttft",
         surface: "claude",
         target: "bot_turn",
+        outcome: "ok",
+        durationMs: 75,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_TTFT_EVENT,
+        surface: "bot_wake",
+        target: "warm",
         outcome: "ok",
         durationMs: 75,
       });
@@ -452,5 +470,266 @@ describe("Track 3 daemon op telemetry hooks", () => {
       ["daemon.computer_exec", "run", "timeout", "action_timeout"],
       ["daemon.computer_exec", "run", "error", "permission_denied"],
     ]);
+  });
+
+  it("emits 0-PII J23 bot.ttft (cold/warm) and J24 bot.steer for main bot and local clones", async () => {
+    vi.useFakeTimers();
+    const dir = mkdtempSync(join(tmpdir(), "alook-bot-ttft-steer-"));
+    try {
+      let clock = 50_000;
+      const events: DaemonOpEvent[] = [];
+      const fakes: ReturnType<typeof makeFakeSession>[] = [];
+      const manager = new AgentProcessManager({
+        driverFor: () => ({ id: "claude" }),
+        baseContextFor: (agentId) => ({ agentId, workingDirectory: dir }),
+        sessionFactory: () => {
+          const fake = makeFakeSession("claude");
+          fakes.push(fake);
+          return fake.session as never;
+        },
+        now: () => clock,
+        onOpTelemetry: (ev) => events.push(ev),
+      });
+      manager.register("bot_j23", {
+        runtimeConfig: { version: 1, runtime: "claude", model: { kind: "default" }, mode: { kind: "default" } },
+      });
+      manager.deliver("bot_j23", { id: "cmd_cold", text: "wake up" });
+      await vi.advanceTimersByTimeAsync(10);
+      // Cold spawn overhead (150ms) before turn_started + 80ms to first token -> cold bot.ttft = 230ms.
+      clock += 150;
+      fakes[0]!.push({ type: "session_started", backendSessionId: "bs_j23" });
+      fakes[0]!.push({ type: "turn_started", turnId: "t_cold", commandIds: ["cmd_cold"] });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 80;
+      fakes[0]!.push({ type: "assistant_message_delta", turnId: "t_cold", text: "first" });
+      await vi.advanceTimersByTimeAsync(1);
+
+      // J24 mid-turn steer: ok -> boundary cancelled -> error -> returned.
+      manager.deliver("bot_j23", { id: "cmd_steer_ok", text: "adjust 1" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 35;
+      fakes[0]!.push({ type: "command_accepted", commandId: "cmd_steer_ok" });
+      await vi.advanceTimersByTimeAsync(1);
+
+      manager.deliver("bot_j23", { id: "cmd_steer_cancel", text: "adjust 2" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 20;
+      fakes[0]!.push({
+        type: "command_failed",
+        commandId: "cmd_steer_cancel",
+        scope: "input",
+        error: { code: "turn_completed_before_command_acceptance", message: "turn closed" },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      manager.deliver("bot_j23", { id: "cmd_steer_err", text: "adjust 3" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 15;
+      fakes[0]!.push({
+        type: "command_failed",
+        commandId: "cmd_steer_err",
+        scope: "input",
+        error: { code: "steer_rejected", message: "busy" },
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      manager.deliver("bot_j23", { id: "cmd_steer_ret", text: "adjust 4" });
+      await vi.advanceTimersByTimeAsync(1);
+      clock += 12;
+      fakes[0]!.push({
+        type: "command_returned",
+        input: { commandId: "cmd_steer_ret", attemptId: "cmd_steer_ret" },
+        reason: "late_return",
+        evidence: "driver",
+        retryable: false,
+      });
+      await vi.advanceTimersByTimeAsync(1);
+
+      fakes[0]!.push({
+        type: "turn_completed",
+        turnId: "t_cold",
+        commandIds: ["cmd_cold"],
+        result: { outcome: "completed" },
+      });
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_TTFT_EVENT,
+        surface: "bot_wake",
+        target: "cold",
+        outcome: "ok",
+        durationMs: 230,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface: "bot_wake",
+        target: "mid_turn",
+        outcome: "ok",
+        durationMs: 35,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface: "bot_wake",
+        target: "mid_turn",
+        outcome: "cancelled",
+        errorCode: "turn_boundary_cancelled",
+        durationMs: 20,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface: "bot_wake",
+        target: "mid_turn",
+        outcome: "error",
+        errorCode: "steer_rejected",
+        durationMs: 15,
+      });
+      expect(events).toContainEqual({
+        kind: "operation",
+        name: BOT_STEER_EVENT,
+        surface: "bot_wake",
+        target: "mid_turn",
+        outcome: "cancelled",
+        errorCode: "steer_returned",
+        durationMs: 12,
+      });
+      fakes[0]!.end();
+      await manager.stopAll();
+
+      // Local clone surface ("local_clone"): cold/warm bot.ttft via adapted session + mid-turn bot.steer.
+      vi.setSystemTime(new Date("2026-12-30T00:00:00.000Z"));
+      const cloneEvents: DaemonOpEvent[] = [];
+      let steerMode: "ok" | "refused" | "throw" = "ok";
+      const fakeClone = makeFakeSession("claude");
+      const adaptedBase = adaptDaemonSessionForClone(
+        { ...fakeClone.session, capabilities: { midTurnDelivery: "steer" } } as never,
+        { backendId: "claude" },
+      );
+      const broker = new CredentialBroker({ upstreamBaseUrl: "http://127.0.0.1:0" });
+      const runtime = new LocalCloneRuntime({
+        stateDir: join(dir, "clones"),
+        broker,
+        ownerDmHttp: { fetchImpl: async () => new Response(null, { status: 404 }) },
+        resolveMainAgent: () => ({
+          handle: "Maia#6751",
+          name: "Maia",
+          runnerKey: "rk_test",
+          capabilities: ["read"],
+          online: true,
+          idle: true,
+          workingDirectory: dir,
+          backendId: "claude",
+          hostConfig: {},
+        }),
+        openSession: async () => {
+          vi.advanceTimersByTime(120);
+          return {
+            ...adaptedBase,
+            midTurnDelivery: "steer",
+            async send(input) {
+              if (input.steer) {
+                vi.advanceTimersByTime(25);
+                if (steerMode === "refused") return { delivered: false };
+                if (steerMode === "throw") throw Object.assign(new Error("pipe closed"), { code: "steer_pipe_closed" });
+                return { delivered: true, commandId: "clone_steer_1" };
+              }
+              return adaptedBase.send(input);
+            },
+          };
+        },
+        deliverToMain: () => true,
+        onOpTelemetry: (ev) => cloneEvents.push(ev),
+      });
+      const created = await runtime.createClone("bot_j23", "J23 telemetry test");
+      runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} start clone` });
+      await vi.advanceTimersByTimeAsync(10);
+      fakeClone.push({ type: "session_started", backendSessionId: "cs_1" });
+      fakeClone.push({ type: "turn_started", turnId: "ct1", commandIds: ["c1"] });
+      // Non-output heartbeat must NOT prematurely record TTFT.
+      fakeClone.push({ type: "work_heartbeat", turnId: "ct1" });
+      await vi.advanceTimersByTimeAsync(40);
+      expect(cloneEvents.filter((e) => e.name === BOT_TTFT_EVENT)).toHaveLength(0);
+      fakeClone.push({ type: "assistant_message_delta", turnId: "ct1", text: "delta" });
+      await vi.advanceTimersByTimeAsync(1);
+
+      // Steer ok -> refused -> error while clone is busy.
+      steerMode = "ok";
+      runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} steer 1` });
+      await vi.advanceTimersByTimeAsync(30);
+      steerMode = "refused";
+      runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} steer 2` });
+      await vi.advanceTimersByTimeAsync(30);
+      steerMode = "throw";
+      runtime.sendMessage("bot_j23", { isMain: true }, { threadSeq: null, text: `@${created.handle} steer 3` });
+      await vi.advanceTimersByTimeAsync(30);
+
+      // Complete turn 1 -> dirty steer messages launch turn 2 (warm TTFT).
+      fakeClone.push({ type: "turn_completed", turnId: "ct1", commandIds: ["c1"], result: { outcome: "completed" } });
+      await vi.advanceTimersByTimeAsync(10);
+      fakeClone.push({ type: "turn_started", turnId: "ct2", commandIds: ["c2"] });
+      await vi.advanceTimersByTimeAsync(55);
+      fakeClone.push({ type: "tool_started", turnId: "ct2", callId: "tc1", name: "read" });
+      await vi.advanceTimersByTimeAsync(1);
+      fakeClone.push({ type: "turn_completed", turnId: "ct2", commandIds: ["c2"], result: { outcome: "completed" } });
+      await vi.advanceTimersByTimeAsync(10);
+
+      const cloneTtfts = cloneEvents.filter((e) => e.name === BOT_TTFT_EVENT);
+      expect(cloneTtfts.map((e) => [e.surface, e.target, e.outcome])).toEqual([
+        ["local_clone", "cold", "ok"],
+        ["local_clone", "warm", "ok"],
+      ]);
+      expect(cloneTtfts[0]!.durationMs).toBeGreaterThanOrEqual(160);
+      expect(cloneTtfts[1]!.durationMs).toBeGreaterThanOrEqual(55);
+      expect(cloneEvents.filter((e) => e.name === BOT_STEER_EVENT)).toEqual([
+        {
+          kind: "operation",
+          name: BOT_STEER_EVENT,
+          surface: "local_clone",
+          target: "mid_turn",
+          outcome: "ok",
+          durationMs: 25,
+        },
+        {
+          kind: "operation",
+          name: BOT_STEER_EVENT,
+          surface: "local_clone",
+          target: "mid_turn",
+          outcome: "cancelled",
+          errorCode: "steer_refused",
+          durationMs: 25,
+        },
+        {
+          kind: "operation",
+          name: BOT_STEER_EVENT,
+          surface: "local_clone",
+          target: "mid_turn",
+          outcome: "error",
+          errorCode: "steer_pipe_closed",
+          durationMs: 25,
+        },
+      ]);
+
+      // Verify every emitted bot.ttft / bot.steer event passes 0-PII allowlist with zero workbench naming.
+      const allJ23J24 = [...events, ...cloneEvents].filter(
+        (e) => e.name === BOT_TTFT_EVENT || e.name === BOT_STEER_EVENT,
+      );
+      expect(allJ23J24.length).toBeGreaterThanOrEqual(8);
+      for (const ev of allJ23J24) {
+        expect(JSON.stringify(ev)).not.toContain("workbench");
+        expect(parseAnalyticsEvent(ev, { actorId: "u_owner", clientType: "daemon", platform: "macos" })).not.toBeNull();
+      }
+
+      // Silence unused import check for CloneSessionEvent type verification.
+      const sampleEvt: CloneSessionEvent = { type: "turn_activity", output: true };
+      expect(sampleEvt.output).toBe(true);
+      fakeClone.end();
+      await runtime.closeAll();
+    } finally {
+      vi.useRealTimers();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
