@@ -1,20 +1,17 @@
 "use client"
 
-import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, getCanonicalCommunityAttentionScopes, getCanonicalCommunityAttentionItems, getCanonicalCommunityChannels, getCanonicalCommunityMessages } from "@/lib/community-db/sync"
+import {
+  assertCommunityLiveSnapshotOwnerCurrent, captureCommunityLiveSnapshotToken,
+  clearAttentionScopeOptimistically, commitAttentionOptimisticSnapshot,
+  getCanonicalCommunityAttentionItems, getCanonicalCommunityAttentionScopes,
+  getCanonicalCommunityChannels, getCanonicalCommunityMessages,
+  hasAttentionScopeOptimisticFence, restoreAttentionOptimisticSnapshot,
+  type AttentionScopeOptimisticSnapshot,
+} from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import type { UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { QueryClient } from "@tanstack/react-query"
-import {
-  getCommunityDbRegistry,
-  type CommunityDbRegistry,
-} from "@/lib/community-db/collections"
-import {
-  clearAttentionScopeOptimistically,
-  commitAttentionOptimisticSnapshot,
-  hasAttentionScopeOptimisticFence,
-  restoreAttentionOptimisticSnapshot,
-  type AttentionScopeOptimisticSnapshot,
-} from "@/lib/community-db/sync"
+import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { reconcileAccountAttention, scheduleAccountAttentionReconcile } from "./use-account-attention"
 
 export type InboxReadCandidate = {
@@ -172,7 +169,10 @@ class ManagerState {
     this.queryClient = queryClient
     this.origin = captureCommunityLiveSnapshotToken(queryClient)
   }
-  assertActive() { if (this.disposed) throw new DOMException("Retired inbox reservation", "AbortError"); assertCommunityLiveSnapshotTokenCurrent(this.queryClient, this.origin, undefined) }
+  assertActive() {
+    if (this.disposed) throw new DOMException("Retired inbox reservation", "AbortError")
+    assertCommunityLiveSnapshotOwnerCurrent(this.queryClient, this.origin, undefined)
+  }
 }
 type ManagerMapKey<K extends ManagerMapField> = ManagerState[K] extends Map<infer Key, unknown> ? Key : never
 type ManagerMapValue<K extends ManagerMapField> = ManagerState[K] extends Map<unknown, infer Value> ? Value : never

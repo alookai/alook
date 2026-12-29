@@ -204,4 +204,165 @@ describe("createNotificationActivationDrain push deep-link lock", () => {
       { source: "channel", outcome: "peek_failed" },
     ])
   })
+
+  it(
+    "swallows AbortError and disposed rejections in peek without emitting peek_failed and releases push lock",
+    async () => {
+    const outcomes: Array<{ source?: string; outcome: string }> = []
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      armPushActivationLock()
+      expect(isDocumentCleanForAutoUpdate()).toBe(false)
+
+      const abortDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockRejectedValueOnce(new DOMException("Retired community mutation owner", "AbortError")),
+        hrefFor: () => "/c/me",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await abortDrain.drain("resume")
+      expect(outcomes).toEqual([])
+      expect(trackSpy).not.toHaveBeenCalled()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      armPushActivationLock()
+      let rejectPendingPeek!: (error: unknown) => void
+      const disposedDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: () => new Promise<null>((_, reject) => {
+          rejectPendingPeek = reject
+        }),
+        hrefFor: () => "/c/me",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      const pending = disposedDrain.drain("visibility")
+      disposedDrain.dispose()
+      rejectPendingPeek(new Error("bridge closed during teardown"))
+      await pending
+      expect(outcomes).toEqual([])
+      expect(trackSpy).not.toHaveBeenCalled()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      armPushActivationLock()
+      const realErrorDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockRejectedValueOnce(new Error("ipc store unavailable")),
+        hrefFor: () => "/c/me",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await realErrorDrain.drain("channel")
+      expect(outcomes).toEqual([{ source: "channel", outcome: "peek_failed" }])
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+    } finally {
+      removeProbe()
+      trackSpy.mockRestore()
+    }
+  })
+
+  it(
+    "classifies AbortError and disposed failures in hrefFor, navigate, and ack as aborted without leaking lock",
+    async () => {
+    const outcomes: Array<{ source?: string; outcome: string }> = []
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const removeProbe = registerAutoReloadCleanlinessProbe(() => true)
+    try {
+      armPushActivationLock()
+      const hrefAbortDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_href_abort", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => {
+          throw new DOMException("Retired owner", "AbortError")
+        },
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await expect(hrefAbortDrain.drain("mount")).resolves.toBeUndefined()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      armPushActivationLock()
+      const hrefRealErrorDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_href_err", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => {
+          throw new Error("bad href payload")
+        },
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await expect(hrefRealErrorDrain.drain("resume")).resolves.toBeUndefined()
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      armPushActivationLock()
+      const navAbortDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_nav_abort", viewerUserId: "u1" }),
+        ack: vi.fn(),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_1",
+        queueDismiss: vi.fn(),
+        navigate: () => {
+          throw new DOMException("Retired owner", "AbortError")
+        },
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await navAbortDrain.drain("visibility")
+      expect(isDocumentCleanForAutoUpdate()).toBe(true)
+
+      const ackAbortDrain = createNotificationActivationDrain({
+        surface: "mobile",
+        peek: vi.fn().mockResolvedValueOnce({ notificationId: "n_ack_abort", viewerUserId: "u1" }),
+        ack: vi.fn().mockRejectedValueOnce(new DOMException("Retired owner", "AbortError")),
+        expectedViewerUserId: "u1",
+        hrefFor: () => "/c/me/dm_2",
+        queueDismiss: vi.fn(),
+        navigate: vi.fn(),
+        onOutcome: (event) => {
+          outcomes.push({ source: event.source, outcome: event.outcome })
+        },
+      })
+      await ackAbortDrain.drain("channel")
+
+      expect(outcomes).toEqual([
+        { source: "mount", outcome: "aborted" },
+        { source: "resume", outcome: "navigate_failed" },
+        { source: "visibility", outcome: "aborted" },
+        { source: "channel", outcome: "aborted" },
+      ])
+      const events = trackSpy.mock.calls.map((c) => c[0])
+      expect(events.map((e) => [e.name, e.outcome, e.errorCode ?? ""])).toEqual([
+        ["push.activate", "cancelled", "aborted"],
+        ["push.activate", "error", "navigate_failed"],
+        ["push.activate", "cancelled", "aborted"],
+        ["push.activate", "cancelled", "aborted"],
+      ])
+    } finally {
+      removeProbe()
+      trackSpy.mockRestore()
+    }
+  })
 })

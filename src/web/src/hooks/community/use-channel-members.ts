@@ -350,7 +350,7 @@ function useDebouncedMemberSearch(scopeKey: string, active: boolean, source: Ret
     const assert = source.tryCapture()
     if (!assert) return
     const timer = setTimeout(() => {
-      try { assert() } catch { return }
+      try { assert.assertOwner() } catch { return }
       intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
     }, SEARCH_DEBOUNCE_MS)
     return () => clearTimeout(timer)

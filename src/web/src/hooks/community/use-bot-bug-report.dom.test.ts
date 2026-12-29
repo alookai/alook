@@ -1,5 +1,6 @@
 import React from "react"
 import { onlineManager, QueryClient } from "@tanstack/react-query"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
@@ -630,6 +631,40 @@ describe("useBotBugReport", () => {
     expect(JSON.stringify(hook.result.current.state)).not.toMatch(
       /provider-secret-status|Bearer secret|Users\/private|raw provider detail/,
     )
+    hook.renderer.unmount()
+  })
+
+  it("fires deadline expiration even after unrelated mid-session accessEpoch updates", async () => {
+    vi.useFakeTimers()
+    const now = Date.now()
+    const report = {
+      ...pendingReport(now),
+      deadlineAt: now + 5_000,
+    }
+    apiFetchMock.mockResolvedValue({ report })
+
+    const hook = renderBugReportHook()
+    await act(async () => {
+      await hook.result.current.confirm()
+    })
+    await flushMicrotasks()
+    await flushMicrotasks()
+    expect(hook.result.current.state.phase).toBe("collecting")
+
+    const registry = getCommunityDbRegistry(hook.queryClient)!
+    act(() => {
+      registry.runtime.ws.actions.revokeServerAccess("unrelated_server")
+      registry.runtime.ws.actions.beginChannelMembershipChange("s1", "unrelated_ch")
+    })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_500)
+    })
+    expect(hook.result.current.state).toMatchObject({
+      phase: "timeout",
+      terminal: true,
+      errorCode: "timeout",
+    })
     hook.renderer.unmount()
   })
 })

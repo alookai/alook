@@ -271,7 +271,12 @@ export function useBotListController(): BotListController {
     patchProtocol({ scrolledFor: targetMachineId })
     groupRefs.current[targetMachineId]?.scrollIntoView({ behavior: "smooth", block: "start" })
     setHighlightId(targetMachineId)
-    const timer = setTimeout(() => { try { assert(); setHighlightId(null) } catch {} }, 2000)
+    const timer = setTimeout(() => {
+      try {
+        assert.assertOwner()
+        setHighlightId(null)
+      } catch {}
+    }, 2000)
     return () => clearTimeout(timer)
   }, [routeCommitted, targetMachineId, bots.length, setActiveTab, setCollapsedMachines, protocol, source, patchProtocol, setHighlightId])
 

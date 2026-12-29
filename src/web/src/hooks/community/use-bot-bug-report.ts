@@ -293,7 +293,7 @@ export function useBotBugReport({ agentId, open }: { agentId: string; open: bool
     const assert = source.tryCapture()
     if (!assert) return
     const expire = () => {
-      try { assert() } catch { return }
+      try { assert.assertOwner() } catch { return }
       attempt.setState((state) => ({ ...state, expiredReportId: report.reportId }))
     }
     const remaining = report.deadlineAt - Date.now()
