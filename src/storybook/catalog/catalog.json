@@ -3096,6 +3096,26 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
+      "source": "src/web/src/components/community/channels/archived-post-notice.tsx",
+      "application": "Web",
+      "candidates": [
+        "ArchivedForumPostNotice",
+        "ArchivedPostNotice"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-archived-post-notice--restorable-light",
+          "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in light theme."
+        },
+        {
+          "story": "web-business-archived-post-notice--restorable-dark",
+          "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in dark theme."
+        }
+      ],
+      "reason": "Mounted inside ThreadChannelSurface composerAccessoryEnd when viewing an archived forum post."
+    },
+    {
       "source": "src/web/src/components/community/channels/channel-following-bots.tsx",
       "application": "Web",
       "candidates": [
@@ -12900,6 +12920,24 @@
       "title": "Web/Business/Product compositions",
       "name": "User And Server Settings",
       "source": "src/storybook/stories/business/app-specimens.stories.tsx"
+    },
+    {
+      "id": "web-business-archived-post-notice--restorable-light",
+      "title": "Web/Business/Archived post notice",
+      "name": "Restorable Light",
+      "source": "src/storybook/stories/business/archived-post-notice.stories.tsx"
+    },
+    {
+      "id": "web-business-archived-post-notice--restorable-dark",
+      "title": "Web/Business/Archived post notice",
+      "name": "Restorable Dark",
+      "source": "src/storybook/stories/business/archived-post-notice.stories.tsx"
+    },
+    {
+      "id": "web-business-archived-post-notice--read-only-status-pill",
+      "title": "Web/Business/Archived post notice",
+      "name": "Read Only Status Pill",
+      "source": "src/storybook/stories/business/archived-post-notice.stories.tsx"
     },
     {
       "id": "web-business-attachments-and-rich-content--pdf",

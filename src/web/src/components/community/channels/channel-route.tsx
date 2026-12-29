@@ -22,7 +22,13 @@ import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy } from "@alook/shared"
+import {
+  canManageServer,
+  FORUM_ARCHIVE_TAG,
+  USE_SERVER_DEFAULT,
+  type ChannelBotDefaultPermission,
+  type ChannelPostingPolicy,
+} from "@alook/shared"
 import { resolveChannelInheritedNotification } from "@/lib/community/channels/default-notification-options"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
@@ -492,6 +498,21 @@ function ChannelTargetPane({
     }
     if (subtype === "unknown") return <ConversationResolutionPendingFrame />
     if (subtype === "thread") {
+      const forumPostTags = titleIdentity?.tags
+      const isArchivedForumPost = isForumPostChild && Boolean(
+        currentChannelMeta?.archived || titleIdentity?.archived || forumPostTags?.includes(FORUM_ARCHIVE_TAG),
+      )
+      const openerAuthorId =
+        forumPostOpener.message?.authorId
+        ?? cachedForumOpener?.authorId
+        ?? currentChannelMeta?.creatorId
+        ?? null
+      const canRestoreArchivedPost = Boolean(
+        isArchivedForumPost
+        && canPostInChannel
+        && routeModel.archivedPostCanSend !== false
+        && (openerAuthorId === currentUser.id || canManageServer(myRole)),
+      )
       return (
         <PendingSkeletonHost
           scopeKey={`thread:${serverId}:${channelId}`}
@@ -512,6 +533,9 @@ function ChannelTargetPane({
               parentChannelId={currentChannelMeta?.parentChannelId ?? null}
               parentMessageId={currentChannelMeta?.parentMessageId ?? null}
               parentIsForum={isForumPostChild}
+              isArchivedForumPost={isArchivedForumPost}
+              canRestoreArchivedPost={canRestoreArchivedPost}
+              forumPostTags={forumPostTags}
               routeLifecycle={routeCommitted && routeModel.windowReady ? routeModel.routeLifecycle : "pending"}
               canRenameThread={canManageServer(myRole)}
               onNavigateParent={navigateParent}

@@ -697,4 +697,57 @@ describe("Phase 2 side panel width cap, t3code tabs, isolation, and exit motion"
     expect(composer).toHaveFocus()
     expect(tryCloseFocusedDesktopSidePane()).toBe(false)
   })
+
+  it("focuses the visible composer inside an opened side panel tab even when opened from serverRailScroll, while non-composer tabs still focus the tab button", () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
+      frames.push(cb)
+      return frames.length
+    }))
+    vi.stubGlobal("cancelAnimationFrame", vi.fn())
+    const flushFrames = () => act(() => { while (frames.length) frames.shift()!(0) })
+
+    function RailTaskTrigger() {
+      const open = useOpenDesktopPane()
+      return (
+        <div data-testid="community-server-rail-scroll">
+          <button
+            type="button"
+            onClick={() => open?.({
+              key: "task:1",
+              title: "Fix caret",
+              icon: "tasks",
+              body: (
+                <div>
+                  <div
+                    contentEditable
+                    tabIndex={0}
+                    suppressContentEditableWarning
+                    data-testid="sidepanel-task-composer"
+                  />
+                </div>
+              ),
+            })}
+          >
+            Open Task From Rail
+          </button>
+        </div>
+      )
+    }
+
+    const view = render(<DesktopChatPane slotId="slot-task-focus"><RailTaskTrigger /></DesktopChatPane>)
+    const host = view.container.querySelector<HTMLElement>("[data-desktop-focused]")!
+    const rectList = () => [{ width: 100, height: 32 }] as unknown as DOMRectList
+    mockElementGeometry(host, { width: 1000, height: 600 })
+    host.getClientRects = rectList
+    act(() => resize.get(host)!(1000))
+
+    const railBtn = screen.getByRole("button", { name: "Open Task From Rail" })
+    railBtn.focus()
+    expect(railBtn).toHaveFocus()
+
+    fireEvent.click(railBtn)
+    flushFrames()
+    expect(screen.getByTestId("sidepanel-task-composer")).toHaveFocus()
+  })
 })

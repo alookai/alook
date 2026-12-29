@@ -92,12 +92,27 @@ export function useDesktopPaneGeometry(hostRef: RefObject<HTMLDivElement | null>
   return enabled ? geometry : { wide: false, containerWidth: 0 }
 }
 
+function findVisiblePaneComposer(pane: HTMLElement): HTMLElement | null {
+  const panels = pane.querySelectorAll<HTMLElement>('[role="tabpanel"]:not([hidden])')
+  for (const panel of panels) {
+    const composer = panel.querySelector<HTMLElement>('[contenteditable="true"]')
+    if (composer && !composer.closest("[hidden], [inert]")) return composer
+  }
+  return null
+}
+
 function schedulePaneFocus(hostRef: RefObject<HTMLDivElement | null>, paneRef: RefObject<HTMLDivElement | null>, triggerRef: RefObject<WeakRef<HTMLElement> | null>, mode: "enter" | "restore") {
   return requestAnimationFrame(() => {
     const root = hostRef.current; if (!root?.getClientRects().length) return
     if (mode === "enter") {
       const pane = paneRef.current
-      if (pane && !pane.contains(document.activeElement)) (pane.querySelector<HTMLElement>('[aria-selected="true"][role="tab"]') ?? pane).focus({ preventScroll: true })
+      if (pane && !pane.contains(document.activeElement)) {
+        const target =
+          findVisiblePaneComposer(pane)
+          ?? pane.querySelector<HTMLElement>('[aria-selected="true"][role="tab"]')
+          ?? pane
+        target.focus({ preventScroll: true })
+      }
       return
     }
     const trigger = triggerRef.current?.deref()

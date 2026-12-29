@@ -2,7 +2,9 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   CommunityMessagePostedSchema,
+  FORUM_ARCHIVE_TAG,
   MAX_LOCAL_WAKE_FRAMES,
+  WS_EVENTS,
   communityChannelResourceFromStorage,
   communityMessageProfileIds,
   createLogger,
@@ -17,6 +19,7 @@ import {
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { createMessageWithThread } from "./create-channels"
+import { fanOutToChannel } from "./fanout"
 import {
   createCommunityMessage,
   getCommunityMessageReplay,
@@ -474,9 +477,13 @@ export async function handleHumanSend(
     attachmentIds = prepared.attachments
   }
 
+  const archivedForumPost = resolved.value.archivedForumPost
   const resolvedChannel = resolved.value.access.channel
+  const effectiveResolvedChannel =
+    resolvedChannel && archivedForumPost ? { ...resolvedChannel, archived: 0 } : resolvedChannel
   const resolvedChannelAccess =
     resolved.value.access.surface === "channel" ? resolved.value.access : undefined
+  let autoUnarchivedTags: string[] | null = null
   const result = await createCommunityMessage(deps, {
     authorId: userId,
     authorKind: "human",
@@ -486,7 +493,7 @@ export async function handleHumanSend(
     clientNonce,
     skipNoncePrecheck: true,
     deferBroadcast: true,
-    ...(resolvedChannel ? { resolvedChannel } : {}),
+    ...(effectiveResolvedChannel ? { resolvedChannel: effectiveResolvedChannel } : {}),
     ...(resolvedChannelAccess?.isPrivate !== undefined
       ? { resolvedChannelIsPrivate: resolvedChannelAccess.isPrivate }
       : {}),
@@ -505,7 +512,21 @@ export async function handleHumanSend(
       ? { authorAlreadyThreadParticipant: true }
       : {}),
     beforeHeavyReads: checkSettledRateLimit,
-    beforeWrite: async () => toRateLimitBlocked(await rateLimitPromise),
+    beforeWrite: async () => {
+      const blocked = toRateLimitBlocked(await rateLimitPromise)
+      if (blocked) return blocked
+      if (archivedForumPost) {
+        const removed = await queries.communityMessageTag.removeMessageTagsBatch(db, {
+          messageId: archivedForumPost.opener.id,
+          threadId: target.channelId,
+          tags: [FORUM_ARCHIVE_TAG],
+        })
+        if (removed.changed) {
+          autoUnarchivedTags = removed.tags.sort()
+        }
+      }
+      return null
+    },
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
@@ -520,7 +541,7 @@ export async function handleHumanSend(
     return Response.json({ error: result.error }, { status: result.status })
   }
   const prefetchedLocalBots = await localBotsPromise
-  const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, resolvedChannel, {
+  const localWakePrefetch = buildLocalWakePrefetch(prefetchedLocalBots, effectiveResolvedChannel, {
     message: result.row,
     attentionIds: result.attentionIds,
     dmOtherUserId: target.kind === "dm" ? target.otherUserId : undefined,
@@ -563,7 +584,32 @@ export async function handleHumanSend(
     confirmationProfileScope,
     collectConfirmationProfiles(result.deduped, result.authorResourceProfile, mapped),
   )
-  await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, result.broadcast)
+  const unarchiveBroadcast =
+    autoUnarchivedTags && archivedForumPost && !result.deduped
+      ? async () => {
+          try {
+            await fanOutToChannel(deps, archivedForumPost.parent.id, {
+              type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+              parentChannelId: archivedForumPost.parent.id,
+              channelId: target.channelId,
+              changes: { tags: autoUnarchivedTags!, archived: false },
+            })
+          } catch (err) {
+            log.error("human_auto_unarchive_broadcast_failed", {
+              channelId: target.channelId,
+              err: String(err),
+            })
+          }
+        }
+      : undefined
+  const combinedBroadcast =
+    unarchiveBroadcast || result.broadcast
+      ? async () => {
+          if (unarchiveBroadcast) await unarchiveBroadcast()
+          if (result.broadcast) await result.broadcast()
+        }
+      : undefined
+  await scheduleDeferredBroadcast(deps.executionCtx, result.row.id, combinedBroadcast)
   return response
 }
 

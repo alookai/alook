@@ -453,6 +453,89 @@ describe("Bot thread & channel alignment invariants", () => {
     })
     expect(sendRes.status).toBe(200)
     await expect(sendRes.json()).resolves.toMatchObject({ state: "sent" })
+    // Bot sends must NOT auto-unarchive the forum post.
+    const chAfterBot = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfterBot.archived).toBe(1)
+  })
+
+  it("auto-unarchives archived forum post on human reply (including non-author member), broadcasts CHILD_CHANNEL_UPDATE, and delivers to bot on inbox pull", async () => {
+    // Tag opener msg-fpost-2 as archived + roadmap (alice is the author; bob is a non-author member).
+    h.sqlite
+      .prepare("INSERT OR IGNORE INTO community_message_tag (id, message_id, channel_id, tag) VALUES ('tag-fpost-2-arch', 'msg-fpost-2', ?, 'archived')")
+      .run(h.ids.forumChannelId)
+    h.sqlite
+      .prepare("INSERT OR IGNORE INTO community_message_tag (id, message_id, channel_id, tag) VALUES ('tag-fpost-2-road', 'msg-fpost-2', ?, 'roadmap')")
+      .run(h.ids.forumChannelId)
+    await queries.communityThread.addThreadParticipant(h.db, {
+      threadChannelId: h.ids.forumArchivedPostId,
+      userId: "bot-rw",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: false,
+    })
+
+    // Sanity: non-forum archived channel still rejects human sends with 403.
+    h.sqlite
+      .prepare("UPDATE community_channel SET archived = 1 WHERE id = ?")
+      .run(h.ids.sideThreadId)
+    const archivedSideRes = await h.callApi(`/api/community/channels/${h.ids.sideThreadId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "Blocked on non-forum archived thread" }),
+    })
+    expect(archivedSideRes.status).toBe(403)
+
+    h.resetCounters()
+
+    // Non-author human (bob) replies in the archived forum post -> succeeds & auto-unarchives!
+    const humanRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "Reopening with a follow-up question for bot" }),
+    })
+    expect(humanRes.status).toBe(201)
+    await h.flushWaitUntil()
+
+    // 1. DB archived flag cleared and 'archived' tag removed while keeping 'roadmap'.
+    const chAfterHuman = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfterHuman.archived).toBe(0)
+    const remainingTags = (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+    expect(remainingTags).toEqual(["roadmap"])
+
+    // 2. WS CHILD_CHANNEL_UPDATE broadcast sent to parent forum with archived: false & updated tags.
+    const unarchiveBroadcast = h.counters.wsDoRpcs.find((rpc) => {
+      const serialized = JSON.stringify(rpc.body)
+      return (
+        serialized.includes("community:channel.child_update")
+        && serialized.includes(h.ids.forumArchivedPostId)
+        && serialized.includes('"archived":false')
+      )
+    })
+    expect(unarchiveBroadcast).toBeDefined()
+    expect(JSON.stringify(unarchiveBroadcast?.body)).toContain('"tags":["roadmap"]')
+
+    // 3. Participating bot cursor has_unread=1 and inbox pull immediately delivers bob's reply!
+    expect(getCursor("bot-rw", h.ids.forumArchivedPostId)?.has_unread).toBe(1)
+    const pullRes = await pullBot(h.tokens.botRwBearer)
+    expect(pullRes.status).toBe(200)
+    const pulled = ((await pullRes.json()) as {
+      messages: Array<{ channel: string; content?: { text?: string } }>
+    }).messages
+    expect(
+      pulled.some(
+        (m) =>
+          m.channel === "/Kernel#0001/ideas/#2"
+          && m.content?.text === "Reopening with a follow-up question for bot",
+      ),
+    ).toBe(true)
   })
 
   it("retries once cleanly on 409 seq_conflict caused by a concurrent non-deliverable write (system msg & forum mentions-only)", async () => {

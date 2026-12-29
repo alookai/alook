@@ -632,8 +632,26 @@ export const botsTasksRoutes = new Hono<AppEnv>()
       replyPreviewById,
     ))
     const replyChannelId = channel.type === "forum" ? threadChannelId : sourceMessage.channelId
+    const isArchivedForumPostTarget =
+      access.value.surface === "channel"
+      && (
+        (
+          channel.type === "forum"
+          && !channel.archived
+          && replyChannelId === threadChannelId
+          && Boolean(detailData.threadArchived)
+        )
+        || (
+          channel.type === "thread"
+          && Boolean(channel.archived)
+          && Boolean(channel.parentMessageId)
+          && access.value.parentChannel?.type === "forum"
+          && !access.value.parentChannel.archived
+        )
+      )
     const replyTargetArchived =
-      Boolean(channel.archived) || (replyChannelId === threadChannelId && detailData.threadArchived)
+      !isArchivedForumPostTarget
+      && (Boolean(channel.archived) || (replyChannelId === threadChannelId && detailData.threadArchived))
 
     return c.json({
       task,
