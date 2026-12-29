@@ -903,6 +903,7 @@ export async function findActorKnownUsersByHandles(
 export {
   canBotReadWakeScope,
   canBotsReadWakeScope,
+  cleanupTightenedServerBotPreferences,
   findRestrictedBotsForPrivateChannelAdd,
   findUnattendedPrivateChannelBotIds,
   getBotCoMemberAudienceSplit,

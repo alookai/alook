@@ -63,7 +63,7 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
         throw new Error("Daemon manager not ready for external IM delivery");
       }
       const botSync = deps.getBotSync();
-      if (!botSync.hasBot(botId)) {
+      if (!botSync.getBot(botId)?.runtime) {
         await botSync.refreshBotCache();
       }
       const botMeta = botSync.getBot(botId);

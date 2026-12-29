@@ -349,6 +349,22 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     }
   }
 
+  async function hydrateAddedBot(botId: string, addedEpoch: number): Promise<void> {
+    if (deps.isStopping() || inFlightBotCacheRefresh) return;
+    const bots = await listMyBotsHttp();
+    if (deps.isStopping() || botMutationEpochs.get(botId) !== addedEpoch) return;
+    const matched = bots.find((bot) => bot.id === botId);
+    const current = botsById.get(botId);
+    if (!matched || !current) return;
+    botsById.set(botId, {
+      ...current,
+      runtime: matched.runtime,
+      modelName: matched.modelName,
+      reasoningEffort: matched.reasoningEffort,
+      runtimeConfigRevision: matched.runtimeConfigRevision,
+    });
+  }
+
   async function coldStartWarmup(): Promise<boolean> {
     const start = Date.now();
     let attempt = 0;
@@ -457,8 +473,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     const manager = deps.getManager();
     const channel = deps.getChannel();
     switch (cmd.type) {
-      case "bot:added":
-        botMutationEpochs.set(cmd.botId, (botMutationEpochs.get(cmd.botId) ?? 0) + 1);
+      case "bot:added": {
+        const addedEpoch = (botMutationEpochs.get(cmd.botId) ?? 0) + 1;
+        botMutationEpochs.set(cmd.botId, addedEpoch);
         botsById.set(cmd.botId, {
           name: cmd.name,
           discriminator: cmd.discriminator,
@@ -469,7 +486,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         restorePendingIdleResetEvents(cmd.botId);
         deps.onBotsReady?.([cmd.botId]);
         log.debug("bot:added", { botId: cmd.botId, name: cmd.name });
+        void hydrateAddedBot(cmd.botId, addedEpoch).catch(() => {});
         break;
+      }
       case "bot:updated": {
         const prev = botsById.get(cmd.botId);
         botsById.set(cmd.botId, {

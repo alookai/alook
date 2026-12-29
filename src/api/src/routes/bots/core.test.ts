@@ -53,6 +53,8 @@ const q = vi.hoisted(() => ({
     ensureNewSiblingBotFriendships: vi.fn(),
     getFriendUserIds: vi.fn(),
     listDirectPresencePeersForUsers: vi.fn(),
+    listActiveFriendshipsForBot: vi.fn(),
+    buildCancelledCardBroadcastsForFriendships: vi.fn(),
   },
   communityGroupDm: { listGroupDmChannelIdsForUser: vi.fn() },
   communityDm: {
@@ -320,6 +322,8 @@ describe("community bots core routes", () => {
     q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValue(["peer-1"])
     q.communityFriendship.getFriendUserIds.mockResolvedValue([])
     q.communityFriendship.listDirectPresencePeersForUsers.mockResolvedValue(new Map())
+    q.communityFriendship.listActiveFriendshipsForBot.mockResolvedValue([])
+    q.communityFriendship.buildCancelledCardBroadcastsForFriendships.mockResolvedValue([])
     q.communityGroupDm.listGroupDmChannelIdsForUser.mockResolvedValue([])
     q.communityBot.listBotScheduleEventIds.mockResolvedValue([])
     q.communityDm.listDmPeerUserIds.mockResolvedValue([])

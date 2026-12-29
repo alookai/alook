@@ -1254,13 +1254,16 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       state: "idle",
     })
 
-    // D1 batch succeeded, but Room DO broadcast failed -> bot MUST stay latched for retry.
+    // D1 batch succeeded, but Room DO broadcast failed -> bot's exact newer D1 status
+    // ("💤", "Idle") MUST stay latched in pendingStatusUpdates for alarm retry.
     expect(store.get("machine_pending_sync")).toEqual({
-      clearedStatusBotIds: ["bot-bcast-fail"],
+      pendingStatusUpdates: {
+        "bot-bcast-fail": { statusEmoji: "💤", statusText: "Idle" },
+      },
     })
 
     // A second same-state agent_activity frame (no-op profile write because cached/D1 status is
-    // already Idle) MUST NOT prematurely clear pendingClearedStatusBotIds before alarm retries.
+    // already Idle) MUST NOT prematurely clear pendingStatusUpdates before alarm retries.
     mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
     await sendWsJson(durable, ws, {
       type: "agent_activity",
@@ -1268,10 +1271,12 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       state: "idle",
     })
     expect(store.get("machine_pending_sync")).toEqual({
-      clearedStatusBotIds: ["bot-bcast-fail"],
+      pendingStatusUpdates: {
+        "bot-bcast-fail": { statusEmoji: "💤", statusText: "Idle" },
+      },
     })
 
-    // Once broadcast recovers, the next alarm retries and clears machine_pending_sync.
+    // Once broadcast recovers, the next alarm retries the persisted Idle status and clears machine_pending_sync.
     mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
     mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
       machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T18:30:30.000Z" },
@@ -1285,13 +1290,163 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       userId?: string
       statusEmoji?: string | null
       statusText?: string | null
+      isBot?: boolean
     }>()).filter((b) => b.type === "community:status.update")
     expect(retryUpdates).toContainEqual(expect.objectContaining({
       type: "community:status.update",
       userId: "bot-bcast-fail",
-      statusEmoji: null,
-      statusText: null,
+      statusEmoji: "💤",
+      statusText: "Idle",
+      isBot: true,
     }))
     expect(store.has("machine_pending_sync")).toBe(false)
+  })
+
+  it("retries failed stopping/reconcile STATUS_UPDATE on alarm, clears on newer running broadcast or ready runningAgents, and bounds map size", async () => {
+    vi.useFakeTimers()
+    const startMs = Date.UTC(2026, 11, 28, 19, 0, 0)
+    vi.setSystemTime(startMs)
+    const { durable, store, ws, setLiveSockets } = setupReadyRace("hash-pending-status", true)
+    ws.serializeAttachment({
+      ...(ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+    mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
+    mockListVisibleServerIdsForBot.mockResolvedValue(["srv_1"])
+    setLiveSockets([ws])
+
+    // 1. agent_activity(stopping) fails broadcast -> persists Idle in pendingStatusUpdates.
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      if (new URL(req.url).pathname === "/owned-bot-runtime") {
+        return new Response(JSON.stringify({ sent: 1 }), { status: 200 })
+      }
+      return new Response("room unavailable", { status: 503 })
+    })
+    await sendWsJson(durable, ws, {
+      type: "agent_activity",
+      agentId: "bot-stop-fail",
+      state: "stopping",
+    })
+    expect(store.get("machine_pending_sync")).toEqual({
+      pendingStatusUpdates: {
+        "bot-stop-fail": { statusEmoji: "💤", statusText: "Idle" },
+      },
+    })
+
+    // 2. Newer agent_activity(running) succeeds broadcast -> clears pending Idle so alarm won't overwrite Working.
+    mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+    await sendWsJson(durable, ws, {
+      type: "agent_activity",
+      agentId: "bot-stop-fail",
+      state: "running",
+    })
+    expect(store.has("machine_pending_sync")).toBe(false)
+
+    // 3. machine-ready reconcile fails STATUS_UPDATE broadcast -> persists pendingStatusUpdates -> alarm retries.
+    mockUpsertMachineByMachineId.mockResolvedValue(raceReadyResult())
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([
+      { botUserId: "bot-reconcile", statusEmoji: "💤", statusText: "Idle" },
+    ])
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const path = new URL(req.url).pathname
+      if (path === "/room/server-broadcast" || path === "/community-broadcast" || path === "/community-broadcast-batch") {
+        return new Response("room down", { status: 503 })
+      }
+      return new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 })
+    })
+    await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+    expect((store.get("machine_pending_sync") as Record<string, unknown>)?.pendingStatusUpdates).toEqual({
+      "bot-reconcile": { statusEmoji: "💤", statusText: "Idle" },
+    })
+
+    // 3b. Ready frame reporting bot-reconcile as running drops its stale pending Idle update.
+    await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: ["bot-reconcile"] }))
+    expect((store.get("machine_pending_sync") as Record<string, unknown>)?.pendingStatusUpdates).toBeUndefined()
+
+    // 3c. Re-trigger failed reconcile broadcast and verify heartbeat alarm retries & clears it.
+    mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([
+      { botUserId: "bot-reconcile-2", statusEmoji: "💤", statusText: "Idle" },
+    ])
+    await sendWsJson(durable, ws, makeReadyFrame({ runningAgents: [] }))
+    expect((store.get("machine_pending_sync") as Record<string, unknown>)?.pendingStatusUpdates).toEqual({
+      "bot-reconcile-2": { statusEmoji: "💤", statusText: "Idle" },
+    })
+
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }))
+    mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+      machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T19:00:30.000Z" },
+      priorStatus: "online",
+    }))
+    mockStubFetch.mockClear()
+    await durable.alarm()
+    const alarmBodies = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+      isBot?: boolean
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(alarmBodies).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-reconcile-2",
+      statusEmoji: "💤",
+      statusText: "Idle",
+      isBot: true,
+    }))
+    expect(store.has("machine_pending_sync")).toBe(false)
+
+    // 4. Persisted pendingStatusUpdates survives DO eviction / cold hydration and retries on alarm.
+    const cold = setupReadyRace("hash-cold-pending-status", true)
+    cold.ws.serializeAttachment({
+      ...(cold.ws.deserializeAttachment() as Record<string, unknown>),
+      controlHeartbeat: true,
+      lastHeartbeatAckAt: startMs,
+    })
+    cold.store.set("machine_pending_sync", {
+      pendingStatusUpdates: {
+        "bot-cold-hydrated": { statusEmoji: "💤", statusText: "Idle" },
+        "": { statusEmoji: null, statusText: null },
+      },
+    })
+    cold.setLiveSockets([cold.ws])
+    mockStubFetch.mockResolvedValue(new Response(JSON.stringify({ sent: 1, ok: true }), { status: 200 }))
+    mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
+      machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T19:01:00.000Z" },
+      priorStatus: "online",
+    }))
+    mockStubFetch.mockClear()
+    await cold.durable.alarm()
+    const coldBodies = (await readStubFetchBodies<{
+      type?: string
+      userId?: string
+      statusEmoji?: string | null
+      statusText?: string | null
+      isBot?: boolean
+    }>()).filter((b) => b.type === "community:status.update")
+    expect(coldBodies).toContainEqual(expect.objectContaining({
+      type: "community:status.update",
+      userId: "bot-cold-hydrated",
+      statusEmoji: "💤",
+      statusText: "Idle",
+      isBot: true,
+    }))
+    expect(cold.store.has("machine_pending_sync")).toBe(false)
+
+    // 5. setPendingStatusUpdate bounds pendingStatusUpdates at MAX_PENDING_CLEARED_STATUS_BOT_IDS (64).
+    const {
+      createMachineRuntimeSyncState,
+      MAX_PENDING_CLEARED_STATUS_BOT_IDS,
+      setPendingStatusUpdate,
+    } = await import("./internal")
+    const bounded = createMachineRuntimeSyncState()
+    for (let i = 0; i < MAX_PENDING_CLEARED_STATUS_BOT_IDS + 4; i += 1) {
+      setPendingStatusUpdate(bounded, `bot-${i}`, { statusEmoji: "💤", statusText: "Idle" })
+    }
+    expect(bounded.pendingStatusUpdates.size).toBe(MAX_PENDING_CLEARED_STATUS_BOT_IDS)
+    expect(bounded.pendingStatusUpdates.has("bot-0")).toBe(false)
+    expect(bounded.pendingStatusUpdates.has(`bot-${MAX_PENDING_CLEARED_STATUS_BOT_IDS + 3}`)).toBe(true)
   })
 })

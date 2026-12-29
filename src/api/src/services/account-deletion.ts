@@ -117,7 +117,6 @@ interface AccountDeletionPreFanout {
   bots: Array<{
     botId: string
     snapshot: BotSoftDeleteSnapshot
-    priorFriendPeers: string[]
   }>
 }
 
@@ -140,12 +139,12 @@ async function snapshotPreDeletionFanout(
       const peerSnap = peersByUser.get(botId)
       return {
         botId,
-        priorFriendPeers: peerSnap?.friendIds ?? [],
         snapshot: {
           priorMemberships: serversByUser.get(botId) ?? [],
           priorFollows: [],
           priorGroupDmChannelIds: groupDmsByUser.get(botId) ?? [],
           priorDirectPeers: peerSnap?.allPeerIds ?? [],
+          priorFriendPeers: peerSnap?.friendIds ?? [],
           priorScheduleEventIds: [],
         },
       }
@@ -238,6 +237,9 @@ function scheduleAfterCommit(
       ...bot.snapshot,
       priorMemberships: [],
       priorDirectPeers: bot.snapshot.priorDirectPeers.filter((uid) => !deletedIdentityIds.has(uid)),
+      priorFriendPeers: (bot.snapshot.priorFriendPeers ?? []).filter(
+        (uid) => !deletedIdentityIds.has(uid),
+      ),
     }
     botFanoutTasks.push(
       ...buildBotSoftDeleteFanoutTasks(fanoutDeps, {
@@ -247,17 +249,6 @@ function scheduleAfterCommit(
         skipOwnerDeliveries: true,
       }),
     )
-    const friendPeers = bot.priorFriendPeers.filter((uid) => !deletedIdentityIds.has(uid))
-    if (friendPeers.length > 0) {
-      botFanoutTasks.push(() =>
-        fanOutToUsers(broadcastDeps, friendPeers, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: bot.botId,
-          statusEmoji: null,
-          statusText: null,
-        }),
-      )
-    }
   }
   const serverFanoutTasks: Array<() => Promise<unknown>> = [
     ...snapshot.ownedServers.map(

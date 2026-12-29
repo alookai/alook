@@ -1,6 +1,7 @@
 import {
   createLogger,
   mapWithConcurrency,
+  projectStatusUpdateEvent,
   WS_EVENTS,
   type OwnedBotRuntimeEntry,
 } from "@alook/shared"
@@ -309,6 +310,9 @@ export interface BotSoftDeleteSnapshot {
   priorFollows: Array<{ channelId: string; serverId: string | null }>
   priorGroupDmChannelIds: string[]
   priorDirectPeers: string[]
+  priorFriendPeers?: string[]
+  priorFriendships?: queries.communityFriendship.BotSoftDeleteFriendshipRow[]
+  pendingCardCancelBroadcasts?: queries.communityFriendship.FriendshipBroadcast[]
   priorScheduleEventIds: string[]
 }
 
@@ -322,16 +326,27 @@ export async function snapshotBotSoftDeleteTargets(
     priorFollows,
     priorGroupDmChannelIds,
     directPeersByUser,
+    priorFriendships,
     priorScheduleEventIds,
   ] = await Promise.all([
     queries.communityBot.listBotServerMemberships(db, botId, ownerId),
     queries.communityBot.listBotChannelFollowTargets(db, botId, ownerId),
     queries.communityGroupDm.listGroupDmChannelIdsForUser(db, botId),
     queries.communityFriendship.listDirectPresencePeersForUsers(db, [botId]),
+    queries.communityFriendship.listActiveFriendshipsForBot(db, botId),
     queries.communityBot.listBotScheduleEventIds(db, botId, ownerId),
   ])
-  const directPeerIds = directPeersByUser.get(botId)?.allPeerIds ?? []
+  const pendingCardCancelBroadcasts =
+    await queries.communityFriendship.buildCancelledCardBroadcastsForFriendships(
+      db,
+      priorFriendships,
+    )
+  const peerSnap = directPeersByUser.get(botId)
+  const directPeerIds = peerSnap?.allPeerIds ?? []
   const priorDirectPeers = [...new Set([...directPeerIds, ownerId])].filter(
+    (uid) => uid !== botId,
+  )
+  const priorFriendPeers = [...new Set(peerSnap?.friendIds ?? [])].filter(
     (uid) => uid !== botId,
   )
   return {
@@ -339,6 +354,9 @@ export async function snapshotBotSoftDeleteTargets(
     priorFollows,
     priorGroupDmChannelIds,
     priorDirectPeers,
+    priorFriendPeers,
+    priorFriendships,
+    pendingCardCancelBroadcasts,
     priorScheduleEventIds,
   }
 }
@@ -374,8 +392,48 @@ export function buildBotSoftDeleteFanoutTasks(
           },
         })),
       ]
+  const friendshipDeliveries: ApiCommunityUserDelivery[] = []
+  const seenFriendRemove = new Set<string>()
+  const pushFriendRemove = (targetUserId: string, friendshipId: string) => {
+    if (!targetUserId || targetUserId === botId) return
+    if (skipOwnerDeliveries && targetUserId === ownerId) return
+    const key = `${targetUserId}:${friendshipId}`
+    if (seenFriendRemove.has(key)) return
+    seenFriendRemove.add(key)
+    friendshipDeliveries.push({
+      userId: targetUserId,
+      event: { type: WS_EVENTS.FRIEND_REMOVE, friendshipId },
+    })
+  }
+  for (const friendship of snapshot.priorFriendships ?? []) {
+    pushFriendRemove(friendship.peerUserId, friendship.id)
+    if (
+      friendship.peerIsBot
+      && friendship.peerOwnerUserId
+      && friendship.peerOwnerUserId !== friendship.peerUserId
+    ) {
+      pushFriendRemove(friendship.peerOwnerUserId, friendship.id)
+    }
+    if (friendship.status === "pending" && friendship.requesterId === botId) {
+      pushFriendRemove(ownerId, friendship.id)
+    }
+  }
+  for (const broadcast of snapshot.pendingCardCancelBroadcasts ?? []) {
+    if (broadcast.userId === botId) continue
+    if (skipOwnerDeliveries && broadcast.userId === ownerId) continue
+    friendshipDeliveries.push(broadcast)
+  }
+  const statusRecipients = [
+    ...new Set([
+      ...(snapshot.priorFriendPeers ?? []),
+      ...(skipOwnerDeliveries ? [] : [ownerId]),
+    ]),
+  ].filter((uid) => uid !== botId && (!skipOwnerDeliveries || uid !== ownerId))
   const tasks: Array<() => Promise<unknown>> = [
     ...(ownerDeliveries.length > 0 ? [() => broadcastDeliveriesSafe(deps, ownerDeliveries)] : []),
+    ...(friendshipDeliveries.length > 0
+      ? [() => broadcastDeliveriesSafe(deps, friendshipDeliveries)]
+      : []),
     ...(snapshot.priorScheduleEventIds.length > 0
       ? [
           () =>
@@ -423,6 +481,20 @@ export function buildBotSoftDeleteFanoutTasks(
         userId: botId,
         online: false,
       }),
+    )
+  }
+  if (statusRecipients.length > 0) {
+    tasks.push(() =>
+      fanOutToUsers(
+        deps,
+        statusRecipients,
+        projectStatusUpdateEvent({
+          userId: botId,
+          statusEmoji: null,
+          statusText: null,
+          revealBot: true,
+        }),
+      ),
     )
   }
   return tasks

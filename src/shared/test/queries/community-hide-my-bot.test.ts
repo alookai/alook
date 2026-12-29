@@ -580,4 +580,120 @@ describe("hide my bots D1 queries & security invariants", () => {
 
     sqlite.close()
   })
+
+  it("listServerBotPresenceAndStatuses reveals owner's own hidden active bot only when viewerId matches owner", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const forUnscoped = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_hidden")
+    expect(forUnscoped.visibleBotUserIds).not.toContain("bot_a1")
+    expect(forUnscoped.botStatuses).toEqual([])
+
+    const forStranger = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_hidden", "stranger_u")
+    expect(forStranger.visibleBotUserIds).not.toContain("bot_a1")
+    expect(forStranger.botStatuses).toEqual([])
+
+    const forOwner = await machineQueries.listServerBotPresenceAndStatuses(db, "srv_hidden", "owner_a")
+    expect(forOwner.visibleBotUserIds).toContain("bot_a1")
+    expect(forOwner.visibleBotUserIds).not.toContain("bot_b1")
+    expect(forOwner.botStatuses).toEqual([
+      { userId: "bot_a1", statusEmoji: "⚡", statusText: "Working on it" },
+    ])
+
+    sqlite.close()
+  })
+
+  it("cleanupTightenedServerBotPreferences clears follows, marks, tasks, notify, cursors, and pins on newly unreadable channels", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+    const nowIso = "2026-12-28T00:00:00.000Z"
+    sqlite.exec(`
+      INSERT INTO community_category (id, server_id, name, position, private) VALUES
+        ('cat_priv', 'srv_hidden', 'Secret', 1, 1);
+      INSERT INTO community_channel (
+        id, server_id, category_id, name, type, position, creator_id, bot_default_permission, created_at
+      ) VALUES
+        ('ch_none', 'srv_hidden', NULL, 'humans-only', 'text', 1, 'admin_u', 'none', '${nowIso}'),
+        ('ch_none_th', 'srv_hidden', NULL, 'thread-1', 'thread', 0, 'admin_u', 'write', '${nowIso}'),
+        ('ch_priv_unattended', 'srv_hidden', 'cat_priv', 'secret-room', 'text', 2, 'admin_u', 'write', '${nowIso}'),
+        ('ch_priv_with_owner', 'srv_hidden', 'cat_priv', 'owner-room', 'text', 3, 'admin_u', 'write', '${nowIso}'),
+        ('ch_open_read', 'srv_hidden', NULL, 'open-room', 'text', 4, 'admin_u', 'write', '${nowIso}');
+      UPDATE community_channel SET parent_channel_id = 'ch_none' WHERE id = 'ch_none_th';
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_priv_bot', 'ch_priv_unattended', 'bot_a1', 'access', '${nowIso}'),
+        ('cm_priv2_bot', 'ch_priv_with_owner', 'bot_a1', 'access', '${nowIso}'),
+        ('cm_priv2_own', 'ch_priv_with_owner', 'owner_a', 'access', '${nowIso}'),
+        ('cm_none_th_n', 'ch_none_th', 'bot_a1', 'notify', '${nowIso}');
+      INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+        ('msg_none', 'ch_none', 'admin_u', 'hi', 1, '${nowIso}'),
+        ('msg_priv', 'ch_priv_unattended', 'admin_u', 'sec', 1, '${nowIso}'),
+        ('msg_priv2', 'ch_priv_with_owner', 'admin_u', 'ok', 1, '${nowIso}'),
+        ('msg_open', 'ch_open_read', 'admin_u', 'open', 1, '${nowIso}');
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at) VALUES
+        ('bot_a1', 'ch_none', 'srv_hidden', '${nowIso}', '${nowIso}'),
+        ('bot_a1', 'ch_priv_unattended', 'srv_hidden', '${nowIso}', '${nowIso}'),
+        ('bot_a1', 'ch_priv_with_owner', 'srv_hidden', '${nowIso}', '${nowIso}'),
+        ('bot_a1', 'ch_open_read', 'srv_hidden', '${nowIso}', '${nowIso}');
+      INSERT INTO community_message_mark (id, user_id, message_id, channel_id, created_at, updated_at) VALUES
+        ('mk_none', 'bot_a1', 'msg_none', 'ch_none', '${nowIso}', '${nowIso}'),
+        ('mk_priv', 'bot_a1', 'msg_priv', 'ch_priv_unattended', '${nowIso}', '${nowIso}'),
+        ('mk_priv2', 'bot_a1', 'msg_priv2', 'ch_priv_with_owner', '${nowIso}', '${nowIso}'),
+        ('mk_open', 'bot_a1', 'msg_open', 'ch_open_read', '${nowIso}', '${nowIso}');
+      INSERT INTO account_channel_cursor (account_id, channel_id, participating, floor_seq, read_seq, has_unread, updated_rev) VALUES
+        ('bot_a1', 'ch_none_th', 1, 0, 1, 0, 1);
+      INSERT INTO community_channel_pin (channel_id, user_id, pinned_at) VALUES
+        ('ch_none_th', 'bot_a1', '${nowIso}');
+    `)
+
+    // Tighten hideMyBots 1->0 AND allowBotInPrivateWithoutOwner 1->0 for bot_a1.
+    await memberQueries.setServerBotPreferences(db, {
+      serverId: "srv_hidden",
+      userId: "owner_a",
+      botId: "bot_a1",
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: false,
+    })
+
+    const dropped = await memberQueries.cleanupTightenedServerBotPreferences(
+      db,
+      "srv_hidden",
+      ["bot_a1"],
+    )
+    expect(dropped.removedFollows.map((f) => f.channelId).sort()).toEqual([
+      "ch_none",
+      "ch_priv_unattended",
+    ])
+    expect(dropped.removedMarks.map((m) => m.messageId).sort()).toEqual([
+      "msg_none",
+      "msg_priv",
+    ])
+
+    // Readable channels (ch_hidden, ch_dm, ch_open_read, ch_priv_with_owner) stay intact.
+    const remainingFollows = sqlite
+      .prepare("SELECT channel_id FROM community_bot_channel_follow WHERE bot_id = 'bot_a1' ORDER BY channel_id")
+      .all() as Array<{ channel_id: string }>
+    expect(remainingFollows.map((r) => r.channel_id)).toEqual([
+      "ch_dm",
+      "ch_hidden",
+      "ch_open_read",
+      "ch_priv_with_owner",
+    ])
+
+    const remainingNotify = sqlite
+      .prepare("SELECT id FROM community_channel_member WHERE channel_id = 'ch_none_th' AND user_id = 'bot_a1' AND relation = 'notify'")
+      .all()
+    expect(remainingNotify).toEqual([])
+
+    const cursor = sqlite
+      .prepare("SELECT participating FROM account_channel_cursor WHERE account_id = 'bot_a1' AND channel_id = 'ch_none_th'")
+      .get() as { participating: number }
+    expect(cursor.participating).toBe(0)
+
+    const remainingPins = sqlite
+      .prepare("SELECT channel_id FROM community_channel_pin WHERE user_id = 'bot_a1'")
+      .all()
+    expect(remainingPins).toEqual([])
+
+    sqlite.close()
+  })
 })

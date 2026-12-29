@@ -135,6 +135,7 @@ async function expectStatusBroadcast(
     schemaVersion: BUSINESS_SCHEMA_VERSION,
     type: "community:status.update",
     userId: botId,
+    isBot: true,
     ...profile,
   })
 }

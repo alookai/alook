@@ -217,6 +217,7 @@ describe("executeAccountDeletion post-commit fanout", () => {
         userId: "bot_del",
         statusEmoji: null,
         statusText: null,
+        isBot: true,
       }),
     })
     expect(

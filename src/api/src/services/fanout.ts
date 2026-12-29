@@ -2,6 +2,7 @@ import {
   canonicalCommunityUserImage,
   createLogger,
   projectSplitBotProfileEvents,
+  projectStatusUpdateEvent,
   runBoundedTasks,
   WS_EVENTS,
   type CommunityBotFollowUpdate,
@@ -325,12 +326,15 @@ export async function splitBotProfileAudience(
   botId: string,
   ownerUserId: string | null,
 ): Promise<{ visible: string[]; hiddenOnly: string[] }> {
-  const [coMemberSplit, friends, groupDmPeers] = await Promise.all([
+  const [coMemberSplit, friends, dmPeers, groupDmPeers] = await Promise.all([
     withD1Retry(() => queries.communityMember.getBotCoMemberAudienceSplit(db, botId), {
       route: "fanout:bot-co-members-split",
     }),
     withD1Retry(() => queries.communityFriendship.getFriendUserIds(db, botId), {
       route: "fanout:friends",
+    }),
+    withD1Retry(() => queries.communityDm.listDmPeerUserIds(db, botId), {
+      route: "fanout:dm-peers",
     }),
     withD1Retry(() => queries.communityDm.listGroupDmPeerUserIds(db, botId), {
       route: "fanout:group-dm-peers",
@@ -343,7 +347,7 @@ export async function splitBotProfileAudience(
     ...(ownerUserId ? [ownerUserId] : []),
   ])
   const hiddenOnly = [
-    ...new Set([...coMemberSplit.hiddenOnlyCoMembers, ...groupDmPeers]),
+    ...new Set([...coMemberSplit.hiddenOnlyCoMembers, ...dmPeers, ...groupDmPeers]),
   ].filter((id) => !visibleSet.has(id))
   return { visible: [...visibleSet], hiddenOnly }
 }
@@ -394,12 +398,16 @@ export async function fanOutStatusUpdate(
     } else {
       audience = await getProfileAudience(deps.db, userId, ownerUserId)
     }
-    await broadcastToRecipients(deps, audience, {
-      type: WS_EVENTS.STATUS_UPDATE,
-      userId,
-      statusEmoji,
-      statusText,
-    })
+    await broadcastToRecipients(
+      deps,
+      audience,
+      projectStatusUpdateEvent({
+        userId,
+        statusEmoji,
+        statusText,
+        revealBot: Boolean(ownerUserId),
+      }),
+    )
   } catch (err) {
     log.warn("fanout_status_update_failed", { userId, err: String(err) })
   }

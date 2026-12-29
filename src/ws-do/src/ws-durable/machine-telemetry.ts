@@ -29,7 +29,9 @@ import { deliverBotErrorDmAlert, deliverBotMemoryUpdateDmMessage, recordBotHealt
 import {
   hydrateMachinePendingSync,
   persistMachinePendingSync,
+  setPendingStatusUpdate,
   type CommunityMachineIdentity,
+  type PendingBotStatusUpdate,
   type WsDurableContext,
 } from "./internal"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
@@ -245,6 +247,7 @@ export async function handleActivityFrame(
     isStaleAfterOffline() || isLifecycleInvalidated() || isForceClosed()
   let boundActivityBinding: { isActive: boolean } | null = null
   let shouldClearPendingStatus = false
+  let failedBroadcastStatus: PendingBotStatusUpdate | null = null
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
     agentId,
@@ -416,21 +419,42 @@ export async function handleActivityFrame(
         && !isAborted()
       ) {
         context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
-        shouldClearPendingStatus = await broadcastBotStatusUpdate(
-          context,
-          agentId,
-          { statusEmoji: preset.emoji, statusText: preset.text },
-          identity.userId,
-        )
+        const statusPayload: PendingBotStatusUpdate = {
+          statusEmoji: preset.emoji,
+          statusText: preset.text,
+        }
+        let broadcastOk = false
+        try {
+          broadcastOk = await broadcastBotStatusUpdate(
+            context,
+            agentId,
+            statusPayload,
+            identity.userId,
+          )
+        } catch {
+          broadcastOk = false
+        }
+        shouldClearPendingStatus = broadcastOk
+        if (!broadcastOk) failedBroadcastStatus = statusPayload
       }
     },
   })
   if ((boundActivityBinding as { isActive: boolean } | null)?.isActive && !isAborted()) {
-    if (shouldClearPendingStatus) {
+    if (shouldClearPendingStatus || failedBroadcastStatus !== null) {
       try {
         await hydrateMachinePendingSync(context)
-        if (!isAborted() && context.machineRuntimeSync?.pendingClearedStatusBotIds.delete(agentId)) {
-          await persistMachinePendingSync(context)
+        const sync = context.machineRuntimeSync
+        if (!isAborted() && sync) {
+          let changed = false
+          if (failedBroadcastStatus !== null) {
+            setPendingStatusUpdate(sync, agentId, failedBroadcastStatus)
+            changed = true
+          } else {
+            const removedCleared = sync.pendingClearedStatusBotIds.delete(agentId)
+            const removedStatus = sync.pendingStatusUpdates.delete(agentId)
+            changed = removedCleared || removedStatus
+          }
+          if (changed) await persistMachinePendingSync(context)
         }
       } catch (err) {
         context.log.warn("activity_pending_clear_sync_failed", {

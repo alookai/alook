@@ -6,6 +6,7 @@ import {
   enqueueMachineRuntimeTask,
   isMachineSocketOpen,
   persistMachinePendingSync,
+  setPendingStatusUpdate,
   type ConnectionState,
   type WsDurableContext,
 } from "./internal"
@@ -171,36 +172,59 @@ export async function flushPendingClearedStatuses(
   const sync = context.machineRuntimeSync
   const extraUpdates = opts.extraUpdates ?? []
   const extraIds = new Set(extraUpdates.map((entry) => entry.botUserId))
-  const pendingToBroadcast: string[] = []
+  const pendingToBroadcast: Array<{
+    botUserId: string
+    statusEmoji: string | null
+    statusText: string | null
+  }> = []
+  const pendingStatusIds = new Set<string>()
   let droppedAny = false
   if (sync) {
+    for (const [botId, status] of [...sync.pendingStatusUpdates.entries()]) {
+      if (opts.dropBotIds?.has(botId)) {
+        sync.pendingStatusUpdates.delete(botId)
+        droppedAny = true
+      } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
+        pendingStatusIds.add(botId)
+        pendingToBroadcast.push({
+          botUserId: botId,
+          statusEmoji: status.statusEmoji,
+          statusText: status.statusText,
+        })
+      }
+    }
     for (const botId of [...sync.pendingClearedStatusBotIds]) {
       if (opts.dropBotIds?.has(botId)) {
         sync.pendingClearedStatusBotIds.delete(botId)
         droppedAny = true
-      } else if (!opts.deferBotIds?.has(botId) && !extraIds.has(botId)) {
-        pendingToBroadcast.push(botId)
+      } else if (
+        !opts.deferBotIds?.has(botId)
+        && !extraIds.has(botId)
+        && !pendingStatusIds.has(botId)
+      ) {
+        pendingToBroadcast.push({
+          botUserId: botId,
+          statusEmoji: null,
+          statusText: null,
+        })
       }
     }
   } else if (opts.fallbackBotIds) {
     for (const botId of opts.fallbackBotIds) {
-      if (!extraIds.has(botId)) pendingToBroadcast.push(botId)
+      if (!extraIds.has(botId)) {
+        pendingToBroadcast.push({ botUserId: botId, statusEmoji: null, statusText: null })
+      }
     }
   }
-  const statusUpdates = [
-    ...extraUpdates,
-    ...pendingToBroadcast.map((botUserId) => ({
-      botUserId,
-      statusEmoji: null,
-      statusText: null,
-    })),
-  ]
+  const statusUpdates = [...extraUpdates, ...pendingToBroadcast]
   const nowMs = Date.now()
   for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
     context.telemetryCache?.updateBotProfileStatus(botUserId, statusEmoji, statusText, nowMs)
   }
-  for (const botUserId of pendingToBroadcast) {
-    context.telemetryCache?.invalidateAgent(botUserId)
+  for (const { botUserId } of pendingToBroadcast) {
+    if (!pendingStatusIds.has(botUserId)) {
+      context.telemetryCache?.invalidateAgent(botUserId)
+    }
   }
   let ok = true
   if (statusUpdates.length > 0 && opts.shouldContinue()) {
@@ -222,6 +246,12 @@ export async function flushPendingClearedStatuses(
     if (ok) {
       for (const { botUserId } of statusUpdates) {
         if (sync.pendingClearedStatusBotIds.delete(botUserId)) changed = true
+        if (sync.pendingStatusUpdates.delete(botUserId)) changed = true
+      }
+    } else if (extraUpdates.length > 0) {
+      for (const { botUserId, statusEmoji, statusText } of extraUpdates) {
+        setPendingStatusUpdate(sync, botUserId, { statusEmoji, statusText })
+        changed = true
       }
     }
     if (changed) await persistMachinePendingSync(context)
@@ -239,9 +269,15 @@ export async function flushPendingMachineOnlineSync(
   opts?: { serializeClearedStatusFlush?: boolean },
 ): Promise<boolean> {
   const sync = context.machineRuntimeSync
-  if (sync && sync.pendingClearedStatusBotIds.size > 0 && shouldContinue()) {
+  const hasPendingStatuses = Boolean(
+    sync && (sync.pendingClearedStatusBotIds.size > 0 || sync.pendingStatusUpdates.size > 0),
+  )
+  if (sync && hasPendingStatuses && shouldContinue()) {
     const flushCleared = async () => {
-      if (shouldContinue() && sync.pendingClearedStatusBotIds.size > 0) {
+      if (
+        shouldContinue()
+        && (sync.pendingClearedStatusBotIds.size > 0 || sync.pendingStatusUpdates.size > 0)
+      ) {
         await flushPendingClearedStatuses(context, userId, { shouldContinue })
       }
     }

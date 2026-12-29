@@ -150,6 +150,7 @@ export {
   projectPendingFriendCard,
   projectServerActorBadge,
   projectSplitBotProfileEvents,
+  projectStatusUpdateEvent,
   scopeForChannel,
   type ActorProjectionInput,
   type ActorVisibilityScope,

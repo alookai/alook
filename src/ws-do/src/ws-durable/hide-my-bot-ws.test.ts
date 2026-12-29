@@ -260,12 +260,14 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     expect(targetedDoNames.some((n) => n.includes("unfriended_dm_peer_u"))).toBe(false)
     expect(targetedDoNames.some((n) => n.includes("friend_u"))).toBe(true)
     expect(targetedDoNames.some((n) => n.includes("owner_u"))).toBe(true)
-    // P2-1: Outbound browser STATUS_UPDATE frames MUST strip literal `isBot`!
+    // Round 7 A-P0-2: visible-audience bot STATUS_UPDATE carries isBot: true (never ownerUserId)
+    // so Web/SDK reducers can fence off non-bot surfaces, while hidden servers/strangers get 0 frames.
     expect(sentPayloads.length).toBeGreaterThan(0)
-    expect(JSON.stringify(sentPayloads)).not.toContain('"isBot"')
+    expect(JSON.stringify(sentPayloads)).toContain('"isBot":true')
+    expect(JSON.stringify(sentPayloads)).not.toContain('"ownerUserId"')
   })
 
-  it("Maia R4 P1-1: bot owner receives live STATUS_UPDATE (with isBot and ownerUserId stripped) even with 0 visible servers and 0 friends", async () => {
+  it("Maia R4 P1-1: bot owner receives live STATUS_UPDATE (with isBot: true and ownerUserId stripped) even with 0 visible servers and 0 friends", async () => {
     const { durable, env } = createDO()
     mockListVisibleServerIdsForBot.mockResolvedValue([])
     mockGetFriendUserIds.mockResolvedValue([])
@@ -285,7 +287,7 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     expect(targetedDoNames.some((n) => n.includes("unfriended_dm_peer_u"))).toBe(false)
     expect(targetedDoNames.some((n) => n.includes("gdm_stranger_u"))).toBe(false)
     expect(sentPayloads.length).toBeGreaterThan(0)
-    expect(JSON.stringify(sentPayloads)).not.toContain('"isBot"')
+    expect(JSON.stringify(sentPayloads)).toContain('"isBot":true')
     expect(JSON.stringify(sentPayloads)).not.toContain('"ownerUserId"')
   })
 
@@ -384,15 +386,15 @@ describe("Hide My Bots WS-DO security regression suite", () => {
     expect(openServerCalls).toHaveLength(1)
     expect(JSON.parse(openServerCalls[0]!.body)).toEqual({
       events: [
-        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null },
-        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_2", statusEmoji: null, statusText: null },
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null, isBot: true },
+        { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_2", statusEmoji: null, statusText: null, isBot: true },
       ],
     })
     const only1ServerCalls = spy.dispatches.filter((d) => d.doName === "room:server:srv_only1")
     expect(only1ServerCalls).toHaveLength(1)
     expect(JSON.parse(only1ServerCalls[0]!.body)).toEqual({
       userId: "bot_1",
-      event: { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null },
+      event: { type: WS_EVENTS.STATUS_UPDATE, userId: "bot_1", statusEmoji: null, statusText: null, isBot: true },
     })
 
     // owner_u gets 1 /community-broadcast-batch for all 3 bots (including hidden bot_3); friend_shared gets 1 batch for bot_1 + bot_2 only

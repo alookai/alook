@@ -29,6 +29,7 @@ export interface ApiCommittedMessageCore {
   message: NonNullable<ApiCommittedMessageRow>
   channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
   channelIsPrivate?: boolean
+  parentChannelType?: string | null
   anchorCreatorId?: string | null
   attachments: Awaited<ReturnType<typeof queries.communityAttachment.listMessageAttachments>>
   clientNonce: Awaited<
@@ -51,6 +52,7 @@ export interface ApiCommittedMessageDispatchContext {
   channel?: ApiCommittedMessageCore["channel"]
   channelIsPrivate?: boolean
   parentChannel?: {
+    type?: string | null
     creatorId: string | null
     botDefaultPermission: string | null
   } | null
@@ -203,6 +205,19 @@ export async function loadCommittedMessageCore(
   let contentCandidates: string[]
   let largePublicOnlineUserIds: ReadonlySet<string> | null | undefined
   let participantCandidates: string[] | null
+  let parentChannelType: string | null | undefined = committed?.parentChannel?.type
+
+  const loadParentChannelTypeIfNeeded = (
+    ch: ApiCommittedMessageCore["channel"],
+  ): Promise<string | null | undefined> => {
+    if (parentChannelType !== undefined) return Promise.resolve(parentChannelType)
+    if (ch.serverId || ch.type !== "thread" || !ch.parentChannelId) {
+      return Promise.resolve(undefined)
+    }
+    return withD1Retry(() => queries.communityChannel.getChannel(db, ch.parentChannelId!), {
+      route: "message-dispatcher:parent-channel-type",
+    }).then((parent) => parent?.type ?? null)
+  }
 
   if (knownMessage && knownChannel) {
     message = knownMessage
@@ -217,21 +232,28 @@ export async function loadCommittedMessageCore(
         )
       : Promise.resolve(null)
     let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
-    ;[attentionTargets, attachments, clientNonce, resolvedRecipients, participantCandidates] =
-      await Promise.all([
-        attentionTargetsPromise,
-        attachmentsPromise,
-        clientNoncePromise,
-        resolveRecipients(db, channel, committed, env),
-        reachIsParticipantSet(channel.type)
-          ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-              db,
-              channel.id,
-              (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
-              channel,
-            )
-          : Promise.resolve(null),
-      ])
+    ;[
+      attentionTargets,
+      attachments,
+      clientNonce,
+      resolvedRecipients,
+      participantCandidates,
+      parentChannelType,
+    ] = await Promise.all([
+      attentionTargetsPromise,
+      attachmentsPromise,
+      clientNoncePromise,
+      resolveRecipients(db, channel, committed, env),
+      reachIsParticipantSet(channel.type)
+        ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+            db,
+            channel.id,
+            (phase, query) => withD1Retry(query, { route: RECIPIENT_RETRY_ROUTE[phase] }),
+            channel,
+          )
+        : Promise.resolve(null),
+      loadParentChannelTypeIfNeeded(channel),
+    ])
     contentCandidates = resolvedRecipients.userIds
     largePublicOnlineUserIds = resolvedRecipients.largePublicOnlineUserIds
   } else {
@@ -276,7 +298,7 @@ export async function loadCommittedMessageCore(
     }
     channel = loadedChannel
     let resolvedRecipients: { userIds: string[]; largePublicOnlineUserIds?: ReadonlySet<string> | null }
-    ;[resolvedRecipients, participantCandidates] = await Promise.all([
+    ;[resolvedRecipients, participantCandidates, parentChannelType] = await Promise.all([
       resolveRecipients(db, channel, committed, env),
       reachIsParticipantSet(channel.type)
         ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
@@ -286,6 +308,7 @@ export async function loadCommittedMessageCore(
             channel,
           )
         : Promise.resolve(null),
+      loadParentChannelTypeIfNeeded(channel),
     ])
     contentCandidates = resolvedRecipients.userIds
     largePublicOnlineUserIds = resolvedRecipients.largePublicOnlineUserIds
@@ -327,6 +350,7 @@ export async function loadCommittedMessageCore(
     message,
     channel,
     ...(committed?.channelIsPrivate !== undefined ? { channelIsPrivate: committed.channelIsPrivate } : {}),
+    ...(parentChannelType !== undefined ? { parentChannelType } : {}),
     anchorCreatorId: committed?.parentChannel?.creatorId ?? channel.creatorId,
     attachments,
     clientNonce,
@@ -608,6 +632,7 @@ export async function hydrateBrowserMessage(
   const requiredProfileIds = communityMessageProfileIds(allMessages)
   const profiles = await createActorEgress(db, "").projectCommittedMessageProfiles({
     channel,
+    ...(core.parentChannelType !== undefined ? { parentChannelType: core.parentChannelType } : {}),
     authorId: message.authorId,
     authorResourceProfile: core.authorResourceProfile,
     requiredProfileIds,

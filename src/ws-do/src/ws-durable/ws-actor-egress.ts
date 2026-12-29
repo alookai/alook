@@ -1,4 +1,9 @@
-import { assertNever, isValidCommunityUserTarget, WS_EVENTS, type CommunityWsEvent } from "@alook/shared"
+import {
+  assertNever,
+  isValidCommunityUserTarget,
+  projectStatusUpdateEvent,
+  type CommunityWsEvent,
+} from "@alook/shared"
 import { createDb, queries, withD1Retry } from "@alook/shared/db"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"
@@ -120,12 +125,12 @@ export async function broadcastBotStatusUpdates(
 
   for (const update of updates) {
     const { botUserId, status, ownerUserId } = update
-    const wirePayload: CommunityWsEvent = {
-      type: WS_EVENTS.STATUS_UPDATE,
+    const wirePayload: CommunityWsEvent = projectStatusUpdateEvent({
       userId: botUserId,
       statusEmoji: status.statusEmoji,
       statusText: status.statusText,
-    }
+      revealBot: true,
+    })
     for (const serverId of serversByBot.get(botUserId) ?? []) {
       const list = byServer.get(serverId)
       if (list) list.push({ userId: botUserId, event: wirePayload })

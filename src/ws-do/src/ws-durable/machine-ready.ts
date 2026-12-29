@@ -190,6 +190,7 @@ export async function handleReadyFrame(
           sync.pendingOnlinePresenceBroadcast
           || sync.pendingOwnedBotRuntimeSync
           || sync.pendingClearedStatusBotIds.size > 0
+          || sync.pendingStatusUpdates.size > 0
         )
         && await isReadyEpochStillLive(context, identity)
       ) {

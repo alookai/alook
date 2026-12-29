@@ -648,4 +648,194 @@ describe("block", () => {
       sqlite.close()
     }
   })
+
+  it("masks hidden bot avatar URLs and owner identity in J3 friend approval cards and snapshots active/cancelled bot friendships", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await db.insert(user).values([
+        {
+          id: "owner_a",
+          name: "OwnerA",
+          email: "ownera@example.test",
+          discriminator: "1001",
+          image: "/api/community/users/owner_a/avatar",
+          avatarVersion: 1,
+        },
+        {
+          id: "owner_b",
+          name: "SecretOwnerB",
+          email: "ownerb@example.test",
+          discriminator: "2002",
+          image: "/api/community/users/owner_b/avatar",
+          avatarVersion: 2,
+        },
+        {
+          id: "bot_a",
+          name: "BotA",
+          email: "bota@bots.alook.local",
+          discriminator: "3003",
+          isBot: true,
+          ownerUserId: "owner_a",
+          image: "/api/community/bots/bot_a/avatar",
+          avatarVersion: 4,
+        },
+        {
+          id: "bot_b",
+          name: "HiddenBotB",
+          email: "botb@bots.alook.local",
+          discriminator: "4004",
+          isBot: true,
+          ownerUserId: "owner_b",
+          image: "/api/community/bots/bot_b/avatar",
+          avatarVersion: 7,
+        },
+        {
+          id: "human_friend",
+          name: "HumanFriend",
+          email: "hf@example.test",
+          discriminator: "5005",
+        },
+      ]).run()
+
+      // Seed an accepted friendship for bot_a so listActiveFriendshipsForBot covers both accepted + pending.
+      await db.insert(communityFriendship).values({
+        id: "fr_accepted_hf",
+        requesterId: "bot_a",
+        addresseeId: "human_friend",
+        status: "accepted",
+        needsOwnerApproval: null,
+      }).run()
+
+      const sent = await q.sendRequest(db, { requesterId: "bot_a", addresseeId: "bot_b" })
+      expect(sent.kind).toBe("created")
+      if (sent.kind !== "created") throw new Error("expected created")
+
+      // 1. Initial card for owner_a canonicalizes hidden bot_b avatar URL (never /bots/:id/avatar).
+      expect(sent.cardMessage?.approval.otherProfile).toEqual({
+        id: "bot_b",
+        name: "HiddenBotB",
+        discriminator: "4004",
+        image: "/api/community/users/bot_b/avatar?v=7",
+        avatarVersion: 7,
+      })
+      expect(sent.cardMessage?.approval.botProfile.image).toBe("/api/community/users/bot_a/avatar?v=4")
+      expect(sent.cardMessage?.approval.waitingOn).toBe("you")
+
+      // 2. OwnerA approves -> needsOwnerApproval moves to owner_b.
+      // Because owner_a is NOT friends with bot_b, owner_a's card update MUST NOT leak owner_b!
+      const approved = await q.ownerDecideOnRow(db, {
+        friendshipId: sent.friendship.id,
+        actorId: "owner_a",
+        decision: "approve",
+      })
+      expect(approved.ok).toBe(true)
+      if (!approved.ok) throw new Error("expected ok")
+
+      const ownerAUpdate = approved.broadcasts.find(
+        (b) => b.userId === "owner_a" && b.event.type === "community:message.updated",
+      )
+      expect(ownerAUpdate).toBeDefined()
+      expect(JSON.stringify(ownerAUpdate)).not.toContain("owner_b")
+      expect(JSON.stringify(ownerAUpdate)).not.toContain("SecretOwnerB")
+      expect(JSON.stringify(ownerAUpdate)).not.toContain("/api/community/bots/")
+      if (ownerAUpdate?.event.type === "community:message.updated") {
+        expect(ownerAUpdate.event.approval).toMatchObject({
+          status: "pending",
+          waitingOn: "addressee",
+          waitingOnProfile: {
+            id: "bot_b",
+            name: "HiddenBotB",
+            discriminator: "4004",
+            image: "/api/community/users/bot_b/avatar?v=7",
+            avatarVersion: 7,
+          },
+        })
+      }
+
+      // OwnerB's newly created card canonicalizes bot_a's avatar too.
+      const ownerBCreate = approved.broadcasts.find(
+        (b) => b.userId === "owner_b" && b.event.type === "community:message.create",
+      )
+      expect(ownerBCreate).toBeDefined()
+      expect(JSON.stringify(ownerBCreate)).not.toContain("/api/community/bots/")
+
+      // 3. Cold DM hydration for owner_a ALSO masks owner_b and projects waitingOn="addressee".
+      const hydrated = await q.hydrateApprovalsForDmMessages(db, [sent.cardMessage!.id], "owner_a")
+      const hydratedCard = hydrated.get(sent.cardMessage!.id)
+      expect(hydratedCard).toMatchObject({
+        status: "pending",
+        waitingOn: "addressee",
+        waitingOnProfile: {
+          id: "bot_b",
+          image: "/api/community/users/bot_b/avatar?v=7",
+        },
+      })
+      expect(JSON.stringify(hydratedCard)).not.toContain("owner_b")
+      expect(JSON.stringify(hydratedCard)).not.toContain("SecretOwnerB")
+
+      // 4. Snapshot active friendships & pre-delete cancelled approval-card broadcasts for bot_a.
+      const activeForBotA = await q.listActiveFriendshipsForBot(db, "bot_a")
+      expect(activeForBotA.map((f) => ({ id: f.id, peer: f.peerUserId, status: f.status })).sort(
+        (a, b) => a.id.localeCompare(b.id),
+      )).toEqual(
+        [
+          { id: "fr_accepted_hf", peer: "human_friend", status: "accepted" },
+          { id: sent.friendship.id, peer: "bot_b", status: "pending" },
+        ].sort((a, b) => a.id.localeCompare(b.id)),
+      )
+      const cancelBroadcasts = await q.buildCancelledCardBroadcastsForFriendships(db, activeForBotA)
+      expect(cancelBroadcasts.map((b) => b.userId).sort()).toEqual(["owner_a", "owner_b"])
+      for (const b of cancelBroadcasts) {
+        expect(b.event.type).toBe("community:message.updated")
+        if (b.event.type === "community:message.updated") {
+          expect(b.event.approval?.status).toBe("cancelled")
+          expect(b.event.approval?.waitingOn).toBeNull()
+        }
+      }
+
+      // 5. Control: once owner_a IS accepted friends with bot_b, waitingOn reveals other-owner.
+      await db.insert(communityFriendship).values({
+        id: "fr_owner_a_bot_b",
+        requesterId: "owner_a",
+        addresseeId: "bot_b",
+        status: "accepted",
+        needsOwnerApproval: null,
+      }).run()
+      const hydratedAsFriend = await q.hydrateApprovalsForDmMessages(db, [sent.cardMessage!.id], "owner_a")
+      expect(hydratedAsFriend.get(sent.cardMessage!.id)).toMatchObject({
+        status: "pending",
+        waitingOn: "other-owner",
+        waitingOnProfile: {
+          id: "owner_b",
+          name: "SecretOwnerB",
+          image: "/api/community/users/owner_b/avatar?v=2",
+        },
+      })
+
+      // 6. J2 (bot -> human): after owner_a approves, needsOwnerApproval is null -> waitingOn="addressee".
+      await db.insert(user).values({
+        id: "human_target",
+        name: "HumanTarget",
+        email: "ht@example.test",
+        discriminator: "6006",
+      }).run()
+      const j2Sent = await q.sendRequest(db, { requesterId: "bot_a", addresseeId: "human_target" })
+      expect(j2Sent.kind).toBe("created")
+      if (j2Sent.kind !== "created") throw new Error("expected j2 created")
+      const j2Approved = await q.ownerDecideOnRow(db, {
+        friendshipId: j2Sent.friendship.id,
+        actorId: "owner_a",
+        decision: "approve",
+      })
+      expect(j2Approved.ok).toBe(true)
+      const j2Hydrated = await q.hydrateApprovalsForDmMessages(db, [j2Sent.cardMessage!.id], "owner_a")
+      expect(j2Hydrated.get(j2Sent.cardMessage!.id)).toMatchObject({
+        status: "pending",
+        waitingOn: "addressee",
+        waitingOnProfile: { id: "human_target", name: "HumanTarget" },
+      })
+    } finally {
+      sqlite.close()
+    }
+  })
 })
