@@ -63,8 +63,9 @@ type CreatedThreadRow = NonNullable<Awaited<ReturnType<typeof queries.communityC
 export interface ApiMentionResolution {
   mentionedHandles: Array<{ name: string; discriminator: string }>
   matchedMembers: Array<{ userId: string; userName: string; discriminator: string }>
-  audienceIds: ReadonlySet<string> | null
   mentionTargets: ReadonlySet<string>
+  suppressedHiddenMentionIds?: ReadonlySet<string>
+  durationMs?: number
 }
 
 export type ApiCreateMessageResult =
@@ -149,6 +150,7 @@ export async function createCommunityMessage(
   params: {
     authorId: string
     authorKind: "human" | "bot"
+    authorOwnerUserId?: string
     target: ApiMessageTarget
     body: ApiIncomingMessageBody
     source?: "cli" | "daemon-http" | "web"
@@ -183,6 +185,7 @@ export async function createCommunityMessage(
   const {
     authorId,
     authorKind,
+    authorOwnerUserId,
     target,
     body,
     source,
@@ -373,6 +376,7 @@ export async function createCommunityMessage(
     }
   } else {
     const mentionedHandles = content.includes("@") ? extractChatMentionHandles(content) : []
+    const mentionStartedAt = authorKind === "bot" && mentionedHandles.length > 0 ? Date.now() : 0
     const needsPrivacyScope =
       mentionedHandles.length > 0 || mentionType === "everyone" || rawReplyToId !== undefined
     const isGroupScoped =
@@ -459,21 +463,34 @@ export async function createCommunityMessage(
     const wave2Blocked = beforeHeavyReads?.()
     if (wave2Blocked) return wave2Blocked
 
-    const readableUserIds = isGroupScoped
-      ? new Set([...matchedCandidateIds, ...rawEveryoneIds, ...replyCandidateIds])
-      : new Set(
-          visibilityCandidates.length > 0
-            ? await withD1Retry(
-                () =>
-                  queries.communityChannel.filterChannelVisibleUserIds(
+    const collectHiddenSuppression =
+      authorKind === "bot" && audienceIds !== null && matchedCandidateIds.length > 0
+    const { visibleIds: readableUserIds, suppressedHiddenIds } = isGroupScoped
+      ? {
+          visibleIds: new Set([...matchedCandidateIds, ...rawEveryoneIds, ...replyCandidateIds]),
+          suppressedHiddenIds: undefined,
+        }
+      : visibilityCandidates.length === 0
+        ? { visibleIds: new Set<string>(), suppressedHiddenIds: undefined }
+        : await withD1Retry(
+            async () =>
+              collectHiddenSuppression
+                ? queries.communityChannel.filterChannelVisibleUserIdsWithSuppression(
                     db,
                     target.channelId,
                     visibilityCandidates,
-                  ),
-                { route: "message-handler:filter-visible-recipients" },
-              )
-            : [],
-        )
+                    authorOwnerUserId ?? authorId,
+                  )
+                : {
+                    visibleIds: await queries.communityChannel.filterChannelVisibleUserIds(
+                      db,
+                      target.channelId,
+                      visibilityCandidates,
+                    ),
+                    suppressedHiddenIds: undefined,
+                  },
+            { route: "message-handler:filter-visible-recipients" },
+          )
 
     for (const uid of matchedCandidateIds) {
       if (!readableUserIds.has(uid)) continue
@@ -481,7 +498,13 @@ export async function createCommunityMessage(
       explicitMentionTargets.add(uid)
     }
     if (authorKind === "bot" && mentionedHandles.length > 0) {
-      mentionResolution = { mentionedHandles, matchedMembers, audienceIds, mentionTargets }
+      mentionResolution = {
+        mentionedHandles,
+        matchedMembers,
+        mentionTargets,
+        ...(suppressedHiddenIds?.size ? { suppressedHiddenMentionIds: suppressedHiddenIds } : {}),
+        durationMs: Math.max(0, Date.now() - mentionStartedAt),
+      }
     }
     if (mentionType === "everyone") {
       for (const uid of rawEveryoneIds) {

@@ -958,4 +958,250 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
       }
     },
   );
+
+  it(
+    "filterChannelVisibleUserIdsWithSuppression projects unattended hidden bots in one query",
+    async () => {
+      const { db, sqlite } = createMigratedDb();
+      try {
+        const now = "2026-12-29T00:00:00.000Z";
+        await db.insert(user).values([
+          { id: "u_alice", name: "Alice", email: "alice@vis.test", discriminator: "0001" },
+          { id: "u_bob", name: "Bob", email: "bob@vis.test", discriminator: "0002" },
+          {
+            id: "u_deleted",
+            name: "Deleted",
+            email: "del@vis.test",
+            discriminator: "0003",
+            deletedAt: now,
+          },
+          {
+            id: "b_alice_hid",
+            name: "AliceHid",
+            email: "ah@vis.test",
+            discriminator: "1001",
+            isBot: true,
+            ownerUserId: "u_alice",
+          },
+          {
+            id: "b_bob_hid",
+            name: "BobHid",
+            email: "bh@vis.test",
+            discriminator: "1002",
+            isBot: true,
+            ownerUserId: "u_bob",
+          },
+          {
+            id: "b_bob_vis",
+            name: "BobVis",
+            email: "bv@vis.test",
+            discriminator: "1003",
+            isBot: true,
+            ownerUserId: "u_bob",
+          },
+          {
+            id: "b_bob_pnone",
+            name: "BobPNone",
+            email: "bp@vis.test",
+            discriminator: "1004",
+            isBot: true,
+            ownerUserId: "u_bob",
+          },
+          {
+            id: "b_orphan",
+            name: "Orphan",
+            email: "or@vis.test",
+            discriminator: "1005",
+            isBot: true,
+            ownerUserId: "u_deleted",
+          },
+        ]);
+        await db.insert(communityServer).values({ id: "srv_v", name: "Vis", ownerId: "u_alice" });
+        await db.insert(communityServerMember).values([
+          { id: "sm_a", serverId: "srv_v", userId: "u_alice", role: "owner" },
+          { id: "sm_b", serverId: "srv_v", userId: "u_bob", role: "member" },
+          { id: "sm_d", serverId: "srv_v", userId: "u_deleted", role: "member" },
+          {
+            id: "sm_bah",
+            serverId: "srv_v",
+            userId: "b_alice_hid",
+            role: "member",
+            hideMyBots: true,
+            allowBotInPrivateWithoutOwner: false,
+          },
+          {
+            id: "sm_bbh",
+            serverId: "srv_v",
+            userId: "b_bob_hid",
+            role: "member",
+            hideMyBots: true,
+            allowBotInPrivateWithoutOwner: false,
+          },
+          {
+            id: "sm_bbv",
+            serverId: "srv_v",
+            userId: "b_bob_vis",
+            role: "member",
+            hideMyBots: false,
+            allowBotInPrivateWithoutOwner: false,
+          },
+          {
+            id: "sm_bbp",
+            serverId: "srv_v",
+            userId: "b_bob_pnone",
+            role: "member",
+            hideMyBots: true,
+            allowBotInPrivateWithoutOwner: false,
+          },
+          {
+            id: "sm_bor",
+            serverId: "srv_v",
+            userId: "b_orphan",
+            role: "member",
+            hideMyBots: false,
+            allowBotInPrivateWithoutOwner: false,
+          },
+        ]);
+        await db.insert(communityCategory).values({
+          id: "cat_v_priv",
+          serverId: "srv_v",
+          name: "Secret",
+          position: 0,
+          private: 1,
+        });
+        await db.insert(communityChannel).values([
+          {
+            id: "ch_v_priv",
+            serverId: "srv_v",
+            categoryId: "cat_v_priv",
+            name: "vault",
+            type: "text",
+            creatorId: "u_bob",
+          },
+          {
+            id: "ch_v_gdm",
+            serverId: null,
+            name: "Squad",
+            type: "group_dm",
+            creatorId: "u_alice",
+          },
+        ]);
+        // u_alice & b_alice_hid + b_bob_* + b_orphan have access, but u_bob is NOT creator of ch_v_priv2.
+        await db.insert(communityChannel).values({
+          id: "ch_v_priv2",
+          serverId: "srv_v",
+          categoryId: "cat_v_priv",
+          name: "vault2",
+          type: "text",
+          creatorId: "u_alice",
+        });
+        await db.insert(communityChannelMember).values([
+          { id: "cm_v_a", channelId: "ch_v_priv2", userId: "u_alice", relation: "access" },
+          { id: "cm_v_bah", channelId: "ch_v_priv2", userId: "b_alice_hid", relation: "access" },
+          { id: "cm_v_bbh", channelId: "ch_v_priv2", userId: "b_bob_hid", relation: "access" },
+          { id: "cm_v_bbv", channelId: "ch_v_priv2", userId: "b_bob_vis", relation: "access" },
+          { id: "cm_v_bbp", channelId: "ch_v_priv2", userId: "b_bob_pnone", relation: "access" },
+          { id: "cm_v_bbp_n", channelId: "ch_v_priv2", userId: "b_bob_pnone", relation: "perm_none" },
+          { id: "cm_v_bor", channelId: "ch_v_priv2", userId: "b_orphan", relation: "access" },
+          // In ch_v_priv (creator = u_bob), u_alice is absent so b_alice_hid is unattended.
+          { id: "cm_v1_bah", channelId: "ch_v_priv", userId: "b_alice_hid", relation: "access" },
+          // Group DM members.
+          { id: "cm_g_a", channelId: "ch_v_gdm", userId: "u_alice", relation: "access" },
+          { id: "cm_g_d", channelId: "ch_v_gdm", userId: "u_deleted", relation: "access" },
+        ]);
+
+        // Empty candidates -> empty sets (0 queries).
+        const empty = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_priv2",
+          [],
+          "u_alice",
+        );
+        expect([...empty.visibleIds]).toEqual([]);
+        expect([...empty.suppressedHiddenIds]).toEqual([]);
+
+        // Private channel viewed by u_alice:
+        // - u_alice, b_alice_hid -> visible (u_alice is creator)
+        // - b_bob_hid -> suppressedHidden (foreign hidden unattended)
+        // - b_orphan -> suppressedHidden (deleted owner -> fail-closed hidden unattended)
+        // - b_bob_vis -> neither (visible unattended -> hint must fire)
+        // - b_bob_pnone -> neither (perm_none -> hint must fire)
+        const privRes = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_priv2",
+          ["u_alice", "b_alice_hid", "b_bob_hid", "b_bob_vis", "b_bob_pnone", "b_orphan", "u_bob"],
+          "u_alice",
+        );
+        expect([...privRes.visibleIds].sort()).toEqual(["b_alice_hid", "u_alice"]);
+        expect([...privRes.suppressedHiddenIds].sort()).toEqual(["b_bob_hid", "b_orphan"]);
+
+        // Same-owner household unattended hidden bot (revealToOwner): NOT suppressed for u_alice!
+        const ownRes = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_priv",
+          ["b_alice_hid"],
+          "u_alice",
+        );
+        expect([...ownRes.visibleIds]).toEqual([]);
+        expect([...ownRes.suppressedHiddenIds]).toEqual([]);
+
+        // Direct group_dm channel: active member visible, deleted user excluded, 0 suppressed.
+        const gdmRes = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_gdm",
+          ["u_alice", "u_deleted", "u_bob"],
+          "u_alice",
+        );
+        expect([...gdmRes.visibleIds]).toEqual(["u_alice"]);
+        expect([...gdmRes.suppressedHiddenIds]).toEqual([]);
+
+        // Defense-in-depth under validateBotOwner: a bot whose soft-deleted owner still has
+        // an access row OR is channel creator must fail closed (unattended & hidden, NOT visible).
+        await db.insert(communityChannelMember).values({
+          id: "cm_v_del_owner",
+          channelId: "ch_v_priv2",
+          userId: "u_deleted",
+          relation: "access",
+        });
+        await db.insert(communityChannel).values({
+          id: "ch_v_del_creator",
+          serverId: "srv_v",
+          categoryId: "cat_v_priv",
+          name: "del-vault",
+          type: "text",
+          creatorId: "u_deleted",
+        });
+        await db.insert(communityChannelMember).values({
+          id: "cm_v_del_cr_bor",
+          channelId: "ch_v_del_creator",
+          userId: "b_orphan",
+          relation: "access",
+        });
+        const orphanAccessRes = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_priv2",
+          ["b_orphan"],
+          "u_alice",
+        );
+        expect([...orphanAccessRes.visibleIds]).toEqual([]);
+        expect([...orphanAccessRes.suppressedHiddenIds]).toEqual(["b_orphan"]);
+        const orphanCreatorRes = await channelQueries.filterChannelVisibleUserIdsWithSuppression(
+          db,
+          "ch_v_del_creator",
+          ["b_orphan"],
+          "u_alice",
+        );
+        expect([...orphanCreatorRes.visibleIds]).toEqual([]);
+        expect([...orphanCreatorRes.suppressedHiddenIds]).toEqual(["b_orphan"]);
+        const orphanPlainVisible = await channelQueries.filterChannelVisibleUserIds(
+          db,
+          "ch_v_del_creator",
+          ["b_orphan"],
+        );
+        expect([...orphanPlainVisible]).toEqual([]);
+      } finally {
+        sqlite.close();
+      }
+    },
+  );
 });

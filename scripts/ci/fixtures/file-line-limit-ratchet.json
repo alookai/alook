@@ -5,7 +5,7 @@
   "maxLinesByFile": {
     "src/shared/src/community/cli-contract.ts": 1614,
     "src/shared/src/db/queries/community/bot.ts": 1178,
-    "src/shared/src/db/queries/community/channel.ts": 1535,
+    "src/shared/src/db/queries/community/channel.ts": 1524,
     "src/web/eslint.config.mjs": 1467,
     "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": 1364,
     "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": 1279,

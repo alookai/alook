@@ -43,7 +43,7 @@ import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
 import { buildBotOwnerValidRawJoinSql, channelReadableSql, createBotOwnerMemberJoinPlan,
   VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
-export { channelReadableSql,
+export { channelReadableSql, filterChannelVisibleUserIds, filterChannelVisibleUserIdsWithSuppression,
   VIEWER_BOT_OWNER_ACCESS, VIEWER_BOT_OWNER_MEMBER, VIEWER_BOT_VISIBILITY_COLUMNS } from "./channel-readable-sql";
 import type { ChannelCategoryMove } from "../../../community/channel-order";
 
@@ -923,17 +923,6 @@ export async function getPrivateChannelAudienceUserIds(
   if (!target) return [];
   // Unified access model — a unit's roster is always its anchor's roster.
   return listPrivateAnchorAudienceUserIds(db, target.parentChannelId ?? target.id, target.anchorCreatorId);
-}
-
-export async function filterChannelVisibleUserIds(
-  db: Database,
-  channelId: string,
-  candidateUserIds: readonly string[],
-): Promise<Set<string>> {
-  const uniqueIds = [...new Set(candidateUserIds.filter((id) => id.length > 0))];
-  if (uniqueIds.length === 0) return new Set();
-  const readable = await filterChannelReadableUserIds(db, channelId, uniqueIds);
-  return new Set(readable);
 }
 
 /**

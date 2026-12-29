@@ -250,19 +250,18 @@ async function executeBotMessageDelivery(
     }
   }
 
-  const resolveMentionHint = async (args: {
+  const resolveMentionHint = (args: {
     messageId: string
     content: string
     deduped?: boolean
     skip?: boolean
     authorProfile?: { name: string; discriminator: string }
     mentionResolution?: ApiMentionResolution
-  }): Promise<string | undefined> => {
+  }): string | undefined => {
     if (args.deduped || args.skip || authorKind !== "bot") return undefined
     try {
-      const outcome = await resolveBotSendMentionHint(db, {
+      const outcome = resolveBotSendMentionHint({
         authorId: botUserId,
-        authorOwnerUserId: options.ownerUserId,
         authorHandle: args.authorProfile,
         target,
         canonicalRef: resolved.canonicalRef,
@@ -277,6 +276,7 @@ async function executeBotMessageDelivery(
         surface: "bot_send",
         target: target.kind,
         outcome: "ok",
+        durationMs: args.mentionResolution?.durationMs ?? 0,
         value: outcome.count,
       })
       return outcome.hint
@@ -324,6 +324,7 @@ async function executeBotMessageDelivery(
     createMessageWithThread(deps, {
       authorId: botUserId,
       authorKind,
+      ...(options.ownerUserId ? { authorOwnerUserId: options.ownerUserId } : {}),
       parentChannelId: channelId,
       serverId,
       body: { content: body.text },
@@ -693,7 +694,7 @@ async function executeBotMessageDelivery(
     const forumAgentMsgOpts = buildAgentMessageOpts(
       created.deduped ? undefined : created.authorResourceProfile,
     )
-    const [message, localWakes, piggybackAck, hint] = await Promise.all([
+    const [message, localWakes, piggybackAck] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(
         db,
         created.message,
@@ -713,14 +714,14 @@ async function executeBotMessageDelivery(
             authorKind,
           ),
       applyPiggybackedAcks(created.message.seq ?? null, created.deduped === true),
-      resolveMentionHint({
-        messageId: created.message.id,
-        content: body.text,
-        deduped: created.deduped,
-        authorProfile: created.authorResourceProfile,
-        mentionResolution: created.mentionResolution,
-      }),
     ])
+    const hint = resolveMentionHint({
+      messageId: created.message.id,
+      content: body.text,
+      deduped: created.deduped,
+      authorProfile: created.authorResourceProfile,
+      mentionResolution: created.mentionResolution,
+    })
     return botSentResponse(message, {
       threadId: created.thread.id,
       deduped: created.deduped,
@@ -759,6 +760,7 @@ async function executeBotMessageDelivery(
     createCommunityMessage(deps, {
       authorId: botUserId,
       authorKind,
+      ...(options.ownerUserId ? { authorOwnerUserId: options.ownerUserId } : {}),
       target,
       body: { content: effectiveContent, replyToId },
       source: "cli",
@@ -853,7 +855,7 @@ async function executeBotMessageDelivery(
     channelRef: target.kind !== "dm" ? resolved.canonicalRef : undefined,
     authorResourceProfile: result.authorResourceProfile,
   })
-  const [message, localWakes, piggybackAck, hint] = await Promise.all([
+  const [message, localWakes, piggybackAck] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(
       db,
       result.row,
@@ -874,15 +876,15 @@ async function executeBotMessageDelivery(
           localWakePrefetch,
         ),
     applyPiggybackedAcks(result.row.seq ?? null, result.deduped === true),
-    resolveMentionHint({
-      messageId: result.row.id,
-      content: effectiveContent,
-      deduped: result.deduped,
-      skip: Boolean(preparedQuestion),
-      authorProfile: result.authorResourceProfile,
-      mentionResolution: result.mentionResolution,
-    }),
   ])
+  const hint = resolveMentionHint({
+    messageId: result.row.id,
+    content: effectiveContent,
+    deduped: result.deduped,
+    skip: Boolean(preparedQuestion),
+    authorProfile: result.authorResourceProfile,
+    mentionResolution: result.mentionResolution,
+  })
   const response = botSentResponse(message, {
     deduped: result.deduped,
     localWakes,
