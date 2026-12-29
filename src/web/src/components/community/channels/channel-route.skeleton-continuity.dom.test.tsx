@@ -695,4 +695,42 @@ describe("ChannelRoute skeleton continuity (MutationObserver anti-remount)", () 
       view.unmount()
     }
   })
+
+  it("wires archived forum post restore props through ChannelRoute onto ThreadChannelSurface", async () => {
+    Object.assign(mocks.routeModel, {
+      channel: null,
+      currentChannelMeta: {
+        id: "post_arch_1",
+        name: "Archived post",
+        type: "thread",
+        parentChannelId: "forum_1",
+        parentMessageId: "msg_opener_1",
+        creatorId: "u_viewer",
+        archived: true,
+      },
+      isChild: true,
+      isForumPostChild: true,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      windowReady: true,
+      archivedPostCanSend: true,
+      skeletonSubtype: "thread",
+      layoutHint: { subtype: "thread", parentChannelId: "forum_1", parentSubtype: "forum" },
+    })
+    Object.assign(mocks.feed, {
+      messages: [makeMessage("m_arch_1", 1, "Archived post reply")],
+      isLoading: false,
+      isPending: false,
+      initialDisplayReady: true,
+      navigationBlocked: false,
+    })
+
+    const view = await renderWithProviders(<ChannelRoute serverParam="server_1" channelId="post_arch_1" />)
+    try {
+      expect(screen.getByTestId("real-channel-header")).toBeInTheDocument()
+      expect(screen.getByTestId("real-composer")).toBeInTheDocument()
+    } finally {
+      view.unmount()
+    }
+  })
 })

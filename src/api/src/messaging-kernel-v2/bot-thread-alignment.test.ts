@@ -453,6 +453,259 @@ describe("Bot thread & channel alignment invariants", () => {
     })
     expect(sendRes.status).toBe(200)
     await expect(sendRes.json()).resolves.toMatchObject({ state: "sent" })
+    // Bot sends must NOT auto-unarchive the forum post.
+    const chAfterBot = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfterBot.archived).toBe(1)
+  })
+
+  const seedArchivedPostTags = (tags: string[]) => {
+    const stmt = h.sqlite.prepare(
+      "INSERT OR IGNORE INTO community_message_tag (id, message_id, channel_id, tag) "
+        + "VALUES (?, 'msg-fpost-2', ?, ?)",
+    )
+    for (const tag of tags) {
+      stmt.run(`tag-fpost-2-${tag}`, h.ids.forumChannelId, tag)
+    }
+  }
+
+  it("auto-unarchives archived forum post on human reply and delivers to bot on inbox pull", async () => {
+    // Tag opener msg-fpost-2 as archived + roadmap (alice is the author; bob is a non-author member).
+    seedArchivedPostTags(["archived", "roadmap"])
+    await queries.communityThread.addThreadParticipant(h.db, {
+      threadChannelId: h.ids.forumArchivedPostId,
+      userId: "bot-rw",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: false,
+    })
+
+    // Sanity: non-forum archived channel still rejects human sends with 403.
+    h.sqlite
+      .prepare("UPDATE community_channel SET archived = 1 WHERE id = ?")
+      .run(h.ids.sideThreadId)
+    const archivedSideRes = await h.callApi(`/api/community/channels/${h.ids.sideThreadId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "Blocked on non-forum archived thread" }),
+    })
+    expect(archivedSideRes.status).toBe(403)
+
+    h.resetCounters()
+
+    // Non-author human (bob) replies in the archived forum post -> succeeds & auto-unarchives!
+    const humanRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "Reopening with a follow-up question for bot" }),
+    })
+    expect(humanRes.status).toBe(201)
+    await h.flushWaitUntil()
+
+    // 1. DB archived flag cleared and 'archived' tag removed while keeping 'roadmap'.
+    const chAfterHuman = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfterHuman.archived).toBe(0)
+    const remainingTags = (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+    expect(remainingTags).toEqual(["roadmap"])
+
+    // 2. WS CHILD_CHANNEL_UPDATE broadcast sent to parent forum with archived: false & updated tags.
+    const unarchiveBroadcast = h.counters.wsDoRpcs.find((rpc) => {
+      const serialized = JSON.stringify(rpc.body)
+      return (
+        serialized.includes("community:channel.child_update")
+        && serialized.includes(h.ids.forumArchivedPostId)
+        && serialized.includes('"archived":false')
+      )
+    })
+    expect(unarchiveBroadcast).toBeDefined()
+    expect(JSON.stringify(unarchiveBroadcast?.body)).toContain('"tags":["roadmap"]')
+
+    // 3. Participating bot cursor has_unread=1 and inbox pull immediately delivers bob's reply!
+    expect(getCursor("bot-rw", h.ids.forumArchivedPostId)?.has_unread).toBe(1)
+    const pullRes = await pullBot(h.tokens.botRwBearer)
+    expect(pullRes.status).toBe(200)
+    const pulled = ((await pullRes.json()) as {
+      messages: Array<{ channel: string; content?: { text?: string } }>
+    }).messages
+    expect(
+      pulled.some(
+        (m) =>
+          m.channel === "/Kernel#0001/ideas/#2"
+          && m.content?.text === "Reopening with a follow-up question for bot",
+      ),
+    ).toBe(true)
+  })
+
+  it("keeps archived forum post untouched on rejected empty or invalid-attachment human sends", async () => {
+    seedArchivedPostTags(["archived", "roadmap"])
+    const countBefore = (
+      h.sqlite
+        .prepare("SELECT COUNT(*) AS n FROM community_message WHERE channel_id = ?")
+        .get(h.ids.forumArchivedPostId) as { n: number }
+    ).n
+
+    h.resetCounters()
+
+    // 1. Empty human message -> 400; archived=1 & 'archived' tag remain intact, 0 broadcasts.
+    const emptyRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "   " }),
+    })
+    expect(emptyRes.status).toBe(400)
+    await h.flushWaitUntil()
+
+    // 2. Invalid/missing attachment -> 400/404; archived=1 & 'archived' tag remain intact, 0 broadcasts.
+    const badAttachRes = await h.callApi(`/api/community/channels/${h.ids.forumArchivedPostId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({ content: "with bad file", attachments: ["att_missing_999"] }),
+    })
+    expect([400, 404]).toContain(badAttachRes.status)
+    await h.flushWaitUntil()
+
+    const countAfter = (
+      h.sqlite
+        .prepare("SELECT COUNT(*) AS n FROM community_message WHERE channel_id = ?")
+        .get(h.ids.forumArchivedPostId) as { n: number }
+    ).n
+    expect(countAfter).toBe(countBefore)
+    const chAfter = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfter.archived).toBe(1)
+    const tagsAfter = (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+    expect(tagsAfter).toEqual(["archived", "roadmap"])
+    const unarchiveBroadcasts = h.counters.wsDoRpcs.filter((rpc) =>
+      JSON.stringify(rpc.body).includes("community:channel.child_update"),
+    )
+    expect(unarchiveBroadcasts).toHaveLength(0)
+  })
+
+  it("auto-unarchives archived forum post on human forward and delivers to bot on inbox pull", async () => {
+    seedArchivedPostTags(["archived", "roadmap"])
+    await queries.communityThread.addThreadParticipant(h.db, {
+      threadChannelId: h.ids.forumArchivedPostId,
+      userId: "bot-rw",
+      source: "added",
+      floorMode: "zero",
+      initialHasUnread: false,
+    })
+
+    // Seed a source message in general to forward into the archived forum post.
+    const srcRes = await h.callApi(`/api/community/channels/${h.ids.pubChannelId}/messages`, {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+      body: JSON.stringify({ content: "Forwardable context" }),
+    })
+    expect(srcRes.status).toBe(201)
+    const srcMsgId = ((await srcRes.json()) as { message: { id: string } }).message.id
+
+    h.resetCounters()
+
+    const fwdRes = await h.callApi("/api/community/messages/forward", {
+      method: "POST",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+      body: JSON.stringify({
+        sourceChannelId: h.ids.pubChannelId,
+        targetChannelId: h.ids.forumArchivedPostId,
+        messageIds: [srcMsgId],
+        comment: "Forwarding into archived post",
+      }),
+    })
+    expect(fwdRes.status).toBe(201)
+    await h.flushWaitUntil()
+
+    const chAfter = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfter.archived).toBe(0)
+    const remainingTags = (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+    expect(remainingTags).toEqual(["roadmap"])
+
+    const unarchiveBroadcast = h.counters.wsDoRpcs.find((rpc) => {
+      const serialized = JSON.stringify(rpc.body)
+      return (
+        serialized.includes("community:channel.child_update")
+        && serialized.includes(h.ids.forumArchivedPostId)
+        && serialized.includes('"archived":false')
+      )
+    })
+    expect(unarchiveBroadcast).toBeDefined()
+    expect(getCursor("bot-rw", h.ids.forumArchivedPostId)?.has_unread).toBe(1)
+
+    const pullRes = await pullBot(h.tokens.botRwBearer)
+    expect(pullRes.status).toBe(200)
+    const pulled = ((await pullRes.json()) as {
+      messages: Array<{ channel: string; content?: { text?: string } }>
+    }).messages
+    expect(
+      pulled.some(
+        (m) =>
+          m.channel === "/Kernel#0001/ideas/#2"
+          && m.content?.text?.includes("Forwarding into archived post")
+          && m.content?.text?.includes("Forwardable context"),
+      ),
+    ).toBe(true)
+  })
+
+  it("atomically removes archived tag via DELETE /messages/:id/tags/archived while preserving other tags", async () => {
+    seedArchivedPostTags(["archived", "bug", "roadmap"])
+
+    // Non-author regular member (bob) is forbidden from manually removing tags -> 403.
+    const denied = await h.callApi("/api/community/messages/msg-fpost-2/tags/archived", {
+      method: "DELETE",
+      headers: h.humanHeaders(h.tokens.bobCookie),
+    })
+    expect(denied.status).toBe(403)
+
+    h.resetCounters()
+
+    // Author (alice) removes only 'archived' -> 200 with remaining ['bug', 'roadmap'] intact.
+    const okRes = await h.callApi("/api/community/messages/msg-fpost-2/tags/archived", {
+      method: "DELETE",
+      headers: h.humanHeaders(h.tokens.aliceCookie),
+    })
+    expect(okRes.status).toBe(200)
+    await expect(okRes.json()).resolves.toEqual({ tags: ["bug", "roadmap"] })
+    await h.flushWaitUntil()
+
+    const chAfter = h.sqlite
+      .prepare("SELECT archived FROM community_channel WHERE id = ?")
+      .get(h.ids.forumArchivedPostId) as { archived: number }
+    expect(chAfter.archived).toBe(0)
+    const remainingTags = (
+      h.sqlite
+        .prepare("SELECT tag FROM community_message_tag WHERE message_id = 'msg-fpost-2' ORDER BY tag ASC")
+        .all() as Array<{ tag: string }>
+    ).map((r) => r.tag)
+    expect(remainingTags).toEqual(["bug", "roadmap"])
+
+    const broadcast = h.counters.wsDoRpcs.find((rpc) => {
+      const serialized = JSON.stringify(rpc.body)
+      return (
+        serialized.includes("community:channel.child_update")
+        && serialized.includes(h.ids.forumArchivedPostId)
+        && serialized.includes('"archived":false')
+      )
+    })
+    expect(broadcast).toBeDefined()
+    expect(JSON.stringify(broadcast?.body)).toContain('"tags":["bug","roadmap"]')
   })
 
   it("retries once cleanly on 409 seq_conflict caused by a concurrent non-deliverable write (system msg & forum mentions-only)", async () => {

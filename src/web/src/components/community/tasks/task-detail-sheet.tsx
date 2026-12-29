@@ -381,6 +381,7 @@ export function TaskDetailSheet({
           replies={mergedReplies}
           events={resolved?.events ?? []}
           canReply={Boolean((resolved?.canReply ?? false) && replyChannelId)}
+          replyStatusResolved={Boolean(resolved)}
           reserveHeaderClose={!embedded}
           viewerUserId={viewerId}
           replyChannelId={replyChannelId}

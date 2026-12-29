@@ -2274,6 +2274,20 @@
     ],
     "reason": "Mounted directly by TextChannelSurface and ThreadChannelSurface in the authored conversation surface stories; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/channels/archived-post-notice.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-archived-post-notice--restorable-light",
+        "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in light theme."
+      },
+      {
+        "story": "web-business-archived-post-notice--restorable-dark",
+        "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in dark theme."
+      }
+    ],
+    "reason": "Mounted inside ThreadChannelSurface composerAccessoryEnd when viewing an archived forum post."
+  },
   "src/web/src/components/community/channels/channel-read-only.tsx": {
     "kind": "composition",
     "examples": [

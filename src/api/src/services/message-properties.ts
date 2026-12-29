@@ -153,7 +153,7 @@ export async function mutateForumTagsForActor(
     tags: unknown
     skipWriteCheck?: boolean
   },
-): Promise<PropertyOpResult<{ tags: string[]; changed: boolean }>> {
+): Promise<PropertyOpResult<{ tags: string[]; changed: boolean; remainingTags: string[] }>> {
   const requested = normalizeForumTags(input.tags)
   if (!requested.ok) return requested
   const target = await authorizeForumTagTarget(deps.db, input.messageId, input.userId, true, {
@@ -198,7 +198,7 @@ export async function mutateForumTagsForActor(
     tags = removed.tags.sort()
   }
   if (!changed) {
-    return { ok: true, value: { tags: requested.value, changed: false } }
+    return { ok: true, value: { tags: requested.value, changed: false, remainingTags: current } }
   }
 
   void fanOutToChannel(deps, target.value.message.channelId, {
@@ -207,7 +207,7 @@ export async function mutateForumTagsForActor(
     channelId: target.value.threadId,
     changes: { tags, archived: tags.includes(FORUM_ARCHIVE_TAG) },
   })
-  return { ok: true, value: { tags: requested.value, changed: true } }
+  return { ok: true, value: { tags: requested.value, changed: true, remainingTags: tags } }
 }
 
 export async function listForumTagsForActor(

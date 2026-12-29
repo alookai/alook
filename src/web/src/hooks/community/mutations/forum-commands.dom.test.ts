@@ -349,6 +349,33 @@ describe("Native forum tag transactions", () => {
     expect(mocks.api).toHaveBeenCalledWith("/api/community/messages/opener_p2/tags", expect.objectContaining({ method: "PUT", body: JSON.stringify({ tags: ["bug", "p0"] }), authenticationAccount: "viewer", signal: expect.any(AbortSignal) }))
     for (const key of [communityKeys.channelMessages("forum_1"), [...communityKeys.channelMessages("forum_1"), "tag", "bug"], communityKeys.forumFeed("forum_1", null), communityKeys.forumFeed("forum_1", "bug"), communityKeys.forumTags("forum_1")]) expect(view.client.getQueryState(key)?.isInvalidated).toBe(true)
   })
+  it("uses atomic DELETE /messages/:id/tags/:tag for removeTag and preserves unhydrated server tags", async () => {
+    const view = await setup(["p2"])
+    await act(() => {
+      publishCommunityForumTags(view.client, "p2", ["archived"], {
+        token: captureCommunityLiveSnapshotToken(view.client),
+        signal: undefined,
+      })
+    })
+    mocks.api.mockResolvedValueOnce({ tags: ["bug", "roadmap"] })
+    let result!: unknown
+    await act(async () => {
+      result = await view.view.result.current.tags.mutateAsync({
+        ...tagInput,
+        previousTags: [],
+        removeTag: "archived",
+      })
+    })
+    expect(mocks.api).toHaveBeenCalledWith(
+      "/api/community/messages/opener_p2/tags/archived",
+      expect.objectContaining({ method: "DELETE", authenticationAccount: "viewer" }),
+    )
+    expect(result).toEqual({ tags: ["bug", "roadmap"] })
+    expect(view.registry.collections.channels.get("p2")).toMatchObject({
+      tags: ["bug", "roadmap"],
+      archived: false,
+    })
+  })
   it("hides the exact canonical post before archive PUT settles and retains siblings", async () => {
     const view = await setup(), { held, request } = await begin(view, "tags")
     await waitFor(() => expect(view.view.result.current.all.map(({ id }) => id)).toEqual(["before", "after"]))

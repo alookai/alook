@@ -141,7 +141,16 @@ export type UpdatePostTagsArgs = {
   // Tags are a resource of the forum opener message, never of the child thread.
   openerMessageId: string
   previousTags: string[]
-  tags: string[]
+  tags?: string[]
+  removeTag?: string
+}
+
+function resolveNextPostTags(args: UpdatePostTagsArgs, currentTags: string[]): string[] {
+  if (args.removeTag) {
+    const removed = args.removeTag.trim().toLowerCase()
+    return currentTags.filter((tag) => tag !== removed)
+  }
+  return [...new Set((args.tags ?? []).map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
 }
 
 export function useUpdatePostTags() {
@@ -169,8 +178,9 @@ export function useUpdatePostTags() {
       const registry = origin.registry
       if (!registry) return
       const signal = args.assertActive?.signal ? AbortSignal.any([args.view.signal, args.assertActive.signal]) : args.view.signal
-      const tags = [...new Set(args.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
       const existingThread = registry.collections.channels.get(args.threadId)
+      const currentTags = existingThread?.tags ?? args.previousTags
+      const tags = resolveNextPostTags(args, currentTags)
       const optimistic = existingThread && existingThread.parentMessageId !== args.openerMessageId
         ? null
         : beginOptimisticForumTagCommand(queryClient, {
@@ -178,7 +188,7 @@ export function useUpdatePostTags() {
             forumChannelId: args.forumChannelId,
             threadId: args.threadId,
             openerMessageId: args.openerMessageId,
-            currentTags: existingThread?.tags ?? args.previousTags,
+            currentTags,
             nextTags: tags,
           })
       const onAbort = () => { optimistic?.rollback() }
@@ -192,12 +202,12 @@ export function useUpdatePostTags() {
       const optimistic = args.optimistic ?? null
       try {
         assert()
-        const tags = [...new Set(args.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
         await registry.ready
         assert()
         await registry.collections.channels.preload()
         assert()
         const loadedThread = registry.collections.channels.get(args.threadId)
+        const tags = resolveNextPostTags(args, loadedThread?.tags ?? args.previousTags)
         if (loadedThread && loadedThread.parentMessageId !== args.openerMessageId) optimistic?.rollback()
         const resources = new Set(args.resources)
         await queryClient.cancelQueries({ queryKey: communityKeys.forumFeeds(args.forumChannelId), predicate: (query) => resources.has(query) })
@@ -208,7 +218,10 @@ export function useUpdatePostTags() {
         const persist = async () => {
           result = await origin.runWith(
             token,
-            (options) => webSdk.messages.setTags(args.openerMessageId, tags, options),
+            (options) =>
+              args.removeTag
+                ? webSdk.messages.removeTag(args.openerMessageId, args.removeTag, options)
+                : webSdk.messages.setTags(args.openerMessageId, tags, options),
             { signal, assertActive: assert },
           )
           assert()

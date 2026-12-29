@@ -823,3 +823,58 @@ describe("ThreadChannelSurface DM chat header delete", () => {
     expect(consumeVoluntaryGroupDmExit("chat_3")).toBe(true)
   })
 })
+
+describe("ThreadChannelSurface archived forum post pill", () => {
+  it("mounts ArchivedForumPostNotice in composerAccessoryEnd when archived and removes it when unarchived", () => {
+    const view = render(
+      React.createElement(
+        ThreadChannelSurface,
+        surfaceProps({
+          parentIsForum: true,
+          isArchivedForumPost: true,
+          canRestoreArchivedPost: true,
+          forumPostTags: ["archived", "roadmap"],
+        }),
+      ),
+    )
+    const lastCall = vi.mocked(MessageList).mock.calls.at(-1)?.[0] as {
+      composerAccessoryEnd?: React.ReactElement
+    }
+    expect(lastCall?.composerAccessoryEnd).toBeDefined()
+
+    // When both archived and read-only, wraps both accessories cleanly in a flex container.
+    view.rerender(
+      React.createElement(
+        ThreadChannelSurface,
+        surfaceProps({
+          parentIsForum: true,
+          isArchivedForumPost: true,
+          canRestoreArchivedPost: true,
+          isReadOnly: true,
+          forumPostTags: ["archived", "roadmap"],
+        }),
+      ),
+    )
+    const combinedCall = vi.mocked(MessageList).mock.calls.at(-1)?.[0] as {
+      composerAccessoryEnd?: React.ReactElement
+    }
+    expect(combinedCall?.composerAccessoryEnd).toBeDefined()
+
+    view.rerender(
+      React.createElement(
+        ThreadChannelSurface,
+        surfaceProps({
+          parentIsForum: true,
+          isArchivedForumPost: false,
+          canRestoreArchivedPost: false,
+          forumPostTags: ["roadmap"],
+        }),
+      ),
+    )
+    const afterRestoreCall = vi.mocked(MessageList).mock.calls.at(-1)?.[0] as {
+      composerAccessoryEnd?: React.ReactElement
+    }
+    expect(afterRestoreCall?.composerAccessoryEnd).toBeUndefined()
+    view.unmount()
+  })
+})

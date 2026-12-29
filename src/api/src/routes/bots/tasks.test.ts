@@ -1321,4 +1321,232 @@ describe("Bot Tasks API & blocked mark lifecycle", () => {
     expect(q.communityBotTask.appendBotTaskEvent).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ kind: "progress", note: "Fresh note" }))
     await vi.waitFor(() => expect(wsEvents).toHaveLength(7))
   })
+
+  it("keeps canReply=true for archived forum post tasks while rejecting archived non-forum targets", async () => {
+    const env = makeApiEnv(SECRET)
+    const ownedBots = [{ id: "bot_1", name: "Alli", image: null, avatarVersion: 0 }]
+    const activeMark = {
+      botId: "bot_1",
+      note: "Waiting on input",
+      blocked: 0,
+      blockedBy: null,
+      hold: 1,
+      holdBy: '["owner_1"]',
+      createdAt: "2026-12-29T01:00:00.000Z",
+      updatedAt: "2026-12-29T01:00:00.000Z",
+    }
+    const baseDetail = {
+      activeMarks: [activeMark],
+      doneEvents: [],
+      events: [],
+      hasMoreEvents: false,
+      directReplies: [],
+      threadReplies: [],
+      hasMoreThreadReplies: false,
+      sourceAttachments: [],
+      sourceReplyTo: null,
+    }
+    q.communityBot.listBotsForOwner.mockResolvedValue(ownedBots)
+    q.user.getUsersByIdsInternal.mockResolvedValue([
+      { id: "owner_1", name: "gus", discriminator: "1813", image: null, avatarVersion: 0 },
+    ])
+
+    // 1. Source message is a forum post opener whose child thread is archived -> canReply: true
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_forum_opener",
+      channelId: "ch_forum",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: false,
+      content: "Archived forum post opener",
+      type: "chat",
+      seq: 2,
+      replyToId: null,
+      createdAt: "2026-12-29T01:00:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "ch_forum",
+          type: "forum",
+          name: "ideas",
+          serverId: "srv_1",
+          parentChannelId: null,
+          parentMessageId: null,
+          archived: 0,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ...baseDetail,
+      threadChannelId: "th_forum_arch",
+      threadArchived: true,
+    })
+    const openerRes = await req.human("GET", "/api/community/bots/tasks/msg_forum_opener", { env })
+    expect(openerRes.status).toBe(200)
+    await expect(openerRes.json()).resolves.toMatchObject({
+      canReply: true,
+      replyChannelId: "th_forum_arch",
+      threadArchived: true,
+    })
+
+    // 2. Source message is a reply inside an archived forum post -> canReply: true
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_forum_reply",
+      channelId: "th_forum_arch",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: false,
+      content: "Reply in archived forum post",
+      type: "chat",
+      seq: 5,
+      replyToId: null,
+      createdAt: "2026-12-29T01:05:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "th_forum_arch",
+          type: "thread",
+          name: "Archived post",
+          serverId: "srv_1",
+          parentChannelId: "ch_forum",
+          parentMessageId: "msg_forum_opener",
+          archived: 1,
+        },
+        parentChannel: {
+          id: "ch_forum",
+          type: "forum",
+          name: "ideas",
+          serverId: "srv_1",
+          parentChannelId: null,
+          parentMessageId: null,
+          archived: 0,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ...baseDetail,
+      threadChannelId: null,
+      threadArchived: false,
+    })
+    const replyRes = await req.human("GET", "/api/community/bots/tasks/msg_forum_reply", { env })
+    expect(replyRes.status).toBe(200)
+    await expect(replyRes.json()).resolves.toMatchObject({
+      canReply: true,
+      replyChannelId: "th_forum_arch",
+    })
+
+    // 3. Read-only archived forum post (canSend: false) still denies canReply
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_forum_ro",
+      channelId: "th_forum_arch",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: false,
+      content: "Read-only archived forum post",
+      type: "chat",
+      seq: 6,
+      replyToId: null,
+      createdAt: "2026-12-29T01:06:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: false,
+        channel: {
+          id: "th_forum_arch",
+          type: "thread",
+          name: "Archived post",
+          serverId: "srv_1",
+          parentChannelId: "ch_forum",
+          parentMessageId: "msg_forum_opener",
+          archived: 1,
+        },
+        parentChannel: {
+          id: "ch_forum",
+          type: "forum",
+          name: "ideas",
+          serverId: "srv_1",
+          parentChannelId: null,
+          parentMessageId: null,
+          archived: 0,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ...baseDetail,
+      threadChannelId: null,
+      threadArchived: false,
+    })
+    const roRes = await req.human("GET", "/api/community/bots/tasks/msg_forum_ro", { env })
+    expect(roRes.status).toBe(200)
+    await expect(roRes.json()).resolves.toMatchObject({ canReply: false })
+
+    // 4. Archived non-forum text side thread still returns canReply: false
+    q.communityMessage.getMessage.mockResolvedValueOnce({
+      id: "msg_text_thread",
+      channelId: "th_text_arch",
+      authorId: "owner_1",
+      authorName: "Gus",
+      authorImage: null,
+      authorAvatarVersion: 0,
+      authorIsVisibleBot: false,
+      content: "Archived text side thread",
+      type: "chat",
+      seq: 2,
+      replyToId: null,
+      createdAt: "2026-12-29T01:07:00.000Z",
+      deletedAt: null,
+    })
+    mockRequireMessageSurfaceAccess.mockResolvedValueOnce({
+      ok: true,
+      value: {
+        surface: "channel",
+        canSend: true,
+        channel: {
+          id: "th_text_arch",
+          type: "thread",
+          name: "Old side thread",
+          serverId: "srv_1",
+          parentChannelId: "ch_text",
+          parentMessageId: "msg_text_root",
+          archived: 1,
+        },
+        parentChannel: {
+          id: "ch_text",
+          type: "text",
+          name: "general",
+          serverId: "srv_1",
+          parentChannelId: null,
+          parentMessageId: null,
+          archived: 0,
+        },
+      },
+    })
+    q.communityBotTask.getOwnerBotTaskDetailData.mockResolvedValueOnce({
+      ...baseDetail,
+      threadChannelId: null,
+      threadArchived: false,
+    })
+    const textThreadRes = await req.human("GET", "/api/community/bots/tasks/msg_text_thread", { env })
+    expect(textThreadRes.status).toBe(200)
+    await expect(textThreadRes.json()).resolves.toMatchObject({ canReply: false })
+  })
 })

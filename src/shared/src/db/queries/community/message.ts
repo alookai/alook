@@ -70,6 +70,7 @@ export type CreatedMessageRow = KernelMessageRecord & {
   updatedChannelMetrics?: { messageCount: number; lastMessageAt: string | null };
   joinedParticipantUserIds: string[];
   createdThread?: { id: string; name: string; createdAt: string };
+  unarchivedForumTags?: string[];
 };
 
 export async function createMessage(
@@ -110,6 +111,9 @@ export async function createMessage(
     },
     joinedParticipantUserIds: result.joinedParticipantUserIds ?? [],
     createdThread: result.createdThread,
+    ...(result.unarchivedForumTags !== undefined
+      ? { unarchivedForumTags: result.unarchivedForumTags }
+      : {}),
   };
 }
 

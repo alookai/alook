@@ -113,6 +113,7 @@ export interface KernelAppendMessageCommand {
   channelIsPrivate?: boolean;
   channelArchived?: boolean;
   isArchivedForumPost?: boolean;
+  unarchiveForumOpenerMessageId?: string;
   authorId: string;
   authorKind: "human" | "bot";
   authorRole?: MessageAuthorRole;
@@ -173,6 +174,7 @@ export type KernelAppendMessageResult =
       joinedParticipantUserIds?: string[];
       authorProfile?: InsertedMessageAuthorProfile;
       createdThread?: { id: string; name: string; createdAt: string };
+      unarchivedForumTags?: string[];
     }
   | { kind: "idempotent_replay"; message: KernelMessageRecord }
   | { kind: "nonce_conflict"; existingChannelId: string; existingMessageId: string }

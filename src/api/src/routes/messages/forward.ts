@@ -607,6 +607,7 @@ export const messageForwardRoutes = new Hono<AppEnv>().post(
       extraStatementsForMessage,
       clientNonce: nonce,
       contract: humanContract,
+      archivedForumPost: targetResolved.value.archivedForumPost,
     })
   },
 )
