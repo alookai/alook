@@ -3,7 +3,7 @@
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { memo, useCallback, useEffect, useMemo, useRef } from "react"
+import { memo, useCallback, useEffect, useId, useMemo, useRef } from "react"
 import { Check, ChevronDown, Link2, RefreshCw, Search } from "@/components/icons/lucide"
 import { toast } from "sonner"
 import { Alert } from "@/components/ui/alert"
@@ -14,6 +14,18 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  BADGE_LEFT_BG,
+  BADGE_RIGHT_BG,
+  buildAlookBadgeDataUri,
+  buildInviteBadgeHtml,
+  buildInviteBadgeMarkdown,
+  DEFAULT_INVITE_BADGE_RIGHT_LABEL,
+  MAX_BADGE_LABEL_CODE_POINTS,
+  resolveBadgeLabels,
+  resolveDefaultBadgeLeftLabel,
+} from "@/lib/alook-badge"
 import { Avatar } from "../community-avatar"
 import { PeoplePickerBody, PeoplePickerHeader, PeoplePickerRowsSkeleton, resolvePeoplePickerViewState } from "../people-picker"
 import { hasStatus } from "./status-presets"
@@ -38,12 +50,15 @@ import { isAbortError } from "@/lib/errors"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
+import * as m from "#paraglide/messages"
+import { trackAnalyticsEvent } from "@/lib/analytics-foundation"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 
 const INVITE_ORIGIN =
   typeof window !== "undefined" ? window.location.origin : ""
 const INVITE_FRIEND_ROW_ESTIMATE = 60
 const MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS = 2 * 60 * 1000
+const CREATE_INVITE_ERROR_FALLBACK = "Couldn't create invite link."
 
 const INVITE_EXPIRY_PRESETS = [
   { value: "30m", label: "30 minutes", ms: 30 * 60 * 1000 },
@@ -191,6 +206,11 @@ export async function copyInviteLink(
  * if one exists in cache, otherwise POST a new one. This bounds the total
  * active-invite count regardless of how often the dialog gets opened.
  */
+type InviteShareMode = "link" | "badge"
+type InviteBadgeFormat = "markdown" | "html"
+type InviteCreateIntent = "custom" | "permanent"
+type InviteCreateFailure = { intent: InviteCreateIntent; message: string } | null
+
 export function InviteDialog({
   open,
   onOpenChange,
@@ -204,26 +224,43 @@ export function InviteDialog({
 }) {
   const currentUser = useCurrentUser()
   const client = useQueryClient()
+  const badgeLeftId = useId()
+  const badgeRightId = useId()
   const view = useCommunityViewSource("server-invite:" + serverId, open)
   const ui = useMemo(() => ({
     scope: [serverId, currentUser.id, open],
     store: createStore({
       query: "",
       invitedUserIds: new Set<string>(),
+      shareMode: "link" as InviteShareMode,
+      badgeLeft: null as string | null,
+      badgeRight: null as string | null,
       editingLink: false,
       expiryPreset: "7d" as InviteExpiryPreset,
       maxUsesPreset: "unlimited" as InviteMaxUsesPreset,
       resolvedCode: undefined as string | undefined,
+      createIntent: null as InviteCreateIntent | null,
+      createFailure: null as InviteCreateFailure,
     }),
   }), [serverId, currentUser.id, open]).store
   const query = useSelector(ui, (state) => state.query)
   const invitedUserIds = useSelector(ui, (state) => state.invitedUserIds)
+  const shareMode = useSelector(ui, (state) => state.shareMode)
+  const badgeLeft = useSelector(ui, (state) => state.badgeLeft)
+  const badgeRight = useSelector(ui, (state) => state.badgeRight)
   const editingLink = useSelector(ui, (state) => state.editingLink)
   const expiryPreset = useSelector(ui, (state) => state.expiryPreset)
   const maxUsesPreset = useSelector(ui, (state) => state.maxUsesPreset)
   const resolvedCode = useSelector(ui, (state) => state.resolvedCode)
+  const createIntent = useSelector(ui, (state) => state.createIntent)
+  const createFailure = useSelector(ui, (state) => state.createFailure)
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
-  const setEditingLink = (editingLink: boolean) => ui.setState((state) => ({ ...state, editingLink }))
+  const setShareMode = (shareMode: InviteShareMode) =>
+    ui.setState((state) => ({ ...state, shareMode, createFailure: null }))
+  const setBadgeLeft = (badgeLeft: string) => ui.setState((state) => ({ ...state, badgeLeft }))
+  const setBadgeRight = (badgeRight: string) => ui.setState((state) => ({ ...state, badgeRight }))
+  const setEditingLink = (editingLink: boolean) =>
+    ui.setState((state) => ({ ...state, editingLink, createFailure: null }))
   const setExpiryPreset = (expiryPreset: InviteExpiryPreset) => ui.setState((state) => ({ ...state, expiryPreset }))
   const setMaxUsesPreset = (maxUsesPreset: InviteMaxUsesPreset) => ui.setState((state) => ({ ...state, maxUsesPreset }))
   useFriendsPresence(open)
@@ -235,13 +272,30 @@ export function InviteDialog({
   const addOwnedBot = useAddOwnedBotToServer()
   const { accept: acceptDmMessage } = useDmMessageSender()
   const currentResolution = resolver.variables?.assert.signal === view.signal
-  const selectedCode = (currentResolution ? resolver.data?.token : undefined) ?? resolvedCode
+  const selectedCode = resolvedCode ?? (currentResolution ? resolver.data?.token : undefined)
   const activeInvite = invitesQuery.observed ? invitesQuery.invites.find((row) => row.code === selectedCode) : undefined
   const token = activeInvite?.code
-  const isGeneratingCustom = currentResolution && Boolean(resolver.variables?.forceNew) && resolver.isPending
+  const isCreatingInvite = currentResolution && Boolean(resolver.variables?.forceNew) && resolver.isPending
+  const isGeneratingCustom = isCreatingInvite && createIntent === "custom"
+  const isGeneratingPermanent = isCreatingInvite && createIntent === "permanent"
+  const isExpiringOrLimited = Boolean(activeInvite && (activeInvite.expiresAt != null || activeInvite.maxUses != null))
+  const defaultBadgeLeft = useMemo(() => resolveDefaultBadgeLeftLabel(serverName), [serverName])
+  const badgeLeftValue = badgeLeft ?? defaultBadgeLeft
+  const badgeRightValue = badgeRight ?? DEFAULT_INVITE_BADGE_RIGHT_LABEL
+  const resolvedBadgeLabels = useMemo(
+    () => resolveBadgeLabels(
+      { left: badgeLeftValue, right: badgeRightValue },
+      { left: defaultBadgeLeft, right: DEFAULT_INVITE_BADGE_RIGHT_LABEL },
+    ),
+    [badgeLeftValue, badgeRightValue, defaultBadgeLeft],
+  )
+  const badgePreviewSrc = useMemo(
+    () => buildAlookBadgeDataUri(resolvedBadgeLabels),
+    [resolvedBadgeLabels],
+  )
   const resolveFailure =
     currentResolution && resolver.error && !isAbortError(resolver.error)
-      ? formatApiError(resolver.error, "Couldn't create invite link.")
+      ? formatApiError(resolver.error, CREATE_INVITE_ERROR_FALLBACK)
       : null
   const inviteListFailure =
     !activeInvite && invitesQuery.isError && !isAbortError(invitesQuery.error)
@@ -273,18 +327,71 @@ export function InviteDialog({
     })
   }
   const [copiedLink, setCopiedLink] = useTransientState<true>(2000, open)
-  const generateCustomLink = () => {
+  const [copiedBadge, setCopiedBadge] = useTransientState<InviteBadgeFormat>(2000, open)
+  const notifyPermanentSwitch = () => {
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "invite_dialog.use_permanent",
+      surface: "invite_dialog",
+    })
+    toast.success(m.community_social_invite_badge_switched_permanent())
+  }
+  const createInvite = (
+    intent: InviteCreateIntent,
+    opts: { expiresAt?: string; maxUses?: number } = {},
+  ) => {
     if (resolver.isPending) return
     const assert = view.tryCapture()
     if (!assert) return
-    const opts = buildInviteCreateOptions(expiryPreset, maxUsesPreset)
+    ui.setState((state) => ({ ...state, createIntent: intent, createFailure: null }))
     resolveInvite({ currentUserId: currentUser.id, assert, forceNew: true, ...opts }, {
       onSuccess: (result) => {
         try { assert() } catch { return }
-        ui.setState((state) => ({ ...state, resolvedCode: result.token, editingLink: false }))
-        toast.success("New invite link created")
+        ui.setState((state) => ({
+          ...state,
+          resolvedCode: result.token,
+          editingLink: false,
+          createIntent: null,
+          createFailure: null,
+        }))
+        if (intent === "permanent") {
+          notifyPermanentSwitch()
+        } else {
+          toast.success("New invite link created")
+        }
+      },
+      onError: (error) => {
+        try { assert() } catch { return }
+        if (isAbortError(error)) {
+          ui.setState((state) => ({ ...state, createIntent: null }))
+          return
+        }
+        toastApiError(error, CREATE_INVITE_ERROR_FALLBACK, assert)
+        const message = formatApiError(error, CREATE_INVITE_ERROR_FALLBACK).message
+        ui.setState((state) => ({ ...state, createIntent: null, createFailure: { intent, message } }))
       },
     })
+  }
+  const generateCustomLink = () => {
+    createInvite("custom", buildInviteCreateOptions(expiryPreset, maxUsesPreset))
+  }
+  const createPermanentLink = () => {
+    if (resolver.isPending) return
+    const existingPermanent = invitesQuery.invites.find(
+      (row) => invitesQuery.observed && row.creatorId === currentUser.id && !row.expiresAt && row.maxUses === null,
+    )
+    if (existingPermanent) {
+      ui.setState((state) => ({
+        ...state,
+        resolvedCode: existingPermanent.code,
+        editingLink: false,
+        createIntent: null,
+        createFailure: null,
+      }))
+      notifyPermanentSwitch()
+      return
+    }
+    createInvite("permanent")
   }
 
   type SendIntent =
@@ -326,22 +433,42 @@ export function InviteDialog({
   )
   const copier = useMutation({
     gcTime: 0,
-    mutationFn: async ({ token, assert }: { token: string; assert: ReturnType<typeof view.capture> }) => {
+    mutationFn: async ({
+      value,
+      kind,
+      assert,
+    }: {
+      value: string
+      kind: "link" | InviteBadgeFormat
+      assert: ReturnType<typeof view.capture>
+    }) => {
       assert()
       if (!invitesQuery.isCurrentRead()) throw new DOMException("Invite changed", "AbortError")
       await copyInviteLink(
-        inviteUrl(token),
-        (value) => {
+        value,
+        (text) => {
           assert()
-          return copyTextToClipboard(value)
+          return copyTextToClipboard(text)
         },
         () => {
           assert()
           void captureProductAnalytics({ event: "human_invitation_copied" }, assert)
+          if (kind !== "link") {
+            trackAnalyticsEvent({
+              kind: "interaction",
+              name: "invite_dialog.copy_badge",
+              surface: "invite_dialog",
+              target: kind,
+            })
+          }
         },
       )
       assert()
-      setCopiedLink(true)
+      if (kind === "link") {
+        setCopiedLink(true)
+      } else {
+        setCopiedBadge(kind)
+      }
     },
     onError: (_error, intent) => {
       try {
@@ -380,7 +507,19 @@ export function InviteDialog({
     }
     currentSender.mutate({ kind: "dm-invite", userId: friend.userId, token: currentToken!, author: { id: user.id, name: user.name, avatar: user.avatar }, assert })
   }, [client, latestInviteRef])
-  const copyLink = () => { if (token && invitesQuery.isCurrentRead() && !copier.isPending) copier.mutate({ token, assert: view.capture() }) }
+  const copyLink = () => {
+    if (token && invitesQuery.isCurrentRead() && !copier.isPending) {
+      copier.mutate({ value: inviteUrl(token), kind: "link", assert: view.capture() })
+    }
+  }
+  const copyBadge = (format: InviteBadgeFormat) => {
+    if (!token || !invitesQuery.isCurrentRead() || copier.isPending) return
+    const url = inviteUrl(token)
+    const snippet = format === "markdown"
+      ? buildInviteBadgeMarkdown(url, INVITE_ORIGIN, resolvedBadgeLabels)
+      : buildInviteBadgeHtml(url, INVITE_ORIGIN, resolvedBadgeLabels)
+    copier.mutate({ value: snippet, kind: format, assert: view.capture() })
+  }
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
@@ -472,148 +611,325 @@ export function InviteDialog({
 
         <footer
           data-slot="invite-link-well"
-          className="mx-5 mt-2 mb-5 rounded-2xl px-3.5 py-3"
+          className="mx-5 mt-2 mb-5 shrink-0 rounded-2xl px-3.5 py-3"
         >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
-            <Link2 aria-hidden className="size-3.5 shrink-0" />
-            <span>Or, send a server invite link to a friend</span>
-          </div>
-          {initialLinkFailure ? (
-            <Alert
-              variant="error"
-              compact
-              className="mt-2"
-              action={(
-                <Button
-                  type="button"
+          <Tabs
+            value={shareMode}
+            onValueChange={(value) => {
+              if (value === "link" || value === "badge") {
+                setShareMode(value)
+                trackAnalyticsEvent({
+                  kind: "interaction",
+                  name: "invite_dialog.switch_mode",
+                  surface: "invite_dialog",
+                  target: value,
+                })
+              }
+            }}
+            className="gap-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                <Link2 aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">{m.community_social_invite_share_heading()}</span>
+              </div>
+              {token ? (
+                <TabsList
                   size="sm"
-                  variant="outline"
-                  disabled={resolver.isPending || invitesQuery.isFetching}
-                  onClick={retryInviteLink}
+                  aria-label={m.community_social_invite_share_format_aria()}
                   className="shrink-0"
                 >
-                  <RefreshCw aria-hidden className="size-3.5" />
-                  <span>Try again</span>
-                </Button>
-              )}
-            >
-              {initialLinkFailure.message}
-            </Alert>
-          ) : !token ? (
-            <SkeletonGroup
-              role="status"
-              aria-busy="true"
-              aria-label="Loading invite link"
-              data-slot="invite-link-skeleton"
-              className="mt-2 space-y-2"
-            >
-              <span className="sr-only">Loading invite link…</span>
-              <div className="flex items-center gap-2">
-                <Skeleton className="h-9 flex-1 rounded-md" />
-                <Skeleton className="h-8 w-14 shrink-0 rounded-md" />
-              </div>
-              <Skeleton className="h-3.5 w-44 rounded" />
-            </SkeletonGroup>
-          ) : (
-            <>
-              <div className="mt-2 flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={inviteUrl(token)}
-                  className="h-9 font-mono text-xs"
-                />
-                <Button size="sm" onClick={copyLink} disabled={isGeneratingCustom}>
-                  {copiedLink ? <Check className="size-3.5" aria-hidden="true" /> : null}
-                  <span>{copiedLink ? "Copied" : "Copy"}</span>
-                </Button>
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span data-slot="invite-link-summary" suppressHydrationWarning>
-                  {activeInvite ? formatInviteLinkSummary(activeInvite) : ""}
-                </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  aria-expanded={editingLink}
-                  onClick={() => setEditingLink(!editingLink)}
-                  className="-mr-1.5 gap-1 text-muted-foreground hover:text-foreground"
-                >
-                  <span>New link options</span>
-                  <ChevronDown
-                    aria-hidden
-                    className={`size-3.5 transition-transform ${editingLink ? "rotate-0" : "-rotate-90"}`}
-                  />
-                </Button>
-              </div>
-              {editingLink && (
-                <div
-                  data-slot="invite-link-settings"
-                  className="mt-3 space-y-2"
-                >
-                  <div className="grid grid-cols-2 items-end gap-2 sm:flex">
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-xs text-muted-foreground">Expire after</div>
-                      <Select
-                        value={expiryPreset}
-                        onValueChange={(value) => { if (value) setExpiryPreset(value as InviteExpiryPreset) }}
+                  <TabsTrigger value="link">{m.community_social_invite_link_tab()}</TabsTrigger>
+                  <TabsTrigger value="badge">{m.community_social_invite_badge_tab()}</TabsTrigger>
+                </TabsList>
+              ) : null}
+            </div>
+            {initialLinkFailure ? (
+              <Alert
+                variant="error"
+                compact
+                className="mt-2"
+                action={(
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={resolver.isPending || invitesQuery.isFetching}
+                    onClick={retryInviteLink}
+                    className="shrink-0"
+                  >
+                    <RefreshCw aria-hidden className="size-3.5" />
+                    <span>{m.common_action_try_again()}</span>
+                  </Button>
+                )}
+              >
+                {initialLinkFailure.message}
+              </Alert>
+            ) : !token ? (
+              <SkeletonGroup
+                role="status"
+                aria-busy="true"
+                aria-label="Loading invite link"
+                data-slot="invite-link-skeleton"
+                className="mt-2 space-y-2"
+              >
+                <span className="sr-only">Loading invite link…</span>
+                <div className="flex items-center gap-2">
+                  <Skeleton className="h-9 flex-1 rounded-md" />
+                  <Skeleton className="h-8 w-14 shrink-0 rounded-md" />
+                </div>
+                <Skeleton className="h-3.5 w-44 rounded" />
+              </SkeletonGroup>
+            ) : (
+              <>
+                <TabsContent value="link" className="mt-2">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      readOnly
+                      value={inviteUrl(token)}
+                      className="h-9 font-mono text-xs"
+                    />
+                    <Button size="sm" onClick={copyLink} disabled={isCreatingInvite}>
+                      {copiedLink ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                      <span>{copiedLink ? m.common_state_copied() : m.common_action_copy()}</span>
+                    </Button>
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="badge" data-invite-badge-panel="" className="mt-2 space-y-2">
+                  <div
+                    data-slot="invite-badge-preview"
+                    className={
+                      "flex min-h-10 items-center justify-center rounded-xl "
+                      + "bg-background/75 px-3 py-2.5 dark:bg-background/50"
+                    }
+                  >
+                    <img
+                      src={badgePreviewSrc}
+                      alt={`${resolvedBadgeLabels.left}: ${resolvedBadgeLabels.right}`}
+                      className="block h-auto max-h-5 max-w-full select-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <label
+                        htmlFor={badgeLeftId}
+                        className="flex items-center gap-1.5 text-xs font-medium leading-none text-muted-foreground"
                       >
-                        <SelectTrigger size="sm" aria-label="Expire after" className="min-h-9 w-full text-xs sm:min-h-7">
-                          <SelectValue>
-                            {INVITE_EXPIRY_PRESETS.find((preset) => preset.value === expiryPreset)?.label}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                          {INVITE_EXPIRY_PRESETS.map((preset) => (
-                            <SelectItem key={preset.value} value={preset.value} className="min-h-9 text-xs sm:min-h-7">
-                              {preset.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 shrink-0 rounded-full ring-1 ring-foreground/20"
+                          style={{ backgroundColor: BADGE_LEFT_BG }}
+                        />
+                        <span>{m.community_social_invite_badge_left()}</span>
+                      </label>
+                      <Input
+                        id={badgeLeftId}
+                        value={badgeLeftValue}
+                        onChange={(e) => setBadgeLeft(e.target.value)}
+                        maxLength={MAX_BADGE_LABEL_CODE_POINTS}
+                        placeholder={defaultBadgeLeft}
+                        className="h-8 w-full min-w-0 max-sm:min-h-9 pointer-coarse:min-h-9 sm:min-h-8 text-sm"
+                      />
                     </div>
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-xs text-muted-foreground">Max uses</div>
-                      <Select
-                        value={maxUsesPreset}
-                        onValueChange={(value) => { if (value) setMaxUsesPreset(value as InviteMaxUsesPreset) }}
+                    <div className="min-w-0 space-y-1">
+                      <label
+                        htmlFor={badgeRightId}
+                        className="flex items-center gap-1.5 text-xs font-medium leading-none text-muted-foreground"
                       >
-                        <SelectTrigger size="sm" aria-label="Max uses" className="min-h-9 w-full text-xs sm:min-h-7">
-                          <SelectValue>
-                            {INVITE_MAX_USES_PRESETS.find((preset) => preset.value === maxUsesPreset)?.label}
-                          </SelectValue>
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                          {INVITE_MAX_USES_PRESETS.map((preset) => (
-                            <SelectItem key={preset.value} value={preset.value} className="min-h-9 text-xs sm:min-h-7">
-                              {preset.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: BADGE_RIGHT_BG }}
+                        />
+                        <span>{m.community_social_invite_badge_right()}</span>
+                      </label>
+                      <Input
+                        id={badgeRightId}
+                        value={badgeRightValue}
+                        onChange={(e) => setBadgeRight(e.target.value)}
+                        maxLength={MAX_BADGE_LABEL_CODE_POINTS}
+                        placeholder={DEFAULT_INVITE_BADGE_RIGHT_LABEL}
+                        className="h-8 w-full min-w-0 max-sm:min-h-9 pointer-coarse:min-h-9 sm:min-h-8 text-sm"
+                      />
                     </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       size="sm"
-                      variant="secondary"
-                      loading={isGeneratingCustom}
-                      loadingText="Creating…"
-                      disabled={resolver.isPending}
-                      onClick={generateCustomLink}
-                      className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"
+                      onClick={() => copyBadge("markdown")}
+                      disabled={isCreatingInvite}
+                      className="flex-auto"
                     >
-                      <span>Create new link</span>
+                      {copiedBadge === "markdown" ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                      <span>
+                        {copiedBadge === "markdown"
+                          ? m.common_state_copied()
+                          : m.community_social_invite_badge_copy_markdown()}
+                      </span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => copyBadge("html")}
+                      disabled={isCreatingInvite}
+                      className="flex-auto"
+                    >
+                      {copiedBadge === "html" ? <Check className="size-3.5" aria-hidden="true" /> : null}
+                      <span>
+                        {copiedBadge === "html"
+                          ? m.common_state_copied()
+                          : m.community_social_invite_badge_copy_html()}
+                      </span>
                     </Button>
                   </div>
-                  {resolveFailure ? (
+
+                  {isExpiringOrLimited ? (
+                    <div
+                      data-slot="invite-badge-expiry-hint"
+                      className={
+                        "flex flex-wrap items-center justify-between gap-x-2 gap-y-1 "
+                        + "rounded-xl bg-warning/10 px-3 py-2 text-xs leading-snug text-warning"
+                      }
+                    >
+                      <span className="min-w-0">
+                        {activeInvite?.expiresAt != null
+                          ? m.community_social_invite_badge_expiring_hint()
+                          : m.community_social_invite_badge_limited_hint()}
+                      </span>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        loading={isGeneratingPermanent}
+                        loadingText={m.community_social_invite_badge_switching_permanent()}
+                        disabled={resolver.isPending}
+                        onClick={createPermanentLink}
+                        className={
+                          "-ml-2 -mr-1.5 h-auto shrink-0 px-2 py-0.5 font-semibold "
+                          + "text-warning hover:bg-warning/15 hover:text-warning"
+                        }
+                      >
+                        <span>{m.community_social_invite_badge_use_permanent()}</span>
+                      </Button>
+                    </div>
+                  ) : null}
+
+                  {createFailure?.intent === "permanent" ? (
                     <Alert variant="error" compact>
-                      {resolveFailure.message}
+                      {createFailure.message}
                     </Alert>
                   ) : null}
+                </TabsContent>
+
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span data-slot="invite-link-summary" suppressHydrationWarning>
+                    {activeInvite ? formatInviteLinkSummary(activeInvite) : ""}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    aria-expanded={editingLink}
+                    onClick={() => setEditingLink(!editingLink)}
+                    className="-ml-2 -mr-1.5 gap-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <span>New link options</span>
+                    <ChevronDown
+                      aria-hidden
+                      className={`size-3.5 transition-transform ${editingLink ? "rotate-0" : "-rotate-90"}`}
+                    />
+                  </Button>
                 </div>
-              )}
-            </>
-          )}
+                {editingLink && (
+                  <div
+                    data-slot="invite-link-settings"
+                    className="mt-3 space-y-2"
+                  >
+                    <div className="grid grid-cols-2 items-end gap-2 sm:flex">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-xs text-muted-foreground">Expire after</div>
+                        <Select
+                          value={expiryPreset}
+                          onValueChange={(value) => { if (value) setExpiryPreset(value as InviteExpiryPreset) }}
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            aria-label="Expire after"
+                            className="min-h-9 w-full text-xs sm:min-h-7"
+                          >
+                            <SelectValue>
+                              {INVITE_EXPIRY_PRESETS.find((preset) => preset.value === expiryPreset)?.label}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent alignItemWithTrigger={false}>
+                            {INVITE_EXPIRY_PRESETS.map((preset) => (
+                              <SelectItem
+                                key={preset.value}
+                                value={preset.value}
+                                className="min-h-9 text-xs sm:min-h-7"
+                              >
+                                {preset.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-xs text-muted-foreground">Max uses</div>
+                        <Select
+                          value={maxUsesPreset}
+                          onValueChange={(value) => { if (value) setMaxUsesPreset(value as InviteMaxUsesPreset) }}
+                        >
+                          <SelectTrigger
+                            size="sm"
+                            aria-label="Max uses"
+                            className="min-h-9 w-full text-xs sm:min-h-7"
+                          >
+                            <SelectValue>
+                              {INVITE_MAX_USES_PRESETS.find((preset) => preset.value === maxUsesPreset)?.label}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent alignItemWithTrigger={false}>
+                            {INVITE_MAX_USES_PRESETS.map((preset) => (
+                              <SelectItem
+                                key={preset.value}
+                                value={preset.value}
+                                className="min-h-9 text-xs sm:min-h-7"
+                              >
+                                {preset.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        loading={isGeneratingCustom}
+                        loadingText="Creating…"
+                        disabled={resolver.isPending}
+                        onClick={generateCustomLink}
+                        className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"
+                      >
+                        <span>Create new link</span>
+                      </Button>
+                    </div>
+                    {createFailure?.intent === "custom" ? (
+                      <Alert variant="error" compact>
+                        {createFailure.message}
+                      </Alert>
+                    ) : null}
+                  </div>
+                )}
+              </>
+            )}
+          </Tabs>
         </footer>
       </DialogContent>
     </Dialog>
