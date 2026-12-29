@@ -60,6 +60,7 @@ describe("Blog desktop download CTA surfaces", () => {
 
     const downloadBtn = container.querySelector('[data-testid="blog-end-download-cta"]') as HTMLAnchorElement;
     expect(downloadBtn.textContent).toContain("Download for Mac");
+    expect(downloadBtn.querySelector('[data-testid="hero-download-size"]')?.textContent).toBe("~10\u00A0MB");
     expect(downloadBtn.getAttribute("href")).toBe("/download#macos");
     fireEvent.click(downloadBtn);
     expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledTimes(1);
@@ -72,6 +73,7 @@ describe("Blog desktop download CTA surfaces", () => {
 
     fireEvent.pointerEnter(downloadBtn);
     expect(downloadBtn.getAttribute("href")).toBe(mocks.installers[0]!.url);
+    expect(downloadBtn.querySelector('[data-testid="hero-download-size"]')?.textContent).toBe("~10\u00A0MB");
     fireEvent.click(downloadBtn);
     expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledTimes(2);
     expect(mocks.trackDesktopDownloadClicked).toHaveBeenLastCalledWith({
