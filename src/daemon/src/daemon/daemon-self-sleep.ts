@@ -1,3 +1,5 @@
+import { clampTimeoutMs } from "../util/security.js";
+
 export const DAEMON_SELF_SLEEP_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1_000;
 
 export interface DaemonSelfSleepClock {
@@ -11,7 +13,7 @@ export interface DaemonSelfSleepSchedulerOptions {
 }
 
 const systemClock: DaemonSelfSleepClock = {
-  setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+  setTimer: (callback, delayMs) => setTimeout(callback, clampTimeoutMs(delayMs)),
   clearTimer: (timer) => clearTimeout(timer),
 };
 

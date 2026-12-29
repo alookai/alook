@@ -22,6 +22,7 @@ import {
 } from "./account-env.js";
 import { AccountStoreError, DEFAULT_ACCOUNT_ID, MAX_ACCOUNTS, type AccountPool, type AccountStore } from "./account-store.js";
 import { injectSystemProxyEnv } from "../daemon/system-proxy.js";
+import { scrubStrictChildEnv } from "../util/security.js";
 
 const execFileAsync = promisify(execFile);
 const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
@@ -112,7 +113,12 @@ export class AccountLoginManager {
     this.hostHomeDir = opts.hostHomeDir ?? opts.store.hostHomeDir;
     this.platform = opts.platform ?? process.platform;
     this.timeoutMs = opts.timeoutMs ?? 5 * 60_000;
-    this.spawn = opts.spawn ?? ((cmd, args, o) => spawnAgentProcess(cmd, args, { cwd: o.cwd ?? process.cwd(), env: sanitizeChildEnv(o.env), shell: o.shell }) as unknown as LoginChildProcess);
+    this.spawn = opts.spawn ?? ((cmd, args, o) =>
+      spawnAgentProcess(cmd, args, {
+        cwd: o.cwd ?? process.cwd(),
+        env: scrubStrictChildEnv(o.env),
+        shell: o.shell,
+      }) as unknown as LoginChildProcess);
     this.terminate = async (child) => {
       if (opts.terminateProcess) return void (await opts.terminateProcess(child));
       if (child.pid) await killProcessTree(child.pid, { graceMs: 1_500 }).catch(() => {});
@@ -143,7 +149,7 @@ export class AccountLoginManager {
           timeout: 3_000,
           shell: spec.shell,
           windowsHide: true,
-          env: sanitizeChildEnv(env),
+          env: scrubbedProbeEnv(undefined, env),
         });
         return AGY_SIGNED_IN_EMAIL_RE.exec(res.stdout)?.[1]?.trim();
       } catch {

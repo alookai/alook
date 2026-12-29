@@ -1,23 +1,18 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getFormattedTokens, transform } from "sucrase";
 import { killProcessTree, spawnAgentProcess } from "@alook/agent-driver/host";
-import { sanitizeChildEnv } from "@alook/shared/child-env";
-import { readPrivateRegularFile } from "../cli/private-json-file.js";
+import { readPrivateRegularFile, writePrivateTextExclusive } from "../cli/private-json-file.js";
+import { clampTimeoutMs, scrubStrictChildEnv } from "../util/security.js";
 import { isPlainObject, LOCAL_TRIGGER_LIMITS as L, LocalTriggerError } from "./types.js";
 
 const KILL_GRACE_MS = 2_000;
 const SOFT_ABORT_LEAD_MS = 500;
 const MAX_RESULT_FILE_BYTES = 256 * 1024;
 const MAX_ERROR_CHARS = 1_000;
-const STRIPPED_ENV_RE = new RegExp(
-  "^(?:ALOOK_.*|NPM_CONFIG_PACKAGE|NODE_OPTIONS|NODE_PATH|NODE_REPL_EXTERNAL_MODULE"
-    + "|LD_.*|DYLD_.*|BASH_ENV|ENV|ZDOTDIR|CDPATH|IFS|PERL5OPT|PYTHONSTARTUP|PYTHONPATH|RUBYOPT)$",
-  "i",
-);
 const invalidResult = (msg: string, hint?: string) => new LocalTriggerError("invalid_result", 422, msg, hint);
-const writePrivate = (p: string, data: string) => writeFileSync(p, data, { mode: 0o600 });
+const writePrivate = (p: string, data: string) => writePrivateTextExclusive(p, data);
 
 export interface ValidatedTriggerOutcome {
   fire: boolean;
@@ -109,9 +104,7 @@ export function buildTriggerChildEnv(
   baseEnv: Readonly<Record<string, string | undefined>> = process.env,
   extra?: Readonly<Record<string, string | undefined>>,
 ): NodeJS.ProcessEnv {
-  const scrubbed = sanitizeChildEnv(baseEnv);
-  for (const key of Object.keys(scrubbed)) if (STRIPPED_ENV_RE.test(key)) delete scrubbed[key];
-  return sanitizeChildEnv(scrubbed, extra);
+  return scrubStrictChildEnv(baseEnv, extra);
 }
 
 function boundedJson(value: unknown, label: string, maxBytes: number): unknown {
@@ -326,7 +319,7 @@ export async function executeTriggerScript(input: ExecuteTriggerScriptInput): Pr
     const hardTimer = setTimeout(() => {
       timedOut = true;
       void stopChild();
-    }, input.timeoutMs);
+    }, clampTimeoutMs(input.timeoutMs));
     type ExitInfo = { code: number | null; signal: NodeJS.Signals | null; spawnErr?: Error };
     const exitInfo = await new Promise<ExitInfo>((resolve) => {
       child.once("error", (spawnErr) => resolve({ code: null, signal: null, spawnErr }));

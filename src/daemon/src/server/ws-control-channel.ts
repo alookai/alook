@@ -7,6 +7,7 @@ import {
   type HostMachineTelemetry,
   type PiiResultFrame,
 } from "@alook/shared";
+import { clampTimeoutMs } from "../util/security.js";
 import type {
   HostControlChannel,
   HostCommand,
@@ -897,7 +898,7 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
     this.attempt += 1;
-    const delayMs = Math.min(max, base * 2 ** (this.attempt - 1));
+    const delayMs = clampTimeoutMs(Math.min(max, base * 2 ** (this.attempt - 1)));
     this.statusValue = "reconnecting";
     this.log.info("reconnecting", { attempt: this.attempt, delayMs });
     // NOTE: do NOT `t.unref()` — this timer is what keeps the daemon alive
@@ -945,7 +946,7 @@ export class WsControlChannel implements HostControlChannel {
 
   private scheduleAuditRetry(): void {
     if (this.auditRetryTimer || this.pendingBotAuditEvents.size === 0) return;
-    const delayMs = this.opts.auditAckRetryMs ?? DEFAULT_AUDIT_ACK_RETRY_MS;
+    const delayMs = clampTimeoutMs(this.opts.auditAckRetryMs ?? DEFAULT_AUDIT_ACK_RETRY_MS);
     this.auditRetryTimer = setTimeout(() => {
       this.auditRetryTimer = null;
       if (this.statusValue === "open") {

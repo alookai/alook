@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { MAX_TIMEOUT_MS } from "../util/security.js";
 import { compileTriggerSource, executeTriggerScript, type ValidatedTriggerOutcome } from "./runner.js";
 import { LocalTriggerStore, sha256Hex } from "./store.js";
 import {
@@ -21,8 +22,6 @@ export interface LocalTriggerManagerOptions {
   timeoutMsOverrideForTest?: number;
   maxTimerDelayMsForTest?: number;
 }
-
-const MAX_TIMEOUT_MS = 2_147_483_647;
 
 interface Slot {
   running: boolean;

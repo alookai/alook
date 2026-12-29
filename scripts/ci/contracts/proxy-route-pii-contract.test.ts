@@ -1,10 +1,13 @@
-import { readFileSync } from "node:fs"
-import type * as http from "node:http"
-import { resolve } from "node:path"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import * as http from "node:http"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { Readable } from "node:stream"
+import { crc32 } from "node:zlib"
 import ts from "typescript"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import type { InternalRegistration } from "../../../src/daemon/src/credentials/credential-broker"
+import { CredentialBroker, startCredentialProxy } from "../../../src/daemon/src/credentials/credential-proxy"
 import { prepareRequestBodyAndAckState } from "../../../src/daemon/src/credentials/proxy-ack-rewrite"
 import {
   PROXY_ROUTE_TABLE,
@@ -308,19 +311,7 @@ describe("PROXY_ROUTE_TABLE write-route PII classification contract", () => {
       }
     }
 
-    const triggerHit = [{ id: "builtin.emails", name: "Email addresses" }]
-    const blockingPiiProxy: PiiProxy = {
-      async filterWithResult(_botId, text) {
-        return { text, triggeredFilters: text.includes("alice@example.com") ? triggerHit : [] }
-      },
-      async filterBatchWithResult(_botId, texts) {
-        const hit = texts.some((value) => value.includes("alice@example.com"))
-        return { texts: [...texts], triggeredFilters: hit ? triggerHit : [] }
-      },
-      async local() {
-        throw new Error("unused in contract test")
-      },
-    }
+    const blockingPiiProxy = createBlockingEmailPiiProxy()
 
     const reg = {
       agentId: "bot_contract",
@@ -356,5 +347,260 @@ describe("PROXY_ROUTE_TABLE write-route PII classification contract", () => {
         code: "PII_BLOCKED",
       })
     }
+  })
+})
+
+const CLEAN_PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=",
+  "base64",
+)
+
+function makePngWithTextChunk(secretText: string): Buffer {
+  const iendOffset = CLEAN_PNG_1X1.length - 12
+  const payload = Buffer.from(`Comment\0${secretText}`, "latin1")
+  const typeAndData = Buffer.concat([Buffer.from("tEXt", "ascii"), payload])
+  const lenBuf = Buffer.alloc(4)
+  lenBuf.writeUInt32BE(payload.byteLength, 0)
+  const crcBuf = Buffer.alloc(4)
+  crcBuf.writeUInt32BE(crc32(typeAndData) >>> 0, 0)
+  return Buffer.concat([
+    CLEAN_PNG_1X1.subarray(0, iendOffset),
+    lenBuf,
+    typeAndData,
+    crcBuf,
+    CLEAN_PNG_1X1.subarray(iendOffset),
+  ])
+}
+
+function createBlockingEmailPiiProxy(secret = "alice@example.com"): PiiProxy {
+  const hit = [{ id: "builtin.emails", name: "Email addresses" }]
+  return {
+    hasEnabledFilters: () => true,
+    async filterWithResult(_botId, text) {
+      return { text, triggeredFilters: text.includes(secret) ? hit : [] }
+    },
+    async filterBatchWithResult(_botId, texts) {
+      return {
+        texts: [...texts],
+        triggeredFilters: texts.some((value) => value.includes(secret)) ? hit : [],
+      }
+    },
+    async local() {
+      throw new Error("unused in contract test")
+    },
+  }
+}
+
+describe("live credential-proxy fail-closed PII egress contracts (Slides assets, Page cover, forward sender)", () => {
+  const cleanups: Array<() => Promise<void>> = []
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      await cleanups.pop()!().catch(() => undefined)
+    }
+  })
+
+  async function startLiveHarness(
+    handler: (req: http.IncomingMessage, res: http.ServerResponse) => boolean | void,
+  ): Promise<{
+    proxyUrl: string
+    voucher: string
+    upstreamCalls: Array<{ method: string; url: string }>
+    publish: (pageId: string, text?: string) => Promise<Response>
+  }> {
+    const upstreamCalls: Array<{ method: string; url: string }> = []
+    const upstream = http.createServer((req, res) => {
+      const method = req.method ?? "GET"
+      const url = req.url ?? "/"
+      upstreamCalls.push({ method, url })
+      if (handler(req, res) === true || res.writableEnded) return
+      if (method === "POST" && url === "/api/community/channels/resolve/messages") {
+        req.resume()
+        req.on("end", () => {
+          res.writeHead(201, { "content-type": "application/json" })
+          res.end(JSON.stringify({ state: "sent", message: { seq: "#1", channel: "/test#1234/general" } }))
+        })
+        return
+      }
+      res.writeHead(404, { "content-type": "application/json" })
+      res.end(JSON.stringify({ error: "not found" }))
+    })
+    await new Promise<void>((done) => upstream.listen(0, "127.0.0.1", done))
+    const addr = upstream.address()
+    if (!addr || typeof addr === "string") throw new Error("missing upstream listen address")
+    const tmpDir = mkdtempSync(join(tmpdir(), "alook-pii-contract-"))
+    const broker = new CredentialBroker({
+      upstreamBaseUrl: `http://127.0.0.1:${addr.port}`,
+      voucherDir: join(tmpDir, "vouchers"),
+    })
+    const { voucher } = broker.mint(
+      "bot_pii_contract",
+      "launch_pii_contract",
+      ["read", "send", "attach"],
+      "crk_pii_contract",
+    )
+    const proxy = await startCredentialProxy(broker, { pii: createBlockingEmailPiiProxy() })
+    cleanups.push(async () => {
+      await proxy.close()
+      await new Promise<void>((done) => upstream.close(() => done()))
+      rmSync(tmpDir, { recursive: true, force: true })
+    })
+    const publish = (pageId: string, text = "page") =>
+      fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          channel: "/test#1234/general",
+          content: { text },
+          page: { id: pageId },
+          nonce: `n_${pageId}`,
+        }),
+      })
+    return { proxyUrl: proxy.url, voucher, upstreamCalls, publish }
+  }
+
+  it("blocks Slides ./assets/* PNG tEXt PII (markdown & themeCss) with 422 PII_BLOCKED", async () => {
+    const secretPng = makePngWithTextChunk("alice@example.com")
+    const { upstreamCalls, publish } = await startLiveHarness((req, res) => {
+      const url = req.url ?? ""
+      if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Hi\n\n![chart](./assets/chart.png)" }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_md_pii/assets/chart.png") {
+        res.writeHead(200, { "content-type": "image/png" })
+        res.end(secretPng)
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            type: "slides",
+            title: "Deck",
+            markdown: "# Hi",
+            themeCss: '.alook-slide-canvas { background-image: url("./assets/bg.png"); }',
+          }),
+        )
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_css_pii/assets/bg.png") {
+        res.writeHead(200, { "content-type": "image/png" })
+        res.end(secretPng)
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean\n\n![ok](./assets/ok.png)" }))
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_clean/assets/ok.png") {
+        res.writeHead(200, { "content-type": "image/png" })
+        res.end(CLEAN_PNG_1X1)
+      }
+    })
+
+    for (const id of ["page_sld_md_pii", "page_sld_css_pii"]) {
+      const res = await publish(id, "deck")
+      expect(res.status, id).toBe(422)
+      await expect(res.json(), id).resolves.toMatchObject({ code: "PII_BLOCKED" })
+    }
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
+    ).toHaveLength(0)
+
+    const cleanRes = await publish("page_sld_clean", "deck")
+    expect(cleanRes.status).toBe(201)
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
+    ).toHaveLength(1)
+  })
+
+  it("blocks Page/Slides cover PNG tEXt PII (GET /pages/:id/cover) with 422 PII_BLOCKED", async () => {
+    const secretPng = makePngWithTextChunk("alice@example.com")
+    const { upstreamCalls, publish } = await startLiveHarness((req, res) => {
+      const url = req.url ?? ""
+      if (
+        req.method === "GET"
+        && (url === "/api/community/pages/page_cover_pii/state"
+          || url === "/api/community/pages/page_cover_clean/state")
+      ) {
+        const pageId = url.includes("clean") ? "page_cover_clean" : "page_cover_pii"
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({ pageId, title: "Clean App", archiveAttachmentId: "att_clean", state: {}, version: 0 }),
+        )
+      } else if (req.method === "GET" && url.includes("/attachments/att_clean")) {
+        res.writeHead(200, { "content-type": "text/html", "x-alook-filename": "index.html" })
+        res.end("<html>clean</html>")
+      } else if (
+        req.method === "GET"
+        && (url === "/api/community/pages/page_cover_pii/cover"
+          || url === "/api/community/pages/page_sld_cover_pii/cover")
+      ) {
+        res.writeHead(200, { "content-type": "image/png" })
+        res.end(secretPng)
+      } else if (req.method === "GET" && url === "/api/community/pages/page_cover_clean/cover") {
+        res.writeHead(200, { "content-type": "image/png" })
+        res.end(CLEAN_PNG_1X1)
+      } else if (req.method === "GET" && url === "/api/community/pages/page_sld_cover_pii/doc") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ type: "slides", title: "Deck", markdown: "# Clean slide" }))
+      }
+    })
+
+    for (const id of ["page_cover_pii", "page_sld_cover_pii"]) {
+      const res = await publish(id)
+      expect(res.status, id).toBe(422)
+      await expect(res.json(), id).resolves.toMatchObject({ code: "PII_BLOCKED" })
+    }
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
+    ).toHaveLength(0)
+
+    const cleanRes = await publish("page_cover_clean")
+    expect(cleanRes.status).toBe(201)
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/channels/resolve/messages"),
+    ).toHaveLength(1)
+  })
+
+  it("blocks message forward when resolved msg.sender carries PII with 422 PII_BLOCKED", async () => {
+    const { proxyUrl, voucher, upstreamCalls } = await startLiveHarness((req, res) => {
+      const url = req.url ?? ""
+      if (req.method === "GET" && url.startsWith("/api/community/messages/resolve?")) {
+        const seq = new URL(url, "http://upstream").searchParams.get("seq")
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            message: {
+              seq: `#${seq}`,
+              channel: "/test#1234/general",
+              sender: seq === "1" ? "@alice@example.com#0001" : "@bob#0002",
+              content: { text: "completely benign message body" },
+              time: "",
+            },
+          }),
+        )
+      } else if (req.method === "POST" && url === "/api/community/messages/forward") {
+        req.resume()
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ state: "sent", message: { seq: "#9", channel: "/test#1234/digest" } }))
+        })
+        return true
+      }
+    })
+
+    const forward = (ref: string) =>
+      fetch(`${proxyUrl}/api/community/messages/forward`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${voucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ target: "/test#1234/digest", messageRefs: [ref] }),
+      })
+
+    const blocked = await forward("/test#1234/general#1")
+    expect(blocked.status).toBe(422)
+    await expect(blocked.json()).resolves.toMatchObject({ code: "PII_BLOCKED" })
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/messages/forward"),
+    ).toHaveLength(0)
+
+    const clean = await forward("/test#1234/general#2")
+    expect(clean.status).toBe(200)
+    expect(
+      upstreamCalls.filter((c) => c.method === "POST" && c.url === "/api/community/messages/forward"),
+    ).toHaveLength(1)
   })
 })

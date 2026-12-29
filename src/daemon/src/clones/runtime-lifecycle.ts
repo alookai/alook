@@ -27,6 +27,7 @@ import {
   type CloneManagedSession,
 } from "./workspace.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
+import { clampTimeoutMs, MAX_TIMEOUT_MS } from "../util/security.js";
 
 export interface OpenCloneSessionInput {
   agentId: string;
@@ -53,7 +54,6 @@ export interface MainAgentCloneContext {
   hostConfig?: HostLaunchContext["config"];
 }
 
-const MAX_TIMEOUT_MS = 2_147_483_647;
 const OWNER_DM_HTTP_TIMEOUT_MS = 10_000;
 const OWNER_DM_HTTP_RETRY_DELAYS_MS: readonly number[] = [250, 750];
 const MAX_RETRY_AFTER_MS = 1_000;
@@ -75,7 +75,8 @@ const parseRetryAfterMs = (header: string | null): number | null => {
   const secs = Number(header.trim());
   return Number.isFinite(secs) && secs >= 0 ? Math.min(MAX_RETRY_AFTER_MS, Math.ceil(secs * 1_000)) : 250;
 };
-const sleepMs = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+const sleepMs = (ms: number) =>
+  (ms > 0 ? new Promise<void>((r) => setTimeout(r, clampTimeoutMs(ms))) : Promise.resolve());
 
 export interface InFlightCloneStart {
   readonly pinned: boolean;

@@ -1,4 +1,5 @@
 import { scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
+import { clampTimeoutMs } from "../util/security.js";
 
 export const DEFAULT_LIVENESS_REMINDER_INTERVAL_MS = 30 * 60_000;
 const DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS = 3;
@@ -76,7 +77,7 @@ export class RunningLivenessReminder {
       : DEFAULT_LIVENESS_REMINDER_INTERVAL_MS;
     this.maxConsecutiveErrors = Math.max(1, Math.floor(options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_LIVENESS_ERRORS));
     this.now = options.now ?? Date.now;
-    this.setTimer = options.setTimer ?? ((cb, delayMs) => setTimeout(cb, delayMs));
+    this.setTimer = options.setTimer ?? ((cb, delayMs) => setTimeout(cb, clampTimeoutMs(delayMs)));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
   }
 

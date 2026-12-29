@@ -480,7 +480,18 @@ describe("Windows npm PATH resolution", () => {
   it("preserves exact PATH on POSIX and folds colliding-case PATH keys on Windows", () => {
     const scrubbed = scrubbedProbeEnv(
       { path: "/override/bin", REMOVE_ME: undefined },
-      { Path: "/base/bin", remove_me: "1", ci: "0", ALOOK_SECRET: "drop" },
+      {
+        Path: "/base/bin",
+        remove_me: "1",
+        ci: "0",
+        ALOOK_SECRET: "drop",
+        LD_PRELOAD: "/x.so",
+        LD_AUDIT: "/audit.so",
+        LD_LIBRARY_PATH: "/lib",
+        DYLD_INSERT_LIBRARIES: "/x.dylib",
+        DYLD_LIBRARY_PATH: "/dyld",
+        NODE_OPTIONS: "--require=/evil.js",
+      },
     );
     expect(scrubbed).toEqual({ path: "/override/bin", CI: "1" });
 

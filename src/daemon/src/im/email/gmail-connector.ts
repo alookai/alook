@@ -20,6 +20,7 @@ import {
 } from "@alook/shared";
 import type { Logger } from "../../logger.js";
 import type { DaemonImTriggerConfig } from "../../server/contract.js";
+import { clampTimeoutMs } from "../../util/security.js";
 import {
   GMAIL_DRAFTS_MAILBOX,
   extractStrictAddrSpec,
@@ -204,7 +205,7 @@ export class GmailConnector {
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.pollOnce().catch(() => undefined).finally(() => this.scheduleNextPoll());
-    }, delayMs);
+    }, clampTimeoutMs(delayMs));
     this.timer.unref?.();
   }
 

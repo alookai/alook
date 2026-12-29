@@ -3,6 +3,7 @@ import { dirname, posix, relative, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
 import { scrubAgentSpawnEnv, scrubbedProbeEnv } from "../../../src/daemon/agent-driver/src/internal/probe"
+import { scrubStrictChildEnv } from "../../../src/daemon/src/util/security"
 import { sanitizeChildEnv } from "../../../src/shared/src/lib/child-env"
 import { enclosingFn, propName, scriptKindFor, TEST_FILE_RE, toPosix, unwrap } from "./ast-scan-helpers"
 
@@ -13,7 +14,7 @@ const STDIN_WRITE_METHODS = new Set(["write", "end"])
 const STDIN_LISTENER_METHODS = new Set(["on", "once", "addListener"])
 const VERIFIED_HOST_SYMBOLS = new Set(["createProcessLane", "ProcessLane", "AcpLaneBase"])
 const CHILD_METHODS = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"])
-const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv"])
+const SANITIZERS = new Set(["sanitizeChildEnv", "scrubbedProbeEnv", "scrubStrictChildEnv"])
 const DIRECT_PATH_READ_ALLOWLIST: Readonly<Record<string, string>> = {}
 const EXPLICIT_ALLOWLIST: Readonly<Record<string, string>> = {
   "src/daemon/src/cli/shell-environment.ts:readShellEnvironment:spawn:1":
@@ -591,12 +592,17 @@ describe("subprocess env hygiene static CI contract", () => {
     }
     const shared = sanitizeChildEnv(fixture)
     const probe = scrubbedProbeEnv(undefined, fixture)
+    const strict = scrubStrictChildEnv(fixture)
     const probeOverrideCi = scrubbedProbeEnv({ CI: "0" }, fixture)
     const agent = scrubAgentSpawnEnv(fixture)
     for (const key of Object.keys(fixture)) {
-      if (!(key in shared)) expect(probe, `probe must strip ${key}`).not.toHaveProperty(key)
+      if (!(key in shared)) {
+        expect(probe, `probe must strip ${key}`).not.toHaveProperty(key)
+        expect(strict, `strict must strip ${key}`).not.toHaveProperty(key)
+      }
     }
     expect(probe).toEqual({ PATH: "/usr/bin", CI: "1" })
+    expect(strict).toEqual({ PATH: "/usr/bin", CI: "true" })
     expect(probeOverrideCi).toEqual({ PATH: "/usr/bin", CI: "0" })
     expect(agent).toMatchObject({ PATH: "/usr/bin", ALOOK_DATA_DIR: "/home/.alook", ALOOK_PROXY_TOKEN_FILE: "/tmp/v" })
     for (const k of ["ALOOK_MACHINE_KEY", "alook_machine_key", "ALOOK_ACCESS_CODE", "ALOOK_PROXY_TOKEN", "ALOOK_PROXY_CONFIG", "alook_proxy_config", "ALOOK_LOCAL_BRIDGE_TOKEN", "ALOOK_LOCAL_BRIDGE_TOKEN_PATH", "ALOOK_PAGE_SERVICE_KEY", "npm_config_package"]) {
