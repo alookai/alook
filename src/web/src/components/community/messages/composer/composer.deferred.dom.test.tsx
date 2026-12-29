@@ -350,16 +350,32 @@ describe("Composer deferred mobile mount", () => {
     expect(document.activeElement).toBe(outsideBtn)
     externalView.unmount()
 
-    // (a2) Clicking the deferred shell without pre-mount keystrokes focuses editor synchronously on mount
+    // (a2) Clicking the deferred shell inside a focusable <main tabIndex={-1}> ancestor
+    // must keep capture alive when Chromium focuses <main> on mousedown, and focus editor on mount.
+    const onSendInMain = vi.fn(() => true)
     const clickFocusView = renderWithQueryClient(
-      <Composer
-        {...baseProps({ deferEditorMount: true, deferEditorDelayMs: 250 })}
-      />,
+      <main id="community-main-content" tabIndex={-1}>
+        <Composer
+          {...baseProps({
+            deferEditorMount: true,
+            deferEditorDelayMs: 250,
+            onAcceptSend: onSendInMain,
+          })}
+        />
+      </main>,
     )
+    const mainEl = clickFocusView.container.querySelector<HTMLElement>("main")!
     act(() => {
       fireEvent.pointerDown(clickFocusView.getByTestId(tid.composerInput))
+      // Simulate Chromium mousedown focusing nearest focusable ancestor <main tabIndex={-1}>
+      mainEl.focus()
+      fireEvent.keyDown(mainEl, { key: "R" })
+      fireEvent.keyDown(mainEl, { key: "e" })
+      fireEvent.keyDown(mainEl, { key: "l" })
+      fireEvent.keyDown(mainEl, { key: "Enter" })
     })
     await waitFor(() => {
+      expect(onSendInMain).toHaveBeenCalledWith("Rel", undefined, undefined)
       const editorEl = clickFocusView
         .getByTestId(tid.composerInput)
         .querySelector<HTMLElement>('[contenteditable="true"]')

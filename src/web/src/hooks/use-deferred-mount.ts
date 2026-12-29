@@ -250,28 +250,36 @@ export function useDeferredKeyCapture<THandle extends {
       }
     })
     onQueued?.()
-    const detachIfOutside = (target: EventTarget | null) => {
+    const isInsideComposer = (target: EventTarget | null) =>
+      target instanceof Node
+      && (
+        Boolean(containerRef.current?.contains(target))
+        || (target instanceof Element && Boolean(target.closest('[data-alook="composer"]')))
+      )
+    const handleExternalPointerDown = (event: PointerEvent) => {
       if (editorReadyRef.current) {
         detach()
         return
       }
-      if (
-        target instanceof Node
-        && (
-          containerRef.current?.contains(target)
-          || (target instanceof Element && Boolean(target.closest('[data-alook="composer"]')))
-        )
-      ) {
+      if (isInsideComposer(event.target)) return
+      state.cancelled = true
+      detach()
+    }
+    const handleExternalFocusIn = (event: FocusEvent) => {
+      if (editorReadyRef.current) {
+        detach()
+        return
+      }
+      if (isInsideComposer(event.target)) return
+      // Clicking a non-focusable deferred shell focuses its nearest focusable
+      // ancestor (e.g. <main id="community-main-content" tabIndex={-1}>); do
+      // not treat that ancestor focusin as leaving the composer.
+      const composerNode = containerRef.current ?? document.querySelector('[data-alook="composer"]')
+      if (event.target instanceof Node && composerNode && event.target.contains(composerNode)) {
         return
       }
       state.cancelled = true
       detach()
-    }
-    const handleExternalPointerDown = (event: PointerEvent) => {
-      detachIfOutside(event.target)
-    }
-    const handleExternalFocusIn = (event: FocusEvent) => {
-      detachIfOutside(event.target)
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (editorReadyRef.current) {
