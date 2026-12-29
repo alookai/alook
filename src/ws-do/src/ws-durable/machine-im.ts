@@ -19,7 +19,6 @@ import {
 } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
-  createMachineRpcWaiterMap,
   resolveMachineRpcWaiter,
   waitForMachineRpcFrame,
 } from "./machine-rpc-waiter"
@@ -49,8 +48,6 @@ interface PendingWaiter<T> {
 }
 
 const pendingQrWaiters = new Map<string, PendingWaiter<ImStatusFrame>>()
-const pendingEmailConnectWaiters = createMachineRpcWaiterMap<EmailConnectResultFrame>()
-const pendingEmailApproveWaiters = createMachineRpcWaiterMap<EmailApproveSendResultFrame>()
 
 const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
   invalid_credentials: "Gmail rejected the email address or App Password.",
@@ -281,12 +278,13 @@ export async function handleImStatusFrame(
 }
 
 export function waitForEmailConnect(
+  context: WsDurableContext,
   command: EmailConnectCommand,
   dispatch: () => { sent: number; unsupported: number },
 ) {
-  return waitForMachineRpcFrame(
-    pendingEmailConnectWaiters,
-    `${command.botId}:${command.triggerId}:${command.requestId}`,
+  return waitForMachineRpcFrame<EmailConnectResultFrame>(
+    context,
+    `email:connect:${command.botId}:${command.triggerId}:${command.requestId}`,
     dispatch,
     EMAIL_CONNECT_WAIT_TIMEOUT_MS,
   )
@@ -319,8 +317,8 @@ export async function handleEmailConnectResultFrame(
       nowMs: Date.now(),
     })
     resolveMachineRpcWaiter(
-      pendingEmailConnectWaiters,
-      `${input.data.botId}:${input.data.triggerId}:${input.data.requestId}`,
+      context,
+      `email:connect:${input.data.botId}:${input.data.triggerId}:${input.data.requestId}`,
       input.data.ok ? input.data : { ...input.data, error: safeError! },
     )
   } catch {
@@ -330,12 +328,13 @@ export async function handleEmailConnectResultFrame(
 }
 
 export function waitForEmailApproveSend(
+  context: WsDurableContext,
   command: EmailApproveSendCommand,
   dispatch: () => { sent: number; unsupported: number },
 ) {
-  return waitForMachineRpcFrame(
-    pendingEmailApproveWaiters,
-    `${command.botId}:${command.approvalId}:${command.requestId}`,
+  return waitForMachineRpcFrame<EmailApproveSendResultFrame>(
+    context,
+    `email:approve:${command.botId}:${command.approvalId}:${command.requestId}`,
     dispatch,
     EMAIL_CONNECT_WAIT_TIMEOUT_MS,
   )
@@ -358,8 +357,8 @@ export async function handleEmailApproveSendResultFrame(
     const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(db, { type: "renew", epoch: identity })
     if (epoch.type === "stale_epoch") return true
     resolveMachineRpcWaiter(
-      pendingEmailApproveWaiters,
-      `${input.data.botId}:${input.data.approvalId}:${input.data.requestId}`,
+      context,
+      `email:approve:${input.data.botId}:${input.data.approvalId}:${input.data.requestId}`,
       input.data.ok
         ? input.data
         : { ...input.data, error: EMAIL_APPROVE_ERROR_MESSAGES[input.data.code] },

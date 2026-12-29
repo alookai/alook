@@ -5,7 +5,8 @@ import {
   waitForEmailConnect,
   waitForImQrStart,
 } from "./machine-im"
-import { failPendingLocalTriggerWaiters, waitForLocalTriggers } from "./machine-local-triggers"
+import { waitForLocalTriggers } from "./machine-local-triggers"
+import { failAllMachineRpcWaiters } from "./machine-rpc-waiter"
 import {
   parseAgentEventBatchBody,
   parseAgentWakeBatchBody,
@@ -173,7 +174,7 @@ export async function handleMachineControlFetch(
     const command = LocalTriggerCommandSchema.safeParse(input.ok ? input.value : null)
     if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     return Response.json(
-      await waitForLocalTriggers(command.data, () =>
+      await waitForLocalTriggers(context, command.data, () =>
         forwardToCommunityMachine(context, JSON.stringify(command.data), "localTriggers", true),
       ),
     )
@@ -213,10 +214,10 @@ export async function handleMachineControlFetch(
       return Response.json(await waitForImQrStart(context, command.data, dispatch))
     }
     if (url.searchParams.get("wait") === "1" && command.data.type === "email:connect") {
-      return Response.json(await waitForEmailConnect(command.data, dispatch))
+      return Response.json(await waitForEmailConnect(context, command.data, dispatch))
     }
     if (url.searchParams.get("wait") === "1" && command.data.type === "email:approve_send") {
-      return Response.json(await waitForEmailApproveSend(command.data, dispatch))
+      return Response.json(await waitForEmailApproveSend(context, command.data, dispatch))
     }
     return Response.json(dispatch())
   }
@@ -514,7 +515,6 @@ export async function acceptCommunityMachineWebSocket(
   }
   if (evictedExisting) {
     clearPendingTunnels(context)
-    failPendingLocalTriggerWaiters()
   }
 
   const identity: CommunityMachineIdentity = {
@@ -563,7 +563,6 @@ async function forceCloseCommunityMachine(
     }
   }
   clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
   await context.ctx.storage.delete(IDENTITY_KEY)
   if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
   await context.ctx.storage.delete(HANDLE_KEY)
@@ -690,6 +689,7 @@ function recordTunnelAnalytics(
 }
 
 export function clearPendingTunnels(context: WsDurableContext): void {
+  failAllMachineRpcWaiters(context, "machine_offline")
   const pending = context.pendingTunnels
   if (!pending) return
   for (const [id, entry] of pending) {

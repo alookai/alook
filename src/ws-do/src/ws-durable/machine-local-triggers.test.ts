@@ -13,17 +13,16 @@ vi.mock("@alook/shared/db", async (original) => ({
   },
 }))
 
-import { handleMachineControlFetch, type MachineControlHooks } from "./machine-control"
+import { clearPendingTunnels, handleMachineControlFetch, type MachineControlHooks } from "./machine-control"
 import { handleCommunityMachineMessage } from "./machine-frames"
 import { waitForEmailConnect } from "./machine-im"
-import {
-  failPendingLocalTriggerWaiters,
-  handleLocalTriggersResultFrame,
-  waitForLocalTriggers,
-} from "./machine-local-triggers"
+import { handleLocalTriggersResultFrame, waitForLocalTriggers } from "./machine-local-triggers"
+import { failAllMachineRpcWaiters } from "./machine-rpc-waiter"
 
 const identity: CommunityMachineIdentity = { userId: "owner", machineId: "machine-1", credentialHash: "synthetic-hash" }
-const context = { env: { DB: {} }, log: { warn: vi.fn() } } as unknown as WsDurableContext
+const makeCtx = () =>
+  ({ env: { DB: {} }, log: { warn: vi.fn() }, ctx: { storage: {} } }) as unknown as WsDurableContext
+const context = makeCtx()
 const command: LocalTriggerCommand = {
   type: "local_triggers:manage",
   botId: "bot-1",
@@ -47,25 +46,30 @@ describe("machine local triggers sync RPC", () => {
   it("ignores unrelated frames and returns offline/unsupported immediately when dispatch sends 0", async () => {
     expect(await handleLocalTriggersResultFrame(context, null, identity)).toBe(false)
     expect(await handleLocalTriggersResultFrame(context, { type: "pii_result" }, identity)).toBe(false)
-    await expect(waitForLocalTriggers(command, () => ({ sent: 0, unsupported: 0 }))).resolves.toEqual({
+    await expect(waitForLocalTriggers(context, command, () => ({ sent: 0, unsupported: 0 }))).resolves.toEqual({
       ok: false,
       code: "machine_offline",
     })
-    await expect(waitForLocalTriggers(command, () => ({ sent: 0, unsupported: 1 }))).resolves.toEqual({
+    await expect(waitForLocalTriggers(context, command, () => ({ sent: 0, unsupported: 1 }))).resolves.toEqual({
       ok: false,
       code: "unsupported",
     })
   })
 
   it("resolves verified result frames and drops invalid, mismatched, stale-epoch, or DB-error frames", async () => {
-    const waiting = waitForLocalTriggers(command, () => ({ sent: 1, unsupported: 0 }), 5_000)
+    const waiting = waitForLocalTriggers(context, command, () => ({ sent: 1, unsupported: 0 }), 5_000)
     expect(await handleLocalTriggersResultFrame(context, okFrame, identity)).toBe(true)
     await expect(waiting).resolves.toEqual({ ok: true, frame: okFrame })
     expect(mocks.bot).toHaveBeenCalledWith({}, "bot-1", "owner")
     expect(mocks.epoch).toHaveBeenCalledWith({}, { type: "renew", epoch: identity })
 
     expect(await handleLocalTriggersResultFrame(context, { ...okFrame, requestId: "" }, identity)).toBe(true)
-    const timed = waitForLocalTriggers({ ...command, requestId: "lt_req_to" }, () => ({ sent: 1, unsupported: 0 }), 40)
+    const timed = waitForLocalTriggers(
+      context,
+      { ...command, requestId: "lt_req_to" },
+      () => ({ sent: 1, unsupported: 0 }),
+      40,
+    )
     const frameTo = { ...okFrame, requestId: "lt_req_to" }
 
     mocks.bot.mockResolvedValueOnce({ machineId: "other-machine" })
@@ -115,11 +119,14 @@ describe("machine local triggers sync RPC", () => {
     await expect(res?.json()).resolves.toEqual({ ok: true, frame: okFrame })
   })
 
-  it("fast-fails all registered RPC waiters on disconnect and cleans overwritten keys", async () => {
+  it("isolates RPC waiters per DO instance and fast-fails only the disconnecting DO", async () => {
+    const ctxA = makeCtx()
+    const ctxB = makeCtx()
     const dup = { ...command, requestId: "lt_dup" }
-    const first = waitForLocalTriggers(dup, () => ({ sent: 1, unsupported: 0 }), 12_000)
-    const second = waitForLocalTriggers(dup, () => ({ sent: 1, unsupported: 0 }), 12_000)
-    const emailWait = waitForEmailConnect(
+    const first = waitForLocalTriggers(ctxB, dup, () => ({ sent: 1, unsupported: 0 }), 12_000)
+    const secondB = waitForLocalTriggers(ctxB, dup, () => ({ sent: 1, unsupported: 0 }), 12_000)
+    const emailB = waitForEmailConnect(
+      ctxB,
       {
         type: "email:connect",
         botId: "bot-1",
@@ -131,9 +138,16 @@ describe("machine local triggers sync RPC", () => {
       },
       () => ({ sent: 1, unsupported: 0 }),
     )
+    const aliveA = waitForLocalTriggers(ctxA, command, () => ({ sent: 1, unsupported: 0 }), 12_000)
     await expect(first).resolves.toEqual({ ok: false, code: "timeout" })
-    failPendingLocalTriggerWaiters()
-    await expect(second).resolves.toEqual({ ok: false, code: "machine_offline" })
-    await expect(emailWait).resolves.toEqual({ ok: false, code: "machine_offline" })
+
+    // Disconnect on DO B must fail DO B's waiters without disturbing DO A in the same isolate.
+    clearPendingTunnels(ctxB)
+    await expect(secondB).resolves.toEqual({ ok: false, code: "machine_offline" })
+    await expect(emailB).resolves.toEqual({ ok: false, code: "machine_offline" })
+
+    expect(await handleLocalTriggersResultFrame(ctxA, okFrame, identity)).toBe(true)
+    await expect(aliveA).resolves.toEqual({ ok: true, frame: okFrame })
+    failAllMachineRpcWaiters(ctxA)
   })
 })

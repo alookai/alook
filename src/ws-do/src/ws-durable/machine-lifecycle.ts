@@ -7,7 +7,6 @@ import {
 } from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import { clearPendingTunnels } from "./machine-control"
-import { failPendingLocalTriggerWaiters } from "./machine-local-triggers"
 import { notifyUserDO } from "./presence-typing"
 import { COMMUNITY_MACHINE_HEARTBEAT_MS, COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS, DiagnosticCommandAckMessageSchema, MachineHeartbeatAckMessageSchema, MachineUpdateStatusFrameSchema, WS_EVENTS } from "@alook/shared"
 import { createDb, queries } from "@alook/shared/db"
@@ -198,7 +197,6 @@ export async function clearLocalMachineLifecycle(
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
   clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
   await context.ctx.storage.delete(HANDLE_KEY)
   if (options?.deleteIdentity !== false) {
     await context.ctx.storage.delete(IDENTITY_KEY)
@@ -349,7 +347,6 @@ async function runMarkIdentityOffline(
     if (presenceOk && statusOk) {
       if (!hasReplacement()) {
         clearPendingTunnels(context)
-        failPendingLocalTriggerWaiters()
         await clearLocalMachineLifecycle(context, { clearCaches: true })
       } else if (sync) {
         sync.pendingOfflineLastSeenAt = null
@@ -358,7 +355,6 @@ async function runMarkIdentityOffline(
       }
     } else if (!hasReplacement()) {
       clearPendingTunnels(context)
-      failPendingLocalTriggerWaiters()
       const nextRetry = (sync?.offlineRetryCount ?? 0) + 1
       if (sync && nextRetry <= MAX_OFFLINE_SYNC_RETRIES) {
         sync.offlineRetryCount = nextRetry
@@ -458,7 +454,6 @@ export async function handleCommunityMachineClose(
   }
   if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
   clearPendingTunnels(context)
-  failPendingLocalTriggerWaiters()
   try {
     const flipped = await markIdentityOffline(context, identity, "close", closingSocket, {
       startForceCloseGen,
@@ -576,7 +571,6 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             }
             if (!hasLiveMachineSocket(context, machine.userId, machine.machineId, expiredSockets)) {
               clearPendingTunnels(context)
-              failPendingLocalTriggerWaiters()
             }
             continue
           }
@@ -661,7 +655,6 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       context.log.warn("session expiry transition failed", { err: String(err) })
       if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         clearPendingTunnels(context)
-        failPendingLocalTriggerWaiters()
       }
       await scheduleAlarmIfLive(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
       return

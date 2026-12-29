@@ -1,4 +1,6 @@
-export interface PendingRpcWaiter<T> {
+import type { WsDurableContext } from "./internal"
+
+interface PendingRpcWaiter<T> {
   resolve: (outcome: RpcWaiterOutcome<T>) => void
   timer: ReturnType<typeof setTimeout>
 }
@@ -8,20 +10,25 @@ export type RpcWaiterOutcome<T> =
   | { ok: false; code: "machine_offline" | "unsupported" | "timeout" }
 
 const MAX_PENDING_RPC_WAITERS = 64
-const registeredWaiterMaps = new Set<Map<string, PendingRpcWaiter<never>>>()
+const waitersByDo = new WeakMap<object, Map<string, PendingRpcWaiter<unknown>>>()
 
-export function createMachineRpcWaiterMap<T>(): Map<string, PendingRpcWaiter<T>> {
-  const map = new Map<string, PendingRpcWaiter<T>>()
-  registeredWaiterMaps.add(map as unknown as Map<string, PendingRpcWaiter<never>>)
-  return map
+function getWaitersForDo(context: WsDurableContext, create: boolean) {
+  const scope = context.ctx?.storage ?? context.ctx ?? context
+  let waiters = waitersByDo.get(scope)
+  if (!waiters && create) {
+    waiters = new Map()
+    waitersByDo.set(scope, waiters)
+  }
+  return waiters
 }
 
 export function waitForMachineRpcFrame<T>(
-  waiters: Map<string, PendingRpcWaiter<T>>,
+  context: WsDurableContext,
   key: string,
   dispatch: () => { sent: number; unsupported: number },
   timeoutMs: number,
 ): Promise<RpcWaiterOutcome<T>> {
+  const waiters = getWaitersForDo(context, true)!
   const existing = waiters.get(key)
   if (existing) {
     clearTimeout(existing.timer)
@@ -44,7 +51,7 @@ export function waitForMachineRpcFrame<T>(
     resolve: (outcome) => {
       clearTimeout(timer)
       waiters.delete(key)
-      settle(outcome)
+      settle(outcome as RpcWaiterOutcome<T>)
     },
     timer,
   })
@@ -62,23 +69,24 @@ export function waitForMachineRpcFrame<T>(
 }
 
 export function resolveMachineRpcWaiter<T>(
-  waiters: Map<string, PendingRpcWaiter<T>>,
+  context: WsDurableContext,
   key: string,
   frame: T,
 ): void {
-  const waiter = waiters.get(key)
+  const waiter = getWaitersForDo(context, false)?.get(key)
   if (!waiter) return
   waiter.resolve({ ok: true, frame })
 }
 
 export function failAllMachineRpcWaiters(
+  context: WsDurableContext,
   code: "machine_offline" | "timeout" = "machine_offline",
 ): void {
-  for (const waiters of registeredWaiterMaps) {
-    for (const [key, waiter] of [...waiters.entries()]) {
-      clearTimeout(waiter.timer)
-      waiters.delete(key)
-      waiter.resolve({ ok: false, code })
-    }
+  const waiters = getWaitersForDo(context, false)
+  if (!waiters) return
+  for (const [key, waiter] of [...waiters.entries()]) {
+    clearTimeout(waiter.timer)
+    waiters.delete(key)
+    waiter.resolve({ ok: false, code })
   }
 }

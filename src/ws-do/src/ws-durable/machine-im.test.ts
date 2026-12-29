@@ -255,12 +255,12 @@ describe("ws-do machine-im handler", () => {
     })
     const secretAppPassword = "abcd efgh ijkl mnop"
 
-    expect(await waitForEmailConnect(emailConnectCmd("emreq_offline"), SENT_OFFLINE)).toEqual({
+    expect(await waitForEmailConnect(context, emailConnectCmd("emreq_offline"), SENT_OFFLINE)).toEqual({
       ok: false,
       code: "machine_offline",
     })
 
-    const waitPromise = waitForEmailConnect(emailConnectCmd("emreq_1"), SENT_ONE)
+    const waitPromise = waitForEmailConnect(context, emailConnectCmd("emreq_1"), SENT_ONE)
     const okFrame = emailConnectResult("emreq_1")
     expect(await handleEmailConnectResultFrame(context, okFrame, identity)).toBe(true)
     expect(await waitPromise).toEqual({ ok: true, frame: okFrame })
@@ -345,7 +345,7 @@ describe("ws-do machine-im handler", () => {
     expect(baseCtx.ctx.storage.put).not.toHaveBeenCalled()
 
     // Sanitized error mapping in handleEmailApproveSendResultFrame (P2-2): raw error text is never forwarded
-    const errWait = waitForEmailApproveSend(approveSendCmd("req_ap_err", "emap_2"), SENT_ONE)
+    const errWait = waitForEmailApproveSend(baseCtx, approveSendCmd("req_ap_err", "emap_2"), SENT_ONE)
     await handleEmailApproveSendResultFrame(
       baseCtx,
       {
@@ -372,16 +372,21 @@ describe("ws-do machine-im handler", () => {
       },
     })
 
-    expect(await waitForEmailApproveSend(approveSendCmd("req_off", "emap_1", "reject"), SENT_OFFLINE))
+    expect(await waitForEmailApproveSend(baseCtx, approveSendCmd("req_off", "emap_1", "reject"), SENT_OFFLINE))
       .toEqual({ ok: false, code: "machine_offline" })
 
     // Unsupported receipt + timeout expiry + machine-frames routing for email:connect_result & email:approve_send_result
-    expect(await waitForEmailApproveSend(approveSendCmd("req_unsup", "emap_1", "reject"), () => ({ sent: 0, unsupported: 1 })))
-      .toEqual({ ok: false, code: "unsupported" })
+    expect(
+      await waitForEmailApproveSend(
+        baseCtx,
+        approveSendCmd("req_unsup", "emap_1", "reject"),
+        () => ({ sent: 0, unsupported: 1 }),
+      ),
+    ).toEqual({ ok: false, code: "unsupported" })
 
     vi.useFakeTimers()
     try {
-      const timeoutP = waitForEmailApproveSend(approveSendCmd("req_to", "emap_to"), SENT_ONE)
+      const timeoutP = waitForEmailApproveSend(baseCtx, approveSendCmd("req_to", "emap_to"), SENT_ONE)
       await vi.advanceTimersByTimeAsync(31_000)
       expect(await timeoutP).toEqual({ ok: false, code: "timeout" })
     } finally {
@@ -396,7 +401,7 @@ describe("ws-do machine-im handler", () => {
     mocks.updateBotImDaemonStatus.mockClear()
     const fakeWs = {} as WebSocket
 
-    const connectWait = waitForEmailConnect(emailConnectCmd("r_f1", "bwh_1"), SENT_ONE)
+    const connectWait = waitForEmailConnect(frameCtx, emailConnectCmd("r_f1", "bwh_1"), SENT_ONE)
     const connectFrame = emailConnectResult("r_f1", { triggerId: "bwh_1" })
     await handleCommunityMachineMessage(frameCtx, fakeWs, connectFrame, noopHooks)
     expect(await connectWait).toEqual({ ok: true, frame: connectFrame })
@@ -413,7 +418,7 @@ describe("ws-do machine-im handler", () => {
       }),
     )
 
-    const approveWait = waitForEmailApproveSend(approveSendCmd("r_f2", "emap_f2", "reject"), SENT_ONE)
+    const approveWait = waitForEmailApproveSend(frameCtx, approveSendCmd("r_f2", "emap_f2", "reject"), SENT_ONE)
     const rejectFrame = approveSendResult("r_f2", "emap_f2", { status: "rejected" })
     await handleCommunityMachineMessage(frameCtx, fakeWs, rejectFrame, noopHooks)
     expect(await approveWait).toEqual({ ok: true, frame: rejectFrame })
