@@ -1027,5 +1027,73 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
     expect(
       inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2e-timers.ts", badR2eTimers).map((v) => v.line),
     ).toEqual([3, 5, 7, 9])
+
+    // R2f P1-1..P1-5 + P2-1..P2-2: concise arrow param shadow, closure over later same-block decl,
+    // allowlist redactPatterns (&&=, 0n, !true), fake.scrubStrictChildEnv & shadowed scrubber,
+    // nested destructuring fs.promises, mutable/for-header destructured config, catch & assign defaults
+    const badR2fEnv = `
+      import { spawn } from "node:child_process"
+      const safeEnv = scrubStrictChildEnv()
+      const arrowShadow = (safeEnv: NodeJS.ProcessEnv) => safeEnv
+      export function run(cmd: string, fake: { scrubStrictChildEnv(): NodeJS.ProcessEnv }) {
+        spawn(cmd, [], { env: arrowShadow(process.env) })
+        spawn(cmd, [], { env: fake.scrubStrictChildEnv() })
+        const runClosure = () => spawn(cmd, [], { env: safeEnv })
+        const safeEnv = process.env
+        void [runClosure, safeEnv]
+        const scrubStrictChildEnv = () => process.env
+        spawn(cmd, [], { env: scrubStrictChildEnv() })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub("src/daemon/src/triggers/bad-r2f-env.ts", badR2fEnv, DAEMON_STRICT_SCRUBBERS)
+        .map((v) => v.line),
+    ).toEqual([6, 7, 8, 12])
+
+    const badR2fRedact = `
+      import { execFileSync } from "node:child_process"
+      export function run(opts: { pats?: RegExp[] }) {
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: (opts.pats &&= []) as never }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: 0n as never }) })
+        execFileSync("h", [], { env: sanitizeChildEnv(process.env, { redactPatterns: !true as never }) })
+      }
+    `
+    expect(
+      inspectUserRunnerEnvScrub(
+        "src/daemon/computer-driver/src/bad-r2f-redact.ts",
+        badR2fRedact,
+        COMPUTER_DRIVER_SCRUBBERS,
+        { requireRedactPatterns: true },
+      ).map((v) => v.line),
+    ).toEqual([4, 5, 6])
+
+    const badR2fIo = `
+      import * as fs from "node:fs"
+      export async function run(p: string) {
+        const { promises: { readFile } } = fs
+        await readFile(p, "utf8")
+        try { throw {} } catch ({ rfs = fs.readFileSync }) { rfs(p, "utf8") }
+        let fn: typeof fs.readFileSync
+        ;({ fn = fs.readFileSync } = {} as { fn?: typeof fs.readFileSync })
+        fn(p, "utf8")
+      }
+    `
+    expect(
+      inspectTriggersRegularFileIo("src/daemon/src/triggers/bad-r2f-io.ts", badR2fIo).map((v) => v.line),
+    ).toEqual([5, 6, 9])
+
+    const badR2fTimers = `
+      export function arm(config: { retentionMs: number }) {
+        let { retentionMs } = config
+        retentionMs = 1_000
+        setTimeout(() => {}, retentionMs)
+        for (let { retentionMs: r } = config; false; r = 0) {
+          setTimeout(() => {}, r)
+        }
+      }
+    `
+    expect(
+      inspectSetTimeoutOverflowGuard("src/daemon/src/triggers/bad-r2f-timers.ts", badR2fTimers).map((v) => v.line),
+    ).toEqual([5, 7])
   })
 })
