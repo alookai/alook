@@ -2405,6 +2405,7 @@
       "application": "Web",
       "candidates": [
         "AgentHelpGallery",
+        "BotWebhooksSheet",
         "CreateBotSheet",
         "EditBotSheet"
       ],

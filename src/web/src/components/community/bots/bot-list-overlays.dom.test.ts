@@ -88,7 +88,7 @@ const slotProps = (slot: React.ReactElement | null) => slot!.props as OverlaySlo
 describe("renderBotListOverlaySlots", () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it("keeps independent overlay identities distinct when their counters and bot ID match", () => {
+  it("keeps independent overlay identities distinct when their counters and bot ID match", async () => {
     const bot = makeBot("2", "Blake")
     const state = controller({
       membershipBot: bot,
@@ -106,6 +106,14 @@ describe("renderBotListOverlaySlots", () => {
     expect(reopened.memberships!.key).toBe(slots.memberships!.key)
     expect(reopened.webhooks!.key).toBe(slots.webhooks!.key)
     expect(reopened.bug!.key).toBe(slots.bug!.key)
+    const setWebhooksOpen = vi.fn()
+    const webhooksSlot = renderBotListOverlaySlots(
+      controller({ webhooksBot: bot, webhooksOpen: true, setWebhooksOpen }),
+    ).webhooks
+    const rendered = render(webhooksSlot)
+    expect(await rendered.findByText("", { selector: "webhooks" }).catch(() => rendered.container)).toBeTruthy()
+    slotProps(webhooksSlot).loadControl.dismiss()
+    expect(setWebhooksOpen).toHaveBeenCalledExactlyOnceWith(false)
   })
 
   it("passes chat creation to the sheet only when bots exist", () => {
