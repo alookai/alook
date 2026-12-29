@@ -271,6 +271,21 @@ export function projectServerActorBadge(
   return { avatar: projected.avatar, kind: projected.kind, isBot: projected.isBot }
 }
 
+export function projectStatusUpdateEvent(input: {
+  userId: string
+  statusEmoji: string | null
+  statusText: string | null
+  revealBot: boolean
+}) {
+  return {
+    type: WS_EVENTS.STATUS_UPDATE,
+    userId: input.userId,
+    statusEmoji: input.statusEmoji,
+    statusText: input.statusText,
+    ...(input.revealBot ? { isBot: true as const } : {}),
+  }
+}
+
 export function projectSplitBotProfileEvents(profile: {
   id: string
   name: string
@@ -302,8 +317,18 @@ export function projectSplitBotProfileEvents(profile: {
     hiddenProfile: { ...identity, aboutMe: hidden.aboutMe, bannerColor: hidden.bannerColor, kind: hidden.kind, ownerUserId: null },
     ...(profile.status
       ? {
-          visibleStatus: { type: WS_EVENTS.STATUS_UPDATE, userId: profile.id, statusEmoji: visible.statusEmoji, statusText: visible.statusText },
-          hiddenStatus: { type: WS_EVENTS.STATUS_UPDATE, userId: profile.id, statusEmoji: hidden.statusEmoji, statusText: hidden.statusText },
+          visibleStatus: projectStatusUpdateEvent({
+            userId: profile.id,
+            statusEmoji: visible.statusEmoji,
+            statusText: visible.statusText,
+            revealBot: true,
+          }),
+          hiddenStatus: projectStatusUpdateEvent({
+            userId: profile.id,
+            statusEmoji: hidden.statusEmoji,
+            statusText: hidden.statusText,
+            revealBot: false,
+          }),
         }
       : {}),
   }

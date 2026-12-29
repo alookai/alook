@@ -67,11 +67,17 @@ export interface MachineIdentityCache {
   value: CommunityMachineIdentity | undefined
 }
 
+export interface PendingBotStatusUpdate {
+  statusEmoji: string | null
+  statusText: string | null
+}
+
 interface PersistedMachinePendingSync {
   onlinePresence?: boolean
   ownedBotRuntime?: boolean
   offlineLastSeenAt?: string | null
   clearedStatusBotIds?: string[]
+  pendingStatusUpdates?: Record<string, PendingBotStatusUpdate>
   offlineRetryCount?: number
 }
 
@@ -92,6 +98,7 @@ export interface MachineRuntimeSyncState {
   pendingOwnedBotRuntimeSync: boolean
   pendingOfflineLastSeenAt: string | null
   pendingClearedStatusBotIds: Set<string>
+  pendingStatusUpdates: Map<string, PendingBotStatusUpdate>
   offlineRetryCount: number
   firstReadySeqBySocket: WeakMap<WebSocket, number>
   latestActivitySeqByBotId: Map<string, number>
@@ -114,6 +121,7 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
     pendingOwnedBotRuntimeSync: false,
     pendingOfflineLastSeenAt: null,
     pendingClearedStatusBotIds: new Set(),
+    pendingStatusUpdates: new Map(),
     offlineRetryCount: 0,
     firstReadySeqBySocket: new WeakMap(),
     latestActivitySeqByBotId: new Map(),
@@ -124,12 +132,32 @@ export function createMachineRuntimeSyncState(): MachineRuntimeSyncState {
 }
 
 export function addPendingClearedStatusBotId(sync: MachineRuntimeSyncState, botId: string): void {
-  if (botId.length === 0 || sync.pendingClearedStatusBotIds.has(botId)) return
+  if (botId.length === 0) return
+  sync.pendingStatusUpdates.delete(botId)
+  if (sync.pendingClearedStatusBotIds.has(botId)) return
   if (sync.pendingClearedStatusBotIds.size >= MAX_PENDING_CLEARED_STATUS_BOT_IDS) {
     const oldest = sync.pendingClearedStatusBotIds.values().next().value
     if (oldest !== undefined) sync.pendingClearedStatusBotIds.delete(oldest)
   }
   sync.pendingClearedStatusBotIds.add(botId)
+}
+
+export function setPendingStatusUpdate(
+  sync: MachineRuntimeSyncState,
+  botId: string,
+  status: PendingBotStatusUpdate,
+): void {
+  if (botId.length === 0) return
+  sync.pendingClearedStatusBotIds.delete(botId)
+  sync.pendingStatusUpdates.delete(botId)
+  if (sync.pendingStatusUpdates.size >= MAX_PENDING_CLEARED_STATUS_BOT_IDS) {
+    const oldest = sync.pendingStatusUpdates.keys().next().value
+    if (oldest !== undefined) sync.pendingStatusUpdates.delete(oldest)
+  }
+  sync.pendingStatusUpdates.set(botId, {
+    statusEmoji: status.statusEmoji,
+    statusText: status.statusText,
+  })
 }
 
 function mergeStoredPendingSync(
@@ -147,7 +175,25 @@ function mergeStoredPendingSync(
   }
   if (Array.isArray(stored.clearedStatusBotIds)) {
     for (const id of stored.clearedStatusBotIds) {
-      if (typeof id === "string") addPendingClearedStatusBotId(sync, id)
+      if (typeof id === "string" && !sync.pendingStatusUpdates.has(id)) {
+        addPendingClearedStatusBotId(sync, id)
+      }
+    }
+  }
+  if (stored.pendingStatusUpdates && typeof stored.pendingStatusUpdates === "object") {
+    for (const [botId, entry] of Object.entries(stored.pendingStatusUpdates)) {
+      if (
+        botId.length === 0
+        || sync.pendingStatusUpdates.has(botId)
+        || sync.pendingClearedStatusBotIds.has(botId)
+        || !entry
+        || typeof entry !== "object"
+      ) {
+        continue
+      }
+      const statusEmoji = typeof entry.statusEmoji === "string" ? entry.statusEmoji : null
+      const statusText = typeof entry.statusText === "string" ? entry.statusText : null
+      setPendingStatusUpdate(sync, botId, { statusEmoji, statusText })
     }
   }
   if (typeof stored.offlineRetryCount === "number" && stored.offlineRetryCount > 0) {
@@ -199,6 +245,9 @@ export function persistMachinePendingSync(context: WsDurableContext): Promise<vo
     if (sync.pendingClearedStatusBotIds.size > 0) {
       record.clearedStatusBotIds = [...sync.pendingClearedStatusBotIds]
     }
+    if (sync.pendingStatusUpdates.size > 0) {
+      record.pendingStatusUpdates = Object.fromEntries(sync.pendingStatusUpdates)
+    }
     if (sync.offlineRetryCount > 0 && sync.pendingOfflineLastSeenAt) {
       record.offlineRetryCount = sync.offlineRetryCount
     }
@@ -224,6 +273,7 @@ export function clearMachinePendingSync(context: WsDurableContext): Promise<void
   sync.pendingOwnedBotRuntimeSync = false
   sync.pendingOfflineLastSeenAt = null
   sync.pendingClearedStatusBotIds.clear()
+  sync.pendingStatusUpdates.clear()
   sync.offlineRetryCount = 0
   return persistMachinePendingSync(context)
 }

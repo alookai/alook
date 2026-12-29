@@ -38,6 +38,8 @@ const m = vi.hoisted(() => ({
   listBotScheduleEventIds: vi.fn(),
   listGroupDmChannelIdsForUser: vi.fn(),
   listDirectPresencePeersForUsers: vi.fn(),
+  listActiveFriendshipsForBot: vi.fn(),
+  buildCancelledCardBroadcastsForFriendships: vi.fn(),
   softDeleteBot: vi.fn(),
   revokeCredentialsForMachine: vi.fn(),
   revokeRunnerKeysForMachine: vi.fn(),
@@ -82,6 +84,8 @@ vi.mock("@alook/shared/db", () =>
     },
     communityFriendship: {
       listDirectPresencePeersForUsers: m.listDirectPresencePeersForUsers,
+      listActiveFriendshipsForBot: m.listActiveFriendshipsForBot,
+      buildCancelledCardBroadcastsForFriendships: m.buildCancelledCardBroadcastsForFriendships,
     },
     communityMember: { listMemberUserIds: m.listMemberUserIds },
     communityMembersResolver: {
@@ -127,6 +131,8 @@ describe("community/machines routes (10 routes, 11 handlers)", () => {
     m.getBotBinding.mockResolvedValue({ machineId: "m_source", isActive: true })
     m.listMemberUserIds.mockResolvedValue(["u_owner"])
     m.resolveChannelContentRecipientUserIds.mockResolvedValue(["u_owner"])
+    m.listActiveFriendshipsForBot.mockResolvedValue([])
+    m.buildCancelledCardBroadcastsForFriendships.mockResolvedValue([])
   })
 
   it("handles GET /machines for bot and human views, POST /pair, GET /:id, and GET /:id/models", async () => {

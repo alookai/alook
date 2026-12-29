@@ -1927,4 +1927,100 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
       })
     }
   })
+
+  it(
+    "preserves 1:1 DM sidechat bot visibility on WS MESSAGE_CREATE while masking other sidechats",
+    async () => {
+      const { loadCommittedMessageCore, hydrateBrowserMessage } = await import(
+        "../services/message-dispatcher-core"
+      )
+      const db = createDb(env.DB)
+      const stamp = "2026-12-28T00:00:00Z"
+      sqlite.exec(`
+        INSERT OR REPLACE INTO community_channel (
+          id, server_id, parent_channel_id, name, type, creator_id, created_at
+        ) VALUES
+        ('dm_own_sc', NULL, NULL, '', 'dm', 'owner_u', '${stamp}'),
+        ('dm_own_sc_th', NULL, 'dm_own_sc', 'Owner Sidechat', 'thread', 'owner_u', '${stamp}'),
+        ('dm_str_sc', NULL, NULL, '', 'dm', 'outsider_u', '${stamp}'),
+        ('dm_str_sc_th', NULL, 'dm_str_sc', 'Stranger Sidechat', 'thread', 'outsider_u', '${stamp}'),
+        ('gdm_sc', NULL, NULL, 'Group', 'group_dm', 'owner_u', '${stamp}'),
+        ('gdm_sc_th', NULL, 'gdm_sc', 'Group Sidechat', 'thread', 'owner_u', '${stamp}');
+      INSERT OR REPLACE INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('sc_1', 'dm_own_sc', 'owner_u', 'access', '${stamp}'),
+        ('sc_2', 'dm_own_sc', 'bot_stealth', 'access', '${stamp}'),
+        ('sc_3', 'dm_own_sc_th', 'owner_u', 'notify', '${stamp}'),
+        ('sc_4', 'dm_own_sc_th', 'bot_stealth', 'notify', '${stamp}'),
+        ('sc_5', 'dm_str_sc', 'outsider_u', 'access', '${stamp}'),
+        ('sc_6', 'dm_str_sc', 'bot_stealth', 'access', '${stamp}'),
+        ('sc_7', 'dm_str_sc_th', 'outsider_u', 'notify', '${stamp}'),
+        ('sc_8', 'dm_str_sc_th', 'bot_stealth', 'notify', '${stamp}'),
+        ('sc_9', 'gdm_sc', 'owner_u', 'access', '${stamp}'),
+        ('sc_10', 'gdm_sc', 'outsider_u', 'access', '${stamp}'),
+        ('sc_11', 'gdm_sc', 'bot_stealth', 'access', '${stamp}'),
+        ('sc_12', 'gdm_sc_th', 'owner_u', 'notify', '${stamp}'),
+        ('sc_13', 'gdm_sc_th', 'outsider_u', 'notify', '${stamp}'),
+        ('sc_14', 'gdm_sc_th', 'bot_stealth', 'notify', '${stamp}');
+      INSERT OR REPLACE INTO community_message (id, author_id, content, channel_id, type, seq, created_at) VALUES
+        ('msg_dm_own_sc_root', 'owner_u', 'owner prompt', 'dm_own_sc_th', 'default', 1, '${stamp}'),
+        ('msg_dm_own_sc_bot', 'bot_stealth', 'bot reply', 'dm_own_sc_th', 'default', 2, '${stamp}'),
+        ('msg_dm_str_sc_bot', 'bot_stealth', 'hi stranger', 'dm_str_sc_th', 'default', 1, '${stamp}'),
+        ('msg_gdm_sc_bot', 'bot_stealth', 'hi group', 'gdm_sc_th', 'default', 1, '${stamp}');
+      UPDATE community_message SET reply_to_id = 'msg_dm_own_sc_root' WHERE id = 'msg_dm_own_sc_bot';
+    `)
+
+    try {
+      // 1a. General path (reply -> 2 profiles) WITHOUT preloaded committed.parentChannel:
+      //     loadCommittedMessageCore fetches parentChannelType='dm' and keeps owner's bot as kind:'bot'!
+      const ownerCore = await loadCommittedMessageCore(db, "msg_dm_own_sc_bot", {})
+      expect(ownerCore.parentChannelType).toBe("dm")
+      const ownerBuilt = await hydrateBrowserMessage(db, ownerCore, 26)
+      expect(ownerBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
+        id: "bot_stealth",
+        kind: "bot",
+      })
+
+      // 1b. Fast path (single authorResourceProfile) on 1:1 DM sidechat with preloaded parentChannel.type='dm':
+      const botAuthorProfile = ownerBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")!
+      const fastProfiles = await createActorEgress(db, "").projectCommittedMessageProfiles({
+        channel: ownerCore.channel,
+        parentChannelType: "dm",
+        authorId: "bot_stealth",
+        authorResourceProfile: botAuthorProfile,
+        requiredProfileIds: ["bot_stealth"],
+        contentUserIds: ["owner_u", "bot_stealth"],
+      })
+      expect(fastProfiles).toHaveLength(1)
+      expect(fastProfiles[0]).toMatchObject({ id: "bot_stealth", kind: "bot" })
+
+      // 2. Stranger 1:1 DM sidechat STILL masks hidden bot as kind:'human'!
+      const strangerCore = await loadCommittedMessageCore(db, "msg_dm_str_sc_bot", {})
+      expect(strangerCore.parentChannelType).toBe("dm")
+      const strangerBuilt = await hydrateBrowserMessage(db, strangerCore, 26)
+      expect(strangerBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
+        id: "bot_stealth",
+        kind: "human",
+      })
+
+      // 3. Group DM sidechat STILL masks bot as kind:'human'!
+      const groupCore = await loadCommittedMessageCore(db, "msg_gdm_sc_bot", {})
+      expect(groupCore.parentChannelType).toBe("group_dm")
+      const groupBuilt = await hydrateBrowserMessage(db, groupCore, 26)
+      expect(groupBuilt.messageEvent.profiles.find((p) => p.id === "bot_stealth")).toMatchObject({
+        id: "bot_stealth",
+        kind: "human",
+      })
+    } finally {
+      sqlite.exec(`
+        DELETE FROM community_message WHERE id IN (
+          'msg_dm_own_sc_root', 'msg_dm_own_sc_bot', 'msg_dm_str_sc_bot', 'msg_gdm_sc_bot'
+        );
+        DELETE FROM community_channel_member WHERE id LIKE 'sc_%';
+        DELETE FROM community_channel WHERE id IN (
+          'dm_own_sc_th', 'dm_own_sc', 'dm_str_sc_th', 'dm_str_sc', 'gdm_sc_th', 'gdm_sc'
+        );
+      `)
+    }
+    },
+  )
 })

@@ -1,4 +1,10 @@
-import { createLogger, runBoundedSettled, runBoundedTasks, WS_EVENTS } from "@alook/shared"
+import {
+  createLogger,
+  mapWithConcurrency,
+  runBoundedSettled,
+  runBoundedTasks,
+  WS_EVENTS,
+} from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
 import { closeAccountBilling, type ApiStripeEnv } from "./account-deletion-billing"
 import {
@@ -117,7 +123,6 @@ interface AccountDeletionPreFanout {
   bots: Array<{
     botId: string
     snapshot: BotSoftDeleteSnapshot
-    priorFriendPeers: string[]
   }>
 }
 
@@ -127,25 +132,41 @@ async function snapshotPreDeletionFanout(
 ): Promise<AccountDeletionPreFanout> {
   const ownedBotIds = await queries.accountDeletion.listAccountOwnedBotIds(db, userId)
   const allIdentityIds = [userId, ...ownedBotIds]
-  const [serversByUser, peersByUser, groupDmsByUser] = await Promise.all([
+  const [serversByUser, peersByUser, groupDmsByUser, botFriendshipsList] = await Promise.all([
     queries.communityMember.listServerIdsForUsers(db, allIdentityIds),
     queries.communityFriendship.listDirectPresencePeersForUsers(db, allIdentityIds),
     queries.accountDeletion.listAccountGroupDmChannelsByUser(db, userId),
+    mapWithConcurrency(ownedBotIds, WORKERS_MAX_CONNECTIONS, async (botId) => {
+      const priorFriendships = await queries.communityFriendship.listActiveFriendshipsForBot(
+        db,
+        botId,
+      )
+      const pendingCardCancelBroadcasts =
+        await queries.communityFriendship.buildCancelledCardBroadcastsForFriendships(
+          db,
+          priorFriendships,
+        )
+      return { botId, priorFriendships, pendingCardCancelBroadcasts }
+    }),
   ])
+  const friendshipsByBot = new Map(botFriendshipsList.map((entry) => [entry.botId, entry]))
   return {
     ownerServerIds: serversByUser.get(userId) ?? [],
     ownerGroupDmChannelIds: groupDmsByUser.get(userId) ?? [],
     ownerDirectPeers: peersByUser.get(userId)?.allPeerIds ?? [],
     bots: ownedBotIds.map((botId) => {
       const peerSnap = peersByUser.get(botId)
+      const friendshipSnap = friendshipsByBot.get(botId)
       return {
         botId,
-        priorFriendPeers: peerSnap?.friendIds ?? [],
         snapshot: {
           priorMemberships: serversByUser.get(botId) ?? [],
           priorFollows: [],
           priorGroupDmChannelIds: groupDmsByUser.get(botId) ?? [],
           priorDirectPeers: peerSnap?.allPeerIds ?? [],
+          priorFriendPeers: peerSnap?.friendIds ?? [],
+          priorFriendships: friendshipSnap?.priorFriendships ?? [],
+          pendingCardCancelBroadcasts: friendshipSnap?.pendingCardCancelBroadcasts ?? [],
           priorScheduleEventIds: [],
         },
       }
@@ -238,6 +259,15 @@ function scheduleAfterCommit(
       ...bot.snapshot,
       priorMemberships: [],
       priorDirectPeers: bot.snapshot.priorDirectPeers.filter((uid) => !deletedIdentityIds.has(uid)),
+      priorFriendPeers: (bot.snapshot.priorFriendPeers ?? []).filter(
+        (uid) => !deletedIdentityIds.has(uid),
+      ),
+      priorFriendships: (bot.snapshot.priorFriendships ?? []).filter(
+        (f) => !deletedIdentityIds.has(f.peerUserId),
+      ),
+      pendingCardCancelBroadcasts: (bot.snapshot.pendingCardCancelBroadcasts ?? []).filter(
+        (b) => !deletedIdentityIds.has(b.userId),
+      ),
     }
     botFanoutTasks.push(
       ...buildBotSoftDeleteFanoutTasks(fanoutDeps, {
@@ -247,17 +277,6 @@ function scheduleAfterCommit(
         skipOwnerDeliveries: true,
       }),
     )
-    const friendPeers = bot.priorFriendPeers.filter((uid) => !deletedIdentityIds.has(uid))
-    if (friendPeers.length > 0) {
-      botFanoutTasks.push(() =>
-        fanOutToUsers(broadcastDeps, friendPeers, {
-          type: WS_EVENTS.STATUS_UPDATE,
-          userId: bot.botId,
-          statusEmoji: null,
-          statusText: null,
-        }),
-      )
-    }
   }
   const serverFanoutTasks: Array<() => Promise<unknown>> = [
     ...snapshot.ownedServers.map(

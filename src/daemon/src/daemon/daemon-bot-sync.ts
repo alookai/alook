@@ -45,6 +45,7 @@ export interface DaemonBotSyncController {
   getEnrolledKey: (agentId: string) => string | undefined;
   listMyBotsHttp: (includeInactive?: boolean) => Promise<DaemonBot[]>;
   refreshBotCache: () => Promise<void>;
+  ensureBotRuntime: (agentId: string) => Promise<void>;
   coldStartWarmup: () => Promise<boolean>;
   enrollAgent: (agentId: string) => Promise<string>;
   ensureBotEnrolled: (agentId: string) => Promise<void>;
@@ -349,6 +350,40 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     }
   }
 
+  async function hydrateAddedBot(botId: string, addedEpoch: number): Promise<void> {
+    if (inFlightBotCacheRefresh) {
+      await inFlightBotCacheRefresh.catch(() => {});
+    }
+    if (
+      deps.isStopping()
+      || botMutationEpochs.get(botId) !== addedEpoch
+      || Boolean(botsById.get(botId)?.runtime)
+    ) {
+      return;
+    }
+    const bots = await listMyBotsHttp();
+    if (deps.isStopping() || botMutationEpochs.get(botId) !== addedEpoch) return;
+    const matched = bots.find((bot) => bot.id === botId);
+    const current = botsById.get(botId);
+    if (!matched || !current || current.runtime) return;
+    botsById.set(botId, {
+      ...current,
+      runtime: matched.runtime,
+      modelName: matched.modelName,
+      reasoningEffort: matched.reasoningEffort,
+      runtimeConfigRevision: matched.runtimeConfigRevision,
+    });
+  }
+
+  async function ensureBotRuntime(agentId: string): Promise<void> {
+    if (botsById.get(agentId)?.runtime) return;
+    const joinedInFlight = inFlightBotCacheRefresh !== null;
+    await refreshBotCache();
+    if (!botsById.get(agentId)?.runtime && joinedInFlight && !deps.isStopping()) {
+      await refreshBotCache();
+    }
+  }
+
   async function coldStartWarmup(): Promise<boolean> {
     const start = Date.now();
     let attempt = 0;
@@ -457,8 +492,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     const manager = deps.getManager();
     const channel = deps.getChannel();
     switch (cmd.type) {
-      case "bot:added":
-        botMutationEpochs.set(cmd.botId, (botMutationEpochs.get(cmd.botId) ?? 0) + 1);
+      case "bot:added": {
+        const addedEpoch = (botMutationEpochs.get(cmd.botId) ?? 0) + 1;
+        botMutationEpochs.set(cmd.botId, addedEpoch);
         botsById.set(cmd.botId, {
           name: cmd.name,
           discriminator: cmd.discriminator,
@@ -469,7 +505,9 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
         restorePendingIdleResetEvents(cmd.botId);
         deps.onBotsReady?.([cmd.botId]);
         log.debug("bot:added", { botId: cmd.botId, name: cmd.name });
+        void hydrateAddedBot(cmd.botId, addedEpoch).catch(() => {});
         break;
+      }
       case "bot:updated": {
         const prev = botsById.get(cmd.botId);
         botsById.set(cmd.botId, {
@@ -527,6 +565,7 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     getEnrolledKey: (agentId) => enrolledKeys.get(agentId),
     listMyBotsHttp,
     refreshBotCache,
+    ensureBotRuntime,
     coldStartWarmup,
     enrollAgent,
     ensureBotEnrolled: async (agentId) => {

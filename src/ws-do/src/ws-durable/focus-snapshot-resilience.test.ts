@@ -180,4 +180,47 @@ describe("handleClientFocusSet transient D1 / DO failure resilience", () => {
       vi.useRealTimers()
     }
   })
+
+  it(
+    "passes state.userId to listServerBotPresenceAndStatuses on server focus",
+    async () => {
+    const { context, getWebSockets } = createFocusContext()
+    const ws = createUserSocket({ userId: "owner_1", communityContract: BUSINESS_SCHEMA_VERSION })
+    getWebSockets.mockReturnValue([ws])
+    mockGetMember.mockResolvedValue({ id: "mem_owner" })
+    mockListReadableChannelsForUser.mockResolvedValue([{ id: "ch_1" }])
+    mockListServerBotPresenceAndStatuses.mockResolvedValueOnce({
+      botUserIds: ["bot_own_hidden", "bot_other_hidden"],
+      visibleBotUserIds: ["bot_own_hidden"],
+      onlineBotUserIds: ["bot_own_hidden", "bot_other_hidden"],
+      botStatuses: [{ userId: "bot_own_hidden", statusEmoji: "⚡", statusText: "Working on it" }],
+    })
+    mockStubFetch.mockImplementation(async (req: Request) => {
+      const body = (await req.json()) as { includeSnapshot?: boolean }
+      if (body.includeSnapshot) {
+        return Response.json({ ok: true, onlineUserIds: ["owner_1"] })
+      }
+      return Response.json({ ok: true })
+    })
+
+    await handleClientFocusSet(context, ws as never, ws.deserializeAttachment() as never, {
+      type: COMMUNITY_FOCUS_SET_EVENT,
+      serverId: "srv_hidden",
+      channelIds: ["ch_1"],
+    })
+
+    expect(mockListServerBotPresenceAndStatuses).toHaveBeenCalledWith(
+      expect.anything(),
+      "srv_hidden",
+      "owner_1",
+    )
+    const presenceFrame = sentEvents(ws).find((e) => e.type === WS_EVENTS.PRESENCE_SNAPSHOT)
+    expect(presenceFrame).toMatchObject({
+      type: WS_EVENTS.PRESENCE_SNAPSHOT,
+      scope: "server",
+      serverId: "srv_hidden",
+      scopeUserIds: ["bot_own_hidden"],
+      botStatuses: [{ userId: "bot_own_hidden", statusEmoji: "⚡", statusText: "Working on it" }],
+    })
+  })
 })

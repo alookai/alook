@@ -20,8 +20,28 @@ const mocks = vi.hoisted(() => ({
   listMemberUserIds: vi.fn<() => Promise<string[]>>(),
   listServerIdsForUsers: vi.fn<() => Promise<Map<string, string[]>>>(async () => new Map()),
   listDirectPresencePeersForUsers: vi.fn<
-    () => Promise<Map<string, { allPeerIds: string[] }>>
+    () => Promise<Map<string, { friendIds?: string[]; allPeerIds: string[] }>>
   >(async () => new Map()),
+  listActiveFriendshipsForBot: vi.fn<
+    () => Promise<
+      Array<{
+        id: string
+        requesterId: string
+        addresseeId: string
+        status: string
+        needsOwnerApproval: string | null
+        peerUserId: string
+        peerIsBot: boolean
+        peerOwnerUserId: string | null
+      }>
+    >
+  >(async () => []),
+  buildCancelledCardBroadcastsForFriendships: vi.fn<
+    () => Promise<Array<{ userId: string; event: Record<string, unknown> }>>
+  >(async () => []),
+  listBotServerMemberships: vi.fn<() => Promise<string[]>>(async () => []),
+  listBotScheduleEventIds: vi.fn<() => Promise<string[]>>(async () => []),
+  listGroupDmChannelIdsForUser: vi.fn<() => Promise<string[]>>(async () => []),
   getFriendUserIds: vi.fn<() => Promise<string[]>>(),
   getVisibleBotCoMemberUserIds: vi.fn<() => Promise<string[]>>(),
   listBotChannelFollowTargets: vi.fn<() => Promise<Array<{ channelId: string; serverId: string | null }>>>(),
@@ -99,9 +119,14 @@ vi.mock("@alook/shared/db", () => ({
     },
     communityBot: {
       getBotOwnedBy: mocks.getBotOwnedBy,
+      listBotServerMemberships: mocks.listBotServerMemberships,
       listBotChannelFollowTargets: mocks.listBotChannelFollowTargets,
+      listBotScheduleEventIds: mocks.listBotScheduleEventIds,
       listBotsForMachine: mocks.listBotsForMachine,
       listBotsBoundToMachine: mocks.listBotsBoundToMachine,
+    },
+    communityGroupDm: {
+      listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
     },
     communityMachine: {
       getBotPresenceStates: mocks.getBotPresenceStates,
@@ -112,12 +137,15 @@ vi.mock("@alook/shared/db", () => ({
     communityFriendship: {
       getFriendUserIds: mocks.getFriendUserIds,
       listDirectPresencePeersForUsers: mocks.listDirectPresencePeersForUsers,
+      listActiveFriendshipsForBot: mocks.listActiveFriendshipsForBot,
+      buildCancelledCardBroadcastsForFriendships: mocks.buildCancelledCardBroadcastsForFriendships,
     },
   },
 }))
 
 import {
   buildBotSoftDeleteFanoutTasks,
+  snapshotBotSoftDeleteTargets,
   fanOutBotActivation,
   fanOutBotActivationFollowUpdates,
   fanOutBotDeactivation,
@@ -830,5 +858,144 @@ describe("unified lifecycle fanout exits", () => {
         route: "billing-reconcile",
       }),
     ).resolves.toBeUndefined()
+  })
+
+  it(
+    "snapshotBotSoftDeleteTargets + buildBotSoftDeleteFanoutTasks fan out status, friend remove, and cards",
+    async () => {
+    mocks.listBotServerMemberships.mockResolvedValueOnce(["srv_1"])
+    mocks.listBotChannelFollowTargets.mockResolvedValueOnce([])
+    mocks.listGroupDmChannelIdsForUser.mockResolvedValueOnce([])
+    mocks.listBotScheduleEventIds.mockResolvedValueOnce([])
+    mocks.listDirectPresencePeersForUsers.mockResolvedValueOnce(
+      new Map([
+        [
+          "bot_1",
+          {
+            friendIds: ["u_friend", "bot_peer"],
+            allPeerIds: ["u_friend", "bot_peer", "u_dm_stranger"],
+          },
+        ],
+      ]),
+    )
+    mocks.listActiveFriendshipsForBot.mockResolvedValueOnce([
+      {
+        id: "fr_acc_1",
+        requesterId: "bot_1",
+        addresseeId: "u_friend",
+        status: "accepted",
+        needsOwnerApproval: null,
+        peerUserId: "u_friend",
+        peerIsBot: false,
+        peerOwnerUserId: null,
+      },
+      {
+        id: "fr_pend_1",
+        requesterId: "bot_1",
+        addresseeId: "bot_peer",
+        status: "pending",
+        needsOwnerApproval: "u_peer_owner",
+        peerUserId: "bot_peer",
+        peerIsBot: true,
+        peerOwnerUserId: "u_peer_owner",
+      },
+    ])
+    mocks.buildCancelledCardBroadcastsForFriendships.mockResolvedValueOnce([
+      {
+        userId: "u_owner",
+        event: {
+          type: WS_EVENTS.MESSAGE_UPDATED,
+          channelId: "dm_owner",
+          messageId: "msg_card_owner",
+          approval: { friendshipId: "fr_pend_1", status: "cancelled", waitingOn: null },
+        },
+      },
+      {
+        userId: "u_peer_owner",
+        event: {
+          type: WS_EVENTS.MESSAGE_UPDATED,
+          channelId: "dm_peer_owner",
+          messageId: "msg_card_peer",
+          approval: { friendshipId: "fr_pend_1", status: "cancelled", waitingOn: null },
+        },
+      },
+    ])
+
+    const snap = await snapshotBotSoftDeleteTargets(deps.db, "bot_1", "u_owner")
+    expect(snap.priorFriendPeers).toEqual(["u_friend", "bot_peer"])
+    expect(snap.priorFriendships).toHaveLength(2)
+    expect(snap.pendingCardCancelBroadcasts).toHaveLength(2)
+
+    const tasks = buildBotSoftDeleteFanoutTasks(deps, {
+      botId: "bot_1",
+      ownerId: "u_owner",
+      snapshot: snap,
+    })
+    for (const task of tasks) await task()
+
+    expect(mocks.fanOutToUsers).toHaveBeenCalledWith(
+      deps,
+      expect.arrayContaining(["u_friend", "bot_peer", "u_owner"]),
+      {
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_1",
+        statusEmoji: null,
+        statusText: null,
+        isBot: true,
+      },
+    )
+    const deliveredBatches = (
+      mocks.broadcastDeliveriesSafe.mock.calls as unknown as Array<
+        [unknown, Array<{ userId: string; event: Record<string, unknown> }>]
+      >
+    ).flatMap((c) => c[1])
+    expect(deliveredBatches).toContainEqual({
+      userId: "u_friend",
+      event: { type: WS_EVENTS.FRIEND_REMOVE, friendshipId: "fr_acc_1" },
+    })
+    expect(deliveredBatches).toContainEqual({
+      userId: "bot_peer",
+      event: { type: WS_EVENTS.FRIEND_REMOVE, friendshipId: "fr_pend_1" },
+    })
+    expect(deliveredBatches).toContainEqual({
+      userId: "u_peer_owner",
+      event: { type: WS_EVENTS.FRIEND_REMOVE, friendshipId: "fr_pend_1" },
+    })
+    expect(deliveredBatches).toContainEqual({
+      userId: "u_owner",
+      event: { type: WS_EVENTS.FRIEND_REMOVE, friendshipId: "fr_pend_1" },
+    })
+    expect(deliveredBatches).toContainEqual(
+      expect.objectContaining({
+        userId: "u_peer_owner",
+        event: expect.objectContaining({
+          type: WS_EVENTS.MESSAGE_UPDATED,
+          messageId: "msg_card_peer",
+        }),
+      }),
+    )
+
+    // With skipOwnerDeliveries: true, owner deliveries are omitted while peers receive updates.
+    vi.clearAllMocks()
+    const skipTasks = buildBotSoftDeleteFanoutTasks(deps, {
+      botId: "bot_1",
+      ownerId: "u_owner",
+      snapshot: snap,
+      skipOwnerDeliveries: true,
+    })
+    for (const task of skipTasks) await task()
+    expect(mocks.fanOutToUsers).toHaveBeenCalledWith(deps, ["u_friend", "bot_peer"], {
+      type: WS_EVENTS.STATUS_UPDATE,
+      userId: "bot_1",
+      statusEmoji: null,
+      statusText: null,
+      isBot: true,
+    })
+    const skippedBatches = (
+      mocks.broadcastDeliveriesSafe.mock.calls as unknown as Array<
+        [unknown, Array<{ userId: string }>]
+      >
+    ).flatMap((c) => c[1])
+    expect(skippedBatches.some((d) => d.userId === "u_owner")).toBe(false)
   })
 })

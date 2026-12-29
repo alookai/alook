@@ -572,6 +572,7 @@ export function createActorEgress(db: Database, viewerId: string) {
     },
     async projectCommittedMessageProfiles(input: {
       channel: { serverId?: string | null; type?: string | null; creatorId?: string | null }
+      parentChannelType?: string | null
       authorId: string
       authorResourceProfile?: CommunityResourceProfile
       requiredProfileIds: readonly string[]
@@ -579,6 +580,10 @@ export function createActorEgress(db: Database, viewerId: string) {
     }): Promise<CommunityResourceProfile[]> {
       if (input.requiredProfileIds.length === 0) return []
       const { channel, authorResourceProfile, requiredProfileIds, contentUserIds } = input
+      const isOneToOneDmScope =
+        !channel.serverId
+        && (channel.type === "dm"
+          || (channel.type === "thread" && input.parentChannelType === "dm"))
       const nonDmBroadcastScope = (): ActorVisibilityScope =>
         channel.serverId
           ? { kind: "broadcast_server", serverId: channel.serverId }
@@ -591,7 +596,7 @@ export function createActorEgress(db: Database, viewerId: string) {
       ) {
         if (authorResourceProfile.kind !== "bot") return [authorResourceProfile]
         let fastScope: ActorVisibilityScope
-        if (!channel.serverId && channel.type === "dm") {
+        if (isOneToOneDmScope) {
           const dmPeerId =
             contentUserIds.length <= 2
               ? contentUserIds.find((id) => id !== input.authorId)
@@ -620,7 +625,7 @@ export function createActorEgress(db: Database, viewerId: string) {
         ]
       }
 
-      if (!channel.serverId && channel.type === "dm") {
+      if (isOneToOneDmScope) {
         const uniqueFetchIds = [...new Set([...requiredProfileIds, ...contentUserIds])]
         const rows = await queries.communityUserProfile.buildResourceProfilesQuery(db, uniqueFetchIds, null)
         const contentSet = new Set(contentUserIds)

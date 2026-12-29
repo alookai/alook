@@ -54,12 +54,14 @@ import {
   broadcastToUserSafe,
   fanOutDroppedBotState,
   fanOutIdentityUpdate,
+  fanOutStatusUpdate,
   fanoutServerMemberRemoval,
   fanOutToChannel,
   fanOutToDM,
   fanOutToServerAdminsAndCreator,
   fanOutToServerMembers,
   fanOutToUsers,
+  splitBotProfileAudience,
 } from "./fanout"
 
 function makeDeps() {
@@ -278,5 +280,102 @@ describe("fanout service behavioral baseline", () => {
       ["u_left", "bot_1"],
       false,
     )
+  })
+
+  it(
+    "includes non-friend 1:1 DM peers in splitBotProfileAudience.hiddenOnly",
+    async () => {
+    const { deps } = makeDeps()
+    q.communityMember.getBotCoMemberAudienceSplit.mockResolvedValueOnce({
+      visibleCoMembers: ["u_vis_member"],
+      hiddenOnlyCoMembers: ["u_hidden_member"],
+    })
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
+    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce(["u_nonfriend_dm", "u_friend", "u_owner"])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce(["u_gdm_peer"])
+
+    const audience = await splitBotProfileAudience(deps.db, "bot_1", "u_owner")
+    expect(audience.visible.sort()).toEqual(["bot_1", "u_friend", "u_owner", "u_vis_member"])
+    expect(audience.hiddenOnly.sort()).toEqual(["u_gdm_peer", "u_hidden_member", "u_nonfriend_dm"])
+
+    vi.clearAllMocks()
+    await broadcastSplitBotProfileUpdate(
+      deps,
+      {
+        id: "bot_1",
+        name: "RenamedBot",
+        discriminator: "0001",
+        aboutMe: "Secret bio",
+        bannerColor: "#224466",
+        ownerUserId: "u_owner",
+        status: { statusEmoji: "⚡", statusText: "Working on it" },
+      },
+      audience,
+    )
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(
+      deps,
+      audience.hiddenOnly,
+      expect.objectContaining({
+        type: WS_EVENTS.PROFILE_UPDATE,
+        userId: "bot_1",
+        name: "RenamedBot",
+        bannerColor: "#224466",
+        kind: "human",
+        ownerUserId: null,
+      }),
+    )
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(
+      deps,
+      audience.visible,
+      expect.objectContaining({
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_1",
+        isBot: true,
+      }),
+    )
+    const broadcastCalls = mocks.broadcastToUsers.mock.calls as unknown as Array<
+      [unknown, string[], Record<string, unknown>]
+    >
+    const hiddenStatusCall = broadcastCalls.find(
+      (call) => call[1] === audience.hiddenOnly && call[2].type === WS_EVENTS.STATUS_UPDATE,
+    )
+    expect(hiddenStatusCall).toBeDefined()
+    expect("isBot" in hiddenStatusCall![2]).toBe(false)
+  })
+
+  it("fanOutStatusUpdate sets isBot: true only when ownerUserId is provided", async () => {
+    const { deps } = makeDeps()
+    q.communityMember.getVisibleBotCoMemberUserIds.mockResolvedValueOnce(["u_vis"])
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce(["u_friend"])
+    await fanOutStatusUpdate(deps, "bot_1", "⚡", "Working on it", "u_owner")
+    expect(mocks.broadcastToUsers).toHaveBeenCalledWith(
+      deps,
+      expect.arrayContaining(["bot_1", "u_owner", "u_vis", "u_friend"]),
+      {
+        type: WS_EVENTS.STATUS_UPDATE,
+        userId: "bot_1",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+        isBot: true,
+      },
+    )
+
+    vi.clearAllMocks()
+    q.communityMember.getCoMemberUserIds.mockResolvedValueOnce(["u_peer"])
+    q.communityFriendship.getFriendUserIds.mockResolvedValueOnce([])
+    q.communityDm.listDmPeerUserIds.mockResolvedValueOnce([])
+    q.communityDm.listGroupDmPeerUserIds.mockResolvedValueOnce([])
+    await fanOutStatusUpdate(deps, "human_1", "☕", "Break")
+    const humanCalls = mocks.broadcastToUsers.mock.calls as unknown as Array<
+      [unknown, string[], Record<string, unknown>]
+    >
+    const humanPayload = humanCalls[0]![2]
+    expect(humanPayload).toEqual({
+      type: WS_EVENTS.STATUS_UPDATE,
+      userId: "human_1",
+      statusEmoji: "☕",
+      statusText: "Break",
+    })
+    expect("isBot" in humanPayload).toBe(false)
   })
 })

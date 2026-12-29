@@ -173,7 +173,18 @@ export const mockListBotsForMachine = vi.fn<(db: unknown, machineId: string) => 
 export const mockListActiveBotIdsForOwner = vi.fn<(db: unknown, ownerId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockIsBotOnline = vi.fn<(db: unknown, botUserId: string) => Promise<boolean>>().mockResolvedValue(false)
 export const mockGetBotPresenceStates = vi.fn<(db: unknown, userIds: string[]) => Promise<{ botUserIds: Set<string>; onlineBotUserIds: Set<string>; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set(), botStatuses: [] })
-export const mockListServerBotPresenceAndStatuses = vi.fn<(db: unknown, serverId: string) => Promise<{ botUserIds: string[]; onlineBotUserIds: string[]; botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }> }>>().mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
+export const mockListServerBotPresenceAndStatuses = vi.fn<
+  (
+    db: unknown,
+    serverId: string,
+    viewerId?: string,
+  ) => Promise<{
+    botUserIds: string[]
+    visibleBotUserIds?: string[]
+    onlineBotUserIds: string[]
+    botStatuses: Array<{ userId: string; statusEmoji: string | null; statusText: string | null }>
+  }>
+>().mockResolvedValue({ botUserIds: [], onlineBotUserIds: [], botStatuses: [] })
 export const mockClearBotActivityPresetsOnDisconnect = vi.fn<(db: unknown, machineId: string) => Promise<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>>().mockResolvedValue([])
 export const mockGetBotBinding = vi.fn<
   (db: unknown, botId: string) => Promise<{ machineId: string; runtime: string; isActive?: boolean } | null>
@@ -360,7 +371,8 @@ vi.mock("@alook/shared/db", async () => {
         toSummary: (row: any) => mockToSummary(row),
         isBotOnline: (...a: [unknown, string]) => mockIsBotOnline(...a),
         getBotPresenceStates: (...a: [unknown, string[]]) => mockGetBotPresenceStates(...a),
-        listServerBotPresenceAndStatuses: (...a: [unknown, string]) => mockListServerBotPresenceAndStatuses(...a),
+        listServerBotPresenceAndStatuses: (...a: [unknown, string, string?]) =>
+          mockListServerBotPresenceAndStatuses(...a),
         listOwnedBotIds: (...a: [unknown, string]) => mockListActiveBotIdsForOwner(...a),
         clearBotActivityPresetsOnDisconnect: (...a: [unknown, string]) => mockClearBotActivityPresetsOnDisconnect(...a),
         reconcileBotActivityFromRunningAgents: (...a: any[]) =>

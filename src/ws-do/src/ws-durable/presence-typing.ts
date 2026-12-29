@@ -288,6 +288,7 @@ function applyClientFocusSet(
             () => queries.communityMachine.listServerBotPresenceAndStatuses(
               primaryDb,
               authorizedServerId,
+              state.userId,
             ),
             { route: "ws-do:focus-server-bot-statuses" },
           ).then((res) => { serverBotState = res }).catch(() => { }),

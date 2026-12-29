@@ -63,14 +63,15 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
         throw new Error("Daemon manager not ready for external IM delivery");
       }
       const botSync = deps.getBotSync();
-      if (!botSync.hasBot(botId)) {
-        await botSync.refreshBotCache();
-      }
-      const botMeta = botSync.getBot(botId);
-      if (!botMeta) {
+      await botSync.ensureBotRuntime(botId);
+      if (deps.isStopping() || !botSync.getBot(botId)) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
       await botSync.enrollAgent(botId);
+      const botMeta = botSync.getBot(botId);
+      if (deps.isStopping() || !botMeta) {
+        throw new Error(`Bot ${botId} is not bound to this machine`);
+      }
       const existing = manager.snapshot().agents[botId];
       if (!existing) {
         if (!botMeta.runtime) {

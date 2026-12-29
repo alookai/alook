@@ -10,10 +10,18 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import { reachIsParticipantSet } from "../../../lib/community-roles";
 import { normalizeAccessMode, type AccessMode } from "../../../lib/community-capabilities";
+import { mapWithConcurrency } from "../../../lib/concurrency";
 import { runBatch } from "../../batch";
 import { jsonTextSet } from "../json-set";
 import { resolveAndAuthorize } from "../../../community/kernel/authorize";
 import { CHANNEL_COLUMNS, channelReadableSql } from "./channel";
+import {
+  cleanupDroppedNonePermissionState,
+  emptyDroppedPermissionResult,
+  type RemovedBotFollowRow,
+  type RemovedMessageMarkRow,
+} from "./channel-permission-cleanup";
+import { createFlatChannelReadablePlan } from "./channel-readable-sql";
 import { isThreadParticipant } from "./thread";
 
 const mapBotPreferenceRow = (row: {
@@ -518,4 +526,59 @@ export async function canBotsReadWakeScope(
     );
   for (const r of rows) result.set(r.userId, true);
   return result;
+}
+
+export async function cleanupTightenedServerBotPreferences(
+  db: Database,
+  serverId: string,
+  botIds: readonly string[],
+): Promise<{ removedFollows: RemovedBotFollowRow[]; removedMarks: RemovedMessageMarkRow[] }> {
+  const uniqueBotIds = [...new Set(botIds.filter((id) => id.length > 0))];
+  if (uniqueBotIds.length === 0) return emptyDroppedPermissionResult();
+  const botMatcher =
+    uniqueBotIds.length === 1
+      ? eq(user.id, uniqueBotIds[0]!)
+      : inArray(user.id, jsonTextSet(db, uniqueBotIds));
+  const plan = createFlatChannelReadablePlan("pref_unreadable", user.id, {
+    viewerUser: {
+      id: user.id,
+      isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
+      deletedAt: user.deletedAt,
+    },
+  });
+  const rows = await plan
+    .apply(
+      db
+        .select({
+          channelId: communityChannel.id,
+          botId: user.id,
+        })
+        .from(communityChannel)
+        .innerJoin(user, and(botMatcher, sql`+${user.isBot} = 1`, isNull(user.deletedAt))),
+    )
+    .where(
+      and(
+        eq(communityChannel.serverId, serverId),
+        isNull(communityChannel.parentChannelId),
+        sql`COALESCE(${plan.where}, 0) = 0`,
+      ),
+    );
+  if (rows.length === 0) return emptyDroppedPermissionResult();
+  const byChannel = new Map<string, string[]>();
+  for (const row of rows) {
+    const list = byChannel.get(row.channelId);
+    if (list) list.push(row.botId);
+    else byChannel.set(row.channelId, [row.botId]);
+  }
+  const results = await mapWithConcurrency(
+    [...byChannel.entries()],
+    4,
+    ([channelId, droppedBotIds]) =>
+      cleanupDroppedNonePermissionState(db, channelId, droppedBotIds, true),
+  );
+  return {
+    removedFollows: results.flatMap((res) => res.removedFollows),
+    removedMarks: results.flatMap((res) => res.removedMarks),
+  };
 }

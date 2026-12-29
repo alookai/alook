@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { scopeForChannel } from "../../src/index"
+import { projectSplitBotProfileEvents, scopeForChannel } from "../../src/index"
 
 describe("actor-egress scopeForChannel fail-closed mapping", () => {
   it("maps server channels (text, forum, thread) to server scope", () => {
@@ -37,5 +37,29 @@ describe("actor-egress scopeForChannel fail-closed mapping", () => {
         viewerId: "u_viewer",
       })
     }
+  })
+})
+
+describe("projectSplitBotProfileEvents STATUS_UPDATE isBot wire flag", () => {
+  it("sets isBot: true on visibleStatus and omits isBot on hiddenStatus", () => {
+    const events = projectSplitBotProfileEvents({
+      id: "bot_1",
+      name: "BotOne",
+      discriminator: "0001",
+      aboutMe: "Bot bio",
+      bannerColor: "#112233",
+      ownerUserId: "owner_1",
+      status: { statusEmoji: "⚡", statusText: "Working on it" },
+    })
+    expect(events.visibleStatus).toEqual({
+      type: "community:status.update",
+      userId: "bot_1",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+      isBot: true,
+    })
+    expect(events.hiddenStatus).toBeDefined()
+    expect(events.hiddenStatus?.type).toBe("community:status.update")
+    expect("isBot" in (events.hiddenStatus ?? {})).toBe(false)
   })
 })

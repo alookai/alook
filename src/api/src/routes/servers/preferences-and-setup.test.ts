@@ -33,6 +33,7 @@ const q = vi.hoisted(() => ({
     getUserInternal: vi.fn(),
     getUserPublic: vi.fn(),
     getUsersByIds: vi.fn(),
+    getUsersByIdsInternal: vi.fn(),
   },
   communityBot: {
     getBotBinding: vi.fn(),
@@ -45,6 +46,7 @@ const q = vi.hoisted(() => ({
     listOwnedBotPreferencesInServer: vi.fn(),
     listServerPreferencesForUser: vi.fn(),
     setServerBotPreferences: vi.fn(),
+    cleanupTightenedServerBotPreferences: vi.fn(),
   },
   communityServer: {
     getServer: vi.fn(),
@@ -83,6 +85,11 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
       allowBotInPrivateWithoutOwner: 0,
     })
     q.communityMember.listMemberUserIds.mockResolvedValue(["human_1"])
+    q.communityMember.cleanupTightenedServerBotPreferences.mockResolvedValue({
+      removedFollows: [],
+      removedMarks: [],
+    })
+    q.user.getUsersByIdsInternal.mockResolvedValue([])
   })
 
   it("lists all joined servers' my-preferences in one batch for humans and rejects bots", async () => {
@@ -392,5 +399,77 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     })
     expect(serversWriteBlocked.status).toBe(403)
     expect(q.session.getSessionWithUserByToken).not.toHaveBeenCalled()
+  })
+
+  it(
+    "cleans up dropped state and fans out updates on PATCH /my-preferences 1->0 tighten",
+    async () => {
+    const wsCalls: Array<{ url: string; body: Record<string, unknown> }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {}
+      wsCalls.push({ url, body })
+      return Response.json({ sent: 1 })
+    })
+    const env = makeApiEnv(SECRET, { wsFetch })
+    const waitUntilPromises: Promise<unknown>[] = []
+    const execCtx = { waitUntil: (p: Promise<unknown>) => { waitUntilPromises.push(p) } } as ExecutionContext
+
+    q.communityMember.getMember.mockResolvedValue({
+      id: "mem_1",
+      userId: "human_1",
+      role: "owner",
+      hideMyBots: true,
+      allowBotInPrivateWithoutOwner: true,
+      botAccessMode: "read_write",
+    })
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce([
+      {
+        botId: "bot_1",
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: true,
+        botAccessMode: "read_write",
+      },
+    ])
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: false,
+      botAccessMode: "read_write",
+      botPreferences: [
+        {
+          botId: "bot_1",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: false,
+          botAccessMode: "read_write",
+        },
+      ],
+    })
+    q.communityMember.cleanupTightenedServerBotPreferences.mockResolvedValueOnce({
+      removedFollows: [{ botId: "bot_1", channelId: "ch_none", serverId: "srv_1" }],
+      removedMarks: [{ userId: "bot_1", channelId: "ch_priv", messageId: "msg_1" }],
+    })
+    q.user.getUsersByIds.mockResolvedValueOnce([])
+    q.user.getUsersByIdsInternal.mockResolvedValueOnce([
+      { id: "bot_1", isBot: true, ownerUserId: "human_1" },
+    ])
+
+    const res = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { hideMyBots: false, allowBotInPrivateWithoutOwner: false },
+      env,
+      execCtx,
+    })
+    expect(res.status).toBe(200)
+    await Promise.all(waitUntilPromises)
+
+    expect(q.communityMember.cleanupTightenedServerBotPreferences).toHaveBeenCalledWith(
+      expect.anything(),
+      "srv_1",
+      ["bot_1"],
+    )
+    const serialized = JSON.stringify(wsCalls)
+    expect(serialized).toContain("community:bot_follow.update")
+    expect(serialized).toContain("ch_none")
+    expect(serialized).toContain("community:bot_task.update")
+    expect(serialized).toContain("msg_1")
   })
 })

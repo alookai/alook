@@ -126,9 +126,15 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       const epoch = localMessageEpochs.get(agentId);
       const wakeEpoch = serverWakeEpochs.get(agentId);
       await botSync.enrollAgent(agentId);
-      const bot = botSync.getBot(agentId);
+      let bot = botSync.getBot(agentId);
       if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
-      const existing = manager.snapshot().agents[agentId];
+      let existing = manager.snapshot().agents[agentId];
+      if (!existing && !bot.runtime) {
+        await botSync.ensureBotRuntime(agentId);
+        bot = botSync.getBot(agentId);
+        if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
+        existing = manager.snapshot().agents[agentId];
+      }
       if (kind === "interrupted_turn") {
         if (existing) { clearInterruptedTurn(agentId); return false; }
         const record = interruptedTurns.find((item) => item.agentId === agentId);

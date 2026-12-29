@@ -21,7 +21,7 @@ import { validateJson } from "../../middleware/validation"
 import { fanOutServerBotVisibilityToggle } from "../../services/bot-fanout"
 import { pushBotEventToMachine } from "../../services/bot-push"
 import { getDb, getPrimaryDb } from "../../services/db"
-import { broadcastToUserSafe } from "../../services/fanout"
+import { broadcastToUserSafe, fanOutDroppedBotState } from "../../services/fanout"
 import { generateApiId } from "../../services/member-dto"
 import { createCommunityMessage } from "../../services/message-create"
 import { dispatchCommittedMessage } from "../../services/message-dispatcher"
@@ -355,6 +355,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
     }
 
     const prevByBotId = new Map(prevBotPrefs.map((bot) => [bot.botId, bot]))
+    const fanoutDeps = makeFanoutDeps(c, db)
     if (parsed.hasHide) {
       const changedHideBotIds = updated.botPreferences
         .filter((bot) => prevByBotId.get(bot.botId)?.hideMyBots !== bot.hideMyBots)
@@ -367,6 +368,27 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
         changedHideBotIds,
         parsed.hide!,
       )
+    }
+
+    const tightenedBotIds = updated.botPreferences
+      .filter((bot) => {
+        const prev = prevByBotId.get(bot.botId)
+        return (
+          (prev?.hideMyBots === true && bot.hideMyBots === false)
+          || (prev?.allowBotInPrivateWithoutOwner === true
+            && bot.allowBotInPrivateWithoutOwner === false)
+        )
+      })
+      .map((bot) => bot.botId)
+    if (tightenedBotIds.length > 0) {
+      const dropped = await queries.communityMember.cleanupTightenedServerBotPreferences(
+        db,
+        serverId,
+        tightenedBotIds,
+      )
+      if (dropped.removedFollows.length > 0 || dropped.removedMarks.length > 0) {
+        void fanOutDroppedBotState(fanoutDeps, dropped, new Date().toISOString())
+      }
     }
 
     const ownerPrefsChanged =
@@ -382,7 +404,7 @@ export const serverPreferencesAndOnboardRoutes = new Hono<AppEnv>()
       )
     })
     if (ownerPrefsChanged || botPrefsChanged) {
-      await broadcastToUserSafe(makeFanoutDeps(c, db), authUser.userId, {
+      await broadcastToUserSafe(fanoutDeps, authUser.userId, {
         type: WS_EVENTS.MEMBER_UPDATE,
         serverId,
         memberId: "",

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDaemonBotSync } from "./daemon-bot-sync.js";
+import { createDaemonRecovery } from "./daemon-recovery.js";
 import { createDaemonImConnectorManager } from "./daemon-ws-handlers.js";
 import type { DaemonBot } from "./daemon-types.js";
 import type { AgentProcessManager } from "../manager/index.js";
@@ -389,5 +390,237 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await Promise.resolve();
     expect(removedDirs).toEqual([]);
     expect(h.removedDirs).toEqual([]);
+  });
+
+  it(
+    "hydrates runtime on bot:added and refreshes missing runtime in IM and local recovery",
+    async () => {
+    const h = makeBotSyncHarness();
+    let serverBots: DaemonBot[] = [
+      {
+        ...makeBot("bot_async"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        reasoningEffort: "high",
+        runtimeConfigRevision: 3,
+      },
+    ];
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/enroll-agent")) {
+        return new Response(JSON.stringify({ runnerKey: "crk_hydrated" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ bots: serverBots }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. bot:added triggers async hydration to fill runtime/model metadata without tearing down live bots.
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_async",
+      name: "AsyncBot",
+      discriminator: "4444",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(h.botSync.getBot("bot_async")?.runtime).toBe("codex"));
+    expect(h.botSync.getBot("bot_async")?.modelName).toBe("gpt-5");
+
+    // 2. When bot:added entry still lacks runtime (e.g. initial async fetch returned empty/failed),
+    //    IM delivery refreshes bot cache because !getBot(botId)?.runtime and succeeds.
+    serverBots = [];
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_im_late",
+      name: "LateImBot",
+      discriminator: "5555",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(h.botSync.hasBot("bot_im_late")).toBe(true);
+    expect(h.botSync.getBot("bot_im_late")?.runtime).toBeUndefined();
+
+    serverBots = [makeBot("bot_im_late")];
+    const registerIm = vi.fn();
+    const deliverImMock = vi.fn();
+    const imManager = createDaemonImConnectorManager({
+      stateRootDir: "/tmp/alook-im-missing-runtime-test",
+      serverUrl: "http://daemon-bot-sync.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: taggedStubLogger(),
+      isStopping: () => false,
+      getChannel: () => null,
+      getManager: () => ({
+        snapshot: () => ({ agents: {} }),
+        register: registerIm,
+        deliver: deliverImMock,
+      }) as unknown as AgentProcessManager,
+      getRouter: () => null,
+      getBotSync: () => h.botSync,
+    });
+    const deliverIm = (
+      imManager as unknown as {
+        opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
+      }
+    ).opts.onDeliverImEvent;
+    await deliverIm("bot_im_late", "[IM] late runtime");
+    expect(registerIm).toHaveBeenCalledWith(
+      "bot_im_late",
+      expect.objectContaining({ runtimeConfig: expect.anything() }),
+    );
+    expect(deliverImMock).toHaveBeenCalledWith(
+      "bot_im_late",
+      expect.objectContaining({ text: "[IM] late runtime" }),
+    );
+
+    // 3. Local recovery (deliverLocalMessage) refreshes missing runtime before register,
+    //    and re-checks localMessageEpochs / isStopping after refreshBotCache().
+    serverBots = [];
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_rec_ok",
+      name: "RecBot",
+      discriminator: "6666",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(5));
+    expect(h.botSync.getBot("bot_rec_ok")?.runtime).toBeUndefined();
+
+    serverBots = [makeBot("bot_rec_ok")];
+    const registerRec = vi.fn();
+    const deliverRec = vi.fn(() => true);
+    const recovery = createDaemonRecovery({
+      serverUrl: "http://daemon-bot-sync.test",
+      machineKey: "cmk_test",
+      stopSignal: new AbortController().signal,
+      log: taggedStubLogger(),
+      isStopping: () => false,
+      getManager: () => ({
+        snapshot: () => ({ agents: {} }),
+        register: registerRec,
+        deliver: deliverRec,
+      }) as unknown as AgentProcessManager,
+      botSync: h.botSync,
+      cancelFollowHydrationRetry: vi.fn(),
+      getFollowMutationGeneration: () => 0,
+      fetchBotFollowsHttp: vi.fn(async () => ({ ok: true as const, follows: {} })),
+      applyFollowSnapshot: vi.fn(),
+      scheduleFollowHydrationRetry: vi.fn(),
+    });
+    const delivered = await recovery.deliverLocalMessage("bot_rec_ok", {
+      id: "rec_1",
+      text: "[Trigger] wake",
+    });
+    expect(delivered).toBe(true);
+    expect(registerRec).toHaveBeenCalledWith(
+      "bot_rec_ok",
+      expect.objectContaining({ runtimeConfig: expect.anything() }),
+    );
+    expect(deliverRec).toHaveBeenCalledTimes(1);
+
+    // 4. Epoch invalidation mid-refreshBotCache aborts deliverLocalMessage without registering.
+    serverBots = [];
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_rec_fenced",
+      name: "FencedBot",
+      discriminator: "7777",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    await Promise.resolve();
+    const refreshGate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) {
+        return Promise.resolve(new Response(JSON.stringify({ runnerKey: "crk_fenced" }), { status: 200 }));
+      }
+      return refreshGate.promise;
+    }));
+    registerRec.mockClear();
+    const fencedPromise = recovery.deliverLocalMessage("bot_rec_fenced", {
+      id: "rec_2",
+      text: "[Trigger] fenced",
+    });
+    await vi.waitFor(() => expect(h.botSync.hasBot("bot_rec_fenced")).toBe(true));
+    // Bump localMessageEpochs while refreshBotCache is pending.
+    recovery.bumpLocalMessageEpoch("bot_rec_fenced");
+    refreshGate.resolve(
+      new Response(JSON.stringify({ bots: [makeBot("bot_rec_fenced")] }), { status: 200 }),
+    );
+    expect(await fencedPromise).toBe(false);
+    expect(registerRec).not.toHaveBeenCalled();
+
+    // 5. P1-3: hydrateAddedBot awaits in-flight refreshBotCache, then hydrates runtime once settled.
+    const inFlightGate = makeDeferred<Response>();
+    let fetchStep = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      fetchStep += 1;
+      if (fetchStep === 1) return inFlightGate.promise;
+      return new Response(
+        JSON.stringify({ bots: [{ ...makeBot("bot_mid_add"), runtime: "claude" }] }),
+        { status: 200 },
+      );
+    }));
+    const refreshInFlight = h.botSync.refreshBotCache();
+    await Promise.resolve();
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_mid_add",
+      name: "MidAdd",
+      discriminator: "8888",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    inFlightGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    await refreshInFlight;
+    await vi.waitFor(() => expect(h.botSync.getBot("bot_mid_add")?.runtime).toBe("claude"));
+
+    // 6. P1-3: ensureBotRuntime retries once if it joined a stale in-flight refresh.
+    const staleGate = makeDeferred<Response>();
+    let ensureStep = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      ensureStep += 1;
+      if (ensureStep === 1) return staleGate.promise;
+      return new Response(
+        JSON.stringify({ bots: [{ ...makeBot("bot_retry_rt"), runtime: "codex" }] }),
+        { status: 200 },
+      );
+    }));
+    const staleRefresh = h.botSync.refreshBotCache();
+    const ensurePromise = h.botSync.ensureBotRuntime("bot_retry_rt");
+    staleGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    await Promise.all([staleRefresh, ensurePromise]);
+    expect(h.botSync.getBot("bot_retry_rt")?.runtime).toBe("codex");
+
+    // 7. P1-3: IM delivery aborts without registering if bot is removed during enrollAgent.
+    const enrollGate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {
+      if (String(input).endsWith("/enroll-agent")) return enrollGate.promise;
+      return Promise.resolve(
+        new Response(JSON.stringify({ bots: [makeBot("bot_removed_im")] }), { status: 200 }),
+      );
+    }));
+    await h.botSync.refreshBotCache();
+    registerIm.mockClear();
+    const imRace = deliverIm("bot_removed_im", "[IM] mid-removal");
+    await Promise.resolve();
+    h.botSync.handleBotFrame({ type: "bot:removed", botId: "bot_removed_im", reason: "deleted" });
+    enrollGate.resolve(
+      new Response(JSON.stringify({ runnerKey: "crk_removed" }), { status: 200 }),
+    );
+    await expect(imRace).rejects.toThrow();
+    expect(registerIm).not.toHaveBeenCalled();
+
+    // 8. IM delivery rejects when bot is still unbound after ensureBotRuntime.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ bots: [] }), { status: 200 })),
+    );
+    await expect(deliverIm("bot_never_bound", "[IM] ghost")).rejects.toThrow(
+      "is not bound to this machine",
+    );
   });
 });

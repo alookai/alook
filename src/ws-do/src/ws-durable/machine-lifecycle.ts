@@ -283,19 +283,28 @@ async function runMarkIdentityOffline(
   if (isSuperseded()) return true
   let statusOk = true
   try {
+    const disconnectLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
     const clearedBots = await queries.communityMachine.clearBotActivityPresetsOnDisconnect(
       db,
       identity.machineId,
     )
-    if (clearedBots.length > 0 && sync) {
+    const liveClearedBots = disconnectLifecycleSeq === undefined
+      ? clearedBots
+      : clearedBots.filter(
+          ({ botUserId }) =>
+            (context.telemetryCache?.getAgentLifecycleGeneration(botUserId) ?? 0)
+            <= disconnectLifecycleSeq,
+        )
+    if (sync && (liveClearedBots.length > 0 || sync.pendingStatusUpdates.size > 0)) {
       if (isForceClosed()) return true
-      for (const { botUserId } of clearedBots) {
+      sync.pendingStatusUpdates.clear()
+      for (const { botUserId } of liveClearedBots) {
         addPendingClearedStatusBotId(sync, botUserId)
       }
       await persistMachinePendingSync(context)
     }
     const pendingIds = [
-      ...(sync?.pendingClearedStatusBotIds ?? clearedBots.map(({ botUserId }) => botUserId)),
+      ...(sync?.pendingClearedStatusBotIds ?? liveClearedBots.map(({ botUserId }) => botUserId)),
     ]
     if (pendingIds.length > 0) {
       if (!isSuperseded()) {

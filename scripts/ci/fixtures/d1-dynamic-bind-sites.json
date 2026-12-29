@@ -576,6 +576,15 @@
     "key": "src/shared/src/db/queries/community/forum-post-delete.ts:deleteForumPostAttempt:notInArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/friendship-approval.ts:hydrateApprovalsForDmMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship-approval.ts:hydrateApprovalsForDmMessages:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship-approval.ts:loadProfiles:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/friendship.ts:checkFriendshipRelationsBatch:inArray:1"
   },
   {
@@ -606,16 +615,10 @@
     "key": "src/shared/src/db/queries/community/friendship.ts:findActive:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/friendship.ts:hydrateApprovalsForDmMessages:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/friendship.ts:hydrateApprovalsForDmMessages:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/friendship.ts:loadProfiles:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/friendship.ts:sendRequest:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/friendship.ts:sideQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/group-dm.ts:buildSoftDeleteBotGroupDmMemberStatement:inArray:1"
@@ -700,6 +703,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:canBotsReadWakeScope:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:cleanupTightenedServerBotPreferences:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/member-bot-visibility.ts:getBotCoMemberAudienceSplit:inArray:1"

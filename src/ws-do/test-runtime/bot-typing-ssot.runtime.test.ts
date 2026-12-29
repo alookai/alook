@@ -330,7 +330,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
           && f.statusEmoji === BOT_ACTIVITY_PRESETS.idle.emoji
           && f.statusText === BOT_ACTIVITY_PRESETS.idle.text,
       )
-      expect(idleStatus.isBot).toBeUndefined()
+      expect(idleStatus.isBot).toBe(true)
     } finally {
       viewer.collector.close()
       machine.collector.close()
@@ -407,7 +407,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       const runningStatus = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botPreset && f.statusEmoji !== BOT_ACTIVITY_PRESETS.idle.emoji,
       )
-      expect(runningStatus.isBot).toBeUndefined()
+      expect(runningStatus.isBot).toBe(true)
 
       const onlineWake = await worker.fetch(new Request(`https://worker.test/community-machine/by-id/${machineId}/forward-agent-wake`, {
         method: "POST",
@@ -434,7 +434,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
       const disconnectCleared = await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botPreset && f.statusEmoji === null && f.statusText === null,
       )
-      expect(disconnectCleared.isBot).toBeUndefined()
+      expect(disconnectCleared.isBot).toBe(true)
       await viewer.collector.waitFor(
         (f) => f.type === WS_EVENTS.PRESENCE_UPDATE && f.userId === botPreset && f.online === false,
       )
@@ -773,7 +773,7 @@ describe("Bot Typing & Running SSOT (real workerd + D1 + DO)", () => {
         (f) => f.type === WS_EVENTS.STATUS_UPDATE && f.userId === botId && f.statusEmoji === null && f.statusText === null,
       )
       expect(clearedStatus.statusEmoji).toBeNull()
-      expect(clearedStatus.isBot).toBeUndefined()
+      expect(clearedStatus.isBot).toBe(true)
       const profileRow = await runtimeEnv.DB.prepare(
         `SELECT status_emoji, status_text FROM community_user_profile WHERE user_id = ?`,
       ).bind(botId).first<{ status_emoji: string | null; status_text: string | null }>()
