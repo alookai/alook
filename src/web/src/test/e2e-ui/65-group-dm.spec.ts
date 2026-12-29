@@ -68,13 +68,13 @@ test.describe("home temporary group chat", () => {
     await alice.page.getByRole("button", { name: "Member list" }).click()
     await expect(alice.page.getByTestId(tid.memberRow(userId("carol")))).toContainText(`Invited by ${userName("bob")}`, { timeout: 15_000 })
     await alice.page.keyboard.press("Escape")
-    await alice.page.getByRole("button", { name: "More channel options" }).click()
+    await alice.page.getByRole("button", { name: "More options" }).click()
     await alice.page.getByTestId(tid.groupDmLeave).click()
     await alice.page.getByRole("button", { name: "Leave" }).last().click()
     await alice.page.waitForURL(/\/c\/me(\/(?:bots|friends))?$/, { timeout: 20_000 })
 
     // 5. Bob becomes the new owner and dissolves the group -> Carol is evicted live.
-    await bob.page.getByRole("button", { name: "More channel options" }).click()
+    await bob.page.getByRole("button", { name: "More options" }).click()
     await expect(bob.page.getByTestId(tid.groupDmDissolve)).toBeVisible({ timeout: 15_000 })
     await bob.page.getByTestId(tid.groupDmDissolve).click()
     await bob.page.getByRole("button", { name: "Delete group" }).last().click()

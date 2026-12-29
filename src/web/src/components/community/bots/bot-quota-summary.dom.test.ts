@@ -250,7 +250,7 @@ describe("MachineQuotaSummary", () => {
     fireEvent.click(trigger)
     expect(renderer.getByTestId("community-machine-quota-m1")).toHaveAttribute("aria-expanded", "true")
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
-    expect(text(detail)).toContain("Machine quota")
+    expect(text(detail)).toContain("AI usage limits")
     expect(text(detail)).toContain("Claude")
     expect(text(detail)).toContain("Codex")
     expect(text(detail)).toContain("Grok")
@@ -320,7 +320,7 @@ describe("MachineQuotaSummary", () => {
     const renderer = render([unsupportedLegacy])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("")
-    expect(trigger).toHaveAttribute("aria-label", "Quota details: Antigravity. Quota not supported")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Antigravity. Usage limits not supported")
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
     expect(text(detail.querySelector('[data-quota-backend="antigravity"]')!)).toBe("AntigravityNot supported")
@@ -336,7 +336,7 @@ describe("MachineQuotaSummary", () => {
     const renderer = render([pending, unavailable])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("")
-    expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex (automatic), Cursor. Quota pending")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex (automatic), Cursor. Checking usage limits…")
     expect(trigger).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
@@ -355,7 +355,7 @@ describe("MachineQuotaSummary", () => {
   })
 
   it("renders honest fixed-height placeholders for missing capability states", () => {
-    const unavailable = render().getByRole("img", { name: "Quota unavailable" })
+    const unavailable = render().getByRole("img", { name: "Usage limits unavailable" })
     expect(text(unavailable)).toBe("")
     expect(unavailable.querySelector("gauge-icon")).toBeInTheDocument()
     const unsupported = render([{
@@ -364,7 +364,7 @@ describe("MachineQuotaSummary", () => {
       runtimeState: "healthy",
       snapshot: { status: "pending" },
     }])
-    const unsupportedTrigger = unsupported.getByRole("button", { name: /Quota not supported/ })
+    const unsupportedTrigger = unsupported.getByRole("button", { name: /Usage limits not supported/ })
     expect(text(unsupportedTrigger)).toBe("")
     expect(unsupportedTrigger.querySelector("[data-provider-logo]")).toHaveAttribute(
       "data-provider-logo",
@@ -375,7 +375,7 @@ describe("MachineQuotaSummary", () => {
       capability: "supported",
       runtimeState: "offline",
       snapshot: { status: "pending" },
-    }]).getByRole("button", { name: /Quota pending/ })
+    }]).getByRole("button", { name: /Checking usage limits…/ })
     expect(text(pending)).toBe("")
   })
 })
@@ -410,7 +410,7 @@ it("does not use legacy quota for pending or unavailable explicit Codex sources"
   ])
   const trigger = renderer.getByTestId("community-machine-quota-m1")
   expect(text(trigger)).toBe("")
-  expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex App, Codex CLI. Quota pending")
+  expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex App, Codex CLI. Checking usage limits…")
   fireEvent.click(trigger)
   const detail = renderer.getByTestId("community-machine-quota-detail-m1")
   expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toContain("80% left")

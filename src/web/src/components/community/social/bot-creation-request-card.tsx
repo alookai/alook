@@ -131,7 +131,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         <Badge
           variant="secondary"
           className={badgeClass}
-          title={`Runtime: ${runtimeLabel(bot.backendId)}`}
+          title={`AI agent: ${runtimeLabel(bot.backendId)}`}
         >
           <ProviderLogo provider={bot.backendId} className="size-3.5 shrink-0" />
           <span className="truncate">{runtimeLabel(bot.backendId)}</span>

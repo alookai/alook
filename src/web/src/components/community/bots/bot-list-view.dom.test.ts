@@ -196,7 +196,7 @@ describe("renderBotListView", () => {
       "flex items-center justify-between gap-4")).toHaveLength(1)
     expect(renderer.container.querySelector("header")).not.toHaveClass("flex-wrap")
     expect(renderer.getByText("My Bots")).toHaveClass("text-xl", "font-medium", "text-foreground")
-    expect(renderer.getByRole("button", { name: "Active Bots loading" })).toBeDisabled()
+    expect(renderer.getByRole("button", { name: "Bots loading" })).toBeDisabled()
     expect(withExactClass(renderer.container, "flex shrink-0 items-center gap-1")).toHaveLength(1)
     expect(withExactClass(renderer.container, "flex flex-col gap-6")).toHaveLength(1)
     fireEvent.click(renderer.getByRole("button", { name: "How bots work" }))
@@ -234,7 +234,7 @@ describe("renderBotListView", () => {
       groups: [],
     })))
     expect(renderer.getByTestId(tid.myBotsPlanSummary)).toBe(
-      renderer.getByRole("button", { name: "Active Bots: 2 of 3 allowed, 3 owned, Free plan" }),
+      renderer.getByRole("button", { name: "Bots: 3 of 3 used, 2 active, Free plan" }),
     )
     expect(renderer.queryByRole("status")).not.toBeInTheDocument()
     const create = renderer.getByTestId(tid.createBot)

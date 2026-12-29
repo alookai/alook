@@ -60,7 +60,7 @@ export async function prepareMemeUpload(file: File): Promise<PreparedMemeUpload>
 
   const isAnimated = mime === "image/gif"
     || (mime === "image/webp" && isAnimatedWebpBytes(new Uint8Array(await file.slice(0, 30).arrayBuffer())))
-  if (isAnimated && file.size > MAX_MEME_SIZE_BYTES) throw new Error("Animated stickers must be 2 MB or smaller.")
+  if (isAnimated && file.size > MAX_MEME_SIZE_BYTES) throw new Error("Animated memes must be 2 MB or smaller.")
 
   const bitmap = await createImageBitmap(file)
   try {
@@ -76,13 +76,15 @@ export async function prepareMemeUpload(file: File): Promise<PreparedMemeUpload>
       bitmap.width > MAX_STICKER_IMAGE_DIMENSION_PX || bitmap.height > MAX_STICKER_IMAGE_DIMENSION_PX
     const encoded = await renderStaticBlob(bitmap, target.width, target.height)
     if (encoded && (encoded.size < file.size || file.size > MAX_MEME_SIZE_BYTES || exceedsMaxDimension)) {
-      if (encoded.size > MAX_MEME_SIZE_BYTES) throw new Error("Sticker is still over 2 MB after compression.")
+      if (encoded.size > MAX_MEME_SIZE_BYTES) {
+        throw new Error("This image is still over 2 MB after shrinking. Try a smaller file.")
+      }
       const dot = file.name.lastIndexOf(".")
       const ext = encoded.type === "image/jpeg" ? "jpg" : encoded.type === "image/png" ? "png" : "webp"
       const name = `${dot > 0 ? file.name.slice(0, dot) : file.name || "sticker"}.${ext}`
       return { file: new File([encoded], name, { type: encoded.type, lastModified: file.lastModified }), ...target, isAnimated: false }
     }
-    if (file.size > MAX_MEME_SIZE_BYTES) throw new Error("Stickers must be 2 MB or smaller.")
+    if (file.size > MAX_MEME_SIZE_BYTES) throw new Error("Memes must be 2 MB or smaller.")
     return { file, width: bitmap.width, height: bitmap.height, isAnimated: false }
   } finally {
     bitmap.close()

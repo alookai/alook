@@ -29,6 +29,7 @@ export function messageMenuItems(handlers: {
   onCreateThread?: () => void
   onCopy?: () => void
   onShare?: () => void
+  shareLabel?: string
   onDelete?: () => void
 }): Item[] {
   const items: Item[] = []
@@ -46,7 +47,9 @@ export function messageMenuItems(handlers: {
     ? { label: "Unmark", onClick: handlers.onMark }
     : { label: "Mark", onClick: handlers.onMark })
   if (handlers.onCopy) items.push({ label: "Copy Text", onClick: handlers.onCopy })
-  if (handlers.onShare) items.push({ label: "Share Messages", icon: Share, onClick: handlers.onShare })
+  if (handlers.onShare) {
+    items.push({ label: handlers.shareLabel ?? "Select messages", icon: Share, onClick: handlers.onShare })
+  }
   if (handlers.onDelete) items.push({ label: "Delete Message", icon: Trash2, onClick: handlers.onDelete, destructive: true })
   return items
 }

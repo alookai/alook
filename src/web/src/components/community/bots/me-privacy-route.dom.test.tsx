@@ -217,7 +217,7 @@ describe("MePrivacyPage", () => {
 
     expect(screen.getByTestId("pii-bot-select")).toHaveTextContent("Moose")
     expect(mocks.useBotPii).toHaveBeenCalledWith("bot-moose", "m1", true)
-    expect(screen.getByRole("heading", { name: "Active filters", level: 3 })).toBeVisible()
+    expect(screen.getByRole("heading", { name: "Your filters", level: 3 })).toBeVisible()
 
     // Switch manually from Moose to Alli -> router.replace updates URL.
     await user.click(screen.getByTestId("pii-bot-select"))

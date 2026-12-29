@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useId } from "react"
 import {
   BOT_WEBHOOK_COALESCE_MAX_WINDOW_SEC,
@@ -259,14 +260,20 @@ function PayloadRuleRow({
   const pathErr = rule.path.trim() ? pathValidationError(rule.path) : null
   const isListOp = rule.op === "in" || rule.op === "not_in"
 
+  const pathInputId = useId()
+
   return (
     <div data-testid={tid.botWebhookPayloadFilterRule(index)} className="space-y-2 rounded-lg border border-border/70 bg-muted/25 p-2.5">
       <div className="space-y-1">
+        <Label htmlFor={pathInputId} className="text-xs text-muted-foreground">
+          {m.community_bots_webhook_field_name()}
+        </Label>
         <div className="flex items-center gap-1.5">
           <Input
             {...MONO_FIELD_PROPS}
+            id={pathInputId}
             data-testid={tid.botWebhookPayloadFilterPath(index)}
-            aria-label={`Rule ${index + 1} field path`}
+            aria-label={`Rule ${index + 1} field name`}
             aria-invalid={Boolean(pathErr)}
             value={rule.path}
             onChange={(e) => onUpdate({ path: e.target.value })}
@@ -391,7 +398,10 @@ export function BotWebhookFilterFields({
         </div>
 
         {ruleCount === 0 ? (
-          <p className="text-xs leading-5 text-muted-foreground">Filter incoming events by field value before waking this bot.</p>
+          <p className="text-xs leading-5 text-muted-foreground">
+            Use this when an app sends too many alerts and you only want your bot to respond to specific ones
+            (like failed builds). Ask your bot to fill in field names if you&apos;re not sure.
+          </p>
         ) : (
           <div className="space-y-2.5">
             {draft.payloadRules.map((rule, index) => (
@@ -458,8 +468,8 @@ export function BotWebhookFilterFields({
           </div>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Wakes your bot on the first alert, then skips repeats during the cooldown. Leave Group by field blank to
-          group repeats by event type.
+          Notifies your bot on the first alert, then skips repeats during the cooldown. Leave Group by field blank to
+          group repeats by event type, or pick a field to group per item (like one alert per issue).
         </p>
       </div>
     </div>

@@ -71,21 +71,31 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
             type="button"
             data-testid={tid.myBotsPlanSummary}
             disabled={!summary}
-            aria-label={summary ? `Active Bots: ${active} of ${summary.limit} allowed, ${total} owned, ${planName} plan` : "Active Bots loading"}
+            aria-label={
+              summary
+                ? `Bots: ${total} of ${summary.limit} used, ${active} active, ${planName} plan`
+                : "Bots loading"
+            }
             className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
-            <CapacityUsageTriggerContent kind="bot" summary={summary} inUse={active} isFounder={isFounder} loadingLabel="Active Bots" />
+            <CapacityUsageTriggerContent
+              kind="bot"
+              summary={summary}
+              inUse={active}
+              isFounder={isFounder}
+              loadingLabel="Bots"
+            />
           </button>
         }
       />
       <PopoverContent className="w-64 overflow-hidden p-0" side="bottom" align="start">
         <CapacityUsagePopoverBody
-          heading="Active bots"
+          heading="Bots"
           planName={planName}
-          inUse={active}
+          inUse={total}
           limit={limit}
-          inUseAriaLabel={`${active} of ${limit} active bot slots used`}
-          ownedLabel={`${total} bots owned`}
+          inUseAriaLabel={`${total} of ${limit} bot slots used`}
+          ownedLabel={`${active} active · ${total} ${total === 1 ? "bot" : "bots"} owned`}
           footer={onViewPlan && <PopoverClose onClick={onViewPlan} render={<Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />}>View plan<ArrowRight className="size-3.5" /></PopoverClose>}
         />
       </PopoverContent>

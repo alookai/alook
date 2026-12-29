@@ -240,7 +240,7 @@ function MessageBlockSheetContent({
 
       <header
         data-slot="sheet-header"
-        className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4 sm:px-5"
+        className="flex h-13 shrink-0 items-center justify-between gap-2 px-4 sm:px-5"
       >
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <SheetTitle className="truncate text-sm font-semibold tracking-tight text-foreground">

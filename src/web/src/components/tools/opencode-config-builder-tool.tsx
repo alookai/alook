@@ -11,7 +11,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
@@ -93,7 +92,7 @@ export function OpenCodeConfigBuilderWorkbench() {
 
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-semibold text-foreground">Agent roles &amp; permissions</span>
-                <div className="flex flex-col divide-y divide-border/60 rounded-lg border border-border bg-card">
+                <div className="flex flex-col gap-1.5 rounded-xl bg-muted/30 p-2">
                   {config.agents.map((a) => (
                     <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                       <label htmlFor={`oc-agent-${a.id}`} className="flex cursor-pointer items-center gap-2 text-xs font-semibold"><Checkbox id={`oc-agent-${a.id}`} checked={a.enabled} onCheckedChange={(v) => updateConfig((p) => ({ ...p, agents: p.agents.map((x) => x.id === a.id ? { ...x, enabled: Boolean(v) } : x) }))} /><span>{a.label}</span></label>
@@ -138,9 +137,7 @@ export function OpenCodeConfigBuilderWorkbench() {
                 </div>
               </div>
 
-              <Separator />
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2"><Label htmlFor="opencode-port" className="text-xs">server.port</Label><Input id="opencode-port" type="number" min={1024} max={65535} value={config.serverPort} onChange={(e) => updateConfig((p) => ({ ...p, serverPort: Number(e.target.value) || 4096 }))} className="h-8 w-24 font-mono text-xs tabular-nums" /></div>
                 <label className="flex cursor-pointer items-center gap-2 text-xs"><Switch size="sm" checked={config.autoupdate} onCheckedChange={(v) => updateConfig((p) => ({ ...p, autoupdate: v }))} aria-label="Auto-update OpenCode" /><span>Auto-update</span></label>
               </div>
@@ -167,7 +164,7 @@ export function OpenCodeConfigBuilderWorkbench() {
             emptyHint="Paste opencode.json or opencode.jsonc on the left to lint schema rules and convert comments cleanly."
             action={<div className="flex flex-wrap items-center gap-1.5">{lintReport.canAutoFix ? <Button type="button" size="sm" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} data-testid="opencode-autofix-btn" onClick={() => { setLintRaw(autoFixOpenCodeConfig(lintRaw)); setActiveSampleId(null); setFixedState("fixed") }}><Shield className="size-3.5" aria-hidden="true" />Auto-Fix bugs</Button> : null}{lintReport.strictJson ? <Button type="button" size="sm" variant="outline" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} data-testid="opencode-convert-json-btn" onClick={() => { const res = stripJsoncToJson(lintRaw); if (!res.error) { setLintRaw(res.json); setActiveSampleId(null); setFixedState("converted") } }}><Code2Icon className="size-3.5" aria-hidden="true" />JSONC → strict JSON</Button> : null}{fixedState === "fixed" || fixedState === "converted" ? <Badge variant="secondary" className="gap-1 font-mono text-xs"><Check className="size-3" aria-hidden="true" />{fixedState === "fixed" ? "Fixed" : "Converted"}</Badge> : null}</div>}
             footer={lintReport.strictJson ? (
-              <div className="flex flex-col gap-2 border-t border-border bg-muted/15 p-4" data-testid="opencode-strict-json-card">
+              <div className="mx-4 mb-4 flex flex-col gap-2 rounded-xl bg-muted/25 p-4" data-testid="opencode-strict-json-card">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-semibold">Lossless strict JSON ({lintReport.removedComments} comments, {lintReport.removedTrailingCommas} trailing commas stripped)</span>
                   <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => { void copyTextToClipboard(lintReport.strictJson).then(() => setFixedState("strictCopied")).catch(() => {}) }}>{fixedState === "strictCopied" ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy JSON</>}</Button>
@@ -178,8 +175,8 @@ export function OpenCodeConfigBuilderWorkbench() {
           />
         </div>
       ) : (
-        <div className="flex flex-col divide-y divide-border">
-          <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {([["global", "1. Global (~/.config/opencode/opencode.json)"], ["project", "2. Project (./opencode.json or .jsonc)"]] as const).map(([key, label]) => (
               <div key={key} className="flex flex-col gap-2 p-4">
                 <div className="flex items-center justify-between gap-2"><Label htmlFor={`oc-merge-${key}`} className="font-heading text-xs font-semibold">{label}</Label>{key === "global" ? <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground" onClick={() => setMergeInputs(OPENCODE_MERGE_SAMPLES)}><RotateCcw className="size-3" aria-hidden="true" />Reset sample</Button> : null}</div>
@@ -192,8 +189,8 @@ export function OpenCodeConfigBuilderWorkbench() {
           ) : (
             <div className={TOOL_SPLIT_CLASS}>
               <div className="flex min-w-0 flex-col">
-                <div className="border-b border-border bg-muted/20 px-4 py-2.5 font-heading text-sm font-semibold">Key provenance (which file won each field)</div>
-                <ul className="m-0 flex list-none flex-col divide-y divide-border p-0" data-testid="opencode-merge-provenance">
+                <div className="bg-muted/20 px-4 py-2.5 font-heading text-sm font-semibold">Key provenance (which file won each field)</div>
+                <ul className="m-0 flex list-none flex-col gap-1 p-2" data-testid="opencode-merge-provenance">
                   {mergeResult.entries.map((e) => (
                     <li key={e.path} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs">
                       <span className="font-mono font-semibold text-foreground">{e.path}</span>

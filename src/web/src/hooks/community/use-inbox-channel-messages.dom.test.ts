@@ -853,7 +853,7 @@ describe("exact Inbox channel check", () => {
       expect(view.container.querySelector('[data-slot="inbox-earlier-unread-banner"]')).not.toBeNull()
     })
     expect(mocks.api).toHaveBeenCalledTimes(1)
-    expect(view.getByText("Jump to channel for earlier unread messages")).toBeVisible()
+    expect(view.getByText("Open this chat for earlier unread messages")).toBeVisible()
     expect(view.getByText("Unread 100")).toBeVisible()
     expect(view.getByText("Unread 71")).toBeVisible()
     expect(view.queryByText("Unread 70")).toBeNull()

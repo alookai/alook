@@ -11,7 +11,7 @@ export type HiddenBotScope = "server" | "group"
 
 const HIDDEN_BOT_TOOLTIP_COPY: Record<HiddenBotScope, string> = {
   server: "Shown as a normal member here. Only you can see it's a bot.",
-  group: "Hidden from non-friends in this group. Only you see this.",
+  group: "Shown as a normal member to people who aren't your friends. Only you can see it's a bot.",
 }
 
 type BadgeOpenMode = "closed" | "hover" | "tap"

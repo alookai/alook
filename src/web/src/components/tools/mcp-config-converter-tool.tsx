@@ -82,7 +82,7 @@ export function McpConfigWorkbench() {
             topBanner={(
               <>
                 {outputTab === "cli" ? (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-muted/15 px-4 py-2 text-xs" data-testid="mcp-cli-controls">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 bg-muted/15 px-4 py-2 text-xs" data-testid="mcp-cli-controls">
                     <div className="flex items-center gap-1" role="group" aria-label="Claude CLI scope">
                       <span className="font-mono text-muted-foreground">--scope</span>
                       {CLI_SCOPES.map((scope) => (

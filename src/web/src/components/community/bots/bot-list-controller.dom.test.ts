@@ -561,7 +561,7 @@ describe("useBotListController", () => {
     render()
     await act(async () => { await latest.setBotActive(mocks.bots[0]!, false) })
     expect(mocks.toastError).toHaveBeenCalledWith(
-      "Active bot limit reached — pause another bot to activate this one.",
+      "Active bot limit reached — deactivate another bot to activate this one.",
     )
   })
 

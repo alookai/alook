@@ -305,9 +305,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 550;
-  line-height: 1.25;
+  line-height: 1.375;
   color: var(--foreground);
 }
 
@@ -315,8 +315,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
-  line-height: 1.2;
+  font-size: 0.75rem;
+  line-height: 1.375;
   color: var(--muted-foreground);
 }
 
@@ -325,7 +325,7 @@
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--muted-foreground);
   transition: color 150ms ease;

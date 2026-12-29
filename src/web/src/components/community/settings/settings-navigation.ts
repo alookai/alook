@@ -14,4 +14,4 @@ export const SETTINGS_LOGOUT_CLASS =
   "size-11 shrink-0 justify-center gap-2 text-destructive hover:text-destructive sm:h-9 sm:w-full sm:justify-start sm:px-2"
 
 export const SETTINGS_NAV_FOOTER_CLASS =
-  "flex shrink-0 gap-1 sm:mt-auto sm:w-full sm:flex-col sm:border-t sm:border-border/60 sm:pt-2"
+  "flex shrink-0 gap-1 sm:mt-auto sm:w-full sm:flex-col sm:pt-4"

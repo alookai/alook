@@ -134,9 +134,9 @@ export function AiAgentCostCalculatorWorkbench() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 divide-y divide-border border-t border-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+            <div className="grid grid-cols-1 gap-3 px-4 py-1 sm:grid-cols-2">
               {comparisonCols.map((col) => (
-                <div key={col.testId} className="flex flex-col gap-2.5 p-4" data-testid={col.testId}>
+                <div key={col.testId} className="flex flex-col gap-2.5 rounded-xl bg-muted/35 p-4" data-testid={col.testId}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-heading text-sm font-semibold">{col.title}</span>
                     <span className="font-heading text-xl font-semibold tabular-nums" data-testid={col.valueTestId}>{formatUsd(col.total)}{unit}</span>
@@ -148,12 +148,12 @@ export function AiAgentCostCalculatorWorkbench() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground" data-testid="cost-recommended-plan">
+            <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/25 px-4 py-2.5 text-xs text-muted-foreground" data-testid="cost-recommended-plan">
               <span>Recommended: <strong className="text-foreground" data-testid="cost-recommended-badge">{calc.recommendedPlan.name} ({formatUsd(calc.recommendedPlan.monthlyPrice)}/mo)</strong> · Self-hosted $0/mo</span>
               <span className="font-mono tabular-nums">{pluralize(config.activeBots, "bot")} · {pluralize(config.machines, "machine")}</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3">
               <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => copyText("markdown", markdown)} data-testid="cost-copy-md-btn">{copiedState === "markdown" ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy Markdown</>}</Button>
               <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => downloadTextFile("ai-agent-budget.md", markdown)}><Download className="size-3.5" aria-hidden="true" />Download .md</Button>
               {shareButton}

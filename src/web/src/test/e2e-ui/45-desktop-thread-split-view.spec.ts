@@ -43,7 +43,7 @@ test.describe("desktop thread navigation and side panel", () => {
     await expect(thread.getByTestId(tid.threadSplitFullscreen)).toHaveCount(0)
     await expect(thread.getByTestId(tid.threadSplitClose)).toHaveCount(0)
     await expect(thread.getByRole("button", { name: "Member list" })).toBeVisible()
-    await expect(thread.getByRole("button", { name: "Channel notifications" })).toBeVisible()
+    await expect(thread.getByRole("button", { name: "Thread notifications" })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))
       .toBe(true)
 

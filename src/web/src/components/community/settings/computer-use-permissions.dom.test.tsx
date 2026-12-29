@@ -161,7 +161,7 @@ describe("ComputerUsePermissions", () => {
       screen.getByText(
         (_, node) =>
           node?.tagName === "P"
-          && node.textContent?.startsWith("Turn on Alook Computer Use so your assistant can capture") === true,
+          && node.textContent?.startsWith("Turn on Alook Computer Use so your bot can capture") === true,
       ),
     ).toBeInTheDocument()
     const openButtons = screen.getAllByRole("button", { name: /Open System Settings/i })

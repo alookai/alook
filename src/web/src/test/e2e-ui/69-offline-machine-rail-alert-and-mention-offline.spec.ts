@@ -135,7 +135,7 @@ test.describe("offline machine ServerRail alert and @mention offline indicator",
     // 1. Initially < 3m offline -> alert stays hidden, then auto-appears once 3 minutes elapse.
     const alertTrigger = page.getByTestId(tid.serverRailOfflineMachines)
     await expect(alertTrigger).toBeVisible({ timeout: 20_000 })
-    await expect(alertTrigger).toHaveAttribute("aria-label", "1 offline machine with active bots")
+    await expect(alertTrigger).toHaveAttribute("aria-label", "1 offline machine (bots offline)")
     await expect(alertTrigger).toContainText("1")
 
     // Verify zero overlap with Quick Switcher above and floating UserBar below.

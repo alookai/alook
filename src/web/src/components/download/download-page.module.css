@@ -8,6 +8,7 @@
 .heroActions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 32px 24px; }
 .textLink { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; color: var(--landing-text-muted); font-size: 13px; text-underline-offset: 4px; }
 .textLink:hover { color: var(--landing-text); text-decoration: underline; }
+.heroCopy:has([data-fallback-platform="true"]) .textLink { display: none; }
 .heroMedia { position: relative; isolation: isolate; min-width: 0; padding-block: 48px 24px; }
 .desktop { padding-block: 80px; background: var(--landing-section-bg); scroll-margin-top: 24px; }
 .sectionLead { max-width: 64ch; margin-bottom: 40px; }

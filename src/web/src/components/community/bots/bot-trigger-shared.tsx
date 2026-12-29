@@ -91,14 +91,14 @@ export function DisclosureToggle({
       aria-expanded={open}
       onClick={onToggle}
       className={cn(
-        "-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground",
-        compact ? "h-9 sm:h-7" : "h-11 sm:h-7",
+        "-ml-2 h-auto w-fit max-w-full items-start justify-start gap-1.5 px-2 py-1.5 text-left text-xs leading-snug whitespace-normal text-muted-foreground hover:text-foreground",
+        compact ? "min-h-9 sm:min-h-7" : "min-h-11 sm:min-h-7",
       )}
     >
       <ChevronDown
         aria-hidden
         className={cn(
-          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+          "mt-0.5 size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
           open ? "rotate-0" : "-rotate-90",
         )}
       />
@@ -643,7 +643,7 @@ export function WeChatQrStage({
             <div
               className={`flex ${skeletonSizeClass} items-center justify-center text-center text-xs text-black/70`}
             >
-              QR code unavailable — open link on phone
+              Couldn&apos;t show QR code — click Refresh QR to try again.
             </div>
           )}
           {qrStatus === "scanned" ? (

@@ -282,7 +282,9 @@ describe("WebDesktopDownloadPrompt", () => {
     const primary = screen.getByTestId(tid.webDesktopDownloadPrimary)
     expect(primary).toHaveTextContent("Download for macOS")
     expect(primary).toHaveAttribute("href", "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg")
-    expect(screen.getByTestId(tid.webDesktopDownloadUseTerminal)).toHaveTextContent("I know how to use the terminal")
+    expect(screen.getByTestId(tid.webDesktopDownloadUseTerminal)).toHaveTextContent(
+      "Connect using a terminal command",
+    )
     expect(screen.getByTestId(tid.webDesktopDownloadAllPlatforms)).toHaveAttribute("href", "/download")
     expect(mocks.lastCatalogEnabled).toBe(true)
 
@@ -478,5 +480,30 @@ describe("WebDesktopDownloadPrompt", () => {
         expect(screen.queryByTestId("web-desktop-download-size")).toBeNull()
       }
     }
+
+    view.rerender(
+      <WebDesktopDownloadDialog
+        open
+        onDismiss={() => {}}
+        onUseTerminal={() => {}}
+        environment={{ platform: "macos", architecture: "arm64" }}
+        installers={[{
+          id: "mac-arm",
+          version: "0.1.95",
+          bytes: 18 * 1024 * 1024,
+          url: "https://downloads.alook.ai/Alook_0.1.95_aarch64.dmg",
+        }]}
+      />,
+    )
+    const pillText = screen.getByText(/macOS · Apple Silicon · v0\.1\.95/)
+    expect(pillText).toHaveClass("truncate", "leading-snug")
+    expect(pillText.parentElement).toHaveClass("tabular-nums")
+    expect(pillText.parentElement).not.toHaveClass("font-mono")
+    const dialog = screen.getByTestId(tid.webDesktopDownloadDialog)
+    expect(dialog.querySelectorAll(":scope > .min-w-0").length).toBeGreaterThanOrEqual(2)
+    const terminalBtn = screen.getByTestId(tid.webDesktopDownloadUseTerminal)
+    expect(terminalBtn).toHaveTextContent("Connect using a terminal command")
+    expect(terminalBtn.querySelector("svg")).not.toBeNull()
+    view.unmount()
   })
 })

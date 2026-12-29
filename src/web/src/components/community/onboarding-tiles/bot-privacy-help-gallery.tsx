@@ -139,8 +139,8 @@ export function BotPrivacyHelpGallery({
     <HelpGalleryDialog
       open={open}
       onOpenChange={onOpenChange}
-      title="How bot permissions work"
-      description="Three server permissions that keep your bots working the way you want."
+      title="How bot privacy works"
+      description="Three settings that control how your bots show up and act in this server."
       slides={BOT_PRIVACY_HELP_SLIDES}
       idPrefixBase="bot-privacy-help"
       testId={tid.botPrivacyHelpGallery}

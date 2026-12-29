@@ -33,21 +33,25 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
             type="button"
             data-testid="machine-plan-summary"
             disabled={!summary}
-            aria-label={summary ? `Online machines: ${online} of ${limit} allowed, ${owned} owned, ${name} plan` : "Online machines loading"}
+            aria-label={
+              summary
+                ? `Machines: ${owned} of ${limit} used, ${online} online, ${name} plan`
+                : "Machines loading"
+            }
             className={CAPACITY_USAGE_TRIGGER_CLASS}
           >
-            <CapacityUsageTriggerContent kind="machine" summary={summary} inUse={online} loadingLabel="Online machines" />
+            <CapacityUsageTriggerContent kind="machine" summary={summary} inUse={online} loadingLabel="Machines" />
           </button>
         }
       />
       <PopoverContent className="w-64 overflow-hidden p-0" side="bottom" align="start">
         <CapacityUsagePopoverBody
-          heading="Online machines"
+          heading="Machines"
           planName={name}
-          inUse={online}
+          inUse={owned}
           limit={limit}
-          inUseAriaLabel={`${online} of ${limit} online machine slots used`}
-          ownedLabel={`${owned} ${owned === 1 ? "machine" : "machines"} owned`}
+          inUseAriaLabel={`${owned} of ${limit} machine slots used`}
+          ownedLabel={`${online} online`}
           footer={<PopoverClose onClick={onViewPlan} render={<Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />}>View plan<ArrowRight className="size-3.5" /></PopoverClose>}
         />
       </PopoverContent>

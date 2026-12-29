@@ -88,7 +88,13 @@ export function ServerSettingsChannelsView({
   const notifOptions = useMemo(() => getChannelDefaultNotificationOptions(serverDefaultNotificationLevel), [serverDefaultNotificationLevel])
   const serverDefaultDisplay = serverDefaultNotificationLabel(serverDefaultNotificationLevel)
 
-  if (forbidden) return <div role="alert" className="flex flex-1 flex-col"><EmptyState icon={Lock} label="Only server administrators can view channels." /></div>
+  if (forbidden) {
+    return (
+      <div role="alert" className="flex flex-1 flex-col">
+        <EmptyState icon={Lock} label="Only server admins can manage channel settings." />
+      </div>
+    )
+  }
   if (isError && !channels) return <ConversationResolutionErrorFrame as="div" title="Couldn’t load channels." source="server_channels" error={error} retrying={isFetching} onRetry={onRetry ?? (() => undefined)} />
 
   return (

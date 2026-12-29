@@ -158,7 +158,7 @@ describe("PlanTokenCapacityCard", () => {
     expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("30d avg")
 
     // 3 horizontal Y-axis gridlines + 2 per-agent dashed 30d avg baselines in multi-select compare mode
-    const chartSvg = card.querySelector('[role="group"][aria-label*="API value"] svg')!
+    const chartSvg = card.querySelector('[role="group"][aria-label*="estimated value"] svg')!
     expect(chartSvg.querySelectorAll('line[stroke="var(--border)"]')).toHaveLength(3)
     expect(chartSvg.querySelectorAll('line[stroke-dasharray="4 3"]')).toHaveLength(2)
 
@@ -176,7 +176,7 @@ describe("PlanTokenCapacityCard", () => {
     expect(codexBadge.getAttribute("aria-pressed")).toBe("false")
     expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Based on 3d · 31% of plan limit")
     expect(getByTestId(tid.botPlanCapacityMeta).textContent).toContain("Avg ~$220/wk")
-    const singleChartSvg = card.querySelector('[role="group"][aria-label*="API value"] svg')!
+    const singleChartSvg = card.querySelector('[role="group"][aria-label*="estimated value"] svg')!
     expect(singleChartSvg.querySelectorAll('line[stroke="var(--border)"]')).toHaveLength(3)
     expect(singleChartSvg.querySelectorAll('line[stroke-dasharray="4 3"]')).toHaveLength(1)
 
@@ -464,7 +464,7 @@ describe("PlanTokenCapacityCard", () => {
     }
 
     const gapView = render(<PlanTokenCapacityCard estimates={[gapped]} />)
-    const gapSvg = gapView.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="API value"] svg')!
+    const gapSvg = gapView.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="estimated value"] svg')!
     // Two 2-day runs produce exactly 2 line paths (never bridging null gaps) and 0 line paths for the isolated 1-day point
     expect(gapSvg.querySelectorAll('path[fill="none"]')).toHaveLength(2)
     expect(gapView.queryByTestId(tid.botPlanCapacityDay("2026-12-10"))).toBeNull()
@@ -477,7 +477,7 @@ describe("PlanTokenCapacityCard", () => {
     fireEvent.click(soloCodex.getByTestId(tid.botPlanCapacityAgent("m1:claude")))
     expect(soloCodex.getByTestId(tid.botPlanCapacityAgent("m1:codex")).getAttribute("aria-pressed")).toBe("true")
     fireEvent.click(soloCodex.getByTestId(tid.botPlanCapacityDay("2026-12-11")))
-    const soloSvg = soloCodex.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="API value"] svg')!
+    const soloSvg = soloCodex.getByTestId(tid.botPlanCapacity).querySelector('[role="group"][aria-label*="estimated value"] svg')!
     const crosshair = soloSvg.querySelector('line[y1="0"][y2="100"]')
     expect(crosshair).toBeTruthy()
     expect(crosshair!.getAttribute("stroke")).toBe("currentColor")

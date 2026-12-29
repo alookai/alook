@@ -111,7 +111,7 @@ export function useStorageSettings() {
     clearMediaCache: () => runClear({
       queryKey: MEDIA_CACHE_SIZE_QUERY_KEY,
       mutate: () => clearMediaMutation.mutateAsync(),
-      label: "cached images",
+      label: "saved images",
       suggestClosingTabs: false,
     }),
   }

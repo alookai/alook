@@ -1259,7 +1259,7 @@ export const InboxPopover = memo(function InboxPopover({
               ) : null}
             </span>
           </TabsTrigger>
-          <TabsTrigger value="pinned">Pinned</TabsTrigger>
+          <TabsTrigger value="pinned">Pinned chats</TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>
         </TabsList>
         {showMarkAllRead && (

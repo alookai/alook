@@ -24,8 +24,8 @@ const TOOL_PRE_CLASS = "m-0 p-4 font-mono text-xs leading-relaxed wrap-break-wor
 export const TOOL_ACTION_BTN = "min-h-9 sm:min-h-8"
 export const TOOL_TABS_SCROLL_CLASS = "max-w-full overflow-x-auto scrollbar-none py-2 -my-2"
 export const TOOL_TABS_LIST_CLASS = "w-max max-w-none flex-nowrap justify-start whitespace-nowrap"
-export const TOOL_SPLIT_CLASS = "grid grid-cols-1 divide-y divide-border lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:divide-x lg:divide-y-0"
-export const TOOL_BRIDGE_CLASS = "flex flex-wrap items-center justify-between gap-2 border-t border-border bg-primary/5 px-4 py-2.5 text-sm leading-snug"
+export const TOOL_SPLIT_CLASS = "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-6"
+export const TOOL_BRIDGE_CLASS = "flex flex-wrap items-center justify-between gap-2 bg-primary/5 px-4 py-2.5 text-sm leading-snug"
 export const TOOL_BRIDGE_LINK_CLASS = "inline-flex items-center gap-1.5 font-semibold underline underline-offset-4 hover:opacity-75 sm:whitespace-nowrap"
 const TOOL_PAGE_FOCUS = "[&_a:focus-visible]:rounded-md [&_a:focus-visible]:outline-2 [&_a:focus-visible]:outline-offset-4 [&_a:focus-visible]:outline-ring [&_summary:not([data-slot=tool-summary]):focus-visible]:rounded-md [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-2 [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-offset-2 [&_summary:not([data-slot=tool-summary]):focus-visible]:outline-ring"
 
@@ -54,7 +54,7 @@ export function ToolPageFrame({ embedTitle, embedUrl, embedSubtitle, embedPowere
           <a href={embedUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4 hover:opacity-75">Open full guide<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>
         </div>
         <main className="flex-1">{workbench}</main>
-        <footer className="mx-auto flex w-full max-w-295 flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+        <footer className="mx-auto mt-3 flex w-full max-w-295 flex-wrap items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
           <span>{embedSubtitle}</span>
           <a href={embedUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-foreground underline underline-offset-4 hover:opacity-75">{embedPoweredBy}</a>
         </footer>
@@ -77,7 +77,7 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
     <section className={isEmbed ? "pb-3" : "pb-12"} aria-label={ariaLabel}>
       <div className={isEmbed ? "mx-auto w-full max-w-295" : TOOL_CONTAINER_CLASS}>
         <div data-slot="card" className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2 sm:px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-3 py-2.5 sm:px-4">
             <Tabs value={mode} onValueChange={onModeChange} className="max-w-full">
               <div className={TOOL_TABS_SCROLL_CLASS}>
                 <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id} className="shrink-0">{m.label}</TabsTrigger>)}</TabsList>
@@ -117,15 +117,15 @@ export function ToolStep({ step, title, hint, status = "active", action, childre
 
 export function ToolAdvancedDisclosure({ label, summary, defaultOpen, children }: { label: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {
   return (
-    <details open={defaultOpen} className="group border-t border-border">
-      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-3 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground sm:px-5`}>
+    <details open={defaultOpen} className="group mt-2">
+      <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-xl bg-muted/25 mx-4 px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground sm:mx-5`}>
         <span className="flex min-w-0 flex-col gap-0.5 text-left">
           <span className="text-foreground">{label}</span>
           <span className="font-mono text-xs wrap-break-word text-muted-foreground">{summary}</span>
         </span>
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
-      <div className="flex flex-col gap-3.5 bg-muted/20 px-4 py-3.5 sm:px-5">{children}</div>
+      <div className="mx-4 mb-4 flex flex-col gap-3.5 rounded-b-xl bg-muted/25 px-3.5 pb-3.5 pt-2 sm:mx-5">{children}</div>
     </details>
   )
 }
@@ -226,7 +226,7 @@ export function ToolShareButton({ fallbackUrl, getHash, testId }: { fallbackUrl:
 
 export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: { label: string; snippet: string; testId: string; copied: boolean; onCopy: () => void }) {
   return (
-    <details className="group border-t border-border">
+    <details className="group">
       <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-2.5 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground`}>
         <span className="inline-flex items-center gap-2"><Code2Icon className="size-3.5" aria-hidden="true" /><span>{label}</span></span>
         <ChevronDown className="size-3.5 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
@@ -246,13 +246,13 @@ export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: 
 export function ToolSecretBanner({ secretCount, actionLabel, onAction, actionTestId, bannerTestId, done, doneText }: { secretCount: number; actionLabel: string; onAction: () => void; actionTestId: string; bannerTestId: string; done: boolean; doneText: string }) {
   if (secretCount > 0) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid={bannerTestId}>
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid={bannerTestId}>
         <span className="inline-flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />{pluralize(secretCount, "hardcoded secret")} found in input</span>
         <Button type="button" size="sm" variant="destructive" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={onAction} data-testid={actionTestId}><Shield className="size-3.5" aria-hidden="true" />{actionLabel}</Button>
       </div>
     )
   }
-  return done ? <div className="flex items-center gap-1.5 border-b border-primary/25 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />{doneText}</div> : null
+  return done ? <div className="flex items-center gap-1.5 bg-primary/8 px-4 py-2 font-mono text-xs text-foreground"><Check className="size-3.5 text-primary" aria-hidden="true" />{doneText}</div> : null
 }
 
 type OutputPanelProps = {
@@ -273,7 +273,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
 
   return (
     <div className="flex min-w-0 flex-col">
-      <div className="flex flex-col gap-2 border-b border-border bg-muted/20 px-4 py-2.5">
+      <div className="flex flex-col gap-2 bg-muted/20 px-4 py-2.5">
         {p.tabs.length > 1 ? (
           <Tabs value={p.activeTab} onValueChange={p.onTabChange} className="max-w-full">
             <div className={TOOL_TABS_SCROLL_CLASS}>
@@ -307,7 +307,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
           <div
             role="status"
             data-testid="tool-copy-download-hook"
-            className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/8 px-4 py-2 text-xs leading-snug text-foreground"
+            className="flex shrink-0 items-center justify-between gap-2 bg-primary/8 px-4 py-2 text-xs leading-snug text-foreground"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -354,7 +354,7 @@ export function ToolAuditScoreCard({ score, grade, scoreLabel, progressLabel, su
   const sorted = [...checks].sort((a, b) => STATUS_META[a.status].order - STATUS_META[b.status].order)
   return (
     <div className="flex min-w-0 flex-col">
-      <div className="flex flex-col gap-3 border-b border-border bg-muted/20 p-4 sm:p-5">
+      <div className="flex flex-col gap-3 bg-muted/20 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2">
             <span className="font-heading text-3xl font-semibold tabular-nums" data-testid="audit-score">{score}</span>

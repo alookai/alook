@@ -73,9 +73,9 @@ export function BotCardView({
   const isContextCritical = hasContextLimit && displayContextPct >= 90
   const contextTitle = hasContext
     ? hasContextLimit
-      ? `Current context: ${formatExactTokens(contextUsage.used)} / `
-        + `${formatExactTokens(contextUsage.limit!)} tokens (${displayContextPct}%)`
-      : `Current context: ${formatExactTokens(contextUsage.used)} tokens`
+      ? `Chat memory: ${displayContextPct}% full (${formatExactTokens(contextUsage.used)} / `
+        + `${formatExactTokens(contextUsage.limit!)} tokens)`
+      : `Chat memory: ${formatExactTokens(contextUsage.used)} tokens`
     : undefined
   const observed = bot.machineId && bot.runtimeConfigRevision !== undefined
     ? currentModelObservation({ ...bot, machineId: bot.machineId, runtimeConfigRevision: bot.runtimeConfigRevision }, bot.modelObservation)
@@ -230,7 +230,7 @@ export function BotCardView({
               )}
             >
               <span className="text-2xs text-muted-foreground/70 @md:sr-only">
-                Context
+                Chat memory
               </span>
               <span
                 data-slot="bot-card-context-value"
@@ -274,7 +274,7 @@ export function BotCardView({
         >
           <Progress
             value={clampedContextPct}
-            aria-label="Current context length"
+            aria-label="Current chat memory used"
             className="absolute inset-x-0 bottom-0 flex-nowrap gap-0"
             trackClassName="h-0.75 rounded-none bg-foreground/8 shadow-none"
             indicatorClassName={cn("rounded-none", contextBarIndicatorClass(displayContextPct))}

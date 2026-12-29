@@ -44,7 +44,7 @@ export function BotPiiPlayground({
             </Button>
           </div>
         </form>
-        <div className={cn("border-t border-border/70 px-4", phase === "idle" ? "py-2.5" : phase === "running" ? "py-3" : "py-4", (phase === "blocked" || phase === "error") && styles.verdictBlocked, phase === "allowed" && styles.verdictAllowed)} aria-live="polite" aria-busy={pending}>
+        <div className={cn("bg-muted/25 px-4", phase === "idle" ? "py-2.5" : phase === "running" ? "py-3" : "py-4", (phase === "blocked" || phase === "error") && styles.verdictBlocked, phase === "allowed" && styles.verdictAllowed)} aria-live="polite" aria-busy={pending}>
           {pending ? (
             <div role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
               <Loader2 aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" /><span>Checking on your computer…</span>
@@ -64,7 +64,7 @@ export function BotPiiPlayground({
                 <p className="min-w-0 text-sm font-medium leading-snug text-foreground/85">Won’t leave your computer</p>
               </div>
               {triggeredFilters && triggeredFilters.length > 0 ? (
-                <div data-testid="pii-triggered-filters" className="flex flex-wrap items-center gap-1.5 border-t border-destructive/15 pt-3">
+                <div data-testid="pii-triggered-filters" className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span className="text-xs font-medium text-muted-foreground">Matched</span>
                   {triggeredFilters.map(filter => (
                     <span key={filter.id} className="inline-flex max-w-full items-center truncate rounded-md border border-border/80 bg-background/90 px-2 py-0.5 font-mono text-xs leading-normal text-foreground/90 dark:bg-white/6">{filter.name}</span>

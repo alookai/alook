@@ -7,35 +7,39 @@ import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
 const PII_STARTER_PRESETS = [
   {
     id: "phone-email",
-    title: "Phone & Email",
-    description: "Block phone numbers and email addresses before they leave your computer.",
+    title: "Phone & email",
+    description: "Phone numbers and email addresses.",
     icon: Mail,
     prompt:
-      "Add a privacy filter that catches phone numbers and email addresses before anything leaves my computer. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that blocks phone numbers and email addresses before anything leaves my computer. "
+      + "Let me know once it's turned on.",
   },
   {
     id: "api-keys-tokens",
     title: "Secret keys & logins",
-    description: "Block secret app keys and login codes before they leave your computer.",
+    description: "Secret app keys and login tokens.",
     icon: KeyRound,
     prompt:
-      "Add a privacy filter that catches API keys, bearer tokens, and webhook secrets before anything leaves my computer. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that blocks secret app keys and login tokens before anything leaves my computer. "
+      + "Let me know once it's turned on.",
   },
   {
     id: "card-id-numbers",
-    title: "Card & ID Numbers",
-    description: "Block bank card numbers and government ID numbers.",
+    title: "Card & ID numbers",
+    description: "Bank card and government ID numbers.",
     icon: CreditCard,
     prompt:
-      "Add a privacy filter that catches payment card numbers and government ID numbers before anything leaves my computer. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that blocks bank card numbers and government ID numbers "
+      + "before anything leaves my computer. Let me know once it's turned on.",
   },
   {
     id: "passwords-private-keys",
-    title: "Passwords & Private Keys",
-    description: "Block passwords and private keys in messages or files.",
+    title: "Passwords & private keys",
+    description: "Passwords and private security keys in messages or files.",
     icon: LockKeyhole,
     prompt:
-      "Add a privacy filter that catches passwords, PEM private key blocks, and SSH private keys before anything leaves my computer. Show me a brief confirmation once the filter is active.",
+      "Add a privacy filter that blocks passwords and private security keys before anything leaves my computer. "
+      + "Let me know once it's turned on.",
   },
 ] as const
 

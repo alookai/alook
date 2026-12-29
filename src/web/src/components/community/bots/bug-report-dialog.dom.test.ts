@@ -58,7 +58,7 @@ describe("BugReportDialog", () => {
     const copy = text(renderer)
 
     expect(copy).toContain("only send app logs to help figure out what went wrong")
-    expect(copy).toContain("We won’t read or upload your agent’s local chat history or files.")
+    expect(copy).toContain("We won’t read or upload Maya’s local chat history or files.")
     expect(copy).toContain("7 days")
     for (const jargon of ["daemon", "FSM", "PII", "stderr", "allowlisted"]) {
       expect(copy).not.toContain(jargon)
@@ -112,9 +112,9 @@ describe("BugReportDialog", () => {
   })
 
   it.each([
-    ["network_error", "Unable to connect — check your network"],
-    ["target_unavailable", "Diagnostics aren't available for this bot right now."],
-    ["nonce_conflict", "Something got out of sync. Please try sending the report again."],
+    ["network_error", "Unable to connect — check your internet connection."],
+    ["target_unavailable", "Bug reports aren't available for this bot right now."],
+    ["nonce_conflict", "Something got out of sync. Send the report again."],
   ] as const)("shows semantic %s copy with Close + Try again", (errorCode, copy) => {
     const renderer = render({
       phase: "failed",
@@ -130,7 +130,7 @@ describe("BugReportDialog", () => {
     ["collecting", "Gathering app logs"],
     ["uploaded", "Report uploaded"],
     ["failed", "Report failed"],
-    ["timeout", "Collection timed out"],
+    ["timeout", "Gathering logs timed out"],
   ])("renders the %s state", (phase, expected) => {
     const renderer = render({
       phase,

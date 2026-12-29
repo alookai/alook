@@ -535,4 +535,38 @@ describe("MemberList deferred scroll-element attachment", () => {
     expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
     view.unmount()
   })
+
+  it("uses scrollable TabsList without grid-cols-3 collision or stacked header border-b dividers", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const roster: Member[] = [
+      { id: "m-1", userId: "u-1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 1, role: "owner", status: "online", sub: "" },
+    ]
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="scrollable-tabs-check"
+            members={roster}
+            myRole="admin"
+            currentUserId="u-1"
+            onSearch={vi.fn()}
+            readOnlyPosters={{
+              allowedUserIds: new Set(),
+              canManage: true,
+              botDefaultPermission: "write",
+              onSetBotDefaultPermission: vi.fn(),
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    const tablist = view.getByRole("tablist")
+    expect(tablist).toHaveClass("min-w-full")
+    expect(tablist).not.toHaveClass("grid-cols-3")
+    expect(tablist.closest('[data-slot="tabs-list-scroll"]')).not.toBeNull()
+    expect(view.container.querySelectorAll(".border-b")).toHaveLength(0)
+    view.unmount()
+  })
 })

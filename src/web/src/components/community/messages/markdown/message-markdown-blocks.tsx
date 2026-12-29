@@ -569,7 +569,7 @@ export function MarkdownTableBlock({
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label="View fullscreen"
+          label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
           onClick={() => openPane && storageKey
             ? openPane({ key: `block:${storageKey}`, title: "Table", icon: "table", body: close => <TableBlockSheet open onOpenChange={next => { if (!next) close() }}>{children}</TableBlockSheet> })
             : setFullscreenOpen(true)}
@@ -698,7 +698,7 @@ function MarkdownCodeBlock({
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
-          label="View fullscreen"
+          label={openPane && storageKey ? "Open in side panel" : "View fullscreen"}
           onClick={() => openPane && storageKey
             ? openPane({ key: `block:${storageKey}`, title: "Code", icon: "code", body: close => <CodeBlockSheet open onOpenChange={next => { if (!next) close() }} code={code} language={language} lineNumbers={lineNumbers} startLine={startLine} /> })
             : setFullscreenOpen(true)}

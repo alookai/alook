@@ -5,7 +5,6 @@ import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { ZoneLink } from "@/components/layout/public-layout"
 import { DirectoryFaqSection } from "@/components/marketing/directory-shell"
 import { Card } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { buildBreadcrumbSchema, buildFaqSchema, serializeJsonLd } from "@/lib/seo/json-ld"
 import { TOOL_CONTAINER_CLASS } from "@/lib/tools/tool-shared"
 import { TOOLS_HUB_URL, getOtherTools, toolUrl } from "@/lib/tools/tools-catalog"
@@ -23,9 +22,8 @@ function ToolLocalFreeStamp({ compact, className }: { compact?: boolean; classNa
   }
   return (
     <div data-slot="tool-local-free-stamp" className={`pointer-events-none inline-flex -rotate-3 flex-col items-center rounded-sm border-2 border-current p-0.5 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
-      <div className="flex flex-col items-center rounded-xs border border-dashed border-current/70 px-2.5 py-1 text-center">
+      <div className="flex flex-col items-center gap-1 rounded-xs border border-dashed border-current/70 px-2.5 py-1.5 text-center">
         <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
-        <Separator className="my-1 bg-current/35" />
         <span className="font-mono text-xs leading-none font-medium tracking-wider whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
       </div>
     </div>

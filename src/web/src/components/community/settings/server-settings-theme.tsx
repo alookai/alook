@@ -410,7 +410,7 @@ export function ServerSettingsPersonalAppearance({
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-medium text-foreground">
-              Experience {serverPack.label}&apos;s full dark theme
+              Use {serverPack.label}&apos;s full dark theme
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
               {darkOptedIn
@@ -421,7 +421,7 @@ export function ServerSettingsPersonalAppearance({
           </div>
           <Switch
             data-testid={tid.serverThemeDarkOptIn}
-            aria-label={`Experience ${serverPack.label}'s full dark theme`}
+            aria-label={`Use ${serverPack.label}'s full dark theme`}
             checked={darkOptedIn}
             onCheckedChange={(checked) =>
               setServerThemeModeOverride(serverId, checked ? "dark" : "inherit")
@@ -436,13 +436,9 @@ export function ServerSettingsPersonalAppearance({
         <span>
           {hasCustomServerTheme
             ? optedOut
-              ? `Custom theme hidden for you — viewing ${serverName} in your personal Alook theme.`
-              : showDarkOptIn && !darkOptedIn
-                ? `${serverName} uses a dark theme (${serverPack.label}). Keep your light background `
-                  + "with its accent colors, or switch to full dark mode above."
-                : `${serverName} uses the ${serverPack.label} theme. Turn this off anytime to switch `
-                  + "back to your personal Alook theme."
-            : `${serverName} currently uses the default Alook theme. If an admin enables a custom `
+              ? `Custom theme hidden — viewing ${serverName} in your personal theme.`
+              : `${serverName} uses the ${serverPack.label} theme.`
+            : `${serverName} currently uses the default Alook theme. If an admin sets a custom `
               + "theme later, this switch controls whether you see it."}
         </span>
       </div>

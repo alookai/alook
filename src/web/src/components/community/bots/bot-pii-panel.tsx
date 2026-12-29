@@ -173,7 +173,7 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-filters-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h3 id="pii-filters-heading" className="text-base font-medium">Active filters</h3>
+          <h3 id="pii-filters-heading" className="text-base font-medium">Your filters</h3>
           <p className="text-xs text-muted-foreground">Checked top to bottom.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">{action}{reload}</div>

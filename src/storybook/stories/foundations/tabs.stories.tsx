@@ -13,7 +13,7 @@ function ChannelTabs({
 }) {
   return (
     <Tabs defaultValue="messages" orientation={orientation} onValueChange={onValueChange}>
-      <TabsList size={size} aria-label="Channel sections">
+      <TabsList scrollable size={size} aria-label="Channel sections">
         <TabsTrigger value="messages">
           <span>Messages</span>
           <TabsCount aria-label="3 messages">3</TabsCount>
@@ -60,16 +60,14 @@ export const SizesAndScrollRail: Story = {
       <div className="flex flex-col gap-2">
         <span className="text-xs font-medium text-muted-foreground">Scrollable rail (vertical-breathing wrapper)</span>
         <Tabs defaultValue="tab-1" className="max-w-full">
-          <div className="max-w-full overflow-x-auto scrollbar-none py-2 -my-2">
-            <TabsList aria-label="Scrollable sections" className="w-max max-w-none flex-nowrap">
-              <TabsTrigger value="tab-1">Collaboration</TabsTrigger>
-              <TabsTrigger value="tab-2">Free and local</TabsTrigger>
-              <TabsTrigger value="tab-3">Remote control</TabsTrigger>
-              <TabsTrigger value="tab-4">Agent identity</TabsTrigger>
-              <TabsTrigger value="tab-5">Automation</TabsTrigger>
-              <TabsTrigger value="tab-6">Schedules</TabsTrigger>
-            </TabsList>
-          </div>
+          <TabsList scrollable aria-label="Scrollable sections">
+            <TabsTrigger value="tab-1">Collaboration</TabsTrigger>
+            <TabsTrigger value="tab-2">Free and local</TabsTrigger>
+            <TabsTrigger value="tab-3">Remote control</TabsTrigger>
+            <TabsTrigger value="tab-4">Agent identity</TabsTrigger>
+            <TabsTrigger value="tab-5">Automation</TabsTrigger>
+            <TabsTrigger value="tab-6">Schedules</TabsTrigger>
+          </TabsList>
           <TabsContent value="tab-1">Scrollable rail panel</TabsContent>
         </Tabs>
       </div>

@@ -97,7 +97,7 @@ export function usePageInteractiveBridge(opts: {
         return
       }
       if (msg.method === "send") {
-        if (!canSend) return err(id, "FORBIDDEN", "Notifications are unavailable on this page")
+        if (!canSend) return err(id, "FORBIDDEN", "Sending messages isn't available on this page")
         const text = typeof params.text === "string" ? params.text.trim() : ""
         if (!text || text.length > 500) return err(id, "INVALID_ARGUMENT", "Message text must be 1 to 500 characters")
         if (pendingRef.current) return err(id, "BUSY", "A message is already waiting for confirmation")

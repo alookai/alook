@@ -62,12 +62,12 @@ describe("ChannelHeader — overflow Leave action", () => {
     }))
     expect(screen.queryByRole("dialog")).toBeNull()
 
-    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(screen.getByRole("button", { name: "More options" }))
     const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
     expect(document.querySelector('[data-slot="dropdown-menu-separator"]')).not.toBeNull()
     await user.click(leaveItem)
 
-    expect(await screen.findByText("Leave /design-review?")).toBeVisible()
+    expect(await screen.findByText('Leave "design-review"?')).toBeVisible()
     expect(screen.getByText("You'll stop receiving notifications for new replies.")).toBeVisible()
     const confirmBtn = screen.getByRole("button", { name: "Leave" })
     fireEvent.click(confirmBtn)
@@ -81,7 +81,7 @@ describe("ChannelHeader — overflow Leave action", () => {
     fireEvent.click(screen.getByRole("button", { name: "Leave" }))
     expect(onLeave).toHaveBeenCalledTimes(2)
     await act(async () => { resolveLeave() })
-    await waitFor(() => expect(screen.queryByText("Leave /design-review?")).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Leave "design-review"?')).toBeNull())
     view.unmount()
   })
 
@@ -544,7 +544,7 @@ describe("ChannelHeader — overflow Delete action & secondaryTopic ellipsis", (
       deleteTestId: tid.dmBotSidechatHeaderDelete,
     }))
 
-    const trigger = screen.getByRole("button", { name: "More channel options" })
+    const trigger = screen.getByRole("button", { name: "More options" })
     expect(trigger).not.toHaveClass("sm:hidden")
     await user.click(trigger)
     const deleteItem = await screen.findByTestId(tid.dmBotSidechatHeaderDelete)

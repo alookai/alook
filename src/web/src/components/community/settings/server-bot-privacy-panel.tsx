@@ -267,8 +267,8 @@ export function ServerBotPrivacyView({
             variant="ghost"
             size="icon-sm"
             data-testid={tid.serverBotPrivacyHelp}
-            tooltip="How bot permissions work"
-            aria-label="How bot permissions work"
+            tooltip="How bot privacy works"
+            aria-label="How bot privacy works"
             onMouseEnter={preloadBotPrivacyHelpGallery}
             onFocus={preloadBotPrivacyHelpGallery}
             onClick={() => {

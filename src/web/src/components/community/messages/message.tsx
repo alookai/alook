@@ -228,7 +228,18 @@ function MessageHoverToolbar({
         </IconButton>
       )}
       {canShare && (onEnterSelect || onShareSingle) && (
-        <IconButton variant="ghost" size="icon-sm" data-testid={tid.messageShare(messageId)} onClick={onEnterSelect ?? onShareSingle} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Share messages">
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          data-testid={tid.messageShare(messageId)}
+          onClick={onEnterSelect ?? onShareSingle}
+          className={
+            "grid size-7 place-items-center rounded text-muted-foreground "
+            + "hover:bg-accent hover:text-foreground focus-visible:ring-2 "
+            + "focus-visible:ring-ring focus-visible:outline-none"
+          }
+          tooltip={onEnterSelect ? "Select messages" : "Share message"}
+        >
           <Share className="size-4" />
         </IconButton>
       )}
@@ -380,6 +391,7 @@ function useMessageRowView({
     onCreateThread: m.thread ? undefined : onCreateThread,
     onCopy: effectiveOnCopy ? () => effectiveOnCopy() : undefined,
     onShare: canShare ? (onEnterSelect ?? onShareSingle) : undefined,
+    shareLabel: onEnterSelect ? "Select messages" : "Share message",
     onDelete: canDeleteMessage ? onDelete : undefined,
   }
   const showMenu = hasMessageMenu(menuHandlers)

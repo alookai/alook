@@ -1359,7 +1359,7 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
       }),
       expect.objectContaining({
         kind: "mermaid",
-        preview: "Mermaid diagram",
+        preview: "Diagram",
         quotedText: "```mermaid\nflowchart LR\n  A --> B\n```",
       }),
       expect.objectContaining({
@@ -1370,7 +1370,7 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
       expect.objectContaining({
         kind: "html",
         preview: "report.html",
-        quotedText: "[HTML preview: report.html]",
+        quotedText: "[Web preview: report.html]",
       }),
     ]))
     mainView.unmount()

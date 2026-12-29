@@ -74,7 +74,20 @@ function SlideContent({ slide, assetBaseUrl, clickStep, editable, onChangeSlide 
       <div className={styles.inlineEditor}>
         <input type="text" value={slide.kicker ?? ""} onChange={(e) => onChangeSlide({ kicker: e.target.value || undefined })} placeholder="Small label above title" aria-label="Slide label" className={`${styles.inlineKicker} alook-slide-kicker`} />
         {!isQuote && <input type="text" value={title} onChange={(e) => onChangeSlide({ body: joinEditableHeading(prefix, e.target.value, rest) })} placeholder="Slide title" aria-label="Slide title" className={`${styles.inlineTitle} alook-slide-title`} />}
-        <textarea value={isQuote ? slide.body : rest} onChange={(e) => onChangeSlide({ body: isQuote ? e.target.value : joinEditableHeading(prefix, title, e.target.value) })} placeholder={isQuote ? "> Quote text\n> — Author" : "Write body copy, bullets, or drop an image…"} aria-label="Slide content" className={styles.inlineBody} />
+        <textarea
+          value={isQuote ? slide.body : rest}
+          onChange={(e) => {
+            const nextBody = isQuote ? e.target.value : joinEditableHeading(prefix, title, e.target.value)
+            onChangeSlide({ body: nextBody })
+          }}
+          placeholder={
+            isQuote
+              ? "Start each line with > (example: > Quote text)"
+              : "Write text, bullet points, or drop an image…"
+          }
+          aria-label="Slide content"
+          className={styles.inlineBody}
+        />
       </div>
     )
   }

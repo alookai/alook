@@ -325,7 +325,7 @@ function readableNode(node: TextNode): string {
   switch (node.type) {
     case "spoiler": return "[Spoiler]"
     case "inlineQuote": return node.value ? `“${node.value}”` : ""
-    case "htmlPreview": return "HTML preview"
+    case "htmlPreview": return "Web preview"
     case "genuiPreview": return "Interactive card"
     case "image":
     case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"

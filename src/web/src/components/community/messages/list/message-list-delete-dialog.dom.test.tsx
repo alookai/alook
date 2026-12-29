@@ -101,7 +101,7 @@ describe("MessageList delete confirmation dialog", () => {
     act(() => api.requestDeleteMessage("m_threaded"))
 
     const dialog = view.getByRole("alertdialog", { name: "Delete message and thread?" })
-    expect(dialog.textContent).toContain("permanently delete this message and its entire side thread")
+    expect(dialog.textContent).toContain("permanently deletes this message and all replies in its thread")
 
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
     await waitFor(() => expect(view.queryByRole("alertdialog")).toBeNull())
@@ -145,7 +145,7 @@ describe("MessageList delete confirmation dialog", () => {
     act(() => api.requestDeleteMessage("m_empty_thread"))
 
     const dialog = view.getByRole("alertdialog", { name: "Delete message and thread?" })
-    expect(dialog.textContent).toContain("entire side thread")
+    expect(dialog.textContent).toContain("all replies in its thread")
     expect(view.getByRole("button", { name: "Delete message & thread" })).toBeTruthy()
   })
 

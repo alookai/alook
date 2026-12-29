@@ -229,7 +229,7 @@ export function InboxUnreadMessages({
         data-slot="inbox-earlier-unread-banner"
         className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
       >
-        Jump to channel for earlier unread messages
+        Open this chat for earlier unread messages
       </div>
     )}
     {flattened.length > 0 && (

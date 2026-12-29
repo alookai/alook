@@ -9,15 +9,15 @@ describe("messageMenuItems", () => {
     expect(hasMessageMenu({})).toBe(false)
   })
 
-  it("includes 'Share Messages' only when onShare is provided", () => {
-    expect(messageMenuItems({}).some((it) => it.label === "Share Messages")).toBe(false)
+  it("includes 'Select messages' only when onShare is provided", () => {
+    expect(messageMenuItems({}).some((it) => it.label === "Select messages")).toBe(false)
     const items = messageMenuItems({ onShare: () => {} })
-    expect(items.some((it) => it.label === "Share Messages")).toBe(true)
+    expect(items.some((it) => it.label === "Select messages")).toBe(true)
   })
 
   it("wires the Share item's onClick to the provided handler", () => {
     const onShare = vi.fn()
-    const share = messageMenuItems({ onShare }).find((it) => it.label === "Share Messages")
+    const share = messageMenuItems({ onShare }).find((it) => it.label === "Select messages")
     share?.onClick?.()
     expect(onShare).toHaveBeenCalledOnce()
   })
@@ -30,7 +30,7 @@ describe("messageMenuItems", () => {
       onCreateThread: () => {}, onPin: () => {}, onCopy: () => {},
     })
     const iconLabels = items.filter((it) => it.icon).map((it) => it.label)
-    expect(iconLabels).toEqual(["Reply", "Share Messages"])
+    expect(iconLabels).toEqual(["Reply", "Select messages"])
     for (const label of ["Add Reaction", "Create Thread", "Pin Message", "Copy Text"]) {
       expect(items.find((it) => it.label === label)?.icon).toBeUndefined()
     }
@@ -42,7 +42,7 @@ describe("messageMenuItems", () => {
       onReply: () => {}, onShare: () => {}, onAddReaction: () => {},
       onCreateThread: () => {}, onPin: () => {}, onCopy: () => {},
     }).map((it) => it.label)
-    expect(labels).toEqual(["Add Reaction", "Reply", "Create Thread", "Pin Message", "Copy Text", "Share Messages"])
+    expect(labels).toEqual(["Add Reaction", "Reply", "Create Thread", "Pin Message", "Copy Text", "Select messages"])
     expect(labels).not.toContain("sep")
   })
 

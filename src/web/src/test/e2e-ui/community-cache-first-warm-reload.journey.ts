@@ -1447,8 +1447,8 @@ test("restored real machines stay unknown when observations beat the current lis
     await expect(card.getByText("Checking…", { exact: true })).toBeVisible()
     await expect(card.getByText("Checking last seen…", { exact: true })).toBeVisible()
     await expect(card.getByText("Offline", { exact: true })).toHaveCount(0)
-    await expect(page.getByRole("button", { name: "Online machines loading", exact: true })).toBeDisabled()
-    await expect(page.getByRole("button", { name: "Online machines loading", exact: true })).toHaveAttribute("aria-label", "Online machines loading")
+    await expect(page.getByRole("button", { name: "Machines loading", exact: true })).toBeDisabled()
+    await expect(page.getByRole("button", { name: "Machines loading", exact: true })).toHaveAttribute("aria-label", "Machines loading")
     const returned = page.waitForResponse(response => listPattern(new URL(response.url())) && response.ok())
     releaseList()
     const response = await returned
@@ -1457,7 +1457,7 @@ test("restored real machines stay unknown when observations beat the current lis
     expect(actual).toBeDefined()
     await expect(card.getByText(actual!.status === "online" ? "Online" : "Offline", { exact: true })).toBeVisible()
     await expect(card.getByText("Checking…", { exact: true })).toHaveCount(0)
-    await expect(page.getByRole("button", { name: /^Online machines: / })).toBeEnabled()
+    await expect(page.getByRole("button", { name: /^Machines: / })).toBeEnabled()
     await testInfo.attach("machines-observations-before-primary", { body: JSON.stringify({ machineId, actualStatus: actual!.status, observationOnlineCount: observed!.machineCapacity.onlineCount, persistedStatusAbsent: true }), contentType: "application/json" })
   } finally {
     listening = false

@@ -433,7 +433,7 @@ describe("renderBotMachineGroup", () => {
     ))
     const indicators = renderer.container.querySelectorAll('[data-slot="bot-card-context"]')
     expect(indicators).toHaveLength(1)
-    expect(indicators[0]).toHaveAttribute("title", "Current context: 128,420 / 272,000 tokens (47%)")
+    expect(indicators[0]).toHaveAttribute("title", "Chat memory: 47% full (128,420 / 272,000 tokens)")
     expect(indicators[0]).toHaveTextContent("128K / 272K")
 
     renderer.rerender(renderBotMachineGroup(

@@ -1677,4 +1677,45 @@ describe("static HTML page host", () => {
     expect((await call(pubOpen.directUrl, { headers: { "sec-fetch-mode": "navigate" } })).status).toBe(403);
     expect((await call(pubOpen.directUrl)).status).toBe(200);
   });
+
+  it("renders valid split .btn font declarations, rem type scale, and readability CSS in the public shell", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_cssparity123";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+    const call = (url, init) => handleStaticPageHostRequest(new Request(url, init), env);
+    const zip = makeZip([{ name: "index.html", data: "<!doctype html><h1>Typography Parity</h1>" }]);
+    expect((await call(`https://page.alook.ai/alook/import/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/zip" },
+      body: zip,
+    })).status).toBe(200);
+    const token = "T".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    expect((await call(`https://page.alook.ai/alook/public-share/${artifactId}`, {
+      method: "POST",
+      headers: serviceHeaders,
+      body: JSON.stringify({ tokenHash, title: "Typography Parity" }),
+    })).status).toBe(200);
+
+    const shellRes = await call(`https://alook.page/p/${token}`);
+    expect(shellRes.status).toBe(200);
+    const html = await shellRes.text();
+    expect(html).not.toMatch(/\bfont:\s*[^;]*\binherit\b/);
+    expect(html).toContain("font-kerning: normal; font-optical-sizing: auto; text-autospace: normal;");
+    expect(html).toContain(
+      ".loading-title { max-width: 320px; margin: 0; font-size: 0.875rem; font-weight: 500; line-height: 1.4;",
+    );
+    expect(html).toContain(
+      ".state h1 { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; text-wrap: balance; }",
+    );
+    expect(html).toContain(
+      ".state p { margin: 6px 0 0; max-width: 34ch; font-size: 0.875rem; line-height: 1.5; color: var(--muted);"
+      + " text-wrap: pretty; }",
+    );
+    expect(html).toContain("min-height: 2.25rem;");
+    expect(html).toContain("font-family: inherit; font-size: 0.8125rem; font-weight: 500; line-height: 1.2;");
+    expect(html).toContain(".badge-prefix { font-size: 0.75rem;");
+    expect(html).toContain(".badge-wordmark { font-size: 0.9375rem;");
+  });
 });

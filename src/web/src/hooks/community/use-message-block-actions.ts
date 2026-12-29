@@ -456,19 +456,19 @@ export function useMermaidDiagram(
           setResult((prev) => ({
             key: renderKey,
             svg: prev.svg,
-            error: "Failed to render diagram",
+            error: "Couldn't display this diagram.",
           }))
           return
         }
         writeMermaidSvgCache(cacheKey, sanitizedSvg)
         setResult({ key: renderKey, svg: sanitizedSvg, error: null })
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (cancelled) return
         setResult((prev) => ({
           key: renderKey,
           svg: prev.svg,
-          error: err instanceof Error ? err.message : "Failed to render diagram",
+          error: "Couldn't display this diagram.",
         }))
       })
 
@@ -485,7 +485,7 @@ export function useMermaidDiagram(
   const resolved = result.key === renderKey || cachedSvg !== null
   const loading = Boolean(plugin) && !resolved
   const error = !plugin
-    ? "Mermaid plugin not available."
+    ? "Diagrams aren't available right now."
     : result.key === renderKey
       ? result.error
       : null

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { Check } from "@/components/icons/lucide"
@@ -44,7 +45,7 @@ function statusTitle(phase: BugReportPhase, errorCode: BugReportUiErrorCode | nu
   if (phase === "failed" && errorCode === "rate_limited") return "A report was sent recently"
   if (phase === "collecting") return "Gathering app logs"
   if (phase === "uploaded") return "Report uploaded"
-  if (phase === "timeout") return "Collection timed out"
+  if (phase === "timeout") return "Gathering logs timed out"
   return "Report failed"
 }
 
@@ -103,7 +104,7 @@ function BugReportDialogView(props: DialogViewProps) {
               We’ll only send app logs to help figure out what went wrong.
             </span>
             <span className="block">
-              We won’t read or upload your agent’s local chat history or files.
+              {m.community_bots_bug_report_privacy_note({ botName: props.bot.name })}
             </span>
             <span className="block">Reports are deleted after 7 days.</span>
           </AlertDialogDescription>

@@ -127,25 +127,25 @@ describe("bug-report frontend adapter", () => {
   })
 
   it.each([
-    ["offline", "Make sure this machine is online in Machines, then try again."],
-    ["timeout", "Collection timed out. Try again."],
-    ["upload_conflict", "The report could not be uploaded safely. Try again."],
-    ["invalid_upload", "The report upload was rejected. Try again."],
-    ["diagnostics_unavailable", "Diagnostics are unavailable right now. Try again."],
-    ["collector_busy", "Another report is being collected. Try again shortly."],
+    ["offline", "Make sure this machine is online in Machines."],
+    ["timeout", "Creating the bug report took too long."],
+    ["upload_conflict", "Couldn't upload the bug report safely."],
+    ["invalid_upload", "The bug report upload was rejected."],
+    ["diagnostics_unavailable", "Bug reports aren't available right now."],
+    ["collector_busy", "Another bug report is already in progress. Wait a moment."],
     ["bot_not_bound", "This bot is no longer available on that machine."],
-    ["collection_failed", "Diagnostics could not be collected. Try again."],
-    ["local_artifact_invalid", "Couldn't package the error logs. Try again."],
+    ["collection_failed", "Couldn't gather details for the bug report."],
+    ["local_artifact_invalid", "Couldn't prepare the bug report."],
     ["bundle_too_large", "The error logs were too large to send."],
-    ["upload_failed", "The report upload failed. Try again."],
-    ["internal_error", "The report could not be completed. Try again."],
+    ["upload_failed", "Couldn't upload the bug report."],
+    ["internal_error", "Couldn't finish the bug report."],
   ])("maps %s to fixed safe copy", (code, expected) => {
     expect(bugReportErrorMessage(code)).toBe(expected)
   })
 
   it("uses one fixed generic message for unknown codes instead of reflecting arbitrary detail", () => {
     expect(bugReportErrorMessage("Bearer secret /Users/private")).toBe(
-      "The report could not be completed. Try again.",
+      "Couldn't finish the bug report.",
     )
   })
 })
@@ -626,7 +626,7 @@ describe("useBotBugReport", () => {
       errorCode: "internal_error",
     })
     expect(bugReportErrorMessage(hook.result.current.state.errorCode)).toBe(
-      "The report could not be completed. Try again.",
+      "Couldn't finish the bug report.",
     )
     expect(JSON.stringify(hook.result.current.state)).not.toMatch(
       /provider-secret-status|Bearer secret|Users\/private|raw provider detail/,

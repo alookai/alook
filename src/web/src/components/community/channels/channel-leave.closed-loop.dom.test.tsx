@@ -368,8 +368,8 @@ describe("Channel & Thread Leave — real SQLite + Hono DELETE route + UI closed
         <LiveSurface initialChannelId="thread-1" kind="thread" parentId="pub-text" />
       </CommunityTestProvider>,
     )
-    await waitFor(() => expect(screen.getByRole("button", { name: "More channel options" })).toBeVisible())
-    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "More options" })).toBeVisible())
+    await user.click(screen.getByRole("button", { name: "More options" }))
     await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
     expect(await screen.findByText("You'll stop receiving notifications for new replies.")).toBeVisible()
     fireEvent.click(screen.getByRole("button", { name: "Leave" }))

@@ -415,7 +415,11 @@ export function MemberList({
           onOpenChange={(o) => { if (!o && !actioning) setManageConfirm(null) }}
           title={
             manageConfirm.kind === "leave"
-              ? `Leave /${manageContext?.unitLabel ?? ""}?`
+              ? manageContext?.unitKind === "group"
+                ? `Leave ${manageContext.unitLabel ?? ""}?`
+                : manageContext?.unitKind === "thread"
+                  ? `Leave "${manageContext.unitLabel ?? ""}"?`
+                  : `Leave /${manageContext?.unitLabel ?? ""}?`
               : `Remove ${manageTarget?.name ?? "this member"}?`
           }
           description={
@@ -448,7 +452,7 @@ export function MemberList({
           </div>
         )}
         {(onSearch || showBotPermissions || onAddMember) && (
-          <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+          <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
             {onSearch && (
               <div className="relative flex-1">
                 <Search className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -544,16 +548,17 @@ export function MemberList({
           </div>
         )}
         {showPermissionTabs && (
-          <div className="shrink-0 border-b border-border/60 px-4 py-2.5">
+          <div className="shrink-0 px-4 py-2">
             <Tabs
               value={effectiveTab}
               onValueChange={(value) => setReadOnlyTab(value as ReadOnlyMemberTab)}
               className="gap-0"
             >
               <TabsList
+                scrollable
                 size="sm"
                 aria-label="Channel posting access"
-                className={showNoAccessTab ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"}
+                className="min-w-full"
               >
                 <TabsTrigger
                   value="can_post"
@@ -931,7 +936,7 @@ function MemberListSkeleton({
   return (
     <aside ref={skeletonGroupRef} data-skeleton-group="" className="flex h-full flex-col alook-rounded-inherit bg-background">
       {(showSearch || showBotPermissions || showAddMember) && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-3 pb-2">
           {showSearch && <Skeleton className="h-9 flex-1 rounded-md" />}
           {showBotPermissions && <Skeleton className="size-9 shrink-0 rounded-md" />}
           {showAddMember && <Skeleton className="size-9 shrink-0 rounded-md" />}

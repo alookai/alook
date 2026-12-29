@@ -190,7 +190,7 @@ describe("OfflineMachineRailAlert", () => {
     )
 
     const trigger = getByTestId(tid.serverRailOfflineMachines)
-    expect(trigger).toHaveAttribute("aria-label", "1 offline machine with active bots")
+    expect(trigger).toHaveAttribute("aria-label", "1 offline machine (bots offline)")
     expect(queryByTestId(tid.serverRailOfflineMachinesPopover)).toBeNull()
 
     fireEvent.click(trigger)
