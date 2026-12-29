@@ -1794,6 +1794,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/components/community/messages/example.tsx",
       ciContracts(
+        "bot-running-ssot-contract",
         "canonical-ref-contract",
         "community-architecture-contract",
         "css-testid-prefix-collision-contract",
@@ -1840,6 +1841,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/app/api/community/channels/route.ts",
       ciContracts(
+        "bot-running-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
         "d1-mutation-primary-session-contract",
@@ -1860,6 +1862,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/lib/community/server/create-server.server.ts",
       ciContracts(
+        "bot-running-ssot-contract",
         "canonical-ref-contract",
         "community-architecture-contract",
         "css-testid-prefix-collision-contract",
@@ -1901,6 +1904,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/components/brand/technostalgia-community.css",
       ciContracts(
+        "bot-running-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
         "desktop-keepalive-listener-contract",
@@ -1920,6 +1924,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/lib/theme/registry.ts",
       ciContracts(
+        "bot-running-ssot-contract",
         "css-testid-prefix-collision-contract",
         "d1-deprecated-column-contract",
         "desktop-keepalive-listener-contract",

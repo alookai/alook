@@ -1,9 +1,88 @@
+import type { Locator, Page, Response } from "@playwright/test"
 import { expect, test } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"
 import { WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
 import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
+
+type CloneSnapshot = {
+  handle: string
+  purpose: string
+  status: "working" | "idle"
+  createdAt: string
+  workingSince: string | null
+}
+
+async function resolveServer(
+  jsonRequest: Awaited<ReturnType<typeof prepareCase>>["jsonRequest"],
+  serverId: string,
+): Promise<{ id: string; name: string; discriminator: string }> {
+  const { servers } = await jsonRequest<{
+    servers: Array<{ id: string; name: string; discriminator: string }>
+  }>("alice", "/api/community/servers")
+  const server = servers.find((candidate) => candidate.id === serverId)
+  expect(server).toBeTruthy()
+  return server!
+}
+
+async function openWithFollowing(page: Page, url: string, pathFragment: string): Promise<Response> {
+  const hydrated = page.waitForResponse(
+    (res) => res.request().method() === "GET" && res.url().includes(pathFragment) && res.status() === 200,
+    { timeout: 20_000 },
+  )
+  await gotoAfterUserWsAuth(page, url)
+  return hydrated
+}
+
+async function openBotDm(
+  page: Page,
+  jsonRequest: Awaited<ReturnType<typeof prepareCase>>["jsonRequest"],
+  botId: string,
+): Promise<{ dmId: string; dmRef: string }> {
+  const { conversation } = await jsonRequest<{ conversation: { id: string } }>(
+    "alice",
+    "/api/community/channels",
+    { method: "POST", body: JSON.stringify({ type: "dm", userId: botId }) },
+  )
+  const { name, discriminator } = await jsonRequest<{ name: string; discriminator: string }>(
+    "alice",
+    "/api/community/users/me/profile",
+  )
+  await openWithFollowing(page, `/c/me/${conversation.id}`, "/api/community/users/me/dms/following-bots")
+  await expect(page.getByTestId(tid.dmHeader)).toBeVisible({ timeout: 15_000 })
+  return { dmId: conversation.id, dmRef: `/.dm/${name}#${discriminator}` }
+}
+
+async function assertCloneOnlyCycle(
+  page: Page,
+  socket: ReturnType<typeof connectMachine>["socket"],
+  botId: string,
+  botName: string,
+  indicator: Locator,
+  workingClone: CloneSnapshot,
+  stopClones: CloneSnapshot[],
+  checkAriaLabel = false,
+): Promise<void> {
+  const push = (clones: CloneSnapshot[]) =>
+    socket.send(JSON.stringify({ type: "agent_activity", agentId: botId, state: "idle", mainState: "idle", clones }))
+  const typing = page.getByTestId(tid.typingIndicator)
+  await expect(indicator).toHaveCount(0)
+  await expect(typing).toHaveCount(0)
+
+  push([workingClone])
+  await expect(indicator).toBeVisible({ timeout: 15_000 })
+  if (checkAriaLabel) await expect(indicator).toHaveAttribute("aria-label", `${botName} is running`)
+  await expect(indicator.locator('[data-slot="following-bots-working"]')).toBeVisible()
+  await expect(typing).toBeVisible({ timeout: 15_000 })
+  await expect(typing).toContainText(botName)
+  await expect(typing).toContainText("is typing")
+
+  // Derived sidebar following and bottom typing clear immediately on bot_runtime.update when clone stops.
+  push(stopClones)
+  await expect(indicator).toHaveCount(0, { timeout: 10_000 })
+  await expect(typing).toHaveCount(0, { timeout: 10_000 })
+}
 
 async function mutateBotMark(
   runnerKey: string,
@@ -107,25 +186,17 @@ test.describe("channel following bots sidebar indicator", () => {
     machine.socket.send(JSON.stringify({ type: "agent_activity", agentId: bot2Id, state: "idle" }))
     machine.socket.send(JSON.stringify({ type: "agent_activity", agentId: bot3Id, state: "running" }))
 
-    const { servers } = await jsonRequest<{
-      servers: Array<{ id: string; name: string; discriminator: string }>
-    }>("alice", "/api/community/servers")
-    const server = servers.find((candidate) => candidate.id === serverId)
-    expect(server).toBeTruthy()
-    const channelRef = `/${server!.name}#${server!.discriminator}/${channelName}`
-    const forumThreadRef = `/${server!.name}#${server!.discriminator}/${forumName}/#1`
+    const server = await resolveServer(jsonRequest, serverId)
+    const channelRef = `/${server.name}#${server.discriminator}/${channelName}`
+    const forumThreadRef = `/${server.name}#${server.discriminator}/${forumName}/#1`
 
     // Owner Alice opens the channel and waits for initial server /following-bots hydration.
     const alice = await asUser("alice")
-    const initialServerFollowingHydrated = alice.page.waitForResponse(
-      (res) =>
-        res.request().method() === "GET"
-        && res.url().includes(`/api/community/servers/${serverId}/following-bots`)
-        && res.status() === 200,
-      { timeout: 20_000 },
+    const initialServerRes = await openWithFollowing(
+      alice.page,
+      `/c/channels/${serverId}/${channelId}`,
+      `/api/community/servers/${serverId}/following-bots`,
     )
-    await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${channelId}`)
-    const initialServerRes = await initialServerFollowingHydrated
     expect(((await initialServerRes.json()) as { channels: Record<string, unknown> }).channels).toEqual({})
 
     // 1. 0 following bots => sidebar channel row indicator must NOT render.
@@ -219,31 +290,7 @@ test.describe("channel following bots sidebar indicator", () => {
     expect(liveFollowingGets).toBe(0)
 
     // 6. Verify unified 1:1 DM sidebar indicator (Alice ↔ Bot 1).
-    const createdDm = await jsonRequest<{ conversation: { id: string } }>(
-      "alice",
-      "/api/community/channels",
-      {
-        method: "POST",
-        body: JSON.stringify({ type: "dm", userId: bot1Id }),
-      },
-    )
-    const dmId = createdDm.conversation.id
-    const aliceProfile = await jsonRequest<{ name: string; discriminator: string }>(
-      "alice",
-      "/api/community/users/me/profile",
-    )
-    const dmRef = `/.dm/${aliceProfile.name}#${aliceProfile.discriminator}`
-    const dmSidebarFollowingHydrated = alice.page.waitForResponse(
-      (res) =>
-        res.request().method() === "GET"
-        && res.url().includes("/api/community/users/me/dms/following-bots")
-        && res.status() === 200,
-      { timeout: 20_000 },
-    )
-    await gotoAfterUserWsAuth(alice.page, `/c/me/${dmId}`)
-    await dmSidebarFollowingHydrated
-    await expect(alice.page.getByTestId(tid.dmHeader)).toBeVisible({ timeout: 15_000 })
-
+    const { dmId, dmRef } = await openBotDm(alice.page, jsonRequest, bot1Id)
     await sendBotFollowMessage(runnerKey1, dmRef, "Following this DM", { follow: "start" })
     const dmRowIndicator = alice.page.getByTestId(tid.channelRowFollowingBots(dmId))
     await expect(dmRowIndicator).toBeVisible({ timeout: 15_000 })
@@ -254,4 +301,71 @@ test.describe("channel following bots sidebar indicator", () => {
     await machine.close()
     await expect(alice.page.getByTestId(tid.channelRowFollowingBots(dmId))).toHaveCount(0, { timeout: 15_000 })
   })
+
+  test(
+    "lights up channel and DM sidebar following and bottom typing for clone-only work and clears on stop",
+    async ({ caseActors, caseResources }) => {
+      test.setTimeout(120_000)
+
+      const actors = await caseActors(["alice"])
+      const { seedChannel, seedServer } = actors.seed
+      const { headersFor, jsonRequest, pairMachine, createBot, joinBotToServer } = await prepareCase(
+        actors,
+        caseResources,
+      )
+
+      const suffix = Date.now().toString(36)
+      const serverId = await seedServer("alice", `clone-ssot-srv-${suffix}`)
+      const channelName = `clone-ssot-ch-${suffix}`
+      const channelId = await seedChannel("alice", serverId, channelName)
+
+      const { credential, machineId } = await pairMachine()
+      const machine = connectMachine(credential, caseResources, { machineId, headers: headersFor("alice") })
+      await machine.opened
+
+      const botName = `CloneBot-${suffix}`
+      const botId = await createBot(machineId, botName)
+      const runnerKey = await enrollBot(credential, botId)
+      await joinBotToServer(runnerKey, botId, serverId)
+      machine.socket.send(JSON.stringify({
+        type: "agent_activity", agentId: botId, state: "idle", mainState: "idle", clones: [],
+      }))
+
+      const server = await resolveServer(jsonRequest, serverId)
+      const alice = await actors.asUser("alice")
+      await openWithFollowing(
+        alice.page,
+        `/c/channels/${serverId}/${channelId}`,
+        `/api/community/servers/${serverId}/following-bots`,
+      )
+      await sendBotFollowMessage(
+        runnerKey, `/${server.name}#${server.discriminator}/${channelName}`, "Standing by", { follow: "start" },
+      )
+
+      const nowIso = new Date().toISOString()
+      const workingClone: CloneSnapshot = {
+        handle: `@${botName}#0001#9001`,
+        purpose: "Verify clone-only aggregate running state",
+        status: "working",
+        createdAt: nowIso,
+        workingSince: nowIso,
+      }
+
+      // 1. Server channel: main stays idle while clone works, then clone transitions to idle.
+      await assertCloneOnlyCycle(
+        alice.page, machine.socket, botId, botName,
+        alice.page.getByTestId(tid.channelRowFollowingBots(channelId)),
+        workingClone, [{ ...workingClone, status: "idle", workingSince: null }], true,
+      )
+
+      // 2. 1:1 DM: main stays idle while clone works, then clears via clones: [].
+      const { dmId, dmRef } = await openBotDm(alice.page, jsonRequest, botId)
+      await sendBotFollowMessage(runnerKey, dmRef, "Standing by in DM", { follow: "start" })
+      await assertCloneOnlyCycle(
+        alice.page, machine.socket, botId, botName,
+        alice.page.getByTestId(tid.channelRowFollowingBots(dmId)),
+        workingClone, [],
+      )
+    },
+  )
 })

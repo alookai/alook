@@ -764,6 +764,12 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/bot-running-ssot-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/bot-wake-contract.test.ts",
       "prefixes": [
         "src/api/src/",
