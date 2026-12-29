@@ -1647,4 +1647,18 @@ describe("PII archive attachment scanning (RedTeam P1-2)", () => {
     stampTarChecksum(zipTarPolyglot);
     expect(detectArchiveKinds(zipTarPolyglot, "poly.bin")).toEqual(["zip", "tar"]);
   });
+
+  it("preserves ASCII bytes across PDF scratch growth and mixed UTF-16BE hex tokens", async () => {
+    const { expectBlocked } = createUploadHarness("bot-pdf-growth");
+    const emailHex = Buffer.from("lead.secret@example.com ", "latin1").toString("hex");
+    const padding = "(a)".repeat(1_500);
+    const utf16Trail = "feff007400610069006c";
+    const streamBody = Buffer.from(`BT [${`<${emailHex}>`}${padding}<4><${utf16Trail}>] TJ ET`, "latin1");
+    const pdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Length ${streamBody.length} >>\nstream\n`),
+      streamBody,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n"),
+    ]);
+    await expectBlocked("dense-ascii-growth.pdf", pdf, "application/pdf");
+  });
 });

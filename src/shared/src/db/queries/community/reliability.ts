@@ -47,16 +47,18 @@ export function nextMediaCleanupRetryAt(attempts: number, nowMs: number): string
   return new Date(nowMs + delayMs).toISOString()
 }
 
+export interface QueueDlqMessageInput {
+  id: string
+  kind: string
+  messageId: string
+  targetId: string
+  payloadJson: string
+  createdAt?: string
+}
+
 export async function recordQueueDlqMessage(
   db: Database,
-  input: {
-    id: string
-    kind: string
-    messageId: string
-    targetId: string
-    payloadJson: string
-    createdAt?: string
-  },
+  input: QueueDlqMessageInput,
 ): Promise<{ inserted: boolean }> {
   const inserted = await db
     .insert(communityQueueDlqRecord)
@@ -72,6 +74,36 @@ export async function recordQueueDlqMessage(
     .onConflictDoNothing({ target: communityQueueDlqRecord.id })
     .returning({ id: communityQueueDlqRecord.id })
   return { inserted: inserted.length > 0 }
+}
+
+export async function recordQueueDlqMessagesBatch(
+  db: Database,
+  inputs: readonly QueueDlqMessageInput[],
+): Promise<{ inserted: number }> {
+  if (inputs.length === 0) return { inserted: 0 }
+  const defaultCreatedAt = new Date().toISOString()
+  const rowsPerInsert = maxRowsPerInsert(7)
+  const statements = chunk([...inputs], rowsPerInsert).map((batch) =>
+    db
+      .insert(communityQueueDlqRecord)
+      .values(
+        batch.map((input) => ({
+          id: input.id,
+          kind: input.kind,
+          messageId: input.messageId,
+          targetId: input.targetId,
+          payloadJson: input.payloadJson,
+          createdAt: input.createdAt ?? defaultCreatedAt,
+          replayedAt: null,
+        })),
+      )
+      .onConflictDoNothing({ target: communityQueueDlqRecord.id })
+      .returning({ id: communityQueueDlqRecord.id }),
+  )
+  const results = await runBatch(db, statements as [typeof statements[0], ...typeof statements])
+  let inserted = 0
+  for (const rows of results) inserted += rows.length
+  return { inserted }
 }
 
 export async function listUnreplayedQueueDlqRecords(
