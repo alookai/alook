@@ -14,6 +14,7 @@ import {
   listenDesktopSystemNotificationActivations,
   peekDesktopSystemNotificationActivation,
   resolveDesktopSystemNotificationCandidate,
+  resolveShownDesktopNotificationConversation,
   showDesktopSystemNotification,
   traceNotificationDiagnostic,
 } from "./desktop-system-notification"
@@ -740,5 +741,44 @@ describe("desktop system notification activation bridge", () => {
     )
     expect(candidate).toMatchObject({ title: expectedTitle, body: "Hello there", target: { kind: "dm", channelId: "th_dm_1" } })
     expect(channelMetadataMocks.fetch).toHaveBeenCalledTimes(fetches)
+  })
+
+  it("tracks shown Desktop conversation targets and clears them on dismiss, clear, or LRU cap", async () => {
+    invoke.mockResolvedValue(undefined)
+    const serverCandidate = buildDesktopSystemNotificationCandidate(
+      create,
+      { ...bump, userId: "viewer_track" },
+      "viewer_track",
+    )!
+    await showDesktopSystemNotification(serverCandidate)
+    expect(resolveShownDesktopNotificationConversation("viewer_track", "channel_1")).toEqual({
+      kind: "server",
+      serverId: "server_1",
+      channelId: "channel_1",
+    })
+
+    await dismissDesktopSystemNotificationConversation("viewer_track", {
+      kind: "server",
+      serverId: "server_1",
+      channelId: "channel_1",
+    })
+    expect(resolveShownDesktopNotificationConversation("viewer_track", "channel_1")).toBeNull()
+
+    for (let i = 0; i <= 256; i++) {
+      await showDesktopSystemNotification({
+        viewerUserId: "viewer_track",
+        title: `DM ${i}`,
+        body: "Ping",
+        target: { kind: "dm", channelId: `dm_${i}`, messageId: `m_${i}`, seq: i + 1 },
+      })
+    }
+    expect(resolveShownDesktopNotificationConversation("viewer_track", "dm_0")).toBeNull()
+    expect(resolveShownDesktopNotificationConversation("viewer_track", "dm_256")).toEqual({
+      kind: "dm",
+      channelId: "dm_256",
+    })
+
+    await clearDesktopSystemNotificationsForViewer("viewer_track")
+    expect(resolveShownDesktopNotificationConversation("viewer_track", "dm_256")).toBeNull()
   })
 })

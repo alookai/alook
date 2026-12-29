@@ -7,13 +7,71 @@ import { currentConversationReadState } from "@/lib/community/navigation/convers
 import { disposeAccountReadStateReconciliation, projectReadStateEnvelope, reconcileAccountReadState } from "./read-state-reconciliation"
 
 const apiFetch = vi.hoisted(() => vi.fn())
+type DesktopTarget =
+  | { kind: "server"; serverId: string; channelId: string }
+  | { kind: "dm"; channelId: string }
+
+const platformMocks = vi.hoisted(() => ({
+  desktop: false,
+  mobile: false,
+  dismissDesktop: vi.fn(async () => undefined),
+  dismissMobile: vi.fn(async () => undefined),
+  dismissWeb: vi.fn(async () => undefined),
+  resolveShownDesktop: vi.fn((_viewerId: string, _channelId: string): DesktopTarget | null => null),
+}))
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))
+vi.mock("@alook/shared", async () => {
+  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  return {
+    ...actual,
+    isDesktop: () => platformMocks.desktop,
+    isMobile: () => platformMocks.mobile,
+  }
+})
+vi.mock("@/lib/community/notifications/desktop-system-notification", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/community/notifications/desktop-system-notification")
+  >("@/lib/community/notifications/desktop-system-notification")
+  return {
+    ...actual,
+    dismissDesktopSystemNotificationConversation: platformMocks.dismissDesktop,
+    resolveShownDesktopNotificationConversation: platformMocks.resolveShownDesktop,
+  }
+})
+vi.mock("@/lib/community/notifications/mobile-system-notification", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/community/notifications/mobile-system-notification")
+  >("@/lib/community/notifications/mobile-system-notification")
+  return {
+    ...actual,
+    dismissMobileSystemNotificationConversation: platformMocks.dismissMobile,
+  }
+})
+vi.mock("@/lib/community/notifications/web-system-notification", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/community/notifications/web-system-notification")
+  >("@/lib/community/notifications/web-system-notification")
+  return {
+    ...actual,
+    dismissWebSystemNotificationConversation: platformMocks.dismissWeb,
+  }
+})
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
 const row = (seq: number) => ({ channelId: "c1", lastReadMessageId: `m${seq}`, lastReadAt: `2026-10-27T00:00:0${seq}.000Z`, lastReadSeq: seq })
 const snapshot = (revision: number, seq = revision) => ({ revision, readStates: [row(seq)] })
 const attention = { resources: resourceBundleFixture(), scopes: [], items: [], limit: 100, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
-beforeEach(async () => { apiFetch.mockReset(); owner = await createCommunityQueryOwner(); apiFetch.mockImplementation(async (path: string) => path.endsWith("/attention") ? attention : snapshot(1)) })
+beforeEach(async () => {
+  apiFetch.mockReset()
+  platformMocks.desktop = false
+  platformMocks.mobile = false
+  platformMocks.dismissDesktop.mockClear()
+  platformMocks.dismissMobile.mockClear()
+  platformMocks.dismissWeb.mockClear()
+  platformMocks.resolveShownDesktop.mockReset().mockReturnValue(null)
+  owner = await createCommunityQueryOwner()
+  apiFetch.mockImplementation(async (path: string) => path.endsWith("/attention") ? attention : snapshot(1))
+})
 afterEach(async () => { await owner.client.cancelQueries(); await owner.registry.cleanup(); owner.client.clear(); vi.useRealTimers() })
 
 describe("native account read-state reconciliation", () => {
@@ -159,5 +217,127 @@ describe("native account read-state reconciliation", () => {
     readGate.resolve(snapshot(5))
     await pending
     expect(attentionCalls).toBe(1)
+  })
+
+  it.each(["web", "mobile", "desktop"] as const)(
+    "dismisses %s notifications for channels that advanced during reconnect catch-up without flooding cold boot",
+    async (surface) => {
+      platformMocks.desktop = surface === "desktop"
+      platformMocks.mobile = surface === "mobile"
+      // Initial unseeded cold boot (no prior clock, no targetRevision) must NOT blast dismissals.
+      await reconcileAccountReadState(owner.client, { reconcileAttention: false })
+      expect(platformMocks.dismissWeb).not.toHaveBeenCalled()
+      expect(platformMocks.dismissMobile).not.toHaveBeenCalled()
+      expect(platformMocks.dismissDesktop).not.toHaveBeenCalled()
+
+      // Subsequent reconnect catch-up advances c1 from seq 1 -> seq 4 and must dismiss it.
+      apiFetch.mockResolvedValueOnce(snapshot(4, 4))
+      await reconcileAccountReadState(owner.client, { reconcileAttention: false })
+      if (surface === "desktop") {
+        expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+          kind: "dm",
+          channelId: "c1",
+        })
+      } else if (surface === "mobile") {
+        expect(platformMocks.dismissMobile).toHaveBeenCalledWith(owner.registry.accountId, "c1")
+      } else {
+        expect(platformMocks.dismissWeb).toHaveBeenCalledWith(owner.registry.accountId, "c1")
+      }
+    },
+  )
+
+  it("resolves Desktop dismissal targets across channels, shown targets, and attentionScopes", async () => {
+    platformMocks.desktop = true
+    await owner.registry.collections.readStateClock.utils.writeUpsert({ id: "account", revision: 1 })
+    const baseChannel = {
+      categoryId: null,
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: null,
+      messageCount: 1,
+      archived: false,
+      muted: false,
+      lastMessageAt: "2026-10-01T00:00:00.000Z",
+      createdAt: "2026-10-01T00:00:00.000Z",
+      tags: [],
+      pending: false,
+    }
+    await owner.registry.collections.channels.utils.writeUpsert([
+      { ...baseChannel, id: "ch_hydrated_srv", serverId: "srv_1", name: "general", type: "text" },
+      { ...baseChannel, id: "dm_hydrated", serverId: null, name: null, type: "dm" },
+    ])
+    await owner.registry.collections.attentionScopes.utils.writeUpsert([
+      {
+        scopeId: "dm_scope",
+        channelId: "dm_scope",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 3,
+        unreadCount: 1,
+        attentionCount: 0,
+        lastAttentionSeq: null,
+      },
+      {
+        scopeId: "srv_scope",
+        channelId: "ch_scope_srv",
+        serverId: "srv_scope",
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 4,
+        unreadCount: 1,
+        attentionCount: 0,
+        lastAttentionSeq: null,
+      },
+    ])
+    platformMocks.resolveShownDesktop.mockImplementation((_viewerId: string, channelId: string) =>
+      channelId === "ch_shown_srv"
+        ? { kind: "server" as const, serverId: "srv_shown", channelId: "ch_shown_srv" }
+        : null,
+    )
+    const readRow = (channelId: string, lastReadMessageId: string) => ({
+      channelId,
+      lastReadMessageId,
+      lastReadAt: "2026-10-01T00:00:00.000Z",
+      lastReadSeq: 5,
+    })
+    apiFetch.mockResolvedValueOnce({
+      revision: 5,
+      readStates: [
+        readRow("ch_hydrated_srv", "m1"),
+        readRow("dm_hydrated", "m2"),
+        readRow("ch_shown_srv", "m3"),
+        readRow("dm_scope", "m4"),
+        readRow("ch_scope_srv", "m5"),
+      ],
+    })
+
+    await reconcileAccountReadState(owner.client, { targetRevision: 5, reconcileAttention: false })
+
+    expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+      kind: "server",
+      serverId: "srv_1",
+      channelId: "ch_hydrated_srv",
+    })
+    expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+      kind: "dm",
+      channelId: "dm_hydrated",
+    })
+    expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+      kind: "server",
+      serverId: "srv_shown",
+      channelId: "ch_shown_srv",
+    })
+    expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+      kind: "dm",
+      channelId: "dm_scope",
+    })
+    expect(platformMocks.dismissDesktop).toHaveBeenCalledWith(owner.registry.accountId, {
+      kind: "server",
+      serverId: "srv_scope",
+      channelId: "ch_scope_srv",
+    })
   })
 })
