@@ -556,6 +556,8 @@ export const DesktopTasksCardLight: Story = {
     const popover = await waitFor(() => {
       const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
       if (!el?.querySelector('[data-slot="bot-tasks-overview-header"]')) throw new Error("Waiting for Tasks popover")
+      if (el.hasAttribute("data-starting-style")) throw new Error("Waiting for popover mount")
+      if (getComputedStyle(el).transform !== "none") throw new Error("Waiting for popover entrance")
       return el
     })
     const header = popover.querySelector<HTMLElement>('[data-slot="bot-tasks-overview-header"]')!
@@ -573,23 +575,40 @@ export const DesktopTasksCardLight: Story = {
       await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
     }
 
-    // Verify 0.5px optical left alignment between Tasks heading, Switch Group track, and first task row
+    // Verify heading/row left alignment, centered 28px TabsList size="sm", and normal Needs-you row surface
+    let basePopRect!: DOMRect
+    let baseTabsRect!: DOMRect
     await waitFor(async () => {
       const firstRow = popover.querySelector<HTMLElement>('[data-slot="overview-task-row"]')!
+      const popRect = popover.getBoundingClientRect()
+      const tabsRect = tabsList.getBoundingClientRect()
       const headingLeft = heading.getBoundingClientRect().left
-      const trackLeft = tabsList.getBoundingClientRect().left
       const rowLeft = firstRow.getBoundingClientRect().left
-      await expect(Math.abs(headingLeft - trackLeft)).toBeLessThanOrEqual(0.5)
-      await expect(Math.abs(rowLeft - trackLeft)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(headingLeft - rowLeft)).toBeLessThanOrEqual(0.5)
+      await expect(tabsList.dataset.size).toBe("sm")
+      await expect(Math.abs(tabsRect.height - 28)).toBeLessThanOrEqual(0.5)
+      await expect(tabsRect.width).toBeLessThan(popRect.width - 24)
+      const popCenterX = popRect.left + popRect.width / 2
+      const tabsCenterX = tabsRect.left + tabsRect.width / 2
+      await expect(Math.abs(tabsCenterX - popCenterX)).toBeLessThanOrEqual(1)
+      await expect(getComputedStyle(firstRow).backgroundColor).toBe("rgba(0, 0, 0, 0)")
+      await expect(popover.querySelectorAll('hr, [data-slot="separator"]')).toHaveLength(0)
+      basePopRect = popRect
+      baseTabsRect = tabsRect
     })
 
-    // Switch to Active and verify #10099 layout: bots after channel in kicker, no footer on Running
+    // Switch to Active and verify 0.5px fixed-height + TabsList coordinate lock and #10099 row layout
     activeTab.click()
     const multiBotRow = await waitFor(() => {
       const row = popover.querySelector<HTMLElement>('[data-testid="overview-task-row-msg-standup"]')
       if (!row) throw new Error("Waiting for Active tab rows")
       return row
     })
+    const activePopRect = popover.getBoundingClientRect()
+    const activeTabsRect = tabsList.getBoundingClientRect()
+    await expect(Math.abs(activePopRect.height - basePopRect.height)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(activeTabsRect.top - baseTabsRect.top)).toBeLessThanOrEqual(0.5)
+    await expect(Math.abs(activeTabsRect.left - baseTabsRect.left)).toBeLessThanOrEqual(0.5)
     const locEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-location"]')!
     const botsEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-bots"]')!
     const titleEl = multiBotRow.querySelector<HTMLElement>('[data-slot="overview-task-title"]')!
@@ -612,15 +631,88 @@ export const DesktopTasksCardLight: Story = {
       await expect(Math.abs(line2Rect.left - titleRect.left)).toBeLessThanOrEqual(0.5)
     }
 
-    // Switch to On hold and back to Needs you
+    // Switch to On hold and back to Needs you — verify 0.5px fixed height & TabsList coordinate lock
     holdTab.click()
     await waitFor(async () => {
       await expect(holdTab.getAttribute("aria-selected")).toBe("true")
       await expect(popover.querySelector('[data-testid="overview-task-row-msg-hold-billing"]')).not.toBeNull()
+      const holdPopRect = popover.getBoundingClientRect()
+      const holdTabsRect = tabsList.getBoundingClientRect()
+      await expect(Math.abs(holdPopRect.height - basePopRect.height)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(holdTabsRect.top - baseTabsRect.top)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(holdTabsRect.left - baseTabsRect.left)).toBeLessThanOrEqual(0.5)
     })
     needsYouTab.click()
     await waitFor(async () => {
       await expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
+    })
+  },
+}
+export const DesktopTasksCardFixedHeightEmptyTabLight: Story = {
+  args: {
+    breakpoint: "desktop",
+    themeMode: "light",
+    initialComboOpen: false,
+    initialTasksOpen: true,
+    initialTaskId: null,
+  },
+  render: (args) => {
+    const fixedHeightTasks: BotTask[] = [
+      ALL_BOTS_TASKS[0]!,
+      ALL_BOTS_TASKS[2]!,
+      ALL_BOTS_TASKS[3]!,
+      ALL_BOTS_TASKS[4]!,
+      {
+        ...ALL_BOTS_TASKS[3]!,
+        id: "msg-fh-4",
+        messageId: "msg-fh-4",
+        channelName: "mobile-qa",
+        title: "Verify mobile composer safe area",
+      },
+      {
+        ...ALL_BOTS_TASKS[3]!,
+        id: "msg-fh-5",
+        messageId: "msg-fh-5",
+        channelName: "infra",
+        title: "Trim unread rollup query latency",
+      },
+    ]
+    return <TaskBoardScene {...args} tasks={fixedHeightTasks} />
+  },
+  play: async () => {
+    const popover = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-testid="community-server-rail-tasks-popover"]')
+      if (!el?.querySelector('[data-testid="overview-status-tabs"]')) throw new Error("Waiting for Tasks popover")
+      if (el.hasAttribute("data-starting-style")) throw new Error("Waiting for popover mount")
+      if (getComputedStyle(el).transform !== "none") throw new Error("Waiting for popover entrance")
+      return el
+    })
+    const tabsList = popover.querySelector<HTMLElement>('[data-testid="overview-status-tabs"]')!
+    const activeTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-active"]')!
+    const holdTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-hold"]')!
+    const basePopRect = popover.getBoundingClientRect()
+    const baseTabsRect = tabsList.getBoundingClientRect()
+    await expect(Math.abs(baseTabsRect.height - 28)).toBeLessThanOrEqual(0.5)
+    const tabsCenterX = baseTabsRect.left + baseTabsRect.width / 2
+    const popCenterX = basePopRect.left + basePopRect.width / 2
+    await expect(Math.abs(tabsCenterX - popCenterX)).toBeLessThanOrEqual(1)
+
+    activeTab.click()
+    await waitFor(async () => {
+      await expect(activeTab.getAttribute("aria-selected")).toBe("true")
+      await expect(Math.abs(popover.getBoundingClientRect().height - basePopRect.height)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(tabsList.getBoundingClientRect().top - baseTabsRect.top)).toBeLessThanOrEqual(0.5)
+    })
+
+    holdTab.click()
+    await waitFor(async () => {
+      await expect(holdTab.getAttribute("aria-selected")).toBe("true")
+      const empty = popover.querySelector<HTMLElement>('[data-slot="empty-state"][data-compact]')
+      await expect(empty).not.toBeNull()
+      await expect(getComputedStyle(empty!, "::before").backgroundImage).toContain("radial-gradient")
+      await expect(empty!.getBoundingClientRect().height).toBeGreaterThanOrEqual(280)
+      await expect(Math.abs(popover.getBoundingClientRect().height - basePopRect.height)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(tabsList.getBoundingClientRect().top - baseTabsRect.top)).toBeLessThanOrEqual(0.5)
     })
   },
 }
@@ -707,9 +799,11 @@ export const MobileTasksCardDark: Story = {
     const activeTab = popover.querySelector<HTMLElement>('[data-testid="overview-tab-active"]')!
     const rows = [...popover.querySelectorAll<HTMLElement>('[data-slot="overview-task-row"]')]
     const firstRow = rows[0]!
+    const popRect = popover.getBoundingClientRect()
     const tabsRect = tabsList.getBoundingClientRect()
     const rowRect = firstRow.getBoundingClientRect()
-    await expect(tabsRect.height).toBeGreaterThanOrEqual(44)
+    await expect(Math.abs(tabsRect.height - 28)).toBeLessThanOrEqual(0.5)
+    await expect(needsYouTab.classList.contains("alook-tab-touch")).toBe(true)
     await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
     for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
       await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
@@ -733,11 +827,13 @@ export const MobileTasksCardDark: Story = {
       document.documentElement.style.fontSize = prevFontSize
     }
 
-    // Switch between tabs cleanly on mobile touch viewport
+    // Switch between tabs cleanly on mobile touch viewport with 0.5px fixed-height + TabsList lock
     activeTab.click()
     await waitFor(async () => {
       await expect(activeTab.getAttribute("aria-selected")).toBe("true")
       await expect(popover.querySelector('[data-testid="overview-task-row-msg-standup"]')).not.toBeNull()
+      await expect(Math.abs(popover.getBoundingClientRect().height - popRect.height)).toBeLessThanOrEqual(0.5)
+      await expect(Math.abs(tabsList.getBoundingClientRect().top - tabsRect.top)).toBeLessThanOrEqual(0.5)
     })
     needsYouTab.click()
     await waitFor(async () => {

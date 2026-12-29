@@ -1,9 +1,11 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
+import type { LucideIcon } from "lucide-react"
 import * as m from "#paraglide/messages"
-import { X } from "@/components/icons/lucide"
+import { Activity, CircleCheck, ClipboardCheck, Pause, X } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
+import { EmptyState } from "@/components/community/empty-state"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { IconButton } from "@/components/ui/icon-button"
 import {
@@ -63,18 +65,21 @@ const GROUP_META: Record<BotTaskOverviewGroupKey, { label: () => string; fallbac
   },
 }
 
-const TAB_META: Record<OverviewTabKey, { label: () => string; empty: () => string }> = {
+const TAB_META: Record<OverviewTabKey, { label: () => string; empty: () => string; emptyIcon: LucideIcon }> = {
   needs_you: {
     label: m.community_bots_tasks_needs_you,
     empty: m.community_bots_tasks_empty_needs_you,
+    emptyIcon: CircleCheck,
   },
   active: {
     label: m.community_bots_tasks_active,
     empty: m.community_bots_tasks_empty_active,
+    emptyIcon: Activity,
   },
   hold: {
     label: m.community_bots_tasks_hold,
     empty: m.community_bots_tasks_empty_hold,
+    emptyIcon: Pause,
   },
 }
 
@@ -215,10 +220,7 @@ function FlatTaskRow({
         <span
           data-slot="overview-task-progress"
           data-fallback={!cleanNote ? "true" : undefined}
-          className={cn(
-            styles.overviewRowProgress,
-            isBlockedByYou ? "text-foreground/85" : "text-muted-foreground",
-          )}
+          className={styles.overviewRowProgress}
         >
           <span className={styles.overviewRowProgressGlyph}>
             <TaskStatusGlyph
@@ -238,7 +240,7 @@ function FlatTaskRow({
               dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
               avatarSize={13}
               className={styles.overviewRowWaiting}
-              nameClassName="text-foreground/80"
+              nameClassName="text-foreground/90"
             />
           </span>
         )}
@@ -321,11 +323,9 @@ export function BotTasksOverview({
       return (
         <div
           data-slot="bot-tasks-overview-tab-empty"
-          className="flex flex-col items-center justify-center px-4 py-8 text-center"
+          className="flex flex-1 flex-col"
         >
-          <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-            {TAB_META[tabKey].empty()}
-          </p>
+          <EmptyState compact icon={TAB_META[tabKey].emptyIcon} label={TAB_META[tabKey].empty()} />
         </div>
       )
     }
@@ -374,17 +374,17 @@ export function BotTasksOverview({
   }
 
   const renderScrollBody = (content: ReactNode) => (
-    <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
+    <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <ScrollAreaViewport
         data-slot="bot-tasks-overview-scroll"
         aria-label={m.community_bots_tasks_scroll_aria()}
         className={cn(
-          "h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y",
+          "min-h-0 flex-1 w-full touch-pan-y",
           "overflow-x-hidden overflow-y-auto overscroll-y-contain",
           "rounded-b-2xl scroll-fade-y scroll-fade-4",
         )}
       >
-        <ScrollAreaContent className="px-3 pt-1 pb-3">{content}</ScrollAreaContent>
+        <ScrollAreaContent className="flex min-h-full flex-col px-3 pt-1 pb-3">{content}</ScrollAreaContent>
       </ScrollAreaViewport>
       <ScrollBar />
     </ScrollAreaRoot>
@@ -396,7 +396,8 @@ export function BotTasksOverview({
       data-testid="bot-tasks-overview"
       className={cn(
         styles.overviewRoot,
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+        styles.overviewFixedHeight,
+        "relative flex min-h-0 min-w-0 flex-col overflow-hidden",
         className,
       )}
     >
@@ -428,11 +429,9 @@ export function BotTasksOverview({
         renderScrollBody(
           <div
             data-slot="bot-tasks-overview-empty"
-            className="flex flex-col items-center justify-center px-4 py-12 text-center"
+            className="flex flex-1 flex-col"
           >
-            <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-              {m.community_bots_tasks_empty()}
-            </p>
+            <EmptyState compact icon={ClipboardCheck} label={m.community_bots_tasks_empty()} />
           </div>,
         )
       ) : showSwitchGroup ? (
@@ -443,13 +442,10 @@ export function BotTasksOverview({
         >
           <div className={styles.overviewSwitchWrap}>
             <TabsList
+              size="sm"
               scrollable
               data-testid="overview-status-tabs"
               aria-label={m.community_bots_tasks_tabs_aria()}
-              className={cn(
-                styles.overviewSwitchList,
-                "group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-8",
-              )}
             >
               {OVERVIEW_TAB_ORDER.map((tabKey) => {
                 const count = buckets[tabKey].length
@@ -459,13 +455,13 @@ export function BotTasksOverview({
                     key={tabKey}
                     value={tabKey}
                     data-testid={`overview-tab-${tabKey}`}
-                    className={styles.overviewSwitchTrigger}
                   >
                     {isUrgent && <span aria-hidden="true" className={styles.overviewSwitchDot} />}
                     <span>{TAB_META[tabKey].label()}</span>
                     <span
                       className={cn(
                         styles.overviewSwitchCount,
+                        count === 0 && styles.overviewSwitchCountZero,
                         isUrgent && styles.overviewSwitchCountUrgent,
                       )}
                     >
@@ -480,7 +476,7 @@ export function BotTasksOverview({
             <TabsContent
               value={activeTab}
               data-testid={`overview-tab-panel-${activeTab}`}
-              className="outline-none"
+              className="flex flex-1 flex-col outline-none"
             >
               {renderTaskList(activeTab)}
             </TabsContent>,
