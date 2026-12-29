@@ -68,8 +68,8 @@ describe("magic-number extractions", () => {
     expect(readSrc("server/ws-control-channel.ts")).toMatch(/DEFAULT_PING_INTERVAL_MS\s*=\s*15_?000\b/);
   });
 
-  it("DEFAULT_PONG_TIMEOUT_MS is set to 30_000 in server/ws-control-channel.ts", () => {
-    expect(readSrc("server/ws-control-channel.ts")).toMatch(/DEFAULT_PONG_TIMEOUT_MS\s*=\s*30_?000\b/);
+  it("DEFAULT_PONG_TIMEOUT_MS is set to 45_000 in server/ws-control-channel.ts", () => {
+    expect(readSrc("server/ws-control-channel.ts")).toMatch(/DEFAULT_PONG_TIMEOUT_MS\s*=\s*45_?000\b/);
   });
 
 });

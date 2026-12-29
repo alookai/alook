@@ -291,6 +291,7 @@ interface CloneDaemonOptions {
   getMarkedBotIds?: () => string[];
   handleBotsHttp?: (res: http.ServerResponse) => void;
   channelFollowClock?: CreateDaemonOptions["channelFollowClock"];
+  clockNow?: CreateDaemonOptions["clockNow"];
   beforeSessionOpen?: (args: { runtimeConfig?: ReturnType<typeof makeRuntimeConfig> }) => void;
   onSessionCreated?: (info: {
     session: ManualDaemonSession;
@@ -408,6 +409,7 @@ async function setupManualCloneDaemon(options?: CloneDaemonOptions) {
     cloneSoftDeleteTtlMs: options?.cloneSoftDeleteTtlMs,
     cloneSoftDeleteGcIntervalMs: options?.cloneSoftDeleteGcIntervalMs,
     channelFollowClock: options?.channelFollowClock,
+    ...(options?.clockNow ? { clockNow: options.clockNow } : {}),
     providerQuotaReader: options?.providerQuotaReader,
     capabilities: ["read", "send", "attach", "server", "friend", "profile"],
     runtimeReport: options?.runtimeReport ?? [
@@ -1187,10 +1189,12 @@ describe("createDaemon — merge local clones working status and token usage int
       }],
     };
     let markedBotIds: string[] = [];
+    let wsClockNow = Date.now();
 
     const env = await setupManualCloneDaemon({
       getFollows: () => follows,
       getMarkedBotIds: () => markedBotIds,
+      clockNow: () => wsClockNow,
       channelFollowClock: {
         now: () => followNow,
         setTimer: (callback, delay) => {
@@ -1229,7 +1233,7 @@ describe("createDaemon — merge local clones working status and token usage int
     await waitState("running");
     expect(activeTimers()).toHaveLength(0);
 
-    // 3. Simulate transient WS disconnect + reconnect while parent is idle and clone is still working
+    // 3. Simulate prolonged >=2m WS disconnect + reconnect while parent is idle and clone is still working
     markedBotIds = ["bot-parent"];
     const promptsBeforeReconnect = parentSession.sentPrompts.length;
     const followFetchesBefore = getFollowFetches();
@@ -1237,6 +1241,7 @@ describe("createDaemon — merge local clones working status and token usage int
     const socketsBefore = sockets.length;
 
     currentWs().close();
+    wsClockNow += 2 * 60_000;
     await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBefore), { timeout: 4_000 });
     currentWs().pushFrame({ type: "pong" });
     await vi.waitFor(() => expect(getFollowFetches()).toBeGreaterThan(followFetchesBefore));
@@ -1265,13 +1270,14 @@ describe("createDaemon — merge local clones working status and token usage int
     await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeReconnect + 1));
     expect(parentSession.sentPrompts.at(-1)).toContain("/demo#1234/watch");
 
-    // 5. Once parent finishes the reminder turn and has 0 working clones, a subsequent WS reconnect
+    // 5. Once parent finishes the reminder turn and has 0 working clones, a prolonged >=2m WS reconnect
     //    delivers markedReconnectMessage normally (proving suppression above was strictly due to the working clone).
     parentSession.finishTurn();
     await waitState("idle", currentWs());
     const promptsBeforeIdleReconnect = parentSession.sentPrompts.length;
     const socketsBeforeSecondReconnect = sockets.length;
     currentWs().close();
+    wsClockNow += 2 * 60_000;
     await vi.waitFor(() => expect(sockets.length).toBeGreaterThan(socketsBeforeSecondReconnect), { timeout: 4_000 });
     await vi.waitFor(() => expect(parentSession.sentPrompts).toHaveLength(promptsBeforeIdleReconnect + 1));
     expect(parentSession.sentPrompts.at(-1)).toContain("[System Recovery]");

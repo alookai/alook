@@ -435,6 +435,11 @@ export async function acceptCommunityMachineWebSocket(
   const pair = new WebSocketPair()
   const [client, server] = Object.values(pair)
   context.ctx.acceptWebSocket(server)
+  // JSON text keepalive lets CF Hibernatable WebSockets reply at the edge (0 DO wakeups)
+  // while remaining mixed-version safe against older ws-do builds that JSON.parse all frames.
+  context.ctx.setWebSocketAutoResponse(
+    new WebSocketRequestResponsePair('{"type":"ping"}', '{"type":"pong"}'),
+  )
 
   server.serializeAttachment({
     type: "community-machine",

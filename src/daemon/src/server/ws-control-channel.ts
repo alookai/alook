@@ -33,6 +33,10 @@ import { WakeCoordinator, type PullObservationToken } from "../manager/wake-coor
 export type { WebSocketLike, WebSocketFactory } from "./contract.js";
 
 export type ControlChannelStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
+interface ControlChannelOpenInfo {
+  readonly isInitialConnect: boolean;
+  readonly disconnectedDurationMs: number;
+}
 export type WakeIngressSource = "ws" | "local";
 export type LocalWakeIngressOutcome = "accepted" | "suppressed" | "rejected";
 export interface LocalWakeBoundaryCounters {
@@ -54,8 +58,10 @@ type WakeDesiredListener = (cmd: Extract<HostCommand, { type: "agent:wake" }>) =
 
 /** Heartbeat: how often we ping the server WebSocket. */
 const DEFAULT_PING_INTERVAL_MS = 15_000;
-/** Heartbeat: how long we wait for a pong before declaring the socket dead. */
-const DEFAULT_PONG_TIMEOUT_MS = 30_000;
+/** Heartbeat: how long we wait for a pong or inbound message before declaring the socket dead. */
+const DEFAULT_PONG_TIMEOUT_MS = 45_000;
+/** Heartbeat: timer-coalescing / sleep jump slack above `pingIntervalMs` before granting one probe grace window. */
+const HEARTBEAT_TIMER_JUMP_SLACK_MS = 10_000;
 /** Reconnect: initial backoff after a drop, doubling each attempt up to the max. */
 const DEFAULT_RECONNECT_BASE_MS = 500;
 /** Reconnect: ceiling on the exponential backoff. */
@@ -99,31 +105,7 @@ export interface WsControlChannelOpts {
   logger?: Logger;
 }
 
-/**
- * Outbound (host → server) control frames.
- *
- * `ready` is spread FLAT into the frame (not nested under a `ready` key) so
- * the shape matches `HostReadyMessageSchema` in @alook/shared — the server
- * (community DO) validates frames against that schema, so any nesting drop
- * would silently be discarded.
- */
-/**
- * Command reply protocol — daemon → server. New in v0.2.0.
- *
- * `agent_wake_ack` means "daemon accepted/handled the `agent:wake` command,"
- * NOT "process started" — a wake may spawn, notify an already-running
- * process, or coalesce for later (see `HostControlChannel.reportWakeAck`).
- * `agent_deliver_ack` / `reportDeliverAck` are retired together with
- * `agent:deliver` — the server never decides start-vs-deliver, so there is
- * nothing left for the daemon to ack beyond the wake command itself.
- *
- * Error codes:
- *   - bot_unknown       daemon received a command for a bot not in botsById
- *   - bot_enroll_failed enrollAgent call failed (server 5xx / network)
- *   - bot_runtime_missing bot's runtime not in live availableRuntimes
- *   - bot_not_a_member  bot not a communityServerMember of target channel
- *   - internal_error    catch-all
- */
+/** Outbound (host → server) control frames. `ready` is spread flat to match `HostReadyMessageSchema`. */
 export type AgentCommandAckStatus = "ok" | "error";
 export type AgentCommandAckError = { code: string; message: string };
 
@@ -150,6 +132,7 @@ type OutboundFrame =
       status: AgentCommandAckStatus;
       error?: AgentCommandAckError;
     }
+  | { type: "ping" }
   | { type: "machine_heartbeat_ack"; nonce: string }
   | { type: "diagnostics_ack"; reportId: string }
   | HostBotAuditEventFrame
@@ -176,10 +159,11 @@ export class WsControlChannel implements HostControlChannel {
 
   private commandCbs: CommandListener[] = [];
   private wakeDesiredCbs: WakeDesiredListener[] = [];
-  private resyncHooks: Array<() => void> = [];
+  private resyncHooks: Array<(info: ControlChannelOpenInfo) => void> = [];
   private closeHooks: Array<() => void> = [];
   private ws: WebSocketLike | null = null;
   private attempt = 0;
+  private hasOpenedOnce = false;
   private disconnectedAtMs: number | null = null;
   private consecutiveAuth401s = 0;
   private identityVerifyInFlight: Promise<void> | null = null;
@@ -190,6 +174,7 @@ export class WsControlChannel implements HostControlChannel {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private auditRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private pongDeadline = 0;
+  private heartbeatJumpGraceActive = false;
   private resyncProvider: ResyncProvider | null = null;
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
   private readonly log: Logger;
@@ -365,7 +350,7 @@ export class WsControlChannel implements HostControlChannel {
    * e.g. for daemon warmup fetches. Independent of the resync provider so
    * warmup composes with the state-snapshot path.
    */
-  onOpen(hook: () => void): void {
+  onOpen(hook: (info: ControlChannelOpenInfo) => void): void {
     this.resyncHooks.push(hook);
   }
 
@@ -548,7 +533,7 @@ export class WsControlChannel implements HostControlChannel {
     }
   }
 
-  private resyncOnConnect(socket: WebSocketLike): void {
+  private resyncOnConnect(socket: WebSocketLike, openInfo: ControlChannelOpenInfo): void {
     const sendFrame = (frame: OutboundFrame): boolean =>
       this.ownsSocket(socket) ? this.sendFrame(frame) : false;
     const sendActivities = (
@@ -603,7 +588,7 @@ export class WsControlChannel implements HostControlChannel {
     for (const hook of this.resyncHooks) {
       if (!this.ownsSocket(socket)) return;
       try {
-        hook();
+        hook(openInfo);
       } catch {
         // Hooks are fire-and-forget; a hook failure must not block resync.
       }
@@ -628,20 +613,33 @@ export class WsControlChannel implements HostControlChannel {
       this.consecutiveAuth401s = 0;
       this.identityVerifyEpoch += 1;
       this.statusValue = "open";
+      const isInitialConnect = !this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
+      const disconnectedDurationMs =
+        this.disconnectedAtMs !== null ? Math.max(0, this.now() - this.disconnectedAtMs) : 0;
+      this.disconnectedAtMs = null;
       if (this.attempt > 0) {
-        const durationMs = this.disconnectedAtMs !== null ? Math.max(0, this.now() - this.disconnectedAtMs) : 0;
-        this.disconnectedAtMs = null;
-        try { this.opts.onTelemetry?.({ kind: "reconnect", attempt: this.attempt, durationMs }); } catch {}
+        try {
+          this.opts.onTelemetry?.({
+            kind: "reconnect",
+            attempt: this.attempt,
+            durationMs: disconnectedDurationMs,
+          });
+        } catch {}
       }
       this.log.info("control channel open", { attempt: this.attempt });
       this.startHeartbeat(ws);
-      this.resyncOnConnect(ws);
+      this.resyncOnConnect(ws, { isInitialConnect, disconnectedDurationMs });
     });
-    ws.on("message", (data: unknown) => { if (this.ownsSocket(ws)) this.onMessage(data); });
+    ws.on("message", (data: unknown) => {
+      if (!this.ownsSocket(ws)) return;
+      this.refreshHeartbeatDeadline();
+      this.onMessage(data);
+    });
     ws.on("pong", () => {
       if (!this.ownsSocket(ws)) return;
       this.attempt = 0;
-      this.pongDeadline = this.now() + (this.opts.heartbeat?.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS);
+      this.refreshHeartbeatDeadline();
       this.log.debug("heartbeat pong");
     });
     ws.on("unexpected-response", (
@@ -724,6 +722,12 @@ export class WsControlChannel implements HostControlChannel {
       return;
     }
     if (!frame || typeof frame.type !== "string") return;
+
+    if (frame.type === "pong") {
+      this.attempt = 0;
+      this.log.debug("heartbeat pong");
+      return;
+    }
 
     if (frame.type === "error" && frame.code === "AUTH_REJECTED") {
       this.authRejected = true;
@@ -921,22 +925,42 @@ export class WsControlChannel implements HostControlChannel {
     this.reconnectTimer = null;
   }
 
+  private refreshHeartbeatDeadline(): void {
+    this.heartbeatJumpGraceActive = false;
+    this.pongDeadline = this.now() + (this.opts.heartbeat?.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS);
+  }
+
   private startHeartbeat(socket: WebSocketLike): void {
     this.clearHeartbeat();
     const interval = this.opts.heartbeat?.pingIntervalMs ?? DEFAULT_PING_INTERVAL_MS;
     const timeout = this.opts.heartbeat?.pongTimeoutMs ?? DEFAULT_PONG_TIMEOUT_MS;
-    this.pongDeadline = this.now() + timeout;
+    this.refreshHeartbeatDeadline();
+    let lastTickAt = this.now();
+    const sendHeartbeatPing = () => {
+      this.log.debug("heartbeat ping");
+      socket.ping?.();
+      this.sendFrame({ type: "ping" });
+    };
     this.pingTimer = setInterval(() => {
       if (!this.ownsSocket(socket)) return;
-      if (this.now() > this.pongDeadline) {
+      const now = this.now();
+      const elapsed = now - lastTickAt;
+      lastTickAt = now;
+      if (now > this.pongDeadline) {
+        if (!this.heartbeatJumpGraceActive && elapsed > interval + HEARTBEAT_TIMER_JUMP_SLACK_MS) {
+          this.heartbeatJumpGraceActive = true;
+          this.pongDeadline = now + timeout;
+          this.log.debug("heartbeat timer jump — probing socket before timeout", { elapsedMs: elapsed });
+          sendHeartbeatPing();
+          return;
+        }
         try { this.opts.onTelemetry?.({ kind: "pong_timeout" }); } catch {}
         this.log.warn("heartbeat pong timeout — forcing reconnect");
         if (socket.terminate) socket.terminate();
         else socket.close();
         return;
       }
-      this.log.debug("heartbeat ping");
-      socket.ping?.();
+      sendHeartbeatPing();
     }, interval);
     this.pingTimer.unref?.();
   }

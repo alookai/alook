@@ -22,6 +22,13 @@ import {
 } from "./daemon-types.js";
 
 const RECOVERY_TTL_MS = 15 * 60_000;
+const MARKED_RECONNECT_MIN_DISCONNECT_MS = 2 * 60_000;
+const MARKED_RECONNECT_COOLDOWN_MS = 30 * 60_000;
+
+interface RestoreLocalWorkOptions {
+  readonly isInitialConnect?: boolean;
+  readonly disconnectedDurationMs?: number;
+}
 
 const interruptedTurn = z.object({
   agentId: z.string().min(1),
@@ -39,6 +46,7 @@ export interface DaemonRecoveryDeps {
   isStopping: () => boolean;
   getManager: () => AgentProcessManager | null;
   getLocalClones?: () => LocalCloneRuntime | null;
+  now?: () => number;
   cancelFollowHydrationRetry: () => void;
   getFollowMutationGeneration: () => number;
   fetchBotFollowsHttp: () => Promise<
@@ -58,7 +66,7 @@ export interface DaemonRecoveryController {
     message: AgentMsg,
     kind?: "default" | "interrupted_turn" | "marked_reconnect",
   ) => Promise<boolean>;
-  restoreLocalWork: () => Promise<void>;
+  restoreLocalWork: (options?: RestoreLocalWorkOptions) => Promise<void>;
   resyncPendingDiagnostics: () => Promise<void>;
   clearInterruptedTurnBestEffort: (agentId: string) => void;
   snapshotInterruptedTurnsForShutdown: (manager: AgentProcessManager) => void;
@@ -71,6 +79,9 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
   const localMessageEpochs = new Map<string, number>();
   const serverWakeEpochs = new Map<string, number>();
   const inFlightMarkedRecovery = new Set<string>();
+  const lastMarkedReconnectAt = new Map<string, number>();
+  const now = deps.now ?? Date.now;
+  let pendingMarkedReconnect = false;
   let restoreEpoch = 0;
 
   if (recoveryPath) {
@@ -113,6 +124,8 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     const manager = deps.getManager();
     if (deps.isStopping() || !botSync.hasBot(agentId) || !manager) return false;
     if (kind === "marked_reconnect") {
+      const lastSentAt = lastMarkedReconnectAt.get(agentId);
+      if (lastSentAt !== undefined && now() - lastSentAt < MARKED_RECONNECT_COOLDOWN_MS) return false;
       if (inFlightMarkedRecovery.has(agentId) || isEffectivelyBusy(agentId, manager.snapshot().agents[agentId])) return false;
       inFlightMarkedRecovery.add(agentId);
     }
@@ -140,7 +153,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
           return false;
         }
         const record = interruptedTurns.find((item) => item.agentId === agentId);
-        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) {
+        if (!record || now() - record.interruptedAt >= RECOVERY_TTL_MS) {
           clearInterruptedTurn(agentId);
           return false;
         }
@@ -155,7 +168,9 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         randomUUID(),
         "Bot runtime unavailable for local recovery",
       );
-      return deliverToRegisteredAgent(manager, agentId, message);
+      const delivered = deliverToRegisteredAgent(manager, agentId, message);
+      if (kind === "marked_reconnect" && delivered) lastMarkedReconnectAt.set(agentId, now());
+      return delivered;
     } finally {
       if (kind === "marked_reconnect") inFlightMarkedRecovery.delete(agentId);
     }
@@ -206,7 +221,14 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     }
   }
 
-  async function restoreLocalWork(): Promise<void> {
+  async function restoreLocalWork(options?: RestoreLocalWorkOptions): Promise<void> {
+    if (
+      options === undefined
+      || options.isInitialConnect === true
+      || (options.disconnectedDurationMs ?? 0) >= MARKED_RECONNECT_MIN_DISCONNECT_MS
+    ) {
+      pendingMarkedReconnect = true;
+    }
     const myRestoreEpoch = ++restoreEpoch;
     deps.cancelFollowHydrationRetry();
     const startLocalEpochs = new Map(localMessageEpochs);
@@ -229,24 +251,26 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
     }
     const manager = deps.getManager();
     if (!manager) return;
+    const allowMarkedReconnect = pendingMarkedReconnect;
+    pendingMarkedReconnect = false;
     const interruptedByAgent = new Map<string, z.infer<typeof interruptedTurn>[]>();
     for (const record of [...interruptedTurns]) {
       const list = interruptedByAgent.get(record.agentId);
       if (list) list.push(record);
       else interruptedByAgent.set(record.agentId, [record]);
     }
-    const markedSet = new Set(resync.markedBotIds);
+    const markedSet = allowMarkedReconnect ? new Set(resync.markedBotIds) : new Set<string>();
     const agentIds = [...new Set([...interruptedByAgent.keys(), ...markedSet])];
     if (agentIds.length === 0) return;
 
-    const markedNow = Date.now();
+    const markedNow = now();
     const recoverAgent = async (agentId: string) => {
       let wasRecovered = false;
       const records = interruptedByAgent.get(agentId);
       if (records) {
         for (const record of records) {
           if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
-          const age = Date.now() - record.interruptedAt;
+          const age = now() - record.interruptedAt;
           if (
             age < 0
             || age >= RECOVERY_TTL_MS
@@ -316,7 +340,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         saved.set(agent.agentId, {
           agentId: agent.agentId,
           sessionId: agent.sessionId,
-          interruptedAt: Date.now(),
+          interruptedAt: now(),
         });
       }
       interruptedTurns = [...saved.values()];

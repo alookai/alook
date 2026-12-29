@@ -67,7 +67,7 @@ function makeWsHandlersHarness(
   } = {},
 ) {
   const commandHandlers: Array<(cmd: unknown) => unknown> = [];
-  const openHooks: Array<() => void> = [];
+  const openHooks: Array<(info?: unknown) => void> = [];
   const closeHooks: Array<() => void> = [];
   const reportMachineTunnelRes = vi.fn();
   const log = makeLog();
@@ -78,7 +78,7 @@ function makeWsHandlersHarness(
     channel: {
       onCommand: (fn: (cmd: unknown) => unknown) => commandHandlers.push(fn),
       onWakeDesiredAdvance: vi.fn(),
-      onOpen: (fn: () => void) => openHooks.push(fn),
+      onOpen: (fn: (info?: unknown) => void) => openHooks.push(fn),
       onClose: (fn: () => void) => closeHooks.push(fn),
       reportMachineTunnelRes,
       ...channelOverrides,
@@ -1104,6 +1104,31 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     h.fire({ type: "agent:stop", agentId: "bot-live" });
     expect(watchdogClear).toHaveBeenCalledExactlyOnceWith("bot-live");
     expect(onBotRemoved).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards ControlChannelOpenInfo to recovery.restoreLocalWork and logs on rejection", async () => {
+    const restoreLocalWork = vi.fn().mockRejectedValueOnce(new Error("restore boom"));
+    const openHooks: Array<(info: unknown) => void> = [];
+    const h = makeWsHandlersHarness({
+      channel: {
+        onOpen: (fn: (info: unknown) => void) => openHooks.push(fn),
+      },
+      recovery: {
+        restoreLocalWork,
+        resyncPendingDiagnostics: async () => {},
+        bumpServerWakeEpoch: vi.fn(),
+        bumpLocalMessageEpoch: vi.fn(),
+        clearInterruptedTurnBestEffort: vi.fn(),
+      } as never,
+    });
+    const openInfo = { isInitialConnect: false, disconnectedDurationMs: 125_000 };
+    for (const hook of openHooks) hook(openInfo);
+    await vi.waitFor(() => {
+      expect(h.log.warn).toHaveBeenCalledWith("local work restore failed", {
+        error: "Error: restore boom",
+      });
+    });
+    expect(restoreLocalWork).toHaveBeenCalledExactlyOnceWith(openInfo);
   });
 
   it("A2-P1-2 R3: idle & locallyStopped cleanup for removed bot clears scheduler/router with 0 WS frames", () => {

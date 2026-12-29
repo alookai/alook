@@ -357,7 +357,10 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
           : Promise.resolve(null),
         canPrefilterMarks
           ? withD1Retry(
-              () => queries.communityMessageMark.listUserIdsWithAnyMarks(db, botIds),
+              () =>
+                queries.communityMessageMark.listUserIdsWithAnyMarks(db, botIds, {
+                  actionableOnly: true,
+                }),
               { route: "community/daemon/resync-wakes:mark-prefilter" },
             ).catch(() => null)
           : Promise.resolve(null),
@@ -467,6 +470,7 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
                 botId: bot.id,
                 anchorChannelIds: anchorScopeByBot.get(bot.id)!.anchorChannelIds,
               })),
+              { actionableOnly: true },
             ),
           { route: "community/daemon/resync-wakes:batch-count-marks" },
         )
@@ -490,6 +494,7 @@ export const daemonDiagnosticsAndImRoutes = new Hono<AppEnv>()
             () =>
               queries.communityMessageMark.countMarksForUser(db, bot.id, {
                 visibleAnchorChannelIds: anchorScope.anchorChannelIds,
+                actionableOnly: true,
               }),
             { route: "community/daemon/resync-wakes:count-marks" },
           ).catch((err: unknown) => {

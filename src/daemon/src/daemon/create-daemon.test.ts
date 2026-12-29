@@ -990,15 +990,17 @@ describe("daemon durable local work", () => {
     });
   });
 
-  it("wakes an idle in-memory marked session on WS reconnect without double-waking an active bot", async () => {
+  it("gates marked_reconnect to >=2m outages with a 30m per-bot cooldown without delaying real unread wakes or double-waking active bots", async () => {
     const starts: Array<{ id: string; text: string }> = [];
     const sends: Array<{ id: string; text: string }> = [];
     const sessions = new Map<string, DaemonFakeSession>();
     let resyncMarked: string[] = [];
+    let clockNow = 10_000;
     await withDaemon({
       machineKey: "cmk_sleep",
       workdir: ["daemon-recover-sleep-", "idle_marked", "busy_marked"],
       daemonDirMode: "state",
+      clockNow: () => clockNow,
       fetch: {
         bots: ["idle_marked", "busy_marked"].map((id) => botMeta(id)),
         runnerKey: "runner_test",
@@ -1013,21 +1015,133 @@ describe("daemon durable local work", () => {
         sessions.set(agentId, session);
         return session;
       },
-    }, async ({ ws, event }) => {
+    }, async ({ ws, sockets, event }) => {
       for (const id of ["idle_marked", "busy_marked"]) event(id, `initial ${id}`, { launchId: `init_${id}` });
       await vi.waitFor(() => expect(starts).toHaveLength(2));
       await sessions.get("idle_marked")!.fire("runtime_event", { kind: "turn_end" });
       await drainEventTasks();
 
+      // 1. Brief <2m transient WS blip must NOT trigger marked_reconnect, while real unread wakes stay immediate.
       resyncMarked = ["idle_marked", "busy_marked"];
-      ws.emit("open");
+      ws.emit("close");
+      clockNow += 30_000;
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+      sockets[1]!.emit("open");
+      await drainEventTasks();
+      expect(sends).toEqual([]);
+
+      // Real unread event still wakes immediately after brief blip.
+      sockets[1]!.emit(
+        "message",
+        makeEventFrame("idle_marked", "real unread message", { launchId: "unread_after_blip" }),
+      );
       await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(sends[0]).toEqual({ id: "idle_marked", text: expect.stringContaining("real unread message") });
+      await sessions.get("idle_marked")!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+
+      // 2. Prolonged >=2m disconnect wakes idle_marked once without double-waking busy_marked.
+      sockets[1]!.emit("close");
+      clockNow += 2 * 60_000;
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(3), { timeout: 3_000 });
+      sockets[2]!.emit("open");
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
       await drainEventTasks();
 
       expect(starts).toHaveLength(2);
-      expect(sends).toEqual([{ id: "idle_marked", text: expect.stringContaining("[System Recovery]") }]);
-      expect(sends[0].text).toContain("alook message mark list");
+      expect(sends[1]).toEqual({ id: "idle_marked", text: expect.stringContaining("[System Recovery]") });
+      expect(sends[1]!.text).toContain("alook message mark list");
+      await sessions.get("idle_marked")!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+
+      // 3. Another >=2m disconnect within the 30m per-bot cooldown is suppressed.
+      sockets[2]!.emit("close");
+      clockNow += 5 * 60_000;
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(4), { timeout: 3_000 });
+      sockets[3]!.emit("open");
+      await drainEventTasks();
+      expect(sends).toHaveLength(2);
+
+      // 4. After 30m cooldown elapses, a >=2m disconnect wakes idle_marked again.
+      sockets[3]!.emit("close");
+      clockNow += 30 * 60_000;
+      await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(5), { timeout: 3_000 });
+      sockets[4]!.emit("open");
+      await vi.waitFor(() => expect(sends).toHaveLength(3));
+      expect(sends[2]).toEqual({ id: "idle_marked", text: expect.stringContaining("[System Recovery]") });
     });
+  });
+
+  it("latches marked_reconnect across mid-warmup WS flutter so initial/prolonged recovery is not lost", async () => {
+    const starts: Array<{ id: string; text: string }> = [];
+    const sends: Array<{ id: string; text: string }> = [];
+    const sessions = new Map<string, DaemonFakeSession>();
+    let clockNow = 20_000;
+    let resyncAttempt = 0;
+    const firstResyncGate = makeGate();
+    try {
+      await withDaemon({
+        machineKey: "cmk_latch_flutter",
+        workdir: ["daemon-recover-latch-", "marked_flutter"],
+        daemonDirMode: "state",
+        clockNow: () => clockNow,
+        fetch: {
+          bots: [botMeta("marked_flutter")],
+          runnerKey: "runner_test",
+          routes: [
+            [
+              "/resync-wakes",
+              async () => {
+                resyncAttempt += 1;
+                if (resyncAttempt === 1) await firstResyncGate.promise;
+                return { attempted: 0, markedBotIds: ["marked_flutter"] };
+              },
+            ],
+          ],
+          fallback: {},
+        },
+        sessionFactory: ({ agentId }) => {
+          const session = daemonFakeSession({
+            onStart: (input) => starts.push({ id: agentId, text: input.text }),
+            onSend: (input) => sends.push({ id: agentId, text: input.text }),
+          });
+          sessions.set(agentId, session);
+          return session;
+        },
+      }, async ({ ws, sockets }) => {
+        // Initial connect is still mid-warmup (blocked on firstResyncGate).
+        await vi.waitFor(() => expect(resyncAttempt).toBe(1));
+        expect(starts).toHaveLength(0);
+
+        // Brief 5s WS flutter supersedes initial restoreLocalWork before warmup completes.
+        ws.emit("close");
+        clockNow += 5_000;
+        await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+        sockets[1]!.emit("open");
+        firstResyncGate.resolve();
+
+        // Latched initial recovery still fires once on the superseding restoreLocalWork.
+        await vi.waitFor(() => expect(starts).toHaveLength(1));
+        expect(starts[0]).toEqual({
+          id: "marked_flutter",
+          text: expect.stringContaining("[System Recovery]"),
+        });
+
+        await sessions.get("marked_flutter")!.fire("runtime_event", { kind: "turn_end" });
+        await drainEventTasks();
+
+        // Subsequent brief <2m blip after latch is consumed remains suppressed (even past 30m cooldown).
+        clockNow += 45 * 60_000;
+        sockets[1]!.emit("close");
+        clockNow += 10_000;
+        await vi.waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(3), { timeout: 3_000 });
+        sockets[2]!.emit("open");
+        await drainEventTasks();
+        expect(sends).toHaveLength(0);
+      });
+    } finally {
+      firstResyncGate.resolve();
+    }
   });
 
   it("does not double-wake a bot already recovered by interruptedTurns or a live server wake", async () => {

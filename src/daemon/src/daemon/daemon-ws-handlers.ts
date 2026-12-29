@@ -645,9 +645,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     botSync.handleBotFrame(cmd);
   });
 
-  channel.onOpen(() => {
+  channel.onOpen((openInfo) => {
     if (deps.isStopping()) return;
-    void recovery.restoreLocalWork().catch((error) => log.warn("local work restore failed", { error: String(error) }));
+    void recovery
+      .restoreLocalWork(openInfo)
+      .catch((error) => log.warn("local work restore failed", { error: String(error) }));
     void recovery.resyncPendingDiagnostics();
     clearImTriggerRetry();
     void syncImTriggers(imTriggerSyncEpoch);

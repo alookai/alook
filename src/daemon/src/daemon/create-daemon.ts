@@ -385,6 +385,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     isStopping: () => stopping,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
+    ...(opts.clockNow ? { now: opts.clockNow } : {}),
     cancelFollowHydrationRetry: followSync.cancelFollowHydrationRetry,
     getFollowMutationGeneration: followSync.getMutationGeneration,
     fetchBotFollowsHttp: () => followSync.fetchBotFollowsHttp(),
@@ -713,6 +714,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onBotAuditEventAck: ({ agentId, eventId }) =>
       timeline.acknowledgeIdleResetEvent(agentId, eventId),
     shouldBypassWakeCoordinator: isOwnerDmWake,
+    ...(opts.clockNow ? { now: opts.clockNow } : {}),
     logger: log.child("ws"),
   });
   channelRef = channel;

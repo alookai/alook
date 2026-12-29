@@ -112,6 +112,7 @@ vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
 })
 
 import { queries } from "@alook/shared/db"
+import { getPrimaryDb } from "../../services/db"
 import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { app } from "../../app"
 
@@ -944,7 +945,72 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
     expect(wakesRes.status).toBe(200)
     await expect(wakesRes.json()).resolves.toEqual({ attempted: 2, markedBotIds: ["bot_2"] })
+    expect(q.communityMessageMark.countMarksForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_2",
+      { visibleAnchorChannelIds: ["ch_1"], actionableOnly: true },
+    )
     expect(WS_EVENTS.BOT_AUDIT_EVENT).toBe("community:bot.audit_event")
+  })
+
+  it("resync-wakes passes actionableOnly: true to both mark prefilter and batched visible-mark query", async () => {
+    const env = makeEnv()
+    const realDb = { select: vi.fn() }
+    const origGetPrimaryDb = vi.mocked(getPrimaryDb).getMockImplementation()
+    vi.mocked(getPrimaryDb).mockImplementation(() => realDb as never)
+    const listUserIdsWithAnyMarks = vi.fn().mockResolvedValueOnce(new Set(["bot_2"]))
+    const listAccessVisibleAnchorScopesForUsers = vi.fn().mockResolvedValueOnce(
+      new Map([
+        ["bot_1", { anchorChannelIds: ["ch_1"] }],
+        ["bot_2", { anchorChannelIds: ["ch_1"] }],
+      ]),
+    )
+    const getLatestUnreadMessagesForAgents = vi.fn().mockResolvedValueOnce(new Map())
+    const listMarkedBotIdsWithVisibleMarks = vi.fn().mockResolvedValueOnce(new Set(["bot_2"]))
+    const loadNotificationSettingLookupsForUsers = vi.fn().mockResolvedValueOnce(new Map())
+
+    const mutableQueries = queries as unknown as Record<string, Record<string, unknown>>
+    const origPrefilter = mutableQueries.communityMessageMark!.listUserIdsWithAnyMarks
+    const origBatchResync = mutableQueries.communityBatchResync
+    const origNotif = mutableQueries.communityNotificationEligibility
+    mutableQueries.communityMessageMark!.listUserIdsWithAnyMarks = listUserIdsWithAnyMarks
+    mutableQueries.communityBatchResync = {
+      listAccessVisibleAnchorScopesForUsers,
+      getLatestUnreadMessagesForAgents,
+      listMarkedBotIdsWithVisibleMarks,
+    }
+    mutableQueries.communityNotificationEligibility = {
+      loadNotificationSettingLookupsForUsers,
+    }
+    try {
+      q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }])
+      mockResyncBotPrivateInboxForBots.mockResolvedValueOnce({
+        attempted: 0,
+        dispatched: 0,
+        blocked: 0,
+        dispatchedBotIds: [],
+      })
+      const res = await app.request(
+        "https://alook.ai/api/community/daemon/resync-wakes",
+        { method: "POST", headers: { Authorization: "Bearer cmk_token" } },
+        env,
+      )
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ attempted: 0, markedBotIds: ["bot_2"] })
+      expect(listUserIdsWithAnyMarks).toHaveBeenCalledWith(realDb, ["bot_1", "bot_2"], {
+        actionableOnly: true,
+      })
+      expect(listMarkedBotIdsWithVisibleMarks).toHaveBeenCalledWith(
+        realDb,
+        [{ botId: "bot_2", anchorChannelIds: ["ch_1"] }],
+        { actionableOnly: true },
+      )
+    } finally {
+      if (origGetPrimaryDb) vi.mocked(getPrimaryDb).mockImplementation(origGetPrimaryDb)
+      mutableQueries.communityMessageMark!.listUserIdsWithAnyMarks = origPrefilter
+      mutableQueries.communityBatchResync = origBatchResync!
+      mutableQueries.communityNotificationEligibility = origNotif!
+    }
   })
 
   it("preserves structured daemon error fields and headers when X-Alook-Community-Contract is sent", async () => {
