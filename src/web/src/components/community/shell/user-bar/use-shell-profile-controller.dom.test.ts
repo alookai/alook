@@ -1190,6 +1190,13 @@ describe("useShellProfileController", () => {
     hook.renderer.unmount()
   })
 
+  const assertMaskedProfile = (data: unknown, userId: string, kind?: "human") => {
+    expect(data).toMatchObject({
+      userId, scoped: true, mutual: 0, about: "", statusEmoji: null, statusText: null,
+      identity: kind ? { kind } : undefined,
+    })
+  }
+
   it(
     "R5-P0-3: Group DM and side-thread profile cards stay fail-closed for non-friend bots even with global bot cache",
     async () => {
@@ -1199,90 +1206,50 @@ describe("useShellProfileController", () => {
       mocks.blockedList = []
       mocks.pathname = "/c/me/grp_1"
       const hook = await renderController({ view: "dm", activeServerId: undefined })
-      await act(async () => {
-        await writeCommunityCollectionRows(
-          hook.registry,
-          "channels",
-          [
+      try {
+        await act(async () => {
+          await writeCommunityCollectionRows(hook.registry, "channels", [
             canonicalChannelRow(channelResourceFixture({
               id: "grp_1", type: "group_dm", serverId: null, name: "Crew",
             })),
             canonicalChannelRow(channelResourceFixture({
-              id: "grp_th_1",
-              type: "thread",
-              serverId: null,
-              parentChannelId: "grp_1",
-              parentMessageId: "m_1",
-              name: "Side topic",
+              id: "grp_th_1", type: "thread", serverId: null,
+              parentChannelId: "grp_1", parentMessageId: "m_1", name: "Side topic",
             })),
-          ],
-          (row) => row.id,
+          ], (row) => row.id)
+          writeCommunityProfilePatches([{
+            id: "bot_stranger", avatar: { avatar: null, avatarVersion: 0 },
+            identityAbout: {
+              name: "StealthBot", discriminator: "8888", aboutMe: "secret bot bio",
+              kind: "bot", ownerUserId: "u_alice",
+            },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+            card: { mutualServers: 2, ownerHandle: "Alice#0001", ownedByViewer: false, botRuntime: "claude" },
+          }], hook.registry)
+        })
+
+        // 1. Before friends loads (!relationshipKnown): fail-closed, identity undefined, zero /profile fetch.
+        await act(async () =>
+          hook.current.openProfile("StealthBot", { clientX: 5, clientY: 6 } as never, "8888", "bot_stranger"),
         )
-        // Seed global bot identity from another open server (hideMyBots=false).
-        writeCommunityProfilePatches([{
-          id: "bot_stranger",
-          identityAbout: {
-            name: "StealthBot",
-            discriminator: "8888",
-            aboutMe: "secret bot bio",
-            kind: "bot",
-            ownerUserId: "u_alice",
-          },
-          avatar: { avatar: null, avatarVersion: 0 },
-          status: { statusEmoji: "⚡", statusText: "Working" },
-          card: {
-            mutualServers: 2,
-            ownerHandle: "Alice#0001",
-            ownedByViewer: false,
-            botRuntime: "claude",
-          },
-        }], hook.registry)
-      })
+        assertMaskedProfile(hook.current.profile?.data, "bot_stranger")
+        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
 
-      // 1. Before friends loads (!relationshipKnown): fail-closed, identity undefined, zero /profile fetch.
-      await act(async () =>
-        hook.current.openProfile("StealthBot", { clientX: 5, clientY: 6 } as never, "8888", "bot_stranger"),
-      )
-      expect(hook.current.profile?.data).toMatchObject({
-        userId: "bot_stranger",
-        scoped: true,
-        mutual: 0,
-        about: "",
-        statusEmoji: null,
-        statusText: null,
-        identity: undefined,
-      })
-      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
+        // 2. Once friends loads and bot_stranger is NOT a friend: masked human card, zero /profile fetch.
+        mocks.friendsLoaded = true
+        await hook.rerender()
+        assertMaskedProfile(hook.current.profile?.data, "bot_stranger", "human")
+        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
 
-      // 2. Once friends loads and bot_stranger is NOT a friend: masked human card, zero /profile fetch.
-      mocks.friendsLoaded = true
-      await hook.rerender()
-      expect(hook.current.profile?.data).toMatchObject({
-        userId: "bot_stranger",
-        scoped: true,
-        mutual: 0,
-        about: "",
-        statusEmoji: null,
-        statusText: null,
-        identity: { kind: "human" },
-      })
-      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
-
-      // 3. Inside a Group DM side-thread with a blocked bot: still fail-closed human card, zero /profile fetch.
-      mocks.pathname = "/c/me/grp_th_1"
-      mocks.blockedList = [{ id: "blocked:bot_stranger", userId: "bot_stranger", name: "StealthBot" }]
-      await hook.rerender()
-      expect(hook.current.profile?.data).toMatchObject({
-        userId: "bot_stranger",
-        scoped: true,
-        mutual: 0,
-        about: "",
-        statusEmoji: null,
-        statusText: null,
-        identity: { kind: "human" },
-      })
-      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
-      hook.renderer.unmount()
+        // 3. Inside a Group DM side-thread with a blocked bot: still fail-closed human card, zero /profile fetch.
+        mocks.pathname = "/c/me/grp_th_1"
+        mocks.blockedList = [{ id: "blocked:bot_stranger", userId: "bot_stranger", name: "StealthBot" }]
+        await hook.rerender()
+        assertMaskedProfile(hook.current.profile?.data, "bot_stranger", "human")
+        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_stranger/profile"))).toBe(false)
+      } finally {
+        hook.renderer.unmount()
+      }
     },
   )
 
@@ -1294,96 +1261,174 @@ describe("useShellProfileController", () => {
       mocks.friendsList = []
       mocks.blockedList = []
       mocks.pathname = "/c/me/grp_cold_th"
-      mocks.query.mockImplementation((path: string) => {
-        if (path.includes("/bot_own_cold/profile")) {
-          return {
-            id: "bot_own_cold",
-            name: "OwnCold",
-            discriminator: "4242",
-            image: null,
-            avatarVersion: 0,
-            bannerColor: null,
-            aboutMe: "Own bio",
-            mutualServers: 1,
-            statusEmoji: null,
-            statusText: null,
-            kind: "bot",
-            runtime: "claude",
-            ownerProfile: { id: "self", handle: "Self#0001" },
-            ownedByViewer: true,
+      mocks.query.mockImplementation((path: string) =>
+        path.includes("/bot_own_cold/profile")
+          ? {
+              id: "bot_own_cold", name: "OwnCold", discriminator: "4242", image: null, avatarVersion: 0,
+              bannerColor: null, aboutMe: "Own bio", mutualServers: 1, statusEmoji: null, statusText: null,
+              kind: "bot", runtime: "claude", ownerProfile: { id: "self", handle: "Self#0001" }, ownedByViewer: true,
+            }
+          : { id: "other", kind: "bot" },
+      )
+      const hook = await renderController({ view: "dm", activeServerId: undefined })
+      try {
+        await act(async () => {
+          await writeCommunityCollectionRows(hook.registry, "channels", [
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_cold_th", type: "thread", serverId: null,
+              parentChannelId: "grp_unloaded_parent", parentMessageId: "m_1", name: "Deep link thread",
+            })),
+          ], (row) => row.id)
+          writeCommunityProfilePatches([
+            {
+              id: "bot_ext_cold", avatar: { avatar: null, avatarVersion: 0 },
+              identityAbout: {
+                name: "ExtCold", discriminator: "7777", aboutMe: "secret", kind: "bot", ownerUserId: "u_alice",
+              },
+              status: { statusEmoji: "⚡", statusText: "Working" },
+            },
+            {
+              id: "bot_own_cold", avatar: { avatar: null, avatarVersion: 0 },
+              identityAbout: { name: "OwnCold", discriminator: "4242", kind: "bot", ownerUserId: "self" },
+            },
+          ], hook.registry)
+        })
+
+        // P0-A: Non-friend bot on cold DM thread without parent channel stays fail-closed, 0 /profile fetch.
+        await act(async () =>
+          hook.current.openProfile("ExtCold", { clientX: 5, clientY: 6 } as never, "7777", "bot_ext_cold"),
+        )
+        assertMaskedProfile(hook.current.profile?.data, "bot_ext_cold")
+        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_ext_cold/profile"))).toBe(false)
+
+        // P1-A: Viewer's own bot (ownerUserId === "self", no ownedByViewer yet, friends unloaded) is NOT hidden.
+        await act(async () =>
+          hook.current.openProfile("OwnCold", { clientX: 5, clientY: 6 } as never, "4242", "bot_own_cold"),
+        )
+        await waitFor(() =>
+          expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_own_cold/profile"))).toBe(true),
+        )
+        await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
+      } finally {
+        hook.renderer.unmount()
+      }
+    },
+  )
+
+  it.each([
+    { name: "server-hide-my-bots", view: "server" as const, serverId: "s1", path: "/c/channels/s1/c1" },
+    { name: "group-dm", view: "dm" as const, serverId: undefined, path: "/c/me/grp_m" },
+    { name: "group-dm-cold-parent-thread", view: "dm" as const, serverId: undefined, path: "/c/me/grp_m_cold_th" },
+    { name: "one-to-one-dm-unfriended", view: "dm" as const, serverId: undefined, path: "/c/me/dm_unfr_m" },
+  ])(
+    "#541 Item 3 matrix ($name): zero bot leakage for hiddenBot/unfriendedBot while ownBot & friend human stay intact",
+    async ({ view, serverId, path }) => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.friendsLoaded = true
+      mocks.friendsList = [{ id: "fr_u_human", userId: "u_human", name: "RealHuman", discriminator: "3333" }]
+      mocks.blockedList = [{ id: "blocked:b_unfriended", userId: "b_unfriended", name: "UnfriendedBot" }]
+      mocks.pathname = path
+      const res = (id: string, name: string, discriminator: string, extra: Record<string, unknown> = {}) => ({
+        id, name, discriminator, image: null, avatarVersion: 0, bannerColor: null,
+        aboutMe: "", mutualServers: 0, statusEmoji: null, statusText: null, kind: "human", ...extra,
+      })
+      mocks.query.mockImplementation((reqPath: string) => {
+        if (reqPath.includes("/b_own/profile")) {
+          return res("b_own", "OwnBot", "2222", {
+            aboutMe: "own bio", mutualServers: 1, kind: "bot", runtime: "codex",
+            ownerProfile: { id: "self", handle: "Self#0001" }, ownedByViewer: true,
+          })
+        }
+        if (reqPath.includes("/u_human/profile")) {
+          return res("u_human", "RealHuman", "3333", {
+            aboutMe: "Human bio", mutualServers: 1, statusEmoji: "🏖️", statusText: "Vacation",
+          })
+        }
+        if (reqPath.includes("serverId=s1")) {
+          return res(reqPath.split("/").at(-2)?.split("?")[0] ?? "b_hidden", "Masked", "1111")
+        }
+        return res("leaked", "Leaked", "9999", {
+          aboutMe: "SECRET", mutualServers: 2, statusEmoji: "⚡", statusText: "Working",
+          kind: "bot", runtime: "claude", ownerProfile: { id: "u_alice", handle: "Alice#0001" }, ownedByViewer: false,
+        })
+      })
+
+      const hook = await renderController({ view, activeServerId: serverId })
+      try {
+        const av = { avatar: null, avatarVersion: 0 }
+        await act(async () => {
+          await writeCommunityCollectionRows(hook.registry, "channels", [
+            canonicalChannelRow(channelResourceFixture({ id: "grp_m", type: "group_dm", serverId: null, name: "M" })),
+            canonicalChannelRow(channelResourceFixture({
+              id: "grp_m_cold_th", type: "thread", serverId: null, parentChannelId: "grp_unloaded", name: "ColdTh",
+            })),
+            canonicalChannelRow(channelResourceFixture({ id: "dm_unfr_m", type: "dm", serverId: null, name: null })),
+          ], (row) => row.id)
+          writeCommunityProfilePatches([
+            {
+              id: "b_hidden", avatar: av, status: { statusEmoji: "⚡", statusText: "Working" },
+              identityAbout: {
+                name: "HiddenBot", discriminator: "1111", aboutMe: "SECRET", kind: "bot", ownerUserId: "u_alice",
+              },
+              card: { mutualServers: 2, ownerHandle: "Alice#0001", ownedByViewer: false, botRuntime: "claude" },
+            },
+            {
+              id: "b_unfriended", avatar: av, status: { statusEmoji: "⚡", statusText: "Working" },
+              identityAbout: {
+                name: "UnfriendedBot", discriminator: "4444", aboutMe: "SECRET", kind: "bot", ownerUserId: "u_bob",
+              },
+              card: { mutualServers: 1, ownerHandle: "Bob#0002", ownedByViewer: false, botRuntime: "claude" },
+            },
+            {
+              id: "b_own", avatar: av,
+              identityAbout: { name: "OwnBot", discriminator: "2222", kind: "bot", ownerUserId: "self" },
+            },
+            {
+              id: "u_human", avatar: av, status: { statusEmoji: "🏖️", statusText: "Vacation" },
+              identityAbout: { name: "RealHuman", discriminator: "3333", aboutMe: "Human bio", kind: "human" },
+            },
+          ], hook.registry)
+        })
+
+        for (const uid of ["b_hidden", "b_unfriended"]) {
+          await act(async () => hook.current.openProfile(uid, { clientX: 5, clientY: 6 } as never, undefined, uid))
+          await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("human"))
+          assertMaskedProfile(hook.current.profile?.data, uid, "human")
+          if (!serverId) {
+            expect(mocks.query.mock.calls.some(([p]) => String(p).includes(`/${uid}/profile`))).toBe(false)
           }
         }
-        return { id: "other", kind: "bot" }
-      })
-      const hook = await renderController({ view: "dm", activeServerId: undefined })
-      await act(async () => {
-        // Only the child thread row is loaded; parent Group DM channel is NOT hydrated yet!
-        await writeCommunityCollectionRows(
-          hook.registry,
-          "channels",
-          [
-            canonicalChannelRow(channelResourceFixture({
-              id: "grp_cold_th",
-              type: "thread",
-              serverId: null,
-              parentChannelId: "grp_unloaded_parent",
-              parentMessageId: "m_1",
-              name: "Deep link thread",
-            })),
-          ],
-          (row) => row.id,
+
+        await act(async () => hook.current.openProfile("OwnBot", { clientX: 5, clientY: 6 } as never, "2222", "b_own"))
+        await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
+        expect(hook.current.profile?.data).toMatchObject({
+          userId: "b_own", identity: { kind: "bot", ownedByViewer: true, runtime: "codex" },
+          ...(serverId ? { scoped: true, about: "own bio" } : {}),
+        })
+        if (!serverId) {
+          expect(hook.current.profile?.data.scoped).toBeUndefined()
+          expect(hook.registry.collections.profiles.get("b_own")?.aboutMe).toBe("own bio")
+        }
+
+        await act(async () =>
+          hook.current.openProfile("RealHuman", { clientX: 5, clientY: 6 } as never, "3333", "u_human"),
         )
-        writeCommunityProfilePatches([
-          {
-            id: "bot_ext_cold",
-            identityAbout: {
-              name: "ExtCold",
-              discriminator: "7777",
-              aboutMe: "secret",
-              kind: "bot",
-              ownerUserId: "u_alice",
-            },
-            avatar: { avatar: null, avatarVersion: 0 },
-            status: { statusEmoji: "⚡", statusText: "Working" },
-          },
-          {
-            // Seeded from GET /bots: has ownerUserId === "self" WITHOUT ownedByViewer: true!
-            id: "bot_own_cold",
-            identityAbout: {
-              name: "OwnCold",
-              discriminator: "4242",
-              kind: "bot",
-              ownerUserId: "self",
-            },
-            avatar: { avatar: null, avatarVersion: 0 },
-          },
-        ], hook.registry)
-      })
-
-      // P0-A: Non-friend bot on cold DM thread without parent channel stays fail-closed, 0 /profile fetch.
-      await act(async () =>
-        hook.current.openProfile("ExtCold", { clientX: 5, clientY: 6 } as never, "7777", "bot_ext_cold"),
-      )
-      expect(hook.current.profile?.data).toMatchObject({
-        userId: "bot_ext_cold",
-        scoped: true,
-        mutual: 0,
-        about: "",
-        statusEmoji: null,
-        statusText: null,
-        identity: undefined,
-      })
-      expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_ext_cold/profile"))).toBe(false)
-
-      // P1-A: Viewer's own bot (ownerUserId === "self", no ownedByViewer yet, friends unloaded) is NOT hidden.
-      await act(async () =>
-        hook.current.openProfile("OwnCold", { clientX: 5, clientY: 6 } as never, "4242", "bot_own_cold"),
-      )
-      await waitFor(() =>
-        expect(mocks.query.mock.calls.some(([path]) => String(path).includes("/bot_own_cold/profile"))).toBe(true),
-      )
-      await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("bot"))
-      hook.renderer.unmount()
+        await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("human"))
+        if (serverId) {
+          expect(hook.current.profile?.data).toMatchObject({
+            userId: "u_human", scoped: true, about: "Human bio", statusEmoji: "🏖️", statusText: "Vacation",
+            identity: { kind: "human" },
+          })
+        } else {
+          expect(hook.current.profile?.data.scoped).toBeUndefined()
+          expect(hook.current.profile?.data.about).toBeUndefined()
+          expect(hook.registry.collections.profiles.get("u_human")).toMatchObject({
+            aboutMe: "Human bio", statusEmoji: "🏖️", statusText: "Vacation", kind: "human",
+          })
+        }
+      } finally {
+        hook.renderer.unmount()
+      }
     },
   )
 })
