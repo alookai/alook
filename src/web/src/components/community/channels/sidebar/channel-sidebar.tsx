@@ -6,6 +6,7 @@ import type { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../../official-server-badge"
+import type { ServerBadge } from "@alook/shared/community-resources"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { createElement, Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps } from "react"
 import { Hash, Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide"
@@ -111,6 +112,7 @@ export type ChannelSidebarProps = {
   tree: ChannelTree
   serverName: string
   official?: boolean
+  badge?: ServerBadge | null
   activeChannel: string
   setActiveChannel: (id: string) => void
   noHeader?: boolean
@@ -146,7 +148,8 @@ export type ChannelSidebarProps = {
 }
 
 function ChannelSidebarContent({
-  tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings, onOpenNotifications, onLeaveServer,
+  tree, serverName, official, badge, activeChannel, setActiveChannel, noHeader,
+  onOpenSettings, onOpenNotifications, onLeaveServer,
   isAdmin = true, canInvite = true, canCreatePrivateChannel = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted, userServerNotifLevel, serverDefaultNotificationLevel,
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
@@ -575,7 +578,11 @@ function ChannelSidebarContent({
     <aside data-alook="channel-sidebar" className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col alook-rounded-inherit">
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
-          <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
+          <OfficialServerBadge
+            badge={badge}
+            official={official}
+            className="absolute left-1 top-0.5 z-1"
+          />
           <DropdownMenu disabled={!hasHeaderMenu} actionsRef={headerMenuActionsRef}>
             <DropdownMenuTrigger
               disabled={!hasHeaderMenu}

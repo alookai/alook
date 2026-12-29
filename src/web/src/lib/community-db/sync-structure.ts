@@ -39,8 +39,16 @@ export function ingestServers(
     .filter((server) => !incomingServerIds.has(server.id))
     .map((server) => server.id)
   const servers: ServerRow[] = response.servers.map((server, position) => canonicalServerRow({
-    id: server.id, position, name: server.name, discriminator: server.discriminator,
-    description: server.description, ownerId: server.ownerId, icon: server.icon, official: server.official, isOwner: server.isOwner,
+    id: server.id,
+    position,
+    name: server.name,
+    discriminator: server.discriminator,
+    description: server.description,
+    ownerId: server.ownerId,
+    icon: server.icon,
+    official: server.official,
+    badge: server.badge,
+    isOwner: server.isOwner,
     invitePolicy: server.invitePolicy,
     privateChannelCreatePolicy: server.privateChannelCreatePolicy,
     defaultNotificationLevel: server.defaultNotificationLevel,

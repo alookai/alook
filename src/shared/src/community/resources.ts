@@ -17,6 +17,17 @@ export const COMMUNITY_CONVERSATION_ANCHOR_MISSING = "conversation_anchor_missin
 export { COMMUNITY_INBOX_CONTEXT_HEADER } from "./contract"
 const storedArchivedSchema = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform((value) => value === true || value === 1)
 
+export const ServerBadgeSchema = z.enum(["official", "partner"])
+export type ServerBadge = z.infer<typeof ServerBadgeSchema>
+
+export function resolveServerBadge(input: {
+  badge?: ServerBadge | null
+  official?: boolean
+}): ServerBadge | null {
+  if (input.badge !== undefined) return input.badge
+  return input.official ? "official" : null
+}
+
 export const CommunityServerResourceSchema = z.object({
   id: z.string().min(1),
   position: z.number().int().nonnegative(),
@@ -26,6 +37,7 @@ export const CommunityServerResourceSchema = z.object({
   ownerId: z.string(),
   icon: z.string().nullable(),
   official: z.boolean(),
+  badge: ServerBadgeSchema.nullable().optional(),
   isOwner: z.boolean(),
   invitePolicy: z.enum(["everyone", "admins_only"]).optional(),
   privateChannelCreatePolicy: z.enum(["everyone", "admins_only"]).optional(),

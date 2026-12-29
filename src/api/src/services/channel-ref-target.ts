@@ -1,4 +1,16 @@
-import { canSeePrivateChannel, communityChannelResourceFromStorage, CommunityMessageRefsSchema, CommunityServerResourceSchema, extractChannelRefsFromText, isServerOwner, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResolvedChannelRef, type CommunityServerResource } from "@alook/shared"
+import {
+  canSeePrivateChannel,
+  communityChannelResourceFromStorage,
+  CommunityMessageRefsSchema,
+  CommunityServerResourceSchema,
+  extractChannelRefsFromText,
+  isServerOwner,
+  type CommunityChannelResource,
+  type CommunityMessageRefs,
+  type CommunityResolvedChannelRef,
+  type CommunityServerResource,
+  type ServerBadge,
+} from "@alook/shared"
 import { asciiNoCase, parseChannelRefDestination } from "@alook/shared/community-resources"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { serverIconUrl } from "./list-channels"
@@ -28,6 +40,7 @@ function serverResourceFromRow(
     ownerId: string
     icon: string | null
     official: boolean
+    badge?: ServerBadge | null
     role?: string | null
   },
   position: number,
@@ -41,7 +54,8 @@ function serverResourceFromRow(
     description: row.description ?? "",
     ownerId: row.ownerId,
     icon: serverIconUrl(row),
-    official: row.official,
+    official: row.badge !== undefined ? row.badge === "official" : row.official,
+    ...(row.badge !== undefined ? { badge: row.badge } : {}),
     isOwner: isServerOwner(role ?? row.role ?? "member"),
   })
 }
@@ -73,6 +87,7 @@ async function resolveChannelRefTargetsBatch(
     ownerId: string
     icon: string | null
     official: boolean
+    badge?: ServerBadge | null
     role?: string | null
   }
   type GroupSummary = {

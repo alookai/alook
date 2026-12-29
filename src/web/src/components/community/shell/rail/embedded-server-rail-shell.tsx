@@ -6,6 +6,7 @@ import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useServerRailActiveTab } from "@/hooks/community/use-server-rail-active-tab"
 import { cn } from "@/lib/utils"
+import type { ServerBadge } from "@alook/shared/community-resources"
 import { RailIndicator, ServerRailActiveTab } from "./rail-indicator"
 import { RailServerIcon } from "./rail-server-icon"
 
@@ -17,6 +18,7 @@ export interface EmbeddedRailServerItem {
   readonly initial: string
   readonly icon?: string | null
   readonly official?: boolean
+  readonly badge?: ServerBadge | null
   readonly tooltip?: string
 }
 
@@ -170,6 +172,7 @@ export function EmbeddedServerRailShell({
                                       initial: server.initial,
                                       icon: server.icon ?? undefined,
                                       official: server.official,
+                                      badge: server.badge,
                                       active: isActive,
                                       unread: false,
                                       mentions: 0,

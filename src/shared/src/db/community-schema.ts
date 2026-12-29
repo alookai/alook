@@ -12,6 +12,7 @@ import {
 import { and, desc, eq, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { AccessMode } from "../lib/community-capabilities";
+import type { ServerBadge } from "../community/resources";
 import type { ServerRailEntry } from "../community/server-rail";
 import { user } from "./schema";
 
@@ -24,6 +25,7 @@ export const communityServer = sqliteTable(
     description: text("description").default(""),
     icon: text("icon"),
     official: integer("official", { mode: "boolean" }).notNull().default(false),
+    badge: text("badge").$type<ServerBadge>(),
     ownerId: text("owner_id")
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),

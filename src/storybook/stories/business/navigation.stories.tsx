@@ -393,3 +393,134 @@ export const ChannelPermissionBadgesTechnostalgia: Story = {
 export const ChannelPermissionBadgesTechnostalgiaDark: Story = {
   render: () => <ChannelPermissionBadgesExample dark />,
 }
+
+const SERVER_BADGE_SHOWCASE = [
+  {
+    id: "badge-partner-letter",
+    name: "AI Builders",
+    initial: "A",
+    icon: null,
+    active: true,
+    unread: false,
+    mentions: 0,
+    official: false,
+    badge: "partner" as const,
+  },
+  {
+    id: "badge-official-icon",
+    name: "Alook",
+    initial: "A",
+    icon: "/alook.svg",
+    active: false,
+    unread: false,
+    mentions: 0,
+    official: true,
+    badge: "official" as const,
+  },
+  {
+    id: "badge-partner-icon",
+    name: "Cobalt Labs",
+    initial: "C",
+    icon: "/icon-192.png",
+    active: false,
+    unread: true,
+    mentions: 2,
+    official: false,
+    badge: "partner" as const,
+  },
+  {
+    id: "badge-official-letter",
+    name: "Studio",
+    initial: "S",
+    icon: null,
+    active: false,
+    unread: false,
+    mentions: 0,
+    official: true,
+    badge: "official" as const,
+  },
+  {
+    id: "badge-ordinary",
+    name: "Side Projects",
+    initial: "P",
+    icon: null,
+    active: false,
+    unread: false,
+    mentions: 0,
+    official: false,
+    badge: null,
+  },
+]
+
+const BADGE_SHOWCASE_CATEGORIES = [
+  {
+    id: "badge-cat-public",
+    name: "Public",
+    channels: [
+      { id: "badge-ch-all", name: "all", type: "text" as const, active: true, unread: false },
+      { id: "badge-ch-ship", name: "showcase", type: "forum" as const, active: false, unread: true },
+    ],
+  },
+]
+
+function ServerBadgesShowcaseExample() {
+  const [activeServerId, setActiveServerId] = useState(SERVER_BADGE_SHOWCASE[0]!.id)
+  const [channel, setChannel] = useState("badge-ch-all")
+  return (
+    <div
+      data-alook="app-shell"
+      data-slot="community-shell-root"
+      className="flex h-96 w-160 overflow-hidden bg-(--app-frame)"
+    >
+      <div data-community-rail="" className="flex min-h-0">
+        <ServerRail
+          servers={SERVER_BADGE_SHOWCASE.map((item) => ({
+            ...item,
+            active: item.id === activeServerId,
+          }))}
+          folders={[]}
+          activeServerId={activeServerId}
+          view="server"
+          bottomInset={0}
+          onHome={fn()}
+          onServer={fn()}
+          onServerNavigate={setActiveServerId}
+        />
+      </div>
+      <AppSurface className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 divide-x divide-border/60">
+          <div className="flex min-h-0 w-72 shrink-0 flex-col bg-sidebar">
+            <ChannelSidebarTreeOwner
+              scopeKey="server-badges:partner"
+              categories={BADGE_SHOWCASE_CATEGORIES}
+              serverName="AI Builders"
+              badge="partner"
+              official={false}
+              activeChannel={channel}
+              setActiveChannel={setChannel}
+              isAdmin={false}
+              currentUserId="demo-viewer"
+            />
+          </div>
+          <div className="flex min-h-0 w-72 shrink-0 flex-col bg-sidebar">
+            <ChannelSidebarTreeOwner
+              scopeKey="server-badges:official"
+              categories={BADGE_SHOWCASE_CATEGORIES}
+              serverName="Alook"
+              badge="official"
+              official
+              activeChannel={channel}
+              setActiveChannel={setChannel}
+              isAdmin={false}
+              currentUserId="demo-viewer"
+            />
+          </div>
+        </div>
+      </AppSurface>
+    </div>
+  )
+}
+
+export const ServerBadges: Story = {
+  render: () => <ServerBadgesShowcaseExample />,
+}

@@ -139,7 +139,6 @@
     "src/web/src/components/community/messages/muted-system-event.tsx": 5,
     "src/web/src/components/community/messages/share-card.tsx": 3,
     "src/web/src/components/community/messages/thread-opener.tsx": 9,
-    "src/web/src/components/community/official-server-badge.tsx": 2,
     "src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": 14,
     "src/web/src/components/community/onboarding-tiles/bot-privacy-help-gallery.tsx": 9,
     "src/web/src/components/community/onboarding-tiles/create-tile.tsx": 3,
