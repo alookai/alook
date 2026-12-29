@@ -2,7 +2,10 @@ import { createDb, queries } from "@alook/shared/db"
 import { ImCommandSchema } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
-import { fanOutStrictGatedMachineCommand } from "./machine-command-forwarding"
+import {
+  fanOutStrictGatedMachineCommand,
+  fanOutSyncMachineRpc,
+} from "./machine-command-forwarding"
 
 const IM_COMMAND_MAX_BYTES = 16 * 1024
 
@@ -20,34 +23,7 @@ export async function handleMachineIm({ request, env, url }: RouterContext): Pro
       const isEmailWaitCommand =
         payload.data.type === "email:connect" || payload.data.type === "email:approve_send"
       if (wait && (payload.data.type === "im:qr_start" || isEmailWaitCommand)) {
-        let sawUnsupported = false
-        for (const name of doNames) {
-          const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
-          const response = await stub.fetch(
-            new Request("http://internal/im?wait=1", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify(payload.data),
-            }),
-          )
-          if (!response.ok) continue
-          const result = (await response.json()) as {
-            ok?: boolean
-            code?: string
-            frame?: unknown
-          }
-          if (result.ok) {
-            return Response.json(result)
-          }
-          if (result.code === "unsupported") sawUnsupported = true
-          if (result.code === "timeout") {
-            return Response.json(result, { status: 504 })
-          }
-        }
-        return Response.json(
-          { ok: false, code: sawUnsupported ? "unsupported" : "machine_offline" },
-          { status: 409 },
-        )
+        return await fanOutSyncMachineRpc(env, doNames, "/im?wait=1", payload.data)
       }
 
       return Response.json(await fanOutStrictGatedMachineCommand(env, doNames, "/im", payload.data))

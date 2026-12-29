@@ -7,35 +7,60 @@ import {
   type LocalTriggerOperation,
   type LocalTriggerSummary,
 } from "@alook/shared"
+import * as m from "#paraglide/messages"
 import { webSdk } from "@/lib/alook-sdk"
 import { measureAnalyticsOperation } from "@/lib/analytics-foundation"
+import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 
-function extractErrorCode(error: unknown): string | undefined {
-  return error instanceof Error && error.message ? error.message : undefined
+const DOMAIN_CODE_RE = /^[A-Z][A-Z0-9_]{2,63}$/
+const IN_FLIGHT_POLL_MS = 2_000
+
+const ANALYTICS_TARGET_BY_ACTION: Record<LocalTriggerOperation["action"], string> = {
+  list: "list",
+  setEnabled: "set_enabled",
+  runNow: "run_now",
+  delete: "delete",
+}
+
+export function extractLocalTriggerErrorCode(error: unknown): string | undefined {
+  if (error instanceof ApiError) {
+    if (error.serverCode) return error.serverCode
+    if (error.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
+    if (error.status === 429) return "RATE_LIMITED"
+    if (DOMAIN_CODE_RE.test(error.message)) return error.message
+    return undefined
+  }
+  if (typeof error === "object" && error !== null) {
+    const rec = error as { serverCode?: unknown; kind?: unknown; status?: unknown; message?: unknown }
+    if (typeof rec.serverCode === "string" && rec.serverCode) return rec.serverCode
+    if (rec.kind === "timeout") return "LOCAL_TRIGGERS_TIMEOUT"
+    if (rec.status === 429) return "RATE_LIMITED"
+    if (typeof rec.message === "string" && DOMAIN_CODE_RE.test(rec.message)) return rec.message
+  }
+  return undefined
 }
 
 function formatLocalTriggersError(
   action: LocalTriggerOperation["action"],
   code: string | undefined,
 ): string {
-  if (code === "UPGRADE_REQUIRED") {
-    return "Update Alook on this machine to view local triggers."
-  }
-  if (code === "MACHINE_OFFLINE") {
-    return "Machine is offline. Reconnect to view local triggers."
-  }
-  if (code === "LOCAL_TRIGGERS_TIMEOUT") {
-    return "Your computer took too long to respond. Reload to try again."
-  }
-  if (code === "TRIGGER_NOT_FOUND") {
-    return "This trigger was removed. Reload to refresh the list."
-  }
+  if (code === "UPGRADE_REQUIRED") return m.community_bots_local_triggers_error_upgrade()
+  if (code === "MACHINE_OFFLINE") return m.community_bots_local_triggers_error_offline()
+  if (code === "LOCAL_TRIGGERS_TIMEOUT") return m.community_bots_local_triggers_error_timeout()
+  if (code === "TRIGGER_NOT_FOUND") return m.community_bots_local_triggers_error_not_found()
+  if (code === "RATE_LIMITED") return m.auth_error_rate_limited()
   return action === "list"
-    ? "Could not load local triggers. Reload to try again."
-    : "Could not confirm the change. Reload to refresh the list."
+    ? m.community_bots_local_triggers_error_load()
+    : m.community_bots_local_triggers_error_mutate()
+}
+
+export function analyticsTargetForLocalTriggerAction(
+  action: LocalTriggerOperation["action"],
+): string {
+  return ANALYTICS_TARGET_BY_ACTION[action]
 }
 
 export function useBotLocalTriggers(botId: string, machineId: string, online: boolean) {
@@ -44,6 +69,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
   const source = useCommunityViewSource(`local-triggers:${machineId}:${botId}`, online)
   const key = useMemo(() => communityKeys.botLocalTriggers(machineId, botId), [machineId, botId])
   const [mutationError, setMutationError] = useState<string | undefined>(undefined)
+  const [mutationErrorCode, setMutationErrorCode] = useState<string | undefined>(undefined)
 
   const query = useQuery<LocalTriggerSummary[]>({
     queryKey: key,
@@ -51,6 +77,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: (q) => (q.state.data?.some((t) => t.inFlight) ? IN_FLIGHT_POLL_MS : false),
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()
@@ -61,10 +88,12 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
             (options) => webSdk.bots.runLocalTriggersOperation(botId, { action: "list" }, options),
             { signal: AbortSignal.any([signal, view.signal]), assertActive: view },
           ),
-        { surface: "privacy" },
+        {
+          surface: "privacy",
+          errorCode: (err) => extractLocalTriggerErrorCode(err)?.toLowerCase(),
+        },
       )
       view()
-      setMutationError(undefined)
       return LocalTriggersResponseSchema.parse(raw).triggers
     },
   })
@@ -82,32 +111,44 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
             (options) => webSdk.bots.runLocalTriggersOperation(botId, operation, options),
             { signal: view.signal, assertActive: view },
           ),
-        { surface: "privacy", target: operation.action },
+        {
+          surface: "privacy",
+          target: analyticsTargetForLocalTriggerAction(operation.action),
+          errorCode: (err) => extractLocalTriggerErrorCode(err)?.toLowerCase(),
+        },
       )
       view()
-      return LocalTriggersResponseSchema.parse(raw).triggers
+      const triggers = LocalTriggersResponseSchema.parse(raw).triggers
+      await client.cancelQueries({ queryKey: key, exact: true })
+      client.setQueryData<LocalTriggerSummary[]>(key, triggers)
+      return triggers
     },
     onMutate: () => {
       setMutationError(undefined)
-    },
-    onSuccess: (triggers) => {
-      client.setQueryData<LocalTriggerSummary[]>(key, triggers)
+      setMutationErrorCode(undefined)
     },
     onError: (err, operation) => {
-      const code = extractErrorCode(err)
+      const code = extractLocalTriggerErrorCode(err)
       if (code === "TRIGGER_NOT_FOUND") {
         void client.invalidateQueries({ queryKey: key, exact: true }).catch(() => undefined)
       }
+      setMutationErrorCode(code)
       setMutationError(formatLocalTriggersError(operation.action, code))
     },
   })
 
-  const queryErrorCode = query.isError ? extractErrorCode(query.error) : undefined
-  const machineOffline = !online || queryErrorCode === "MACHINE_OFFLINE"
+  const queryErrorCode = query.isError ? extractLocalTriggerErrorCode(query.error) : undefined
+  const activeUnavailableCode =
+    mutationErrorCode === "UPGRADE_REQUIRED" || mutationErrorCode === "MACHINE_OFFLINE"
+      ? mutationErrorCode
+      : queryErrorCode === "UPGRADE_REQUIRED" || queryErrorCode === "MACHINE_OFFLINE"
+        ? queryErrorCode
+        : undefined
+  const machineOffline = !online || activeUnavailableCode === "MACHINE_OFFLINE"
   const unavailable = !online
-    ? "Machine is offline. Reconnect to view local triggers."
-    : queryErrorCode === "UPGRADE_REQUIRED" || queryErrorCode === "MACHINE_OFFLINE"
-      ? formatLocalTriggersError("list", queryErrorCode)
+    ? m.community_bots_local_triggers_error_offline()
+    : activeUnavailableCode
+      ? formatLocalTriggersError("list", activeUnavailableCode)
       : undefined
   const error = unavailable
     ? undefined
@@ -116,6 +157,7 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
   const reload = useCallback(async (): Promise<boolean> => {
     if (!online) return false
     setMutationError(undefined)
+    setMutationErrorCode(undefined)
     const res = await query.refetch()
     return !res.isError
   }, [online, query])

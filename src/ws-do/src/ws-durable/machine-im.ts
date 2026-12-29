@@ -18,6 +18,11 @@ import {
   type ImStatusFrame,
 } from "@alook/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
+import {
+  resolveMachineRpcWaiter,
+  waitForMachineRpcFrame,
+  type PendingRpcWaiter,
+} from "./machine-rpc-waiter"
 import { notifyUserDO } from "./presence-typing"
 
 const IM_QR_CACHE_PREFIX = "im-qr:"
@@ -44,8 +49,8 @@ interface PendingWaiter<T> {
 }
 
 const pendingQrWaiters = new Map<string, PendingWaiter<ImStatusFrame>>()
-const pendingEmailConnectWaiters = new Map<string, PendingWaiter<EmailConnectResultFrame>>()
-const pendingEmailApproveWaiters = new Map<string, PendingWaiter<EmailApproveSendResultFrame>>()
+const pendingEmailConnectWaiters = new Map<string, PendingRpcWaiter<EmailConnectResultFrame>>()
+const pendingEmailApproveWaiters = new Map<string, PendingRpcWaiter<EmailApproveSendResultFrame>>()
 
 const EMAIL_CONNECT_ERROR_MESSAGES: Record<EmailConnectErrorCode, string> = {
   invalid_credentials: "Gmail rejected the email address or App Password.",
@@ -68,35 +73,6 @@ const EMAIL_APPROVE_ERROR_MESSAGES: Record<EmailApproveSendErrorCode, string> = 
   timeout: "Timed out waiting for this computer to process the approval.",
   send_failed: "Couldn't send this email from this computer.",
   invalid_request: "Invalid email approval decision request.",
-}
-
-async function waitForInMemoryFrame<T>(
-  waiters: Map<string, PendingWaiter<T>>,
-  key: string,
-  dispatch: () => { sent: number; unsupported: number },
-): Promise<{ ok: true; frame: T } | { ok: false; code: "machine_offline" | "unsupported" | "timeout" }> {
-  let resolveWaiter!: (frame: T | null) => void
-  const promise = new Promise<T | null>((resolve) => { resolveWaiter = resolve })
-  const timer = setTimeout(() => {
-    waiters.delete(key)
-    resolveWaiter(null)
-  }, EMAIL_CONNECT_WAIT_TIMEOUT_MS)
-  waiters.set(key, {
-    resolve: (frame) => {
-      clearTimeout(timer)
-      waiters.delete(key)
-      resolveWaiter(frame)
-    },
-    timer,
-  })
-  const receipt = dispatch()
-  if (receipt.sent === 0) {
-    clearTimeout(timer)
-    waiters.delete(key)
-    return { ok: false, code: receipt.unsupported > 0 ? "unsupported" : "machine_offline" }
-  }
-  const frame = await promise
-  return frame ? { ok: true, frame } : { ok: false, code: "timeout" }
 }
 
 function imQrCacheKey(triggerId: string): string {
@@ -308,10 +284,11 @@ export function waitForEmailConnect(
   command: EmailConnectCommand,
   dispatch: () => { sent: number; unsupported: number },
 ) {
-  return waitForInMemoryFrame(
+  return waitForMachineRpcFrame(
     pendingEmailConnectWaiters,
     `${command.botId}:${command.triggerId}:${command.requestId}`,
     dispatch,
+    EMAIL_CONNECT_WAIT_TIMEOUT_MS,
   )
 }
 
@@ -341,8 +318,11 @@ export async function handleEmailConnectResultFrame(
       daemonLastError: safeError,
       nowMs: Date.now(),
     })
-    const waiter = pendingEmailConnectWaiters.get(`${input.data.botId}:${input.data.triggerId}:${input.data.requestId}`)
-    waiter?.resolve(input.data.ok ? input.data : { ...input.data, error: safeError! })
+    resolveMachineRpcWaiter(
+      pendingEmailConnectWaiters,
+      `${input.data.botId}:${input.data.triggerId}:${input.data.requestId}`,
+      input.data.ok ? input.data : { ...input.data, error: safeError! },
+    )
   } catch {
     context.log.warn("email connect result frame unavailable", { machineId: identity.machineId })
   }
@@ -353,10 +333,11 @@ export function waitForEmailApproveSend(
   command: EmailApproveSendCommand,
   dispatch: () => { sent: number; unsupported: number },
 ) {
-  return waitForInMemoryFrame(
+  return waitForMachineRpcFrame(
     pendingEmailApproveWaiters,
     `${command.botId}:${command.approvalId}:${command.requestId}`,
     dispatch,
+    EMAIL_CONNECT_WAIT_TIMEOUT_MS,
   )
 }
 
@@ -376,8 +357,9 @@ export async function handleEmailApproveSendResultFrame(
     if (bot?.machineId !== identity.machineId) return true
     const epoch = await queries.communityMachineSession.transitionMachineSessionEpoch(db, { type: "renew", epoch: identity })
     if (epoch.type === "stale_epoch") return true
-    const waiter = pendingEmailApproveWaiters.get(`${input.data.botId}:${input.data.approvalId}:${input.data.requestId}`)
-    waiter?.resolve(
+    resolveMachineRpcWaiter(
+      pendingEmailApproveWaiters,
+      `${input.data.botId}:${input.data.approvalId}:${input.data.requestId}`,
       input.data.ok
         ? input.data
         : { ...input.data, error: EMAIL_APPROVE_ERROR_MESSAGES[input.data.code] },

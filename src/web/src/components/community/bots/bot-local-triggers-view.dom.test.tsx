@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LocalTriggerSummary } from "@alook/shared"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
-import { formatLocalTriggerInterval } from "./bot-local-triggers-list"
+import { formatLocalTriggerInterval } from "./bot-local-triggers-format"
 import { BotLocalTriggersView } from "./bot-local-triggers-view"
 
 const mocks = vi.hoisted(() => ({

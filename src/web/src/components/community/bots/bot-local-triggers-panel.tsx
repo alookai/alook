@@ -6,6 +6,7 @@ import { Activity, ArrowRight, Bot, Monitor } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { cn } from "@/lib/utils"
 import { BotPrivacyPanelShell, type PrivacyBotOption } from "./bot-privacy-panel-shell"
 
 function LocalTriggersInfoPopover() {
@@ -16,7 +17,10 @@ function LocalTriggersInfoPopover() {
         delay={150}
         render={<Button variant="ghost" size="sm" type="button" />}
         data-testid="local-triggers-info-trigger"
-        className="max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 sm:h-7"
+        className={cn(
+          "max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground",
+          "hover:text-foreground sm:min-h-7 sm:h-7",
+        )}
       >
         <Monitor aria-hidden="true" className="size-3.5 shrink-0" />
         {m.community_bots_local_triggers_info_local_only()}

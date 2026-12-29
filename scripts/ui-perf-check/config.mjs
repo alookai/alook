@@ -29,6 +29,7 @@ export const ALL_DECLARED_SURFACES = [
   'member_sidebar',
   'member_profile_card',
   'home_module_routes',
+  'local_triggers_info_popover',
   'mobile_viewport',
 ]
 
@@ -317,6 +318,7 @@ export const alookConfig = defineUiPerfCheckConfig({
       'forum_channel_switch_and_scroll',
       'docs_sheet_open_50kb',
       'home_module_routes',
+      'local_triggers_info_popover',
       'mobile_viewport_navigation',
       'mobile_inbox_drawer_open',
     ],

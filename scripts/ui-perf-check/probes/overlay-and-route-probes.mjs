@@ -906,14 +906,7 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
   }
 
-  const exerciseLocalTriggersPopover = async () => {
-    const tab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
-    if ((await tab.count()) === 0) return
-    await tab.click()
-    await settleFramesFn(page, 2)
-    const trigger = page.locator('[data-testid="local-triggers-info-trigger"]:visible').first()
-    if ((await trigger.count()) === 0) return
-    const popover = page.locator('[data-testid="local-triggers-info-popover"]').first()
+  const toggleLocalTriggersPopover = async (trigger, popover) => {
     await trigger.click()
     if (typeof popover.waitFor === 'function') {
       await popover.waitFor({ state: 'visible', timeout: 8000 })
@@ -939,9 +932,6 @@ export async function runHomeModuleRoutesProbe({
     if (href === '/c/me/machines') {
       await exerciseMachineHelpGallery()
     }
-    if (href === '/c/me/privacy') {
-      await exerciseLocalTriggersPopover()
-    }
   }
 
   for (const item of presentLinks) {
@@ -955,4 +945,25 @@ export async function runHomeModuleRoutesProbe({
     }
   })
   scenarioTraces.push(analysis)
+
+  const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
+  if ((await triggersTab.count()) > 0) {
+    await triggersTab.click()
+    await settleFramesFn(page, 2)
+    const trigger = page.locator('[data-testid="local-triggers-info-trigger"]:visible').first()
+    if ((await trigger.count()) > 0) {
+      const popover = page.locator('[data-testid="local-triggers-info-popover"]').first()
+      await toggleLocalTriggersPopover(trigger, popover)
+      coveredSurfaces.add('local_triggers_info_popover')
+      const { analysis: popoverAnalysis } = await withCdpTraceFn(
+        cdp,
+        page,
+        'local_triggers_info_popover',
+        async () => {
+          await toggleLocalTriggersPopover(trigger, popover)
+        },
+      )
+      scenarioTraces.push(popoverAnalysis)
+    }
+  }
 }

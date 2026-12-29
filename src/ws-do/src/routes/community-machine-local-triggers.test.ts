@@ -69,6 +69,11 @@ describe("local triggers control routing", () => {
     expect(timedOut.status).toBe(504)
     expect(await timedOut.json()).toEqual({ ok: false, code: "timeout" })
 
+    doMock.stubFetch.mockResolvedValueOnce(new Response("boom", { status: 500 }))
+    const doError = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
+    expect(doError.status).toBe(503)
+    expect(await doError.json()).toEqual({ ok: false, code: "unavailable" })
+
     mocks.getActiveDoNamesForMachine.mockRejectedValueOnce(new Error("db down"))
     const unavailable = await (await loadRouter()).fetch(makeRequest(), { ...env, DB: {} as D1Database })
     expect(unavailable.status).toBe(503)

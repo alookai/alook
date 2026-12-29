@@ -8,7 +8,14 @@ import {
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
+const mocks = vi.hoisted(() => ({
+  checkRateLimit: vi.fn(async (..._args: unknown[]) => ({ allowed: true, retryAfterSec: 0 })),
+}))
+
 vi.mock("../../services/db", () => makeMockDbServices())
+vi.mock("../../services/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => mocks.checkRateLimit(...args),
+}))
 
 const q = vi.hoisted(() => ({
   session: {
@@ -56,6 +63,7 @@ const READY_WAKE_CTX = {
 describe("community bots session, pii, and diagnostics routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSec: 0 })
     q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
@@ -132,6 +140,15 @@ describe("community bots session, pii, and diagnostics routes", () => {
       body: { operation: { action: "delete", triggerId: "bad" } },
     })
     expect(badBody.status).toBe(400)
+
+    mocks.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
+    const rateLimited = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+      headers: { Origin: "https://alook.ai" },
+      body: { operation: { action: "list" } },
+    })
+    expect(rateLimited.status).toBe(429)
+    expect(rateLimited.headers.get("Retry-After")).toBe("42")
+    await expect(rateLimited.json()).resolves.toMatchObject({ error: { message: "RATE_LIMITED" } })
 
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     const missingBot = await req.human("POST", "/api/community/bots/bot-1/local-triggers", {

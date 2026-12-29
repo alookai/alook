@@ -127,7 +127,7 @@ export interface RegisterDaemonWsHandlersDeps {
   runtimeUpdater?: Pick<RuntimeUpdater, "handleCommand">;
   accountsService?: Pick<MachineAccountsService, "handleManage" | "buildSnapshot" | "shouldPushInitialSnapshot">;
   localPiiStore: PiiStore;
-  localTriggers?: Pick<LocalTriggerManager, "status" | "start" | "stop" | "delete">;
+  localTriggers?: Pick<LocalTriggerManager, "status" | "start" | "stop" | "runNow" | "delete">;
   inboxAckBeacons: InboxAckBeaconStore;
   selfMachineId?: string;
   e2eeKey?: MachineE2eeKeyPair;
@@ -174,14 +174,30 @@ function isRuntimeConfigChange(
   );
 }
 
+function clampText(value: string, max: number): string {
+  return value.length > max ? value.slice(0, max) : value;
+}
+
+function sanitizeLocalTriggerSummary(
+  trigger: Extract<LocalTriggerRpcResult, { status: "complete" }>["triggers"][number],
+) {
+  return {
+    ...trigger,
+    name: clampText(trigger.name, 80),
+    ...(trigger.description !== undefined ? { description: clampText(trigger.description, 400) } : {}),
+    lastError: trigger.lastError !== null ? clampText(scrubAuditSecrets(trigger.lastError), 1_024) : null,
+    lastSummary: trigger.lastSummary !== null ? clampText(scrubAuditSecrets(trigger.lastSummary), 1_024) : null,
+  };
+}
+
 async function executeLocalTriggersOperation(
-  localTriggers: Pick<LocalTriggerManager, "status" | "start" | "stop" | "delete">,
+  localTriggers: Pick<LocalTriggerManager, "status" | "start" | "stop" | "runNow" | "delete">,
   botId: string,
   operation: LocalTriggerOperation,
 ): Promise<LocalTriggerRpcResult> {
   const listNow = () => {
     const snap = localTriggers.status(botId);
-    return "triggers" in snap ? snap.triggers : [];
+    return ("triggers" in snap ? snap.triggers : []).map(sanitizeLocalTriggerSummary);
   };
   try {
     switch (operation.action) {
@@ -195,7 +211,7 @@ async function executeLocalTriggersOperation(
         }
         return { status: "complete", triggers: listNow() };
       case "runNow":
-        localTriggers.start(botId, operation.triggerId, { immediate: true });
+        localTriggers.runNow(botId, operation.triggerId);
         return { status: "complete", triggers: listNow() };
       case "delete":
         await localTriggers.delete(botId, operation.triggerId);

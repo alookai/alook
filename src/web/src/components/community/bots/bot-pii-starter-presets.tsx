@@ -1,10 +1,9 @@
 "use client"
 
-import { ChevronRight, CreditCard, KeyRound, LockKeyhole, Mail, Shield } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
-import { SURFACE_TONAL_CLASS } from "@/components/ui/surface"
+import { CreditCard, KeyRound, LockKeyhole, Mail, Shield } from "@/components/icons/lucide"
+import { PrivacyStarterPresets, type PrivacyStarterPreset } from "./bot-privacy-panel-shell"
 
-const PII_STARTER_PRESETS = [
+const PII_STARTER_PRESETS: readonly PrivacyStarterPreset[] = [
   {
     id: "phone-email",
     title: "Phone & email",
@@ -41,7 +40,7 @@ const PII_STARTER_PRESETS = [
       "Add a privacy filter that blocks passwords and private security keys before anything leaves my computer. "
       + "Let me know once it's turned on.",
   },
-] as const
+]
 
 export function BotPiiStarterPresets({
   botName,
@@ -53,46 +52,15 @@ export function BotPiiStarterPresets({
   onSelectPreset?: (prompt: string) => void
 }) {
   return (
-    <div data-slot="pii-starter-presets" className="flex flex-col gap-4">
-      <div className={`flex items-start gap-3 ${SURFACE_TONAL_CLASS} p-4`}>
-        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
-          <Shield aria-hidden="true" className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1 space-y-1">
-          <p className="text-sm font-medium text-foreground">No filters yet</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            Pick a starter preset to ask {botName} to block sensitive info on your computer.
-          </p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {PII_STARTER_PRESETS.map((preset) => {
-          const Icon = preset.icon
-          return (
-            <Button
-              key={preset.id}
-              type="button"
-              variant="ghost"
-              disabled={disabled || !onSelectPreset}
-              data-testid={`pii-preset-${preset.id}`}
-              onClick={() => onSelectPreset?.(preset.prompt)}
-              className="h-auto min-h-11 w-full items-start justify-start gap-3 rounded-xl bg-muted/25 p-3 text-left font-normal whitespace-normal hover:bg-accent/50"
-            >
-              <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-                <Icon aria-hidden="true" className="size-3.5" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-foreground">{preset.title}</span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
-                  {preset.description}
-                </span>
-              </span>
-              <ChevronRight aria-hidden="true" className="mt-1 size-4 shrink-0 text-muted-foreground" />
-            </Button>
-          )
-        })}
-      </div>
-    </div>
+    <PrivacyStarterPresets
+      slot="pii-starter-presets"
+      icon={Shield}
+      title="No filters yet"
+      description={`Pick a starter preset to ask ${botName} to block sensitive info on your computer.`}
+      presets={PII_STARTER_PRESETS}
+      testIdPrefix="pii-preset"
+      disabled={disabled}
+      onSelectPreset={onSelectPreset}
+    />
   )
 }

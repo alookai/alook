@@ -280,11 +280,18 @@ export class LocalTriggerManager {
     this.safePersistAgent(agentId, r.id);
   }
 
-  private finishErr(agentId: string, r: LocalTriggerRecord, slot: Slot, kind: "timeout" | "error", error: string) {
+  private finishErr(
+    agentId: string,
+    r: LocalTriggerRecord,
+    slot: Slot,
+    kind: "timeout" | "error",
+    error: string,
+    oneShot = false,
+  ) {
     r.consecutiveFailures += 1;
     r.lastError = error;
     r.lastSummary = null;
-    if (r.consecutiveFailures >= this.maxFailures()) {
+    if (!oneShot && r.consecutiveFailures >= this.maxFailures()) {
       r.lastStatus = "paused_failures";
       r.enabled = false;
       r.nextDueAt = null;
@@ -300,11 +307,17 @@ export class LocalTriggerManager {
     this.safePersistAgent(agentId, r.id);
   }
 
-  async runScheduledTick(agentId: string, triggerId: string, expectedGeneration?: number): Promise<void> {
+  async runScheduledTick(
+    agentId: string,
+    triggerId: string,
+    expectedGeneration?: number,
+    opts?: { oneShot?: boolean },
+  ): Promise<void> {
+    const oneShot = opts?.oneShot === true;
     if (this.stopping) return;
     const record = this.ensureLoaded(agentId).get(triggerId);
     const slot = this.slots.get(this.slotKey(agentId, triggerId));
-    if (!record || !slot?.running) return;
+    if (!record || !slot || (!oneShot && !slot.running)) return;
     if (expectedGeneration !== undefined && slot.generation !== expectedGeneration) return;
     const token = slot.generation;
     if (slot.inFlight !== null) {
@@ -314,7 +327,10 @@ export class LocalTriggerManager {
 
     const ac = new AbortController();
     const isStale = () =>
-      this.stopping || !slot.running || slot.generation !== token || !this.hasRecord(agentId, triggerId);
+      this.stopping
+      || (!oneShot && !slot.running)
+      || slot.generation !== token
+      || !this.hasRecord(agentId, triggerId);
 
     const runPromise = (async () => {
       if (!(await this.acquireSlot(ac.signal))) return;
@@ -324,7 +340,7 @@ export class LocalTriggerManager {
           triggerId: record.id,
           name: record.name,
           cwd: this.ensureWorkdir(agentId),
-          manual: false,
+          manual: oneShot,
           compiledScriptPath: this.store.ensureCompiledScriptPath(agentId, triggerId),
           state: this.store.readState(agentId, triggerId),
           timeoutMs: this.options.timeoutMsOverrideForTest ?? record.timeoutSec * 1000,
@@ -340,7 +356,14 @@ export class LocalTriggerManager {
         };
         if (!res.ok) {
           markRun();
-          return this.finishErr(agentId, record, slot, res.kind === "timeout" ? "timeout" : "error", res.error);
+          return this.finishErr(
+            agentId,
+            record,
+            slot,
+            res.kind === "timeout" ? "timeout" : "error",
+            res.error,
+            oneShot,
+          );
         }
         const { outcome } = res;
         const isDeduped = outcome.fire && Boolean(outcome.dedupeKey && outcome.dedupeKey === record.lastFiredDedupeKey);
@@ -352,7 +375,7 @@ export class LocalTriggerManager {
         const ok = await this.deliverWakePrompt(agentId, "local-trigger", record.id, record.name, firedAt, outcome);
         if (isStale()) return;
         markRun();
-        if (!ok) return this.finishErr(agentId, record, slot, "error", "wake delivery failed");
+        if (!ok) return this.finishErr(agentId, record, slot, "error", "wake delivery failed", oneShot);
         if (outcome.hasState && outcome.state) this.store.writeState(agentId, triggerId, outcome.state);
         record.lastFiredAt = firedAt;
         record.lastFiredDedupeKey = outcome.dedupeKey ?? null;
@@ -362,7 +385,7 @@ export class LocalTriggerManager {
         if (isStale()) return;
         record.lastRunAt = this.nowIso();
         record.runCount += 1;
-        this.finishErr(agentId, record, slot, "error", err instanceof Error ? err.message : String(err));
+        this.finishErr(agentId, record, slot, "error", err instanceof Error ? err.message : String(err), oneShot);
       } finally {
         this.releaseSlot();
       }
@@ -378,7 +401,7 @@ export class LocalTriggerManager {
     } finally {
       this.activeRuns.delete(activeRun);
       if (slot.inFlight === runPromise) slot.inFlight = null;
-      if (slot.running && !slot.timer && !this.stopping && this.hasRecord(agentId, triggerId)) {
+      if (!oneShot && slot.running && !slot.timer && !this.stopping && this.hasRecord(agentId, triggerId)) {
         const delayMs = slot.pendingImmediate ? 0 : this.computeDelayMs(record.intervalSec);
         slot.pendingImmediate = false;
         const targetAtMs = this.nowMs() + delayMs;
@@ -528,6 +551,21 @@ export class LocalTriggerManager {
     slot.generation += 1;
     slot.pendingImmediate = slot.inFlight !== null && opts?.immediate === true;
     if (slot.inFlight === null) this.armTargetAt(agentId, record, slot, targetAtMs);
+    return this.toSummary(agentId, record);
+  }
+
+  runNow(agentId: string, triggerId: string): LocalTriggerSummary {
+    if (this.stopping) throw SHUTDOWN_ERR();
+    const record = this.requireRecord(agentId, triggerId);
+    this.store.ensureCompiledScriptPath(agentId, triggerId);
+    const slot = this.getSlot(agentId, triggerId);
+    if (slot.inFlight !== null) {
+      if (slot.running) slot.pendingImmediate = true;
+      return this.toSummary(agentId, record);
+    }
+    clearTimer(slot);
+    slot.generation += 1;
+    void this.runScheduledTick(agentId, triggerId, slot.generation, { oneShot: !slot.running });
     return this.toSummary(agentId, record);
   }
 

@@ -90,7 +90,10 @@ export function createBotsDomain(t: AlookTransport) {
     runPiiOperation: (id: string, requestId: string, operation: PiiOperation, opts?: Opts) =>
       t.post<unknown>(`${bot(id)}/pii`, { requestId, operation }, opts),
     runLocalTriggersOperation: (id: string, operation: LocalTriggerOperation, opts?: Opts) =>
-      t.post<LocalTriggersResponse>(`${bot(id)}/local-triggers`, { operation }, opts),
+      t.post<LocalTriggersResponse>(`${bot(id)}/local-triggers`, { operation }, {
+        timeoutMs: 20_000,
+        ...opts,
+      }),
   }
 }
 

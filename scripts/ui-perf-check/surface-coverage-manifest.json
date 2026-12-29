@@ -6,7 +6,7 @@
   "maxUnexercisedOverlayBacklogCount": 16,
   "runtimeMapped": {
     "overlay:src/web/src/components/community/bots/bot-local-triggers-panel.tsx": [
-      "home_module_routes"
+      "local_triggers_info_popover"
     ],
     "overlay:src/web/src/components/community/channels/channel-pinned-bar.tsx": [
       "mobile_viewport"

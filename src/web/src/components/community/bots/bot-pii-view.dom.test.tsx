@@ -206,4 +206,13 @@ it("launches starter presets via bot chat and shows Reconnect machine only when 
   expect(screen.queryByTestId("pii-preset-phone-email")).toBeNull()
   fireEvent.click(screen.getByRole("button", { name: "Reconnect machine" }))
   expect(onReconnectMachine).toHaveBeenCalledWith("m1")
+
+  // Live-fetching state renders shared LocalMachineFetchingState while awaiting snapshot.
+  state.machineStatus = "online"
+  state.snapshot = undefined
+  state.unavailable = undefined
+  state.machineOffline = false
+  view.rerender(<BotPiiView />)
+  expect(screen.getByText("Fetching from your computer…")).toBeVisible()
+  expect(screen.getByRole("status", { name: "Loading filters" })).toBeVisible()
 })

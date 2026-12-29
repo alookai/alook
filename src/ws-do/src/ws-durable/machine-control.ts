@@ -5,7 +5,7 @@ import {
   waitForEmailConnect,
   waitForImQrStart,
 } from "./machine-im"
-import { waitForLocalTriggers } from "./machine-local-triggers"
+import { failPendingLocalTriggerWaiters, waitForLocalTriggers } from "./machine-local-triggers"
 import {
   parseAgentEventBatchBody,
   parseAgentWakeBatchBody,
@@ -514,6 +514,7 @@ export async function acceptCommunityMachineWebSocket(
   }
   if (evictedExisting) {
     clearPendingTunnels(context)
+  failPendingLocalTriggerWaiters()
   }
 
   const identity: CommunityMachineIdentity = {
@@ -562,6 +563,7 @@ async function forceCloseCommunityMachine(
     }
   }
   clearPendingTunnels(context)
+  failPendingLocalTriggerWaiters()
   await context.ctx.storage.delete(IDENTITY_KEY)
   if (context.machineIdentityCache) context.machineIdentityCache.value = undefined
   await context.ctx.storage.delete(HANDLE_KEY)

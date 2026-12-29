@@ -16,6 +16,7 @@ vi.mock("@alook/shared/db", async (original) => ({
 import { handleMachineControlFetch, type MachineControlHooks } from "./machine-control"
 import { handleCommunityMachineMessage } from "./machine-frames"
 import {
+  failPendingLocalTriggerWaiters,
   handleLocalTriggersResultFrame,
   waitForLocalTriggers,
 } from "./machine-local-triggers"
@@ -168,5 +169,15 @@ describe("machine local triggers sync RPC", () => {
     const res = await pendingRes
     expect(res?.status).toBe(200)
     await expect(res?.json()).resolves.toEqual({ ok: true, frame: okFrame })
+  })
+
+  it("fails pending local trigger waiters immediately on machine disconnect", async () => {
+    const waiting = waitForLocalTriggers(
+      { ...command, requestId: "lt_req_disconnect" },
+      () => ({ sent: 1, unsupported: 0 }),
+      12_000,
+    )
+    failPendingLocalTriggerWaiters()
+    await expect(waiting).resolves.toEqual({ ok: false, code: "machine_offline" })
   })
 })

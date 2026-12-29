@@ -27,6 +27,7 @@ import {
   pushDiagnosticReportToMachine,
 } from "../../services/bot-push-commands"
 import { getDb, getPrimaryDb } from "../../services/db"
+import { checkRateLimit } from "../../services/rate-limit"
 import { generateApiId } from "../../services/member-dto"
 import {
   projectOwnerDiagnosticReport,
@@ -176,6 +177,10 @@ export const botsSessionRoutes = new Hono<AppEnv>()
   })
   .post("/:id/local-triggers", requireCookieHumanAuth(), async (c) => {
     const authUser = c.get("humanAuth")!
+    const rate = await checkRateLimit(c.env, "community:local_triggers", authUser.userId)
+    if (!rate.allowed) {
+      return c.json({ error: "RATE_LIMITED" }, 429, { "Retry-After": String(rate.retryAfterSec) })
+    }
     const input = await readBoundedJsonRequest(c.req.raw, LOCAL_TRIGGERS_REQUEST_MAX_BYTES)
     const payload = LocalTriggerRequestSchema.safeParse(input.ok ? input.value : null)
     if (!payload.success) return c.json({ error: "INVALID_LOCAL_TRIGGERS_REQUEST" }, 400)

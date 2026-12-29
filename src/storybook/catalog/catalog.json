@@ -2419,8 +2419,7 @@
       "application": "Web",
       "candidates": [
         "BotLocalTriggersList",
-        "BotLocalTriggersStarterPresets",
-        "Icon"
+        "TriggerRowMenu"
       ],
       "kind": "composition",
       "examples": [
@@ -2461,9 +2460,7 @@
       "application": "Web",
       "candidates": [
         "BotLocalTriggersPipeline",
-        "BotLocalTriggersView",
-        "OpenBotsButton",
-        "ReconnectMachineButton"
+        "BotLocalTriggersView"
       ],
       "kind": "composition",
       "examples": [
@@ -2597,8 +2594,7 @@
       "source": "src/web/src/components/community/bots/bot-pii-starter-presets.tsx",
       "application": "Web",
       "candidates": [
-        "BotPiiStarterPresets",
-        "Icon"
+        "BotPiiStarterPresets"
       ],
       "kind": "composition",
       "examples": [
@@ -2618,10 +2614,7 @@
       "application": "Web",
       "candidates": [
         "BotPiiView",
-        "BotPipeline",
-        "DefaultReconnectMachineButton",
-        "OpenBotsButton",
-        "ReconnectMachineButton"
+        "BotPipeline"
       ],
       "kind": "composition",
       "examples": [
@@ -2636,9 +2629,16 @@
       "source": "src/web/src/components/community/bots/bot-privacy-panel-shell.tsx",
       "application": "Web",
       "candidates": [
+        "BotPrivacyManagedPanel",
         "BotPrivacyPanelShell",
         "CreateTile",
-        "LocalMachineFetchingState"
+        "DefaultReconnectMachineButton",
+        "Icon",
+        "LocalMachineFetchingState",
+        "OpenBotsButton",
+        "PrivacyReconnectMachineButton",
+        "PrivacyStarterPresets",
+        "PrivacyStatusBanner"
       ],
       "kind": "composition",
       "examples": [

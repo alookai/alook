@@ -903,4 +903,40 @@ describe("LocalTriggerManager black-box lifecycle & execution", () => {
       expect(manager.resumeAgent("bot_edge")).toBe(0);
     },
   );
+
+  it("runNow executes a single one-shot check on paused triggers without re-enabling the schedule", async () => {
+    const { manager } = createSandbox();
+    const slowSrc = `export default async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      return { fire: false, summary: "one-shot checked" };
+    };`;
+    const paused = manager.add("bot_oneshot", {
+      name: "Paused watcher",
+      intervalSec: 300,
+      source: slowSrc,
+      start: false,
+    });
+    expect(paused.enabled).toBe(false);
+    expect(paused.running).toBe(false);
+
+    const immediate = manager.runNow("bot_oneshot", paused.id);
+    expect(immediate.inFlight).toBe(true);
+    expect(immediate.enabled).toBe(false);
+    expect(immediate.running).toBe(false);
+    expect(immediate.nextRunAt).toBeNull();
+
+    await vi.waitFor(() => {
+      const snap = manager.status("bot_oneshot", paused.id);
+      if ("trigger" in snap) {
+        expect(snap.trigger.inFlight).toBe(false);
+        expect(snap.trigger.runCount).toBe(1);
+        expect(snap.trigger.lastStatus).toBe("silent");
+        expect(snap.trigger.lastSummary).toBe("one-shot checked");
+        expect(snap.trigger.enabled).toBe(false);
+        expect(snap.trigger.running).toBe(false);
+        expect(snap.trigger.nextRunAt).toBeNull();
+      }
+    });
+    await manager.stopAll();
+  });
 });
