@@ -10,9 +10,42 @@ static SPLASH_CLOSED: AtomicBool = AtomicBool::new(false);
 #[cfg(desktop)]
 static SPLASH_NATIVE_READY: AtomicBool = AtomicBool::new(false);
 
+#[cfg(target_os = "linux")]
+static TRAY_CREATED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(desktop)]
+pub fn should_hide_on_close_for_tray(window_label: &str, tray_available: bool) -> bool {
+    window_label == "main" && tray_available
+}
+
+#[cfg(target_os = "linux")]
+fn linux_tray_available() -> bool {
+    let created = TRAY_CREATED.load(Ordering::Acquire);
+    if !created {
+        return false;
+    }
+    let (watcher_owned, host_registered) = crate::linux_dbus::query_status_notifier_state();
+    crate::linux_dbus::resolve_tray_host_available(created, watcher_owned, host_registered)
+}
+
 #[cfg(desktop)]
 pub fn should_hide_on_close(window_label: &str) -> bool {
-    window_label == "main"
+    #[cfg(target_os = "linux")]
+    let tray_available = linux_tray_available();
+    #[cfg(not(target_os = "linux"))]
+    let tray_available = true;
+    should_hide_on_close_for_tray(window_label, tray_available)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub fn close_or_hide_main_window(main: &tauri::WebviewWindow) {
+    crate::window_state::flush_window(&main.as_ref().window());
+    if should_hide_on_close(main.label()) {
+        let _ = main.hide();
+        crate::window_lifecycle::record_transition(main.app_handle(), true);
+    } else {
+        let _ = main.close();
+    }
 }
 
 #[cfg(desktop)]
@@ -234,7 +267,7 @@ pub fn finish_native_startup(
     diagnostic_main: Option<&mut Option<tauri::WebviewWindow>>,
 ) -> bool {
     SPLASH_NATIVE_READY.store(true, Ordering::SeqCst);
-    try_close_splashscreen(handle, diagnostic_main)
+    try_close_splashscreen(handle, diagnostic_main, false)
 }
 
 #[cfg(desktop)]
@@ -258,13 +291,20 @@ pub fn show_startup_initialization_error<R: tauri::Runtime>(handle: &AppHandle<R
 fn try_close_splashscreen(
     handle: &AppHandle,
     diagnostic_main: Option<&mut Option<tauri::WebviewWindow>>,
+    from_frontend: bool,
 ) -> bool {
+    #[cfg(not(target_os = "linux"))]
+    let _ = from_frontend;
     #[cfg(all(target_os = "macos", debug_assertions))]
     let mut diagnostic_main = diagnostic_main
         .filter(|_| crate::system_notifications::notification_diagnostics_enabled(handle));
     #[cfg(not(all(target_os = "macos", debug_assertions)))]
     let _ = diagnostic_main;
     if SPLASH_CLOSED.load(Ordering::SeqCst) {
+        #[cfg(target_os = "linux")]
+        if crate::linux_dmabuf::should_mark_healthy_on_splash_close(from_frontend, true) {
+            crate::linux_dmabuf::mark_boot_healthy();
+        }
         #[cfg(all(target_os = "macos", debug_assertions))]
         if diagnostic_main.is_some() {
             crate::system_notifications::diagnose_qa_startup(
@@ -357,6 +397,10 @@ fn try_close_splashscreen(
         }
     }
     SPLASH_CLOSED.store(true, Ordering::SeqCst);
+    #[cfg(target_os = "linux")]
+    if crate::linux_dmabuf::should_mark_healthy_on_splash_close(from_frontend, true) {
+        crate::linux_dmabuf::mark_boot_healthy();
+    }
     true
 }
 
@@ -367,7 +411,7 @@ pub fn close_splashscreen(window: tauri::WebviewWindow) -> Result<(), &'static s
     let app = window.app_handle().clone();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        try_close_splashscreen(&handle, None);
+        try_close_splashscreen(&handle, None, true);
     });
     Ok(())
 }
@@ -479,6 +523,13 @@ const TRAY_ICON_IS_TEMPLATE: bool = false;
 
 #[cfg(desktop)]
 pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    if !crate::linux_dbus::has_appindicator_library() {
+        TRAY_CREATED.store(false, Ordering::Release);
+        eprintln!("linux tray skipped: libayatana-appindicator3/libappindicator3 unavailable");
+        return Ok(());
+    }
+
     use tauri::{
         image::Image,
         menu::{MenuBuilder, MenuItemBuilder},
@@ -520,7 +571,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         tray_builder.icon(tray_icon)
     };
-    let _tray = tray_builder
+    let tray_builder = tray_builder
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("Alook")
@@ -542,8 +593,20 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             {
                 show_main_window(tray.app_handle());
             }
-        })
-        .build(app)?;
+        });
+
+    #[cfg(target_os = "linux")]
+    match tray_builder.build(app) {
+        Ok(_tray) => {
+            TRAY_CREATED.store(true, Ordering::Release);
+        }
+        Err(error) => {
+            TRAY_CREATED.store(false, Ordering::Release);
+            eprintln!("linux tray setup degraded to quit-on-close: {error}");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _tray = tray_builder.build(app)?;
 
     Ok(())
 }
@@ -695,6 +758,11 @@ mod tests {
 
     #[test]
     fn close_to_hide_applies_only_to_the_main_window() {
+        assert!(should_hide_on_close_for_tray("main", true));
+        assert!(!should_hide_on_close_for_tray("main", false));
+        assert!(!should_hide_on_close_for_tray("splash", true));
+        assert!(!should_hide_on_close_for_tray("settings", true));
+        #[cfg(not(target_os = "linux"))]
         assert!(should_hide_on_close("main"));
         assert!(!should_hide_on_close("splash"));
         assert!(!should_hide_on_close("settings"));

@@ -5,6 +5,26 @@ import type { DesktopChromePlatform } from "@/lib/desktop-chrome/types"
 import { isImeConfirming } from "@/lib/ime"
 
 const BLOCKING_MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]'
+const LINUX_CLOSE_TAB_DEDUP_MS = 150
+
+export type DesktopCloseTabSource = "native" | "keydown"
+
+export function createDesktopCloseTabDeduper(
+  platform: DesktopChromePlatform,
+  now: () => number = () => Date.now(),
+): (source: DesktopCloseTabSource) => boolean {
+  let last: { source: DesktopCloseTabSource; at: number } | null = null
+  return (source) => {
+    if (platform !== "linux") return true
+    const current = now()
+    if (last && last.source !== source && current - last.at <= LINUX_CLOSE_TAB_DEDUP_MS) {
+      last = null
+      return false
+    }
+    last = { source, at: current }
+    return true
+  }
+}
 
 export function hasOpenBlockingModal(): boolean {
   if (typeof document === "undefined") return false

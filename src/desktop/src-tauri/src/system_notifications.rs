@@ -2377,15 +2377,38 @@ fn escape_xml(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LinuxNotificationMetadata {
+    appname: &'static str,
+    icon: &'static str,
+    desktop_entry: &'static str,
+    category: &'static str,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_notification_metadata() -> LinuxNotificationMetadata {
+    LinuxNotificationMetadata {
+        appname: "Alook",
+        icon: "alook-desktop",
+        desktop_entry: "Alook",
+        category: "im.received",
+    }
+}
+
 #[cfg(target_os = "linux")]
 async fn display_notification(
     app: &AppHandle,
     notification_id: &str,
     candidate: &NotificationCandidate,
 ) -> Result<(), ()> {
+    let meta = linux_notification_metadata();
     let handle = Arc::new(
         notify_rust::Notification::new()
-            .appname("Alook")
+            .appname(meta.appname)
+            .icon(meta.icon)
+            .hint(notify_rust::Hint::DesktopEntry(meta.desktop_entry.into()))
+            .hint(notify_rust::Hint::Category(meta.category.into()))
             .summary(&candidate.title)
             .body(&candidate.body)
             .action("default", "Open")
@@ -2431,6 +2454,15 @@ async fn display_notification(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_notification_metadata_sets_appname_icon_desktop_entry_and_category() {
+        let meta = linux_notification_metadata();
+        assert_eq!(meta.appname, "Alook");
+        assert_eq!(meta.icon, "alook-desktop");
+        assert_eq!(meta.desktop_entry, "Alook");
+        assert_eq!(meta.category, "im.received");
+    }
 
     #[test]
     fn startup_url_removes_credentials_query_and_fragment() {

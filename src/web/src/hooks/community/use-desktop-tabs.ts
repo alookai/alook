@@ -24,7 +24,11 @@ import { FOLLOWING_TAIL_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, READ_POSITION_READY
 import { getNativeDesktopPlatform } from "@/lib/desktop-chrome/tauri-chrome-adapter"
 import type { DesktopWindowChromeAdapter } from "@/lib/desktop-chrome/types"
 import { openQuickSwitcherForNewTab } from "./use-quick-switcher-shortcut"
-import { hasOpenBlockingModal, useDesktopTabShortcuts } from "./use-desktop-tab-shortcuts"
+import {
+  createDesktopCloseTabDeduper,
+  hasOpenBlockingModal,
+  useDesktopTabShortcuts,
+} from "./use-desktop-tab-shortcuts"
 
 function readSeqParam(href: string): number | undefined {
   const query = href.split("#", 1)[0]?.split("?")[1]
@@ -332,20 +336,31 @@ export function useDesktopTabs({
     }
   }, [activeOwner])
 
+  const platform = getNativeDesktopPlatform()
+  const shouldHandleCloseTab = useMemo(() => createDesktopCloseTabDeduper(platform), [platform])
+
   const closeFocusedShortcutTarget = useCallback(() => {
     if (!tryCloseFocusedDesktopSidePane()) closeActiveTab()
   }, [closeActiveTab])
+  const closeFromNativeShortcut = useCallback(() => {
+    if (hasOpenBlockingModal() || !shouldHandleCloseTab("native")) return
+    closeFocusedShortcutTarget()
+  }, [closeFocusedShortcutTarget, shouldHandleCloseTab])
+  const closeFromKeydownShortcut = useCallback(() => {
+    if (!shouldHandleCloseTab("keydown")) return
+    closeFocusedShortcutTarget()
+  }, [closeFocusedShortcutTarget, shouldHandleCloseTab])
   useEffect(() => {
     if (!enabled) return
-    return adapter.onNativeCloseTabRequest(() => { if (!hasOpenBlockingModal()) closeFocusedShortcutTarget() })
-  }, [adapter, closeFocusedShortcutTarget, enabled])
+    return adapter.onNativeCloseTabRequest(closeFromNativeShortcut)
+  }, [adapter, closeFromNativeShortcut, enabled])
 
   const shortcutHandlers = useMemo(() => ({
-    onNewTab: openNewTab, onCloseTab: closeFocusedShortcutTarget, onReopenClosedTab: reopenClosedTab,
+    onNewTab: openNewTab, onCloseTab: closeFromKeydownShortcut, onReopenClosedTab: reopenClosedTab,
     onActivateIndex: activateIndex, onCycleTab: cycleTab,
-  }), [activateIndex, closeFocusedShortcutTarget, cycleTab, openNewTab, reopenClosedTab])
+  }), [activateIndex, closeFromKeydownShortcut, cycleTab, openNewTab, reopenClosedTab])
 
-  useDesktopTabShortcuts({ enabled, platform: getNativeDesktopPlatform(), handlers: shortcutHandlers })
+  useDesktopTabShortcuts({ enabled, platform, handlers: shortcutHandlers })
 
   const focusedSlots = useSelector(
     activeOwner.store,

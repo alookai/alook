@@ -1251,6 +1251,16 @@ pub fn on_page_load(
             });
         } else if is_recovery_url(payload.url()) {
             crate::startup_log::abandon(crate::startup_log::Phase::RecoveryEntered);
+            #[cfg(target_os = "linux")]
+            if crate::linux_dmabuf::should_mark_healthy_on_page_load(
+                webview.label(),
+                !started,
+                false,
+                true,
+                false,
+            ) {
+                crate::linux_dmabuf::mark_boot_healthy();
+            }
         } else {
             let development = crate::app_origin::is_dev_mode();
             crate::native_command_guard::observe_main_page_load(payload.url(), development);
@@ -1267,6 +1277,16 @@ pub fn on_page_load(
             }
             if !started && trusted {
                 crash_recovery_state().record_allowed_url(payload.url());
+                #[cfg(target_os = "linux")]
+                if crate::linux_dmabuf::should_mark_healthy_on_page_load(
+                    webview.label(),
+                    true,
+                    false,
+                    false,
+                    true,
+                ) {
+                    crate::linux_dmabuf::mark_boot_healthy();
+                }
             }
         }
     }
@@ -1963,7 +1983,22 @@ mod platform {
             true
         });
 
-        webview.connect_web_process_terminated(move |webview, _reason| {
+        webview.connect_web_process_terminated(move |webview, reason| {
+            let kind = match reason {
+                webkit2gtk::WebProcessTerminationReason::Crashed => {
+                    crate::linux_dmabuf::WebProcessTerminationKind::Crashed
+                }
+                webkit2gtk::WebProcessTerminationReason::ExceededMemoryLimit => {
+                    crate::linux_dmabuf::WebProcessTerminationKind::ExceededMemoryLimit
+                }
+                webkit2gtk::WebProcessTerminationReason::TerminatedByApi => {
+                    crate::linux_dmabuf::WebProcessTerminationKind::TerminatedByApi
+                }
+                _ => crate::linux_dmabuf::WebProcessTerminationKind::Other,
+            };
+            if crate::linux_dmabuf::should_downgrade_for_termination(kind) {
+                crate::linux_dmabuf::record_web_process_crash();
+            }
             let current = webview.uri().map(|uri| uri.to_string());
             let target = match handle_process_terminated(
                 current.as_deref(),

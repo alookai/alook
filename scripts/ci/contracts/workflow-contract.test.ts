@@ -168,7 +168,15 @@ const desktopMacConfig = JSON.parse(
 ) as { bundle?: { macOS?: { entitlements?: string; hardenedRuntime?: boolean; signingIdentity?: string } } }
 const desktopLinuxConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.linux.conf.json"), "utf8"),
-) as { bundle?: { targets?: string[] | string } }
+) as {
+  bundle?: {
+    targets?: string[] | string
+    linux?: {
+      deb?: { recommends?: string[] }
+      rpm?: { recommends?: string[] }
+    }
+  }
+}
 const desktopIosConfig = JSON.parse(
   readFileSync(resolve(import.meta.dirname, "../../../src/desktop/src-tauri/tauri.ios.conf.json"), "utf8"),
 ) as { identifier?: string }
@@ -1186,6 +1194,8 @@ describe("CI dependency setup", () => {
       "run: cargo test --locked",
       "run: cargo machete",
     ])
+    expect(desktopRustLinux).toContain("libayatana-appindicator3-dev")
+    expect(desktopRustLinux).not.toContain("libappindicator3-dev")
     expect(desktopRustLinux).not.toContain("desktop-web-bundles")
 
     const desktopRust = ciJob("desktop-rust")
@@ -2247,6 +2257,10 @@ describe("Desktop updater release", () => {
     expect(linuxTargets).toEqual(["deb", "rpm", "appimage"])
     expect(linuxTargets).not.toContain("pacman")
     expect(linuxTargets).not.toContain("all")
+    expect(desktopLinuxConfig.bundle?.linux?.deb?.recommends).toEqual(["libayatana-appindicator3-1"])
+    expect(desktopLinuxConfig.bundle?.linux?.rpm?.recommends).toEqual(["libayatana-appindicator-gtk3"])
+    expect(desktopReleaseWorkflow).toContain("libayatana-appindicator3-dev")
+    expect(desktopReleaseWorkflow).not.toContain("libappindicator3-dev")
     for (const target of ["linux-x86_64", "linux-aarch64"]) {
       const linuxSpecSources = targetSpec(target, "0.1.110")
         .filter((entry) => !entry.roles.includes("signature"))

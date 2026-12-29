@@ -28,6 +28,10 @@ mod desktop_clipboard;
 mod desktop_idle;
 #[cfg(desktop)]
 mod desktop_network_monitor;
+#[cfg(any(target_os = "linux", test))]
+mod linux_dbus;
+#[cfg(desktop)]
+pub mod linux_dmabuf;
 #[cfg(desktop)]
 mod local_bridge;
 #[cfg(desktop)]
@@ -141,7 +145,7 @@ pub fn run() {
             .menu(|handle| {
                 let menu = updater::build_app_menu(handle)?;
                 zoom::extend_app_menu(handle, &menu)?;
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 desktop_chrome::extend_app_menu(handle, &menu)?;
                 Ok(menu)
             })
@@ -344,6 +348,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         window_state::init(app.handle());
         window_lifecycle::register_app_handle(app.handle());
         desktop_network_monitor::start();
+        #[cfg(target_os = "linux")]
+        linux_dbus::start_session_monitor(app.handle().clone());
         #[cfg(windows)]
         windows_startup::begin(app.handle());
 
@@ -526,9 +532,11 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
                 native_geometry::changed(&webview);
             }
         }
-        if commands::should_hide_on_close(window.label()) {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if window.label() == "main" {
                 window_state::flush_window(window);
+            }
+            if commands::should_hide_on_close(window.label()) {
                 api.prevent_close();
                 let _ = window.hide();
                 window_lifecycle::record_transition(window.app_handle(), true);
@@ -594,6 +602,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             local_preview_proxy::close_all(app);
             #[cfg(desktop)]
             desktop_network_monitor::stop();
+            #[cfg(target_os = "linux")]
+            linux_dbus::stop_session_monitor();
             startup_log::mark(startup_log::Phase::ProcessExit);
             startup_log::publish();
             #[cfg(desktop)]

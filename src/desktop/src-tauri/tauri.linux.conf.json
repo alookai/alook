@@ -1,6 +1,14 @@
 {
   "$schema": "./gen/schemas/desktop-schema.json",
   "bundle": {
-    "targets": ["deb", "rpm", "appimage"]
+    "targets": ["deb", "rpm", "appimage"],
+    "linux": {
+      "deb": {
+        "recommends": ["libayatana-appindicator3-1"]
+      },
+      "rpm": {
+        "recommends": ["libayatana-appindicator-gtk3"]
+      }
+    }
   }
 }
