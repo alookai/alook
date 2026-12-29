@@ -8,7 +8,14 @@ import {
   mockSharedDbQueries,
 } from "../route-test-helpers"
 
+const mocks = vi.hoisted(() => ({
+  checkRateLimit: vi.fn(async (..._args: unknown[]) => ({ allowed: true, retryAfterSec: 0 })),
+}))
+
 vi.mock("../../services/db", () => makeMockDbServices())
+vi.mock("../../services/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => mocks.checkRateLimit(...args),
+}))
 
 const q = vi.hoisted(() => ({
   session: {
@@ -39,8 +46,8 @@ import { app } from "../../app"
 
 const SECRET = "bots-session-test-secret"
 const req = createRouteRequester(app, SECRET, { token: "tok_sess" })
-const envWithWs = (payload: Record<string, unknown>) =>
-  makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json(payload)) })
+const envWithWs = (payload: Record<string, unknown>, status = 200) =>
+  makeApiEnv(SECRET, { wsFetch: vi.fn(async () => Response.json(payload, { status })) })
 
 const READY_WAKE_CTX = {
   state: "ready",
@@ -56,6 +63,7 @@ const READY_WAKE_CTX = {
 describe("community bots session, pii, and diagnostics routes", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.checkRateLimit.mockResolvedValue({ allowed: true, retryAfterSec: 0 })
     q.session.getSessionWithUserByToken.mockResolvedValue(
       makeHumanSession({ sessionId: "sess-1", userId: "owner-1", email: "owner@example.com" }),
     )
@@ -118,6 +126,83 @@ describe("community bots session, pii, and diagnostics routes", () => {
     })
     expect(dispatched.status).toBe(202)
     await expect(dispatched.json()).resolves.toEqual({ dispatched: true, requestId: "req-pii-1" })
+  })
+
+  it("handles POST /:id/local-triggers auth, validation, machine states, errors, and live 200 snapshots", async () => {
+    const postLt = (
+      operation: Record<string, unknown> = { action: "list" },
+      extra: { env?: ReturnType<typeof makeApiEnv>; headers?: Record<string, string>; rawBody?: string } = {},
+    ) =>
+      req.human("POST", "/api/community/bots/bot-1/local-triggers", {
+        headers: extra.headers ?? { Origin: "https://alook.ai" },
+        ...(extra.rawBody !== undefined ? { rawBody: extra.rawBody } : { body: { operation } }),
+        ...(extra.env ? { env: extra.env } : {}),
+      })
+    const resultFrame = (requestId: string, result: Record<string, unknown>) =>
+      envWithWs({ ok: true, frame: { type: "local_triggers_result", botId: "bot-1", requestId, result } })
+
+    const crossOrigin = await postLt(undefined, {
+      headers: { Origin: "https://evil.example", "Content-Type": "application/json" },
+      rawBody: "{bad",
+    })
+    expect(crossOrigin.status).toBe(403)
+    expect((await postLt({ action: "delete", triggerId: "bad" })).status).toBe(400)
+
+    mocks.checkRateLimit.mockResolvedValueOnce({ allowed: false, retryAfterSec: 42 })
+    const rateLimited = await postLt()
+    expect(rateLimited.status).toBe(429)
+    expect(rateLimited.headers.get("Retry-After")).toBe("42")
+    await expect(rateLimited.json()).resolves.toMatchObject({ error: { message: "RATE_LIMITED" } })
+
+    q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
+    expect((await postLt()).status).toBe(404)
+
+    q.communityBot.getBotOwnedBy.mockResolvedValue({ id: "bot-1", machineId: "mach-1" })
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "mach-1", status: "offline" })
+    const offlineDb = await postLt()
+    expect(offlineDb.status).toBe(409)
+    await expect(offlineDb.json()).resolves.toMatchObject({ error: { message: "MACHINE_OFFLINE" } })
+
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue({ id: "mach-1", status: "online" })
+
+    const unsupported = await postLt(undefined, { env: envWithWs({ ok: false, code: "unsupported" }, 409) })
+    expect(unsupported.status).toBe(409)
+    await expect(unsupported.json()).resolves.toMatchObject({ error: { message: "UPGRADE_REQUIRED" } })
+
+    const timedOut = await postLt(undefined, { env: envWithWs({ ok: false, code: "timeout" }, 504) })
+    expect(timedOut.status).toBe(504)
+    await expect(timedOut.json()).resolves.toMatchObject({ error: { message: "LOCAL_TRIGGERS_TIMEOUT" } })
+
+    expect((await postLt(undefined, { env: envWithWs({ ok: false, code: "machine_offline" }, 409) })).status).toBe(409)
+
+    const badFrame = await postLt(undefined, { env: envWithWs({ ok: true, frame: { invalid: true } }) })
+    expect(badFrame.status).toBe(503)
+    await expect(badFrame.json()).resolves.toMatchObject({ error: { message: "LOCAL_TRIGGERS_UNAVAILABLE" } })
+
+    const wsThrows = await postLt(undefined, {
+      env: makeApiEnv(SECRET, { wsFetch: vi.fn(async () => { throw new Error("ws down") }) }),
+    })
+    expect(wsThrows.status).toBe(503)
+
+    expect(
+      (await postLt(undefined, { env: resultFrame("lt_inv", { status: "error", code: "INVALID_REQUEST" }) })).status,
+    ).toBe(400)
+    expect(
+      (await postLt(undefined, { env: resultFrame("lt_unavail", { status: "error", code: "TRIGGER_UNAVAILABLE" }) }))
+        .status,
+    ).toBe(503)
+
+    const notFound = await postLt(
+      { action: "delete", triggerId: "lt_abcdef" },
+      { env: resultFrame("lt_1", { status: "error", code: "TRIGGER_NOT_FOUND", triggers: [] }) },
+    )
+    expect(notFound.status).toBe(404)
+    await expect(notFound.json()).resolves.toMatchObject({ error: { message: "TRIGGER_NOT_FOUND" } })
+
+    const ok = await postLt(undefined, { env: resultFrame("lt_2", { status: "complete", triggers: [] }) })
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get("Cache-Control")).toContain("no-store")
+    await expect(ok.json()).resolves.toEqual({ triggers: [] })
   })
 
   it("handles POST /:id/diagnostics rate limit 429, attempted 202, and offline auto-fail 200", async () => {

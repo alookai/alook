@@ -41,6 +41,10 @@ mod ipc_image_payload;
 use tauri::Manager;
 
 #[cfg(any(mobile, test))]
+mod mobile_handoff_link;
+#[cfg(mobile)]
+mod mobile_handoff_link_runtime;
+#[cfg(any(mobile, test))]
 mod mobile_share_image;
 #[cfg(mobile)]
 mod mobile_share_image_runtime;
@@ -160,6 +164,7 @@ pub fn run() {
 #[cfg(not(desktop))]
 fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder
+        .manage(mobile_handoff_link_runtime::MobileHandoffLinkState::default())
         .manage(mobile_share_image::MobileShareImageState::default())
         .manage(share_intake_runtime::ShareInState::default())
         .manage(mobile_system_notification_runtime::MobilePushListenerState::default())
@@ -180,6 +185,9 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         share_intake_runtime::mobile_share_in_ack,
         share_intake_runtime::mobile_share_in_discard,
         share_intake_runtime::mobile_share_in_discard_all,
+        mobile_handoff_link_runtime::mobile_handoff_listen,
+        mobile_handoff_link_runtime::mobile_handoff_unlisten,
+        mobile_handoff_link_runtime::mobile_handoff_take_token,
         mobile_share_image_runtime::mobile_share_image_copy,
         mobile_share_image_runtime::mobile_share_image_save,
         mobile_system_notification_runtime::mobile_system_notification_check_permission,
@@ -232,14 +240,23 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
 
     builder = builder.on_page_load(|webview, payload| {
         webview_recovery::on_page_load(webview, payload);
-        if webview.label() == "main"
-            && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
-        {
-            native_oauth_runtime::retire_listener(webview.app_handle());
-            file_save_runtime::retire(webview.app_handle());
-            share_intake_runtime::retire_listener(webview.app_handle());
-            mobile_system_notification_runtime::retire_listener(webview.app_handle());
-            window_lifecycle::retire_listener(webview.app_handle());
+        if webview.label() == "main" {
+            match payload.event() {
+                tauri::webview::PageLoadEvent::Started => {
+                    native_oauth_runtime::retire_listener(webview.app_handle());
+                    mobile_handoff_link_runtime::retire_listener(webview.app_handle());
+                    file_save_runtime::retire(webview.app_handle());
+                    share_intake_runtime::retire_listener(webview.app_handle());
+                    mobile_system_notification_runtime::retire_listener(webview.app_handle());
+                    window_lifecycle::retire_listener(webview.app_handle());
+                }
+                tauri::webview::PageLoadEvent::Finished => {
+                    mobile_handoff_link_runtime::maybe_navigate_pending(
+                        webview.app_handle(),
+                        payload.url(),
+                    );
+                }
+            }
         }
     });
 
@@ -569,6 +586,7 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
                         window_lifecycle::record_lifecycle(app, false);
                         share_intake_runtime::notify_if_pending(app);
                         mobile_system_notification_runtime::notify_if_pending(app);
+                        mobile_handoff_link_runtime::notify_if_pending(app);
                     }
                     _ => {}
                 }

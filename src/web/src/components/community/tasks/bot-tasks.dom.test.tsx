@@ -4,11 +4,12 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
-import type { ReactNode } from "react"
+import { useContext, type ReactNode } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { DesktopPaneContext, DesktopPaneItemContext, type DesktopPaneContent } from "@/contexts/community/desktop-pane-context"
+import { ConversationActivityContext } from "@/contexts/view-activity"
 import { ActiveSessionsRailCounterView } from "@/components/community/shell/rail/active-sessions-rail-counter"
 import { TasksRailTriggerView } from "@/components/community/shell/rail/tasks-rail-trigger"
 import { useBotTaskDetail } from "@/hooks/community/use-bot-task-detail"
@@ -70,6 +71,8 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     placeholder,
     hideAttach,
     sendContract,
+    autoFocus,
+    preserveFocusOnSend,
     replyingTo,
     onCancelReply,
     onAcceptSend,
@@ -77,31 +80,43 @@ vi.mock("@/components/community/messages/composer/composer", () => ({
     placeholder?: string
     hideAttach?: boolean
     sendContract?: string
+    autoFocus?: boolean
+    preserveFocusOnSend?: boolean
     replyingTo?: { authorName: string; text: string }
     onCancelReply?: () => void
     onAcceptSend?: (markdown: string, attachments?: unknown[]) => boolean
-  }) => (
-    <form
-      data-testid="mock-composer"
-      data-hide-attach={hideAttach ? "true" : "false"}
-      data-send-contract={sendContract ?? ""}
-      onSubmit={(e) => {
-        e.preventDefault()
-        const input = e.currentTarget.querySelector("input[type='text']") as HTMLInputElement
-        const ok = onAcceptSend?.(input.value)
-        if (ok) input.value = ""
-      }}
-    >
-      {replyingTo && (
-        <div data-testid="mock-reply-banner">
-          Replying to {replyingTo.authorName} · {replyingTo.text}
-          {onCancelReply && <button type="button" data-testid="mock-cancel-reply" onClick={onCancelReply}>Cancel</button>}
-        </div>
-      )}
-      <input type="text" aria-label={placeholder ?? "Reply"} placeholder={placeholder} />
-      <button type="submit">Send</button>
-    </form>
-  ),
+  }) => {
+    const conversationActive = useContext(ConversationActivityContext)
+    return (
+      <form
+        data-testid="mock-composer"
+        data-hide-attach={hideAttach ? "true" : "false"}
+        data-send-contract={sendContract ?? ""}
+        data-auto-focus={autoFocus ? "true" : "false"}
+        data-preserve-focus-on-send={preserveFocusOnSend ? "true" : "false"}
+        data-conversation-active={conversationActive ? "true" : "false"}
+        onSubmit={(e) => {
+          e.preventDefault()
+          const input = e.currentTarget.querySelector("input[type='text']") as HTMLInputElement
+          const ok = onAcceptSend?.(input.value)
+          if (ok) input.value = ""
+        }}
+      >
+        {replyingTo && (
+          <div data-testid="mock-reply-banner">
+            Replying to {replyingTo.authorName} · {replyingTo.text}
+            {onCancelReply && (
+              <button type="button" data-testid="mock-cancel-reply" onClick={onCancelReply}>
+                Cancel
+              </button>
+            )}
+          </div>
+        )}
+        <input type="text" aria-label={placeholder ?? "Reply"} placeholder={placeholder} />
+        <button type="submit">Send</button>
+      </form>
+    )
+  },
 }))
 vi.mock("../shell/shell-overlays-bundle", async () => {
   const mod = await import("./task-detail-sheet")
@@ -280,6 +295,18 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(
       formatTaskPlainText('@Alli#6011 [[> #14560 "Ship **bold** `pill`"]]', ["Alli"]),
     ).toBe("“Ship bold pill”")
+    expect(
+      formatTaskPreviewText(
+        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) [alook-html-preview](m2) $$x + y$$ `code`",
+        ["Alli"],
+      ),
+    ).toBe("**Bold** [Spoiler] Math: x + y `code`")
+    expect(
+      formatTaskPlainText(
+        "@Alli#6011 <!-- note --> **Bold** ||secret|| [alook-ui](m1) $$x + y$$ `code`",
+        ["Alli"],
+      ),
+    ).toBe("Bold [Spoiler] Math: x + y code")
     expect(formatTaskBlockerLabel([])).toBe("")
     expect(formatTaskBlockerLabel([{ name: "Gus" }])).toBe("Gus")
     expect(formatTaskBlockerLabel([{ name: "Gus" }, { name: "Jordan" }])).toBe("Gus +1")
@@ -2856,5 +2883,118 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       view.unmount()
       resetAnalyticsFoundationForTests()
     }
+  })
+
+  it("auto-focuses TaskDetailView composer, inherits activity context, and shows read-only notice", async () => {
+    const onAcceptSend = vi.fn(() => true)
+    const paneItem = { active: true, close: vi.fn(), guard: vi.fn(() => () => {}) }
+    const task = makeTask({
+      id: "m_focus",
+      channelId: "ch_general",
+      channelName: "general",
+      channelType: "text",
+      serverId: "s1",
+      messageSeq: 4,
+    })
+    const sourceMessage = {
+      id: "m_focus",
+      channelId: "ch_general",
+      type: "chat" as const,
+      seq: 4,
+      authorId: "u1",
+      authorName: "Gus",
+      content: "Check caret focus in desktop sidepanel",
+      createdAt: "2026-12-29T01:00:00.000Z",
+    }
+
+    const view = render(
+      <ConversationActivityContext value={true}>
+        <DesktopPaneItemContext value={paneItem}>
+          <TaskDetailView
+            task={task}
+            sourceMessage={sourceMessage}
+            replies={[]}
+            events={[]}
+            canReply
+            replyChannelId="ch_general"
+            onAcceptSend={onAcceptSend}
+          />
+        </DesktopPaneItemContext>
+      </ConversationActivityContext>,
+    )
+
+    // 1. Auto-focuses and preserves focus on send inside DesktopPaneItemContext
+    const composerEl = view.getByTestId("mock-composer")
+    expect(composerEl).toHaveAttribute("data-auto-focus", "true")
+    expect(composerEl).toHaveAttribute("data-preserve-focus-on-send", "true")
+    expect(composerEl).toHaveAttribute("data-conversation-active", "true")
+
+    // 2. Switching sidepanel tab to inactive propagates ConversationActivityContext=false (not hardcoded true)
+    view.rerender(
+      <ConversationActivityContext value={false}>
+        <DesktopPaneItemContext value={{ ...paneItem, active: false }}>
+          <TaskDetailView
+            task={task}
+            sourceMessage={sourceMessage}
+            replies={[]}
+            events={[]}
+            canReply
+            replyChannelId="ch_general"
+            onAcceptSend={onAcceptSend}
+          />
+        </DesktopPaneItemContext>
+      </ConversationActivityContext>,
+    )
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-conversation-active", "false")
+
+    // 3. Switching back to active restores ConversationActivityContext=true with autoFocus enabled
+    view.rerender(
+      <ConversationActivityContext value={true}>
+        <DesktopPaneItemContext value={paneItem}>
+          <TaskDetailView
+            task={task}
+            sourceMessage={sourceMessage}
+            replies={[]}
+            events={[]}
+            canReply
+            replyChannelId="ch_general"
+            onAcceptSend={onAcceptSend}
+          />
+        </DesktopPaneItemContext>
+      </ConversationActivityContext>,
+    )
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-conversation-active", "true")
+    expect(view.getByTestId("mock-composer")).toHaveAttribute("data-auto-focus", "true")
+
+    // 4. When canReply is false and resolved, shows a quiet borderless notice; omits it while loading
+    view.rerender(
+      <TaskDetailView
+        task={task}
+        sourceMessage={sourceMessage}
+        replies={[]}
+        events={[]}
+        canReply={false}
+        replyStatusResolved={false}
+        onAcceptSend={onAcceptSend}
+      />,
+    )
+    expect(view.container.querySelector('[data-slot="task-detail-reply-disabled"]')).toBeNull()
+
+    view.rerender(
+      <TaskDetailView
+        task={task}
+        sourceMessage={sourceMessage}
+        replies={[]}
+        events={[]}
+        canReply={false}
+        replyStatusResolved
+        onAcceptSend={onAcceptSend}
+      />,
+    )
+    const disabledNotice = view.container.querySelector<HTMLElement>('[data-slot="task-detail-reply-disabled"]')
+    expect(disabledNotice).not.toBeNull()
+    expect(disabledNotice?.textContent).toBe("You can't reply in this conversation.")
+    expect(disabledNotice?.className).not.toMatch(/border-t|border-b|divide-y/)
+    view.unmount()
   })
 })

@@ -906,6 +906,21 @@ export async function runHomeModuleRoutesProbe({
     await settleFramesFn(page, 2)
   }
 
+  const toggleLocalTriggersPopover = async (trigger, popover) => {
+    await trigger.click()
+    if (typeof popover.waitFor === 'function') {
+      await popover.waitFor({ state: 'visible', timeout: 8000 })
+    }
+    await settleFramesFn(page, 2)
+    if (page.keyboard) {
+      await page.keyboard.press('Escape')
+    }
+    if (typeof popover.waitFor === 'function') {
+      await popover.waitFor({ state: 'hidden', timeout: 5000 })
+    }
+    await settleFramesFn(page, 2)
+  }
+
   const exerciseMobileSignInDialog = async () => {
     const trigger = page.locator('[data-testid="community-machine-mobile-sign-in-open"]:visible').first()
     if ((await trigger.count()) === 0) return
@@ -949,4 +964,25 @@ export async function runHomeModuleRoutesProbe({
     }
   })
   scenarioTraces.push(analysis)
+
+  const triggersTab = page.locator('[data-testid="privacy-tab-triggers"]:visible').first()
+  if ((await triggersTab.count()) > 0) {
+    await triggersTab.click()
+    await settleFramesFn(page, 2)
+    const trigger = page.locator('[data-testid="local-triggers-info-trigger"]:visible').first()
+    if ((await trigger.count()) > 0) {
+      const popover = page.locator('[data-testid="local-triggers-info-popover"]').first()
+      await toggleLocalTriggersPopover(trigger, popover)
+      coveredSurfaces.add('local_triggers_info_popover')
+      const { analysis: popoverAnalysis } = await withCdpTraceFn(
+        cdp,
+        page,
+        'local_triggers_info_popover',
+        async () => {
+          await toggleLocalTriggersPopover(trigger, popover)
+        },
+      )
+      scenarioTraces.push(popoverAnalysis)
+    }
+  }
 }

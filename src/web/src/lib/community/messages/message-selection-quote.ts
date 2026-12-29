@@ -1,4 +1,4 @@
-import { formatCanonicalRef, formatRef, parseNameAndTag } from "@alook/shared"
+import { formatCanonicalRef, formatRef, formatSelectionQuotePreview, parseNameAndTag } from "@alook/shared"
 import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import { MESSAGE_ID_ATTR, MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 
@@ -190,7 +190,7 @@ export function normalizeQuotedSelectionText(
 }
 
 export function formatQuotedSelectionPreview(quotedText: string): string {
-  return quotedText.replace(/\s+/g, " ").trim()
+  return formatSelectionQuotePreview(quotedText)
 }
 
 const DM_SOURCE_SEQ_REF_RE = /^#[1-9]\d*$/

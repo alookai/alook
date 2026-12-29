@@ -1,7 +1,7 @@
 import { and, count, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { nanoid } from "nanoid";
-import { MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
+import { FORUM_ARCHIVE_TAG, MAX_ATTACHMENTS_PER_MESSAGE, MENTION_KIND } from "../../constants/community";
 import { DECISION_CARD_MESSAGE_TYPE } from "../decision-card";
 import { isSystemMessageType } from "../message-types";
 import { isStoredChannelType, type StoredChannelType } from "../../lib/community-roles";
@@ -15,6 +15,7 @@ import {
   communityMention,
   communityMessage,
   communityMessageAttachment,
+  communityMessageTag,
   communityQuestionTodo,
   communityReadStateRevision,
   communityUserProfile,
@@ -248,6 +249,7 @@ async function commitAppendBatch(
       : sql<number>`MAX(0, (SELECT c.last_seq FROM community_channel c WHERE c.id = ${cmd.channelId}) - 1)`;
 
   const statements: BatchItem<"sqlite">[] = [];
+  const unarchiveOpenerId = cmd.unarchiveForumOpenerMessageId;
 
   // 1. Atomic seq claim directly on community_channel (0 CAS retries for unaligned sends; strict CAS for aligned sends).
   const headIndex = statements.length;
@@ -257,6 +259,7 @@ async function commitAppendBatch(
       .set({
         lastSeq: claimedLastSeq,
         messageCount: sql<number>`COALESCE(${communityChannel.messageCount}, 0) + 1`,
+        ...(unarchiveOpenerId ? { archived: 0 } : {}),
         ...(isSystem
           ? {}
           : {
@@ -299,6 +302,30 @@ async function commitAppendBatch(
       })
       .returning(KERNEL_MESSAGE_COLUMNS),
   );
+
+  let unarchiveDeleteIndex = -1;
+  let unarchiveTagsIndex = -1;
+  if (unarchiveOpenerId) {
+    unarchiveDeleteIndex = statements.length;
+    statements.push(
+      db
+        .delete(communityMessageTag)
+        .where(
+          and(
+            eq(communityMessageTag.messageId, unarchiveOpenerId),
+            eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
+          ),
+        )
+        .returning({ tag: communityMessageTag.tag }),
+    );
+    unarchiveTagsIndex = statements.length;
+    statements.push(
+      db
+        .select({ tag: communityMessageTag.tag })
+        .from(communityMessageTag)
+        .where(eq(communityMessageTag.messageId, unarchiveOpenerId)),
+    );
+  }
 
   let authorProfileIndex = -1;
   if (cmd.includeAuthorProfile) {
@@ -401,7 +428,7 @@ async function commitAppendBatch(
   if (
     caps.maintainHasUnread &&
     !isSystem &&
-    !channelArchived &&
+    !(channelArchived && !unarchiveOpenerId) &&
     !cmd.isArchivedForumPost
   ) {
     statements.push(
@@ -542,6 +569,11 @@ async function commitAppendBatch(
   const joinedParticipantUserIds = participantReturnIndices.flatMap((idx) =>
     ((results[idx] as Array<{ userId: string }>) ?? []).map((r) => r.userId),
   );
+  const unarchivedForumTags =
+    unarchiveDeleteIndex >= 0
+    && ((results[unarchiveDeleteIndex] as Array<{ tag: string }>)?.length ?? 0) > 0
+      ? ((results[unarchiveTagsIndex] as Array<{ tag: string }>) ?? []).map((r) => r.tag).sort()
+      : undefined;
   return {
     kind: "committed",
     message: msg,
@@ -557,5 +589,6 @@ async function commitAppendBatch(
     ...(cmd.forumThread
       ? { createdThread: { id: cmd.forumThread.id, name: cmd.forumThread.name, createdAt: now } }
       : {}),
+    ...(unarchivedForumTags !== undefined ? { unarchivedForumTags } : {}),
   };
 }

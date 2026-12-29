@@ -2587,8 +2587,17 @@ describe("Desktop image clipboard", () => {
         remote: { urls: ["http://localhost:3000"] },
         permissions: ["mobile-share-in"],
       }),
+      expect.objectContaining({
+        identifier: "mobile-handoff-link-dev",
+        local: true,
+        windows: ["main"],
+        platforms: ["android", "iOS"],
+        remote: { urls: ["http://localhost:3000"] },
+        permissions: ["mobile-handoff-link"],
+      }),
     ])
     expect(desktopConfig.app.security.capabilities).toContain("mobile-share-in-mobile")
+    expect(desktopConfig.app.security.capabilities).toContain("mobile-handoff-link-mobile")
   })
 })
 
@@ -2670,6 +2679,7 @@ describe("Mobile release availability", () => {
       'entitlements["com.apple.developer.team-identifier"]',
       'entitlements["com.apple.developer.associated-domains"]',
       "applinks:auth.alook.ai",
+      "applinks:alook.ai",
       'entitlements["aps-environment"] == "production"',
       "xcrun altool --upload-app",
     ])
@@ -2722,8 +2732,12 @@ describe("Mobile release availability", () => {
     expect(mobileReleaseWorkflow).toContain("android:autoVerify")
     expect(mobileReleaseWorkflow).toContain('(\"host\", \"auth.alook.ai\")')
     expect(mobileReleaseWorkflow).toContain('(\"path\", \"/auth/native/return\")')
+    expect(mobileReleaseWorkflow).toContain('(\"host\", \"alook.ai\")')
+    expect(mobileReleaseWorkflow).toContain('(\"path\", \"/sign-in/mobile\")')
     expect(mobileReleaseWorkflow).toContain('(\"scheme\", \"ai.alook\")')
     expect(mobileReleaseWorkflow).toContain('(\"path\", \"/native/return\")')
+    expect(mobileReleaseWorkflow).toContain('(\"host\", \"sign-in\")')
+    expect(mobileReleaseWorkflow).toContain('(\"path\", \"/mobile\")')
     expect(mobileReleaseWorkflow).toContain("gh release upload")
     expect(mobileReleaseWorkflow).toContain("Alook_${EXPECTED_VERSION}_android.apk")
     expect(mobileReleaseWorkflow).toContain('gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body')

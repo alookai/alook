@@ -109,6 +109,7 @@ describe("@alook/sdk client & domains", () => {
       [bots.createDiagnosticsReport("b1", "n1"), "POST /bots/b1/diagnostics"],
       [bots.getDiagnosticsReport("dbr_1"), "GET /diagnostics/dbr_1"],
       [bots.runPiiOperation("b1", "r1", { action: "list" }), "POST /bots/b1/pii"],
+      [bots.runLocalTriggersOperation("b1", { action: "list" }), "POST /bots/b1/local-triggers"],
     ], calls)
   })
 

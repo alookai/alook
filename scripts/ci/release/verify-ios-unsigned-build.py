@@ -10,6 +10,7 @@ from pathlib import Path
 
 EXPECTED_ASSOCIATED_DOMAINS = [
     "applinks:auth.alook.ai",
+    "applinks:alook.ai",
     "webcredentials:auth.alook.ai",
 ]
 EXPECTED_APP_GROUPS = ["group.ai.alook.ios"]

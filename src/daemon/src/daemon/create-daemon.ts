@@ -894,6 +894,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     runtimeUpdater,
     accountsService,
     localPiiStore,
+    localTriggers,
     inboxAckBeacons,
     selfMachineId: opts.machineId,
     e2eeKey,

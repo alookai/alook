@@ -255,7 +255,7 @@ describe("MessageContextSheet thread navigation", () => {
     }))
     act(() => mocks.reply?.("message_1"))
     expect(onReply).toHaveBeenCalledExactlyOnceWith({
-      id: "message_1", authorId: "author_1", authorName: "Author", text: "@Author#1234 body",
+      id: "message_1", authorId: "author_1", authorName: "Author", text: "@Author body",
     })
   })
 

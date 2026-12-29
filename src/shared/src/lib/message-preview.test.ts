@@ -4,6 +4,7 @@ import { MESSAGE_PREVIEW_LENGTH } from "../constants/community"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../community/decision-card"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import { messagePreview, messagePreviewText } from "./message-preview"
+import { stripHtmlMarkup, stripOrphanPreviewMarkers } from "./notification-preview"
 import { REDACTED } from "./redaction"
 
 describe("semantic message previews", () => {
@@ -11,8 +12,8 @@ describe("semantic message previews", () => {
     expect(messagePreviewText({ content: "**Hello** [read me](https://example.test/a_(b)) `file_name.ts`\n\n> second\n\n- third" }))
       .toBe("Hello read me file_name.ts second third")
     expect(messagePreviewText({ content: "界**界** /team#0042/design#7" })).toBe("界界 /team#0042/design#7")
-    expect(messagePreviewText({ content: "界**界**，~~界~~。 @user#0042 https://example.test。Next" }))
-      .toBe("界界，界。 @user#0042 https://example.test。Next")
+    expect(messagePreviewText({ content: "界**界**，~~界~~。 @user#0042 https://example.test。Next" })) // cjk-fixture
+      .toBe("界界，界。 @user https://example.test。Next") // cjk-fixture
     expect(messagePreviewText({ content: 'Agree with [[> /team#0042/design#7 "ship inline pills"]] today.' }))
       .toBe("Agree with “ship inline pills” today.")
   })
@@ -39,13 +40,18 @@ describe("semantic message previews", () => {
       messagePreviewText({ content: "[alook-html-preview](html1)\n\n[alook-html-preview](html1)", attachments: [html] }),
     ).toBe("Web preview")
     for (const content of ["[alook-html-preview](missing)", "[alook-html-preview](html1 \"title\")", "x[alook-html-preview](html1)"]) {
-      expect(messagePreviewText({ content, attachments: [html] })).toContain("alook-html-preview")
+      expect(messagePreviewText({ content, attachments: [html] })).not.toContain("alook-html-preview")
     }
-    expect(messagePreviewText({ content: "[alook-html-preview](html1)", attachments: [{ ...html, sizeBytes: 2 * 1024 * 1024 + 1 }] })).toContain("alook-html-preview")
+    expect(
+      messagePreviewText({
+        content: "[alook-html-preview](html1)",
+        attachments: [{ ...html, sizeBytes: 2 * 1024 * 1024 + 1 }],
+      }),
+    ).not.toContain("alook-html-preview")
     const ui = { id: "ui1", name: "plan.jsx", contentType: "text/jsx", sizeBytes: 250 }
     expect(messagePreviewText({ content: "[alook-ui](ui1)", attachments: [ui] })).toBe("Interactive card")
     expect(messagePreviewText({ content: "Pick one:\n\n[alook-ui](ui1)\n\n[alook-ui](ui1)", attachments: [ui] })).toBe("Pick one: Interactive card")
-    expect(messagePreviewText({ content: "[alook-ui](missing)", attachments: [ui] })).toContain("alook-ui")
+    expect(messagePreviewText({ content: "[alook-ui](missing)", attachments: [ui] })).not.toContain("alook-ui")
     expect(messagePreviewText({ attachments: [{ name: "photo_one.png", contentType: "image/png" }, { name: "clip.mp4", contentType: "video/mp4" }, { name: "voice.wav", contentType: "audio/wav" }, { name: "file_name.zip" }] }))
       .toBe("Photo: photo_one.png Video: clip.mp4 Audio: voice.wav Attachment: file_name.zip")
   })
@@ -151,7 +157,8 @@ describe("semantic message previews", () => {
       children?: AstNode[]
     }
     function referencePreview(content: string): string {
-      const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
+      const cleaned = stripHtmlMarkup(content, { stripTags: false })
+      const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(cleaned)) as Root
       function readable(node: AstNode): string {
         const children = () => (node.children ?? []).map(readable)
         switch (node.type) {
@@ -159,7 +166,7 @@ describe("semantic message previews", () => {
           case "inlineQuote": return node.value ? `“${node.value}”` : ""
           case "image":
           case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"
-          case "mention": return `${node.value ?? ""}${node.discriminator ? `#${node.discriminator}` : ""}`
+          case "mention": return node.value ?? ""
           case "code": return node.lang?.toLowerCase() === "mermaid" ? "Diagram" : `Code: ${node.value ?? ""}`
           case "math":
           case "inlineMath": return `Math: ${node.value ?? ""}`
@@ -176,7 +183,10 @@ describe("semantic message previews", () => {
           default: return node.children ? children().join("") : node.value ?? ""
         }
       }
-      return readable(tree as unknown as AstNode).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
+      return stripOrphanPreviewMarkers(readable(tree as unknown as AstNode))
+        .replace(REDACTED, "[redacted]")
+        .replace(/\s+/gu, " ")
+        .trim()
     }
 
     const edgeCases = [
@@ -384,9 +394,11 @@ describe("semantic message previews", () => {
 
     const parseSpy = vi.spyOn(chatMarkdownProcessor, "parse")
     try {
-      expect(messagePreviewText({ content: plainMsg })).toBe(plainMsg)
+      expect(messagePreviewText({ content: plainMsg })).toBe(
+        "Hey @Alice can you check /Demo#5620/general#42? Thanks!",
+      )
       expect(messagePreviewText({ content: formattedMsg })).toBe(
-        "Wave 3 Update @Alice#0001 shipped fast previews and slow AST for file_name.ts: See the benchmark doc and https://example.com/pr/2238 Verified extractChatMentionHandles Ready for review Code: const x = 1 Diagram",
+        "Wave 3 Update @Alice shipped fast previews and slow AST for file_name.ts: See the benchmark doc and https://example.com/pr/2238 Verified extractChatMentionHandles Ready for review Code: const x = 1 Diagram",
       )
       expect(parseSpy).not.toHaveBeenCalled()
 

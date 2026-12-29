@@ -734,6 +734,7 @@ export { channelReorderRequestSchema, type ChannelCategoryMove } from "./communi
 export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./community/platform";
 
 export * from "./contracts/pii-contract";
+export * from "./contracts/local-trigger-contract";
 export * from "./contracts/machine-accounts-contract";
 export * from "./contracts/im-contract";
 export * from "./contracts/email-trigger-contract";
@@ -787,8 +788,23 @@ export {
   type RuntimeVersionKvCache,
 } from "./community/runtime-latest-versions";
 
-export { replaceInlineQuotesForPreview } from "./lib/chat-markdown-scan";
-export { messagePreview, messagePreviewText } from "./lib/message-preview";
+export {
+  formatSelectionQuotePreview,
+  messagePreviewCore,
+  messagePreviewCoreText,
+  sanitizeInlinePreviewMarkup,
+  type MessagePreviewAttachment,
+  type MessagePreviewCoreInput,
+  type MessagePreviewEmailSendApproval,
+  type MessagePreviewMode,
+  type MessagePreviewOptions,
+  type MessagePreviewPage,
+} from "./lib/message-preview-core";
+export {
+  messagePreview,
+  messagePreviewText,
+  type MessagePreviewInput,
+} from "./lib/message-preview";
 
 export * from "./community/feedback";
 export * from "./community/decision-card";

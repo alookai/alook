@@ -161,6 +161,8 @@ export const communityKeys = {
   scheduleSourceMessage: (messageId: string) =>
     [...communityKeys.schedule(), "source-message", messageId] as const,
   botPii: (machineId: string, botId: string) => [...communityKeys.all, "pii", machineId, botId] as const,
+  botLocalTriggers: (machineId: string, botId: string) =>
+    [...communityKeys.all, "local-triggers", machineId, botId] as const,
   billing: () => [...communityKeys.all, "billing"] as const,
   bugReport: (reportId: string) =>
     [...communityKeys.all, "bug-report", reportId] as const,

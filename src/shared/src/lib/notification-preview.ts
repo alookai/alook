@@ -188,14 +188,21 @@ function findCodeFenceEnd(text: string, lineStart: number, fenceChar: number, fe
   return n
 }
 
-/** Strips HTML comments, slide directives, and raw HTML tags in O(n) while keeping code, math, and autolinks intact. */
-export function stripHtmlMarkupForNotification(content: string): string {
+/**
+ * Strips HTML comments and (when `stripTags` is true) raw HTML tags in O(n)
+ * while keeping fenced code, inline code, math, and autolinks intact.
+ */
+export function stripHtmlMarkup(
+  content: string,
+  options?: { stripTags?: boolean },
+): string {
   if (!content) return content
-  const cleaned = content.replace(CONTROL_AND_BIDI_RE, "")
-  if (!cleaned.includes("<")) return cleaned
+  const stripTags = options?.stripTags ?? true
+  const cleaned = stripTags ? content.replace(CONTROL_AND_BIDI_RE, "") : content
+  if (stripTags ? !cleaned.includes("<") : !cleaned.includes("<!--")) return cleaned
   const n = cleaned.length
   const lastCommentClose = cleaned.includes("<!--") ? cleaned.lastIndexOf("-->") : -1
-  const lastGt = cleaned.lastIndexOf(">")
+  const lastGt = stripTags ? cleaned.lastIndexOf(">") : -1
   let out = ""
   let plainStart = 0
   let i = 0
@@ -255,19 +262,26 @@ export function stripHtmlMarkupForNotification(content: string): string {
           continue
         }
       }
-      const tag = matchHtmlTagEnd(cleaned, i, lastGt)
-      if (tag) {
-        flush(i)
-        if (tag.isBlock) out += " "
-        i = tag.end
-        plainStart = i
-        continue
+      if (stripTags) {
+        const tag = matchHtmlTagEnd(cleaned, i, lastGt)
+        if (tag) {
+          flush(i)
+          if (tag.isBlock) out += " "
+          i = tag.end
+          plainStart = i
+          continue
+        }
       }
     }
     i += 1
   }
   flush(n)
   return out
+}
+
+/** Strips HTML comments, slide directives, and raw HTML tags in O(n) while keeping code, math, and autolinks intact. */
+export function stripHtmlMarkupForNotification(content: string): string {
+  return stripHtmlMarkup(content, { stripTags: true })
 }
 
 const PREVIEW_MARKER_PREFIXES = ["[alook-html-preview](", "[alook-ui]("] as const
@@ -279,12 +293,30 @@ export function stripOrphanPreviewMarkers(content: string): string {
   let out = ""
   let plainStart = 0
   let i = 0
+  let atLineStart = true
   const flush = (end: number) => {
     if (end > plainStart) out += content.slice(plainStart, end)
   }
 
   while (i < n) {
     const c = content.charCodeAt(i)
+    if (atLineStart) {
+      const nextNl = content.indexOf("\n", i)
+      const lineEnd = nextNl === -1 ? n : nextNl
+      const indent = skipLeadingIndent(content, i, lineEnd)
+      const fence = getCodeFenceOpener(content.slice(i, lineEnd), indent - i)
+      if (fence && indent - i <= 3) {
+        i = findCodeFenceEnd(content, i, fence.charCode, fence.len)
+        atLineStart = true
+        continue
+      }
+      atLineStart = false
+    }
+    if (c === 10) {
+      atLineStart = true
+      i += 1
+      continue
+    }
     if (c === 96) {
       let run = 0
       while (i + run < n && content.charCodeAt(i + run) === 96) run += 1
@@ -325,19 +357,45 @@ export function stripOrphanPreviewMarkers(content: string): string {
   return out
 }
 
-/** Strips `#\d{4,}` mention discriminators (`@Alice#1234` -> `@Alice`) in O(n) for OS notification previews. */
-export function stripNotificationMentionDiscriminators(text: string): string {
+/** Strips `#\d{4,}` mention discriminators (`@Alice#1234` -> `@Alice`) in O(n), protecting code spans and fences. */
+export function stripMentionDiscriminators(text: string): string {
   if (!text.includes("@") || !text.includes("#")) return text
   const n = text.length
   let out = ""
   let plainStart = 0
   let i = 0
+  let atLineStart = true
   const flush = (end: number) => {
     if (end > plainStart) out += text.slice(plainStart, end)
   }
 
   while (i < n) {
-    if (text.charCodeAt(i) === 64) {
+    const c = text.charCodeAt(i)
+    if (atLineStart) {
+      const nextNl = text.indexOf("\n", i)
+      const lineEnd = nextNl === -1 ? n : nextNl
+      const indent = skipLeadingIndent(text, i, lineEnd)
+      const fence = getCodeFenceOpener(text.slice(i, lineEnd), indent - i)
+      if (fence && indent - i <= 3) {
+        i = findCodeFenceEnd(text, i, fence.charCode, fence.len)
+        atLineStart = true
+        continue
+      }
+      atLineStart = false
+    }
+    if (c === 10) {
+      atLineStart = true
+      i += 1
+      continue
+    }
+    if (c === 96) {
+      let run = 0
+      while (i + run < n && text.charCodeAt(i + run) === 96) run += 1
+      const closeEnd = findMatchingBacktickClose(text, i + run, run)
+      i = closeEnd !== -1 ? closeEnd : i + run
+      continue
+    }
+    if (c === 64) {
       const prev = i > 0 ? text[i - 1]! : ""
       const prevIsEmailLocal = prev.length > 0 && EMAIL_LOCAL_CHAR_RE.test(prev)
       if (!prevIsEmailLocal && prev !== "/" && isMentionStartBoundary(text.slice(Math.max(0, i - 2), i))) {
@@ -367,6 +425,11 @@ export function stripNotificationMentionDiscriminators(text: string): string {
   }
   flush(n)
   return out
+}
+
+/** Strips `#\d{4,}` mention discriminators (`@Alice#1234` -> `@Alice`) in O(n) for OS notification previews. */
+export function stripNotificationMentionDiscriminators(text: string): string {
+  return stripMentionDiscriminators(text)
 }
 
 /** Removes control characters and Unicode bidi overrides, collapsing whitespace to single ASCII spaces. */

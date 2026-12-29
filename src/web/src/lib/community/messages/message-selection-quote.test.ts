@@ -84,6 +84,12 @@ describe("message-selection-quote formatting", () => {
     })).toBeNull()
 
     expect(formatQuotedSelectionPreview("line one\n\n  line   two")).toBe("line one line two")
+    expect(
+      formatQuotedSelectionPreview("<!-- c --> ||secret|| @Alice#1234 [alook-ui](x) $$x + y$$"),
+    ).toBe("[Spoiler] @Alice Math: x + y")
+    const quotedWithSyntax = buildTextSelectionQuote("m2", "||secret|| @Alice#1234")
+    expect(quotedWithSyntax?.preview).toBe("[Spoiler] @Alice")
+    expect(quotedWithSyntax?.quotedText).toBe("||secret|| @Alice#1234")
     expect(buildTextSelectionQuote("m1", "  alpha\r\nbeta  ", undefined, {
       sourceRef: "/Alook#5620/general#42",
       sourceSeq: 42,

@@ -36,8 +36,8 @@ describe("semantic message preview", () => {
     expect(previewText("ref [label][1]")).toBe("ref [label][1]");
   });
 
-  it("keeps a @mention discriminator but keeps unicode names", () => {
-    expect(previewText("hi @Zoë#0042 there")).toBe("hi @Zoë#0042 there");
+  it("strips @mention discriminators while keeping unicode names", () => {
+    expect(previewText("hi @Zoë#0042 there")).toBe("hi @Zoë there");
   });
 });
 

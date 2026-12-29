@@ -1155,6 +1155,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/message-preview-hygiene-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/",
+        "src/web/src/",
+        "src/api/src/",
+        "src/queue-worker/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/web-api-import-boundary-contract.test.ts",
       "prefixes": [
         "src/web/src/",

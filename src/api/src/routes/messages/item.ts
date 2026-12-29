@@ -26,7 +26,10 @@ import {
   readCommunityMessageResource,
   readCommunityResourceProfiles,
 } from "../../services/message-payload"
-import { replaceForumTagsForActor } from "../../services/message-properties"
+import {
+  mutateForumTagsForActor,
+  replaceForumTagsForActor,
+} from "../../services/message-properties"
 import {
   requireMessageSurfaceAccess,
   requireServerMember,
@@ -351,4 +354,19 @@ export const messageItemRoutes = new Hono<AppEnv>()
     if (!result.ok) return c.json({ error: result.error }, result.status)
 
     return c.json({ tags: result.value.tags })
+  })
+  .delete("/:id/tags/:tag", requireHumanAuth(), async (c) => {
+    const messageId = c.req.param("id")
+    const tag = c.req.param("tag")
+    if (!messageId || !tag) return c.json({ error: "missing message id or tag" }, 400)
+    const db = getPrimaryDb(c.env.DB)
+    const result = await mutateForumTagsForActor(makeFanoutDeps(c, db), {
+      messageId,
+      userId: c.get("humanAuth")!.userId,
+      action: "remove",
+      tags: [tag],
+    })
+    if (!result.ok) return c.json({ error: result.error }, result.status)
+
+    return c.json({ tags: result.value.remainingTags })
   })

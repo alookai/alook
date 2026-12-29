@@ -1,6 +1,7 @@
 "use client"
 
-import { memo, useCallback, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useContext, useMemo, useRef, useState } from "react"
+import * as messages from "#paraglide/messages"
 import { messagePreviewText, type CommunityChannelResource, type MentionType } from "@alook/shared"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
@@ -24,7 +25,9 @@ import {
   ScrollAreaViewport,
   ScrollBar,
 } from "@/components/ui/scroll-area"
-import { ConversationActivityContext } from "@/contexts/view-activity"
+import { useDesktopPaneItem } from "@/contexts/community/desktop-pane-context"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { useBreakpoint } from "@/hooks/use-mobile"
 import { useTaskTimelineVirtualizer } from "@/hooks/community/use-bot-task-detail"
 import {
   useCanonicalServersById,
@@ -288,6 +291,7 @@ type TaskDetailViewProps = {
   replies?: readonly TaskDetailMsg[]
   events?: readonly BotTaskEvent[]
   canReply?: boolean
+  replyStatusResolved?: boolean
   reserveHeaderClose?: boolean
   viewerUserId?: string | null
   replyChannelId?: string | null
@@ -316,6 +320,7 @@ export function TaskDetailView({
   replies = [],
   events = [],
   canReply = true,
+  replyStatusResolved = true,
   reserveHeaderClose = false,
   viewerUserId = null,
   replyChannelId,
@@ -337,6 +342,10 @@ export function TaskDetailView({
   onOpenProfile,
   className,
 }: TaskDetailViewProps) {
+  const routeFrame = useContext(CommunityRouteContext)
+  const detectedBreakpoint = useBreakpoint()
+  const desktopPaneItem = useDesktopPaneItem()
+  const isDesktop = Boolean(desktopPaneItem) || (routeFrame?.breakpoint ?? detectedBreakpoint) === "desktop"
   const serversById = useCanonicalServersById()
   const registry = useOptionalCommunityDbRegistry()
   const serverName =
@@ -717,36 +726,41 @@ export function TaskDetailView({
         <ScrollBar />
       </ScrollAreaRoot>
 
-      {canReply && onAcceptSend && (
-        <ConversationActivityContext.Provider value={true}>
-          <div
-            data-slot="task-detail-composer"
-            data-message-controls=""
-            data-swipe-ignore=""
-            className="shrink-0"
-          >
-            <Composer
-              ref={composerRef}
-              mode="chat"
-              sendContract="accepted"
-              enableMemes
-              channel={pill.label}
-              channelType={composerChannelType}
-              context={task.channelType === "dm" ? "dm" : "channel"}
-              members={members}
-              mentionCandidates={mentionCandidates}
-              draftKey={`task/${task.messageId}`}
-              replyingTo={composerReplyingTo}
-              onCancelReply={composerReplyingTo ? handleCancelReply : undefined}
-              onAcceptSend={handleAcceptSend}
-              autoFocus={false}
-              preserveFocusOnSend={false}
-              placeholder={`Reply to ${task.participants[0]?.botName ?? "bot"}…`}
-              outerClassName="relative px-3 pb-3 pt-2"
-            />
-          </div>
-        </ConversationActivityContext.Provider>
-      )}
+      {canReply && onAcceptSend ? (
+        <div
+          data-slot="task-detail-composer"
+          data-message-controls=""
+          data-swipe-ignore=""
+          className="shrink-0"
+        >
+          <Composer
+            ref={composerRef}
+            mode="chat"
+            sendContract="accepted"
+            enableMemes
+            channel={pill.label}
+            channelType={composerChannelType}
+            context={task.channelType === "dm" ? "dm" : "channel"}
+            members={members}
+            mentionCandidates={mentionCandidates}
+            draftKey={`task/${task.messageId}`}
+            replyingTo={composerReplyingTo}
+            onCancelReply={composerReplyingTo ? handleCancelReply : undefined}
+            onAcceptSend={handleAcceptSend}
+            autoFocus={isDesktop}
+            preserveFocusOnSend={true}
+            placeholder={`Reply to ${task.participants[0]?.botName ?? "bot"}…`}
+            outerClassName="relative px-3 pb-3 pt-2"
+          />
+        </div>
+      ) : replyStatusResolved && !canReply ? (
+        <p
+          data-slot="task-detail-reply-disabled"
+          className="shrink-0 px-4 py-2.5 text-center text-xs text-muted-foreground"
+        >
+          {messages.community_bots_tasks_reply_unavailable()}
+        </p>
+      ) : null}
     </div>
   )
 }

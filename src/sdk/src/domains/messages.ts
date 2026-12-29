@@ -79,6 +79,8 @@ export function createMessagesDomain(t: AlookTransport) {
 
     setTags: <T = { tags: string[] }>(messageId: string, tags: string[], opts?: Opts) =>
       t.put<T>(`${msg(messageId)}/tags`, { tags }, opts),
+    removeTag: <T = { tags: string[] }>(messageId: string, tag: string, opts?: Opts) =>
+      t.delete<T>(`${msg(messageId)}/tags/${enc(tag)}`, opts),
     forward: <T = unknown>(input: ForwardMessagesRequest, opts?: Opts) =>
       t.post<T>(`${BASE}/forward`, input, opts),
 

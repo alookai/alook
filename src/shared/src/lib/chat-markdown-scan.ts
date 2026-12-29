@@ -9,8 +9,16 @@ export const POTENTIAL_ANGLE_AUTOLINK_RE = /<[^><\s]+[:@]/
 export const GFM_TABLE_DELIMITER_LINE_RE =
   /(?:^|\n)[ \t]*(?:>[ \t]*)*(?:\|[ \t]*:?-+:?[ \t]*(?:\||$|\r|\n)|:?-+:?[ \t]*\|)/
 
-export function matchInlineQuote(line: string, pos: number): { value: string; end: number } | null {
+const MAX_MULTILINE_INLINE_QUOTE_CHARS = 2048
+
+export function matchInlineQuote(
+  line: string,
+  pos: number,
+  allowMultiline = false,
+  lastClosePos = -1,
+): { value: string; end: number } | null {
   if (!line.startsWith("[[> ", pos)) return null
+  if (allowMultiline && lastClosePos !== -1 && pos >= lastClosePos) return null
   const n = line.length
   let i = pos + 4
   if (i >= n) return null
@@ -30,13 +38,20 @@ export function matchInlineQuote(line: string, pos: number): { value: string; en
   if (i >= n || line.charCodeAt(i) !== 34) return null
   i += 1
   const bodyStart = i
+  const scanLimit = allowMultiline ? Math.min(n, bodyStart + MAX_MULTILINE_INLINE_QUOTE_CHARS) : n
   let hasNonWhitespace = false
   let hasEscape = false
-  while (i < n) {
+  let hasNewline = false
+  while (i < scanLimit) {
     const c = line.charCodeAt(i)
-    if (c === 10 || c === 13) return null
+    if (c === 10 || c === 13) {
+      if (!allowMultiline) return null
+      hasNewline = true
+      i += 1
+      continue
+    }
     if (c === 92) {
-      if (i + 1 >= n) return null
+      if (i + 1 >= scanLimit) return null
       const next = line.charCodeAt(i + 1)
       if (next === 10 || next === 13) return null
       hasNonWhitespace = true
@@ -49,8 +64,9 @@ export function matchInlineQuote(line: string, pos: number): { value: string; en
         return null
       }
       const rawBody = line.slice(bodyStart, i)
+      const unescaped = hasEscape ? unescapeInlineQuoteText(rawBody) : rawBody
       return {
-        value: hasEscape ? unescapeInlineQuoteText(rawBody) : rawBody,
+        value: hasNewline ? unescaped.replace(/\r?\n+/g, " ").replace(/\s{2,}/g, " ").trim() : unescaped,
         end: i + 3,
       }
     }
@@ -63,6 +79,8 @@ export function matchInlineQuote(line: string, pos: number): { value: string; en
 export function replaceInlineQuotesForPreview(text: string): string {
   if (!text.includes("[[> ")) return text
   const n = text.length
+  const lastClosePos = text.lastIndexOf('"]]')
+  if (lastClosePos === -1) return text
   let out = ""
   let plainStart = 0
   let i = 0
@@ -80,7 +98,7 @@ export function replaceInlineQuotesForPreview(text: string): string {
       continue
     }
     if (c === 91 && text.startsWith("[[> ", i)) {
-      const quote = matchInlineQuote(text, i)
+      const quote = matchInlineQuote(text, i, true, lastClosePos)
       if (quote) {
         if (i > plainStart) out += text.slice(plainStart, i)
         out += `“${quote.value}”`

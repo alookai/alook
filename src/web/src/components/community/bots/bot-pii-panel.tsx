@@ -1,12 +1,14 @@
 "use client"
 
-import type { ReactNode } from "react"
+import type { ComponentType, ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import { ArrowRight, Bot, MessageSquare, Shield } from "@/components/icons/lucide"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { AgentAvatar } from "@/components/avatar"
+import { cn } from "@/lib/utils"
 
 const CreateTile = createPreloadableLazy(
-  () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
+  () => import("@/components/community/onboarding-tiles/create-tile").then((mod) => mod.CreateTile),
   undefined, { silent: true },
 ).Component
 import { Badge } from "@/components/ui/badge"
@@ -17,54 +19,137 @@ import { Select, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 
-function PiiLocalInfoPopover() {
+type IconComponent = ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>
+
+export interface PrivacyBotOption {
+  readonly id: string
+  readonly name: string
+  readonly image?: string | null
+  readonly machineId?: string
+}
+
+export interface PrivacyPanelShellConfig {
+  readonly intro: string
+  readonly infoPopover?: ReactNode
+  readonly emptyDescription: string
+  readonly headingId: string
+  readonly botLabelId: string
+  readonly selectTestId: string
+}
+
+export function PrivacyLocalInfoPopover({
+  icon: TriggerIcon,
+  label,
+  title,
+  flowLabel,
+  steps,
+  bullets,
+  triggerTestId,
+  contentTestId,
+}: {
+  icon: IconComponent
+  label: string
+  title: string
+  flowLabel: string
+  steps: readonly { readonly icon: IconComponent; readonly label: string; readonly emphasized?: boolean }[]
+  bullets: readonly string[]
+  triggerTestId?: string
+  contentTestId?: string
+}) {
   return (
     <Popover>
       <PopoverTrigger
         openOnHover
         delay={150}
         render={<Button variant="ghost" size="sm" type="button" />}
-        className="max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:min-h-7 sm:h-7"
+        data-testid={triggerTestId}
+        className={
+          "max-sm:-ml-2 min-h-11 gap-1.5 px-2 text-xs text-muted-foreground "
+          + "hover:text-foreground sm:min-h-7 sm:h-7"
+        }
       >
-        <Shield aria-hidden="true" className="size-3.5 shrink-0" />
-        Local only
+        <TriggerIcon aria-hidden="true" className="size-3.5 shrink-0" />
+        {label}
       </PopoverTrigger>
       <PopoverContent
         side="bottom"
         align="start"
+        data-testid={contentTestId}
         className="flex w-88 max-w-[calc(var(--app-safe-width)-2rem)] flex-col gap-3 p-4"
       >
-        <PopoverTitle className="text-sm font-semibold leading-tight">How local checks work</PopoverTitle>
+        <PopoverTitle className="text-sm font-semibold leading-tight">{title}</PopoverTitle>
         <div
-          aria-label="Bot to local filters to Alook"
+          aria-label={flowLabel}
           className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5"
         >
-          <Badge variant="secondary" className="gap-1">
-            <Bot aria-hidden="true" className="size-3" />
-            Bot
-          </Badge>
-          <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <Badge variant="outline" className="gap-1 bg-background">
-            <Shield aria-hidden="true" className="size-3" />
-            Local filters
-          </Badge>
-          <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-          <Badge variant="secondary" className="gap-1">
-            <MessageSquare aria-hidden="true" className="size-3" />
-            Alook
-          </Badge>
+          {steps.map((step, idx) => {
+            const StepIcon = step.icon
+            return (
+              <span key={step.label} className="inline-flex items-center gap-1.5">
+                <Badge
+                  variant={step.emphasized ? "outline" : "secondary"}
+                  className={cn("gap-1", step.emphasized && "bg-background")}
+                >
+                  <StepIcon aria-hidden="true" className="size-3" />
+                  {step.label}
+                </Badge>
+                {idx < steps.length - 1 ? (
+                  <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                ) : null}
+              </span>
+            )
+          })}
         </div>
         <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-          <li>Runs on your computer — Alook servers never see your rules.</li>
-          <li>Checks outgoing messages, files, and images, and stops the send if a filter matches.</li>
+          {bullets.map((bullet) => <li key={bullet}>{bullet}</li>)}
         </ul>
       </PopoverContent>
     </Popover>
   )
 }
 
-export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded = false, children }: {
-  bots: readonly { id: string; name: string; image?: string | null }[]
+export function buildPiiPrivacyShellConfig(): PrivacyPanelShellConfig {
+  return {
+    intro: "Checks outgoing messages, files, and images on your computer and blocks anything that matches.",
+    infoPopover: (
+      <PrivacyLocalInfoPopover
+        icon={Shield}
+        label="Local only"
+        title="How local checks work"
+        flowLabel="Bot to local filters to Alook"
+        steps={[
+          { icon: Bot, label: "Bot" },
+          { icon: Shield, label: "Local filters", emphasized: true },
+          { icon: MessageSquare, label: "Alook" },
+        ]}
+        bullets={[
+          "Runs on your computer — Alook servers never see your rules.",
+          "Checks outgoing messages, files, and images, and stops the send if a filter matches.",
+        ]}
+      />
+    ),
+    emptyDescription: "Filters belong to a bot. Create one in My Bots, then manage its filters here.",
+    headingId: "pii-heading",
+    botLabelId: "pii-bot-label",
+    selectTestId: "pii-bot-select",
+  }
+}
+
+export function BotPrivacyPanelShell({
+  bots,
+  selectedId,
+  onSelect,
+  intro,
+  infoPopover,
+  emptyDescription,
+  emptyAction,
+  headingId,
+  botLabelId,
+  selectTestId,
+  embedded = false,
+  children,
+}: PrivacyPanelShellConfig & {
+  bots: readonly PrivacyBotOption[]
   selectedId: string
   onSelect: (id: string) => void
   emptyAction?: ReactNode
@@ -75,14 +160,12 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded 
   const content = (
     <div className="flex w-full flex-1 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          Checks outgoing messages, files, and images on your computer and blocks anything that matches.
-        </p>
-        <PiiLocalInfoPopover />
+        <p className="text-sm leading-relaxed text-muted-foreground">{intro}</p>
+        {infoPopover}
       </div>
       {bots.length ? (
         <div className="flex flex-col items-start gap-2 pb-2">
-          <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
+          <label id={botLabelId} className="text-sm font-medium">{m.community_bots_privacy_bot_label()}</label>
           <div className="w-full sm:max-w-xs">
             <Select
               value={selectedId}
@@ -91,7 +174,7 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded 
               }}
               items={bots.map((bot) => ({ value: bot.id, label: bot.name }))}
             >
-              <SelectTrigger aria-labelledby="pii-bot-label" data-testid="pii-bot-select" className="min-h-12 w-full px-4">
+              <SelectTrigger aria-labelledby={botLabelId} data-testid={selectTestId} className="min-h-12 w-full px-4">
                 <SelectValue>
                   {selected ? (
                     <>
@@ -136,10 +219,8 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded 
             <div className="aspect-200/130 w-full"><CreateTile /></div>
           </div>
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">Create a bot first</h2>
-            <p className="max-w-md text-sm text-muted-foreground">
-              Filters belong to a bot. Create one in My Bots, then manage its filters here.
-            </p>
+            <h2 className="text-lg font-medium text-foreground">{m.community_bots_privacy_create_bot_title()}</h2>
+            <p className="max-w-md text-sm text-muted-foreground">{emptyDescription}</p>
           </div>
           {emptyAction}
         </div>
@@ -153,14 +234,29 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, embedded 
       viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4"
       contentClassName="flex min-h-full flex-col p-4 sm:p-8"
     >
-      <section aria-labelledby="pii-heading" data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}>
+      <section
+        aria-labelledby={headingId}
+        data-slot="home-tab-column"
+        className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col gap-6 sm:gap-8`}
+      >
         <header className="max-sm:sr-only">
-          <h1 id="pii-heading" className="text-xl font-medium text-foreground">Privacy</h1>
+          <h1 id={headingId} className="text-xl font-medium text-foreground">{m.community_bots_privacy_heading()}</h1>
         </header>
         {content}
       </section>
     </ScrollArea>
   )
+}
+
+export function BotPiiPanel(props: {
+  bots: readonly PrivacyBotOption[]
+  selectedId: string
+  onSelect: (id: string) => void
+  emptyAction?: ReactNode
+  embedded?: boolean
+  children: ReactNode
+}) {
+  return <BotPrivacyPanelShell {...buildPiiPrivacyShellConfig()} {...props} />
 }
 
 export function BotPiiWorkspace({ action, reload, children, playground }: {
