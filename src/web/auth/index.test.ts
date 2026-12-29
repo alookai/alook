@@ -11,6 +11,7 @@ import handler, {
   AUTH_RETURN_AVATAR_SEEDS,
   AUTH_WORKER_AASA_PATH,
   AUTH_WORKER_ASSET_LINKS_PATH,
+  AUTH_WORKER_HEALTH_PATH,
   AUTH_WORKER_RETURN_PATH,
   renderAuthStatusPage,
 } from "./index";
@@ -66,6 +67,22 @@ function extractInlineScript(body: string): string | undefined {
 }
 
 describe("alook-auth Worker", () => {
+  it("serves non-cacheable 200 { ok: true } on GET and HEAD /health", async () => {
+    const getRes = await fetch(AUTH_WORKER_HEALTH_PATH);
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    expectPrivate(getRes);
+    const body = (await getRes.json()) as Record<string, unknown>;
+    expect(body).toEqual({ ok: true });
+    expect(Object.keys(body)).toEqual(["ok"]);
+
+    const headRes = await fetch(AUTH_WORKER_HEALTH_PATH, { method: "HEAD" });
+    expect(headRes.status).toBe(200);
+    expect(headRes.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+    expectPrivate(headRes);
+    expect(await headRes.text()).toBe("");
+  });
+
   it.each([
     [AUTH_WORKER_AASA_PATH, APPLE_APP_SITE_ASSOCIATION],
     [AUTH_WORKER_ASSET_LINKS_PATH, ANDROID_ASSET_LINKS],
@@ -300,6 +317,9 @@ describe("alook-auth Worker", () => {
     ["GET", "https://auth.alook.ai/"],
     ["GET", "https://auth.alook.ai/sign-in"],
     ["GET", `https://auth.alook.ai${AUTH_WORKER_AASA_PATH}?query=1`],
+    ["GET", `https://auth.alook.ai${AUTH_WORKER_HEALTH_PATH}?query=1`],
+    ["GET", `https://alook.ai${AUTH_WORKER_HEALTH_PATH}`],
+    ["POST", `https://auth.alook.ai${AUTH_WORKER_HEALTH_PATH}`],
     ["POST", `https://auth.alook.ai${AUTH_WORKER_RETURN_PATH}`],
     ["OPTIONS", `https://auth.alook.ai${AUTH_WORKER_ASSET_LINKS_PATH}`],
   ])("returns private 404 for %s %s", async (method, url) => {

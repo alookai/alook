@@ -13,6 +13,7 @@ export {
 };
 
 export const AUTH_WORKER_HOST = "auth.alook.ai";
+export const AUTH_WORKER_HEALTH_PATH = "/health";
 export const AUTH_WORKER_RETURN_PATH = "/auth/native/return";
 export const AUTH_WORKER_AASA_PATH = "/.well-known/apple-app-site-association";
 export const AUTH_WORKER_ASSET_LINKS_PATH = "/.well-known/assetlinks.json";
@@ -184,6 +185,12 @@ export function handleRequest(request: Request): Response {
     return notFound(request);
   }
 
+  if (url.pathname === AUTH_WORKER_HEALTH_PATH && url.search === "") {
+    return response(request, JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+    });
+  }
   if (url.pathname === AUTH_WORKER_AASA_PATH && url.search === "") {
     return associationJson(request, APPLE_APP_SITE_ASSOCIATION);
   }
