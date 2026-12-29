@@ -1,9 +1,12 @@
+import { QueryClient } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
+import { SELF_BOT_FRIENDSHIP_PREFIX } from "@alook/shared"
 import { render, fireEvent, screen } from "@testing-library/react"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { installMatchMediaMock } from "@/test/react-dom-harness"
 import { GroupDmAvatar } from "../../group-dm-avatar"
 import { DmFollowingBotsProvider } from "../channel-following-bots"
-import { CreateGroupDmDialog } from "./create-group-dm-dialog"
+import { CreateGroupDmDialog, GroupDmInviteDialog } from "./create-group-dm-dialog"
 import { DmSidebar } from "./dm-sidebar"
 import { ChannelHeader } from "../channel-header"
 import { ChannelPill } from "../../messages/markdown/inline-marks"
@@ -337,6 +340,61 @@ describe("Group DM UI primitives", () => {
     expect(screen.getByText("Couldn't load friends.")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Retry" }))
     expect(mockGroupDmState.refetchFriends).toHaveBeenCalledTimes(1)
+  })
+
+  it("excludes inactive own bots even when friendsQuery includes synthetic self-bot entries", () => {
+    mockGroupDmState.friends = [
+      { id: "rel-bob", userId: "u2", name: "Bob", discriminator: "1234", avatar: "B", status: "online" },
+      {
+        id: `${SELF_BOT_FRIENDSHIP_PREFIX}bot-active`,
+        userId: "bot-active",
+        name: "Active Bot",
+        discriminator: "3001",
+        avatar: "A",
+        status: "online",
+      },
+      {
+        id: `${SELF_BOT_FRIENDSHIP_PREFIX}bot-inactive`,
+        userId: "bot-inactive",
+        name: "Inactive Bot",
+        discriminator: "3002",
+        avatar: "I",
+        status: "offline",
+      },
+    ]
+    mockGroupDmState.friendsLoading = false
+    mockGroupDmState.friendsError = false
+    mockGroupDmState.friendsFetching = false
+    mockGroupDmState.bots = [
+      { id: "bot-active", name: "Active Bot", image: null, isActive: true, presence: "online" },
+      { id: "bot-extra", name: "Extra Bot", image: null, isActive: true, presence: "offline" },
+      { id: "bot-inactive", name: "Inactive Bot", image: null, isActive: false, presence: "offline" },
+    ]
+
+    const createView = render(<CreateGroupDmDialog open onOpenChange={vi.fn()} />)
+    expect(screen.getByTestId(tid.groupDmCreateCandidate("u2"))).toBeInTheDocument()
+    expect(screen.getByTestId(tid.groupDmCreateCandidate("bot-active"))).toBeInTheDocument()
+    expect(screen.getByTestId(tid.groupDmCreateCandidate("bot-extra"))).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.groupDmCreateCandidate("bot-inactive"))).toBeNull()
+    expect(screen.queryByText("Inactive Bot")).toBeNull()
+    createView.unmount()
+
+    render(
+      <CommunityTestProvider client={new QueryClient()}>
+        <GroupDmInviteDialog
+          channelId="grp-1"
+          groupName="Launch Crew"
+          open
+          onOpenChange={vi.fn()}
+          existingMemberIds={new Set(["bot-extra"])}
+          currentMemberCount={2}
+        />
+      </CommunityTestProvider>,
+    )
+    expect(screen.getByText("Bob")).toBeInTheDocument()
+    expect(screen.getByText("Active Bot")).toBeInTheDocument()
+    expect(screen.queryByText("Extra Bot")).toBeNull()
+    expect(screen.queryByText("Inactive Bot")).toBeNull()
   })
 
   it("exposes menuitemcheckbox and menuitemradio semantics in ChannelHeader menus", async () => {

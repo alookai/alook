@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   LocalTriggersResponseSchema,
@@ -70,6 +70,13 @@ export function useBotLocalTriggers(botId: string, machineId: string, online: bo
     setPrevBotActive(botActive)
     if (mutationFailure?.code === "BOT_INACTIVE") setMutationFailure(undefined)
   }
+
+  const prevBotActiveRef = useRef(botActive)
+  useEffect(() => {
+    if (prevBotActiveRef.current === botActive) return
+    prevBotActiveRef.current = botActive
+    if (online) void client.invalidateQueries({ queryKey: key, exact: true })
+  }, [botActive, client, key, online])
 
   const unavailableMutation = isUnavailableCode(mutationFailure?.code)
   const botInactiveFailure = mutationFailure?.code === "BOT_INACTIVE"

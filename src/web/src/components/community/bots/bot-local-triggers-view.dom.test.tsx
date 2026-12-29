@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LocalTriggerSummary } from "@alook/shared"
 import { render, screen, setupUser } from "@/test/react-dom-harness"
-import { formatLocalTriggerInterval } from "./bot-local-triggers-format"
+import { formatLocalTriggerInterval, resolveTriggerStatus } from "./bot-local-triggers-format"
 import { BotLocalTriggersView } from "./bot-local-triggers-view"
 
 function defaultLiveState() {
@@ -249,26 +249,75 @@ describe("BotLocalTriggersView", () => {
     expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/machines?reconnect=mach-1")
   })
 
-  it("disables enabling and Run check now for inactive bots while keeping disable and delete available", async () => {
+  it("suppresses inFlight, Running, and nextRunAt for inactive bots while allowing disable and delete", async () => {
     const user = setupUser()
+    const staleInFlight = makeTrigger({
+      id: "lt_on",
+      name: "Active watcher",
+      enabled: true,
+      running: true,
+      inFlight: true,
+      nextRunAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    })
+    const staleEnabled = makeTrigger({
+      id: "lt_enabled",
+      name: "Scheduled watcher",
+      enabled: true,
+      running: false,
+      inFlight: false,
+      nextRunAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    })
+    const staleFailed = makeTrigger({
+      id: "lt_failed",
+      name: "Error watcher",
+      enabled: true,
+      running: true,
+      lastStatus: "paused_failures",
+      lastError: "Disk full.",
+    })
+    const offTrigger = makeTrigger({
+      id: "lt_off",
+      name: "Paused watcher",
+      enabled: false,
+      running: false,
+      nextRunAt: null,
+    })
+
+    // Direct resolveTriggerStatus coverage with omitted options and botInactive flag.
+    expect(resolveTriggerStatus(staleInFlight).label).toBe("Checking now…")
+    expect(resolveTriggerStatus(staleInFlight, { botInactive: true })).toMatchObject({
+      label: "Paused",
+      dotClass: "bg-muted-foreground/50",
+    })
+    expect(resolveTriggerStatus(staleEnabled).label).toBe("Running")
+    expect(resolveTriggerStatus(staleEnabled, { botInactive: true }).label).toBe("Paused")
+    expect(resolveTriggerStatus(staleFailed).label).toBe("Running")
+    expect(resolveTriggerStatus(staleFailed, { botInactive: true }).label).toBe("Paused after errors")
+
     mocks.bots = [{ id: "bot-1", name: "Evan", machineId: "mach-1", isActive: false }]
-    mocks.liveState.triggers = [
-      makeTrigger({ id: "lt_on", name: "Active watcher", enabled: true, running: false }),
-      makeTrigger({ id: "lt_off", name: "Paused watcher", enabled: false, running: false }),
-    ]
-    render(<BotLocalTriggersView embedded />)
+    mocks.liveState.triggers = [staleInFlight, staleEnabled, staleFailed, offTrigger]
+    const { container } = render(<BotLocalTriggersView embedded />)
 
     expect(mocks.useBotLocalTriggersCalls.at(-1)).toEqual(["bot-1", "mach-1", true, false])
     expect(
       screen.getByText("This bot is turned off. Activate it in My Bots to turn triggers on or run checks."),
     ).toBeVisible()
+    expect(screen.queryByText("Checking now…")).toBeNull()
+    expect(screen.queryByText("Running")).toBeNull()
+    expect(screen.queryByText(/Next /)).toBeNull()
+    expect(screen.queryByText("Due now")).toBeNull()
+    expect(container.querySelector(".bg-approval-pass")).toBeNull()
+    expect(screen.getAllByText("Paused")).toHaveLength(3)
+    expect(screen.getByText("Paused after errors")).toBeVisible()
 
     const offSwitch = screen.getByTestId("local-trigger-lt_off-switch")
+    expect(offSwitch).toHaveAttribute("aria-checked", "false")
     expect(offSwitch).toHaveAttribute("aria-disabled", "true")
     await user.click(offSwitch)
     expect(mocks.liveState.setEnabled).not.toHaveBeenCalled()
 
     const onSwitch = screen.getByTestId("local-trigger-lt_on-switch")
+    expect(onSwitch).toHaveAttribute("aria-checked", "true")
     expect(onSwitch).not.toHaveAttribute("aria-disabled", "true")
     await user.click(onSwitch)
     expect(mocks.liveState.setEnabled).toHaveBeenCalledWith("lt_on", false)

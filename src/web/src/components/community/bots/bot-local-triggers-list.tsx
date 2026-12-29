@@ -150,17 +150,18 @@ export function BotLocalTriggersList({
       ) : (
         <ul className="flex flex-col gap-4" aria-label={m.community_bots_local_triggers_heading()}>
           {triggers.map((trigger) => {
-            const active = trigger.running || trigger.enabled
-            const status = resolveTriggerStatus(trigger)
+            const liveActive = !botInactive && (trigger.running || trigger.enabled)
+            const switchChecked = botInactive ? trigger.enabled : liveActive
+            const status = resolveTriggerStatus(trigger, { botInactive })
             const bodyCopy = trigger.description?.trim() || trigger.lastSummary?.trim() || null
             const showError = Boolean(trigger.lastError) && ERROR_STATUSES.has(trigger.lastStatus)
-            const nextRun = active && !trigger.inFlight ? formatNextRunLabel(trigger.nextRunAt, nowMs) : null
+            const nextRun = liveActive && !trigger.inFlight ? formatNextRunLabel(trigger.nextRunAt, nowMs) : null
             const metaParts = [
               formatLocalTriggerInterval(trigger.intervalSec),
               nextRun,
               formatLastActivity(trigger, nowMs),
             ].filter((part): part is string => Boolean(part))
-            const cardTone = active ? "bg-card shadow-xs ring-1 ring-border" : "bg-muted/30 ring-1 ring-border/50"
+            const cardTone = liveActive ? "bg-card shadow-xs ring-1 ring-border" : "bg-muted/30 ring-1 ring-border/50"
 
             return (
               <li
@@ -176,7 +177,7 @@ export function BotLocalTriggersList({
                         data-slot="local-trigger-title"
                         className={cn(
                           "wrap-break-word text-sm font-semibold leading-snug",
-                          active ? "text-foreground" : "text-muted-foreground",
+                          liveActive ? "text-foreground" : "text-muted-foreground",
                         )}
                       >
                         {trigger.name}
@@ -207,8 +208,8 @@ export function BotLocalTriggersList({
                   <div className="-my-1.5 -mr-1.5 flex shrink-0 items-center gap-0.5">
                     <div className="flex size-11 items-center justify-center">
                       <Switch
-                        checked={active}
-                        disabled={disabled || (botInactive && !active)}
+                        checked={switchChecked}
+                        disabled={disabled || (botInactive && !switchChecked)}
                         onCheckedChange={(enabled) => onSetEnabled(trigger.id, enabled)}
                         aria-label={m.community_bots_local_triggers_switch_label({ name: trigger.name })}
                         aria-describedby={bodyCopy ? `local-trigger-description-${trigger.id}` : undefined}

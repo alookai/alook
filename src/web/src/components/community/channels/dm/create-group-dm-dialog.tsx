@@ -71,7 +71,11 @@ function useGroupDmInviteeCandidates(enabled: boolean, excludeUserIds?: Readonly
       })
     }
     for (const bot of botsQuery.bots ?? []) {
-      if (bot.isActive === false || excludeUserIds?.has(bot.id)) continue
+      if (bot.isActive === false) {
+        byId.delete(bot.id)
+        continue
+      }
+      if (excludeUserIds?.has(bot.id)) continue
       const existing = byId.get(bot.id)
       if (existing) {
         byId.set(bot.id, { ...existing, isBot: true, isOwnBot: true })
