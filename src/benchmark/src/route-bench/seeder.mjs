@@ -248,7 +248,7 @@ export function buildCommunityCoreSeedStatements({
   const out = []
   if (servers.length > 0) {
     out.push(...buildInsertStatements(
-      'INSERT INTO "community_server" ("id", "name", "discriminator", "description", "official", "owner_id", "created_at", "invite_policy", "private_channel_create_policy", "default_notification_level") VALUES',
+      'INSERT INTO "community_server" ("id", "name", "discriminator", "description", "owner_id", "created_at", "invite_policy", "private_channel_create_policy", "default_notification_level") VALUES',
       servers,
       'ON CONFLICT("id") DO UPDATE SET\n  "name" = excluded."name",\n  "description" = excluded."description";',
     ))
@@ -317,7 +317,7 @@ export function buildRouteBenchSeedChunks({
 
   // 3-6. Servers, memberships, categories, and top-level/DM channels
   const serverRows = topology.servers.map(srv =>
-    `(${sqlLit(srv.id)}, ${sqlLit(srv.name)}, ${sqlLit(srv.discriminator)}, ${sqlLit(srv.description)}, 0, ${sqlLit(srv.ownerId)}, ${sqlLit(srv.createdAt)}, 'everyone', 'everyone', 'all')`,
+    `(${sqlLit(srv.id)}, ${sqlLit(srv.name)}, ${sqlLit(srv.discriminator)}, ${sqlLit(srv.description)}, ${sqlLit(srv.ownerId)}, ${sqlLit(srv.createdAt)}, 'everyone', 'everyone', 'all')`,
   )
   const serverMemberRows = topology.servers.map((srv, idx) => {
     const memberId = assertScalePrefixId(`lt_scale_sm_${pad(idx + 1)}`, 'serverMemberId')

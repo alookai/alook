@@ -364,8 +364,8 @@ describe("Issue #364 Wave 3 hard D1-wave, non-blocking TTFB, and O(1) scaling bu
       )
     const seedServer = (id: string, name: string, disc: string, owner: string) =>
       execSql(
-        `INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, official, created_at)
-         VALUES (?, ?, ?, '', ?, NULL, 0, ?)`,
+        `INSERT INTO community_server (id, name, discriminator, description, owner_id, icon, created_at)
+         VALUES (?, ?, ?, '', ?, NULL, ?)`,
         id, name, disc, owner, oldIso,
       )
     const seedCategory = (id: string, srv: string, name: string, pos: number, priv: number) =>
