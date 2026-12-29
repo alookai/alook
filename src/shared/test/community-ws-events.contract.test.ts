@@ -348,10 +348,11 @@ function computeCommunityWsContractFingerprint(schema: z.ZodType): string {
 // ignored by unrefreshed N-1 v26 browsers without altering strict OwnedBotRuntimeEntrySchema.
 // Standalone community:friend.unblock and community:message_mark.changed are purely additive,
 // member.kind lives on non-strict communityMemberJoinSchema.member (stripped by N-1 v26 browsers),
+// optional serverId lives on non-strict communityProfileUpdateSchema (stripped by N-1 v26 browsers),
 // and optional emailSendApproval on community:message.updated had zero N-1 emitter.
 const LOCKED_COMMUNITY_WS_CONTRACT = {
   version: 26,
-  fingerprint: "c74c67cd57a3fc915b8ac74d908a2edf924df60c1f9443bd06031d739099e812",
+  fingerprint: "3f836f20e3de21f4b146449783d0e4373a7e6565bb4104428826a5b73be2e45f",
 } as const
 
 function assertCommunityWsContractLock(

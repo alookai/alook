@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { canonicalCommunityUserImage } from "../../../community/actor-egress";
 import type {
   AccountAttentionProjection,
   AttentionItem,
@@ -610,7 +611,7 @@ export async function getAccountAttentionProjectionWithChannels(
     userId: r.otherUserId,
     name: r.otherUserName,
     discriminator: r.otherUserDiscriminator,
-    avatar: r.otherUserImage,
+    avatar: canonicalCommunityUserImage(r.otherUserId, r.otherUserImage, r.otherUserAvatarVersion),
     avatarVersion: r.otherUserAvatarVersion,
     lastMessageAt: r.lastMessageAt,
     lastUnreadSeq,
@@ -746,9 +747,15 @@ export async function getAccountAttentionProjectionWithChannels(
     discriminator: string,
     avatar: string | null,
     avatarVersion: number,
-  ) => includedProfiles.set(userId, { userId, name, discriminator, avatar, avatarVersion });
+  ) => includedProfiles.set(userId, {
+    userId,
+    name,
+    discriminator,
+    avatar: canonicalCommunityUserImage(userId, avatar, avatarVersion),
+    avatarVersion,
+  });
   for (const r of friendRows) {
-    addProfile(r.userId, r.name, r.discriminator, r.image ?? "", r.avatarVersion);
+    addProfile(r.userId, r.name, r.discriminator, r.image, r.avatarVersion);
   }
   for (const r of displayedMentions) {
     addProfile(r.author.id, r.author.name, r.author.discriminator, r.author.image, r.author.avatarVersion);

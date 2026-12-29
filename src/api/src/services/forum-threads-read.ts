@@ -1,14 +1,11 @@
 import {
-  canonicalCommunityUserImage,
   COMMUNITY_CONTRACT_VERSION,
   communityChannelResourceFromStorage,
   communityReadSchemas,
-  CommunityResourceProfileSchema,
   FORUM_ARCHIVE_TAG,
   scopeForChannel,
   type CommunityContract,
   type CommunityMemberRelation,
-  type CommunityResourceProfile,
   type CommunityThreadsRead,
 } from "@alook/shared"
 import { queries, type Database } from "@alook/shared/db"
@@ -19,34 +16,19 @@ import {
 } from "./message-payload"
 import { encodeForumCreatedAtCursor, type ApiForumFeedCursor } from "./message-window"
 
-function resourceProfile(
-  fields: Pick<
-    CommunityResourceProfile,
-    "id" | "name" | "discriminator" | "avatar" | "avatarVersion"
-  > &
-    Partial<CommunityResourceProfile>,
-): CommunityResourceProfile {
-  return { ...fields }
-}
-
-type ParticipantInput<Profile> = Pick<
+type ParticipantInput = Pick<
   CommunityMemberRelation,
   "channelId" | "userId" | "isCreator"
 > & {
-  profile: Profile
   participantCount?: number
 }
 
-function threadParticipantResources<Profile extends Pick<CommunityResourceProfile, "id">>(
-  rows: readonly ParticipantInput<Profile>[],
-): Pick<CommunityThreadsRead["included"], "members" | "participantCounts"> & {
-  profiles: Profile[]
-} {
-  const profiles = new Map<string, Profile>()
+function threadParticipantResources(
+  rows: readonly ParticipantInput[],
+): Pick<CommunityThreadsRead["included"], "members" | "participantCounts"> {
   const counts = new Map<string, number>()
   const authoritativeCounts = new Map<string, number>()
   const members = rows.map((row): CommunityMemberRelation => {
-    profiles.set(row.userId, row.profile)
     counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
     if (row.participantCount !== undefined) {
       authoritativeCounts.set(row.channelId, row.participantCount)
@@ -65,7 +47,6 @@ function threadParticipantResources<Profile extends Pick<CommunityResourceProfil
   })
   return {
     members,
-    profiles: [...profiles.values()],
     participantCounts: [...counts].map(([channelId, count]) => ({
       channelId,
       count: authoritativeCounts.get(channelId) ?? count,
@@ -238,26 +219,19 @@ export async function readCommunityThreadsResource(
       userId: row.userId,
       isCreator: childById.get(row.channelId)?.creatorId === row.userId,
       participantCount: "participantCount" in row ? Number(row.participantCount) : undefined,
-      profile: resourceProfile({
-        id: row.userId,
-        name: CommunityResourceProfileSchema.shape.name.parse(row.userName),
-        discriminator: row.discriminator,
-        avatar: canonicalCommunityUserImage(row.userId, row.userImage, row.userAvatarVersion),
-        avatarVersion: row.userAvatarVersion,
-      }),
     })),
   )
-  const participantProfileIds = new Set(participants.profiles.map((profile) => profile.id))
-  const initialAuthorIds = [
-    ...new Set(
-      items
-        .map((item) => item.authorId)
-        .filter((id): id is string => !!id && !participantProfileIds.has(id)),
-    ),
+  const participantUserIds = (included?.participants ?? []).map((row) => row.userId)
+  const initialProfileIds = [
+    ...new Set([
+      ...participantUserIds,
+      ...items.map((item) => item.authorId).filter((id): id is string => Boolean(id)),
+    ]),
   ]
   const replyIds = items.flatMap((item) => (item.replyToId ? [item.replyToId] : []))
   const ids = items.map((item) => item.id)
   const scopeIds = [parent.id, ...children.map((child) => child.id)]
+  const profileScope = scopeForChannel(userId, parent)
   const contextForChannel = await loadApiMessageContext(
     db,
     userId,
@@ -265,8 +239,9 @@ export async function readCommunityThreadsResource(
     () => queries.communityMessage.getMessagesByIdsInChannels(db, replyIds, scopeIds),
     {
       replyTarget: { replyIds, channelIds: scopeIds },
-      ...(initialAuthorIds.length > 0 ? { authorProfileIds: initialAuthorIds } : {}),
+      ...(initialProfileIds.length > 0 ? { authorProfileIds: initialProfileIds } : {}),
       serverId: parent.serverId ?? null,
+      profileScope,
     },
   )
   const messages = items.map((item) =>
@@ -282,35 +257,29 @@ export async function readCommunityThreadsResource(
     }
   }
   messages.push(...relatedById.values())
-  const hasPrefetchedProfiles =
-    items.length > 0 && contextForChannel(items[0]!.channelId).prefetchedProfiles !== undefined
-  const prefetchedProfiles = hasPrefetchedProfiles
-    ? (contextForChannel(items[0]!.channelId).prefetchedProfiles ?? [])
-    : []
+  const prefetchedRaw = contextForChannel(parent.id).prefetchedProfiles
+  const hasPrefetchedProfiles = prefetchedRaw !== undefined
+  const prefetchedProfiles = prefetchedRaw ?? []
   const resolvedProfileIds = new Set([
-    ...participantProfileIds,
-    ...(hasPrefetchedProfiles ? initialAuthorIds : []),
+    ...(hasPrefetchedProfiles ? initialProfileIds : []),
     ...prefetchedProfiles.map((profile) => profile.id),
   ])
-  const missingAuthorIds = [
+  const missingProfileIds = [
     ...new Set(
-      items
-        .flatMap((item) => [
+      [
+        ...participantUserIds,
+        ...items.flatMap((item) => [
           item.authorId,
           ...(item.replyToId
             ? [contextForChannel(item.channelId).replyMap.get(item.replyToId)?.authorId]
             : []),
-        ])
-        .filter((id): id is string => !!id && !resolvedProfileIds.has(id)),
+        ]),
+      ].filter((id): id is string => !!id && !resolvedProfileIds.has(id)),
     ),
   ]
-  const deltaAuthorProfiles =
-    missingAuthorIds.length > 0
-      ? await readCommunityResourceProfiles(
-          db,
-          missingAuthorIds,
-          scopeForChannel(userId, parent),
-        )
+  const deltaProfiles =
+    missingProfileIds.length > 0
+      ? await readCommunityResourceProfiles(db, missingProfileIds, profileScope)
       : []
   return communityReadSchemas(contract).threads.parse({
     contractVersion: contract,
@@ -320,7 +289,7 @@ export async function readCommunityThreadsResource(
     included: {
       messages,
       ...participants,
-      profiles: [...participants.profiles, ...prefetchedProfiles, ...deltaAuthorProfiles],
+      profiles: [...prefetchedProfiles, ...deltaProfiles],
       tags: included?.tags ?? [],
     },
     page,

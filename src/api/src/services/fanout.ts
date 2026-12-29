@@ -361,6 +361,7 @@ export async function broadcastSplitBotProfileUpdate(
     aboutMe: string
     bannerColor: string | null
     ownerUserId: string | null
+    serverId?: string
     status?: { statusEmoji: string | null; statusText: string | null }
   },
   audience?: { visible: string[]; hiddenOnly: string[] },

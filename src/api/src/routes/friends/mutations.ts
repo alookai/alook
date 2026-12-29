@@ -243,20 +243,36 @@ async function handleBotFriendRemove(
   }
 
   const previousStatus = friendship.status
-  if (friendship.status === "pending" && friendship.needsOwnerApproval != null) {
+  const removeEvent = {
+    type: WS_EVENTS.FRIEND_REMOVE,
+    friendshipId: friendship.id,
+  }
+  if (friendship.status === "pending") {
     const { row, broadcasts } = await queries.communityFriendship.cancelPendingRequest(
       db,
       friendship.id,
     )
     if (row) {
+      if (bot.ownerUserId && bot.ownerUserId !== bot.userId) {
+        void broadcastToUserSafe(broadcastDeps, bot.ownerUserId, removeEvent)
+      }
+      if (friendship.needsOwnerApproval === null) {
+        if (target.id !== bot.ownerUserId) {
+          void broadcastToUserSafe(broadcastDeps, target.id, removeEvent)
+        }
+        if (
+          targetInternal.isBot === true
+          && targetInternal.ownerUserId
+          && targetInternal.ownerUserId !== bot.ownerUserId
+          && targetInternal.ownerUserId !== target.id
+        ) {
+          void broadcastToUserSafe(broadcastDeps, targetInternal.ownerUserId, removeEvent)
+        }
+      }
       for (const b of broadcasts) void broadcastToUserSafe(broadcastDeps, b.userId, b.event)
     }
   } else {
     await queries.communityFriendship.removeFriend(db, friendship.id)
-    const removeEvent = {
-      type: WS_EVENTS.FRIEND_REMOVE,
-      friendshipId: friendship.id,
-    }
     void broadcastToUserSafe(broadcastDeps, target.id, removeEvent)
     if (
       targetInternal.isBot === true
@@ -322,13 +338,17 @@ async function handleHumanFriendRemove(
     return Response.json({ error: "friendship is not active" }, { status: 400 })
   }
 
-  if (friendship.status === "pending" && friendship.needsOwnerApproval != null) {
+  const removeEvent = {
+    type: WS_EVENTS.FRIEND_REMOVE,
+    friendshipId: id,
+  }
+  if (friendship.status === "pending") {
     const { row, broadcasts } = await queries.communityFriendship.cancelPendingRequest(db, id)
     if (row) {
-      void broadcastToUserSafe(broadcastDeps, actor.userId, {
-        type: WS_EVENTS.FRIEND_REMOVE,
-        friendshipId: id,
-      })
+      void broadcastToUserSafe(broadcastDeps, actor.userId, removeEvent)
+      if (friendship.needsOwnerApproval === null && friendship.addresseeId !== actor.userId) {
+        void broadcastToUserSafe(broadcastDeps, friendship.addresseeId, removeEvent)
+      }
       for (const b of broadcasts) void broadcastToUserSafe(broadcastDeps, b.userId, b.event)
     }
     return new Response(null, { status: 204 })
@@ -337,10 +357,6 @@ async function handleHumanFriendRemove(
   await queries.communityFriendship.removeFriend(db, id)
   const otherUserId =
     friendship.requesterId === actor.userId ? friendship.addresseeId : friendship.requesterId
-  const removeEvent = {
-    type: WS_EVENTS.FRIEND_REMOVE,
-    friendshipId: id,
-  }
   void broadcastToUserSafe(broadcastDeps, otherUserId, removeEvent)
   void broadcastToUserSafe(broadcastDeps, actor.userId, removeEvent)
   if (acceptedPeer?.isBot === true) {

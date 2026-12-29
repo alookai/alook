@@ -42,7 +42,7 @@ export async function handleUserBroadcastBatch(
     ) => Promise<boolean[] | Response>
     broadcastCommunityBatch: (
       context: WsDurableContext,
-      entries: ReadonlyArray<{ event: CommunityWsEvent; body: string }>,
+      entries: ReadonlyArray<{ event: CommunityWsEvent; body: string; skipSdk?: boolean }>,
       targetUserId: string,
     ) => number
   },
@@ -104,6 +104,7 @@ export async function handleUserBroadcastBatch(
   }
 
   let runtimeChanged: boolean[] | null = null
+  let runtimeSdkChanged: boolean[] | null = null
   if (runtimeEvents.length > 0) {
     const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, runtimeEvents)
     if (!updated.ok) {
@@ -117,17 +118,25 @@ export async function handleUserBroadcastBatch(
         count: runtimeEvents.length,
       })
       runtimeChanged = runtimeEvents.map(() => false)
+      runtimeSdkChanged = runtimeEvents.map(() => false)
     } else {
       runtimeChanged = updated.changed
+      runtimeSdkChanged = updated.sdkChanged
     }
   }
 
   let runtimeCursor = 0
-  const deliverable = runtimeChanged
-    ? authorizedEntries.filter(
-        (entry) => entry.event.type !== WS_EVENTS.BOT_RUNTIME_UPDATE || runtimeChanged[runtimeCursor++] === true,
-      )
-    : authorizedEntries
+  const deliverable: Array<{ event: CommunityWsEvent; body: string; skipSdk?: boolean }> = []
+  for (const entry of authorizedEntries) {
+    if (entry.event.type !== WS_EVENTS.BOT_RUNTIME_UPDATE || !runtimeChanged) {
+      deliverable.push(entry)
+      continue
+    }
+    const idx = runtimeCursor++
+    if (runtimeChanged[idx] === true) {
+      deliverable.push({ ...entry, skipSdk: runtimeSdkChanged?.[idx] !== true })
+    }
+  }
   const sent = deliverable.length > 0
     ? deps.broadcastCommunityBatch(context, deliverable, targetUserId)
     : 0

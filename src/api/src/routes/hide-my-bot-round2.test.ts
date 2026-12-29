@@ -464,4 +464,201 @@ describe("Hide My Bots Round 2 API security regressions", () => {
     expect(markHandles).not.toContain("@OrphBot2#9912")
     expect(markHandles).not.toContain("@DelOwnerBot#9914")
   })
+
+  it("hydrates forum thread participant bot profiles via actor-egress (A1-P2-1)", async () => {
+    sqlite.exec(`
+      INSERT INTO user (
+        id, name, email, emailVerified, image, avatarVersion,
+        createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+      ) VALUES (
+        'owner_r9_a', 'OwnerR9A', 'or9a@r2.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6100', 0, NULL, NULL
+      ), (
+        'bot_forum_hid', 'ForumHiddenBot', 'bfh@bots.test', 1, '/api/community/bots/bot_forum_hid/avatar', 3,
+        '${oldIso}', '${oldIso}', '6101', 1, 'owner_r9_a', NULL
+      ), (
+        'bot_forum_vis', 'ForumVisibleBot', 'bfv@bots.test', 1, '/api/community/bots/bot_forum_vis/avatar', 4,
+        '${oldIso}', '${oldIso}', '6102', 1, 'owner_r9_a', NULL
+      );
+      INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+        ('bot_forum_hid', 'Secret hidden bio', '⚡', 'Secret work'),
+        ('bot_forum_vis', 'Public bot bio', '⚡', 'Public work');
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_or9a', 'srv_open', 'owner_r9_a', 'member', 0, '${oldIso}'),
+        ('sm_bfh', 'srv_open', 'bot_forum_hid', 'member', 1, '${oldIso}'),
+        ('sm_bfv', 'srv_open', 'bot_forum_vis', 'member', 0, '${oldIso}');
+      INSERT INTO community_channel (id, server_id, name, type, position, created_at)
+      VALUES ('ch_forum_r9', 'srv_open', 'ideas', 'forum', 5, '${oldIso}');
+      INSERT INTO community_message (id, channel_id, seq, author_id, content, created_at)
+      VALUES ('msg_forum_op', 'ch_forum_r9', 1, 'admin_u', 'Forum opener', '${oldIso}');
+      INSERT INTO community_channel (
+        id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at
+      ) VALUES (
+        'thr_forum_r9', 'srv_open', 'ch_forum_r9', 'msg_forum_op', 'Post 1', 'thread', 'admin_u', '${oldIso}'
+      );
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('tp_bfh', 'thr_forum_r9', 'bot_forum_hid', 'notify', '${oldIso}'),
+        ('tp_bfv', 'thr_forum_r9', 'bot_forum_vis', 'notify', '${oldIso}');
+    `)
+
+    const res = await expectJson<{
+      included: {
+        profiles: Array<{
+          id: string
+          kind?: string
+          ownerUserId?: string | null
+          avatar?: string | null
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>
+      }
+    }>(
+      await humanReq(
+        "tok-stranger",
+        "/api/community/channels/ch_forum_r9/threads?include=parentMessage,participants",
+      ),
+    )
+
+    const byId = new Map(res.included.profiles.map((p) => [p.id, p]))
+    expect(byId.get("bot_forum_vis")).toMatchObject({
+      id: "bot_forum_vis",
+      kind: "bot",
+      ownerUserId: "owner_r9_a",
+      statusEmoji: "⚡",
+      statusText: "Public work",
+      avatar: "/api/community/users/bot_forum_vis/avatar?v=4",
+    })
+    const hidProfile = byId.get("bot_forum_hid")
+    expect(hidProfile).toBeDefined()
+    expect(hidProfile?.kind).toBe("human")
+    expect(hidProfile?.ownerUserId).toBeUndefined()
+    expect("ownerUserId" in (hidProfile ?? {})).toBe(false)
+    expect(hidProfile?.avatar).toBe("/api/community/users/bot_forum_hid/avatar?v=3")
+    expect(hidProfile?.statusText).not.toBe("Secret work")
+    expect(JSON.stringify(res)).not.toContain("/api/community/bots/")
+
+    // Also verify include=participants alone (items.length === 0) hydrates identically via prefetchedProfiles.
+    const participantsOnlyRes = await expectJson<{
+      included: {
+        messages: unknown[]
+        profiles: Array<{
+          id: string
+          kind?: string
+          ownerUserId?: string | null
+          avatar?: string | null
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>
+      }
+    }>(
+      await humanReq(
+        "tok-stranger",
+        "/api/community/channels/ch_forum_r9/threads?include=participants",
+      ),
+    )
+    expect(participantsOnlyRes.included.messages).toEqual([])
+    const pOnlyById = new Map(participantsOnlyRes.included.profiles.map((p) => [p.id, p]))
+    expect(pOnlyById.get("bot_forum_vis")).toMatchObject({
+      id: "bot_forum_vis",
+      kind: "bot",
+      ownerUserId: "owner_r9_a",
+      statusEmoji: "⚡",
+      statusText: "Public work",
+    })
+    expect(pOnlyById.get("bot_forum_hid")).toMatchObject({
+      id: "bot_forum_hid",
+      kind: "human",
+      avatar: "/api/community/users/bot_forum_hid/avatar?v=3",
+    })
+    expect("ownerUserId" in (pOnlyById.get("bot_forum_hid") ?? {})).toBe(false)
+  })
+
+  it(
+    "enforces botDefaultPermission=none for visible bots while preserving anti-oracle on private thread participants",
+    async () => {
+    sqlite.exec(`
+      INSERT INTO user (
+        id, name, email, emailVerified, image, avatarVersion,
+        createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt
+      ) VALUES (
+        'owner_r9_b', 'OwnerR9B', 'or9b@r2.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6200', 0, NULL, NULL
+      ), (
+        'owner_r9_c', 'OwnerR9C', 'or9c@r2.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6204', 0, NULL, NULL
+      ), (
+        'bot_priv_vis', 'PrivVisBot', 'bpv@bots.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6201', 1, 'owner_r9_b', NULL
+      ), (
+        'bot_priv_hid', 'PrivHidBot', 'bph@bots.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6202', 1, 'owner_r9_b', NULL
+      ), (
+        'bot_priv_adm', 'PrivAdmBot', 'bpa@bots.test', 1, NULL, 0,
+        '${oldIso}', '${oldIso}', '6203', 1, 'owner_r9_c', NULL
+      );
+      INSERT INTO community_server_member (id, server_id, user_id, role, hide_my_bots, joined_at) VALUES
+        ('sm_or9b', 'srv_open', 'owner_r9_b', 'member', 0, '${oldIso}'),
+        ('sm_or9c', 'srv_open', 'owner_r9_c', 'member', 0, '${oldIso}'),
+        ('sm_bpv', 'srv_open', 'bot_priv_vis', 'member', 0, '${oldIso}'),
+        ('sm_bph', 'srv_open', 'bot_priv_hid', 'member', 1, '${oldIso}'),
+        ('sm_bpa', 'srv_open', 'bot_priv_adm', 'admin', 0, '${oldIso}');
+      INSERT INTO community_category (id, server_id, name, private)
+      VALUES ('cat_priv_r9', 'srv_open', 'Secret R9', 1);
+      INSERT INTO community_channel (
+        id, server_id, category_id, name, type, creator_id, bot_default_permission, created_at
+      ) VALUES (
+        'ch_priv_none', 'srv_open', 'cat_priv_r9', 'secret-none', 'text', 'admin_u', 'none', '${oldIso}'
+      ), (
+        'ch_priv_write', 'srv_open', 'cat_priv_r9', 'secret-write', 'text', 'admin_u', 'write', '${oldIso}'
+      );
+      INSERT INTO community_message (id, channel_id, seq, author_id, content, created_at) VALUES
+        ('msg_pn_1', 'ch_priv_none', 1, 'admin_u', 'root', '${oldIso}'),
+        ('msg_pw_1', 'ch_priv_write', 1, 'admin_u', 'root', '${oldIso}');
+      INSERT INTO community_channel (
+        id, server_id, parent_channel_id, parent_message_id, name, type, creator_id, created_at
+      ) VALUES (
+        'thr_pn_1', 'srv_open', 'ch_priv_none', 'msg_pn_1', 'side-none', 'thread', 'admin_u', '${oldIso}'
+      ), (
+        'thr_pw_1', 'srv_open', 'ch_priv_write', 'msg_pw_1', 'side-write', 'thread', 'admin_u', '${oldIso}'
+      );
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+        ('cm_pn_adm', 'ch_priv_none', 'admin_u', 'access', '${oldIso}'),
+        ('cm_pn_bpv', 'ch_priv_none', 'bot_priv_vis', 'access', '${oldIso}'),
+        ('cm_pn_bph', 'ch_priv_none', 'bot_priv_hid', 'access', '${oldIso}'),
+        ('cm_pw_adm', 'ch_priv_write', 'admin_u', 'access', '${oldIso}'),
+        ('cm_pw_bpa_acc', 'ch_priv_write', 'bot_priv_adm', 'access', '${oldIso}'),
+        ('cm_pw_bpa_none', 'ch_priv_write', 'bot_priv_adm', 'perm_none', '${oldIso}');
+    `)
+
+    // Visible bot without poster/perm_read on botDefaultPermission=none parent -> rejected (400).
+    const visDenied = await humanReq("tok-admin", "/api/community/channels/thr_pn_1/participants", "POST", {
+      userId: "bot_priv_vis",
+    })
+    expect(visDenied.status).toBe(400)
+
+    // Hidden bot on botDefaultPermission=none parent -> 201 anti-oracle exemption.
+    const hidAllowed = await humanReq("tok-admin", "/api/community/channels/thr_pn_1/participants", "POST", {
+      userId: "bot_priv_hid",
+    })
+    expect(hidAllowed.status).toBe(201)
+
+    // Granting explicit perm_read allows the visible bot to be added (201).
+    sqlite.exec(`
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+      VALUES ('cm_pn_bpv_read', 'ch_priv_none', 'bot_priv_vis', 'perm_read', '${oldIso}');
+    `)
+    const visAllowed = await humanReq("tok-admin", "/api/community/channels/thr_pn_1/participants", "POST", {
+      userId: "bot_priv_vis",
+    })
+    expect(visAllowed.status).toBe(201)
+
+    // Bot with role='admin' and perm_none is NOT a human manager -> rejected (400).
+    const botAdminDenied = await humanReq(
+      "tok-admin",
+      "/api/community/channels/thr_pw_1/participants",
+      "POST",
+      { userId: "bot_priv_adm" },
+    )
+    expect(botAdminDenied.status).toBe(400)
+  })
 })

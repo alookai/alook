@@ -43,8 +43,16 @@ function bidirectionalPair(userA: string, userB: string) {
   );
 }
 
-function friendAcceptBroadcast(friendship: { id: string; requesterId: string }): FriendshipBroadcast {
-  return { userId: friendship.requesterId, event: { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: friendship.id } };
+function friendAcceptBroadcasts(friendship: {
+  id: string;
+  requesterId: string;
+  addresseeId: string;
+}): FriendshipBroadcast[] {
+  const event = { type: WS_EVENTS.FRIEND_ACCEPT, friendshipId: friendship.id } as const;
+  return [...new Set([friendship.requesterId, friendship.addresseeId])].map((userId) => ({
+    userId,
+    event,
+  }));
 }
 
 function friendRequestBroadcast(friendship: {
@@ -130,7 +138,10 @@ export async function sendRequest(
         kind: "auto_accepted",
         friendship: updated,
         supersededIds: [],
-        broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
+        broadcasts: [
+          ...friendAcceptBroadcasts(updated),
+          ...(await buildCardUpdateBroadcasts(db, updated)),
+        ],
       };
     }
   }
@@ -226,7 +237,10 @@ export async function acceptRequest(
   return {
     ok: true,
     friendship: updated,
-    broadcasts: [friendAcceptBroadcast(updated), ...(await buildCardUpdateBroadcasts(db, updated))],
+    broadcasts: [
+      ...friendAcceptBroadcasts(updated),
+      ...(await buildCardUpdateBroadcasts(db, updated)),
+    ],
   };
 }
 
@@ -276,30 +290,41 @@ export async function block(
   db: Database,
   data: { blockerId: string; targetId: string },
 ): Promise<BlockOutcome> {
-  const existing = await findActive(db, data.blockerId, data.targetId);
+  const existingRows = await db
+    .select()
+    .from(communityFriendship)
+    .where(and(
+      sql`${communityFriendship.status} IN ('pending', 'accepted', 'blocked')`,
+      bidirectionalPair(data.blockerId, data.targetId),
+    ));
+
+  const ownBlock = existingRows.find(
+    (row) => isBlockedStatus(row.status) && row.blockerId === data.blockerId,
+  );
+  if (ownBlock) {
+    const rows = await db
+      .update(communityFriendship)
+      .set({ updatedAt: new Date().toISOString() })
+      .where(eq(communityFriendship.id, ownBlock.id))
+      .returning();
+    return { row: rows[0]!, removedFriendshipId: null, broadcasts: [] };
+  }
 
   let removedFriendshipId: string | null = null;
   const broadcasts: FriendshipBroadcast[] = [];
-  if (existing) {
-    if (isBlockedStatus(existing.status)) {
-      const rows = await db
-        .update(communityFriendship)
-        .set({ updatedAt: new Date().toISOString() })
-        .where(eq(communityFriendship.id, existing.id))
-        .returning();
-      return { row: rows[0]!, removedFriendshipId: null, broadcasts: [] };
-    }
-    if (existing.status === "pending") {
+  const activeRow = existingRows.find((row) => !isBlockedStatus(row.status));
+  if (activeRow) {
+    if (activeRow.status === "pending") {
       const rows = await db
         .update(communityFriendship)
         .set({ status: "cancelled", resolvedAt: nowIso(), updatedAt: nowIso() })
-        .where(eq(communityFriendship.id, existing.id))
+        .where(eq(communityFriendship.id, activeRow.id))
         .returning();
       const cancelled = rows[0];
       if (cancelled) broadcasts.push(...(await buildCardUpdateBroadcasts(db, cancelled)));
-    } else {
-      await db.delete(communityFriendship).where(eq(communityFriendship.id, existing.id));
-      removedFriendshipId = existing.id;
+    } else if (isAccepted(activeRow.status)) {
+      await db.delete(communityFriendship).where(eq(communityFriendship.id, activeRow.id));
+      removedFriendshipId = activeRow.id;
     }
   }
 
@@ -635,7 +660,7 @@ export async function ownerDecideOnRow(
 
   return applyDecision(
     { status: "accepted", resolvedAt: nowIso(), needsOwnerApproval: null },
-    (updated) => [friendAcceptBroadcast(updated)],
+    (updated) => friendAcceptBroadcasts(updated),
   );
 }
 

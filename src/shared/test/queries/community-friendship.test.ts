@@ -840,4 +840,110 @@ describe("block", () => {
       sqlite.close()
     }
   })
+
+  it("supports independent bidirectional blocks and preserves reverse block after one-sided unblock", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await db.insert(user).values([
+        { id: "blk_a", name: "Alice", email: "blka@example.test", discriminator: "1001" },
+        { id: "blk_b", name: "Bob", email: "blkb@example.test", discriminator: "1002" },
+      ]).run()
+
+      // Seed accepted friendship, then A blocks B -> deletes accepted row and inserts A's block.
+      await db.insert(communityFriendship).values({
+        id: "fr_ab",
+        requesterId: "blk_a",
+        addresseeId: "blk_b",
+        status: "accepted",
+      }).run()
+      const aBlocksB = await q.block(db, { blockerId: "blk_a", targetId: "blk_b" })
+      expect(aBlocksB.removedFriendshipId).toBe("fr_ab")
+      expect(aBlocksB.row.blockerId).toBe("blk_a")
+
+      // B now blocks A -> MUST insert B's own block row while keeping A's block row intact.
+      const bBlocksA = await q.block(db, { blockerId: "blk_b", targetId: "blk_a" })
+      expect(bBlocksA.removedFriendshipId).toBeNull()
+      expect(bBlocksA.row.blockerId).toBe("blk_b")
+      expect(bBlocksA.row.id).not.toBe(aBlocksB.row.id)
+
+      // Re-blocking by A is idempotent (updates A's existing row, no 3rd row inserted).
+      const aReblocks = await q.block(db, { blockerId: "blk_a", targetId: "blk_b" })
+      expect(aReblocks.row.id).toBe(aBlocksB.row.id)
+      expect((await q.listBlocked(db, "blk_a")).map((r) => r.blockedUserId)).toEqual(["blk_b"])
+      expect((await q.listBlocked(db, "blk_b")).map((r) => r.blockedUserId)).toEqual(["blk_a"])
+
+      // A unblocks B -> ONLY A's block row is removed; B's block of A remains enforced!
+      const unblocked = await q.unblock(db, { blockerId: "blk_a", targetId: "blk_b" })
+      expect(unblocked?.id).toBe(aBlocksB.row.id)
+      expect(await q.listBlocked(db, "blk_a")).toEqual([])
+      expect((await q.listBlocked(db, "blk_b")).map((r) => r.blockedUserId)).toEqual(["blk_a"])
+      expect(await q.isBlocked(db, "blk_a", "blk_b")).toBe(true)
+      await expect(q.sendRequest(db, { requesterId: "blk_a", addresseeId: "blk_b" })).rejects.toThrow("blocked")
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("emits FRIEND_ACCEPT to both requester and addressee on explicit accept and mutual auto-accept", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await db.insert(user).values([
+        { id: "acc_a", name: "Alice", email: "acca@example.test", discriminator: "1001" },
+        { id: "acc_b", name: "Bob", email: "accb@example.test", discriminator: "1002" },
+        { id: "acc_c", name: "Carol", email: "accc@example.test", discriminator: "1003" },
+      ]).run()
+
+      // 1. Explicit acceptRequest emits FRIEND_ACCEPT to both requester and addressee.
+      const created = await q.sendRequest(db, { requesterId: "acc_a", addresseeId: "acc_b" })
+      expect(created.kind).toBe("created")
+      if (created.kind !== "created") throw new Error("expected created")
+      const accepted = await q.acceptRequest(db, { friendshipId: created.friendship.id, actorId: "acc_b" })
+      expect(accepted.ok).toBe(true)
+      if (!accepted.ok) throw new Error("expected ok")
+      const acceptTargets = accepted.broadcasts
+        .filter((b) => b.event.type === "community:friend.accept")
+        .map((b) => b.userId)
+        .sort()
+      expect(acceptTargets).toEqual(["acc_a", "acc_b"])
+
+      // 2. Mutual sendRequest auto-accept also emits FRIEND_ACCEPT to both requester and addressee.
+      const pending = await q.sendRequest(db, { requesterId: "acc_a", addresseeId: "acc_c" })
+      expect(pending.kind).toBe("created")
+      const autoAccepted = await q.sendRequest(db, { requesterId: "acc_c", addresseeId: "acc_a" })
+      expect(autoAccepted.kind).toBe("auto_accepted")
+      const autoTargets = autoAccepted.broadcasts
+        .filter((b) => b.event.type === "community:friend.accept")
+        .map((b) => b.userId)
+        .sort()
+      expect(autoTargets).toEqual(["acc_a", "acc_c"])
+
+      // 3. Owner approving human -> bot request also emits FRIEND_ACCEPT via friendAcceptBroadcasts.
+      await db.insert(user).values({
+        id: "acc_bot",
+        name: "AccBot",
+        email: "accbot@bots.test",
+        discriminator: "1004",
+        isBot: true,
+        ownerUserId: "acc_b",
+      }).run()
+      const botPending = await q.sendRequest(db, { requesterId: "acc_a", addresseeId: "acc_bot" })
+      expect(botPending.kind).toBe("created")
+      if (botPending.kind !== "created") throw new Error("expected created")
+      const ownerApproved = await q.ownerDecideOnRow(db, {
+        friendshipId: botPending.friendship.id,
+        actorId: "acc_b",
+        decision: "approve",
+      })
+      expect(ownerApproved.ok).toBe(true)
+      if (ownerApproved.ok) {
+        const ownerTargets = ownerApproved.broadcasts
+          .filter((b) => b.event.type === "community:friend.accept")
+          .map((b) => b.userId)
+          .sort()
+        expect(ownerTargets).toEqual(["acc_a", "acc_bot"])
+      }
+    } finally {
+      sqlite.close()
+    }
+  })
 })

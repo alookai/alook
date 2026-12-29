@@ -93,6 +93,44 @@ function areEntriesEqual(left: OwnedBotRuntimeEntry | undefined, right: OwnedBot
   return true
 }
 
+function projectSdkBotRuntimeEntry(entry: OwnedBotRuntimeEntry): OwnedBotRuntimeEntry {
+  const online = entry.online && entry.state !== "offline"
+  const working = online
+    && (entry.state === "working" || entry.clones.some((clone) => clone.status === "working"))
+  return {
+    botId: entry.botId,
+    machineId: entry.machineId,
+    online,
+    state: !online ? "offline" : working ? "working" : "idle",
+    clones: [],
+  }
+}
+
+export function projectSdkBotRuntimeUpdate(
+  event: CommunityBotRuntimeUpdate,
+): CommunityBotRuntimeUpdate {
+  return {
+    type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+    bots: event.bots.map(projectSdkBotRuntimeEntry),
+    ...(event.removedBotIds && event.removedBotIds.length > 0
+      ? { removedBotIds: [...event.removedBotIds] }
+      : {}),
+  }
+}
+
+function areSdkEntriesEqual(
+  left: OwnedBotRuntimeEntry | undefined,
+  right: OwnedBotRuntimeEntry,
+): boolean {
+  if (!left) return false
+  const prev = projectSdkBotRuntimeEntry(left)
+  const next = projectSdkBotRuntimeEntry(right)
+  return prev.botId === next.botId
+    && prev.machineId === next.machineId
+    && prev.online === next.online
+    && prev.state === next.state
+}
+
 function normalizeEntry(input: {
   botId: string; machineId: string; online: boolean; state: OwnedBotRuntimeState; clones: readonly BotCloneSummary[]
 }): OwnedBotRuntimeEntry {
@@ -201,6 +239,7 @@ function sendBodiesToUserSockets(
   targetUserId: string,
   bodies: readonly string[],
   unverifiedSockets?: ReadonlySet<WebSocket>,
+  audience: "browser" | "sdk" = "browser",
 ): number {
   if (bodies.length === 0) return 0
   let sent = 0
@@ -212,8 +251,9 @@ function sendBodiesToUserSockets(
       || !attachment.authenticated
       || attachment.userId !== targetUserId
       || attachment.communityContract !== BUSINESS_SCHEMA_VERSION
-      || attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX)
     ) continue
+    const isSdk = Boolean(attachment.sessionId?.startsWith(SDK_WS_SESSION_PREFIX))
+    if (audience === "browser" ? isSdk : !isSdk) continue
     let deliveredAny = false
     for (const body of bodies) {
       try { ws.send(body); deliveredAny = true } catch { break }
@@ -223,34 +263,67 @@ function sendBodiesToUserSockets(
   return sent
 }
 
-function broadcastRuntimeUpdate(
+function encodeRuntimeUpdateBodies(
   context: WsDurableContext,
   targetUserId: string,
   bots: readonly OwnedBotRuntimeEntry[],
   removedBotIds: readonly string[],
-  unverifiedSockets?: ReadonlySet<WebSocket>,
-): number {
-  if (bots.length === 0 && removedBotIds.length === 0) return 0
+): string[] {
+  if (bots.length === 0 && removedBotIds.length === 0) return []
   const encoded = encodeCommunityBrowserEvent({
     type: WS_EVENTS.BOT_RUNTIME_UPDATE,
     bots: bots.map((entry) => ({ ...entry, clones: [...entry.clones] })),
     ...(removedBotIds.length > 0 ? { removedBotIds: [...removedBotIds] } : {}),
   })
-  if (encoded.ok) return sendBodiesToUserSockets(context, targetUserId, [encoded.body], unverifiedSockets)
+  if (encoded.ok) return [encoded.body]
   if (encoded.reason === "oversized" && (bots.length > 1 || (bots.length > 0 && removedBotIds.length > 0))) {
     const bodies: string[] = []
     if (removedBotIds.length > 0) {
-      const rm = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [], removedBotIds: [...removedBotIds] })
+      const rm = encodeCommunityBrowserEvent({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [],
+        removedBotIds: [...removedBotIds],
+      })
       if (rm.ok) bodies.push(rm.body)
     }
     for (const entry of bots) {
-      const single = encodeCommunityBrowserEvent({ type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: [{ ...entry, clones: [...entry.clones] }] })
+      const single = encodeCommunityBrowserEvent({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{ ...entry, clones: [...entry.clones] }],
+      })
       if (single.ok) bodies.push(single.body)
     }
-    if (bodies.length > 0) return sendBodiesToUserSockets(context, targetUserId, bodies, unverifiedSockets)
+    if (bodies.length > 0) return bodies
   }
   context.log.warn("owned_bot_runtime_encode_failed", { targetUserId, reason: encoded.reason, botCount: bots.length })
-  return 0
+  return []
+}
+
+function broadcastRuntimeUpdate(
+  context: WsDurableContext,
+  targetUserId: string,
+  bots: readonly OwnedBotRuntimeEntry[],
+  sdkBots: readonly OwnedBotRuntimeEntry[],
+  removedBotIds: readonly string[],
+  unverifiedSockets?: ReadonlySet<WebSocket>,
+): number {
+  const browserBodies = encodeRuntimeUpdateBodies(context, targetUserId, bots, removedBotIds)
+  const browserSent = sendBodiesToUserSockets(
+    context,
+    targetUserId,
+    browserBodies,
+    unverifiedSockets,
+    "browser",
+  )
+  const sdkBodies = encodeRuntimeUpdateBodies(context, targetUserId, sdkBots, removedBotIds)
+  const sdkSent = sendBodiesToUserSockets(
+    context,
+    targetUserId,
+    sdkBodies,
+    unverifiedSockets,
+    "sdk",
+  )
+  return browserSent + sdkSent
 }
 
 type BotContextUsageItem = { botId: string; contextUsage: BotContextUsage | null }
@@ -317,12 +390,17 @@ async function applyMutation(
   const byBotId = runtimeState.byBotId
   const contextUsageByBotId = runtimeState.contextUsageByBotId
   const changedBots: OwnedBotRuntimeEntry[] = []
+  const sdkChangedBots: OwnedBotRuntimeEntry[] = []
   const removedBotIds: string[] = []
   const changedContextUsage: BotContextUsageItem[] = []
   const writeIfChanged = (nextEntry: OwnedBotRuntimeEntry) => {
-    if (areEntriesEqual(byBotId.get(nextEntry.botId), nextEntry)) return
+    const prev = byBotId.get(nextEntry.botId)
+    if (areEntriesEqual(prev, nextEntry)) return
     setBoundedMapEntry(byBotId, nextEntry.botId, nextEntry, MAX_OWNED_BOT_RUNTIME_ENTRIES)
     changedBots.push(nextEntry)
+    if (!areSdkEntriesEqual(prev, nextEntry)) {
+      sdkChangedBots.push(projectSdkBotRuntimeEntry(nextEntry))
+    }
   }
   const clearContextIfPresent = (botId: string) => {
     if (contextUsageByBotId.delete(botId)) {
@@ -417,7 +495,14 @@ async function applyMutation(
     await persistContextUsage(context, runtimeState)
   }
   const runtimeSent = runtimeChanged
-    ? broadcastRuntimeUpdate(context, targetUserId, changedBots, removedBotIds, unverifiedSockets)
+    ? broadcastRuntimeUpdate(
+        context,
+        targetUserId,
+        changedBots,
+        sdkChangedBots,
+        removedBotIds,
+        unverifiedSockets,
+      )
     : 0
   const contextBody = contextChanged ? encodeContextUsageFrame(changedContextUsage) : null
   const contextSent = contextBody
@@ -434,19 +519,29 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
   context: WsDurableContext,
   targetUserId: string,
   events: readonly CommunityBotRuntimeUpdate[],
-): Promise<{ ok: true; changed: boolean[] } | { ok: false; status: number; error: string }> {
-  if (events.length === 0) return { ok: true, changed: [] }
+): Promise<
+  | { ok: true; changed: boolean[]; sdkChanged: boolean[] }
+  | { ok: false; status: number; error: string }
+> {
+  if (events.length === 0) return { ok: true, changed: [], sdkChanged: [] }
   const hydrated = await hydrateForWrite(context, targetUserId)
   if (!hydrated.ok) return hydrated
   const runtimeState = hydrated.state
-  if (!runtimeState) return { ok: true, changed: events.map(() => false) }
+  if (!runtimeState) {
+    return { ok: true, changed: events.map(() => false), sdkChanged: events.map(() => false) }
+  }
 
   let anyChanged = false
   let contextChanged = false
+  const sdkChanged: boolean[] = []
   const changed = events.map((event) => {
     let eventChanged = false
+    let sdkEventChanged = false
     for (const botId of event.removedBotIds ?? []) {
-      if (runtimeState.byBotId.delete(botId)) eventChanged = true
+      if (runtimeState.byBotId.delete(botId)) {
+        eventChanged = true
+        sdkEventChanged = true
+      }
       if (runtimeState.contextUsageByBotId.delete(botId)) contextChanged = true
     }
     for (const entry of event.bots) {
@@ -454,17 +549,20 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
       if (!normalized.online && runtimeState.contextUsageByBotId.delete(normalized.botId)) {
         contextChanged = true
       }
-      if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
+      const prev = runtimeState.byBotId.get(normalized.botId)
+      if (!areEntriesEqual(prev, normalized)) {
         setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
         eventChanged = true
+        if (!areSdkEntriesEqual(prev, normalized)) sdkEventChanged = true
       }
     }
     if (eventChanged) anyChanged = true
+    sdkChanged.push(sdkEventChanged)
     return eventChanged
   })
   if (anyChanged) await persist(context, runtimeState)
   if (contextChanged) await persistContextUsage(context, runtimeState)
-  return { ok: true, changed }
+  return { ok: true, changed, sdkChanged }
 }
 
 export async function handleOwnedBotRuntimeRequest(

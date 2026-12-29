@@ -472,4 +472,119 @@ describe("community/servers preferences, onboard, and setup-requests routes", ()
     expect(serialized).toContain("community:bot_task.update")
     expect(serialized).toContain("msg_1")
   })
+
+  it(
+    "broadcasts server MEMBER_UPDATE on allowBotInPrivateWithoutOwner change only for visible bots",
+    async () => {
+    const wsCalls: Array<{ url: string; body: Record<string, unknown> }> = []
+    const wsFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      const rawBody = input instanceof Request
+        ? await input.clone().text()
+        : typeof init?.body === "string"
+          ? init.body
+          : ""
+      const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {}
+      wsCalls.push({ url, body })
+      return Response.json({ sent: 1 })
+    })
+    const env = makeApiEnv(SECRET, { wsFetch })
+    const waitUntilPromises: Promise<unknown>[] = []
+    const execCtx = { waitUntil: (p: Promise<unknown>) => { waitUntilPromises.push(p) } } as ExecutionContext
+
+    // 1. Visible bot (hideMyBots: false) toggling allowBotInPrivateWithoutOwner broadcasts to peers.
+    q.communityMember.getMember.mockResolvedValue({
+      id: "mem_1",
+      userId: "human_1",
+      role: "owner",
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: false,
+      botAccessMode: "read_write",
+    })
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce([
+      {
+        botId: "bot_vis",
+        hideMyBots: false,
+        allowBotInPrivateWithoutOwner: false,
+        botAccessMode: "read_write",
+      },
+    ])
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
+      hideMyBots: false,
+      allowBotInPrivateWithoutOwner: true,
+      botAccessMode: "read_write",
+      botPreferences: [
+        {
+          botId: "bot_vis",
+          hideMyBots: false,
+          allowBotInPrivateWithoutOwner: true,
+          botAccessMode: "read_write",
+        },
+      ],
+    })
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1", "peer_1", "peer_2"])
+
+    const visRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botId: "bot_vis", allowBotInPrivateWithoutOwner: true },
+      env,
+      execCtx,
+    })
+    expect(visRes.status).toBe(200)
+    await Promise.all(waitUntilPromises)
+    const peerMemberUpdates = wsCalls.filter((call) => {
+      const ev = (call.body.event ?? call.body.message ?? call.body) as Record<string, unknown>
+      const userIds = Array.isArray(call.body.userIds) ? (call.body.userIds as string[]) : []
+      return (
+        ev.type === "community:member.update"
+        && (userIds.includes("peer_1") || call.url.includes("peer_1"))
+        && (userIds.includes("peer_2") || call.url.includes("peer_2"))
+      )
+    })
+    expect(peerMemberUpdates).toHaveLength(1)
+    expect(peerMemberUpdates[0]?.body.userIds).toEqual(["peer_1", "peer_2"])
+    expect(
+      (peerMemberUpdates[0]?.body.event ?? peerMemberUpdates[0]?.body.message) as Record<string, unknown>,
+    ).toMatchObject({
+      type: "community:member.update",
+      serverId: "srv_1",
+      memberId: "",
+      changes: {},
+    })
+
+    // 2. Hidden bot (hideMyBots: true) toggling allowBotInPrivateWithoutOwner MUST NOT notify peers!
+    wsCalls.length = 0
+    waitUntilPromises.length = 0
+    q.communityMember.listMemberUserIds.mockClear()
+    q.communityMember.listOwnedBotPreferencesInServer.mockResolvedValueOnce([
+      {
+        botId: "bot_hid",
+        hideMyBots: true,
+        allowBotInPrivateWithoutOwner: false,
+        botAccessMode: "read_write",
+      },
+    ])
+    q.communityMember.setServerBotPreferences.mockResolvedValueOnce({
+      hideMyBots: true,
+      allowBotInPrivateWithoutOwner: true,
+      botAccessMode: "read_write",
+      botPreferences: [
+        {
+          botId: "bot_hid",
+          hideMyBots: true,
+          allowBotInPrivateWithoutOwner: true,
+          botAccessMode: "read_write",
+        },
+      ],
+    })
+    const hidRes = await req.human("PATCH", "/api/community/servers/srv_1/my-preferences", {
+      body: { botId: "bot_hid", allowBotInPrivateWithoutOwner: true },
+      env,
+      execCtx,
+    })
+    expect(hidRes.status).toBe(200)
+    await Promise.all(waitUntilPromises)
+    expect(q.communityMember.listMemberUserIds).not.toHaveBeenCalled()
+    expect(JSON.stringify(wsCalls)).not.toContain("peer_1")
+    expect(JSON.stringify(wsCalls)).not.toContain("peer_2")
+  })
 })
