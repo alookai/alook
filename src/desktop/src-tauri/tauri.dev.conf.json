@@ -198,6 +198,27 @@
           "permissions": [
             "mobile-share-in"
           ]
+        },
+        {
+          "$schema": "../gen/schemas/desktop-schema.json",
+          "identifier": "mobile-handoff-link-dev",
+          "description": "Native mobile QR sign-in handoff bridge for the trusted development WebView",
+          "windows": [
+            "main"
+          ],
+          "platforms": [
+            "android",
+            "iOS"
+          ],
+          "local": true,
+          "remote": {
+            "urls": [
+              "http://localhost:3000"
+            ]
+          },
+          "permissions": [
+            "mobile-handoff-link"
+          ]
         }
       ]
     },

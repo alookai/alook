@@ -1,9 +1,11 @@
 "use client"
 
+import { isMobile } from "@alook/shared/mode"
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
   claimMobileHandoff, consumeMobileHandoffFragment, createMobileHandoff, createMobileHandoffPkce,
-  decideMobileHandoff, exchangeMobileHandoff, getMobileHandoffStatus, type MobileHandoffApiErrorCode,
+  decideMobileHandoff, exchangeMobileHandoff, getMobileHandoffStatus, listenNativeMobileHandoff,
+  takeNativeMobileHandoffToken, type MobileHandoffApiErrorCode,
 } from "@/lib/mobile-handoff-client"
 
 const POLL_MS = 1500
@@ -144,20 +146,26 @@ export function useDesktopMobileSignIn(open: boolean, previewState?: DesktopHand
   return { state, refresh, approve: () => { void decide("approve") }, reject: () => { void decide("reject") } }
 }
 
-export function useMobileCodeSignIn({ onAuthenticated, previewState }: {
-  onAuthenticated?: (redirectPath: string) => void; previewState?: MobileClaimState
+export function useMobileCodeSignIn({ onAuthenticated, previewState, autoClaimQrToken }: {
+  onAuthenticated?: (redirectPath: string) => void
+  previewState?: MobileClaimState
+  autoClaimQrToken?: string | null
 } = {}) {
   const [state, setState] = useState<MobileClaimState>(previewState ?? { phase: "idle" })
   const onAuthRef = useRef(onAuthenticated)
+  const claimSeqRef = useRef(0)
+  const lastAutoClaimedRef = useRef<string | null>(null)
   useEffect(() => { onAuthRef.current = onAuthenticated }, [onAuthenticated])
   const claim = useCallback(async (input: { code: string } | { qrToken: string }) => {
     if (previewState) return
+    const seq = ++claimSeqRef.current
     setState({ phase: "submitting" })
     try {
       const { verifier, challenge } = await createMobileHandoffPkce()
       const res = await claimMobileHandoff("code" in input
         ? { code: input.code, claimChallenge: challenge }
         : { qrToken: input.qrToken, claimChallenge: challenge })
+      if (seq !== claimSeqRef.current) return
       if (!res.ok) {
         const codeErr = res.code === "rate_limited"
           ? "rate_limited" : res.code === "invalid_or_expired" ? "invalid_code" : "generic"
@@ -168,9 +176,15 @@ export function useMobileCodeSignIn({ onAuthenticated, previewState }: {
       }
       setState({ phase: "waiting", claimId: res.data.claimId, claimVerifier: verifier, expiresAt: res.data.expiresAt })
     } catch {
-      setState({ phase: "idle", error: "generic" })
+      if (seq !== claimSeqRef.current) return
+      setState("code" in input ? { phase: "idle", error: "generic" } : { phase: "terminal", reason: "error" })
     }
   }, [previewState])
+  useEffect(() => {
+    if (previewState || !autoClaimQrToken || lastAutoClaimedRef.current === autoClaimQrToken) return
+    lastAutoClaimedRef.current = autoClaimQrToken
+    void claim({ qrToken: autoClaimQrToken })
+  }, [autoClaimQrToken, claim, previewState])
   const waiting = !previewState && state.phase === "waiting" ? state : null
   useEffect(() => {
     if (!waiting) return
@@ -217,6 +231,11 @@ export function useMobileHandoffFragmentToken(overrideToken?: string | null): Fr
   const [store] = useState(() => {
     let snap = SERVER_FRAGMENT
     const subs = new Set<() => void>()
+    const set = (next: FragmentSnapshot) => {
+      if (snap.checked === next.checked && snap.token === next.token) return
+      snap = next
+      subs.forEach((fn) => fn())
+    }
     return {
       subscribe: (fn: () => void) => {
         subs.add(fn)
@@ -225,14 +244,36 @@ export function useMobileHandoffFragmentToken(overrideToken?: string | null): Fr
         }
       },
       get: () => snap,
-      capture: () => {
-        if (snap.checked) return
-        snap = { checked: true, token: consumeMobileHandoffFragment() }
-        subs.forEach((fn) => fn())
-      },
+      set,
     }
   })
   const snap = useSyncExternalStore(store.subscribe, store.get, () => SERVER_FRAGMENT)
-  useEffect(() => { if (overrideToken === undefined) store.capture() }, [overrideToken, store])
+  useEffect(() => {
+    if (overrideToken !== undefined) return
+    const fragmentToken = consumeMobileHandoffFragment()
+    if (!isMobile()) {
+      store.set({ checked: true, token: fragmentToken })
+      return
+    }
+    if (fragmentToken) store.set({ checked: true, token: fragmentToken })
+    let cancelled = false
+    let cleanup: (() => void) | null = null
+    const pullNative = (markChecked: boolean) => {
+      void takeNativeMobileHandoffToken().then((nativeToken) => {
+        if (cancelled) return
+        if (nativeToken) store.set({ checked: true, token: nativeToken })
+        else if (markChecked) store.set({ checked: true, token: fragmentToken })
+      })
+    }
+    pullNative(!fragmentToken)
+    void listenNativeMobileHandoff(() => { pullNative(false) }).then((stop) => {
+      if (cancelled) stop()
+      else cleanup = stop
+    })
+    return () => {
+      cancelled = true
+      cleanup?.()
+    }
+  }, [overrideToken, store])
   return overrideToken !== undefined ? { checked: true, token: overrideToken } : snap
 }

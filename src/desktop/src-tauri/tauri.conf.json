@@ -61,7 +61,8 @@
         "window-lifecycle-mobile",
         "file-save",
         "mobile-transfer-mobile",
-        "mobile-share-in-mobile"
+        "mobile-share-in-mobile",
+        "mobile-handoff-link-mobile"
       ]
     }
   },
@@ -90,6 +91,25 @@
           "host": "auth",
           "path": [
             "/native/return"
+          ],
+          "appLink": false
+        },
+        {
+          "scheme": [
+            "https"
+          ],
+          "host": "alook.ai",
+          "path": [
+            "/sign-in/mobile"
+          ]
+        },
+        {
+          "scheme": [
+            "ai.alook"
+          ],
+          "host": "sign-in",
+          "path": [
+            "/mobile"
           ],
           "appLink": false
         }

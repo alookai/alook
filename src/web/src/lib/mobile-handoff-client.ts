@@ -1,3 +1,4 @@
+import { isMobile, tauriInvoke } from "@alook/shared/mode"
 import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
 
 export const MOBILE_STORE_URLS = {
@@ -71,6 +72,35 @@ export function consumeMobileHandoffFragment(): string | null {
 
 export const buildMobileAppTrampolineUrl = (token: string): string =>
   `${NATIVE_APP_SCHEME}://sign-in/mobile#t=${encodeURIComponent(token)}`
+
+type TauriChannelCtor = new () => { onmessage: (payload?: unknown) => void }
+type TauriWindowBridge = { __TAURI__?: { core?: { Channel?: TauriChannelCtor } } }
+
+export async function takeNativeMobileHandoffToken(): Promise<string | null> {
+  if (!isMobile()) return null
+  try {
+    const raw = await tauriInvoke<string | null>("mobile_handoff_take_token")
+    if (typeof raw !== "string") return null
+    const token = raw.trim()
+    return MOBILE_HANDOFF_TOKEN_RE.test(token) ? token : null
+  } catch {
+    return null
+  }
+}
+
+export async function listenNativeMobileHandoff(onPending: () => void): Promise<() => void> {
+  if (!isMobile() || typeof window === "undefined") return () => {}
+  const Channel = (window as unknown as TauriWindowBridge).__TAURI__?.core?.Channel
+  if (!Channel) return () => {}
+  try {
+    const channel = new Channel()
+    channel.onmessage = () => { onPending() }
+    const registrationId = await tauriInvoke<number>("mobile_handoff_listen", { channel })
+    return () => { void tauriInvoke("mobile_handoff_unlisten", { registrationId }).catch(() => {}) }
+  } catch {
+    return () => {}
+  }
+}
 
 export function formatSixDigitCode(code: string): string {
   const digits = code.replace(/\D/g, "").slice(0, 6)

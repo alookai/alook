@@ -1,6 +1,7 @@
 "use client"
 
 import * as m from "#paraglide/messages"
+import { isMobile } from "@alook/shared/mode"
 import type { ReactNode } from "react"
 import { CircleAlert, ExternalLink, LoaderCircle, ShieldCheck, Smartphone } from "lucide-react"
 import { GradientBackground } from "@/components/brand/gradient-background"
@@ -58,13 +59,20 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
     ? (previewToken ?? "preview_qr_token_0123456789abcdef0123456789")
     : previewMode === "invalid-link" ? null : previewToken
   const { checked, token } = useMobileHandoffFragmentToken(resolvedPreview)
+  const nativeMobile = previewMode === undefined && isMobile()
+  const alreadySignedIn = previewMode === "already-signed-in"
+    || (previewMode === undefined && isActiveHumanSession(session))
+  const autoClaimQrToken = nativeMobile && !session.isPending && !alreadySignedIn ? token : null
   const { state, submitQrToken } = useMobileCodeSignIn({
     onAuthenticated: (path) => { globalThis.location.assign(path) },
     previewState: previewClaimState,
+    autoClaimQrToken,
   })
-  const alreadySignedIn = previewMode === "already-signed-in"
-    || (previewMode === undefined && isActiveHumanSession(session))
   const waiting = previewMode === undefined && (session.isPending || !checked)
+  const showWaitingNotice =
+    state.phase === "waiting"
+    || state.phase === "authenticated"
+    || (autoClaimQrToken !== null && state.phase !== "terminal")
 
   return (
     <div data-slot="auth-page" className={`${PAGE} ${previewMode ? "w-full" : "min-h-svh"}`}>
@@ -84,7 +92,7 @@ export default function MobileSignInClient({ previewMode, previewToken, previewC
                   {m.auth_mobile_go_home()}
                 </Button>
               </div>
-            ) : state.phase === "waiting" || state.phase === "authenticated" ? (
+            ) : showWaitingNotice ? (
               <NoticeBox
                 icon={
                   <span className={BADGE}>

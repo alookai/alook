@@ -46,6 +46,11 @@ const android = JSON.parse(readTauri("tauri.android.conf.json")) as { identifier
 const mobileCapability = JSON.parse(
   readTauri("capabilities/native-oauth-mobile.json"),
 ) as Capability
+const handoffCapability = JSON.parse(
+  readTauri("capabilities/mobile-handoff-link-mobile.json"),
+) as Capability
+const handoffPermission = readTauri("permissions/mobile-handoff-link.toml")
+const tauriBuild = readTauri("build.rs")
 const androidManifest = readTauri("gen/android/app/src/main/AndroidManifest.xml")
 const iosEntitlements = readTauri(
   "gen/apple/alook-desktop_iOS/alook-desktop_iOS.entitlements",
@@ -141,7 +146,7 @@ with open(sys.argv[2], "wb") as f:
 }
 
 describe("native OAuth mobile activation", () => {
-  it("declares one exact verified HTTPS link and one exact non-verified fallback", () => {
+  it("declares exact verified HTTPS links and non-verified fallbacks for OAuth and mobile handoff", () => {
     expect(production.plugins["deep-link"].mobile).toEqual([
       {
         scheme: ["https"],
@@ -154,6 +159,17 @@ describe("native OAuth mobile activation", () => {
         path: ["/native/return"],
         appLink: false,
       },
+      {
+        scheme: ["https"],
+        host: "alook.ai",
+        path: ["/sign-in/mobile"],
+      },
+      {
+        scheme: ["ai.alook"],
+        host: "sign-in",
+        path: ["/mobile"],
+        appLink: false,
+      },
     ])
     expect(production.plugins["deep-link"].desktop).toEqual({
       schemes: ["ai.alook.desktop"],
@@ -162,6 +178,7 @@ describe("native OAuth mobile activation", () => {
 
   it("grants only the existing command ACL to trusted mobile WebViews", () => {
     expect(production.app.security.capabilities).toContain("native-oauth-mobile")
+    expect(production.app.security.capabilities).toContain("mobile-handoff-link-mobile")
     expect(mobileCapability).toMatchObject({
       identifier: "native-oauth-mobile",
       windows: ["main"],
@@ -169,6 +186,33 @@ describe("native OAuth mobile activation", () => {
       local: false,
       remote: { urls: ["https://alook.ai"] },
       permissions: ["native-oauth"],
+    })
+    expect(handoffCapability).toMatchObject({
+      identifier: "mobile-handoff-link-mobile",
+      windows: ["main"],
+      platforms: ["android", "iOS"],
+      local: false,
+      remote: { urls: ["https://alook.ai"] },
+      permissions: ["mobile-handoff-link"],
+    })
+    for (const cmd of [
+      "mobile_handoff_listen",
+      "mobile_handoff_unlisten",
+      "mobile_handoff_take_token",
+    ]) {
+      expect(handoffPermission).toContain(`"${cmd}"`)
+      expect(tauriBuild).toContain(`"${cmd}"`)
+      expect(rustEntry).toContain(`mobile_handoff_link_runtime::${cmd}`)
+    }
+    const devHandoff = development.app.security.capabilities.find(
+      capability =>
+        typeof capability !== "string" && capability.identifier === "mobile-handoff-link-dev",
+    )
+    expect(devHandoff).toMatchObject({
+      windows: ["main"],
+      platforms: ["android", "iOS"],
+      remote: { urls: ["http://localhost:3000"] },
+      permissions: ["mobile-handoff-link"],
     })
     expect(mobileCapability.permissions).not.toEqual(
       expect.arrayContaining([
@@ -252,11 +296,13 @@ describe("native OAuth mobile activation", () => {
     expect(iosProject).toContain("CFBundleURLSchemes: [ai.alook]")
     expect(iosProject).toContain("com.apple.developer.associated-domains:")
     expect(iosProject).toContain("applinks:auth.alook.ai")
+    expect(iosProject).toContain("applinks:alook.ai")
     expect(iosProject).toContain("webcredentials:auth.alook.ai")
     expect(iosProject).toContain("com.apple.security.application-groups:")
     expect(iosProject).toContain("group.ai.alook.ios")
     expect(iosProject).toContain("AuthenticationServices.framework")
     expect(iosEntitlements).toContain("<string>applinks:auth.alook.ai</string>")
+    expect(iosEntitlements).toContain("<string>applinks:alook.ai</string>")
     expect(iosEntitlements).toContain("<string>webcredentials:auth.alook.ai</string>")
     expect(iosEntitlements).toContain("<string>group.ai.alook.ios</string>")
     expect(mobileRelease).toContain('info["CFBundleURLTypes"] ==')
@@ -295,14 +341,39 @@ describe("native OAuth mobile activation", () => {
     expect(androidManifest).toContain(
       '<action android:name="android.support.customtabs.action.CustomTabsService" />',
     )
-    const verified = intentFilters.find(filter => filter.attributes.includes("autoVerify"))
+    const verified = intentFilters.find(
+      filter =>
+        filter.attributes.includes("autoVerify")
+        && filter.body.includes('android:host="auth.alook.ai"'),
+    )
     expect(verified?.body).toContain('<data android:scheme="https" />')
     expect(verified?.body).toContain('<data android:host="auth.alook.ai" />')
     expect(verified?.body).toContain('<data android:path="/auth/native/return" />')
-    const fallback = intentFilters.find(filter => filter.body.includes('android:scheme="ai.alook"'))
+    const fallback = intentFilters.find(
+      filter =>
+        filter.body.includes('android:scheme="ai.alook"')
+        && filter.body.includes('android:host="auth"'),
+    )
     expect(fallback?.attributes).not.toContain("autoVerify")
     expect(fallback?.body).toContain('<data android:host="auth" />')
     expect(fallback?.body).toContain('<data android:path="/native/return" />')
+
+    const verifiedHandoff = intentFilters.find(
+      filter =>
+        filter.attributes.includes("autoVerify")
+        && filter.body.includes('android:host="alook.ai"'),
+    )
+    expect(verifiedHandoff?.body).toContain('<data android:scheme="https" />')
+    expect(verifiedHandoff?.body).toContain('<data android:host="alook.ai" />')
+    expect(verifiedHandoff?.body).toContain('<data android:path="/sign-in/mobile" />')
+    const fallbackHandoff = intentFilters.find(
+      filter =>
+        filter.body.includes('android:scheme="ai.alook"')
+        && filter.body.includes('android:host="sign-in"'),
+    )
+    expect(fallbackHandoff?.attributes).not.toContain("autoVerify")
+    expect(fallbackHandoff?.body).toContain('<data android:host="sign-in" />')
+    expect(fallbackHandoff?.body).toContain('<data android:path="/mobile" />')
 
     const androidGradle = readTauri("gen/android/app/build.gradle.kts")
     const mainActivity = readTauri(
@@ -378,6 +449,7 @@ describe("native OAuth mobile activation", () => {
       "com.apple.developer.team-identifier": "5RF24VHDQB",
       "com.apple.developer.associated-domains": [
         "applinks:auth.alook.ai",
+        "applinks:alook.ai",
         "webcredentials:auth.alook.ai",
       ],
       "com.apple.security.application-groups": ["group.ai.alook.ios"],

@@ -122,6 +122,10 @@ pub fn notify_listener(app: &AppHandle) {
 }
 
 fn intake(app: &AppHandle, url: &url::Url) {
+    #[cfg(mobile)]
+    if crate::mobile_handoff_link_runtime::intake(app, url) {
+        return;
+    }
     let Some(state) = app.try_state::<NativeOauthState>() else {
         return;
     };
