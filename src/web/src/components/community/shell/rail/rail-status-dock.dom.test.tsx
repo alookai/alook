@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -220,14 +223,19 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
     expect(Math.min(...waveDelays)).toBeLessThan(-3.8)
     expect([...waveRows].sort()).toEqual([0, 2, 4, 6])
 
-    // Transition running -> blocked-by-you: 49 persistent cells, bold 3-col 18-dot ! + backlight + morph layer
+    // Transition running -> blocked-by-you: 49 persistent cells + full-grid 620ms phosphor fill (lit + flash === 49)
     view.rerender(<TasksRailGlyph state="blocked-by-you" />)
     expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
     expect([...svg.querySelectorAll("[data-glyph-cell]")]).toEqual(initialCells)
     expect(svg.querySelectorAll("[data-glyph-ghost]")).toHaveLength(0)
     expect(svg.getAttribute("data-tasks-state")).toBe("blocked-by-you")
     expect(svg.getAttribute("data-transition-seq")).toBe("1")
-    expect(svg.querySelector('[data-glyph-morph="true"]')).not.toBeNull()
+    const morph1 = svg.querySelector('[data-glyph-morph="true"]')!
+    expect(morph1).not.toBeNull()
+    expect(morph1.querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(18)
+    expect(morph1.querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(18)
+    expect(morph1.querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(31)
+    expect(morph1.querySelector('circle[data-dot-phase="halo"]')?.getAttribute("r")).toBe("1.81")
     expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(18)
     expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(18)
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "true")
@@ -236,29 +244,58 @@ describe("TasksRailGlyph & TasksRailTriggerView", () => {
       "var(--tb-urgent-fill, var(--tb-dot-bg))",
     )
 
-    // Transition blocked-by-you -> blocked: 49 cells morph into 27-dot amber hourglass without urgent backlight
+    // Transition blocked-by-you -> blocked: all 49 cells participate (27 lit+halo, 22 flash)
     view.rerender(<TasksRailGlyph state="blocked" />)
     expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
     expect([...svg.querySelectorAll("[data-glyph-cell]")]).toEqual(initialCells)
     expect(svg.querySelectorAll("[data-glyph-ghost]")).toHaveLength(0)
     expect(svg.getAttribute("data-tasks-state")).toBe("blocked")
     expect(svg.getAttribute("data-transition-seq")).toBe("2")
+    const morph2 = svg.querySelector('[data-glyph-morph="true"]')!
+    expect(morph2.querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(27)
+    expect(morph2.querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(27)
+    expect(morph2.querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(22)
     expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(27)
     expect(svg.querySelectorAll('[data-glyph-halo="blocked-by-you"]')).toHaveLength(0)
     expect(svg.querySelector('[data-glyph-backlight="blocked-by-you"]')).toHaveAttribute("data-active", "false")
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "var(--tb-amber)")
 
-    // Transition blocked -> hold: 49 cells morph into 14-dot muted || pause bars
+    // Transition blocked -> hold: all 49 cells participate (14 lit+halo, 35 flash)
     view.rerender(<TasksRailGlyph state="hold" />)
     expect(view.container.querySelector('[data-slot="rail-tasks-glyph"]')).toBe(svg)
     expect([...svg.querySelectorAll("[data-glyph-cell]")]).toEqual(initialCells)
     expect(svg.querySelectorAll("[data-glyph-ghost]")).toHaveLength(0)
     expect(svg.getAttribute("data-tasks-state")).toBe("hold")
     expect(svg.getAttribute("data-transition-seq")).toBe("3")
+    const morph3 = svg.querySelector('[data-glyph-morph="true"]')!
+    expect(morph3.querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(14)
+    expect(morph3.querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(14)
+    expect(morph3.querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(35)
     expect(svg.querySelectorAll('[data-glyph-dot="primary"]')).toHaveLength(14)
     expect(svg.querySelectorAll('[data-glyph-halo="off"]')).toHaveLength(49)
     expect(svg.querySelector('[data-glyph-dot="primary"]')).toHaveAttribute("fill", "currentColor")
+
+    // Transition hold -> running: all 49 cells fill solidly (19 lit+halo, 30 flash) before wave settles
+    view.rerender(<TasksRailGlyph state="running" />)
+    expect(svg.getAttribute("data-tasks-state")).toBe("running")
+    expect(svg.getAttribute("data-transition-seq")).toBe("4")
+    const morph4 = svg.querySelector('[data-glyph-morph="true"]')!
+    expect(morph4.querySelectorAll('circle[data-dot-phase="lit"]')).toHaveLength(19)
+    expect(morph4.querySelectorAll('circle[data-dot-phase="halo"]')).toHaveLength(19)
+    expect(morph4.querySelectorAll('circle[data-dot-phase="flash"]')).toHaveLength(30)
     view.unmount()
+
+    // CSS contract: reuses DotMatrixNumeral's 620ms tn-dot-halo/tn-dot-flash and disables under reduced motion
+    const css = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../../brand/technostalgia-community.css"),
+      "utf8",
+    )
+    expect(css).toContain('[data-slot="rail-tasks-glyph"] circle[data-dot-phase="halo"] { animation: tn-dot-halo 620ms ease-in-out both; }')
+    expect(css).toMatch(/\[data-slot="rail-tasks-glyph"\] circle:is\(\[data-dot-phase="lit"\], \[data-dot-phase="flash"\]\)\s*\{\s*animation:\s*tn-dot-flash 620ms ease-in-out both;\s*\}/)
+    expect(css).not.toMatch(/tn-task-led-morph-(ignite|fade)/)
+    const reducedBlock = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? ""
+    expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] circle[data-dot-phase]')
+    expect(reducedBlock).toContain('[data-slot="rail-tasks-glyph"] [data-glyph-morph="true"]')
 
     const holdTask = makeTask({ id: "t-hold", messageId: "m-hold", status: "hold" })
 

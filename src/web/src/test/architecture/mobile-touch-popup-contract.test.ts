@@ -43,7 +43,7 @@ const LEGACY_BARE_HOVER_COUNTS: Record<string, number> = {
   "src/components/brand/paper-sticker.module.css": 1,
   "src/components/brand/shipmas.module.css": 9,
   "src/components/brand/technostalgia-community.css": 3,
-  "src/components/brand/technostalgia.css": 6,
+  "src/components/brand/technostalgia.css": 5,
   "src/components/community/billing/billing-plan.module.css": 3,
   "src/components/community/messages/markdown/inline-marks.module.css": 3,
   "src/components/community/messages/markdown/streamdown-message.css": 23,

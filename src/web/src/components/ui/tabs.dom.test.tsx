@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
 import { StepNumber } from "./step-number"
@@ -57,14 +60,72 @@ describe("Tabs nested orientation isolation", () => {
 
     expect(defaultList).toHaveAttribute("data-size", "default")
     expect(defaultList).not.toHaveAttribute("data-variant")
-    expect(defaultList).toHaveClass("group-data-horizontal/tabs:h-8", "overflow-visible")
-    expect(defaultList).not.toHaveClass("overflow-x-auto", "overflow-y-hidden")
+    expect(defaultList).toHaveClass("group-data-horizontal/tabs:h-8", "p-0.5", "overflow-visible")
+    expect(defaultList).not.toHaveClass("overflow-x-auto", "overflow-y-hidden", "p-0.75")
 
     expect(smallList).toHaveAttribute("data-size", "sm")
-    expect(smallList).toHaveClass("group-data-horizontal/tabs:h-7", "overflow-visible")
+    expect(smallList).toHaveClass("group-data-horizontal/tabs:h-7", "p-0.5", "overflow-visible")
 
     expect(alphaTab).toHaveClass("alook-tab-touch")
     expect(alphaTab).toHaveAttribute("data-orientation", "horizontal")
+  })
+
+  it("keeps default-theme switch tab concentric with inset tactile rims and fine-pointer hover", () => {
+    const css = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../brand/technostalgia.css"),
+      "utf8",
+    )
+
+    const lightList = css.match(
+      /\.alook-tn \[data-slot="tabs-list"\]:not\(\[data-orientation="vertical"\]\)\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(lightList).toMatch(/border-radius:\s*999px/)
+    expect(lightList).toMatch(/inset 0 0 0 1px/)
+
+    const darkList = css.match(
+      /:is\(\.alook-tn\[data-tn-mode="dark"\][^\n{]+\[data-slot="tabs-list"\]:not\(\[data-orientation="vertical"\]\)\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(darkList).toMatch(/inset 0 0 0 1px/)
+    expect(darkList).not.toMatch(/--tn-recessed-shadow/)
+
+    const lightIndicator = css.match(/\.alook-tn \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(lightIndicator).toMatch(/border-radius:\s*999px/)
+    expect(lightIndicator).toMatch(/inset 0 0 0 1px/)
+    expect(lightIndicator).toMatch(/inset 0 -1px 0/)
+    expect(lightIndicator).not.toMatch(/0 1\.5px 0/)
+
+    const darkIndicator = css.match(
+      /:is\(\.alook-tn\[data-tn-mode="dark"\][^\n{]+\[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(darkIndicator).toMatch(/inset 0 0 0 1px/)
+    expect(darkIndicator).toMatch(/inset 0 -1px 0/)
+    expect(darkIndicator).not.toMatch(/0 1\.5px 0/)
+
+    const hoverBlock = css.match(
+      /@media \(hover: hover\) and \(pointer: fine\)\s*\{([\s\S]*?)\n\}/,
+    )?.[1] ?? ""
+    expect(hoverBlock).toContain('[data-slot="tabs-trigger"]:not(')
+    expect(hoverBlock).toContain("[data-active]")
+    expect(hoverBlock).toContain(":disabled")
+    expect(hoverBlock).toContain('[aria-disabled="true"]')
+
+    const reducedMotionBlock = css.match(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/,
+    )?.[1] ?? ""
+    expect(reducedMotionBlock).toContain('[data-slot="tabs-trigger"] > svg')
+
+    // Active tab must not use `box-shadow: none !important` so :focus-visible rings stay visible
+    const activeTriggerBlock = css.match(
+      /\.alook-tn \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(activeTriggerBlock).toMatch(/box-shadow:\s*none;/)
+    expect(activeTriggerBlock).not.toMatch(/box-shadow:\s*none\s*!important/)
+
+    const darkActiveTriggerBlock = css.match(
+      /\.alook-tn\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.alook-tn:not\(\[data-tn-mode="light"\]\) \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(darkActiveTriggerBlock).not.toMatch(/box-shadow:/)
+    expect(darkActiveTriggerBlock).not.toMatch(/background:/)
   })
 
   it("wraps horizontal TabsList in a glow-safe scroller when scrollable is set and skips vertical tabs", () => {
