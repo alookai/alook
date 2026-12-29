@@ -331,6 +331,19 @@ mod android_bridge {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn run_optional_deep_link_registration<E: std::fmt::Display>(
+    register: impl FnOnce() -> Result<(), E>,
+) -> bool {
+    match register() {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("linux deep-link registration unavailable: {error}");
+            false
+        }
+    }
+}
+
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let path = app.path().app_data_dir()?.join("native-oauth.json");
     std::fs::create_dir_all(path.parent().ok_or("store_unavailable")?)?;
@@ -357,7 +370,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     };
     state.transact(|_| Ok(()))?;
     #[cfg(target_os = "linux")]
-    app.deep_link().register_all()?;
+    let _ = run_optional_deep_link_registration(|| app.deep_link().register_all());
     app.manage(state);
     let handle = app.clone();
     app.deep_link().on_open_url(move |event| {
@@ -695,5 +708,13 @@ mod tests {
         );
         assert!(record.cancel(&attempt.attempt_id).unwrap().is_some());
         assert!(record.snapshot().is_none());
+    }
+
+    #[test]
+    fn linux_deep_link_registration_failure_is_non_fatal() {
+        assert!(run_optional_deep_link_registration(|| Ok::<(), &str>(())));
+        assert!(!run_optional_deep_link_registration(|| Err(
+            "xdg-mime unavailable"
+        )));
     }
 }

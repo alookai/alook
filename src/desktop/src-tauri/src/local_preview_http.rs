@@ -5,19 +5,28 @@ use http::{Method, Request, Response, StatusCode, Version};
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::service::service_fn;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use std::collections::{HashSet, VecDeque};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::{convert::Infallible, io, pin::Pin, task::{Context, Poll}, time::Duration};
 use subtle::ConstantTimeEq;
-use tokio::{net::TcpStream, sync::watch, task::JoinHandle, time::timeout};
+use tokio::{io::AsyncWriteExt, net::TcpStream, sync::watch, task::JoinHandle, time::timeout};
+use url::Url;
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const HTML_INJECT_STREAM_THRESHOLD: usize = 32 * 1024 * 1024;
+const CLIENT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const UPSTREAM_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+const UPSTREAM_RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(60);
+const REQ_CHUNK_PEEK_TIMEOUT: Duration = Duration::from_secs(15);
+const HTML_INJECT_BUFFER_TIMEOUT: Duration = Duration::from_secs(30);
 const BR: StatusCode = StatusCode::BAD_REQUEST;
 const FB: StatusCode = StatusCode::FORBIDDEN;
+const RT: StatusCode = StatusCode::REQUEST_TIMEOUT;
 const BG: StatusCode = StatusCode::BAD_GATEWAY;
+const GT: StatusCode = StatusCode::GATEWAY_TIMEOUT;
 type HttpErr = (StatusCode, &'static str);
 type ReqErrSlot = Arc<Mutex<Option<HttpErr>>>;
 
@@ -141,42 +150,95 @@ fn is_hop(name: &str, conn: &[String]) -> bool {
         | "proxy-authenticate" | "proxy-authorization" | "te" | "trailer")
         || (!matches!(name, "origin" | "referer") && conn.iter().any(|t| t == name))
 }
+fn referer_origin_allowed(value: &HeaderValue, cfg: &ProxyConfig) -> bool {
+    let Ok(raw) = value.to_str() else {
+        return false;
+    };
+    let Ok(parsed) = Url::parse(raw.trim()) else {
+        return false;
+    };
+    let origin = parsed.origin().ascii_serialization();
+    origin.eq_ignore_ascii_case(&cfg.app_origin) || origin.eq_ignore_ascii_case(&cfg.proxy_origin)
+}
+
 fn validate_request(req: &Request<Incoming>, cfg: &ProxyConfig) -> Result<bool, HttpErr> {
     let (h, m) = (req.headers(), req.method());
     if !matches!(req.version(), Version::HTTP_11 | Version::HTTP_10)
-        || req.uri().scheme().is_some() || req.uri().authority().is_some() || !req.uri().path().starts_with('/')
-    { return Err((BR, "Unsupported request line")); }
-    if h.contains_key(header::EXPECT) { return Err((StatusCode::EXPECTATION_FAILED, "Expect not supported")); }
+        || req.uri().scheme().is_some()
+        || req.uri().authority().is_some()
+        || !req.uri().path().starts_with('/')
+    {
+        return Err((BR, "Unsupported request line"));
+    }
+    if h.contains_key(header::EXPECT) {
+        return Err((StatusCode::EXPECTATION_FAILED, "Expect not supported"));
+    }
     if h.contains_key(header::TRANSFER_ENCODING) && h.contains_key(header::CONTENT_LENGTH) {
         return Err((BR, "Conflicting framing headers"));
     }
     let cl = parse_cl(h);
     let upg: Vec<&str> = hdr_tokens(h, header::UPGRADE).collect();
     let ws = !upg.is_empty() && hdr_has(h, header::CONNECTION, "upgrade");
-    if ws && (!upg.iter().all(|t| t.eq_ignore_ascii_case("websocket"))
-        || *m != Method::GET || h.contains_key(header::TRANSFER_ENCODING) || cl.is_some_and(|n| n > 0))
-    { return Err((BR, "Invalid WebSocket upgrade")); }
+    if ws
+        && (!upg.iter().all(|t| t.eq_ignore_ascii_case("websocket"))
+            || *m != Method::GET
+            || h.contains_key(header::TRANSFER_ENCODING)
+            || cl.is_some_and(|n| n > 0))
+    {
+        return Err((BR, "Invalid WebSocket upgrade"));
+    }
     let hosts: Vec<_> = h.get_all(header::HOST).iter().collect();
-    if hosts.len() != 1 { return Err((BR, "Missing or duplicate Host header")); }
-    if !hdr_eq(hosts[0], &cfg.proxy_origin[7..]) { return Err((FB, "Host mismatch")); }
+    if hosts.len() != 1 {
+        return Err((BR, "Missing or duplicate Host header"));
+    }
+    if !hdr_eq(hosts[0], &cfg.proxy_origin[7..]) {
+        return Err((FB, "Host mismatch"));
+    }
     let origins: Vec<_> = h.get_all(header::ORIGIN).iter().collect();
     let sites: Vec<_> = h.get_all("sec-fetch-site").iter().collect();
+    let dests: Vec<_> = h.get_all("sec-fetch-dest").iter().collect();
+    let modes: Vec<_> = h.get_all("sec-fetch-mode").iter().collect();
+    if sites.len() > 1 || dests.len() > 1 || modes.len() > 1 {
+        return Err((FB, "Duplicate fetch metadata"));
+    }
     let (origin_eq, sites_same) = (
         origins.len() == 1 && hdr_eq(origins[0], &cfg.proxy_origin),
         sites.iter().all(|s| hdr_eq(s, "same-origin")),
     );
     if ws {
-        return if !origin_eq { Err((FB, "WS origin rejected")) }
-            else if !sites_same { Err((FB, "WS fetch site rejected")) } else { Ok(true) };
+        return if !origin_eq {
+            Err((FB, "WS origin rejected"))
+        } else if !sites_same {
+            Err((FB, "WS fetch site rejected"))
+        } else {
+            Ok(true)
+        };
     }
-    if origins.iter().any(|o| !hdr_eq(o, &cfg.proxy_origin)) { return Err((FB, "Cross-origin")); }
-    if !matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS) && !origin_eq && (sites.is_empty() || !sites_same) {
+    if origins.iter().any(|o| !hdr_eq(o, &cfg.proxy_origin)) {
+        return Err((FB, "Cross-origin"));
+    }
+    if !matches!(*m, Method::GET | Method::HEAD | Method::OPTIONS)
+        && !origin_eq
+        && (sites.is_empty() || !sites_same)
+    {
         return Err((FB, "Unsafe method"));
     }
-    let nav = matches!(*m, Method::GET | Method::HEAD)
-        && h.get_all("sec-fetch-dest").iter().any(|d| hdr_eq(d, "iframe"))
-        && h.get_all("sec-fetch-mode").iter().any(|v| hdr_eq(v, "navigate"));
-    if !sites_same && !nav { return Err((FB, "Cross-site rejected")); }
+    let is_annotate = req.uri().path().starts_with(ANNOTATE_PATH_PREFIX);
+    let nav = !is_annotate
+        && matches!(*m, Method::GET | Method::HEAD)
+        && dests.len() == 1
+        && hdr_eq(dests[0], "iframe")
+        && modes.len() == 1
+        && hdr_eq(modes[0], "navigate");
+    if !sites_same {
+        if !nav {
+            return Err((FB, "Cross-site rejected"));
+        }
+        let referers: Vec<_> = h.get_all(header::REFERER).iter().collect();
+        if referers.iter().any(|r| !referer_origin_allowed(r, cfg)) {
+            return Err((FB, "Cross-site referer rejected"));
+        }
+    }
     Ok(false)
 }
 fn rewrite_origin_prefix(value: &str, from: &str, to: &str) -> Option<String> {
@@ -301,10 +363,11 @@ async fn prepare_req_body(
     let mut prefix = VecDeque::new();
     if chunked {
         loop {
-            match body.frame().await {
-                None => return Ok((full_body(Bytes::new()), None)),
-                Some(Err(_)) => return Err((BR, "Invalid request body")),
-                Some(Ok(frame)) => {
+            match timeout(REQ_CHUNK_PEEK_TIMEOUT, body.frame()).await {
+                Err(_) => return Err((RT, "Request body timed out")),
+                Ok(None) => return Ok((full_body(Bytes::new()), None)),
+                Ok(Some(Err(_))) => return Err((BR, "Invalid request body")),
+                Ok(Some(Ok(frame))) => {
                     if let Some(t) = frame.trailers_ref() {
                         if has_forbidden_trailer(t) {
                             return Err((BR, "Forbidden trailer"));
@@ -397,14 +460,23 @@ async fn proxy_http_response(
         && up_cl.is_none_or(|n| n <= HTML_INJECT_STREAM_THRESHOLD as u64)
     {
         let (mut buf, mut ov) = (Vec::new(), None);
-        while let Some(f) = up_body.frame().await {
-            if let Some(d) = f.map_err(|_| (BG, "HTML read failed"))?.data_ref() {
-                if buf.len().saturating_add(d.len()) > HTML_INJECT_STREAM_THRESHOLD {
-                    ov = Some(d.clone());
-                    break;
+        let read_html = timeout(HTML_INJECT_BUFFER_TIMEOUT, async {
+            while let Some(f) = up_body.frame().await {
+                if let Some(d) = f.map_err(|_| (BG, "HTML read failed"))?.data_ref() {
+                    if buf.len().saturating_add(d.len()) > HTML_INJECT_STREAM_THRESHOLD {
+                        ov = Some(d.clone());
+                        break;
+                    }
+                    buf.extend_from_slice(d);
                 }
-                buf.extend_from_slice(d);
             }
+            Ok::<(), HttpErr>(())
+        })
+        .await;
+        match read_html {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => return Err(err),
+            Err(_) => return Err((GT, "Upstream HTML timed out")),
         }
         if let Some(d) = ov {
             let prefix = (!buf.is_empty()).then(|| Bytes::from(buf)).into_iter().chain([d]).collect();
@@ -456,12 +528,19 @@ async fn handle_request(
         prepare_req_body(incoming, chunked).await?
     };
     let up_req = build_upstream_req(&parts.method, pq, &parts.headers, body, wants_ws, &cfg)?;
-    fn bg<E>(_: E) -> HttpErr { (BG, "Upstream HTTP error") }
-    let up = connect_loopback(&cfg.target, Duration::from_secs(5)).await.map_err(bg)?;
-    let (mut sender, conn) = hyper::client::conn::http1::Builder::new()
-        .handshake(TokioIo::new(up))
+    fn bg<E>(_: E) -> HttpErr {
+        (BG, "Upstream HTTP error")
+    }
+    let up = connect_loopback(&cfg.target, UPSTREAM_CONNECT_TIMEOUT)
         .await
         .map_err(bg)?;
+    let (mut sender, conn) = timeout(
+        UPSTREAM_HANDSHAKE_TIMEOUT,
+        hyper::client::conn::http1::Builder::new().handshake(TokioIo::new(up)),
+    )
+    .await
+    .map_err(|_| (GT, "Upstream handshake timed out"))?
+    .map_err(bg)?;
     let mut rx = shutdown_rx.clone();
     let up_conn = AbortOnDrop(tokio::spawn(async move {
         tokio::select! {
@@ -474,14 +553,17 @@ async fn handle_request(
             .as_ref()
             .and_then(|s| s.lock().unwrap_or_else(|e| e.into_inner()).take())
     };
-    let mut up_resp = match sender.send_request(up_req).await {
-        Ok(resp) => {
+    let mut up_resp = match timeout(UPSTREAM_RESPONSE_HEADER_TIMEOUT, sender.send_request(up_req))
+        .await
+    {
+        Ok(Ok(resp)) => {
             if let Some(err) = take_req_err() {
                 return Err(err);
             }
             resp
         }
-        Err(_) => return Err(take_req_err().unwrap_or((BG, "Upstream HTTP error"))),
+        Ok(Err(_)) => return Err(take_req_err().unwrap_or((BG, "Upstream HTTP error"))),
+        Err(_) => return Err(take_req_err().unwrap_or((GT, "Upstream response timed out"))),
     };
     if up_resp.status() == StatusCode::SWITCHING_PROTOCOLS {
         let ws_ok = wants_ws && hdr_has(up_resp.headers(), header::UPGRADE, "websocket")
@@ -503,6 +585,21 @@ async fn handle_request(
     }
     proxy_http_response(&parts.method, up_resp, &cfg, up_conn).await
 }
+pub(super) async fn reject_overloaded(mut client: TcpStream) -> io::Result<()> {
+    let body = concat!(
+        "HTTP/1.1 503 Service Unavailable\r\n",
+        "Content-Type: text/plain; charset=utf-8\r\n",
+        "Cache-Control: no-store\r\n",
+        "Connection: close\r\n",
+        "Content-Length: 19\r\n\r\n",
+        "Service Unavailable",
+    )
+    .as_bytes();
+    let _ = timeout(Duration::from_secs(2), client.write_all(body)).await;
+    let _ = client.shutdown().await;
+    Ok(())
+}
+
 pub(super) async fn handle_connection(
     client: TcpStream, cfg: Arc<ProxyConfig>, mut shutdown_rx: watch::Receiver<bool>,
 ) -> io::Result<()> {
@@ -514,6 +611,8 @@ pub(super) async fn handle_connection(
     });
     let conn = hyper::server::conn::http1::Builder::new()
         .keep_alive(false)
+        .timer(TokioTimer::new())
+        .header_read_timeout(CLIENT_HEADER_READ_TIMEOUT)
         .max_buf_size(MAX_HEADER_BYTES)
         .serve_connection(TokioIo::new(client), svc)
         .with_upgrades();

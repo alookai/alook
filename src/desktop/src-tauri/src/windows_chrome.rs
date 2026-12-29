@@ -20,9 +20,9 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                EnumChildWindows, GetClientRect, IsZoomed, HTMAXBUTTON, HTTOP, HTTRANSPARENT,
-                WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-                WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+                EnumChildWindows, GetClientRect, IsZoomed, HTMAXBUTTON, HTTOP, HTTOPLEFT,
+                HTTOPRIGHT, HTTRANSPARENT, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
             },
         },
     },
@@ -171,6 +171,9 @@ pub(crate) fn refresh_window_metrics(window: &WebviewWindow) {
     if let Ok(mut guard) = runtime().lock() {
         guard.scale_factor = scale_factor;
         guard.is_fullscreen = is_fullscreen;
+        if is_fullscreen {
+            guard.interaction.reset();
+        }
         guard.maximize_physical_rect = guard
             .maximize_css_rect
             .and_then(|value| css_rect_to_physical(value, zoom, scale_factor));
@@ -376,6 +379,8 @@ unsafe extern "system" fn top_window_subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_NCHITTEST => match hit_test_for_screen_lparam(hwnd, lparam) {
+            HitTestZone::TopLeftResize => return LRESULT(HTTOPLEFT as isize),
+            HitTestZone::TopRightResize => return LRESULT(HTTOPRIGHT as isize),
             HitTestZone::TopResize => return LRESULT(HTTOP as isize),
             HitTestZone::MaximizeButton => return LRESULT(HTMAXBUTTON as isize),
             HitTestZone::Client => {}

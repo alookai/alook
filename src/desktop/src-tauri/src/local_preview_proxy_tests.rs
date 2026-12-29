@@ -244,6 +244,41 @@ mod suite {
             (req("POST", "/", ""), "HTTP/1.1 403"),
             (req("POST", "/", "Sec-Fetch-Site: cross-site\r\n"), "HTTP/1.1 403"),
             (req("GET", "/", nav), "HTTP/1.1 200"),
+            (req("GET", "/", &format!("{nav}Referer: https://alook.ai/c\r\n")), "HTTP/1.1 200"),
+            (req("GET", "/", &format!("{nav}Referer: https://evil.example/page\r\n")), "HTTP/1.1 403"),
+            (req("GET", "/", &format!("{nav}Referer: not-a-url\r\n")), "HTTP/1.1 403"),
+            (
+                req(
+                    "GET",
+                    &format!("/__alook_annotate_{}.js", session.bridge_token),
+                    nav,
+                ),
+                "HTTP/1.1 403",
+            ),
+            (
+                req(
+                    "GET",
+                    "/",
+                    &format!("{nav}Sec-Fetch-Site: same-origin\r\n"),
+                ),
+                "HTTP/1.1 403",
+            ),
+            (
+                req(
+                    "GET",
+                    "/",
+                    &format!("{nav}Sec-Fetch-Dest: document\r\n"),
+                ),
+                "HTTP/1.1 403",
+            ),
+            (
+                req(
+                    "GET",
+                    "/",
+                    &format!("{nav}Sec-Fetch-Mode: cors\r\n"),
+                ),
+                "HTTP/1.1 403",
+            ),
             (req("GET", "/", "Referer: https://example.com/\u{4e2d}\u{6587}\u{8def}\u{5f84}\r\n"), "HTTP/1.1 200"),
             (req("GET", "/hmr", &format!("{orig}Upgrade: h2c, websocket\r\nConnection: Upgrade\r\n")), "HTTP/1.1 400"),
             (req("POST", "/hmr", &format!("{orig}{ws}")), "HTTP/1.1 400"),
@@ -569,6 +604,14 @@ mod suite {
         assert!(kept_resp.starts_with("HTTP/1.1 200 OK\r\n") && kept_resp.contains(&kept.bridge_token));
         state.close_all_sessions();
         assert!(!state.is_active_proxy_url(&Url::parse(&kept.proxy_url).unwrap()));
+        for i in 0..MAX_ACTIVE_SESSIONS {
+            state.insert_test_port(&format!("cap-{i}"), 40_000 + i as u16);
+        }
+        assert!(open_proxy(&state, &url)
+            .await
+            .unwrap_err()
+            .contains("Too many local preview panels open"));
+        state.close_all_sessions();
         for cmd in ["local_preview_open", "local_preview_close"] {
             assert!(include_str!("../permissions/desktop-commands.toml").contains(&format!("\"{cmd}\"")));
             assert!(include_str!("../build.rs").contains(&format!("\"{cmd}\"")));

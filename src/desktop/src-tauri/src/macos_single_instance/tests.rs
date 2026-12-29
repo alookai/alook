@@ -526,3 +526,61 @@ fn an_owned_receiver_must_acknowledge_delivery() {
         peer.await.unwrap();
     });
 }
+
+#[test]
+fn socket_path_falls_back_to_per_uid_directory_on_long_or_invalid_primary_base() {
+    let fallback = Directory::new();
+    let long_primary = PathBuf::from(format!("/tmp/{}", "a".repeat(100)));
+    let uid = current_euid();
+    let resolved = resolve_socket_path(&long_primary, &fallback.0, "ai.alook.desktop", uid)
+        .expect("fallback socket path must succeed");
+    assert!(resolved.starts_with(fallback.0.join(format!("alook-si-{uid}"))));
+    assert!(resolved.as_os_str().as_encoded_bytes().len() <= MAX_SUN_PATH_BYTES);
+    let dir_meta = fs::symlink_metadata(resolved.parent().unwrap()).unwrap();
+    assert!(dir_meta.file_type().is_dir() && !dir_meta.file_type().is_symlink());
+    assert_eq!(dir_meta.permissions().mode() & 0o777, 0o700);
+    assert_eq!(dir_meta.uid(), uid);
+
+    let symlink_primary = Directory::new();
+    let target_dir = symlink_primary.path("target");
+    fs::create_dir(&target_dir).unwrap();
+    std::os::unix::fs::symlink(&target_dir, symlink_primary.path("alook-si")).unwrap();
+    let recovered = resolve_socket_path(&symlink_primary.0, &fallback.0, "ai.alook.desktop", uid)
+        .expect("symlinked primary must fall back safely");
+    assert_eq!(recovered, resolved);
+}
+
+#[test]
+fn accept_error_classifier_retries_transient_errors_and_caps_backoff() {
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::Interrupted)),
+        AcceptErrorAction::RetryImmediate
+    );
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::ConnectionAborted)),
+        AcceptErrorAction::RetryImmediate
+    );
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::ConnectionReset)),
+        AcceptErrorAction::RetryImmediate
+    );
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::WouldBlock)),
+        AcceptErrorAction::RetryBackoff
+    );
+    for errno in [MACOS_EMFILE, MACOS_ENFILE, MACOS_ENOBUFS, MACOS_ENOMEM] {
+        assert_eq!(
+            classify_accept_error(&io::Error::from_raw_os_error(errno)),
+            AcceptErrorAction::RetryBackoff
+        );
+    }
+    assert_eq!(
+        classify_accept_error(&io::Error::from(io::ErrorKind::InvalidInput)),
+        AcceptErrorAction::Fatal
+    );
+    let mut backoff = ACCEPT_BACKOFF_INITIAL;
+    for _ in 0..10 {
+        backoff = next_accept_backoff(backoff);
+    }
+    assert_eq!(backoff, ACCEPT_BACKOFF_MAX);
+}

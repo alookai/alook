@@ -76,6 +76,10 @@ pub(crate) fn owns_main() -> bool {
 pub(crate) fn cancel() {
     CANCELLED.store(true, Ordering::Release);
     GATE.with(|gate| gate.borrow_mut().cancel());
+    clear_cached_environment();
+}
+
+pub(crate) fn clear_cached_environment() {
     ENVIRONMENT.with(|environment| {
         environment.borrow_mut().take();
     });
