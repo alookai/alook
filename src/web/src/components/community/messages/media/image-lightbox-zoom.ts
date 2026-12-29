@@ -86,6 +86,7 @@ export function useImageLightboxZoom(
     if (!frame) return
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
+      if (document.activeElement !== frame) frame.focus({ preventScroll: true })
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? frame.clientHeight : 1
       const factor = event.ctrlKey ? 0.005 : 0.002
       zoomTo(currentView.current.scale * Math.exp(-event.deltaY * unit * factor), {

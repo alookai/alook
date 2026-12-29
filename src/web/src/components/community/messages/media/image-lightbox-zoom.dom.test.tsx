@@ -229,4 +229,23 @@ describe("useImageLightboxZoom", () => {
     expect(frame.dataset.x).toBe("70")
     expect(frame.dataset.y).toBe("45")
   })
+
+  it("focuses the frame on wheel zoom only when focus is elsewhere", () => {
+    const { getByTestId } = render(<ZoomHarness />)
+    const frame = getByTestId("frame")
+    const zoomInBtn = getByTestId("zoom-in")
+    mockFrameBounds(frame, 400, 300)
+
+    zoomInBtn.focus()
+    expect(zoomInBtn).toHaveFocus()
+    const focusSpy = vi.spyOn(frame, "focus")
+
+    fireEvent(frame, new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 }))
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+    expect(frame).toHaveFocus()
+
+    fireEvent(frame, new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 }))
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+  })
 })
