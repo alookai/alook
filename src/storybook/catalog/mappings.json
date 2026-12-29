@@ -4712,6 +4712,26 @@
     ],
     "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
   },
+  "src/web/src/app/ai-team-chat/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for CampaignPillarRoute (ai-team-chat) reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
+  "src/web/src/app/slack-alternative/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for CampaignPillarRoute (slack-alternative) reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+  },
   "src/web/src/app/(public-community)/c/invite-shell/invite-accept-client.tsx": {
     "kind": "composition",
     "examples": [

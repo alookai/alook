@@ -962,6 +962,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/app/ai-team-chat/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignPillarRoute (ai-team-chat) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
+    },
+    {
       "source": "src/web/src/app/brand-visual/app-bots.tsx",
       "application": "Web",
       "candidates": [
@@ -1646,6 +1661,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/slack-alternative/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for CampaignPillarRoute (slack-alternative) reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
       "source": "src/web/src/app/terms/layout.tsx",

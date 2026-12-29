@@ -1,4 +1,8 @@
 import * as m from "#paraglide/messages"
+import {
+  AI_TEAM_CHAT_PILLAR,
+  SLACK_ALTERNATIVE_PILLAR,
+} from "./campaign-pillar-batch1-content"
 import { DISCORD_ALTERNATIVE_FAQS } from "./discord-alternative-content"
 import type { LandingFaqItem } from "./homepage-faq"
 import type { CampaignLandingVariant } from "./campaign-landing-content"
@@ -911,4 +915,6 @@ export const CAMPAIGN_PILLAR_CONTENT: Record<CampaignLandingVariant, CampaignPil
   "multiplayer-ai": MULTIPLAYER_AI_PILLAR,
   "claude-group-chat": CLAUDE_GROUP_CHAT_PILLAR,
   "chatgpt-group-chat": CHATGPT_GROUP_CHAT_PILLAR,
+  "ai-team-chat": AI_TEAM_CHAT_PILLAR,
+  "slack-alternative": SLACK_ALTERNATIVE_PILLAR,
 }

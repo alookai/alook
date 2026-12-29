@@ -47,6 +47,14 @@
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
   Link: <https://alook.ai/discord-alternative.md>; rel="alternate"; type="text/markdown"
 
+/ai-team-chat
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/ai-team-chat.md>; rel="alternate"; type="text/markdown"
+
+/slack-alternative
+  Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
+  Link: <https://alook.ai/slack-alternative.md>; rel="alternate"; type="text/markdown"
+
 /agents
   Cache-Control: public, max-age=60, s-maxage=3600, stale-while-revalidate=86400
 
@@ -207,6 +215,12 @@
 
 /discord-alternative.md
   Link: <https://alook.ai/discord-alternative>; rel="canonical"
+
+/ai-team-chat.md
+  Link: <https://alook.ai/ai-team-chat>; rel="canonical"
+
+/slack-alternative.md
+  Link: <https://alook.ai/slack-alternative>; rel="canonical"
 
 /compare/:slug.md
   Link: <https://alook.ai/compare/:slug>; rel="canonical"

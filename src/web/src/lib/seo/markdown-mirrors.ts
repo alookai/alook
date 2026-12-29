@@ -206,6 +206,8 @@ export function buildIndexMd(siteUrl: string = MARKDOWN_SITE_URL): string {
     `- [${m.nav_claude_group_chat()}](${siteUrl}/claude-group-chat) ([${mdLabel}](${siteUrl}/claude-group-chat.md))`,
     `- [${m.nav_chatgpt_group_chat()}](${siteUrl}/chatgpt-group-chat) ([${mdLabel}](${siteUrl}/chatgpt-group-chat.md))`,
     `- [${m.nav_discord_alternative()}](${siteUrl}/discord-alternative) ([${mdLabel}](${siteUrl}/discord-alternative.md))`,
+    `- [${m.nav_ai_team_chat()}](${siteUrl}/ai-team-chat) ([${mdLabel}](${siteUrl}/ai-team-chat.md))`,
+    `- [${m.nav_slack_alternative()}](${siteUrl}/slack-alternative) ([${mdLabel}](${siteUrl}/slack-alternative.md))`,
     `- [${m.nav_pricing()}](${siteUrl}/pricing) ([${mdLabel}](${siteUrl}/pricing.md))`,
     `- [${m.security_breadcrumb_title()}](${siteUrl}/security) ([${mdLabel}](${siteUrl}/security.md))`,
     `- [${m.nav_download()}](${siteUrl}/download)`,

@@ -11,6 +11,8 @@ export type CampaignLandingVariant =
   | "multiplayer-ai"
   | "chatgpt-group-chat"
   | "claude-group-chat"
+  | "ai-team-chat"
+  | "slack-alternative"
 
 type CampaignLandingContent = {
   path: `/${CampaignLandingVariant}`
@@ -217,6 +219,154 @@ export const CAMPAIGN_LANDING_PAGES: Record<CampaignLandingVariant, CampaignLand
       headingLead: m.campaign_claude_closing_heading_lead(),
       headingAccent: m.campaign_claude_closing_heading_accent(),
       description: m.campaign_claude_closing_desc(),
+    },
+  },
+  "ai-team-chat": {
+    path: "/ai-team-chat",
+    meta: {
+      title: m.campaign_ai_team_chat_meta_title(),
+      description: m.campaign_ai_team_chat_meta_description(),
+    },
+    hero: {
+      headlineAccent: m.campaign_ai_team_chat_hero_accent(),
+      headlineMiddle: m.campaign_ai_team_chat_hero_middle(),
+      headlineTail: m.campaign_shared_hero_tail_agents(),
+      subline: m.campaign_ai_team_chat_hero_subline(),
+      loggedOutCta: m.common_action_start_free(),
+      loggedInCta: m.common_open_alook(),
+      trustPoints: [
+        m.home_hero_trust_free(),
+        m.home_hero_trust_keep_ai(),
+        m.campaign_ai_team_chat_hero_trust_clients(),
+      ],
+    },
+    demoHeading: {
+      lead: m.campaign_ai_team_chat_demo_lead(),
+      accent: m.campaign_ai_team_chat_demo_accent(),
+    },
+    values: [
+      {
+        id: "context",
+        title: m.campaign_ai_team_chat_val_context_title(),
+        accent: m.campaign_ai_team_chat_val_context_accent(),
+        description: m.campaign_ai_team_chat_val_context_desc(),
+        bullets: [
+          m.campaign_ai_team_chat_val_context_b1(),
+          m.campaign_ai_team_chat_val_context_b2(),
+          m.campaign_ai_team_chat_val_context_b3(),
+        ],
+        cta: m.campaign_ai_team_chat_val_context_cta(),
+        image: VALUE_IMAGES.context,
+      },
+      {
+        id: "attention",
+        title: m.campaign_ai_team_chat_val_attention_title(),
+        accent: m.campaign_ai_team_chat_val_attention_accent(),
+        description: m.campaign_ai_team_chat_val_attention_desc(),
+        bullets: [
+          m.campaign_ai_team_chat_val_attention_b1(),
+          m.campaign_ai_team_chat_val_attention_b2(),
+          m.campaign_shared_bullet_privacy(),
+        ],
+        bulletLinks: [
+          { label: m.campaign_shared_privacy_link(), href: "/security" },
+        ],
+        cta: m.campaign_ai_team_chat_val_attention_cta(),
+        image: VALUE_IMAGES.attention,
+      },
+      {
+        id: "flows",
+        title: m.campaign_ai_team_chat_val_flows_title(),
+        accent: m.campaign_ai_team_chat_val_flows_accent(),
+        description: m.campaign_ai_team_chat_val_flows_desc(),
+        bullets: [
+          m.campaign_ai_team_chat_val_flows_b1(),
+          m.campaign_ai_team_chat_val_flows_b2(),
+          m.campaign_shared_bullet_bridges(),
+        ],
+        cta: m.common_action_start_free(),
+        image: VALUE_IMAGES.flows,
+      },
+    ],
+    closing: {
+      kicker: m.common_action_try_alook(),
+      headingLead: m.campaign_ai_team_chat_closing_heading_lead(),
+      headingAccent: m.campaign_ai_team_chat_closing_heading_accent(),
+      description: m.campaign_ai_team_chat_closing_desc(),
+    },
+  },
+  "slack-alternative": {
+    path: "/slack-alternative",
+    meta: {
+      title: m.campaign_slack_meta_title(),
+      description: m.campaign_slack_meta_description(),
+    },
+    hero: {
+      headlineAccent: m.campaign_slack_hero_accent(),
+      headlineMiddle: m.campaign_slack_hero_middle(),
+      headlineTail: m.campaign_slack_hero_tail(),
+      subline: m.campaign_slack_hero_subline(),
+      loggedOutCta: m.common_action_start_free(),
+      loggedInCta: m.common_open_alook(),
+      trustPoints: [
+        m.home_hero_trust_free(),
+        m.campaign_slack_hero_trust_history(),
+        m.home_hero_trust_invite(),
+      ],
+    },
+    demoHeading: {
+      lead: m.campaign_slack_demo_lead(),
+      accent: m.campaign_slack_demo_accent(),
+    },
+    values: [
+      {
+        id: "context",
+        title: m.campaign_slack_val_context_title(),
+        accent: m.campaign_slack_val_context_accent(),
+        description: m.campaign_slack_val_context_desc(),
+        bullets: [
+          m.campaign_slack_val_context_b1(),
+          m.campaign_slack_val_context_b2(),
+          m.campaign_slack_val_context_b3(),
+        ],
+        cta: m.campaign_slack_val_context_cta(),
+        image: VALUE_IMAGES.context,
+      },
+      {
+        id: "attention",
+        title: m.campaign_slack_val_attention_title(),
+        accent: m.campaign_slack_val_attention_accent(),
+        description: m.campaign_slack_val_attention_desc(),
+        bullets: [
+          m.campaign_slack_val_attention_b1(),
+          m.campaign_slack_val_attention_b2(),
+          m.campaign_shared_bullet_privacy(),
+        ],
+        bulletLinks: [
+          { label: m.campaign_shared_privacy_link(), href: "/security" },
+        ],
+        cta: m.campaign_slack_val_attention_cta(),
+        image: VALUE_IMAGES.attention,
+      },
+      {
+        id: "flows",
+        title: m.campaign_slack_val_flows_title(),
+        accent: m.campaign_slack_val_flows_accent(),
+        description: m.campaign_slack_val_flows_desc(),
+        bullets: [
+          m.campaign_slack_val_flows_b1(),
+          m.campaign_slack_val_flows_b2(),
+          m.campaign_shared_bullet_bridges(),
+        ],
+        cta: m.common_action_start_free(),
+        image: VALUE_IMAGES.flows,
+      },
+    ],
+    closing: {
+      kicker: m.common_action_try_alook(),
+      headingLead: m.campaign_slack_closing_heading_lead(),
+      headingAccent: m.campaign_slack_closing_heading_accent(),
+      description: m.campaign_slack_closing_desc(),
     },
   },
 }

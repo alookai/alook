@@ -99,6 +99,8 @@ export function buildRootLlmsTxt(
     `- [Discord Alternative for AI Teams](${siteUrl}/discord-alternative) ([Markdown](${siteUrl}/discord-alternative.md)): Discord-style channels, forums, and threads built for humans and local AI agents`,
     `- [Claude Group Chat](${siteUrl}/claude-group-chat) ([Markdown](${siteUrl}/claude-group-chat.md)): Put local Claude Code into a live group chat with teammates and clients at $0/seat and zero model markup`,
     `- [ChatGPT Group Chat](${siteUrl}/chatgpt-group-chat) ([Markdown](${siteUrl}/chatgpt-group-chat.md)): Group chat rooms for teams, friends, and local OpenAI Codex or Claude Code agents`,
+    `- [AI Team Chat](${siteUrl}/ai-team-chat) ([Markdown](${siteUrl}/ai-team-chat.md)): Free AI team chat for teammates and external clients at $0/seat with zero AI setup and optional local CLIs`,
+    `- [Slack Alternative](${siteUrl}/slack-alternative) ([Markdown](${siteUrl}/slack-alternative.md)): Apache 2.0 open-source Slack alternative with unlimited history, $0/seat client rooms, local AI agents, and Slack Bridge`,
 		...(manifest
 			? [
 				`- [Blog](${siteUrl}/blog): Essays and guides on human-AI collaboration, shared rooms, and agent teams`,
