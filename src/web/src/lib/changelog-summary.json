@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2903",
+    "date": "2026-12-29",
+    "summary": "Native desktop & mobile upgrades, Linux parity, and unified CLI shim",
+    "highlightCount": 5
+  },
+  {
     "version": "v26.12.2902",
     "date": "2026-12-29",
     "summary": "Built-in bot templates, faster chat boot, and realtime reliability",

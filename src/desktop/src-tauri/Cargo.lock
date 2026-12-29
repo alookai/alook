@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "alook-desktop"
-version = "26.12.2902"
+version = "26.12.2903"
 dependencies = [
  "base64 0.22.1",
  "block2",

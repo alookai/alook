@@ -1,5 +1,18 @@
 [
   {
+    "version": "v26.12.2903",
+    "date": "2026-12-29",
+    "summary": "Native desktop & mobile upgrades, Linux parity, and unified CLI shim",
+    "highlights": [
+      "Added silent background desktop updates, native unread badges and tray indicators across all five platforms, mobile tactile haptics, and multi-monitor desktop window state restoration.",
+      "Expanded Linux desktop parity with idle and lock detection, AppIndicator tray integration, native notifications, window shortcuts, and automatic DMA-BUF fallback, alongside native crash diagnostics and selective iOS web cache recovery.",
+      "Consolidated the cross-platform `alook` CLI shim with full exit-code preservation, offline Volta daemon discovery, verified macOS helper signing, atomic security-floor runtime upgrades, and tightened native WebView, storage, and manifest configuration guards.",
+      "Launched the public partner theme pack catalog API and publishing CLI, completed Paraglide copy migration across all non-community web pages, and dropped the deprecated legacy server badge column.",
+      "Hardened WeChat outbound lifecycle guards, clone rollback handling, steady-state idle reconnect recovery, and responsive message-list resize measurement."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2903"
+  },
+  {
     "version": "v26.12.2902",
     "date": "2026-12-29",
     "summary": "Built-in bot templates, faster chat boot, and realtime reliability",
