@@ -232,9 +232,17 @@ describe("theme registry", () => {
     const defaultIds = THEME_PACKS.filter((p) => p.category === "default").map((p) => p.id)
     const partnerIds = THEME_PACKS.filter((p) => p.category === "partner").map((p) => p.id)
     expect(defaultIds).toEqual(["technostalgia", "studio", "forest", "terminal", "nordic", "terracotta"])
-    expect(partnerIds).toEqual(["shipmas", "ai-builders"])
+    expect(partnerIds).toEqual(["shipmas", "ai-builders", "ai-agents-berlin", "sf-build-night"])
 
-    const newGeneralIds = ["studio", "forest", "terminal", "nordic", "terracotta"] as const
+    const auditedPacks = [
+      { id: "studio", category: "default" },
+      { id: "forest", category: "default" },
+      { id: "terminal", category: "default" },
+      { id: "nordic", category: "default" },
+      { id: "terracotta", category: "default" },
+      { id: "ai-agents-berlin", category: "partner" },
+      { id: "sf-build-night", category: "partner" },
+    ] as const
     const parseTokens = (block: string) => {
       const vars: Record<string, string> = {}
       for (const m of block.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) {
@@ -243,11 +251,11 @@ describe("theme registry", () => {
       return vars
     }
 
-    for (const id of newGeneralIds) {
+    for (const { id, category } of auditedPacks) {
       expect(isThemePackId(id)).toBe(true)
       expect(resolveThemePackId(id)).toBe(id)
       const pack = getThemePack(id)
-      expect(pack.category).toBe("default")
+      expect(pack.category).toBe(category)
       expect(pack.supportedModes).toEqual(["light", "dark"])
       expect(pack.defaultMode).toBe("light")
       expect(pack.lightFallbackAccent).toMatch(/^#[0-9a-f]{6}$/)
@@ -257,6 +265,11 @@ describe("theme registry", () => {
       const loaded = await ensureThemePackLoaded(id)
       expect(loaded).not.toBeNull()
       expect(typeof loaded?.bodyClass).toBe("string")
+      if (category === "partner") {
+        expect(loaded?.decorations?.sidebarBackdrop).toBeDefined()
+        expect(loaded?.decorations?.conversationBackdrop).toBeDefined()
+        expect(loaded?.decorations?.inviteBackdrop).toBeDefined()
+      }
 
       const css = readFileSync(resolve(__dirname, `../../components/brand/${id}.module.css`), "utf8")
       expect(css).not.toContain("!important")

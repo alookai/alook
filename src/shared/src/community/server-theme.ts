@@ -44,6 +44,8 @@ export const KNOWN_SERVER_THEME_PACK_IDS = [
   "terracotta",
   "shipmas",
   "ai-builders",
+  "ai-agents-berlin",
+  "sf-build-night",
 ] as const
 
 
