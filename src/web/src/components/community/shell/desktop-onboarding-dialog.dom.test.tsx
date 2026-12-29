@@ -162,6 +162,7 @@ vi.mock("@/stores/community", async (importOriginal) => ({
 }))
 
 import { DesktopOnboardingDialog, DesktopOnboardingPrompt } from "./desktop-onboarding-dialog"
+import { useDesktopOnboarding } from "@/hooks/community/use-desktop-onboarding"
 
 function wrap(
   client: QueryClient,
@@ -1198,6 +1199,177 @@ describe("DesktopOnboardingPrompt", () => {
       expect(mocks.createBotMutateAsync).not.toHaveBeenCalled()
       expect(trackSpy).not.toHaveBeenCalled()
     } finally {
+      trackSpy.mockRestore()
+    }
+  })
+
+  it("retries failed discovery with refresh: true per agent and locks concurrent picks before re-render", async () => {
+    mocks.pair.connect.mockResolvedValue(null)
+    const discoverUrl = "/api/community/machines/machine-local/discover-models?wait=1"
+    const discoverPayloads: Array<{ requestId?: string; runtimeId?: string; refresh?: boolean }> = []
+    let resolveDeferred!: (value: unknown) => void
+    mocks.apiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path !== discoverUrl) return { message: { id: "msg_wake_1" } }
+      const body = JSON.parse(opts?.body ?? "{}") as { requestId?: string; runtimeId?: string; refresh?: boolean }
+      discoverPayloads.push(body)
+      if (!body.refresh) {
+        return {
+          requestId: body.requestId,
+          machineId: "machine-local",
+          backendId: body.runtimeId,
+          result: { status: "complete", catalog: { updateMode: "unsupported", models: [] } },
+        }
+      }
+      return new Promise((resolve) => { resolveDeferred = resolve })
+    })
+
+    let latestHook!: ReturnType<typeof useDesktopOnboarding>
+    function HookProbe() {
+      latestHook = useDesktopOnboarding({ accountId: "acct-discover-retry-lock", hasActiveShellOverlay: false })
+      return null
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "acct-discover-retry-lock")
+    const tree = () => (
+      <CommunityTestProvider client={client} registry={registry}>
+        <CurrentUserProvider
+          initialUser={{ id: "acct-discover-retry-lock", name: "Maya", avatar: "M", email: "maya@example.test" }}
+        >
+          <HookProbe />
+        </CurrentUserProvider>
+      </CommunityTestProvider>
+    )
+    const probeView = render(tree())
+    await act(async () => { await Promise.resolve() })
+    setOnlineMachine([
+      { id: "opencode", status: "healthy" },
+      { id: "cursor-sdk", status: "healthy" },
+      { id: "claude", status: "healthy" },
+    ])
+    probeView.rerender(tree())
+    const agents = latestHook.viewState.kind === "pick-agent" ? latestHook.viewState.agents : []
+    const [openCodeAgent, cursorAgent, claudeAgent] = agents
+    expect([openCodeAgent?.id, cursorAgent?.id, claudeAgent?.id]).toEqual(["opencode", "cursor-sdk", "claude"])
+
+    // P1-1: first probe omits refresh; another agent also omits refresh (per-agent tracking).
+    await act(async () => { await latestHook.handlePickAgent(openCodeAgent!) })
+    await act(async () => { await latestHook.handlePickAgent(cursorAgent!) })
+    expect(discoverPayloads).toHaveLength(2)
+    expect(discoverPayloads[0]).not.toHaveProperty("refresh")
+    expect(discoverPayloads[1]).not.toHaveProperty("refresh")
+
+    // P1-2: retrying opencode + concurrent clicks before React re-renders fire only 1 refresh probe + 1 createBot.
+    let picks!: Promise<void>[]
+    act(() => {
+      picks = [
+        latestHook.handlePickAgent(openCodeAgent!),
+        latestHook.handlePickAgent(cursorAgent!),
+        latestHook.handlePickAgent(claudeAgent!),
+      ]
+    })
+    await waitFor(() => { expect(discoverPayloads).toHaveLength(3) })
+    expect(discoverPayloads[2]).toMatchObject({ runtimeId: "opencode", refresh: true })
+    expect(mocks.createBotMutateAsync).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveDeferred({
+        requestId: discoverPayloads[2]!.requestId,
+        machineId: "machine-local",
+        backendId: "opencode",
+        result: {
+          status: "complete",
+          catalog: { updateMode: "unsupported", defaultModelId: "openai/gpt-5", models: [] },
+        },
+      })
+      await Promise.all(picks)
+    })
+    expect(discoverPayloads).toHaveLength(3)
+    expect(mocks.createBotMutateAsync).toHaveBeenCalledTimes(1)
+    expect(mocks.createBotMutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ runtime: "opencode", model: "openai/gpt-5" }),
+    )
+    probeView.unmount()
+  })
+
+  it("enforces 15s discovery timeout without AbortSignal.any/timeout and clears timer on completion", async () => {
+    vi.useFakeTimers()
+    mocks.pair.connect.mockResolvedValue(null)
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const anyDesc = Object.getOwnPropertyDescriptor(AbortSignal, "any")
+    const timeoutDesc = Object.getOwnPropertyDescriptor(AbortSignal, "timeout")
+    Object.defineProperty(AbortSignal, "any", { value: undefined, configurable: true, writable: true })
+    Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true, writable: true })
+
+    try {
+      const { rerender, view } = renderPrompt({ accountId: "acct-discover-timeout" })
+      await act(async () => { await Promise.resolve() })
+      setOnlineMachine([{ id: "opencode", status: "healthy" }])
+      rerender({ accountId: "acct-discover-timeout" })
+
+      let timedOutSignal: AbortSignal | undefined
+      mocks.apiFetch.mockImplementationOnce((_p: string, opts?: { signal?: AbortSignal }) => {
+        timedOutSignal = opts?.signal
+        return new Promise(() => {})
+      })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
+      expect(timedOutSignal?.aborted).toBe(false)
+
+      await act(async () => {
+        vi.advanceTimersByTime(14_999)
+        await Promise.resolve()
+      })
+      expect(timedOutSignal?.aborted).toBe(false)
+      expect(screen.queryByRole("alert")).toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+        await Promise.resolve()
+      })
+      expect(timedOutSignal?.aborted).toBe(true)
+      expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load a model for this agent. Try again.")
+      expectLifecycleEvent(trackSpy, {
+        surface: "setup_prompt", target: "opencode", outcome: "error", errorCode: "model_discovery_failed",
+      })
+      expect(mocks.createBotMutateAsync).not.toHaveBeenCalled()
+
+      // UI retry after timeout passes refresh: true and clears its 15s timer cleanly upon fast completion.
+      let completedSignal: AbortSignal | undefined
+      let retryBody: { refresh?: boolean } | undefined
+      mocks.apiFetch.mockImplementation(async (path: string, opts?: { body?: string; signal?: AbortSignal }) => {
+        if (!path.includes("discover-models")) return { message: { id: "msg_wake_1" } }
+        completedSignal = opts?.signal
+        const parsed = JSON.parse(opts?.body ?? "{}") as { requestId?: string; refresh?: boolean }
+        retryBody = parsed
+        return {
+          requestId: parsed.requestId,
+          machineId: "machine-local",
+          backendId: "opencode",
+          result: {
+            status: "complete",
+            catalog: { updateMode: "unsupported", defaultModelId: "openai/gpt-5", models: [] },
+          },
+        }
+      })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(retryBody?.refresh).toBe(true)
+      expect(mocks.createBotMutateAsync).toHaveBeenCalledTimes(1)
+      expect(completedSignal?.aborted).toBe(false)
+
+      await act(async () => {
+        vi.advanceTimersByTime(15_000)
+        await Promise.resolve()
+      })
+      expect(completedSignal?.aborted).toBe(false)
+      view.unmount()
+    } finally {
+      if (anyDesc) Object.defineProperty(AbortSignal, "any", anyDesc)
+      else delete (AbortSignal as unknown as Record<string, unknown>).any
+      if (timeoutDesc) Object.defineProperty(AbortSignal, "timeout", timeoutDesc)
+      else delete (AbortSignal as unknown as Record<string, unknown>).timeout
       trackSpy.mockRestore()
     }
   })
