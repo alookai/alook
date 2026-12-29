@@ -112,7 +112,7 @@ const nativeClientErrorBatchSchema = z.strictObject({
 })
 
 const NATIVE_PLATFORM_SET = new Set<string>(NATIVE_CLIENT_ERROR_PLATFORMS)
-const NATIVE_UA_RE = /^AlookNative\/\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.-]{1,24})?\s*\(([^()]{1,48})\)/
+const NATIVE_UA_RE = /^AlookNative\/\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,24})?\s*\(([^()]{1,48})\)/
 const NATIVE_OS_MACOS_RE = /^macOS(?:\s+(\d{1,2}))?(?:$|[.\s;])/i
 const NATIVE_OS_WINDOWS_RE = /^Windows(?:$|[.\s;])/i
 const NATIVE_OS_LINUX_RE = /^Linux(?:$|[.\s;])/i

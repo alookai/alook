@@ -520,6 +520,7 @@ export async function runPreparedDaemon(
       daemonVersion: prepared.daemonVersion,
       deviceFingerprint: prepared.deviceFingerprint,
       useProxyUpstreamPool: true,
+      warmExplicitModels: true,
       logger: log,
       handleSelfUpdate,
 

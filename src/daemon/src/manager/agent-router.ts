@@ -10,6 +10,7 @@ import {
   MACHINE_REFRESH_CAPABILITY,
   PII_CAPABILITY,
   REMOTE_COMPUTER_CAPABILITY,
+  requiresExplicitModel,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY, RUNTIME_UPDATE_CAPABILITY } from "../server/contract.js";
@@ -130,6 +131,8 @@ export interface AgentRouterOpts {
    * into one wire frame. Tests inject a synchronous scheduler.
    */
   scheduleReadyResend?: (fn: () => void) => void;
+  stopSignal?: AbortSignal;
+  warmExplicitModels?: boolean;
 
   logger?: Logger;
 }
@@ -160,7 +163,10 @@ export class AgentRouter {
 
   private readonly machine: LocalMachineService;
 
+  private started = false;
   private pendingResend = false;
+  private readonly explicitModelWarmupInFlight = new Set<string>();
+  private readonly explicitModelWarmedVersion = new Map<string, string | null>();
   private readonly scheduleResend: (fn: () => void) => void;
   private readonly log: Logger;
 
@@ -184,6 +190,8 @@ export class AgentRouter {
       onActivitySent: this.opts.onResyncActivitySent,
     }));
     await this.opts.channel.reportReady(this.buildReady());
+    this.started = true;
+    this.warmExplicitModelRuntimes();
   }
 
   buildReady(): HostReady {
@@ -249,6 +257,9 @@ export class AgentRouter {
    * synthesize a phantom entry on the wire.
    */
   markRuntimeUnhealthy(id: string, reason: string): void {
+    if (requiresExplicitModel(id) && this.machine.getRuntime(id)) {
+      this.explicitModelWarmedVersion.set(id, null);
+    }
     if (!this.machine.markRuntimeUnhealthy(id, reason)) return;
     this.log.warn("runtime marked unhealthy", { runtimeId: id, reason });
     this.scheduleReadyFrameResend();
@@ -258,6 +269,7 @@ export class AgentRouter {
     if (!this.machine.markRuntimeHealthy(id)) return;
     this.log.info("runtime marked healthy again", { runtimeId: id });
     this.scheduleReadyFrameResend();
+    if (this.started) this.warmExplicitModelRuntimes();
   }
 
   applyRuntimeProbe(runtime: HostReadyRuntime, options?: { forceResend?: boolean }): boolean {
@@ -265,6 +277,7 @@ export class AgentRouter {
     if (changed || options?.forceResend) {
       this.scheduleReadyFrameResend();
     }
+    if (this.started) this.warmExplicitModelRuntimes();
     return changed;
   }
 
@@ -273,6 +286,7 @@ export class AgentRouter {
     if (changed || options?.forceResend) {
       this.scheduleReadyFrameResend();
     }
+    if (this.started) this.warmExplicitModelRuntimes();
     return changed;
   }
 
@@ -297,10 +311,11 @@ export class AgentRouter {
   }
 
   private scheduleReadyFrameResend(): void {
-    if (this.pendingResend) return;
+    if (this.pendingResend || this.opts.stopSignal?.aborted) return;
     this.pendingResend = true;
     this.scheduleResend(() => {
       this.pendingResend = false;
+      if (this.opts.stopSignal?.aborted) return;
       try {
         this.opts.channel.sendReady?.(this.buildReady());
       } catch {
@@ -308,6 +323,61 @@ export class AgentRouter {
         // reconnect's resync provider re-emits the current state.
       }
     });
+  }
+
+  private hasDiscoveredModels(runtime: HostReadyRuntime): boolean {
+    return Boolean(
+      runtime.reasoning
+      && (runtime.reasoning.defaultModelId || runtime.reasoning.models.length > 0),
+    );
+  }
+
+  private warmExplicitModelRuntimes(): void {
+    if (this.opts.warmExplicitModels === false || this.opts.stopSignal?.aborted) return;
+    for (const runtime of this.machine.listRuntimes()) {
+      if (!requiresExplicitModel(runtime.id)) continue;
+      if ((runtime.status ?? "healthy") !== "healthy") {
+        this.explicitModelWarmedVersion.set(runtime.id, null);
+        continue;
+      }
+      const versionKey = runtime.version ?? "";
+      const prevVersion = this.explicitModelWarmedVersion.get(runtime.id);
+      if (prevVersion === undefined && this.hasDiscoveredModels(runtime)) {
+        this.explicitModelWarmedVersion.set(runtime.id, versionKey);
+        continue;
+      }
+      if (prevVersion === versionKey) continue;
+      if (this.explicitModelWarmupInFlight.has(runtime.id)) continue;
+      this.explicitModelWarmupInFlight.add(runtime.id);
+      this.explicitModelWarmedVersion.set(runtime.id, versionKey);
+      void this.runExplicitModelWarmup(runtime.id, versionKey);
+    }
+  }
+
+  private async runExplicitModelWarmup(runtimeId: string, versionKey: string): Promise<void> {
+    try {
+      const outcome = await this.machine.discoverRuntimeModels(runtimeId, { refresh: true });
+      if (this.opts.stopSignal?.aborted) return;
+      if (outcome.status === "ok" && this.hasDiscoveredModels(outcome.runtime)) {
+        this.scheduleReadyFrameResend();
+      }
+    } catch (err) {
+      this.log.debug("explicit-model warmup skipped", {
+        runtimeId,
+        version: versionKey,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      this.explicitModelWarmupInFlight.delete(runtimeId);
+      const latest = this.machine.getRuntime(runtimeId);
+      if (
+        latest
+        && (latest.status ?? "healthy") === "healthy"
+        && this.explicitModelWarmedVersion.get(runtimeId) !== (latest.version ?? "")
+      ) {
+        this.warmExplicitModelRuntimes();
+      }
+    }
   }
 
   private needsRuntimeSelfHeal(runtime: string | undefined): runtime is string {

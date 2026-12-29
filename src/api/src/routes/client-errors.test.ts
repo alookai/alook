@@ -497,6 +497,19 @@ describe("POST /api/client-errors", () => {
       [{ "User-Agent": "AlookNative/0.1.113 (Windows)" }, "desktop_windows", true, { browser: "native_shell", os: "windows" }],
       [{ "User-Agent": "AlookNative/0.1.113 (Linux)" }, "desktop_linux", true, { browser: "native_shell", os: "linux" }],
       [{ "User-Agent": "AlookNative/0.1.101 (iOS 18)" }, "ios", true, { browser: "native_shell", os: "ios/18" }],
+      [{ "User-Agent": "AlookNative/26.12.2802 (iOS 18)" }, "ios", true, { browser: "native_shell", os: "ios/18" }],
+      [
+        { "User-Agent": "AlookNative/26.12.2804 (macOS 15)" },
+        "desktop_macos",
+        true,
+        { browser: "native_shell", os: "macos/15" },
+      ],
+      [
+        { "User-Agent": "AlookNative/26.12.2804-rc.1 (Android 16)" },
+        "android",
+        true,
+        { browser: "native_shell", os: "android/16" },
+      ],
       [{ "User-Agent": "AlookNative/0.1.101 (Android 15)" }, "android", true, { browser: "native_shell", os: "android/15" }],
       [{ "User-Agent": "custom-client/1.0" }, "desktop_windows", true, { browser: "native_shell", os: "windows" }],
       [{ "User-Agent": "AlookNative/0.1.113 (macOS 15)" }, "web", false, { browser: "other", os: "other" }],
@@ -504,6 +517,35 @@ describe("POST /api/client-errors", () => {
     for (const [hdrs, platform, nativeOnly, expected] of uaCases) {
       expect(parseApiClientUserAgent(new Headers(hdrs), platform, { nativeOnly })).toEqual(expected)
     }
+
+    // CalVer native ingestion preserves OS major version end-to-end in WAE blobs
+    writeDataPoint.mockClear()
+    const calverNativeRes = await postNativeEvents(
+      [
+        {
+          platform: "ios",
+          kind: "webview_terminated",
+          appVersion: "26.12.2802",
+          surface: "/c/me",
+          boundary: "webview_recovery",
+          name: "WebViewTerminated",
+          code: "render_process_exited",
+          message: "WebView content process terminated",
+          state: { recoveryAttempt: 1 },
+        },
+      ],
+      {
+        "X-Alook-Client": "native",
+        "Content-Type": "application/json",
+        "User-Agent": "AlookNative/26.12.2802 (iOS 18)",
+      },
+    )
+    expect(calverNativeRes.status).toBe(204)
+    expect(writeDataPoint).toHaveBeenCalledTimes(1)
+    const calverPoint = writeDataPoint.mock.calls[0]?.[0] as { blobs: string[] }
+    expect(calverPoint.blobs[1]).toBe("26.12.2802")
+    expect(calverPoint.blobs[11]).toBe("native_shell")
+    expect(calverPoint.blobs[12]).toBe("ios/18")
 
     // Native path IP rate limit -> 429 before body read
     const ipLimitedEnv = makeStrictEnv(vi.fn(async () => Response.json({ allowed: false, retryAfterSec: 19 })))

@@ -117,6 +117,10 @@ export interface CreateDaemonOptions {
    * the agent asked for; tests may omit it and hand back a stub driver.
    */
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
+  /** Optional model-discovery override for local machine service & warmup (primarily for tests). */
+  discoverModels?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
+  /** Proactively warm model catalogs for healthy explicit-model runtimes after connect. */
+  warmExplicitModels?: boolean;
   /** Public-session construction seam used by deterministic daemon tests. */
   sessionFactory?: SessionFactory;
   /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */

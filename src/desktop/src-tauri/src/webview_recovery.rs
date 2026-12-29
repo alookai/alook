@@ -51,6 +51,8 @@ static STARTUP: StartupRendezvous =
 static CRASH_RECOVERY: OnceLock<Mutex<CrashRecoveryState>> = OnceLock::new();
 #[cfg(windows)]
 static WINDOWS_MAIN_RECREATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+#[cfg(any(target_os = "ios", test))]
+static IOS_BACKGROUND_SUSPENDED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(any(not(target_os = "android"), test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -216,6 +218,7 @@ fn flush_deferred_reload_with(
     if is_background {
         return None;
     }
+    set_ios_background_suspended(false);
     let target = state.take_deferred_reload()?;
     taint.clear();
     Some(target)
@@ -241,6 +244,11 @@ pub(crate) fn flush_deferred_recovery(app: &tauri::AppHandle) {
             let _ = window.navigate(target);
         }
     });
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn set_ios_background_suspended(suspended: bool) {
+    IOS_BACKGROUND_SUSPENDED.store(suspended, Ordering::Release);
 }
 
 fn crash_recovery_state() -> std::sync::MutexGuard<'static, CrashRecoveryState> {
@@ -1253,6 +1261,10 @@ pub fn on_page_load(
                 crate::native_command_guard::is_main_window_tainted(),
             );
             crate::startup_log::document(started, payload.url().as_str(), trusted);
+            #[cfg(target_os = "ios")]
+            if started && trusted {
+                crash_recovery_state().deferred_reload_target = None;
+            }
             if !started && trusted {
                 crash_recovery_state().record_allowed_url(payload.url());
             }
@@ -1737,19 +1749,28 @@ mod platform {
     }
 
     #[cfg(target_os = "ios")]
+    const UI_APPLICATION_STATE_ACTIVE: isize = 0;
+    #[cfg(target_os = "ios")]
     const UI_APPLICATION_STATE_BACKGROUND: isize = 2;
 
     #[cfg(target_os = "ios")]
-    pub(super) unsafe fn ios_application_is_background() -> bool {
-        let Some(class) = AnyClass::get(c"UIApplication") else {
-            return false;
-        };
+    unsafe fn ios_application_state() -> Option<isize> {
+        let class = AnyClass::get(c"UIApplication")?;
         let app: *mut AnyObject = msg_send![class, sharedApplication];
         if app.is_null() {
-            return false;
+            return None;
         }
-        let state: isize = msg_send![app, applicationState];
-        state == UI_APPLICATION_STATE_BACKGROUND
+        Some(msg_send![app, applicationState])
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(super) unsafe fn ios_application_is_background() -> bool {
+        ios_application_state() == Some(UI_APPLICATION_STATE_BACKGROUND)
+    }
+
+    #[cfg(target_os = "ios")]
+    unsafe fn ios_application_is_not_active() -> bool {
+        ios_application_state().is_some_and(|state| state != UI_APPLICATION_STATE_ACTIVE)
     }
 
     unsafe fn handle_process_termination(webview: &AnyObject) {
@@ -1762,7 +1783,9 @@ mod platform {
                 .map(|value| value.to_string())
         };
         #[cfg(target_os = "ios")]
-        if ios_application_is_background() {
+        if super::IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire)
+            || ios_application_is_not_active()
+        {
             super::crash_recovery_state().defer_background_termination(
                 current_url.as_deref(),
                 crate::app_origin::is_dev_mode(),
@@ -4609,8 +4632,13 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         let preview =
             Url::parse("https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html")
                 .unwrap();
+        let t0 = Instant::now();
         state.record_allowed_url(&room);
         taint.observe_page_load(&preview, false);
+
+        // Suspended flag tracks iOS background transitions until returning to foreground.
+        set_ios_background_suspended(true);
+        assert!(IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
 
         // Multiple background terminations coalesce and never increment foreground crash count.
         let deferred1 = state.defer_background_termination(Some(room.as_str()), false);
@@ -4619,17 +4647,24 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         assert_eq!(deferred2, room);
         assert_eq!(state.consecutive_crashes, 0);
 
-        // Flushing while still backgrounded is a no-op and preserves the deferred URL.
+        // Flushing while still backgrounded is a no-op and preserves suspended flag + deferred URL.
         assert_eq!(flush_deferred_reload_with(&mut state, &taint, true), None);
+        assert!(IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
         assert!(taint.is_tainted());
 
-        // Returning to foreground flushes once and clears taint.
+        // Returning to foreground (e.g. Resumed in Inactive state) clears suspended, flushes, and clears taint.
         assert_eq!(
             flush_deferred_reload_with(&mut state, &taint, false),
             Some(room.clone())
         );
+        assert!(!IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
         assert!(!taint.is_tainted());
         assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+
+        // Resuming without a deferred reload still clears the suspended flag so foreground crashes recover.
+        set_ios_background_suspended(true);
+        assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
+        assert!(!IOS_BACKGROUND_SUSPENDED.load(Ordering::Acquire));
 
         // A real foreground page load clears any stale deferred reload.
         state.defer_background_termination(Some(room.as_str()), false);
@@ -4637,10 +4672,43 @@ assert.equal(netStore.has('alook:recovery-retry-step'), false);
         state.record_allowed_url(&next_room);
         assert_eq!(flush_deferred_reload_with(&mut state, &taint, false), None);
 
-        // Foreground crash after background deferral still gets a normal single Reload first.
-        let action =
-            state.on_process_terminated(Instant::now(), Some(next_room.as_str()), false, false);
-        assert_eq!(action, CrashRecoveryAction::Reload(next_room));
+        // Foreground crashes after background deferral reload once, then escalate to crash recovery.
+        let first = handle_process_terminated_with(
+            &mut state,
+            &taint,
+            t0,
+            Some(next_room.as_str()),
+            false,
+            false,
+            ProcessFailureKind::Exited,
+        );
+        assert_eq!(first, CrashRecoveryAction::Reload(next_room.clone()));
+        assert_eq!(state.consecutive_crashes, 1);
+
+        let second = handle_process_terminated_with(
+            &mut state,
+            &taint,
+            t0 + Duration::from_secs(5),
+            Some(next_room.as_str()),
+            false,
+            false,
+            ProcessFailureKind::Exited,
+        );
+        assert!(matches!(second, CrashRecoveryAction::Recovery(_)));
+        assert_eq!(state.consecutive_crashes, 2);
+
+        // Foreground termination also clears any stale deferred background URL.
+        state.defer_background_termination(Some(room.as_str()), false);
+        let _ = handle_process_terminated_with(
+            &mut state,
+            &taint,
+            t0 + CRASH_LOOP_WINDOW + Duration::from_secs(10),
+            Some(next_room.as_str()),
+            false,
+            false,
+            ProcessFailureKind::Exited,
+        );
+        assert_eq!(state.deferred_reload_target, None);
     }
 
     #[test]

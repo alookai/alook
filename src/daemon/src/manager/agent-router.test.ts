@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { AgentRouter, UnknownRuntimeError, UnknownBotError } from "./agent-router";
+import { LocalMachineService } from "../daemon/local-machine-service.js";
 import { isVerifiedOwnerDmThreadRef } from "../daemon/daemon-manager-wiring.js";
 import { createPrepareUnreadDelivery } from "../daemon/daemon-unread-wiring.js";
 import { InboxAckBeaconStore } from "../credentials/inbox-ack-beacon-store.js";
@@ -1405,5 +1406,343 @@ describe("AgentRouter — on-demand runtime self-heal", () => {
     await prepare("a1", { id: "m1", text: "wake" }, { delivery: "prompt" });
     expect(pullBodies[0]?.excludeChannelIds).toEqual(["ch_42"]);
     channel.close();
+  });
+
+  it("warms explicit-model runtimes asynchronously without probing others or blocking start", async () => {
+    type DiscoverResult = Awaited<
+      ReturnType<NonNullable<ConstructorParameters<typeof AgentRouter>[0]["discoverModels"]>>
+    >;
+    type ReasoningCatalog = NonNullable<Extract<DiscoverResult, { status: "healthy" }>["reasoning"]>;
+    const catalogs: Record<string, ReasoningCatalog> = {
+      opencode: {
+        updateMode: "unsupported",
+        models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+      },
+      "pi-durable": { updateMode: "unsupported", models: [{ id: "openai/gpt-5.4", supportedReasoningEfforts: [] }] },
+      "cursor-sdk": { updateMode: "unsupported", models: [{ id: "sonnet-4.5", supportedReasoningEfforts: [] }] },
+    };
+    const probeCaps: Extract<DiscoverResult, { status: "healthy" }>["capabilities"] = {
+      modelSelection: "launchable",
+      providerConfiguration: true,
+      reasoningEffort: false,
+      fastMode: false,
+      disallowedTools: false,
+      commandOverride: true,
+      resume: "by_id",
+      sessionLifetime: "persistent",
+      midTurnDelivery: "steer",
+      interrupt: true,
+    };
+    let resolveOpenCode!: (value: DiscoverResult) => void;
+    const discoverModels = vi.fn((runtimeId: string): Promise<DiscoverResult> => {
+      if (runtimeId === "opencode") {
+        return new Promise<DiscoverResult>((resolve) => { resolveOpenCode = resolve; });
+      }
+      return Promise.resolve({
+        status: "healthy",
+        version: "1.0.0",
+        capabilities: probeCaps,
+        reasoning: catalogs[runtimeId],
+      });
+    });
+
+    const ctx = makeRouter({
+      runtimeReport: [
+        { id: "claude", status: "healthy", version: "2.0.0" },
+        { id: "codex-cli", status: "healthy", version: "1.2.0" },
+        { id: "opencode", status: "healthy", version: "1.4.0" },
+        { id: "pi-durable", status: "healthy", version: "0.9.0" },
+        { id: "cursor-sdk", status: "healthy", version: "1.0.0" },
+      ],
+      discoverModels,
+    });
+    const readyResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    ctx.ch.sendReady = (ready) => { readyResends.push(ready); };
+
+    // start() resolves immediately without waiting for slow opencode discovery.
+    await ctx.router.start();
+    expect(ctx.readys).toHaveLength(1);
+    expect(discoverModels.mock.calls.map((c) => c[0]).sort()).toEqual(["cursor-sdk", "opencode", "pi-durable"]);
+
+    // Re-applying identical runtime report while opencode is in-flight does not trigger duplicate probes.
+    ctx.router.applyRuntimeReport([
+      { id: "opencode", status: "healthy", version: "1.4.0" },
+      { id: "pi-durable", status: "healthy", version: "0.9.0" },
+    ]);
+    expect(discoverModels).toHaveBeenCalledTimes(3);
+
+    resolveOpenCode({
+      status: "healthy",
+      version: "1.4.0",
+      capabilities: probeCaps,
+      reasoning: catalogs.opencode,
+    });
+    await vi.waitFor(() => {
+      const latest = readyResends.at(-1);
+      expect(latest?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", reasoning: catalogs.opencode }),
+      );
+      expect(latest?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "pi-durable", reasoning: catalogs["pi-durable"] }),
+      );
+      expect(latest?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "cursor-sdk", reasoning: catalogs["cursor-sdk"] }),
+      );
+    });
+  });
+
+  it("swallows warmup failures, retries only on version change, and respects stopSignal abort", async () => {
+    const abort = new AbortController();
+    type WarmCatalog = {
+      updateMode: "unsupported";
+      models: Array<{ id: string; supportedReasoningEfforts: string[] }>;
+    };
+    let resolveAfterStop!: (value: { status: "healthy"; version: string; reasoning: WarmCatalog }) => void;
+    const discoverModels = vi.fn()
+      .mockRejectedValueOnce(new Error("opencode models crashed"))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveAfterStop = resolve; }));
+
+    const ctx = makeRouter({
+      runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+      discoverModels,
+      stopSignal: abort.signal,
+    });
+    const readyResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    ctx.ch.sendReady = (ready) => { readyResends.push(ready); };
+
+    await ctx.router.start();
+    await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(1));
+    expect(readyResends).toHaveLength(0);
+
+    // Same version does not re-probe after failure (no error loop).
+    ctx.router.applyRuntimeProbe({ id: "opencode", status: "healthy", version: "1.4.0" });
+    expect(discoverModels).toHaveBeenCalledTimes(1);
+
+    // New version triggers one fresh probe, and aborting before completion suppresses ready resend.
+    ctx.router.applyRuntimeProbe({ id: "opencode", status: "healthy", version: "1.5.0" });
+    await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2));
+    const resendsBeforeAbort = readyResends.length;
+    abort.abort();
+    resolveAfterStop({
+      status: "healthy",
+      version: "1.5.0",
+      reasoning: {
+        updateMode: "unsupported",
+        models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readyResends).toHaveLength(resendsBeforeAbort);
+  });
+
+  it("re-warms explicit-model runtimes on version bumps (steady and mid-flight) and unhealthy recovery", async () => {
+    const catalogA = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+    };
+    const catalogB = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "anthropic/claude-opus-4-6", supportedReasoningEfforts: [] }],
+    };
+    const catalogC = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "openai/gpt-5.4", supportedReasoningEfforts: [] }],
+    };
+
+    // (a) 1.4.0 warms catalogA -> bump to 1.5.0 without reasoning still re-warms catalogB
+    //     + pre-populated cursor-sdk skips startup probe; (b) mid-flight 1.6.0 while 1.5.0 succeeds -> catalogC.
+    let resolve150!: (value: { status: "healthy"; version: string; reasoning: typeof catalogB }) => void;
+    const discoverModels = vi.fn()
+      .mockResolvedValueOnce({ status: "healthy", version: "1.4.0", reasoning: catalogA })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolve150 = resolve; }))
+      .mockResolvedValueOnce({ status: "healthy", version: "1.6.0", reasoning: catalogC });
+
+    const ctx = makeRouter({
+      runtimeReport: [
+        { id: "opencode", status: "healthy", version: "1.4.0" },
+        { id: "cursor-sdk", status: "healthy", version: "1.0.0", reasoning: catalogA },
+      ],
+      discoverModels,
+    });
+    const readyResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    ctx.ch.sendReady = (ready) => { readyResends.push(ready); };
+
+    await ctx.router.start();
+    await vi.waitFor(() => {
+      expect(readyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", reasoning: catalogA }),
+      );
+    });
+    expect(discoverModels).toHaveBeenCalledTimes(1);
+
+    // Bump 1.4.0 -> 1.5.0 without reasoning (LocalMachineService copies stale catalogA).
+    ctx.router.applyRuntimeProbe({ id: "opencode", status: "healthy", version: "1.5.0" });
+    await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2));
+
+    // Mid-flight 1.6.0 arrival while 1.5.0 succeeds must still trigger one fresh warmup for 1.6.0.
+    ctx.router.applyRuntimeProbe({ id: "opencode", status: "healthy", version: "1.6.0" });
+    resolve150({ status: "healthy", version: "1.5.0", reasoning: catalogB });
+    await vi.waitFor(() => {
+      expect(discoverModels).toHaveBeenCalledTimes(3);
+      expect(readyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", version: "1.6.0", reasoning: catalogC }),
+      );
+    });
+
+    // (c) Startup failure -> unhealthy -> healthy recovery clears warmed version and re-warms once.
+    const recoveryDiscover = vi.fn()
+      .mockRejectedValueOnce(new Error("cli offline"))
+      .mockResolvedValueOnce({ status: "healthy", version: "1.4.0", reasoning: catalogA });
+    const rec = makeRouter({
+      runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+      discoverModels: recoveryDiscover,
+    });
+    const recResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    rec.ch.sendReady = (ready) => { recResends.push(ready); };
+
+    await rec.router.start();
+    await vi.waitFor(() => expect(recoveryDiscover).toHaveBeenCalledTimes(1));
+    rec.router.markRuntimeUnhealthy("opencode", "ENOENT");
+    rec.router.applyRuntimeReport([{ id: "opencode", status: "unhealthy", lastError: "ENOENT" }]);
+    rec.router.markRuntimeHealthy("opencode");
+    await vi.waitFor(() => {
+      expect(recoveryDiscover).toHaveBeenCalledTimes(2);
+      expect(recResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", reasoning: catalogA }),
+      );
+    });
+
+    // (d) Mid-flight unhealthy -> healthy recovery at the same version while initial failing probe is in flight.
+    let rejectInFlight!: (err: Error) => void;
+    const midFlightDiscover = vi.fn()
+      .mockImplementationOnce(() => new Promise<never>((_resolve, reject) => { rejectInFlight = reject; }))
+      .mockResolvedValueOnce({ status: "healthy", version: "1.4.0", reasoning: catalogB });
+    const mid = makeRouter({
+      runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+      discoverModels: midFlightDiscover,
+    });
+    const midResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    mid.ch.sendReady = (ready) => { midResends.push(ready); };
+
+    await mid.router.start();
+    expect(midFlightDiscover).toHaveBeenCalledTimes(1);
+    mid.router.markRuntimeUnhealthy("opencode", "ENOENT");
+    mid.router.markRuntimeHealthy("opencode");
+    expect(midFlightDiscover).toHaveBeenCalledTimes(1);
+    rejectInFlight(new Error("initial probe failed"));
+    await vi.waitFor(() => {
+      expect(midFlightDiscover).toHaveBeenCalledTimes(2);
+      expect(midResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", reasoning: catalogB }),
+      );
+    });
+
+    // (e) Recovery after an initial empty-catalog probe bypasses LocalMachineService's 5m cache via refresh: true.
+    const emptyCacheDiscover = vi.fn()
+      .mockResolvedValueOnce({
+        status: "healthy",
+        version: "1.4.0",
+        reasoning: { updateMode: "unsupported", models: [] },
+      })
+      .mockResolvedValueOnce({ status: "healthy", version: "1.4.0", reasoning: catalogC });
+    const emptyRec = makeRouter({
+      runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+      discoverModels: emptyCacheDiscover,
+    });
+    const emptyResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    emptyRec.ch.sendReady = (ready) => { emptyResends.push(ready); };
+
+    await emptyRec.router.start();
+    await vi.waitFor(() => expect(emptyCacheDiscover).toHaveBeenCalledTimes(1));
+    expect(emptyResends).toHaveLength(0);
+    emptyRec.router.markRuntimeUnhealthy("opencode", "reconfiguring");
+    emptyRec.router.markRuntimeHealthy("opencode");
+    await vi.waitFor(() => {
+      expect(emptyCacheDiscover).toHaveBeenCalledTimes(2);
+      expect(emptyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", reasoning: catalogC }),
+      );
+    });
+  });
+
+  it("refreshes stale cached catalog when a warmed explicit-model runtime recovers or upgrades", async () => {
+    const catalogA = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "anthropic/claude-sonnet-4-5", supportedReasoningEfforts: [] }],
+    };
+    const catalogB = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "anthropic/claude-opus-4-6", supportedReasoningEfforts: [] }],
+    };
+    const catalogC = {
+      updateMode: "unsupported" as const,
+      models: [{ id: "openai/gpt-5.4", supportedReasoningEfforts: [] }],
+    };
+
+    const discoverModels = vi.fn()
+      .mockResolvedValueOnce({ status: "healthy" as const, version: "1.4.0", reasoning: catalogA })
+      .mockResolvedValueOnce({ status: "healthy" as const, version: "1.4.0", reasoning: catalogB })
+      .mockResolvedValueOnce({ status: "healthy" as const, version: "1.5.0", reasoning: catalogC });
+    const machineService = new LocalMachineService({
+      runtimeReport: [{ id: "opencode", status: "healthy", version: "1.4.0" }],
+      discoverModels,
+    });
+    const discoverSpy = vi.spyOn(machineService, "discoverRuntimeModels");
+
+    const ctx = makeRouter({
+      machineService,
+      scheduleReadyResend: (fn) => fn(),
+    });
+    const readyResends: Array<Parameters<HostControlChannel["reportReady"]>[0]> = [];
+    ctx.ch.sendReady = (ready) => { readyResends.push(ready); };
+
+    // 1. Warm opencode@1.4.0 -> LocalMachineService caches catalogA.
+    await ctx.router.start();
+    await vi.waitFor(() => {
+      expect(readyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", version: "1.4.0", reasoning: catalogA }),
+      );
+    });
+    expect(discoverSpy).toHaveBeenCalledTimes(1);
+    expect(discoverSpy).toHaveBeenLastCalledWith("opencode", { refresh: true });
+
+    // 2. markRuntimeUnhealthy on an unknown id remains a silent no-op.
+    const resendsBeforeUnknown = readyResends.length;
+    ctx.router.markRuntimeUnhealthy("unknown", "ENOENT");
+    expect(readyResends).toHaveLength(resendsBeforeUnknown);
+    expect(ctx.router.buildReady().runtimeReport.map((r) => r.id)).toEqual(["opencode"]);
+
+    // 3. markRuntimeUnhealthy -> markRuntimeHealthy (same 1.4.0) while stale catalogA is retained.
+    ctx.router.markRuntimeUnhealthy("opencode", "ENOENT");
+    expect(machineService.getRuntime("opencode")).toMatchObject({
+      status: "unhealthy",
+      reasoning: catalogA,
+    });
+    ctx.router.markRuntimeHealthy("opencode");
+    await vi.waitFor(() => {
+      expect(discoverSpy).toHaveBeenCalledTimes(2);
+      expect(discoverModels).toHaveBeenCalledTimes(2);
+      expect(readyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", version: "1.4.0", reasoning: catalogB }),
+      );
+    });
+    expect(discoverSpy).toHaveBeenLastCalledWith("opencode", { refresh: true });
+
+    // 4. applyRuntimeReport unhealthy -> upgraded 1.5.0 while stale catalogB is retained.
+    ctx.router.applyRuntimeReport([{ id: "opencode", status: "unhealthy", lastError: "ENOENT" }]);
+    expect(machineService.getRuntime("opencode")).toMatchObject({
+      status: "unhealthy",
+      reasoning: catalogB,
+    });
+    ctx.router.applyRuntimeReport([{ id: "opencode", status: "healthy", version: "1.5.0" }]);
+    await vi.waitFor(() => {
+      expect(discoverSpy).toHaveBeenCalledTimes(3);
+      expect(discoverModels).toHaveBeenCalledTimes(3);
+      expect(readyResends.at(-1)?.runtimeReport).toContainEqual(
+        expect.objectContaining({ id: "opencode", version: "1.5.0", reasoning: catalogC }),
+      );
+    });
+    expect(discoverSpy).toHaveBeenLastCalledWith("opencode", { refresh: true });
   });
 });
