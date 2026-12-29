@@ -221,6 +221,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       : {}),
     tickIntervalMs: opts.tickIntervalMs ?? 2000,
     onAgentSession: (info) => {
+      if (deps.isStopping() || !deps.botSync.hasBot(info.agentId)) return;
       telemetry.clearTokenUsageAvailability(info.agentId);
       telemetry.observeMainSession(info.agentId, info.sessionId);
       deps.memoryReminder?.observeMainSession(info.agentId, info.sessionId);
@@ -305,6 +306,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
     ...(deps.activeAccountIdFor ? { activeAccountIdFor: deps.activeAccountIdFor } : {}),
     ...(deps.onRuntimeError ? { onRuntimeError: deps.onRuntimeError } : {}),
     onBotAuditEvent: (agentId, event, context) => {
+      if (deps.isStopping() || !deps.botSync.hasBot(agentId)) return;
       deps.emitBotAuditEvent(agentId, event, context);
       if (event.kind === "error") {
         deps.getFollowWatchdog()?.observeTurnOutcome(agentId, false);

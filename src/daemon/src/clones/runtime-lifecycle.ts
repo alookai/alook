@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BuiltinBackendId } from "@alook/agent-driver";
-import { computeCloneExpiryAt } from "./clone-snapshots.js";
+import { clearTimerMapByPrefix, computeCloneExpiryAt } from "./clone-snapshots.js";
 import type { CredentialBroker, VoucherRegistration } from "../credentials/credential-broker.js";
 import { buildCloneSystemPrompt } from "./prompt.js";
 import {
@@ -321,6 +321,8 @@ export async function recoverCloneOwnerDm(
   host: CloneLifecycleHost, agentId: string, runnerKey: string, record: LocalCloneRecord,
 ): Promise<void> {
   if (record.ownerDmChannelId || !runnerKey) return;
+  if (host.isClosing() || !host.resolveMainAgent(agentId)) return;
+  const startEpoch = host.clearEpochs.get(agentId) ?? 0;
   const freshDm = await createOwnerDmThread(
     host.broker.upstreamBaseUrl,
     agentId,
@@ -331,6 +333,14 @@ export async function recoverCloneOwnerDm(
   if (!freshDm) return;
   if (host.isClosing()) {
     host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
+    return;
+  }
+  const hasMain = Boolean(host.resolveMainAgent(agentId));
+  if ((host.clearEpochs.get(agentId) ?? 0) !== startEpoch || !hasMain) {
+    if (hasMain) {
+      host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
+      void host.drainPendingOwnerDmDeletes?.(agentId);
+    }
     return;
   }
   const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
@@ -877,4 +887,56 @@ export function handleCloneIdleRollover(
   if (!entry.pendingAccountRollover) return false;
   hibernateEntryForRollover(host, entry, hibernateEntry);
   return true;
+}
+
+export async function wipeAgentInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  mainWakeDirty: Map<string, string>,
+): Promise<void> {
+  const hadMainAtStart = Boolean(host.resolveMainAgent(agentId));
+  const wipeEpoch = (host.clearEpochs.get(agentId) ?? 0) + 1;
+  host.clearEpochs.set(agentId, wipeEpoch);
+  mainWakeDirty.delete(agentId);
+  const keyPrefix = `${agentId}::`;
+  clearTimerMapByPrefix(host.gcTimers, keyPrefix);
+  const pendingStarts: Promise<void>[] = [];
+  for (const [key, inFlight] of host.inFlightStarts) {
+    if (key.startsWith(keyPrefix)) {
+      inFlight.cancelled = true;
+      inFlight.rewakeAfterCancel = false;
+      pendingStarts.push(inFlight.done.catch(() => {}));
+    }
+  }
+  const active = [...host.entries.values()].filter((e) => e.agentId === agentId);
+  const existingStops = [...(host.inFlightStops.get(agentId) ?? [])];
+  const hadClones = host.store.listClones(agentId).length > 0 || active.length > 0;
+  const stopPromises = active.map((entry) =>
+    teardownCloneEntry(host, entry, { mode: "hard_delete" }),
+  );
+  host.broker.revokeAllClones(agentId);
+  host.store.wipeAgent(agentId);
+  await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
+  const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
+  const hasNewEntries = [...host.entries.keys()].some((k) => k.startsWith(keyPrefix));
+  const hasNewStarts = [...host.inFlightStarts.keys()].some((k) => k.startsWith(keyPrefix));
+  const hasNewPersistedClones = host.store.listClones(agentId).length > 0;
+  const superseded =
+    host.clearEpochs.get(agentId) !== wipeEpoch
+    || reboundDuringWipe
+    || hasNewEntries
+    || hasNewStarts
+    || hasNewPersistedClones;
+  if (!superseded) {
+    clearTimerMapByPrefix(host.gcTimers, keyPrefix);
+    host.store.wipeAgent(agentId);
+    const tokenCounters = host.eventHost.tokenCounters;
+    if (tokenCounters) {
+      for (const k of tokenCounters.keys()) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
+    }
+    cleanupCloneWorkspace(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId));
+  }
+  if (hadClones && !host.isClosing()) {
+    host.onClonesChanged?.(agentId);
+  }
 }

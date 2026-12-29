@@ -375,6 +375,39 @@ export class AgentProcessManager {
   stop(agentId: string, opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean }): Promise<void> {
     return configOps.stopAgent(this.host, agentId, opts);
   }
+  forgetAgent(agentId: string): boolean {
+    if (this.sessions.has(agentId)) return false;
+    const owner = this.activeSpawnState.get(agentId);
+    if (owner && !owner.torndown && !owner.superseded && owner.terminationSemantics === null) {
+      return false;
+    }
+    if (owner) {
+      owner.superseded = true;
+      owner.discardEvents = true;
+      this.activeSpawnState.delete(agentId);
+    }
+    if (agentId in this.state.agents) {
+      const { [agentId]: _removed, ...restAgents } = this.state.agents;
+      this.state = {
+        ...this.state,
+        agents: restAgents,
+        activeDailyReset: this.state.activeDailyReset?.agentId === agentId
+          ? null
+          : this.state.activeDailyReset,
+      };
+    }
+    this.runtimeConfigs.delete(agentId);
+    this.appliedRuntimeConfigs.delete(agentId);
+    this.pendingRuntimeConfigUpdates.delete(agentId);
+    this.pendingAccountRollover.delete(agentId);
+    this.resumeSessions.delete(agentId);
+    this.launchIds.delete(agentId);
+    this.liveSessions.delete(agentId);
+    this.liveBackendIds.delete(agentId);
+    this.publishedAgentActivity.delete(agentId);
+    this.nonCleanEndMarker.delete(agentId);
+    return true;
+  }
   interrupt(agentId: string): Promise<void> { return configOps.interruptAgent(this.host, agentId); }
   stopAll(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;

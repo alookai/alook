@@ -358,6 +358,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     stopSignal: stopAbort.signal,
     log,
     isStopping: () => stopping,
+    hasBot: (agentId) => botSyncRef?.hasBot(agentId) ?? false,
     getRestoreEpoch: () => recovery.getRestoreEpoch(),
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef?.runtime ?? null,
@@ -884,7 +885,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    followSync.getWatchdog()?.clearAgent(agentId);
+    followSync.clearAgent(agentId);
   };
 
   registerDaemonWsHandlers({
@@ -907,6 +908,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     log,
     isStopping: () => stopping,
     getFollowWatchdog: () => followSync.getWatchdog(),
+    clearFollowAgent: followSync.clearAgent,
     getLivenessReminder: () => livenessReminder,
     getManager: () => managerRef,
     getLocalClones: () => localClonesRef,
@@ -968,11 +970,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
             if (result.status === "rejected") failures.push(result.reason);
           }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
-          try {
-            await computerController.dispose();
-          } catch (error) {
-            failures.push(error);
-          }
+          try { await computerController.dispose(); } catch (error) { failures.push(error); }
           try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }
         } finally {

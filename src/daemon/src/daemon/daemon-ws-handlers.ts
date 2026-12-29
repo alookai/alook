@@ -24,6 +24,7 @@ import type { DaemonSelfSleepScheduler } from "./daemon-self-sleep.js";
 import type { RunningLivenessReminder } from "./running-liveness-reminder.js";
 import {
   buildBotRuntimeConfig,
+  shouldKeepExistingRuntimeConfig,
   type CreateDaemonOptions,
 } from "./daemon-types.js";
 import type { RuntimeUpdater } from "./runtime-updater.js";
@@ -72,13 +73,17 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
       if (deps.isStopping() || !botMeta) {
         throw new Error(`Bot ${botId} is not bound to this machine`);
       }
-      const existing = manager.snapshot().agents[botId];
-      if (!existing) {
+      if (!manager.hasLiveSession(botId)) {
         if (!botMeta.runtime) {
           throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
         }
+        const nextConfig = buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime });
+        const keepExistingConfig = Boolean(
+          manager.snapshot().agents[botId]
+          && shouldKeepExistingRuntimeConfig(manager.agentRuntimeConfig?.(botId), nextConfig),
+        );
         manager.register(botId, {
-          runtimeConfig: buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),
+          ...(keepExistingConfig ? {} : { runtimeConfig: nextConfig }),
           launchId: `im_${randomUUID()}`,
         });
         deps.getRouter()?.markLocallyStarted(botId);
@@ -133,6 +138,7 @@ export interface RegisterDaemonWsHandlersDeps {
   log: Logger;
   isStopping: () => boolean;
   getFollowWatchdog: () => ChannelFollowWatchdog | null;
+  clearFollowAgent?: (agentId: string) => void;
   getLivenessReminder?: () => Pick<RunningLivenessReminder, "clearAgent"> | null;
   getManager?: () => AgentProcessManager | null;
   getLocalClones?: () => DaemonLocalClonesRuntime | null;
@@ -533,7 +539,11 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     inboxAckBeacons.clearAgent(agentId);
     recovery.bumpLocalMessageEpoch(agentId);
     recovery.clearInterruptedTurnBestEffort(agentId);
-    deps.getFollowWatchdog()?.clearAgent(agentId);
+    if (cmd.type === "bot:removed" && deps.clearFollowAgent) {
+      deps.clearFollowAgent(agentId);
+    } else {
+      deps.getFollowWatchdog()?.clearAgent(agentId);
+    }
   });
   channel.onCommand((cmd) => {
     botSync.handleBotFrame(cmd);

@@ -25,6 +25,7 @@ export interface DaemonFollowSyncDeps {
   stopSignal: AbortSignal;
   log: Logger;
   isStopping: () => boolean;
+  hasBot: (agentId: string) => boolean;
   getRestoreEpoch: () => number;
   getManager: () => AgentProcessManager | null;
   getLocalClones?: () => LocalCloneRuntime | null;
@@ -36,6 +37,7 @@ export interface DaemonFollowSyncController {
   getWatchdog: () => ChannelFollowWatchdog | null;
   initWatchdog: () => void;
   getMutationGeneration: () => number;
+  clearAgent: (agentId: string) => void;
   cancelFollowHydrationRetry: () => void;
   applyFollowSnapshot: (followSnapshot: Record<string, DaemonFollowedChannelEntry[]>) => void;
   scheduleFollowHydrationRetry: (epoch: number, attempt: number) => void;
@@ -65,13 +67,21 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
   function applyFollowSnapshot(followSnapshot: Record<string, DaemonFollowedChannelEntry[]>): void {
     const manager = deps.getManager();
     if (!manager) return;
+    const filtered: Record<string, DaemonFollowedChannelEntry[]> = {};
     const agentsSnapshot = manager.snapshot().agents;
     const localClones = deps.getLocalClones?.() ?? null;
-    for (const agentId of Object.keys(followSnapshot)) {
+    for (const [agentId, entries] of Object.entries(followSnapshot)) {
+      if (!deps.hasBot(agentId)) continue;
+      filtered[agentId] = entries;
       const busy = isAgentBusy(agentsSnapshot[agentId]) || Boolean(localClones?.hasWorkingClones(agentId));
       followWatchdogRef?.observeAgentActivity(agentId, busy);
     }
-    followWatchdogRef?.hydrateAll(followSnapshot);
+    followWatchdogRef?.hydrateAll(filtered);
+  }
+
+  function clearAgent(agentId: string): void {
+    followMutationGeneration += 1;
+    followWatchdogRef?.clearAgent(agentId);
   }
 
   function scheduleFollowHydrationRetry(epoch: number, attempt: number): void {
@@ -166,22 +176,28 @@ export function createDaemonFollowSync(deps: DaemonFollowSyncDeps): DaemonFollow
     initWatchdog: () => {
       followWatchdogRef = new ChannelFollowWatchdog({
         deliver: (agentId, message) => {
+          if (deps.isStopping() || !deps.hasBot(agentId)) return false;
           const manager = deps.getManager();
-          if (manager?.snapshot().agents[agentId]) {
-            manager.deliver(agentId, message);
-            return true;
+          if (manager?.hasLiveSession(agentId)) {
+            return (
+              manager.deliver(agentId, message)
+              || Boolean(manager.snapshot().agents[agentId]?.inbox.some((m) => m.id === message.id))
+            );
           }
           return deps.deliverLocalMessage(agentId, message);
         },
         syncAgentFollow: async (agentId) => {
+          if (deps.isStopping() || !deps.hasBot(agentId)) return [];
           const result = await fetchBotFollowsHttp(agentId);
           if (!result.ok) return null;
+          if (deps.isStopping() || !deps.hasBot(agentId)) return [];
           return result.follows[agentId] ?? [];
         },
         ...deps.channelFollowClock,
       });
     },
     getMutationGeneration: () => followMutationGeneration,
+    clearAgent,
     cancelFollowHydrationRetry,
     applyFollowSnapshot,
     scheduleFollowHydrationRetry,

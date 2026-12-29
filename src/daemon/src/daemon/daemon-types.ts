@@ -19,7 +19,7 @@ import type { Logger } from "../logger.js";
 import { createDaemonAgentDriverHost } from "../manager/agent-driver-host.js";
 import type { SessionFactory } from "../manager/index.js";
 import { isActivelyWorking, type AgentState } from "../manager/manager-policy.js";
-import { toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
+import { runtimeModelName, toAgentBackendSelection, type RuntimeConfig } from "../runtime-config.js";
 import type { RotatingFileSink } from "../util/rotating-file-sink.js";
 import type { AuthRejectedInfo } from "../server/ws-control-channel.js";
 import type { DaemonInstallSource } from "../cli/daemon-install-source.js";
@@ -287,6 +287,19 @@ export function buildBotRuntimeConfig(bot: Omit<DaemonBot, "id"> & { runtime: st
     agentName: bot.name,
     agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
   });
+}
+
+export function shouldKeepExistingRuntimeConfig(
+  existingConfig: RuntimeConfig | null | undefined,
+  nextConfig: RuntimeConfig,
+): boolean {
+  if (!existingConfig) return false;
+  return (
+    (existingConfig.runtimeConfigRevision ?? 0) >= (nextConfig.runtimeConfigRevision ?? 0)
+    && existingConfig.runtime === nextConfig.runtime
+    && runtimeModelName(existingConfig) === runtimeModelName(nextConfig)
+    && (existingConfig.reasoningEffort ?? null) === (nextConfig.reasoningEffort ?? null)
+  );
 }
 
 export function createBuiltinDaemonSessionFactory(

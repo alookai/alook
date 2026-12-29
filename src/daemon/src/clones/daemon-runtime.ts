@@ -146,11 +146,9 @@ export function createDaemonLocalCloneRuntime(
       let botMeta = deps.getBot(agentId);
       let runnerKey = deps.getEnrolledKey(agentId);
       let manager = deps.getManager();
-      let liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
-      let fallbackBackend = manager?.agentBackendId(agentId);
+      let hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
       if (
-        !liveRuntimeConfig
-        && !fallbackBackend
+        !hasLiveMain
         && !botMeta?.runtime
         && !clone.override
         && deps.ensureBotRuntime
@@ -162,9 +160,19 @@ export function createDaemonLocalCloneRuntime(
         botMeta = deps.getBot(agentId);
         runnerKey = deps.getEnrolledKey(agentId);
         manager = deps.getManager();
-        liveRuntimeConfig = manager?.agentRuntimeConfig(agentId);
-        fallbackBackend = manager?.agentBackendId(agentId);
+        hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
       }
+      const managerRuntimeConfig = manager?.agentRuntimeConfig(agentId) ?? null;
+      const liveRuntimeConfig = hasLiveMain
+        ? managerRuntimeConfig
+        : (
+            managerRuntimeConfig
+            && manager?.snapshot().agents[agentId]
+            && (managerRuntimeConfig.runtimeConfigRevision ?? 0) > (botMeta?.runtimeConfigRevision ?? -1)
+              ? managerRuntimeConfig
+              : null
+          );
+      const fallbackBackend = hasLiveMain ? manager?.agentBackendId(agentId) : null;
       const parentRuntime =
         liveRuntimeConfig
         ?? (fallbackBackend
@@ -253,7 +261,7 @@ export function createDaemonLocalCloneRuntime(
       const configuredModel = clone.override
         ? (runtimeModelName(activeRuntime) ?? null)
         : (runtimeModelName(activeRuntime)
-          ?? (manager?.agentCurrentModel(agentId) ?? botMeta?.modelName ?? null));
+          ?? ((hasLiveMain ? manager?.agentCurrentModel(agentId) : null) ?? botMeta?.modelName ?? null));
       return adaptDaemonSessionForClone(session, {
         backendId,
         configuredModel,

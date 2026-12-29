@@ -1022,6 +1022,7 @@ describe("LocalBridgeServer (real IPC transport)", () => {
         isStopping: () => false,
         getManager: () => ({
           snapshot: () => ({ agents: registered }),
+          hasLiveSession: (id: string) => Boolean(registered[id]),
           register: (id: string) => { registered[id] = { status: "running" }; },
           deliver: (agentId: string) => {
             delivered.push(agentId);

@@ -357,6 +357,7 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
       workdirFor: () => mainDir,
       deliverLocalMessage: async () => true,
       getManager: () => ({
+        hasLiveSession: () => true,
         agentRuntimeConfig: () => makeRuntimeConfig({
           runtime: "claude",
           provider: { kind: "custom", apiUrl: "https://custom.invalid", apiKey: "test-key" },

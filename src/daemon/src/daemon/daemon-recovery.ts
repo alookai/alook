@@ -14,7 +14,7 @@ import {
   type AgentMsg,
 } from "../manager/manager-policy.js";
 import type { DaemonBotSyncController } from "./daemon-bot-sync.js";
-import { buildBotRuntimeConfig, isAgentBusy } from "./daemon-types.js";
+import { buildBotRuntimeConfig, isAgentBusy, shouldKeepExistingRuntimeConfig } from "./daemon-types.js";
 
 const RECOVERY_TTL_MS = 15 * 60_000;
 
@@ -128,25 +128,33 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       await botSync.enrollAgent(agentId);
       let bot = botSync.getBot(agentId);
       if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
-      let existing = manager.snapshot().agents[agentId];
-      if (!existing && !bot.runtime) {
+      let hasLiveSession = manager.hasLiveSession(agentId);
+      if (!hasLiveSession && !bot.runtime) {
         await botSync.ensureBotRuntime(agentId);
         bot = botSync.getBot(agentId);
         if (deps.isStopping() || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
-        existing = manager.snapshot().agents[agentId];
+        hasLiveSession = manager.hasLiveSession(agentId);
       }
+      const existing = manager.snapshot().agents[agentId];
       if (kind === "interrupted_turn") {
-        if (existing) { clearInterruptedTurn(agentId); return false; }
+        if (hasLiveSession || isEffectivelyBusy(agentId, existing)) { clearInterruptedTurn(agentId); return false; }
         const record = interruptedTurns.find((item) => item.agentId === agentId);
-        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return false; }
+        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) {
+          clearInterruptedTurn(agentId);
+          return false;
+        }
         clearInterruptedTurn(agentId);
       } else if (kind === "marked_reconnect") {
         if (serverWakeEpochs.get(agentId) !== wakeEpoch || isEffectivelyBusy(agentId, existing)) return false;
       }
-      if (!existing) {
+      if (!hasLiveSession) {
         if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
+        const nextConfig = buildBotRuntimeConfig({ ...bot, runtime: bot.runtime });
+        const keepExistingConfig = Boolean(
+          existing && shouldKeepExistingRuntimeConfig(manager.agentRuntimeConfig?.(agentId), nextConfig),
+        );
         manager.register(agentId, {
-          runtimeConfig: buildBotRuntimeConfig({ ...bot, runtime: bot.runtime }),
+          ...(keepExistingConfig ? {} : { runtimeConfig: nextConfig }),
           launchId: randomUUID(),
         });
       }
@@ -242,7 +250,12 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         for (const record of records) {
           if (deps.isStopping() || myRestoreEpoch !== restoreEpoch) return;
           const age = Date.now() - record.interruptedAt;
-          if (age < 0 || age >= RECOVERY_TTL_MS || !botSync.hasBot(agentId) || manager.snapshot().agents[agentId]) {
+          if (
+            age < 0
+            || age >= RECOVERY_TTL_MS
+            || !botSync.hasBot(agentId)
+            || manager.hasLiveSession(agentId)
+          ) {
             clearInterruptedTurn(agentId);
             continue;
           }
