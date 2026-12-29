@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { isPresenceOnline, requiresExplicitModel } from "@alook/shared"
+import { isPresenceOnline, requiresExplicitModel, RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { useCreateBot } from "@/hooks/community/use-bots"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
@@ -45,6 +45,54 @@ import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
 
 export const DESKTOP_ONBOARDING_DIALOG_MARKER = "desktop-onboarding-dialog"
 const DESKTOP_DIALOG_MARKERS = [DESKTOP_ONBOARDING_DIALOG_MARKER] as const
+const EXPLICIT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
+const EXPLICIT_MODEL_DISCOVERY_ERROR = "Couldn't load a model for this agent. Try again."
+
+async function discoverExplicitDefaultModel(
+  machineId: string,
+  runtimeId: string,
+  signal: AbortSignal,
+  refresh: boolean,
+): Promise<string | null> {
+  const controller = new AbortController()
+  let resolveCancelled!: (value: null) => void
+  const cancelled = new Promise<null>((resolve) => {
+    resolveCancelled = resolve
+  })
+  const cancel = () => {
+    controller.abort()
+    resolveCancelled(null)
+  }
+  signal.addEventListener("abort", cancel, { once: true })
+  const timer = setTimeout(cancel, EXPLICIT_MODEL_DISCOVERY_TIMEOUT_MS)
+  try {
+    const requestId = crypto.randomUUID()
+    const pending = webSdk.machines.discoverModels(
+      machineId,
+      { requestId, runtimeId, refresh, wait: true },
+      { signal: controller.signal },
+    )
+    void pending.catch(() => undefined)
+    const res = await Promise.race([pending, cancelled])
+    if (
+      signal.aborted
+      || controller.signal.aborted
+      || !res
+      || res.requestId !== requestId
+      || res.machineId !== machineId
+      || res.backendId !== runtimeId
+    ) return null
+    const parsed = RuntimeModelDiscoveryResultSchema.safeParse(res.result)
+    if (!parsed.success || parsed.data.status !== "complete") return null
+    const { catalog } = parsed.data
+    return catalog?.defaultModelId?.trim() || catalog?.models[0]?.id?.trim() || null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener("abort", cancel)
+  }
+}
 
 export function useDesktopOnboarding({
   accountId,
@@ -191,6 +239,8 @@ export function useDesktopOnboarding({
   const connectInFlightRef = useRef(false)
   const retryingRuntimeRef = useRef(false)
   const refreshInFlightRef = useRef(false)
+  const pickInFlightRef = useRef(false)
+  const failedDiscoveryKeysRef = useRef<Set<string>>(new Set())
   const [retryingRuntime, setRetryingRuntime] = useState(false)
   const [refreshingRuntimes, setRefreshingRuntimes] = useState(false)
   const [refreshFeedbackScope, setRefreshFeedbackScope] = useState<string | null>(null)
@@ -212,6 +262,7 @@ export function useDesktopOnboarding({
     connectErrorLoggedRef.current = null
     agentsLoggedRef.current = null
     butlerCheckpointRef.current = null
+    failedDiscoveryKeysRef.current.clear()
   }, [accountId, sessionActive])
 
   const runConnect = useCallback(async (options?: { capabilityAvailable?: boolean }) => {
@@ -447,12 +498,13 @@ export function useDesktopOnboarding({
 
   const handlePickAgent = useCallback(
     async (agent: DesktopOnboardingAgent) => {
-      if (!connectedMachine || startingAgentId) return
+      if (!connectedMachine || pickInFlightRef.current) return
+      pickInFlightRef.current = true
       setStartingAgentId(agent.id)
       setLaunchAgentError(null)
       const startedAtMs = Date.now()
       const currentSignal = source.signal
-      const model = requiresExplicitModel(agent.id) ? (agent.defaultModelId ?? null) : null
+      let model = requiresExplicitModel(agent.id) ? (agent.defaultModelId?.trim() || null) : null
       const checkpointKey = `${accountId}:${connectedMachine.id}:${agent.id}`
       const initialCheckpoint =
         butlerCheckpointRef.current?.key === checkpointKey
@@ -460,6 +512,30 @@ export function useDesktopOnboarding({
           : {}
 
       try {
+        if (requiresExplicitModel(agent.id) && !model && !initialCheckpoint.botId) {
+          const refresh = failedDiscoveryKeysRef.current.has(checkpointKey)
+          model = await discoverExplicitDefaultModel(
+            connectedMachine.id,
+            agent.id,
+            currentSignal,
+            refresh,
+          )
+          if (currentSignal.aborted) return
+          if (!model) {
+            failedDiscoveryKeysRef.current.add(checkpointKey)
+            trackDesktopOnboardingEvent({
+              stage: "setup_prompt",
+              target: agent.id,
+              outcome: "error",
+              errorCode: "model_discovery_failed",
+              durationMs: Math.max(0, Date.now() - startedAtMs),
+            })
+            setLaunchAgentError(EXPLICIT_MODEL_DISCOVERY_ERROR)
+            return
+          }
+          failedDiscoveryKeysRef.current.delete(checkpointKey)
+        }
+
         const result = await initializeDesktopOnboardingButler({
           machineId: connectedMachine.id,
           runtime: agent.id,
@@ -480,18 +556,15 @@ export function useDesktopOnboarding({
             webSdk.messages.send(dmChannelId, payload, { signal: currentSignal }),
           isAborted: () => currentSignal.aborted,
         })
-        if (!result || currentSignal.aborted) {
-          setStartingAgentId(null)
-          return
-        }
+        if (!result || currentSignal.aborted) return
 
         butlerCheckpointRef.current = null
+        failedDiscoveryKeysRef.current.clear()
         void queryClient
           .invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
           .catch(() => undefined)
         markDesktopOnboardingCompleted(accountId)
         setSessionStarted(false)
-        setStartingAgentId(null)
         trackDesktopOnboardingEvent({
           stage: "setup_prompt",
           target: agent.id,
@@ -510,10 +583,7 @@ export function useDesktopOnboarding({
         if (uiHandlers.replacePath) uiHandlers.replacePath(href)
         else router.replace(href)
       } catch (err) {
-        if (currentSignal.aborted) {
-          setStartingAgentId(null)
-          return
-        }
+        if (currentSignal.aborted) return
         const elapsedMs = Math.max(0, Date.now() - startedAtMs)
         const cause = err instanceof DesktopOnboardingButlerError ? err.causeError : err
         const errorCode =
@@ -531,10 +601,12 @@ export function useDesktopOnboarding({
           errorCode,
           durationMs: elapsedMs,
         })
-        setStartingAgentId(null)
         const message = getErrorMessage(cause, "Couldn't start this agent. Try again.")
         setLaunchAgentError(message)
         toastApiError(cause, "Couldn't start this agent")
+      } finally {
+        pickInFlightRef.current = false
+        setStartingAgentId(null)
       }
     },
     [
@@ -544,7 +616,6 @@ export function useDesktopOnboarding({
       queryClient,
       router,
       source.signal,
-      startingAgentId,
       uiHandlers,
     ],
   )
