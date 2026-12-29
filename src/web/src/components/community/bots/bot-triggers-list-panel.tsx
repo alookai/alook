@@ -468,8 +468,12 @@ export function BotTriggersListPanel<T extends BotTriggerDisplayItem = BotWebhoo
               type="button"
               className="h-11 shrink-0 gap-1.5 sm:h-8"
               data-testid={tid.botWebhooksCreateOpen}
-              disabled={atLimit}
-              title={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
+              disabled={atLimit && activeTab !== "webhook"}
+              title={
+                atLimit && activeTab !== "webhook"
+                  ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.`
+                  : undefined
+              }
               onClick={() => actions?.onOpenCreate?.(activeTab)}
             >
               <Plus className="size-4" aria-hidden />

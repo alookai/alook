@@ -1,5 +1,6 @@
 "use client"
 
+import { useRef } from "react"
 import * as m from "#paraglide/messages"
 import {
   Activity,
@@ -35,8 +36,30 @@ export function BotLocalTriggerCreateCard({
 }) {
   const source = useCommunityViewSource(`local-trigger-sheet:${bot.id}`)
   const { start, pending } = useStartBotChat(source)
+  const startingChatRef = useRef(false)
   const router = useCommunityRouter()
   const uiHandlers = useUiHandlers()
+
+  const handleAskBot = () => {
+    if (startingChatRef.current) return
+    startingChatRef.current = true
+    trackAnalyticsEvent({
+      kind: "interaction",
+      name: "bot_triggers.local_ask_bot",
+      surface: "bot_triggers_sheet",
+      target: "ask_bot",
+    })
+    void Promise.resolve(
+      start({
+        botId: bot.id,
+        content: m.community_bots_local_trigger_default_prompt(),
+        onAccepted: onCloseSheet,
+        errorMessage: m.community_bots_local_trigger_start_error(),
+      }),
+    ).finally(() => {
+      startingChatRef.current = false
+    })
+  }
 
   return (
     <section
@@ -143,20 +166,7 @@ export function BotLocalTriggerCreateCard({
           data-testid={tid.botLocalTriggerAskBot}
           disabled={pending}
           aria-busy={pending}
-          onClick={() => {
-            trackAnalyticsEvent({
-              kind: "interaction",
-              name: "bot_triggers.local_ask_bot",
-              surface: "bot_triggers_sheet",
-              target: "ask_bot",
-            })
-            void start({
-              botId: bot.id,
-              content: m.community_bots_local_trigger_default_prompt(),
-              onAccepted: onCloseSheet,
-              errorMessage: m.community_bots_local_trigger_start_error(),
-            })
-          }}
+          onClick={handleAskBot}
         >
           <MessageSquare className="size-3.5 shrink-0" aria-hidden />
           <span className="truncate leading-snug">

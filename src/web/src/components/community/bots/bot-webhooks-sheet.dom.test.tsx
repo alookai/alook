@@ -1465,7 +1465,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
     expect(
       view.getByText(
-        "Runs completely on your computer. Watches local files, logs, or tools — wakes Maia only on matches.",
+        "Watch local files, logs, or tools on your computer and wake Maia only on matches.",
       ),
     ).toBeInTheDocument()
 
@@ -1541,5 +1541,66 @@ describe("BotWebhooksSheet", () => {
     )
     expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeInTheDocument()
     expect(view.queryByTestId(tid.botWebhookProviderSelect("local"))).not.toBeInTheDocument()
+  })
+
+  it("keeps Connect an app and Local trigger reachable at cloud limit when app triggers exist", () => {
+    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
+      webhookItem({ id: `wh_app_${index}`, name: `App ${index}`, category: "webhook", provider: "github" }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_3", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    const connectAppBtn = view.getByTestId(tid.botWebhooksCreateOpen)
+    expect(connectAppBtn).toBeEnabled()
+    fireEvent.click(connectAppBtn)
+
+    expect(view.getByTestId(tid.botWebhookProviderSelect("github"))).toBeDisabled()
+    expect(view.getByTestId(tid.botWebhookProviderSelect("generic"))).toBeDisabled()
+    const localOption = view.getByTestId(tid.botWebhookProviderSelect("local"))
+    expect(localOption).toBeEnabled()
+
+    fireEvent.click(localOption)
+    expect(view.getByTestId(tid.botLocalTriggerPanel)).toBeInTheDocument()
+  })
+
+  it("disables Connect messaging at cloud limit when messaging triggers exist", () => {
+    mocks.webhooks = Array.from({ length: BOT_WEBHOOK_MAX_PER_BOT }, (_, index) =>
+      webhookItem({ id: `wh_im_${index}`, name: `IM ${index}`, category: "im", provider: "telegram" }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_4", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    expect(view.getByTestId(tid.botWebhooksCreateOpen)).toBeDisabled()
+  })
+
+  it("guards rapid same-frame double-clicks on Ask bot against duplicate analytics and starts", async () => {
+    let resolveStart: (() => void) | undefined
+    mocks.startBotChat.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { resolveStart = resolve }),
+    )
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_5", name: "Maia", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("local")))
+
+    const askBtn = view.getByTestId(tid.botLocalTriggerAskBot)
+    fireEvent.click(askBtn)
+    fireEvent.click(askBtn)
+
+    const askEvents = mocks.trackAnalyticsEvent.mock.calls.filter(
+      ([payload]) => (payload as { name?: string })?.name === "bot_triggers.local_ask_bot",
+    )
+    expect(askEvents).toHaveLength(1)
+    expect(mocks.startBotChat).toHaveBeenCalledTimes(1)
+
+    resolveStart?.()
+    await waitFor(() => {
+      fireEvent.click(askBtn)
+      expect(mocks.startBotChat).toHaveBeenCalledTimes(2)
+    })
   })
 })

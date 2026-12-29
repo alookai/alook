@@ -979,6 +979,20 @@ function BotWebhooksSheetContent({
     }
   }
 
+  const renderChooser = (category: BotTriggerCategory, canGoBack: boolean) => (
+    <BotTriggerProviderChooser
+      category={category}
+      canGoBack={canGoBack}
+      disabled={atLimit}
+      disabledReason={
+        atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined
+      }
+      onSelect={(provider) => openView({ kind: "create", provider })}
+      onSelectLocalTrigger={category === "webhook" ? openLocalTrigger : undefined}
+      onCancel={() => setView({ kind: "list" })}
+    />
+  )
+
   const openConfirm = (kind: "rotate" | "delete", webhook: BotWebhookSummary) => {
     setActionError(null)
     setConfirmAction({ open: true, kind, webhook })
@@ -1098,13 +1112,7 @@ function BotWebhooksSheetContent({
             onBack={() => setView({ kind: "list" })}
           />
         ) : view.kind === "choose" ? (
-          <BotTriggerProviderChooser
-            category={view.category}
-            canGoBack
-            onSelect={(provider) => setView({ kind: "create", provider })}
-            onSelectLocalTrigger={view.category === "webhook" ? openLocalTrigger : undefined}
-            onCancel={() => setView({ kind: "list" })}
-          />
+          renderChooser(view.category, true)
         ) : view.kind === "local" ? (
           <BotLocalTriggerCreateCard
             bot={bot}
@@ -1248,17 +1256,7 @@ function BotWebhooksSheetContent({
                 expandedDeliveriesId={expandedDeliveriesId}
                 togglingWebhookId={webhooksApi.togglingWebhookId}
                 testingWebhookId={webhooksApi.testingWebhookId}
-                emptyState={(
-                  <BotTriggerProviderChooser
-                    category={activeTab}
-                    canGoBack={false}
-                    disabled={atLimit}
-                    disabledReason={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
-                    onSelect={(provider) => openView({ kind: "create", provider })}
-                    onSelectLocalTrigger={activeTab === "webhook" ? openLocalTrigger : undefined}
-                    onCancel={() => setView({ kind: "list" })}
-                  />
-                )}
+                emptyState={renderChooser(activeTab, false)}
                 renderFilterBadges={(webhook) => <BotWebhookFilterBadges webhook={webhook} />}
                 renderHistory={(webhook) => (
                   <BotTriggerHistoryPanel
