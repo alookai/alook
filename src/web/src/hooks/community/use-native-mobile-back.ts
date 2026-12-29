@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import { getClientPlatform, isMobile } from "@alook/shared/mode"
 import {
   hasNativeBackOwner,
   requestNativeBack,
@@ -8,15 +9,22 @@ import { useAndroidTauriBackListener } from "@/hooks/use-blocking-native-back"
 
 export const NATIVE_MOBILE_BACK_EVENT = "alook:native-back"
 
+const isAndroidMobile = () =>
+  typeof navigator !== "undefined" && isMobile() && /android/i.test(navigator.userAgent)
+
 const dispatchNativeMobileBack = () => {
   window.dispatchEvent(new Event(NATIVE_MOBILE_BACK_EVENT, { cancelable: true }))
 }
 
 const subscribeNativeBackLayer = (callback: () => void) => (
-  typeof document === "undefined" ? () => {} : subscribeNativeBackOwners(document, callback)
+  typeof document === "undefined" || !isAndroidMobile()
+    ? () => {}
+    : subscribeNativeBackOwners(document, callback)
 )
 const getNativeBackLayerSnapshot = () => (
-  typeof document === "undefined" ? false : hasNativeBackOwner(document)
+  typeof document === "undefined" || !isAndroidMobile()
+    ? false
+    : hasNativeBackOwner(document)
 )
 const getServerNativeBackLayerSnapshot = () => false
 
@@ -41,6 +49,7 @@ export function useNativeMobileBack({
   }, [dismissShellOverlay, parentPath, replacePath])
   useAndroidTauriBackListener(shouldIntercept, dispatchNativeMobileBack)
   useEffect(() => {
+    if (getClientPlatform() === "desktop") return
     const start = (event: CompositionEvent) => { composing.current = event.target }
     const end = () => { composing.current = null }
     const onVisibility = () => { if (document.visibilityState === "hidden") end() }

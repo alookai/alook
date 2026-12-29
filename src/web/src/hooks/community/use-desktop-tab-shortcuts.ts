@@ -2,16 +2,9 @@
 
 import { useEffect } from "react"
 import type { DesktopChromePlatform } from "@/lib/desktop-chrome/types"
+import { isImeConfirming } from "@/lib/ime"
 
 const BLOCKING_MODAL_SELECTOR = '[role="dialog"], [role="alertdialog"]'
-
-function isImeComposingKeyEvent(
-  event: Pick<KeyboardEvent, "key"> & { isComposing?: boolean; nativeEvent?: KeyboardEvent },
-): boolean {
-  const native = event.nativeEvent ?? event
-  const legacyKeyCode = (native as unknown as { keyCode?: number }).keyCode
-  return Boolean(native.isComposing) || event.key === "Process" || legacyKeyCode === 229
-}
 
 export function hasOpenBlockingModal(): boolean {
   if (typeof document === "undefined") return false
@@ -40,7 +33,7 @@ export function useDesktopTabShortcuts({
     const isMac = platform === "macos"
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isImeComposingKeyEvent(event)) return
+      if (event.defaultPrevented || isImeConfirming(event)) return
       if (event.altKey) return
       if (hasOpenBlockingModal()) return
 

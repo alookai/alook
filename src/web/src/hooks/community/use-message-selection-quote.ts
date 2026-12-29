@@ -1,6 +1,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { isImeConfirming } from "@/lib/ime"
 import { MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 import {
   resolveIframeSelectionQuote,
@@ -244,6 +245,10 @@ export function useMessageSelectionQuote({
   }, [clearActiveIframeQuote, quoteAtom, scopeKey, setActiveSelectionMessageId])
 
   useEffect(() => {
+    if (!enabled) {
+      setActiveSelectionMessageId(null)
+      return
+    }
     const container = containerRef.current
     if (!container) {
       setActiveSelectionMessageId(null)
@@ -253,15 +258,11 @@ export function useMessageSelectionQuote({
 
     const syncActiveSelectionFromDom = () => {
       const selection = typeof window !== "undefined" ? window.getSelection() : null
-      if (!selection || !selection.anchorNode) {
+      if (!selection || !selection.anchorNode || selection.isCollapsed) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return
       }
       if (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode))) {
-        if (!pointerSelecting) setActiveSelectionMessageId(null)
-        return
-      }
-      if (selection.isCollapsed) {
         if (!pointerSelecting) setActiveSelectionMessageId(null)
         return
       }
@@ -298,7 +299,7 @@ export function useMessageSelectionQuote({
       window.removeEventListener("pointerup", handlePointerEnd)
       window.removeEventListener("pointercancel", handlePointerEnd)
     }
-  }, [containerRef, setActiveSelectionMessageId])
+  }, [containerRef, enabled, setActiveSelectionMessageId])
 
   useEffect(() => {
     if (!enabled) {
@@ -391,8 +392,11 @@ export function useMessageSelectionQuote({
       if (
         !selection
         || !selection.anchorNode
-        || (!container.contains(selection.anchorNode) && (!selection.focusNode || !container.contains(selection.focusNode)))
         || selection.isCollapsed
+        || (
+          !container.contains(selection.anchorNode)
+          && (!selection.focusNode || !container.contains(selection.focusNode))
+        )
       ) {
         if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
           quoteAtom.set(null)
@@ -430,7 +434,7 @@ export function useMessageSelectionQuote({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || isImeConfirming(event)) return
       if (quoteAtom.get() === null) return
       event.preventDefault()
       event.stopPropagation()

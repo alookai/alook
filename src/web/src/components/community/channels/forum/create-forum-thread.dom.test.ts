@@ -236,6 +236,7 @@ describe("CreateForumThread — copy + structure", () => {
     fireEvent.click(renderer.getByTestId("community-forum-new-post"))
     const titleInput = renderer.getByPlaceholderText("New post")
     fireEvent.change(titleInput, { target: { value: "Retained parent post" } })
+    fireEvent.blur(titleInput)
     expect(sessionStorage.getItem("c-forum-title:cha_forum_retained")).toBe("Retained parent post")
     act(() => (composerCapture.current?.onDirty as (dirty: boolean) => void)(true))
 
@@ -291,7 +292,9 @@ describe("CreateForumThread — copy + structure", () => {
     try {
       expect(isDocumentCleanForAutoUpdate()).toBe(true)
       fireEvent.click(renderer.getByTestId("community-forum-new-post"))
-      fireEvent.change(renderer.getByPlaceholderText("New post"), { target: { value: "Title only draft" } })
+      const titleInput = renderer.getByPlaceholderText("New post")
+      fireEvent.change(titleInput, { target: { value: "Title only draft" } })
+      fireEvent.blur(titleInput)
       expect(hasFailedForumTitleDraftWrite("cha_forum_veto")).toBe(true)
       expect(isDocumentCleanForAutoUpdate()).toBe(false)
 
@@ -340,6 +343,50 @@ describe("CreateForumThread — copy + structure", () => {
     } finally {
       renderer.unmount()
       unregisterProbe()
+    }
+  })
+
+  it("ignores Escape during IME (keyCode 229) and defers title draft writes until compositionend or blur", () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem")
+    const renderer = renderDom(createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      createElement(ForumView, {
+        forumChannelId: "cha_forum_ime",
+        members: [],
+        posts: [],
+        tag: "All",
+        onTagChange: () => {},
+        onOpenPost: () => {},
+        onCreatePost: async () => {},
+      }),
+    ))
+    try {
+      fireEvent.click(renderer.getByTestId("community-forum-new-post"))
+      const titleInput = renderer.getByPlaceholderText("New post")
+      setItemSpy.mockClear()
+
+      fireEvent.compositionStart(titleInput)
+      fireEvent.change(titleInput, { target: { value: "ni" } })
+      fireEvent.keyDown(titleInput, { key: "Escape", keyCode: 229 })
+      expect(renderer.getByRole("region", { name: "Create post" })).toBeVisible()
+      expect(setItemSpy).not.toHaveBeenCalled()
+
+      fireEvent.compositionEnd(titleInput)
+      fireEvent.blur(titleInput)
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+
+      // Abrupt blur mid-composition without compositionend still resets state and persists draft.
+      setItemSpy.mockClear()
+      fireEvent.compositionStart(titleInput)
+      fireEvent.change(titleInput, { target: { value: "abrupt-ime-title" } })
+      expect(setItemSpy).not.toHaveBeenCalled()
+      fireEvent.blur(titleInput)
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      expect(sessionStorage.getItem("c-forum-title:cha_forum_ime")).toBe("abrupt-ime-title")
+    } finally {
+      setItemSpy.mockRestore()
+      renderer.unmount()
     }
   })
 })

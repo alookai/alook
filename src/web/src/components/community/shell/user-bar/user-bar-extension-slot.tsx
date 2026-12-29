@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { useKeyboardTransitionAttr, useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -100,7 +101,7 @@ export function UserBarExtensionSlot({
   useEffect(() => {
     if (!interactive || dismissSuspended) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || isImeConfirming(event)) return
       event.preventDefault()
       onDismiss()
     }

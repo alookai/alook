@@ -1,7 +1,8 @@
 import { useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, renderHook, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
+import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { messagePreviewText, type MentionType } from "@alook/shared"
 import { detectChatMentionType } from "@alook/shared/chat-markdown"
@@ -1454,5 +1455,43 @@ describe("Inline quote pill rendering, hover preview, click jump, and re-quoting
     expect(sent.markdown).toBe(
       '[[> /Alook#5620/general#1 "@everyone and a sharp detail to quote."]] and compare [[> /Alook#5620/general#2 "Second message line one"]]',
     )
+  })
+
+  it("mounts and unmounts document selectionchange listeners strictly according to enabled", () => {
+    const container = document.createElement("div")
+    document.body.appendChild(container)
+    const addSpy = vi.spyOn(document, "addEventListener")
+    const removeSpy = vi.spyOn(document, "removeEventListener")
+    const countSelectionChange = (spy: typeof addSpy) =>
+      spy.mock.calls.filter(([type]) => type === "selectionchange").length
+
+    try {
+      const containerRef = { current: container }
+      const { rerender, unmount } = renderHook(
+        ({ enabled }: { enabled: boolean }) =>
+          useMessageSelectionQuote({
+            containerRef,
+            enabled,
+            hoverCapable: true,
+            scopeKey: "channel:c1",
+            resolveMessage: () => null,
+            onQuote: vi.fn(),
+          }),
+        { initialProps: { enabled: false } },
+      )
+      expect(countSelectionChange(addSpy)).toBe(0)
+
+      rerender({ enabled: true })
+      const addedWhenEnabled = countSelectionChange(addSpy)
+      expect(addedWhenEnabled).toBeGreaterThan(0)
+
+      rerender({ enabled: false })
+      expect(countSelectionChange(removeSpy)).toBe(addedWhenEnabled)
+      unmount()
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+      container.remove()
+    }
   })
 })

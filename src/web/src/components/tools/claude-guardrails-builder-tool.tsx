@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { onEnterSubmit } from "@/lib/ime"
 import { ArrowRight, Check, Plus, RotateCcw, Shield, ShieldAlert, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -127,7 +128,14 @@ export function ClaudeGuardrailsWorkbench() {
                 ))}
               </div>
               <div className="flex gap-2">
-                <Input value={draftRule} onChange={(e) => setDraftRule(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addRule() } }} placeholder={BUCKET_HINT[activeBucket]} aria-label={`Add ${activeBucket} rule`} className="h-8.5 flex-1 font-mono text-xs" />
+                <Input
+                  value={draftRule}
+                  onChange={(e) => setDraftRule(e.target.value)}
+                  onKeyDown={onEnterSubmit(addRule)}
+                  placeholder={BUCKET_HINT[activeBucket]}
+                  aria-label={`Add ${activeBucket} rule`}
+                  className="h-8.5 flex-1 font-mono text-xs"
+                />
                 <Button type="button" variant="outline" size="sm" className="min-h-8.5 px-2.5 text-xs" onClick={addRule}><Plus className="size-3.5" aria-hidden="true" />Add</Button>
               </div>
             </ToolAdvancedDisclosure>

@@ -210,12 +210,17 @@ export function buildCommunityMentionExtension(opts: {
       // not enough: TipTap would still start the suggestion lifecycle and
       // capture keys for an empty popup in DMs.
       allow: ({ editor }) => eligible(editor),
-      shouldShow: ({ transaction }) => Boolean(popupRef.current.command) || transaction.docChanged || transaction.selectionSet,
+      shouldShow: ({ editor, transaction }) => {
+        if (popupRef.current.command) return true
+        if (editor.view?.composing) return false
+        return transaction.docChanged || transaction.selectionSet
+      },
       items: ({ query, editor }: { query: string; editor: Editor }) => {
         // Defense-in-depth for an already-scheduled items callback during a
         // channel -> DM transition. A DM must not update query state or start
         // a remote member search even if TipTap invokes this stale callback.
         if (!eligible(editor)) return []
+        if (editor.view?.composing) return popupRef.current.items
         if (queryRef) queryRef.current = query
         onSearchMembersRef?.current?.(query)
         return rankMentionItems(membersRef.current, contextRef.current, query)

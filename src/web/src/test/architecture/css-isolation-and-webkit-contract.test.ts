@@ -22,7 +22,7 @@ const UNLAYERED_IMPORTANT_RATCHET: Readonly<Record<string, number>> = {
   "app/brand-visual/brand-visual.module.css": 5,
   "app/community-globals.css": 24,
   "app/contact/contact.module.css": 2,
-  "app/globals.css": 16,
+  "app/globals.css": 15,
   "app/pricing/pricing.module.css": 3,
   "components/brand/blog-reading.css": 4,
   "components/brand/shipmas.module.css": 57,

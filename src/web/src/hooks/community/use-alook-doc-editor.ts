@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { useEditor, type Editor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import {
@@ -212,6 +213,7 @@ export function useAlookDocEditor({
   const [linkDraftOpen, setLinkDraftOpen] = useState(false)
   const [linkDraftUrl, setLinkDraftUrl] = useState("")
   const dirtyReportedRef = useRef(false)
+  const dirtyDuringCompositionRef = useRef(false)
 
   const initialContent = useMemo<DocNode>(() => {
     if (initialDoc) {
@@ -254,10 +256,8 @@ export function useAlookDocEditor({
     setSlashIndex(0)
   }, [])
 
-  const editor = useEditor({
-    immediatelyRender: false,
-    injectCSS: false,
-    extensions: [
+  const extensions = useMemo(
+    () => [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },
         link: {
@@ -275,11 +275,41 @@ export function useAlookDocEditor({
       DocImage,
       DocPlaceholder,
     ],
-    content: initialContent,
-    editorProps: {
+    [],
+  )
+
+  const syncAfterDocEdit = useCallback((current: Editor) => {
+    if (!dirtyReportedRef.current) {
+      dirtyReportedRef.current = true
+      stateRef.current.onDirtyChange(true)
+    }
+    const nextSlash = detectSlashTrigger(current, articleRef.current)
+    setSlash(nextSlash)
+    setSlashIndex(0)
+  }, [articleRef])
+
+  const flushCompositionEdit = useCallback((current: Editor | null) => {
+    if (!dirtyDuringCompositionRef.current) return
+    dirtyDuringCompositionRef.current = false
+    if (current && !current.isDestroyed) syncAfterDocEdit(current)
+  }, [syncAfterDocEdit])
+
+  const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
+    () => ({
       attributes: {
         "aria-label": "Document body",
         spellcheck: "true",
+      },
+      handleDOMEvents: {
+        keydown: (view, event) => Boolean(isImeConfirming(event) || view.composing),
+        compositionstart: () => {
+          dirtyDuringCompositionRef.current = false
+          return false
+        },
+        compositionend: () => {
+          flushCompositionEdit(stateRef.current.editor)
+          return false
+        },
       },
       handleKeyDown: (_view, event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
@@ -316,17 +346,28 @@ export function useAlookDocEditor({
         }
         return false
       },
-    },
+    }),
+    [executeSlashItem, flushCompositionEdit],
+  )
+
+  const editor = useEditor({
+    immediatelyRender: false,
+    injectCSS: false,
+    extensions,
+    content: initialContent,
+    editorProps,
     onUpdate: ({ editor: current }) => {
-      if (!dirtyReportedRef.current) {
-        dirtyReportedRef.current = true
-        stateRef.current.onDirtyChange(true)
+      if (current.view?.composing) {
+        dirtyDuringCompositionRef.current = true
+        return
       }
-      const nextSlash = detectSlashTrigger(current, articleRef.current)
-      setSlash(nextSlash)
-      setSlashIndex(0)
+      syncAfterDocEdit(current)
+    },
+    onBlur: ({ editor: current }) => {
+      flushCompositionEdit(current)
     },
     onSelectionUpdate: ({ editor: current }) => {
+      if (current.view?.composing) return
       const nextSlash = detectSlashTrigger(current, articleRef.current)
       setSlash(nextSlash)
       if (!nextSlash) setSlashIndex(0)
@@ -360,7 +401,7 @@ export function useAlookDocEditor({
 
   useEffect(() => {
     if (!editor) return
-    editor.setEditable(!saving)
+    editor.setEditable(!saving, false)
   }, [editor, saving])
 
   const applyLink = useCallback(() => {

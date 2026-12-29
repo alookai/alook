@@ -1185,6 +1185,18 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/desktop-keepalive-listener-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/ime-keydown-contract.test.ts",
+      "prefixes": [
+        "src/web/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/web-sdk-transport-contract.test.ts",
       "prefixes": [
         "src/web/src/"

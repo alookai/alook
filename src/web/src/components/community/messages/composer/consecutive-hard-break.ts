@@ -1,6 +1,7 @@
 import { Selection } from "@tiptap/pm/state"
 import { canSplit } from "@tiptap/pm/transform"
 import type { EditorView } from "@tiptap/pm/view"
+import { isImeConfirming } from "@/lib/ime"
 
 /**
  * Keep blank lines semantically lossless while avoiding the consecutive
@@ -19,7 +20,7 @@ export function normalizeConsecutiveTerminalHardBreak(
   if (
     event.key !== "Enter"
     || !event.shiftKey
-    || event.isComposing
+    || isImeConfirming(event)
     || view.composing
     || event.metaKey
     || event.ctrlKey

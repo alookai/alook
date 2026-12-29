@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/react"
 import type { EditorView } from "@tiptap/pm/view"
+import { isImeConfirming } from "@/lib/ime"
 import {
   createSuggestionCaretRectResolver,
   type SuggestionCaretAnchorProps,
@@ -118,7 +119,7 @@ export function createSuggestionBridge<
         } as TPopupState)
       },
       onUpdate: (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
-        if (!eligible(props.editor) || !popupRef.current.command) return
+        if (!eligible(props.editor) || !popupRef.current.command || props.editor.view?.composing) return
         const query = props.query ?? ""
         if (queryRef) queryRef.current = query
         const nextItems = props.items ?? []
@@ -135,7 +136,7 @@ export function createSuggestionBridge<
       onKeyDown: ({ event, view }: { event: KeyboardEvent; view: EditorView }) => {
         const editor = editorRef.current
         if (!editor || !eligible(editor) || editor.view !== view) return false
-        if (event.isComposing || view?.composing) return false
+        if (isImeConfirming(event) || view?.composing) return false
         const cur = popupRef.current
         if (!cur.command) return false
         if (event.key === "Escape") {

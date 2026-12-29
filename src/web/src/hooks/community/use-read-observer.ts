@@ -6,6 +6,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCurrentUser } from "@/contexts/community/current-user"
+import { useConversationActivity } from "@/contexts/view-activity"
 import {
   confirmReadSurface,
   registerReadSurface,
@@ -119,6 +120,7 @@ export function useTimelineReadObserver({
 }) {
   const queryClient = useQueryClient()
   const currentUser = useCurrentUser()
+  const conversationActive = useConversationActivity()
   const source = useCommunityViewSource(`read-observer:${channelId}`, !!channelId)
   const protocol = useMemo(() => ({ scope: [queryClient, channelId, currentUser.id], store: createStore({ visibleIds: new Set<string>() as ReadonlySet<string>, ready: false, candidate: null as InboxReadCandidate | null, started: new Set<string>() as ReadonlySet<string>, settled: new Set<string>() as ReadonlySet<string> }) }), [queryClient, channelId, currentUser.id]).store
   const readLeaseRef = useRef<ReturnType<typeof registerReadSurface> | null>(null)
@@ -290,7 +292,7 @@ export function useTimelineReadObserver({
   }, [classifyCandidate])
 
   useEffect(() => {
-    if (!channelId) return
+    if (!channelId || !conversationActive) return
     if (typeof IntersectionObserver === "undefined") return
     const readLease = readLeaseRef.current
     const reservationLease = reservationLeaseRef.current
@@ -561,7 +563,16 @@ export function useTimelineReadObserver({
       sub.unsubscribe()
       detach?.()
     }
-  }, [channelId, currentUser.id, feedStatus, protocol, queryClient, scrollRootSource, snapshotStatus])
+  }, [
+    channelId,
+    conversationActive,
+    currentUser.id,
+    feedStatus,
+    protocol,
+    queryClient,
+    scrollRootSource,
+    snapshotStatus,
+  ])
 
   useEffect(() => {
     syncBindingsRef.current?.()

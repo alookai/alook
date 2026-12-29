@@ -5,6 +5,7 @@ import { registerNativeKeyboardSettle, useNativeKeyboard, useNativeKeyboardOpen,
 const originalAndroid = Object.getOwnPropertyDescriptor(window, "__alookNativeBridge")
 const original = Object.getOwnPropertyDescriptor(window, "webkit")
 const originalTauri = Object.getOwnPropertyDescriptor(window, "__TAURI__")
+const originalNativeRuntime = Object.getOwnPropertyDescriptor(window, "__ALOOK_NATIVE_RUNTIME__")
 afterEach(() => {
   vi.useRealTimers()
   document.documentElement.style.removeProperty("--alook-keyboard-progress")
@@ -21,12 +22,15 @@ afterEach(() => {
   else Reflect.deleteProperty(window, "webkit")
   if (originalTauri) Object.defineProperty(window, "__TAURI__", originalTauri)
   else Reflect.deleteProperty(window, "__TAURI__")
+  if (originalNativeRuntime) Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", originalNativeRuntime)
+  else Reflect.deleteProperty(window, "__ALOOK_NATIVE_RUNTIME__")
 })
 
 function snapshot(bottomInset = 0, viewportWidth = window.innerWidth) { return { bottomInset, viewportWidth } }
 
 function install(postMessage: (command: "snapshot") => Promise<unknown>) {
   Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+  Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", { configurable: true, value: { formFactor: "mobile" } })
   Object.defineProperty(window, "webkit", {
     configurable: true, value: { messageHandlers: { alookKeyboard: { postMessage } } },
   })
@@ -219,6 +223,7 @@ it("accepts animation before the initial snapshot and ignores its late reply", a
 
 it("reads Android's current atomic keyboard packet and applies the same overlap owner", async () => {
   Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+  Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", { configurable: true, value: { formFactor: "mobile" } })
   let next = snapshot(300, 1000)
   const query = vi.fn(() => next)
   Object.defineProperty(window, "__alookNativeBridge", { configurable: true, value: { getKeyboardSnapshot: query } })
@@ -299,6 +304,20 @@ it("gives native resize capability priority over an earlier legacy animation eve
   await act(async () => release({ resizesViewport: true }))
   expect(view.result.current).toBeNull()
   expect(document.documentElement.style.getPropertyValue("--alook-keyboard-bottom")).toBe("")
+})
+
+it("attaches 0 window listeners on Desktop Tauri where no native soft keyboard exists", () => {
+  Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+  Object.defineProperty(window, "__ALOOK_NATIVE_RUNTIME__", { configurable: true, value: { formFactor: "desktop" } })
+  const addSpy = vi.spyOn(window, "addEventListener")
+  try {
+    const view = renderHook(useNativeKeyboard)
+    expect(view.result.current).toBeNull()
+    expect(addSpy).not.toHaveBeenCalled()
+    view.unmount()
+  } finally {
+    addSpy.mockRestore()
+  }
 })
 
 it("ignores retired global AlookNative bridge objects", async () => {

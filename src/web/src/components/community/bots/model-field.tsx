@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useMemo } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   allowsCustomModelInput,
@@ -219,6 +220,7 @@ export function ModelField({
                     aria-label="Filter models"
                     onChange={(event) => setFilterQuery(event.target.value)}
                     onKeyDown={(event) => {
+                      if (isImeConfirming(event)) return
                       if (event.key === "Enter") {
                         const highlighted = event.currentTarget
                           .closest('[role="listbox"]')

@@ -1,6 +1,7 @@
 "use client"
 
 import { useId, useRef, useState } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { isReactiveOnlyAccountPool, resolveMachineAccountPoolId, type MachineAccountLoginFlow, type MachineAccountPoolId, type MachineAccountPoolState, type MachineAccountSummary } from "@alook/shared"
 import { ArrowDown, ArrowUp, Check, CircleAlert, Copy, ExternalLink, Loader2, Lock, MoreVertical, Pencil, Plus, RefreshCw, Trash2, X, XIcon } from "@/components/icons/lucide"
 import { toast } from "sonner"
@@ -322,7 +323,7 @@ export function MachineRuntimeAccountsSection({
                       autoFocus value={renameDraft} maxLength={64} aria-label="Account name" className="h-11 min-w-0 flex-1 text-sm sm:h-8"
                       onChange={(e) => setRenameDraft(e.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key !== "Escape") return
+                        if (event.key !== "Escape" || isImeConfirming(event)) return
                         event.stopPropagation()
                         event.nativeEvent.stopImmediatePropagation()
                         exitRename()

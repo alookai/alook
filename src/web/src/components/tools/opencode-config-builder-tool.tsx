@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { onEnterSubmit } from "@/lib/ime"
 import { ArrowRight, Check, Code2Icon, Copy, Plus, RotateCcw, Shield, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -132,7 +133,14 @@ export function OpenCodeConfigBuilderWorkbench() {
                     <SelectTrigger size="sm" aria-label="New MCP server type" className="w-full font-mono text-xs data-[size=sm]:h-8 sm:col-span-3"><SelectValue /></SelectTrigger>
                     <SelectContent><SelectItem value="local" className="font-mono text-xs">local</SelectItem><SelectItem value="remote" className="font-mono text-xs">remote</SelectItem></SelectContent>
                   </Select>
-                  <Input value={newMcp.target} onChange={(e) => setNewMcp((m) => ({ ...m, target: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addMcp() } }} placeholder={newMcp.type === "local" ? "npx -y @pkg/mcp" : "https://mcp.host/mcp"} aria-label="MCP command or URL" className="h-8 font-mono text-xs sm:col-span-4" />
+                  <Input
+                    value={newMcp.target}
+                    onChange={(e) => setNewMcp((m) => ({ ...m, target: e.target.value }))}
+                    onKeyDown={onEnterSubmit(addMcp)}
+                    placeholder={newMcp.type === "local" ? "npx -y @pkg/mcp" : "https://mcp.host/mcp"}
+                    aria-label="MCP command or URL"
+                    className="h-8 font-mono text-xs sm:col-span-4"
+                  />
                   <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs sm:col-span-2" onClick={addMcp}><Plus className="size-3.5" aria-hidden="true" />Add</Button>
                 </div>
               </div>

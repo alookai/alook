@@ -36,6 +36,37 @@ import { runInboxPopoverProbes } from './inbox-popover-probe.mjs'
 
 export { runInboxPopoverProbes }
 
+export function evaluateCjkImeProbeResult(imeCheck, expectedText) {
+  const hazards = []
+  if (!imeCheck || !imeCheck.present) {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-editor-missing',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason: 'Composer .ProseMirror editor was missing during CJK IME probe',
+    })
+    return hazards
+  }
+  if (imeCheck.text !== expectedText) {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-text-integrity',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason:
+        `CJK IME commit corrupted text (got ${imeCheck.text.length} chars, expected ${expectedText.length})`,
+    })
+  }
+  if (imeCheck.supportsAutospace && imeCheck.textAutospace !== 'no-autospace') {
+    hazards.push({
+      ruleId: 'runtime-cjk-ime-autospace-enabled',
+      severity: 'error',
+      scenario: 'composer_cjk_ime',
+      reason: `.ProseMirror text-autospace is "${imeCheck.textAutospace || 'unset'}" (expected "no-autospace")`,
+    })
+  }
+  return hazards
+}
+
 export {
   analyzeColdChannelSwitchFloor,
   analyzeComposerAutocompleteFloor,
@@ -306,6 +337,92 @@ export async function runChannelInteractionProbes({
       })
       analysis.autocompleteFloor = autocompleteFloor
       analysis.hazards.push(...autocompleteFloor.hazards)
+      scenarioTraces.push(analysis)
+    }
+  }
+
+  {
+    const editor = page.locator('[data-testid="community-composer-input"]').first()
+    if (!(await editor.count())) {
+      scenarioTraces.push({
+        scenario: 'composer_cjk_ime',
+        metrics: {
+          totalDomNodes: 0,
+          recalcCount: 0,
+          recalcTotalMs: 0,
+          recalcMaxElements: 0,
+          layoutCount: 0,
+          layoutTotalMs: 0,
+          layoutMaxDirtyObjects: 0,
+          layoutMaxTotalObjects: 0,
+          forcedReflowSites: 0,
+          forcedLayoutTotalMs: 0,
+          timerFireCount: 0,
+          loafCount: 0,
+          maxLoafMs: 0,
+          clsScore: 0,
+        },
+        loafs: [],
+        forcedReflowDiagnostics: [],
+        hazards: evaluateCjkImeProbeResult(null, ''),
+      })
+    } else {
+      const selectAllKey = process.platform === 'darwin' ? 'Meta+A' : 'Control+A'
+      const clearComposer = async () => {
+        await editor.click()
+        await page.keyboard.press(selectAllKey).catch(() => {})
+        await page.keyboard.press('Backspace').catch(() => {})
+        await page.waitForTimeout(160)
+        await settleFrames(page, 2)
+      }
+      const cjkWords = [
+        { pinyin: ['j', 'ji', 'jin', 'jintian'], commit: '\u4eca\u5929' },
+        { pinyin: ['z', 'zh', 'zho', 'zhongwen'], commit: '\u4e2d\u6587' },
+        { pinyin: ['s', 'sh', 'shu', 'shurufa'], commit: '\u8f93\u5165\u6cd5' },
+        { pinyin: ['z', 'za', 'zai'], commit: '\u5728' },
+        { pinyin: ['z', 'zh', 'zhuo', 'zhuomian'], commit: '\u684c\u9762' },
+        { pinyin: ['d', 'du', 'duan'], commit: '\u7aef' },
+        { pinyin: ['f', 'fe', 'fei', 'feichang'], commit: '\u975e\u5e38' },
+        { pinyin: ['l', 'li', 'liu', 'liuchang'], commit: '\u6d41\u7545' },
+      ]
+      await clearComposer()
+      await editor.click()
+      const { analysis } = await withCdpTraceFn(
+        cdp,
+        page,
+        'composer_cjk_ime',
+        async () => {
+          for (const word of cjkWords) {
+            for (const step of word.pinyin) {
+              await cdp.send('Input.imeSetComposition', {
+                text: step,
+                selectionStart: step.length,
+                selectionEnd: step.length,
+              })
+            }
+            await cdp.send('Input.insertText', { text: word.commit })
+          }
+          await page.waitForTimeout(160)
+          await settleFrames(page, 2)
+        },
+        { beforeRetry: clearComposer },
+      )
+      const imeCheck = await page.evaluate(() => {
+        const pm = document.querySelector('[data-testid="community-composer-input"] .ProseMirror')
+        if (!pm) return { present: false, text: '', textAutospace: '', supportsAutospace: false, fontSans: '' }
+        const cs = getComputedStyle(pm)
+        return {
+          present: true,
+          text: pm.textContent ?? '',
+          textAutospace: cs.getPropertyValue('text-autospace').trim(),
+          supportsAutospace: typeof CSS !== 'undefined' && CSS.supports('text-autospace', 'no-autospace'),
+          fontSans: getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim(),
+        }
+      })
+      const expectedText = cjkWords.map(w => w.commit).join('')
+      analysis.hazards.push(...evaluateCjkImeProbeResult(imeCheck, expectedText))
+      if (imeCheck.present) coveredSurfaces.add('composer_cjk_ime')
+      await clearComposer()
       scenarioTraces.push(analysis)
     }
   }

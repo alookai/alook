@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState, type ReactNode } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import {
   DECISION_CARD_OTHER_TEXT_MAX_LENGTH,
   formatDecisionCardAnswerMessage,
@@ -413,7 +414,7 @@ export function DecisionCard({
   ) => {
     if (
       event.key !== "Enter"
-      || event.nativeEvent.isComposing
+      || isImeConfirming(event)
       || event.shiftKey
       || event.altKey
       || event.ctrlKey

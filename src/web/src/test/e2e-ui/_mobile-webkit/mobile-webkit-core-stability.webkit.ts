@@ -578,4 +578,115 @@ test.describe("Mobile WebKit real touch core stability", () => {
     expect(trackers.serverErrors).toEqual([])
     expect(trackers.consoleErrors).toEqual([])
   })
+
+  test("desktop WebKit CJK IME composition preserves text, blocks premature Enter send, disables autospace", async ({
+    caseActors,
+  }) => {
+    const actors = await caseActors(["alice"])
+    const serverId = await actors.seed.seedServer("alice", `WebKit IME ${Date.now()}`)
+    const channelId = await actors.seed.seedChannel("alice", serverId, "ime-check")
+
+    const { page } = await actors.asUser("alice", {
+      viewport: { width: 1280, height: 840 },
+      hasTouch: false,
+      isMobile: false,
+    })
+    const trackers = attachStabilityTrackers(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const editable = composerEditable(page)
+    await expect(editable).toBeVisible()
+    await editable.click()
+
+    const styles = await editable.evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return {
+        fontSans: getComputedStyle(document.documentElement).getPropertyValue("--font-sans").trim(),
+        textAutospace: cs.getPropertyValue("text-autospace").trim(),
+        supportsAutospace: typeof CSS !== "undefined" && CSS.supports("text-autospace", "no-autospace"),
+      }
+    })
+    expect(styles.fontSans).toContain("PingFang SC")
+    if (styles.supportsAutospace) {
+      expect(styles.textAutospace).toBe("no-autospace")
+    }
+
+    let postCount = 0
+    page.on("request", (req) => {
+      if (
+        req.method() === "POST"
+        && new URL(req.url()).pathname === `/api/community/channels/${channelId}/messages`
+      ) {
+        postCount += 1
+      }
+    })
+
+    const committed = "\u4f60\u597d\u4e16\u754c"
+    // Simulate CJK IME compositionstart -> pinyin update -> Enter (isComposing,
+    // keyCode 229, key "Process") and Escape during composition -> commit.
+    await editable.evaluate((el) => {
+      el.focus()
+      el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, cancelable: true, data: "" }))
+      el.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: "nihao" }))
+      const composingEnter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(composingEnter, "isComposing", { value: true })
+      el.dispatchEvent(composingEnter)
+
+      const keyCode229Enter = new KeyboardEvent("keydown", {
+        key: "Enter",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(keyCode229Enter, "keyCode", { value: 229 })
+      el.dispatchEvent(keyCode229Enter)
+
+      const processKey = new KeyboardEvent("keydown", {
+        key: "Process",
+        code: "Enter",
+        bubbles: true,
+        cancelable: true,
+      })
+      el.dispatchEvent(processKey)
+
+      const composingEscape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      })
+      Object.defineProperty(composingEscape, "keyCode", { value: 229 })
+      el.dispatchEvent(composingEscape)
+    })
+    await page.keyboard.insertText(committed)
+    await editable.evaluate((el, text) => {
+      el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: text }))
+    }, committed)
+
+    await page.waitForTimeout(160)
+    expect(postCount).toBe(0)
+    await expect(editable).toContainText(committed)
+
+    // Non-composing Enter after compositionend sends cleanly with zero dropped characters.
+    const sendPromise = page.waitForResponse((res) => (
+      res.request().method() === "POST"
+      && new URL(res.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    await page.keyboard.press("Enter")
+    const sendResponse = await sendPromise
+    expect(sendResponse.ok()).toBe(true)
+    const posted = (await sendResponse.json()) as { message: { id: string } }
+    await expect(page.getByTestId(tid.message(posted.message.id)).getByText(committed)).toBeVisible()
+
+    await expectNoErrorOverlays(page)
+    expect(trackers.pageErrors).toEqual([])
+    expect(trackers.serverErrors).toEqual([])
+    expect(trackers.consoleErrors).toEqual([])
+  })
 })

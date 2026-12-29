@@ -21,8 +21,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { hasFailedForumTitleDraftWrite, readForumTitleDraft, writeForumTitleDraft } from "@/lib/community/forum-title-draft"
-import { onEnterSubmit } from "@/lib/ime"
+import {
+  flushForumTitleDraft,
+  hasFailedForumTitleDraftWrite,
+  readForumTitleDraft,
+  scheduleForumTitleDraftWrite,
+  writeForumTitleDraft,
+} from "@/lib/community/forum-title-draft"
+import { isImeConfirming, onEnterSubmit } from "@/lib/ime"
 import { toastApiError } from "@/lib/api/client"
 import { MAX_CHANNEL_NAME_LENGTH, type MentionType } from "@alook/shared"
 import {
@@ -103,9 +109,14 @@ export function CreateForumThread({
   onCreatePost: (post: NewForumThread) => Promise<void>
 }) {
   const [title, setTitleState] = useState(() => readForumTitleDraft(forumChannelId))
-  const setTitle = useCallback((next: string) => {
+  const titleComposingRef = useRef(false)
+  const setTitle = useCallback((next: string, immediate = false) => {
     setTitleState(next)
-    writeForumTitleDraft(forumChannelId, next)
+    if (immediate) {
+      writeForumTitleDraft(forumChannelId, next)
+    } else if (!titleComposingRef.current) {
+      scheduleForumTitleDraftWrite(forumChannelId, next)
+    }
   }, [forumChannelId, setTitleState])
   const [bodyHasContent, setBodyHasContent] = useAtom(useCreateAtom(false))
   const client = useQueryClient()
@@ -119,12 +130,15 @@ export function CreateForumThread({
   const clearUploadReceipts = useCallback(() => {
     for (const mutation of client.getMutationCache().findAll({ mutationKey: ["community", "file-upload"], predicate: (mutation) => (mutation.state.variables as UploadFileArgs | undefined)?.receiptScope === scopeId })) client.getMutationCache().remove(mutation)
   }, [client, scopeId])
-  useEffect(() => () => clearUploadReceipts(), [clearUploadReceipts])
+  useEffect(() => () => {
+    clearUploadReceipts()
+    flushForumTitleDraft(forumChannelId)
+  }, [clearUploadReceipts, forumChannelId])
   const resetAfterSubmit = useCallback(() => {
     clearUploadReceipts()
     nonce.setState(() => ({ value: crypto.randomUUID() }))
     bodyComposerRef.current?.resetAfterSubmit()
-    setTitle("")
+    setTitle("", true)
   }, [clearUploadReceipts, nonce, setTitle])
   const command = useMutation({ mutationKey: key, gcTime: 0,
     mutationFn: async ({ markdown, title, attachments, mentionType, nonce, original }: { markdown: string; title: string; attachments: SendAttachment[]; mentionType?: MentionType; nonce: string; original: ReturnType<typeof source.capture> }) => {
@@ -198,7 +212,7 @@ export function CreateForumThread({
         role="region"
         aria-label="Create post"
         onKeyDown={(e) => {
-          if (e.key === "Escape" && !e.defaultPrevented) {
+          if (e.key === "Escape" && !e.defaultPrevented && !isImeConfirming(e)) {
             e.stopPropagation()
             onCancelGuarded()
           }
@@ -208,6 +222,19 @@ export function CreateForumThread({
         <div className="flex items-center gap-2 px-2">
           <Input variant="frameless"
             value={title}
+            onCompositionStart={() => { titleComposingRef.current = true }}
+            onCompositionEnd={(e) => {
+              titleComposingRef.current = false
+              scheduleForumTitleDraftWrite(forumChannelId, e.currentTarget.value)
+            }}
+            onBlur={(e) => {
+              if (titleComposingRef.current) {
+                titleComposingRef.current = false
+                writeForumTitleDraft(forumChannelId, e.currentTarget.value)
+              } else {
+                flushForumTitleDraft(forumChannelId)
+              }
+            }}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
             placeholder="New post"

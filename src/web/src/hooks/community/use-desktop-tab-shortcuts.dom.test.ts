@@ -51,9 +51,10 @@ describe("useDesktopTabShortcuts", () => {
 
     // Repeat on Ctrl+W ignored.
     fireEvent.keyDown(window, { key: "w", ctrlKey: true, repeat: true })
-    // IME composition ignored.
+    // IME composition ignored (isComposing, Process, and legacy WebKit keyCode 229).
     fireEvent.keyDown(window, { key: "t", ctrlKey: true, isComposing: true })
     fireEvent.keyDown(window, { key: "Process", ctrlKey: true })
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true, keyCode: 229 })
     expect(handlers.onNewTab).not.toHaveBeenCalled()
     expect(handlers.onCloseTab).not.toHaveBeenCalled()
 

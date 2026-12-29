@@ -58,9 +58,10 @@ import { createComposerFilePickerKeyboard } from "./composer-file-picker-keyboar
 type ComposerDocState = {
   bareEmpty: boolean
   sendable: boolean
+  showPlaceholder: boolean
 }
 
-function readDocState(editor: Editor): ComposerDocState {
+function readDocState(editor: Editor): { bareEmpty: boolean; sendable: boolean } {
   const doc = editor.state.doc
   return {
     bareEmpty: isVisuallyBareEmpty(doc),
@@ -108,10 +109,15 @@ export function useComposerController(
   const draftKey = registry && requestedDraftKey ? `${registry.accountId}:${requestedDraftKey}` : undefined
   const isForumThreadBody = mode === "forumThreadBody"
   const hoverCapable = useHoverCapable()
-  const docStateAtom = useCreateAtom<ComposerDocState>({ bareEmpty: true, sendable: false })
+  const isComposingRef = useRef(false)
+  const dirtyDuringCompositionRef = useRef(false)
+  const refreshBackOwnerRef = useRef<(() => void) | undefined>(undefined)
+  const docStateAtom = useCreateAtom<ComposerDocState>({
+    bareEmpty: true,
+    sendable: false,
+    showPlaceholder: true,
+  })
   const [docState] = useAtom(docStateAtom)
-  const isComposingAtom = useCreateAtom(false)
-  const [isComposing] = useAtom(isComposingAtom)
   const sendInFlightAtom = useCreateAtom(false)
   const [sendInFlight] = useAtom(sendInFlightAtom)
   const sendInFlightRef = useRef(false)
@@ -194,12 +200,34 @@ export function useComposerController(
     }
   }, [])
 
-  const syncDocState = useCallback((target: Editor, override?: ComposerDocState) => {
-    const next = override ?? readDocState(target)
+  const syncDocState = useCallback(
+    (target: Editor, override?: { bareEmpty: boolean; sendable: boolean }) => {
+      const raw = override ?? readDocState(target)
+      const next: ComposerDocState = {
+        ...raw,
+        showPlaceholder: raw.bareEmpty && !isComposingRef.current,
+      }
+      const current = docStateAtom.get()
+      if (
+        current.bareEmpty === next.bareEmpty
+        && current.sendable === next.sendable
+        && current.showPlaceholder === next.showPlaceholder
+      ) return
+      docStateAtom.set(next)
+      if (!next.bareEmpty || next.sendable) notifyAutoReloadBlockerChanged()
+    },
+    [docStateAtom],
+  )
+
+  const setComposing = useCallback((next: boolean) => {
+    if (isComposingRef.current === next) return
+    isComposingRef.current = next
+    refreshBackOwnerRef.current?.()
     const current = docStateAtom.get()
-    if (current.bareEmpty === next.bareEmpty && current.sendable === next.sendable) return
-    docStateAtom.set(next)
-    if (!next.bareEmpty || next.sendable) notifyAutoReloadBlockerChanged()
+    const nextShowPlaceholder = current.bareEmpty && !next
+    if (current.showPlaceholder !== nextShowPlaceholder) {
+      docStateAtom.set({ ...current, showPlaceholder: nextShowPlaceholder })
+    }
   }, [docStateAtom])
 
   const sendRef = useRef<() => void>(() => {})
@@ -219,7 +247,7 @@ export function useComposerController(
     editorRef,
     canSuggest,
     scope,
-    isComposing,
+    isComposingRef,
     members,
     context,
     mentionCandidates,
@@ -227,7 +255,10 @@ export function useComposerController(
     channelRefCandidateSource,
     onChannelRefIntent,
   })
-  const { resetPopups, bindEditor } = suggestions
+  const { resetPopups, bindEditor, refreshBackOwner } = suggestions
+  useLayoutEffect(() => {
+    refreshBackOwnerRef.current = refreshBackOwner
+  }, [refreshBackOwner])
   useLayoutEffect(() => {
     protocol.setState((state) => ({
       ...state,
@@ -248,13 +279,34 @@ export function useComposerController(
     }, 3_000)
   }, [protocol])
 
-  const emitDirtyTransition = useCallback((targetEditor: Editor | null) => {
+  const emitDirtyTransition = useCallback((targetEditor: Editor | null, sendableOverride?: boolean) => {
     if (!targetEditor) return
-    const next = hasSendableContent(targetEditor.state.doc) || latestRef.current.pendingFiles.length > 0
+    const sendable = sendableOverride ?? hasSendableContent(targetEditor.state.doc)
+    const next = sendable || latestRef.current.pendingFiles.length > 0
     if (next === protocol.get().previousHasContent) return
     protocol.setState((state) => ({ ...state, previousHasContent: next }))
     latestRef.current.onDirty?.(next)
   }, [protocol])
+
+  const syncCommittedDraft = useCallback((target: Editor, sendable: boolean) => {
+    emitDirtyTransition(target, sendable)
+    latestRef.current.onDraftChange?.()
+    const key = protocol.get().draftKey
+    if (key && !latestRef.current.isForumThreadBody) {
+      scheduleComposerDraftWrite(key, sendable ? target.getJSON() : null)
+    }
+  }, [emitDirtyTransition, protocol])
+
+  const flushPendingComposition = useCallback((target: Editor | null, alwaysSyncDoc = false) => {
+    const hadUpdate = dirtyDuringCompositionRef.current
+    dirtyDuringCompositionRef.current = false
+    if ((!hadUpdate && !alwaysSyncDoc) || !target || target.isDestroyed) return
+    const nextState = readDocState(target)
+    syncDocState(target, nextState)
+    if (hadUpdate && !protocol.get().suppress) {
+      syncCommittedDraft(target, nextState.sendable)
+    }
+  }, [protocol, syncCommittedDraft, syncDocState])
 
   const domKeyDownGuard = useMemo(() => createComposerDomKeyDownGuard(), [])
   const extensions = useMemo(
@@ -288,20 +340,21 @@ export function useComposerController(
         }),
       handleDOMEvents: {
         compositionstart: () => {
-          isComposingAtom.set(true)
+          dirtyDuringCompositionRef.current = false
+          setComposing(true)
           domKeyDownGuard.onCompositionStart()
           return false
         },
         compositionend: () => {
-          isComposingAtom.set(false)
-          if (editorRef.current) syncDocState(editorRef.current)
+          setComposing(false)
           domKeyDownGuard.onCompositionEnd()
+          flushPendingComposition(editorRef.current, true)
           return false
         },
         focusout: (view, event) => {
           const nextTarget = event.relatedTarget
           if (!(nextTarget instanceof Node) || !view.dom.contains(nextTarget)) {
-            isComposingAtom.set(false)
+            setComposing(false)
           }
           return false
         },
@@ -354,11 +407,11 @@ export function useComposerController(
     }),
     [
       domKeyDownGuard,
-      isComposingAtom,
+      flushPendingComposition,
       protocol,
+      setComposing,
       suggestions.channelRefPopupRef,
       suggestions.mentionPopupRef,
-      syncDocState,
     ],
   )
   const editor = useEditor({
@@ -371,25 +424,27 @@ export function useComposerController(
       syncDocState(createdEditor)
     },
     onUpdate: ({ editor: updatedEditor }) => {
+      if (updatedEditor.view?.composing || isComposingRef.current) {
+        dirtyDuringCompositionRef.current = true
+        const current = docStateAtom.get()
+        if (current.showPlaceholder) {
+          docStateAtom.set({ ...current, showPlaceholder: false })
+        }
+        if (!protocol.get().suppress) fireTyping()
+        return
+      }
       const nextState = readDocState(updatedEditor)
       syncDocState(updatedEditor, nextState)
       if (protocol.get().suppress) return
       fireTyping()
-      emitDirtyTransition(updatedEditor)
-      latestRef.current.onDraftChange?.()
-      const key = protocol.get().draftKey
-      if (key && !latestRef.current.isForumThreadBody) {
-        scheduleComposerDraftWrite(
-          key,
-          nextState.sendable ? updatedEditor.getJSON() : null,
-        )
-      }
+      syncCommittedDraft(updatedEditor, nextState.sendable)
     },
     onFocus: () => {
       notifyAutoReloadBlockerChanged()
     },
     onBlur: ({ editor: blurredEditor }) => {
-      isComposingAtom.set(false)
+      setComposing(false)
+      flushPendingComposition(blurredEditor)
       resetPopups(blurredEditor)
       const key = protocol.get().draftKey
       if (key && !latestRef.current.isForumThreadBody) flushComposerDraft(key)
@@ -400,7 +455,8 @@ export function useComposerController(
     protocol.setState((state) => ({ ...state, active }))
     if (!active) {
       clearTypingTimer()
-      isComposingAtom.set(false)
+      setComposing(false)
+      flushPendingComposition(editor)
       if (editor?.isFocused) {
         editor.commands.blur()
       }
@@ -411,19 +467,28 @@ export function useComposerController(
     const onDestroy = () => {
       if (editorRef.current !== editor) return
       clearTypingTimer()
-      isComposingAtom.set(false)
+      setComposing(false)
       protocol.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
       resetPopups(editor, false)
     }
     editor?.on("destroy", onDestroy)
     return () => {
       clearTypingTimer()
-      isComposingAtom.set(false)
+      setComposing(false)
       protocol.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
       editor?.off("destroy", onDestroy)
       resetPopups(editor)
     }
-  }, [active, clearTypingTimer, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
+  }, [
+    active,
+    clearTypingTimer,
+    editor,
+    flushPendingComposition,
+    isForumThreadBody,
+    protocol,
+    resetPopups,
+    setComposing,
+  ])
   useEffect(() => {
     const currentEditable = editor?.options?.editable ?? editor?.isEditable
     if (!editor || currentEditable === active) return
@@ -468,7 +533,7 @@ export function useComposerController(
     if (hasContent && (currentEditor.isFocused || !persistedChannelDraft)) return true
     if (latestRef.current.replyingTo) return true
     if (latestRef.current.readPendingFiles().length > 0) return true
-    if (sendInFlightRef.current || isComposingAtom.get()) return true
+    if (sendInFlightRef.current || isComposingRef.current) return true
     return false
   })
   useLayoutEffect(() => {
@@ -605,7 +670,8 @@ export function useComposerController(
         if (accepted) clearTypingTimer()
         protocol.setState((state) => ({ ...state, suppress: accepted }))
         try { targetEditor.commands.clearContent() } finally { protocol.setState((state) => ({ ...state, suppress: false })) }
-        isComposingAtom.set(false)
+        dirtyDuringCompositionRef.current = false
+        setComposing(false)
         syncDocState(targetEditor, { bareEmpty: true, sendable: false })
         const activeDraftKey = protocol.get().draftKey
         if (activeDraftKey) clearComposerDraft(activeDraftKey)
@@ -619,7 +685,7 @@ export function useComposerController(
         sendInFlightAtom.set(false)
       }
     })()
-  }, [clearTypingTimer, editor, isComposingAtom, pickerKeyboard, protocol, resetPopups, sendInFlightAtom, syncDocState])
+  }, [clearTypingTimer, editor, pickerKeyboard, protocol, resetPopups, sendInFlightAtom, setComposing, syncDocState])
 
   useLayoutEffect(() => {
     sendRef.current = send
@@ -674,7 +740,8 @@ export function useComposerController(
       suppressSuggestions(() => {
         editor.commands.clearContent()
       })
-      isComposingAtom.set(false)
+      dirtyDuringCompositionRef.current = false
+      setComposing(false)
       syncDocState(editor, { bareEmpty: true, sendable: false })
       const activeDraftKey = protocol.get().draftKey
       if (activeDraftKey) clearComposerDraft(activeDraftKey)
@@ -709,8 +776,18 @@ export function useComposerController(
       input.click()
     },
   }), [
-    clearPendingFiles, clearTypingTimer, editor, emitDirtyTransition, fileInputRef,
-    isComposingAtom, pickerKeyboard, protocol, resetPopups, send, suppressSuggestions, syncDocState,
+    clearPendingFiles,
+    clearTypingTimer,
+    editor,
+    emitDirtyTransition,
+    fileInputRef,
+    pickerKeyboard,
+    protocol,
+    resetPopups,
+    send,
+    setComposing,
+    suppressSuggestions,
+    syncDocState,
   ])
 
   useEffect(() => {
@@ -769,7 +846,7 @@ export function useComposerController(
     fileInputRef,
     editor,
     placeholder: resolvedPlaceholder,
-    showPlaceholder: docState.bareEmpty && !isComposing,
+    showPlaceholder: docState.showPlaceholder,
     hideAttach,
     showSend: !isForumThreadBody,
     preserveFocusOnSend,

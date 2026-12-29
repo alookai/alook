@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import { isImeConfirming } from "@/lib/ime"
 
 function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   const element = target instanceof HTMLElement
@@ -21,7 +22,7 @@ export function useInboxShortcut(enabled: boolean, onToggle: () => void): void {
   useEffect(() => {
     if (!enabled) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey) return
+      if (event.defaultPrevented || event.repeat || isImeConfirming(event) || event.altKey || event.shiftKey) return
       if (!(event.metaKey || event.ctrlKey)) return
       if (event.key.toLowerCase() !== "i") return
       if (isEditableKeyboardTarget(event.target)) return

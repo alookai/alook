@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { isImeConfirming } from "@/lib/ime"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
@@ -82,7 +83,7 @@ export function StatusEditor({
             onChange={(e) => setDraftText(e.target.value)}
             onBlur={commitText}
             onKeyDown={(e) => {
-              if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+              if (e.key !== "Enter" || isImeConfirming(e)) return
               commitText()
               setBoth(false)
             }}

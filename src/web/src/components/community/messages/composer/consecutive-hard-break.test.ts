@@ -130,8 +130,10 @@ describe("consecutive terminal hard breaks", () => {
 
   it.each([
     { key: "Escape" },
+    { key: "Process" },
     { shiftKey: false },
     { isComposing: true },
+    { keyCode: 229 },
     { metaKey: true },
     { ctrlKey: true },
     { altKey: true },

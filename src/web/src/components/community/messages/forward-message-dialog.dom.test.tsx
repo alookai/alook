@@ -430,4 +430,34 @@ describe("ForwardMessageDialog", () => {
       expect(onForwarded).toHaveBeenCalledWith(CHANNELS_BY_SERVER["srv-acme"]![3])
     })
   })
+
+  it("ignores Enter in remark input during IME composition (keyCode 229) and submits on clean Enter", async () => {
+    const onForwarded = vi.fn()
+    const view = render(
+      <ForwardMessageDialog
+        open
+        onOpenChange={vi.fn()}
+        sourceChannelId="ch-source"
+        messages={MESSAGES}
+        onForwarded={onForwarded}
+        previewData={{
+          quickPickTargets: [DMS[0]!],
+          dmTargets: DMS,
+          servers: SERVERS,
+          channelsByServer: CHANNELS_BY_SERVER,
+        }}
+      />,
+    )
+
+    fireEvent.click(view.getByTestId("forward-target-dm-claire"))
+    const remark = view.getByTestId(tid.forwardNoteInput)
+    fireEvent.change(remark, { target: { value: "FYI" } })
+    fireEvent.keyDown(remark, { key: "Enter", keyCode: 229 })
+    expect(onForwarded).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(remark, { key: "Enter" })
+    await waitFor(() => {
+      expect(onForwarded).toHaveBeenCalledWith(DMS[0])
+    })
+  })
 })

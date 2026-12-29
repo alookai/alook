@@ -52,4 +52,18 @@ describe("CreateServerDialog presentation", () => {
     expect(latinSpan.className).toContain("[-webkit-text-stroke:0.5px_currentColor]")
     expect(latinSpan.className).toContain("-translate-x-0.5")
   })
+
+  it("ignores Enter during IME composition (keyCode 229) and submits on clean Enter", () => {
+    const onCreateServer = vi.fn()
+    const onClose = vi.fn()
+    render(<CreateServerDialog onClose={onClose} onCreateServer={onCreateServer} />)
+    const input = screen.getByRole("textbox", { name: "Server name" })
+    fireEvent.change(input, { target: { value: "Design Lab" } })
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 })
+    expect(onCreateServer).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(onCreateServer).toHaveBeenCalledExactlyOnceWith("Design Lab", undefined)
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

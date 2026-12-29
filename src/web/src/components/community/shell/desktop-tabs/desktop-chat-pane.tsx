@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { PanelRight, PanelRightClose } from "lucide-react"
 import { toast } from "sonner"
 import { ClipboardCheck, Code2Icon, File, FileSpreadsheet, FileText, Globe, MessageSquare, MessagesSquare, Network, Presentation, X } from "@/components/icons/lucide"
@@ -385,8 +386,15 @@ export const DesktopChatPane = memo(function DesktopChatPane({
               split && cn(styles.paneSurface, "border-l border-border"))}
             onPaste={e => e.stopPropagation()}
             onKeyDown={e => {
-              if (e.key === "Escape" && !e.repeat && !e.defaultPrevented && !e.nativeEvent.isComposing && e.currentTarget.contains(e.target as Node)) {
-                e.stopPropagation(); if (current.current?.active) close(current.current.active)
+              if (
+                e.key === "Escape"
+                && !e.repeat
+                && !e.defaultPrevented
+                && !isImeConfirming(e)
+                && e.currentTarget.contains(e.target as Node)
+              ) {
+                e.stopPropagation()
+                if (current.current?.active) close(current.current.active)
               }
             }}>
             <DesktopPaneContext value={wide ? open : null}>

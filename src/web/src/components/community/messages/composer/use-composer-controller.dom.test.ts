@@ -122,6 +122,7 @@ type EditorOptions = {
     handlePaste: (_view: unknown, event: ClipboardEvent, slice?: unknown) => boolean
     clipboardTextParser: (text: string, context: never) => unknown
   }
+  onCreate?: (props: { editor: TestEditor }) => void
   onUpdate: (props: { editor: TestEditor }) => void
   onBlur: (props: { editor: TestEditor }) => void
 }
@@ -145,9 +146,13 @@ type TestEditor = {
     }
   }
   view: {
+    composing?: boolean
     dispatch: ReturnType<typeof vi.fn>
     dom: {
       setAttribute: ReturnType<typeof vi.fn>
+      getAttribute?: ReturnType<typeof vi.fn>
+      contains?: ReturnType<typeof vi.fn>
+      blur?: ReturnType<typeof vi.fn>
     }
   }
   setEditable: ReturnType<typeof vi.fn>
@@ -1709,6 +1714,183 @@ describe("useComposerController", () => {
       },
       { emitUpdate: false, errorOnInvalidContent: true },
     )
+    view.unmount()
+  })
+
+  it("triggers 0 renders and 0 draft writes during IME, flushing on compositionend/blur/deactivation", async () => {
+    const onRender = vi.fn()
+    const CountingHarness = forwardRef<ComposerHandle, ComposerProps>(function CountingHarness(props, ref) {
+      onRender()
+      controllerView = useComposerController(props, ref)
+      return null
+    })
+    CountingHarness.displayName = "CountingHarness"
+    const onDirty = vi.fn()
+    const onDraftChange = vi.fn()
+    let docEmpty = false
+    const getJSON = vi.fn(() => ({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "\u4f60\u597d" }] }],
+    }))
+    const mockEditor: TestEditor = {
+      state: {
+        tr: {},
+        selection: { from: 0, to: 0 },
+        doc: {
+          content: { size: 2 },
+          isEmpty: () => docEmpty,
+          textBetween: vi.fn(() => ""),
+        },
+      },
+      view: {
+        composing: false,
+        dispatch: vi.fn(),
+        dom: {
+          getAttribute: vi.fn(() => null),
+          setAttribute: vi.fn(),
+          contains: vi.fn(() => false),
+          blur: vi.fn(),
+        },
+      },
+      isDestroyed: false,
+      isFocused: true,
+      isEmpty: false,
+      options: { editable: true },
+      getText: vi.fn(() => ""),
+      getJSON,
+      on: vi.fn(),
+      off: vi.fn(),
+      setEditable: vi.fn(),
+      commands: {
+        focus: vi.fn(),
+        blur: vi.fn(),
+        clearContent: vi.fn(),
+        setContent: vi.fn(),
+        liftEmptyBlock: vi.fn(),
+        splitListItem: vi.fn(),
+        undoInputRule: vi.fn(),
+      },
+      chain: vi.fn(),
+    }
+    mocks.useEditor.mockImplementation((opts: EditorOptions) => {
+      editorOptions = opts
+      return mockEditor
+    })
+    const view = render(
+      createElement(
+        ConversationActivityContext.Provider,
+        { value: true },
+        createElement(CountingHarness, {
+          ...acceptedProps(vi.fn(() => true)),
+          draftKey: "channel/c-ime",
+          onDirty,
+          onDraftChange,
+        }),
+      ),
+    )
+    await act(async () => { editorOptions.onCreate?.({ editor: mockEditor }) })
+    const baselineRenders = onRender.mock.calls.length
+    getJSON.mockClear()
+    mocks.writeDraft.mockClear()
+    onDraftChange.mockClear()
+
+    // 10 consecutive composition rounds on non-empty draft -> 0 re-renders, 0 getJSON/draft writes during composition.
+    for (let round = 0; round < 10; round++) {
+      await act(async () => {
+        editorOptions.editorProps.handleDOMEvents.compositionstart()
+        mockEditor.view.composing = true
+        for (let key = 0; key < 5; key++) {
+          editorOptions.onUpdate({ editor: mockEditor })
+        }
+      })
+      expect(onRender).toHaveBeenCalledTimes(baselineRenders)
+      expect(getJSON).not.toHaveBeenCalled()
+      expect(mocks.writeDraft).not.toHaveBeenCalled()
+      expect(onDraftChange).not.toHaveBeenCalled()
+
+      await act(async () => {
+        mockEditor.view.composing = false
+        editorOptions.editorProps.handleDOMEvents.compositionend()
+      })
+      expect(onRender).toHaveBeenCalledTimes(baselineRenders)
+      expect(getJSON).toHaveBeenCalledTimes(1)
+      expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+      expect(onDraftChange).toHaveBeenCalledTimes(1)
+      getJSON.mockClear()
+      mocks.writeDraft.mockClear()
+      onDraftChange.mockClear()
+    }
+
+    // Abrupt blur mid-composition flushes pending draft cleanly with zero loss.
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      editorOptions.onUpdate({ editor: mockEditor })
+      mockEditor.view.composing = false
+      editorOptions.onBlur?.({ editor: mockEditor })
+    })
+    expect(getJSON).toHaveBeenCalledTimes(1)
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+
+    // Keep-alive deactivation (active: false) mid-composition flushes pending draft with zero loss.
+    getJSON.mockClear()
+    mocks.writeDraft.mockClear()
+    onDraftChange.mockClear()
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      editorOptions.onUpdate({ editor: mockEditor })
+    })
+    expect(getJSON).not.toHaveBeenCalled()
+    await act(async () => {
+      mockEditor.view.composing = false
+      view.rerender(
+        createElement(
+          ConversationActivityContext.Provider,
+          { value: false },
+          createElement(CountingHarness, {
+            ...acceptedProps(vi.fn(() => true)),
+            draftKey: "channel/c-ime",
+            onDirty,
+            onDraftChange,
+          }),
+        ),
+      )
+    })
+    expect(getJSON).toHaveBeenCalledTimes(1)
+    expect(mocks.writeDraft).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      view.rerender(
+        createElement(
+          ConversationActivityContext.Provider,
+          { value: true },
+          createElement(CountingHarness, {
+            ...acceptedProps(vi.fn(() => true)),
+            draftKey: "channel/c-ime",
+            onDirty,
+            onDraftChange,
+          }),
+        ),
+      )
+    })
+
+    // Empty composer: composition hides placeholder, commit updates sendable state cleanly.
+    docEmpty = true
+    await act(async () => { editorOptions.onUpdate({ editor: mockEditor }) })
+    expect(controllerView.showPlaceholder).toBe(true)
+    expect(controllerView.sendDisabled).toBe(true)
+    await act(async () => {
+      editorOptions.editorProps.handleDOMEvents.compositionstart()
+      mockEditor.view.composing = true
+      docEmpty = false
+      editorOptions.onUpdate({ editor: mockEditor })
+    })
+    expect(controllerView.showPlaceholder).toBe(false)
+    await act(async () => {
+      mockEditor.view.composing = false
+      editorOptions.editorProps.handleDOMEvents.compositionend()
+    })
+    expect(controllerView.sendDisabled).toBe(false)
     view.unmount()
   })
 })

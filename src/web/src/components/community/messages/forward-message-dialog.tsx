@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { Forward } from "lucide-react"
+import { isImeConfirming } from "@/lib/ime"
 import { PeoplePickerHeader } from "@/components/community/people-picker"
 import { Button } from "@/components/ui/button"
 import {
@@ -234,7 +235,7 @@ function ForwardMessageDialogView({
             aria-label="Optional note"
             className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey && selectedTarget?.canWrite) {
+              if (event.key === "Enter" && !event.shiftKey && !isImeConfirming(event) && selectedTarget?.canWrite) {
                 event.preventDefault()
                 void handleSubmit()
               }

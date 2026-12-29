@@ -83,7 +83,9 @@ export function AlookSlidesSheetSurface({
   const activeThemeCss = editing ? (useCustomTheme ? (doc?.themeCss ?? null) : null) : (doc?.themeCss ?? null)
   const isDirty = editing && doc !== null && (draftMarkdown !== doc.markdown || useCustomTheme !== Boolean(doc.themeCss))
   useDesktopPaneGuard(isDirty, saving || uploadingImg)
-  const embedded = Boolean(useDesktopPaneItem())
+  const paneItem = useDesktopPaneItem()
+  const embedded = Boolean(paneItem)
+  const paneActive = paneItem ? paneItem.active : true
   const SideTag = embedded ? "div" : "aside"
   const displayTitle = doc?.title ?? page?.title ?? "Slides"
   const assetBaseUrl = useMemo(() => {
@@ -110,7 +112,14 @@ export function AlookSlidesSheetSurface({
 
   const toggleGrid = useCallback(() => setShowGrid((v) => !v), [])
   const closeGrid = useCallback(() => setShowGrid(false), [])
-  useSlideKeyboardNav({ enabled: open, showGrid, onNext: goNext, onPrev: goPrev, onToggleGrid: toggleGrid, onCloseGrid: closeGrid })
+  useSlideKeyboardNav({
+    enabled: open && paneActive,
+    showGrid,
+    onNext: goNext,
+    onPrev: goPrev,
+    onToggleGrid: toggleGrid,
+    onCloseGrid: closeGrid,
+  })
 
   const handleEnterEdit = useCallback(() => {
     if (!doc?.canEdit) return

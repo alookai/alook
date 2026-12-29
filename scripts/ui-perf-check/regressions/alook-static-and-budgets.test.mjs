@@ -27,6 +27,7 @@ import {
   analyzeComposerAutocompleteFloor,
   analyzeInboxToggleFloor,
   analyzeWarmSwitchFloor,
+  evaluateCjkImeProbeResult,
 } from '../probes/shell-and-channel-probes.mjs'
 import {
   analyzeInboxJumpFloor,
@@ -146,7 +147,7 @@ export function NewCard() {
 })
 
 test('Alook surface-inventory enforces community overlays, /c routes, and frozen ceilings', () => {
-  assert.equal(ALL_DECLARED_SURFACES.length, 27)
+  assert.equal(ALL_DECLARED_SURFACES.length, 28)
   assert.equal(LEGACY_BACKLOG_HARD_CEILING, 47)
   assert.equal(PRIMITIVE_WRAPPER_HARD_CEILING, 6)
   assert.equal(UNEXERCISED_OVERLAY_BACKLOG_HARD_CEILING, 16)
@@ -670,5 +671,31 @@ test('Alook CSS rules reject masked backdrop-filter blur and Inbox wall-clock fl
   assert.deepEqual(
     missingWallClockFloor.hazards.map(h => h.ruleId),
     ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
+  )
+})
+
+test('evaluateCjkImeProbeResult fails closed when editor is missing, text corrupts, or autospace is enabled', () => {
+  assert.deepEqual(
+    evaluateCjkImeProbeResult(null, '\u4f60\u597d').map(h => h.ruleId),
+    ['runtime-cjk-ime-editor-missing'],
+  )
+  assert.deepEqual(
+    evaluateCjkImeProbeResult({ present: false, text: '', textAutospace: '', supportsAutospace: true }, 'x')
+      .map(h => h.ruleId),
+    ['runtime-cjk-ime-editor-missing'],
+  )
+  assert.deepEqual(
+    evaluateCjkImeProbeResult(
+      { present: true, text: 'bad', textAutospace: 'normal', supportsAutospace: true },
+      'good',
+    ).map(h => h.ruleId),
+    ['runtime-cjk-ime-text-integrity', 'runtime-cjk-ime-autospace-enabled'],
+  )
+  assert.deepEqual(
+    evaluateCjkImeProbeResult(
+      { present: true, text: '\u4f60\u597d', textAutospace: 'no-autospace', supportsAutospace: true },
+      '\u4f60\u597d',
+    ),
+    [],
   )
 })

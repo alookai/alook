@@ -6,6 +6,7 @@ export const PERSONAL_APPEARANCE_STORAGE_KEY = "alook-personal-appearance:v1"
 export const PERSONAL_STYLE_ATTR = "data-alook-style"
 export const PERSONAL_PRESET_ATTR = "data-alook-preset"
 export const THEME_SWITCHING_ATTR = "data-theme-switching"
+export const THEME_PORTAL_HOST_ATTR = "data-theme-portal-host"
 
 export type PersonalStylePack = "technostalgia" | "clean-warm"
 export type PersonalPalettePresetId =

@@ -210,9 +210,14 @@ export function buildCommunityChannelRefExtension(opts: {
         const firstSlash = query.indexOf("/")
         return firstSlash < 0 || query.indexOf("/", firstSlash + 1) < 0
       },
-      shouldShow: ({ transaction }) => Boolean(popupRef.current.command) || transaction.docChanged || transaction.selectionSet,
+      shouldShow: ({ editor, transaction }) => {
+        if (popupRef.current.command) return true
+        if (editor.view?.composing) return false
+        return transaction.docChanged || transaction.selectionSet
+      },
       items: ({ query, editor }: { query: string; editor: Editor }) => {
         if (!canSuggest(editor)) return []
+        if (editor.view?.composing) return popupRef.current.items
         if (!intentSessionActive) {
           intentSessionActive = true
           onIntentRef?.current?.()

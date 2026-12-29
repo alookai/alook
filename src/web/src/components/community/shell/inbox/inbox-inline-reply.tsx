@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type KeyboardEvent, type SubmitEvent } from "react"
+import { isImeConfirming } from "@/lib/ime"
 import { useAutoReloadBlocker } from "@/hooks/use-auto-reload-blocker"
 import { useInboxInlineReplyDraftState } from "@/lib/community/inbox/inbox-todo-drafts"
 import { ComposerSendButton } from "../../messages/composer/composer-send-button"
@@ -90,7 +91,7 @@ export function InboxInlineReply({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) {
+    if (event.key !== "Enter" || isImeConfirming(event)) {
       return
     }
     event.preventDefault()

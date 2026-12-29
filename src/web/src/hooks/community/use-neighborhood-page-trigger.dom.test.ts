@@ -646,4 +646,62 @@ describe("bidirectional eviction ping-pong protection", () => {
     expect(onLoad).toHaveBeenCalledOnce()
     view.unmount()
   })
+
+  it("attaches document pointermove/pointerup listeners only during active touch or pen gestures", () => {
+    const addSpy = vi.spyOn(document, "addEventListener")
+    const removeSpy = vi.spyOn(document, "removeEventListener")
+    const count = (spy: typeof addSpy, type: string) =>
+      spy.mock.calls.filter(([name]) => name === type).length
+    const scrollRef = makeScrollRoot(500, 6000)
+    const root = scrollRef.current!
+    root.scrollTop = 3000
+    try {
+      const view = render(createElement(Harness, {
+        scrollRef,
+        direction: "older",
+        count: 400,
+        enabled: true,
+        hasMore: true,
+        cursor: null,
+        windowKey: {},
+        isFetching: false,
+        onLoad: vi.fn(() => ({
+          accepted: true as const,
+          completed: new Promise<MessageRequestResult>(() => {}),
+        })),
+      }))
+      // Mouse pointerdown attaches 0 document pointermove listeners.
+      act(() => {
+        root.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", pointerId: 1, clientY: 100 }))
+      })
+      expect(count(addSpy, "pointermove")).toBe(0)
+
+      // Touch pointerdown attaches document listeners; pointermove tracks drag; pointerup detaches.
+      act(() => {
+        root.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", pointerId: 2, clientY: 100 }))
+      })
+      expect(count(addSpy, "pointermove")).toBe(1)
+      act(() => {
+        document.dispatchEvent(new PointerEvent("pointermove", { pointerType: "touch", pointerId: 2, clientY: 120 }))
+      })
+      act(() => {
+        document.dispatchEvent(new PointerEvent("pointerup", { pointerType: "touch", pointerId: 2, clientY: 160 }))
+      })
+      expect(count(removeSpy, "pointermove")).toBe(1)
+
+      // Window blur while touch pointer is active detaches document listeners without leaking.
+      act(() => {
+        root.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", pointerId: 3, clientY: 100 }))
+      })
+      expect(count(addSpy, "pointermove")).toBe(2)
+      act(() => {
+        window.dispatchEvent(new Event("blur"))
+      })
+      expect(count(removeSpy, "pointermove")).toBe(2)
+      view.unmount()
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
+  })
 })

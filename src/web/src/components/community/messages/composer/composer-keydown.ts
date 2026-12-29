@@ -1,5 +1,6 @@
 import { TextSelection } from "@tiptap/pm/state"
 import type { EditorView } from "@tiptap/pm/view"
+import { isImeConfirming } from "@/lib/ime"
 import { normalizeConsecutiveTerminalHardBreak } from "./consecutive-hard-break"
 
 type ComposerKeyDownOptions = {
@@ -18,7 +19,7 @@ function submitComposerForKeyDown(
   if (
     options.mentionOpen
     || options.channelRefOpen
-    || event.isComposing
+    || isImeConfirming(event)
     || view.composing
     || event.altKey
   ) {
@@ -86,7 +87,7 @@ function syncNativeDeletionSelection(
   if (
     (event.key !== "Delete" && event.key !== "Backspace")
     || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
-    || event.isComposing || view.composing || view.isDestroyed
+    || isImeConfirming(event) || view.composing || view.isDestroyed
     || !view.editable || !view.dom.isConnected || !view.hasFocus()
     || !(view.state.selection instanceof TextSelection)
   ) return "skipped"
@@ -141,8 +142,8 @@ export function createComposerDomKeyDownGuard({
     onKeyDown(view: EditorView, event: KeyboardEvent): boolean {
       const isDeletionKey = event.key === "Delete" || event.key === "Backspace"
 
-      if (event.isComposing || view.composing) {
-        return isDeletionKey
+      if (isImeConfirming(event) || view.composing) {
+        return true
       }
 
       if (pendingConfirmUntil > 0) {
@@ -176,7 +177,7 @@ export function handleComposerEditorKeyDown(
     submitted
     || options.mentionOpen
     || options.channelRefOpen
-    || event.isComposing
+    || isImeConfirming(event)
     || view.composing
   ) {
     return submitted

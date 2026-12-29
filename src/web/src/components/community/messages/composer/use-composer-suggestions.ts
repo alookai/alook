@@ -31,7 +31,7 @@ type ComposerSuggestionsOptions = {
   editorRef: { current: Editor | null }
   canSuggest: (editor: Editor) => boolean
   scope: string
-  isComposing?: boolean
+  isComposingRef?: { current: boolean }
   members: Member[]
   context: MentionContext
   mentionCandidates?: MentionCandidateSource
@@ -83,7 +83,7 @@ export function useComposerSuggestions({
   editorRef,
   canSuggest,
   scope,
-  isComposing = false,
+  isComposingRef,
   members,
   context,
   mentionCandidates,
@@ -214,32 +214,34 @@ export function useComposerSuggestions({
     exitIfActive(channelRefExtension.options.suggestion.pluginKey)
   }, [editorRef, mentionExtension, channelRefExtension, publishMention, publishChannelRef])
 
-  const isComposingRef = useRef(isComposing)
   const retiredBackEditor = useRef<Editor | null>(null)
   const popupOpen = Boolean(mentionPopup.command || channelRefPopup.command)
+  const isCurrentlyComposing = useCallback(
+    (editor: Editor) => Boolean(isComposingRef?.current || editor.view.composing),
+    [isComposingRef],
+  )
   const readBackEditor = useCallback(() => {
     const editor = editorRef.current
     if (!editor || retiredBackEditor.current === editor || editor.isDestroyed || !eligible(editor) || !editor.view.hasFocus()) return null
     return popupOpen || mentionPopupRef.current.command || channelRefPopupRef.current.command
-      || isComposingRef.current || editor.view.composing ? editor : null
-  }, [editorRef, eligible, popupOpen])
+      || isCurrentlyComposing(editor) ? editor : null
+  }, [editorRef, eligible, isCurrentlyComposing, popupOpen])
   const backElement = useCallback(() => readBackEditor()?.view.dom ?? null, [readBackEditor])
   const requestBack = useCallback(() => {
     const editor = readBackEditor()
     if (!editor) return "none"
-    if (isComposingRef.current || editor.view.composing) return "blocked"
+    if (isCurrentlyComposing(editor)) return "blocked"
     resetPopups(editor)
     return "requested"
-  }, [readBackEditor, resetPopups])
+  }, [isCurrentlyComposing, readBackEditor, resetPopups])
   const refreshBackOwner = useNativeBackOwner(backElement, requestBack)
   const [boundEditor, setBoundEditor] = useAtom(useCreateAtom<Editor | null>(null))
   const bindEditor = useCallback((next: Editor | null) => {
     setBoundEditor(next)
   }, [setBoundEditor])
   useLayoutEffect(() => {
-    isComposingRef.current = isComposing
     refreshBackOwner()
-  }, [isComposing, scope, refreshBackOwner])
+  }, [scope, refreshBackOwner])
   useEffect(() => {
     const editor = boundEditor ?? editorRef.current
     refreshBackOwner()
@@ -318,5 +320,6 @@ export function useComposerSuggestions({
     channelRefExtension,
     resetPopups,
     bindEditor,
+    refreshBackOwner,
   }
 }
