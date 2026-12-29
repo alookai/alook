@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import {
   PRIVACY_POLICY,
@@ -5,8 +6,8 @@ import {
 } from "@/components/privacy/privacy-policy-content"
 
 export const metadata = buildPublicPageMetadata({
-  title: `${PRIVACY_POLICY.title} — Alook`,
-  description: "Read how Alook collects, uses, stores, and protects personal information, including account data, cookies, analytics choices, and your privacy rights.",
+  title: m.legal_privacy_meta_title({ title: PRIVACY_POLICY.title }),
+  description: m.legal_privacy_meta_description(),
   path: "/privacy",
 })
 

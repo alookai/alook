@@ -101,7 +101,7 @@ export function DownloadPageView({ catalog, initialEnvironment, loading = false 
             </p>
             <h2 id="desktop-heading">
               {m.download_desktop_heading_prefix()}
-              <HandAccent>{m.download_desktop_heading_accent()}</HandAccent>
+              <HandAccent>{m.common_computer()}</HandAccent>
             </h2>
             <p>{m.download_desktop_subline()}</p>
           </div>

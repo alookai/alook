@@ -217,8 +217,8 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
     <section className={styles.faq} aria-labelledby="pricing-faq-title">
       <h2 id="pricing-faq-title">
-        {m.pricing_faq_heading_prefix()}
-        <HandAccent>{m.pricing_faq_heading_accent()}</HandAccent>
+        {m.common_faq_heading_prefix()}
+        <HandAccent>{m.common_faq_heading_accent()}</HandAccent>
       </h2>
       <dl className={styles.faqGrid}>
         {PRICING_FAQS.map((item) => {

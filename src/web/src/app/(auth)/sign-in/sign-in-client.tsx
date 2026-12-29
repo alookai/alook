@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { captureProductAnalytics, clearUnboundFirstHumanMessageActivation, markAuthSignInStart } from "@/lib/product-analytics"
 import { authFailureParams, oauthCallbackErrorMessage } from "@/lib/auth-failure"
 import { resolveSignInEntrySource, takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
@@ -73,19 +74,15 @@ type StepViewState =
   | "sliding-to-email"
 
 const STEP_SLIDE_FALLBACK_MS = 560
-
 const SIGN_IN_STEPS = [
-  { step: "1", label: "Create room" },
-  { step: "2", label: "Connect AI" },
-  { step: "3", label: "Invite & chat" },
+  { step: "1", label: m.auth_step_create_room() },
+  { step: "2", label: m.auth_step_connect_ai() },
+  { step: "3", label: m.auth_step_invite_chat() },
 ] as const
 
 function SignInSteps() {
   return (
-    <ol
-      aria-label="What happens next"
-      className="flex w-full items-center justify-between gap-1 text-xs text-muted-foreground"
-    >
+    <ol aria-label={m.auth_steps_aria()} className="flex w-full items-center justify-between gap-1 text-xs text-muted-foreground">
       {SIGN_IN_STEPS.map((item, index) => (
         <Fragment key={item.step}>
           {index > 0 ? (
@@ -94,9 +91,7 @@ function SignInSteps() {
             </li>
           ) : null}
           <li className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-            <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">
-              {item.step}
-            </Kbd>
+            <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">{item.step}</Kbd>
             <span className="font-medium text-foreground">{item.label}</span>
           </li>
         </Fragment>
@@ -109,9 +104,7 @@ function normalizeOauthProvider(value: string | null): NativeOauthProvider | nul
   return value === "github" || value === "google" || value === "apple" ? value : null
 }
 
-function TurnstileSlot({
-  containerRef, interactive, failed, onRetry, testId, className,
-}: {
+function TurnstileSlot({ containerRef, interactive, failed, onRetry, testId, className }: {
   containerRef: RefObject<HTMLDivElement | null>
   interactive: boolean
   failed: boolean
@@ -121,16 +114,12 @@ function TurnstileSlot({
 }) {
   return (
     <div className={interactive || failed ? className : undefined}>
-      <div
-        ref={containerRef}
-        data-testid={testId}
-        className={cn("w-full", interactive && "min-h-16.25")}
-      />
+      <div ref={containerRef} data-testid={testId} className={cn("w-full", interactive && "min-h-16.25")} />
       {failed ? (
         <div className={cn("flex items-center justify-between gap-2", interactive && "mt-1")}>
-          <FieldError>Verification check failed to load.</FieldError>
+          <FieldError>{m.auth_error_turnstile_failed()}</FieldError>
           <Button variant="ghost" size="sm" type="button" className="h-7 shrink-0 px-2 text-xs" onClick={onRetry}>
-            Retry
+            {m.common_action_retry()}
           </Button>
         </div>
       ) : null}
@@ -335,7 +324,7 @@ function SignInForm({
   useEffect(() => {
     if (!isProd || viewState !== "code" || loading) return
     const focusOtp = () => {
-      const otpInput = codePaneRef.current?.querySelector<HTMLInputElement>('input[aria-label="Verification code"]')
+      const otpInput = codePaneRef.current?.querySelector<HTMLInputElement>(`input[aria-label="${m.auth_otp_aria()}"]`)
       if (otpInput && document.activeElement !== otpInput) otpInput.focus()
     }
     focusOtp()
@@ -424,12 +413,10 @@ function SignInForm({
         const trimmed = error.message?.trim()
         if (error.status !== 429) {
           setStageError(
-            !trimmed || trimmed === "Failed to send code"
-              ? "Couldn't send the sign-in code. Check your email address and try again."
-              : trimmed,
+            !trimmed || trimmed === "Failed to send code" ? m.auth_error_send_code() : trimmed,
           )
         } else if (parsedRetryAfter == null) {
-          setStageError(trimmed || "Too many requests. Wait a moment and try again.")
+          setStageError(trimmed || m.auth_error_rate_limited())
         }
       } else {
         succeeded = true
@@ -447,7 +434,7 @@ function SignInForm({
       }
     } catch (error) {
       failed("send_code", error)
-      setStageError("Couldn't send the sign-in code. Check your email address and try again.")
+      setStageError(m.auth_error_send_code())
     } finally {
       flow.inFlight = false
       if (isResend) setResending(false)
@@ -477,9 +464,7 @@ function SignInForm({
         failed("verify_code", error)
         const trimmed = error.message?.trim()
         setOtpError(
-          !trimmed || trimmed === "Invalid code"
-            ? "That code didn't work. Check the 6-digit code or request a new one."
-            : trimmed,
+          !trimmed || trimmed === "Invalid code" ? m.auth_error_invalid_code() : trimmed,
         )
         setCode("")
       } else {
@@ -491,7 +476,7 @@ function SignInForm({
       }
     } catch (error) {
       failed("verify_code", error)
-      setOtpError("That code didn't work. Check the 6-digit code or request a new one.")
+      setOtpError(m.auth_error_invalid_code())
       setCode("")
     }
     setLoading(false)
@@ -515,7 +500,7 @@ function SignInForm({
   const localPasswordSignIn = (targetEmail: string, targetPassword: string) =>
     runEmailSignIn(async () => {
       const { error } = await signIn.email({ email: targetEmail, password: targetPassword }, { onError: () => {} })
-      return error ? (error.message ?? "Invalid email or password") : null
+      return error ? (error.message ?? m.auth_error_invalid_credentials()) : null
     })
 
   const devSignIn = (targetEmail: string) =>
@@ -523,18 +508,23 @@ function SignInForm({
       const { error: signInErr } = await signIn.email({ email: targetEmail, password: DEV_PASSWORD }, { onError: () => {} })
       if (!signInErr) return null
       if (signInErr.code === "ACCOUNT_DELETED") {
-        return signInErr.message ?? "This account has been deleted and cannot sign in."
+        return signInErr.message ?? m.auth_error_account_deleted()
       }
       const { error: signUpErr } = await signUp.email(
         { name: targetEmail.split("@")[0], email: targetEmail, password: DEV_PASSWORD },
         { onError: () => {} },
       )
-      return signUpErr ? (signUpErr.message ?? "Failed to sign in") : null
+      return signUpErr ? (signUpErr.message ?? m.auth_error_failed_sign_in()) : null
     })
 
   const isCoolingDown = retryAfter != null
-  const emailFeedback = isCoolingDown ? `Too many requests. Try again in ${retryAfter}s.` : emailError
-  const sendLabel = loading ? "Sending..." : emailVerifying ? "Verifying..." : isCoolingDown ? `Wait ${retryAfter}s` : "Continue"
+  const emailFeedback = isCoolingDown
+    ? m.auth_error_rate_limited_countdown({ seconds: String(retryAfter) })
+    : emailError
+  const sendLabel = loading ? m.auth_state_sending()
+    : emailVerifying ? m.auth_state_verifying()
+    : isCoolingDown ? m.auth_action_wait_seconds({ seconds: String(retryAfter) })
+    : m.common_action_continue()
   const isEmailLastUsed = lastUsedMethod === "email"
   const methodsTransition = viewState.endsWith("methods") && viewState !== "methods"
   const isTransitioning = viewState.startsWith("prepare-") || viewState.startsWith("sliding-")
@@ -577,10 +567,10 @@ function SignInForm({
     loading || isTransitioning || retryAfter != null || resendCooldown != null
     || (resendTurnstileActive && !hasResendToken)
   const resendButtonLabel = (retryAfter ?? resendCooldown) != null
-    ? `Resend code (${retryAfter ?? resendCooldown}s)`
-    : resending ? "Sending..."
-    : resendTurnstileActive && !resendTurnstile.failed && !hasResendToken ? "Verifying..."
-    : "Resend code"
+    ? m.auth_action_resend_countdown({ seconds: String(retryAfter ?? resendCooldown) })
+    : resending ? m.auth_state_sending()
+    : resendTurnstileActive && !resendTurnstile.failed && !hasResendToken ? m.auth_state_verifying()
+    : m.auth_action_resend_code()
   const handleResendClick = () => {
     if (loading || isTransitioning || retryAfter != null || resendCooldown != null) return
     if (!turnstileEnabled || resendChallengeOpen) {
@@ -642,23 +632,23 @@ function SignInForm({
                       <div>
                         <div className="text-sm font-medium">
                           {accountDeletionPending
-                            ? "Account deletion requested"
-                            : "Account deleted"}
+                            ? m.auth_account_deletion_requested()
+                            : m.auth_account_deleted()}
                         </div>
                         <p className="mt-0.5 text-sm text-muted-foreground">
                           {accountDeletionPending
-                            ? "Sign-in is off while we cancel billing and delete your data."
-                            : "Your account and its data were removed."}
+                            ? m.auth_account_deletion_pending_desc()
+                            : m.auth_account_deleted_desc()}
                         </p>
                       </div>
                     </div>
                   ) : null}
 
                   <h1
-                    aria-label="Welcome to Alook"
+                    aria-label={m.auth_welcome_aria()}
                     className="mb-0 flex w-full items-center justify-start gap-2 text-left text-[1.375rem] leading-7 font-semibold tracking-tight whitespace-nowrap sm:mb-4 sm:text-2xl sm:leading-8 [@media(min-height:740px)]:mb-4"
                   >
-                    <span>Welcome to</span>
+                    <span>{m.auth_welcome_prefix()}</span>
                     <Image
                       src="/alook.svg"
                       alt=""
@@ -668,7 +658,7 @@ function SignInForm({
                       className="size-5.5 shrink-0 sm:size-6"
                     />
                     <span className="font-brand text-[1.5625rem] leading-none font-bold tracking-tight sm:text-[1.6875rem]">
-                      Alook
+                      {m.brand_name()}
                     </span>
                   </h1>
 
@@ -691,7 +681,7 @@ function SignInForm({
 
                   {(!selfHosted || githubEnabled || googleEnabled || appleEnabled) ? (
                     <FieldSeparator className="*:data-[slot=field-separator-content]:text-xs">
-                      or
+                      {m.common_or()}
                     </FieldSeparator>
                   ) : null}
 
@@ -705,18 +695,21 @@ function SignInForm({
                       switchMethodsStep("email")
                     }}
                   >
-                    <span className="flex items-center gap-2"><span className="grid h-9 w-6 place-items-center"><Mail className="size-4" aria-hidden /></span>Continue with email</span>
+                    <span className="flex items-center gap-2">
+                      <span className="grid h-9 w-6 place-items-center"><Mail className="size-4" aria-hidden /></span>
+                      {m.auth_continue_email()}
+                    </span>
                   </Button>
                   {isEmailLastUsed ? (
                     <span id="last-used-email-badge" data-testid="last-used-email" className={cn(
                       "pointer-events-none absolute -top-2 right-3 rounded-md border border-border",
                       "bg-background px-1.5 text-2xs leading-4 font-medium text-muted-foreground",
-                    )}>Last used</span>
+                    )}>{m.auth_last_used()}</span>
                   ) : null}
                 </div>
                 {!selfHosted ? (
                   <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">
-                    Free to start, no card required. Your AI agents and files stay on your computer.
+                    {m.auth_free_start_note()}
                   </p>
                 ) : null}
                 <SignInSteps />
@@ -738,14 +731,14 @@ function SignInForm({
                 {!emailOnlySelfHosted ? (
                   <Button variant="ghost" type="button" className="h-11 w-fit gap-2" disabled={loading || isTransitioning} onClick={() => switchMethodsStep("methods")}>
                     <ArrowLeft className="size-4" aria-hidden />
-                    Back
+                    {m.common_action_back()}
                   </Button>
                 ) : null}
-                <h1 className="text-2xl font-semibold tracking-tight">Continue with email</h1>
+                <h1 className="text-2xl font-semibold tracking-tight">{m.auth_continue_email()}</h1>
                 <p className="text-sm text-muted-foreground">
                   {!isProd && localPasswordRequired
-                    ? "Sign in with your local account password."
-                    : "We’ll send you a sign-in code."}
+                    ? m.auth_email_subline_password()
+                    : m.auth_email_subline_code()}
                 </p>
                   <form noValidate onSubmit={handleEmailSubmit}>
                     <fieldset disabled={isTransitioning} className="block min-w-0 space-y-2">
@@ -767,14 +760,14 @@ function SignInForm({
                       {!isProd && localPasswordRequired ? (
                         <Field>
                           <FieldLabel htmlFor="password" className="sr-only">
-                            Password
+                            {m.auth_password()}
                           </FieldLabel>
                           <Input
                             id="password"
                             name="password"
                             type="password"
                             autoComplete="current-password"
-                            placeholder="Password"
+                            placeholder={m.auth_password()}
                             className="h-11 px-4"
                             aria-invalid={Boolean(emailError) || undefined}
                             value={password}
@@ -808,7 +801,7 @@ function SignInForm({
                             }
                             className="h-11 w-full justify-center px-4 text-sm font-medium"
                           >
-                            {isProd ? sendLabel : loading ? "Signing in..." : "Sign in"}
+                            {isProd ? sendLabel : loading ? m.auth_action_signing_in() : m.auth_action_sign_in()}
                           </Button>
                         </div>
                       </div>
@@ -833,10 +826,10 @@ function SignInForm({
                 <div className="mb-4 flex flex-col items-center gap-2 text-center sm:mb-0 [@media(max-height:579px)]:mb-0">
                   <Logo size="lg" iconOnly className="size-11 justify-center rounded-lg" />
                   <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-                    Check your email
+                    {m.auth_code_heading()}
                   </h1>
                   <p className="max-w-full wrap-break-word text-sm text-muted-foreground">
-                    We sent a code to{" "}
+                    {m.auth_code_sent_prefix()}
                     <strong className="font-medium text-foreground">{email}</strong>
                   </p>
                 </div>
@@ -848,7 +841,7 @@ function SignInForm({
                   onChange={handleVerifyCode}
                 />
                 <p className="text-center text-xs text-muted-foreground">
-                  Didn&apos;t get it? Check your spam folder or resend.
+                  {m.auth_code_spam_hint()}
                 </p>
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-col">
@@ -879,7 +872,7 @@ function SignInForm({
                     disabled={isTransitioning}
                     onClick={returnToEmailStep}
                   >
-                    Use a different email
+                    {m.auth_action_use_different_email()}
                   </Button>
                 </div>
               </FieldGroup>

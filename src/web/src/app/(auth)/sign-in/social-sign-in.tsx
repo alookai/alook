@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { captureProductAnalytics, markAuthSignInStart } from "@/lib/product-analytics"
 import type { AuthEntrySource } from "@/lib/product-analytics-contract"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -22,16 +23,14 @@ import {
 } from "@/lib/native-oauth-client"
 
 const messages = {
-  start_failed: "Couldn't open sign-in. Try again.",
-  expired: "This sign-in attempt expired. Try again.",
-  denied: "Sign-in was cancelled in your browser. You can try again.",
-  invalid_callback: "That sign-in link didn't work. Finish signing in in your browser, or try again.",
-  handoff_incomplete:
-    "Sign-in finished in your browser, but didn't switch back here. "
-    + "Click \"Open Alook\" in your browser tab, or try again.",
-  retry_required: "Couldn't confirm sign-in. Try again to start a new attempt.",
-  unavailable: "Sign-in is unavailable. Try again or use email.",
-  apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
+  start_failed: m.auth_oauth_error_start_failed(),
+  expired: m.auth_oauth_error_expired(),
+  denied: m.auth_oauth_error_denied(),
+  invalid_callback: m.auth_oauth_error_invalid_callback(),
+  handoff_incomplete: m.auth_oauth_error_handoff_incomplete(),
+  retry_required: m.auth_oauth_error_retry_required(),
+  unavailable: m.auth_oauth_error_unavailable(),
+  apple_update_required: m.auth_oauth_error_apple_update(),
 } as const
 
 function buildOauthErrorCallbackUrl(provider: NativeOauthProvider, postLoginUrl: string): string {
@@ -154,15 +153,15 @@ export function SocialSignIn({
   const text = browser.failed
     ? messages.start_failed
     : unsupported
-    ? "Update Alook to sign in with Google, GitHub, or Apple — or use email."
+    ? m.auth_oauth_status_unsupported()
     : native?.message
     ? messages[native.message]
     : native?.phase === "preparing"
-    ? "Opening sign-in in your browser…"
+    ? m.auth_oauth_status_opening()
     : native?.phase === "exchanging" || native?.phase === "checking_status"
-    ? "Confirming sign-in…"
+    ? m.auth_oauth_status_confirming()
     : native?.phase === "waiting"
-    ? "Finish signing in in your browser."
+    ? m.auth_oauth_status_waiting()
     : undefined
 
   const providers: {
@@ -175,7 +174,7 @@ export function SocialSignIn({
       ? [
           {
             id: "github" as const,
-            label: "Continue with GitHub",
+            label: m.auth_continue_github(),
             disabled: busy || unsupported,
             icon: <SiGithub className="size-4" aria-hidden />,
           },
@@ -185,7 +184,7 @@ export function SocialSignIn({
       ? [
           {
             id: "google" as const,
-            label: "Continue with Google",
+            label: m.auth_continue_google(),
             disabled: busy || unsupported,
             icon: <SiGoogle className="size-4" aria-hidden />,
           },
@@ -195,7 +194,7 @@ export function SocialSignIn({
       ? [
           {
             id: "apple" as const,
-            label: "Continue with Apple",
+            label: m.auth_continue_apple(),
             disabled: busy || unsupported || appleUpdateRequired,
             icon: <SiApple className="size-4" aria-hidden />,
           },
@@ -244,7 +243,7 @@ export function SocialSignIn({
                     "peer-disabled:opacity-50",
                   ].join(" ")}
                 >
-                  Last used
+                  {m.auth_last_used()}
                 </span>
               ) : null}
             </div>
@@ -276,7 +275,7 @@ export function SocialSignIn({
                   else void controller.current?.cancel()
                 }}
               >
-                Cancel
+                {m.common_action_cancel()}
               </Button>
             )}
             <Button
@@ -287,7 +286,7 @@ export function SocialSignIn({
               data-testid="native-oauth-retry"
               onClick={() => start(native.attempt?.provider ?? lastProvider)}
             >
-              Try again
+              {m.common_action_try_again()}
             </Button>
           </div>
         )}

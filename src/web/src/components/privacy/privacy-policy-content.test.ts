@@ -2,8 +2,8 @@ import rawContractInput0 from "../../app/privacy/page.tsx?raw"
 import rawContractInput1 from "../community/settings/user-settings.tsx?raw"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
-import { metadata } from "@/app/privacy/page"
+import { describe, expect, it } from "vitest"
+import PrivacyPage, { metadata } from "@/app/privacy/page"
 
 import {
   PRIVACY_POLICY,
@@ -53,6 +53,7 @@ describe("shared Privacy policy", () => {
       expect(source).not.toContain("iframe")
     }
     expect(publicPage).toContain("PRIVACY_POLICY.title")
+    expect(renderToStaticMarkup(createElement(PrivacyPage))).toContain(PRIVACY_POLICY.title)
     expect(metadata.openGraph).toMatchObject({
       type: "website",
       url: "https://alook.ai/privacy",

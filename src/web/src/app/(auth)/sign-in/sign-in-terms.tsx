@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 
 export function SignInTermsNotice() {
@@ -11,7 +12,7 @@ export function SignInTermsNotice() {
       className="mt-4 text-left text-xs leading-relaxed text-muted-foreground"
       data-testid="sign-in-terms"
     >
-      By continuing, you agree to our{" "}
+      {m.auth_terms_prefix()}
       <a
         href="/terms"
         target="_blank"
@@ -21,9 +22,9 @@ export function SignInTermsNotice() {
           void handleMessageExternalLinkClick(event, event.currentTarget.href)
         }}
       >
-        Terms of Service
-      </a>{" "}
-      and{" "}
+        {m.legal_terms_title()}
+      </a>
+      {m.auth_terms_and()}
       <a
         href="/privacy"
         target="_blank"
@@ -33,8 +34,9 @@ export function SignInTermsNotice() {
           void handleMessageExternalLinkClick(event, event.currentTarget.href)
         }}
       >
-        Privacy Policy
-      </a>{"."}
+        {m.legal_privacy_title()}
+      </a>
+      {"."}
     </p>
   )
 }

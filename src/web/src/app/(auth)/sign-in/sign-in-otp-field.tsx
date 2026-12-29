@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import {
   InputOTP,
   InputOTPGroup,
@@ -31,7 +32,7 @@ export function SignInOtpField({
           value={code}
           onChange={onChange}
           disabled={loading}
-          aria-label="Verification code"
+          aria-label={m.auth_otp_aria()}
           aria-invalid={!!error}
           aria-describedby={error ? "sign-in-otp-error" : undefined}
           autoFocus={autoFocus}

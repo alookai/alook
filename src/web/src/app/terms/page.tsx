@@ -1,10 +1,11 @@
+import * as m from "#paraglide/messages"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import { TERMS_OF_SERVICE } from "@/lib/terms"
 import { TermsContent } from "@/components/terms/terms-content"
 
 export const metadata = buildPublicPageMetadata({
-  title: `${TERMS_OF_SERVICE.title} — Alook`,
-  description: "Read Alook’s Terms of Service, including your account responsibilities, content rights and acceptable use.",
+  title: m.legal_privacy_meta_title({ title: TERMS_OF_SERVICE.title }),
+  description: m.legal_terms_meta_description(),
   path: "/terms",
 })
 

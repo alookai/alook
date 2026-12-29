@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import { lazy, Suspense, type ComponentProps } from "react"
 import { Input } from "@/components/ui/input"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
@@ -43,14 +44,14 @@ export function SignInEmailField({
   return (
     <Field data-invalid={!!error}>
       <FieldLabel htmlFor="email" className="sr-only">
-        Email
+        {m.common_email()}
       </FieldLabel>
       <Input
         id="email"
         name="email"
         type="email"
         autoComplete="email"
-        placeholder="you@example.com"
+        placeholder={m.auth_email_placeholder()}
         className="h-11 px-4"
         value={email}
         onChange={onChange}

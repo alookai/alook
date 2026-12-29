@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import Link from "next/link"
 import {
   ArrowUpRight,
@@ -37,7 +38,7 @@ import editorial from "@/styles/public-editorial.module.css"
 import styles from "./security.module.css"
 
 export const metadata = buildPublicPageMetadata({
-  title: "Security & Self-Hosting — Alook",
+  title: m.security_meta_title(),
   description: SECURITY_DESCRIPTION,
   path: "/security",
   alternateTypes: { "text/markdown": "/security.md" },
@@ -55,13 +56,13 @@ const SECURITY_SCHEMA_JSON = serializeJsonLd({
   "@graph": [
     {
       "@type": "WebPage",
-      name: "Security & Self-Hosting — Alook",
+      name: m.security_meta_title(),
       url: "https://alook.ai/security",
       description: SECURITY_DESCRIPTION,
     },
     buildBreadcrumbSchema([
-      { name: "Home", item: "https://alook.ai/" },
-      { name: "Security & Self-Hosting", item: "https://alook.ai/security" },
+      { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+      { name: m.security_breadcrumb_title(), item: "https://alook.ai/security" },
     ]),
     buildFaqSchema(SECURITY_FAQS),
   ],
@@ -79,9 +80,10 @@ export default function SecurityPage() {
       <main>
         <div className={styles.heroBand}>
           <header className={styles.hero}>
-            <p className={editorial.eyebrow}>Security &amp; Privacy</p>
+            <p className={editorial.eyebrow}>{m.security_hero_eyebrow()}</p>
             <h1>
-              Your files stay on your <HandAccent>computer</HandAccent>
+              {m.security_hero_heading_prefix()}
+              <HandAccent>{m.common_computer()}</HandAccent>
             </h1>
             <p className={styles.subline}>{SECURITY_HERO_SUBLINE}</p>
             <div className={styles.heroLinks}>
@@ -91,11 +93,11 @@ export default function SecurityPage() {
                 rel="noopener noreferrer"
                 className={styles.heroLink}
               >
-                Read the code on GitHub
+                {m.security_hero_github_link()}
                 <ArrowUpRight className="size-4" aria-hidden="true" />
               </GithubOutboundLink>
               <Link href="/privacy" className={styles.heroLink}>
-                Privacy Policy
+                {m.legal_privacy_title()}
                 <ArrowUpRight className="size-4" aria-hidden="true" />
               </Link>
             </div>
@@ -106,12 +108,8 @@ export default function SecurityPage() {
           <div className={styles.container}>
             <section className={editorial.section} aria-labelledby="boundary-heading">
               <div className={editorial.sectionHeader}>
-                <h2 id="boundary-heading">
-                  What stays on your computer vs. what enters the room
-                </h2>
-                <p className={editorial.sectionLead}>
-                  Your AI runs on your own machine using your own account. Alook only carries the chat — never your hard drive.
-                </p>
+                <h2 id="boundary-heading">{m.security_boundary_heading()}</h2>
+                <p className={editorial.sectionLead}>{m.security_boundary_lead()}</p>
               </div>
 
               <div className={styles.boundarySplit}>
@@ -120,9 +118,9 @@ export default function SecurityPage() {
                     <div>
                       <div className={styles.boundaryColTitleGroup}>
                         <Laptop className={styles.boundaryIconLocal} aria-hidden="true" />
-                        <h3>Stays on your computer</h3>
+                        <h3>{m.security_boundary_local_heading()}</h3>
                       </div>
-                      <p className={styles.boundaryColTag}>Never uploaded automatically</p>
+                      <p className={styles.boundaryColTag}>{m.security_boundary_local_tag()}</p>
                     </div>
                   </div>
                   <ul className={styles.boundaryList}>
@@ -143,9 +141,9 @@ export default function SecurityPage() {
                     <div>
                       <div className={styles.boundaryColTitleGroup}>
                         <MessagesSquare className={styles.boundaryIconShared} aria-hidden="true" />
-                        <h3>Shared in the room</h3>
+                        <h3>{m.security_boundary_shared_heading()}</h3>
                       </div>
-                      <p className={styles.boundaryColTag}>Only with people you invite</p>
+                      <p className={styles.boundaryColTag}>{m.security_boundary_shared_tag()}</p>
                     </div>
                   </div>
                   <ul className={styles.boundaryList}>
@@ -165,11 +163,11 @@ export default function SecurityPage() {
 
             <section className={editorial.section} aria-labelledby="filter-heading">
               <div className={editorial.sectionHeader}>
-                <h2 id="filter-heading">
-                  Local privacy filter catches leaks before they send
-                </h2>
+                <h2 id="filter-heading">{m.security_filter_heading()}</h2>
                 <p className={editorial.sectionLead}>
-                  Turn on starter presets or add your own blocked words in <strong>Home → Privacy</strong>. Every outgoing bot reply is checked on your computer before upload.
+                  {m.security_filter_lead_prefix()}
+                  <strong>{m.security_filter_lead_path()}</strong>
+                  {m.security_filter_lead_suffix()}
                 </p>
               </div>
 
@@ -188,43 +186,45 @@ export default function SecurityPage() {
 
                 <figure
                   className={styles.filterSpecimen}
-                  aria-label="Example showing a bot draft containing a phone number and API key blocked locally before reaching a shared channel"
+                  aria-label={m.security_specimen_aria()}
                 >
                   <div className={styles.specimenBar}>
                     <span className={styles.specimenBarTitle}>
                       <Laptop className="size-3.5" aria-hidden="true" />
-                      <span>On your computer</span>
+                      <span>{m.security_specimen_bar_title()}</span>
                     </span>
-                    <span>Local privacy filter</span>
+                    <span>{m.security_filter_label()}</span>
                   </div>
                   <div className={styles.specimenBody}>
                     <div className={styles.specimenDraftMeta}>
-                      <span>Outgoing bot draft</span>
-                      <span>To #client-updates</span>
+                      <span>{m.security_specimen_draft_label()}</span>
+                      <span>{m.security_specimen_draft_to()}</span>
                     </div>
                     <p className={styles.specimenDraftText}>
-                      Invoice ready — billing contact{" "}
-                      <span className={styles.specimenFlagged}>415-555-0194</span>{" "}
-                      and staging key{" "}
-                      <span className={styles.specimenFlagged}>sk-ant-api03-••••</span>
+                      {m.security_specimen_draft_prefix()}
+                      <span className={styles.specimenFlagged} translate="no">415-555-0194</span>
+                      {m.security_specimen_draft_mid()}
+                      <span className={styles.specimenFlagged} translate="no">
+                        sk-ant-api03-••••
+                      </span>
                     </p>
                     <div className={styles.specimenVerdict}>
                       <ShieldAlert className={styles.specimenVerdictIcon} aria-hidden="true" />
                       <div>
                         <p className={styles.specimenVerdictTitle}>
-                          Blocked locally — message was not sent
+                          {m.security_specimen_verdict_title()}
                         </p>
                         <p className={styles.specimenVerdictDetail}>
-                          Matched Phone &amp; Email and API Keys &amp; Tokens. Stopped on your machine before anything reached the room.
+                          {m.security_specimen_verdict_detail()}
                         </p>
                       </div>
                     </div>
                   </div>
                   <figcaption className={styles.specimenFoot}>
-                    <span>Rules live only on your computer</span>
+                    <span>{m.security_specimen_foot_note()}</span>
                     <span className={styles.specimenSafeTag}>
                       <ShieldCheck className="size-3.5" aria-hidden="true" />
-                      <span>0 secrets uploaded</span>
+                      <span>{m.security_specimen_safe_tag()}</span>
                     </span>
                   </figcaption>
                 </figure>
@@ -233,12 +233,8 @@ export default function SecurityPage() {
 
             <section className={editorial.section} aria-labelledby="protections-heading">
               <div className={editorial.sectionHeader}>
-                <h2 id="protections-heading">
-                  Built so you can invite clients and teammates safely
-                </h2>
-                <p className={editorial.sectionLead}>
-                  Everyday defaults that keep your shared rooms focused and your computer under your control.
-                </p>
+                <h2 id="protections-heading">{m.security_protections_heading()}</h2>
+                <p className={editorial.sectionLead}>{m.security_protections_lead()}</p>
               </div>
 
               <div className={styles.protectionsGrid}>
@@ -261,11 +257,10 @@ export default function SecurityPage() {
               <div className={editorial.faqLayout}>
                 <div className={editorial.faqIntro}>
                   <h2 id="faq-heading">
-                    Questions, <HandAccent>answered</HandAccent>
+                    {m.common_faq_heading_prefix()}
+                    <HandAccent>{m.common_faq_heading_accent()}</HandAccent>
                   </h2>
-                  <p>
-                    Straight answers on what stays local, how teammates join, and how self-hosting works.
-                  </p>
+                  <p>{m.security_faq_intro()}</p>
                 </div>
 
                 <div className={editorial.faqList}>
@@ -284,17 +279,17 @@ export default function SecurityPage() {
 
             <section className={editorial.section} aria-labelledby="self-host-heading">
               <div className={editorial.sectionHeader}>
-                <h2 id="self-host-heading">
-                  Want everything on your own server? Self-host in one command
-                </h2>
+                <h2 id="self-host-heading">{m.security_self_host_heading()}</h2>
                 <p className={editorial.sectionLead}>
-                  If your team needs all messages and data to stay inside your own network, run the full open-source Alook stack with <strong>Node.js 22.12+</strong>.
+                  {m.security_self_host_lead_prefix()}
+                  <strong>{m.security_self_host_lead_runtime()}</strong>
+                  {"."}
                 </p>
               </div>
 
               <CopyCommandBar
                 command="npx @alook/app onboard"
-                hint="opens http://localhost:15210"
+                hint={m.security_cmd_onboard_hint()}
               />
 
               <dl className={styles.commandList}>
@@ -309,12 +304,12 @@ export default function SecurityPage() {
               </dl>
 
               <div className={styles.selfHostFooter}>
-                <span>Prefer hosted rooms?</span>
+                <span>{m.security_self_host_footer_prompt()}</span>
                 <Link href="/pricing" className={styles.inlineLink}>
-                  Compare plans
+                  {m.security_self_host_compare_link()}
                 </Link>
                 <Link href="/contact" className={styles.inlineLink}>
-                  Ask a security question
+                  {m.security_self_host_ask_link()}
                 </Link>
               </div>
             </section>

@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { Button } from "@/components/ui/button"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
 import type { LandingScene } from "@/components/home/landing-shell-motion-timeline"
@@ -9,23 +10,23 @@ import { useSignInGallery } from "@/hooks/use-sign-in-gallery"
 const galleryScenes: readonly { scene: LandingScene; label: string; description: string }[] = [
   {
     scene: "server",
-    label: "The best room for agents and humans",
-    description: "Bring your people and agents together in one shared home.",
+    label: m.auth_gallery_server_label(),
+    description: m.auth_gallery_server_description(),
   },
   {
     scene: "spaces",
-    label: "A room for every part of life",
-    description: "Keep work, life, and play separate. Invite the friends and bots who belong.",
+    label: m.auth_gallery_spaces_label(),
+    description: m.auth_gallery_spaces_description(),
   },
   {
     scene: "machine",
-    label: "Bring your own agents",
-    description: "Use your own computer and existing agent subscriptions.",
+    label: m.auth_gallery_machine_label(),
+    description: m.auth_gallery_machine_description(),
   },
   {
     scene: "provider",
-    label: "Same bot, any AI model",
-    description: "Your bots keep their name and memory even when you switch AI models.",
+    label: m.auth_gallery_provider_label(),
+    description: m.auth_gallery_provider_description(),
   },
 ]
 
@@ -57,13 +58,13 @@ export function SignInProductGallery() {
             {activeScene.description}
           </p>
         </div>
-        <div className={galleryStyles.gallerySwitcher} aria-label="Product stories">
+        <div className={galleryStyles.gallerySwitcher} aria-label={m.auth_gallery_aria()}>
           {galleryScenes.map((item, i) => (
             <Button variant="ghost" size="icon"
               key={item.scene}
               onClick={() => setActive(i)}
               className="grid size-8 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={`Show ${item.label}`}
+              aria-label={m.auth_gallery_show_aria({ label: item.label })}
               aria-pressed={i === active}
             >
               <span
