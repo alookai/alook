@@ -729,7 +729,9 @@ export function publishCommunityFriendships(
       if (!nextAccepted.has(uid)) reconcileNonServerFriendBotVisibility(registry, uid, "hide")
     }
     for (const uid of nextAccepted) {
-      if (!prevAccepted.has(uid)) reconcileNonServerFriendBotVisibility(registry, uid, "restore")
+      if (!prevAccepted.has(uid) && registry.collections.profiles.get(uid)?.kind !== "human") {
+        reconcileNonServerFriendBotVisibility(registry, uid, "restore")
+      }
     }
   }))
 }

@@ -378,8 +378,9 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       const byServer: Record<string, string[]> = {}
       const nextFriends = friendsRes ? friendsRes.friends : snapshot.friends
       const nextBots = bots ? byId(bots.bots) : snapshot.bots
+      const acceptedIds = unblockedAcceptedIds(nextFriends)
       const friendOrOwnBotIds = new Set<string>([
-        ...nextFriends.accepted.map((f) => f.userId),
+        ...acceptedIds,
         ...Object.keys(nextBots),
       ])
       const friendOnline = friendsRes?.presence
@@ -420,7 +421,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         membersByChannel: filterKeys(snapshot.membersByChannel, channels),
       }, att, marks, seenMentions)
       const hydrated = friendsRes
-        ? maskNonServerBotsOutsideAccepted(baseHydrated, unblockedAcceptedIds(friendsRes.friends))
+        ? maskNonServerBotsOutsideAccepted(baseHydrated, acceptedIds)
         : baseHydrated
       applyEvents(hydrated, replayed)
       return snapshot

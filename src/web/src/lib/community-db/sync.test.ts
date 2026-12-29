@@ -3615,6 +3615,72 @@ describe("revision tracking and typing membership lookup", () => {
   })
 
   it(
+    "R7 R2 P1: cold-boot publishCommunityFriendships skips human friends and still restores bot/unseeded friends",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_cold", serverId: null, type: "group_dm", name: "Crew" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("gdm_cold", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_cold", "u_human_cold", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_cold", "bot_cold", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("gdm_cold", "bot_unseeded", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "u_human_cold", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "bio", bannerColor: null, statusEmoji: null, statusText: null, kind: "human", ownerUserId: null,
+      },
+      {
+        id: "bot_cold", name: "ColdBot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "bot", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+    const gdmKey = communityKeys.channelMembers("gdm_cold")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      members: [
+        { userId: "u_human_cold", isBot: false },
+        { userId: "bot_cold", isBot: false },
+        { userId: "bot_unseeded", isBot: false },
+      ],
+    })
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+
+    // Cold boot with ONLY human friend: 0 profile/Group DM invalidations.
+    await publishCommunityFriendships(
+      db.queryClient,
+      [{ id: "fr_h_cold", userId: "u_human_cold", kind: "accepted" }],
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    )
+    expect(invSpy).not.toHaveBeenCalled()
+
+    // Bot friend (kind: "bot") + unseeded friend (profile absent) still restore cleanly.
+    await publishCommunityFriendships(
+      db.queryClient,
+      [
+        { id: "fr_h_cold", userId: "u_human_cold", kind: "accepted" },
+        { id: "fr_b_cold", userId: "bot_cold", kind: "accepted" },
+        { id: "fr_b_unseeded", userId: "bot_unseeded", kind: "accepted" },
+      ],
+      { token: captureCommunityLiveSnapshotToken(db.queryClient) },
+    )
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: gdmKey, exact: true }, { cancelRefetch: false })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: communityKeys.profile("bot_cold") }, { cancelRefetch: false })
+    expect(invSpy).toHaveBeenCalledWith(
+      { queryKey: communityKeys.profile("bot_unseeded") },
+      { cancelRefetch: false },
+    )
+    expect(invSpy).not.toHaveBeenCalledWith(
+      { queryKey: communityKeys.profile("u_human_cold") },
+      expect.anything(),
+    )
+    invSpy.mockRestore()
+  })
+
+  it(
     "R7 B-P1-5: member.leave, publishCommunityMemberRemoval, and purgeCommunityServer scrub 4-segment cards & bots",
     async () => {
     const db = await registry()

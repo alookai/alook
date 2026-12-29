@@ -2390,6 +2390,14 @@ describe("applyStreamEvent reducer", () => {
         ...mkProfile("b_only_hid", "HiddenOnlyBot"),
         kind: "human", ownerUserId: null, statusEmoji: "☕", statusText: "KeepMe",
       }
+      const dmOnlyKnownBot: CommunityResourceProfile = {
+        ...mkProfile("b_dm_known", "DmKnownBot"),
+        kind: "bot", ownerUserId: "u_bob", statusEmoji: "⚡", statusText: "Working",
+      }
+      const dmOnlyKnownDisguised: CommunityResourceProfile = {
+        ...mkProfile("b_dm_known", "DmKnownBot"),
+        kind: "human", ownerUserId: null, statusEmoji: "☕", statusText: "MaskedDmBot",
+      }
       const ownBotProf: CommunityResourceProfile = {
         ...mkProfile("b1", "Helper"),
         kind: "bot", ownerUserId: "u1", ownedByViewer: true, statusEmoji: "⚡", statusText: "Working",
@@ -2442,6 +2450,10 @@ describe("applyStreamEvent reducer", () => {
               ...unknownBotDisguised, id: "ms2_u", userId: "b_only_hid", role: "member", status: "online", sub: "",
               ownerUserId: undefined, statusEmoji: "☕", statusText: "KeepMe",
             },
+            {
+              ...dmOnlyKnownDisguised, id: "ms2_d", userId: "b_dm_known", role: "member", status: "online", sub: "",
+              ownerUserId: undefined, statusEmoji: "☕", statusText: "MaskedDmBot",
+            },
           ],
         },
         messagesByChannel: {
@@ -2457,6 +2469,7 @@ describe("applyStreamEvent reducer", () => {
         dms: [
           { ...fx.dm, id: "dm1", userId: "b_ext", profile: botVis },
           { ...fx.gdm, id: "gdm1", memberPreviews: [botDisguised, ownBotProf, unknownBotDisguised, human] },
+          { ...fx.dm, id: "dm_known", userId: "b_dm_known", profile: dmOnlyKnownBot },
         ],
       }
 
@@ -2490,6 +2503,15 @@ describe("applyStreamEvent reducer", () => {
       expect("kind" in gdmCustom ? gdmCustom.memberPreviews[0] : null).toMatchObject({
         statusEmoji: "☕", statusText: "Disguised",
       })
+      // Bot known ONLY via 1:1 DM profile (state-reducer-surfaces.ts isKnownBotInState DM branch):
+      s = apply(s, {
+        type: "community:status.update", userId: "b_dm_known", statusEmoji: "🎨", statusText: "Sketching",
+      }).state
+      const dmKnownAfter = s.dms[2]!
+      expect("kind" in dmKnownAfter ? null : dmKnownAfter.profile).toMatchObject({
+        statusEmoji: "🎨", statusText: "Sketching",
+      })
+      expect(s.membersByServer.s2?.[2]).toMatchObject({ statusEmoji: "☕", statusText: "MaskedDmBot" })
 
       // 3. B-P0-1c: (null, null) clear for a bot clears visible surfaces while NEVER wiping masked s2/gdm status!
       s = apply(s, {
@@ -2563,6 +2585,10 @@ describe("applyStreamEvent reducer", () => {
         ...mkProfile("u_friend_only", "SoloFriend"),
         kind: "human", aboutMe: "human bio", statusEmoji: "☕", statusText: "Hi",
       }
+      const blockedUser: CommunityResourceProfile = {
+        ...mkProfile("u_blocked", "BlockedUser"),
+        kind: "human", aboutMe: "blocked",
+      }
       let phase: "initial" | "rehydrate" = "initial"
       const { fetcher } = createMockFetch({
         "/api/community/users/me/dms": () => jsonRes({
@@ -2584,13 +2610,28 @@ describe("applyStreamEvent reducer", () => {
         "/api/community/friends/accepted": () => jsonRes({
           contractVersion: C,
           friends: phase === "initial"
-            ? [{ id: "fr_b", userId: "b_ext", sub: "" }, { id: "fr_h", userId: "u_friend_only", sub: "" }]
-            : [{ id: "fr_h", userId: "u_friend_only", sub: "" }],
-          resources: { ...fx.bundle, profiles: phase === "initial" ? [botExt, humanFriend] : [humanFriend] },
+            ? [
+                { id: "fr_b", userId: "b_ext", sub: "" },
+                { id: "fr_h", userId: "u_friend_only", sub: "" },
+                { id: "fr_blk", userId: "u_blocked", sub: "" },
+              ]
+            : [
+                { id: "fr_h", userId: "u_friend_only", sub: "" },
+                { id: "fr_blk", userId: "u_blocked", sub: "" },
+              ],
+          resources: {
+            ...fx.bundle,
+            profiles: phase === "initial" ? [botExt, humanFriend, blockedUser] : [humanFriend, blockedUser],
+          },
+        }),
+        "/api/community/friends/blocked": () => jsonRes({
+          contractVersion: C,
+          blocked: phase === "initial" ? [] : [{ id: "blk_1", userId: "u_blocked", sub: "" }],
+          resources: { ...fx.bundle, profiles: phase === "initial" ? [] : [blockedUser] },
         }),
         "/api/community/friends/presence": () => jsonRes(
           phase === "initial"
-            ? { online: ["u_friend_only", "b_dm_only", "b_ext"], offline: [] }
+            ? { online: ["u_friend_only", "b_dm_only", "b_ext", "u_blocked"], offline: [] }
             : { stale: true, online: [], offline: [] },
         ),
       })
@@ -2600,12 +2641,12 @@ describe("applyStreamEvent reducer", () => {
         await live.loadChannel("dm_ext")
         expect(live.getSnapshot().messagesByChannel.dm_ext?.profiles.b_ext?.kind).toBe("bot")
         expect(live.getSnapshot().presence.onlineUserIds).toEqual(
-          expect.arrayContaining(["u_friend_only", "b_dm_only", "b_ext"]),
+          expect.arrayContaining(["u_friend_only", "b_dm_only", "b_ext", "u_blocked"]),
         )
 
-        // Re-hydrate after offline unfriend of b_ext AND stale friends/presence:
+        // Re-hydrate after offline unfriend of b_ext, block of u_blocked, AND stale friends/presence:
         // 1) cached dm_ext messagesByChannel & dms profile for b_ext is masked to human;
-        // 2) u_friend_only & b_dm_only stay online in presence.onlineUserIds while unfriended b_ext drops out;
+        // 2) u_friend_only & b_dm_only stay online while unfriended b_ext & blocked u_blocked drop out;
         // 3) humanFriend keeps aboutMe/status and ownBotProf stays bot.
         phase = "rehydrate"
         await live.hydrate()
@@ -2624,6 +2665,7 @@ describe("applyStreamEvent reducer", () => {
         expect(snap.presence.onlineUserIds).toContain("u_friend_only")
         expect(snap.presence.onlineUserIds).toContain("b_dm_only")
         expect(snap.presence.onlineUserIds).not.toContain("b_ext")
+        expect(snap.presence.onlineUserIds).not.toContain("u_blocked")
       } finally {
         live.close()
       }
