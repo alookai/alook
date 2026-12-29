@@ -37,6 +37,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
   "scripts/ci/contracts/file-line-limit-contract.test.ts",
   "scripts/ci/contracts/filename-convention-contract.test.ts",
+  "scripts/ci/contracts/message-preview-hygiene-contract.test.ts",
   "scripts/ci/contracts/primitive-touch-and-tabs-contract.test.ts",
   "scripts/ci/contracts/process-kill-safety-contract.test.ts",
   "scripts/ci/contracts/runtime-perf-antipattern-contract.test.ts",

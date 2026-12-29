@@ -2,6 +2,7 @@ import {
   channelCreation,
   communityChannelResourceFromStorage,
   CommunityResourceWsEventSchema,
+  deriveThreadName,
   evaluateChannelCapability,
   evaluateServerCapability,
   formatAccessDeniedError,
@@ -515,10 +516,10 @@ export async function createMessageWithThread(
   const { db } = deps
   const { authorId, parentChannelId, serverId } = params
   const content = typeof params.body.content === "string" ? params.body.content : ""
-  const threadName = (params.threadName?.trim() || content.trim() || "thread").slice(
-    0,
-    MAX_CHANNEL_NAME_LENGTH,
-  )
+  const explicitThreadName = params.threadName?.trim()
+  const threadName = explicitThreadName
+    ? explicitThreadName.slice(0, MAX_CHANNEL_NAME_LENGTH)
+    : deriveThreadName(content, "thread", 16, MAX_CHANNEL_NAME_LENGTH)
   const threadId = generateApiId()
   const threadExtraStatements = params.extraStatementsForThread?.(threadId) ?? []
   const extraStatementsForMessage =

@@ -152,11 +152,36 @@ describe("ChannelPinnedBar", () => {
         msg: { id: "m_empty", type: "chat", seq: 6, authorId: "user_gus", content: "" },
         expected: "Pinned message",
       },
+      {
+        msg: {
+          id: "m_html_preview",
+          type: "chat",
+          seq: 7,
+          authorId: "user_gus",
+          content: "<!-- hidden --> [alook-html-preview](att_h1) [alook-ui](orphan)",
+          attachments: [
+            {
+              id: "att_h1",
+              kind: "file",
+              name: "demo.html",
+              contentType: "text/html",
+              url: "/attachments/att_h1",
+              size: "1 KB",
+              sizeBytes: 1024,
+            },
+          ],
+        },
+        expected: "Web preview",
+      },
     ]
 
     for (const testCase of cases) {
       const view = render(<ChannelPinnedBar pinned={[testCase.msg]} open onOpenChange={vi.fn()} />)
-      expect(view.getByRole("button", { name: /1 pinned/i })).toHaveTextContent(testCase.expected)
+      const btn = view.getByRole("button", { name: /1 pinned/i })
+      expect(btn).toHaveTextContent(testCase.expected)
+      expect(btn.textContent).not.toContain("alook-html-preview")
+      expect(btn.textContent).not.toContain("alook-ui")
+      expect(btn.textContent).not.toContain("hidden")
       view.unmount()
     }
   })

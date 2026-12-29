@@ -3,7 +3,11 @@
 import { useOpenDesktopPane } from "@/contexts/community/desktop-pane-context"
 import type { ReactNode } from "react"
 import { BarChart3, ChevronRight, File, FileText, ImageIcon, Presentation } from "@/components/icons/lucide"
-import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
+import {
+  messagePreviewCoreText,
+  type ForwardedMessageEmbed,
+  type ForwardedMessageItem,
+} from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
 import { Card } from "@/components/ui/card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -28,10 +32,6 @@ function useForwardedPane() {
 
 const PREVIEW_ITEM_LIMIT = 5
 
-function collapseSingleLine(text: string): string {
-  return text.replace(/\s+/gu, " ").trim()
-}
-
 function formatAttachmentFallbackText(item: ForwardedMessageItem): string {
   const attachments = item.attachments
   if (!attachments || attachments.length === 0) return ""
@@ -52,7 +52,7 @@ function formatPageFallbackText(item: ForwardedMessageItem): string {
 
 function ForwardedCompactItemRow({ item }: { item: ForwardedMessageItem }) {
   const avatarLabel = item.authorAvatar ?? item.authorName.slice(0, 1).toUpperCase()
-  const singleLineText = collapseSingleLine(item.content)
+  const singleLineText = messagePreviewCoreText({ content: item.content })
   const attachments = item.attachments ?? []
   const pages = item.pages ?? []
   const hasAttachments = attachments.length > 0
