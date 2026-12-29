@@ -12,9 +12,12 @@ export {
   communityBotActivityEvent,
   communityPushDevice,
   communityUserMeme,
+  partnerThemePacks,
   accountChannelCursor,
   type AttachmentUploadScope,
   type CommunityUserMemeRow,
+  type PartnerThemePackRow,
+  type NewPartnerThemePackRow,
   type MessageAuthorRole,
   type AccountChannelCursorRow,
 } from "./community-schema";
