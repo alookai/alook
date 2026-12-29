@@ -457,15 +457,17 @@ export function BotTasksOverview({
                     data-testid={`overview-tab-${tabKey}`}
                   >
                     {isUrgent && <span aria-hidden="true" className={styles.overviewSwitchDot} />}
-                    <span>{TAB_META[tabKey].label()}</span>
-                    <span
-                      className={cn(
-                        styles.overviewSwitchCount,
-                        count === 0 && styles.overviewSwitchCountZero,
-                        isUrgent && styles.overviewSwitchCountUrgent,
-                      )}
-                    >
-                      {count}
+                    <span data-slot="overview-switch-label" className="inline-flex items-baseline gap-1">
+                      <span>{TAB_META[tabKey].label()}</span>
+                      <span
+                        className={cn(
+                          styles.overviewSwitchCount,
+                          count === 0 && styles.overviewSwitchCountZero,
+                          isUrgent && styles.overviewSwitchCountUrgent,
+                        )}
+                      >
+                        {count}
+                      </span>
                     </span>
                   </TabsTrigger>
                 )

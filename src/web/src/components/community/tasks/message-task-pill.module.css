@@ -147,10 +147,8 @@
 
 .overviewSwitchCount {
   flex-shrink: 0;
-  font-family: var(--font-sans);
   font-size: 0.6875rem;
   font-weight: 500;
-  line-height: 1;
   font-variant-numeric: tabular-nums;
   opacity: 0.68;
 }

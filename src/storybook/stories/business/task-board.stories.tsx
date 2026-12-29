@@ -549,6 +549,66 @@ export const DesktopSidePanelTabDark: Story = {
 export const DesktopIdleTasksLight: Story = {
   render: () => <TaskBoardScene breakpoint="desktop" themeMode="light" snapshot={EMPTY_ACTIVE_SESSIONS_SNAPSHOT} initialTasksOpen />,
 }
+function measureTextBaselineY(el: HTMLElement): number {
+  const probe = document.createElement("span")
+  probe.setAttribute("aria-hidden", "true")
+  probe.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline;overflow:hidden"
+  el.appendChild(probe)
+  try {
+    return probe.getBoundingClientRect().bottom
+  } finally {
+    probe.remove()
+  }
+}
+
+async function assertSwitchTabBaselineAtCurrentScale(tabsList: HTMLElement): Promise<void> {
+  const rootFontSizePx = parseFloat(getComputedStyle(document.documentElement).fontSize)
+  await expect(tabsList.scrollWidth).toBeLessThanOrEqual(tabsList.clientWidth + 1)
+  for (const tabId of ["overview-tab-needs_you", "overview-tab-active", "overview-tab-hold"]) {
+    const trigger = tabsList.querySelector<HTMLElement>(`[data-testid="${tabId}"]`)!
+    await expect(trigger).not.toBeNull()
+    await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
+    const labelGroup = trigger.querySelector<HTMLElement>('[data-slot="overview-switch-label"]')!
+    await expect(labelGroup).not.toBeNull()
+    await expect(labelGroup.parentElement).toBe(trigger)
+    await expect(getComputedStyle(labelGroup).alignItems).toBe("baseline")
+    const labelSpan = labelGroup.children[0] as HTMLElement
+    const countSpan = labelGroup.children[1] as HTMLElement
+    const labelCs = getComputedStyle(labelSpan)
+    const countCs = getComputedStyle(countSpan)
+    await expect(countCs.fontFamily).toBe(labelCs.fontFamily)
+    await expect(Math.abs(parseFloat(countCs.fontSize) - 0.6875 * rootFontSizePx)).toBeLessThanOrEqual(0.15)
+    await expect(countCs.transform).toBe("none")
+    const baselineDelta = Math.abs(measureTextBaselineY(countSpan) - measureTextBaselineY(labelSpan))
+    await expect(baselineDelta).toBeLessThanOrEqual(0.5)
+    if (tabId === "overview-tab-needs_you") {
+      const dot = [...trigger.children].find((child) => child !== labelGroup) as HTMLElement | undefined
+      await expect(dot).toBeDefined()
+      const triggerRect = trigger.getBoundingClientRect()
+      const dotRect = dot!.getBoundingClientRect()
+      const triggerCenterY = triggerRect.top + triggerRect.height / 2
+      const dotCenterY = dotRect.top + dotRect.height / 2
+      await expect(Math.abs(dotCenterY - triggerCenterY)).toBeLessThanOrEqual(1)
+    }
+  }
+}
+
+async function assertSwitchTabBaselineAlignment(tabsList: HTMLElement): Promise<void> {
+  await document.fonts?.ready
+  await waitFor(async () => {
+    await assertSwitchTabBaselineAtCurrentScale(tabsList)
+  })
+  const prevFontSize = document.documentElement.style.fontSize
+  document.documentElement.style.fontSize = "20px"
+  try {
+    await waitFor(async () => {
+      await assertSwitchTabBaselineAtCurrentScale(tabsList)
+    })
+  } finally {
+    document.documentElement.style.fontSize = prevFontSize
+  }
+}
+
 export const DesktopTasksCardLight: Story = {
   args: { breakpoint: "desktop", themeMode: "light", initialComboOpen: false, initialTasksOpen: true, initialTaskId: null },
   render: (args) => <TaskBoardScene {...args} />,
@@ -596,6 +656,7 @@ export const DesktopTasksCardLight: Story = {
       basePopRect = popRect
       baseTabsRect = tabsRect
     })
+    await assertSwitchTabBaselineAlignment(tabsList)
 
     // Switch to Active and verify 0.5px fixed-height + TabsList coordinate lock and #10099 row layout
     activeTab.click()
@@ -814,18 +875,8 @@ export const MobileTasksCardDark: Story = {
     const rowTopHit = document.elementFromPoint(rowRect.left + 24, rowRect.top + 2)
     await expect(rowTopHit?.closest('[data-slot="overview-task-row"]')).toBe(firstRow)
 
-    // Verify 125% root text scale (20px) keeps every tab trigger unclipped on 390px mobile
-    const prevFontSize = document.documentElement.style.fontSize
-    document.documentElement.style.fontSize = "20px"
-    try {
-      await waitFor(async () => {
-        for (const trigger of tabsList.querySelectorAll<HTMLElement>('[role="tab"]')) {
-          await expect(trigger.scrollWidth).toBeLessThanOrEqual(trigger.clientWidth + 1)
-        }
-      })
-    } finally {
-      document.documentElement.style.fontSize = prevFontSize
-    }
+    // Verify 100% + 125% (20px) baseline alignment, centered urgent dot, and 0px overflow on 390px mobile
+    await assertSwitchTabBaselineAlignment(tabsList)
 
     // Switch between tabs cleanly on mobile touch viewport with 0.5px fixed-height + TabsList lock
     activeTab.click()

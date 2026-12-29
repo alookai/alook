@@ -3099,4 +3099,70 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(css).not.toContain("--tb-focal-avatar-ring")
     expect(css).not.toMatch(/\.overviewRow\[data-blocked-by-you="true"\]\s*\{/)
   })
+
+  it("baseline-aligns switch tab counts with labels while keeping the urgent dot centered on the trigger", () => {
+    const needsYou = makeTask({
+      id: "align_you",
+      status: "blocked",
+      blockedBy: [{ id: "owner_1", name: "Owner" }],
+      latestNote: "Waiting on visual check",
+    })
+    const active = makeTask({ id: "align_active", status: "running", latestNote: "Building bundle" })
+    const hold = makeTask({
+      id: "align_hold",
+      status: "hold",
+      holdBy: [{ id: "owner_1", name: "Owner" }],
+      latestNote: "Paused until next sprint",
+    })
+    const view = render(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview tasks={[needsYou, active, hold]} onSelectTask={vi.fn()} />
+      </CurrentUserProvider>,
+    )
+
+    const needsTab = view.getByTestId("overview-tab-needs_you")
+    const urgentDot = needsTab.querySelector<HTMLElement>(`.${taskStyles.overviewSwitchDot}`)
+    expect(urgentDot).not.toBeNull()
+    expect(urgentDot?.parentElement).toBe(needsTab)
+
+    for (const tabId of ["overview-tab-needs_you", "overview-tab-active", "overview-tab-hold"]) {
+      const trigger = view.getByTestId(tabId)
+      const labelGroup = trigger.querySelector<HTMLElement>('[data-slot="overview-switch-label"]')
+      expect(labelGroup).not.toBeNull()
+      expect(labelGroup?.parentElement).toBe(trigger)
+      expect(labelGroup?.className).toContain("inline-flex")
+      expect(labelGroup?.className).toContain("items-baseline")
+      expect(labelGroup?.className).toContain("gap-1")
+      const children = [...(labelGroup?.children ?? [])] as HTMLElement[]
+      expect(children).toHaveLength(2)
+      expect(children[1]?.className).toContain(taskStyles.overviewSwitchCount)
+      expect(labelGroup?.querySelector(`.${taskStyles.overviewSwitchDot}`)).toBeNull()
+    }
+
+    // Zero-urgent state omits the dot and marks Needs you count as zero inside the baseline group
+    view.rerender(
+      <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+        <BotTasksOverview tasks={[active, hold]} onSelectTask={vi.fn()} />
+      </CurrentUserProvider>,
+    )
+    const zeroNeedsTab = view.getByTestId("overview-tab-needs_you")
+    expect(zeroNeedsTab.querySelector(`.${taskStyles.overviewSwitchDot}`)).toBeNull()
+    const zeroCount = zeroNeedsTab.querySelector<HTMLElement>(
+      `[data-slot="overview-switch-label"] > .${taskStyles.overviewSwitchCount}`,
+    )
+    expect(zeroCount).not.toBeNull()
+    expect(zeroCount?.textContent).toBe("0")
+    expect(zeroCount?.className).toContain(taskStyles.overviewSwitchCountZero)
+    expect(zeroCount?.className).not.toContain(taskStyles.overviewSwitchCountUrgent)
+    view.unmount()
+
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css")
+    const css = readFileSync(cssPath, "utf8")
+    expect(css).not.toContain(".overviewSwitchLabel")
+    const countBlock = css.match(/\.overviewSwitchCount\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(countBlock).toMatch(/font-size:\s*0\.6875rem/)
+    expect(countBlock).toMatch(/font-variant-numeric:\s*tabular-nums/)
+    expect(countBlock).not.toMatch(/line-height\s*:/)
+    expect(countBlock).not.toMatch(/font-family\s*:/)
+  })
 })
