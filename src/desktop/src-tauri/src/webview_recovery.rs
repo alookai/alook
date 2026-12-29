@@ -10,7 +10,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::Manager;
 use url::Url;
 
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "ios"))]
 mod cache_reset;
 #[cfg(all(desktop, debug_assertions))]
 pub(crate) mod cache_reset_smoke;
@@ -411,7 +411,7 @@ impl StartupRendezvous {
         self.abandoned.store(true, Ordering::Release);
     }
 
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "ios"))]
     pub(super) fn is_abandoned(&self) -> bool {
         self.abandoned.load(Ordering::Acquire)
     }
@@ -1330,13 +1330,13 @@ fn replace_window_with_initial_target(window: &tauri::WebviewWindow) {
         return;
     }
 
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "ios"))]
     {
         cache_reset::run_before_initial_navigation(window, |target| {
             execute_initial_replace_on_window(&target);
         });
     }
-    #[cfg(not(desktop))]
+    #[cfg(not(any(desktop, target_os = "ios")))]
     execute_initial_replace_on_window(window);
 }
 
@@ -1358,7 +1358,7 @@ fn replace_webview_with_initial_target(webview: &tauri::Webview<tauri::Wry>) {
         }
     }
 
-    #[cfg(desktop)]
+    #[cfg(any(desktop, target_os = "ios"))]
     if let Some(window) = webview.app_handle().get_webview_window("main") {
         cache_reset::run_before_initial_navigation(&window, |target| {
             execute_initial_replace_on_window(&target);

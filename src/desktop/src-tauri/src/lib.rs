@@ -125,7 +125,7 @@ pub fn run() {
         let builder = builder
             .manage(zoom::ZoomState::default())
             .manage(desktop_chrome::DesktopChromeState::default())
-            .manage(updater::UpdatePromptState::default())
+            .manage(updater::UpdaterState::default())
             .manage(daemon_coordinator::DaemonCoordinatorState::default())
             .manage(local_preview_proxy::LocalPreviewProxyState::new())
             .append_invoke_initialization_script(zoom::shortcut_script(std::env::consts::OS))
@@ -570,6 +570,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             desktop_network_monitor::stop();
             startup_log::mark(startup_log::Phase::ProcessExit);
             startup_log::publish();
+            #[cfg(desktop)]
+            updater::install_staged_on_quit(app);
         }
         #[cfg(mobile)]
         if let tauri::RunEvent::WindowEvent { label, event, .. } = &event {

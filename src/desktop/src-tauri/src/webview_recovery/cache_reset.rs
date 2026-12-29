@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+use std::time::UNIX_EPOCH;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -5,25 +7,32 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 use url::Url;
 
+#[cfg(desktop)]
 use super::{
-    allow_local_development, development_target_url, is_bootstrap_url, is_recovery_url,
-    matches_path_segment, navigation_allowed, STARTUP,
+    allow_local_development, development_target_url, is_recovery_url, matches_path_segment,
+    navigation_allowed,
 };
+use super::{is_bootstrap_url, STARTUP};
 
+#[cfg(desktop)]
 pub const RESET_WEB_CACHE_MENU_ID: &str = "reset-web-cache";
+#[cfg(desktop)]
 pub const RESET_WEB_CACHE_LABEL: &str = "Reset Cache & Reload";
 
 const INSTALL_STAMP_FILE: &str = "web-cache-stamp";
 const RETRY_MARKER_SEPARATOR: &str = "\tretry=";
 const MAX_INSTALL_STAMP_RETRIES: u8 = 3;
 const STARTUP_CLEAR_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(desktop)]
 const MANUAL_CLEAR_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(desktop)]
 const UNLOAD_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
+#[cfg(desktop)]
 const UNLOAD_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 static CACHE_RESET_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
@@ -46,6 +55,7 @@ impl Drop for ResetGuard<'_> {
     }
 }
 
+#[cfg(any(desktop, test))]
 fn format_install_stamp(version: &str, exe_mtime_secs: Option<u64>) -> String {
     match exe_mtime_secs {
         Some(secs) => format!("{version}:{secs}"),
@@ -53,6 +63,27 @@ fn format_install_stamp(version: &str, exe_mtime_secs: Option<u64>) -> String {
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
+fn format_ios_bundle_stamp(
+    short_version: Option<&str>,
+    build_version: Option<&str>,
+    fallback_version: &str,
+) -> String {
+    let short = short_version
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let build = build_version
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match (short, build) {
+        (Some(short), Some(build)) => format!("{short}+{build}"),
+        (Some(short), None) => short.to_string(),
+        (None, Some(build)) => format!("{fallback_version}+{build}"),
+        (None, None) => fallback_version.to_string(),
+    }
+}
+
+#[cfg(desktop)]
 fn current_install_stamp(version: &str) -> String {
     let mtime = std::env::current_exe()
         .ok()
@@ -61,6 +92,26 @@ fn current_install_stamp(version: &str) -> String {
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_secs());
     format_install_stamp(version, mtime)
+}
+
+#[cfg(target_os = "ios")]
+fn current_install_stamp(fallback_version: &str) -> String {
+    use objc2_foundation::{NSBundle, NSString};
+
+    let info = NSBundle::mainBundle().infoDictionary();
+    let read_key = |key: &str| -> Option<String> {
+        let dict = info.as_ref()?;
+        let ns_key = NSString::from_str(key);
+        let value = dict.objectForKey(&ns_key)?;
+        value.downcast::<NSString>().ok().map(|s| s.to_string())
+    };
+    let short_version = read_key("CFBundleShortVersionString");
+    let build_version = read_key("CFBundleVersion");
+    format_ios_bundle_stamp(
+        short_version.as_deref(),
+        build_version.as_deref(),
+        fallback_version,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +199,7 @@ fn pending_install_stamp(handle: &AppHandle) -> Option<(PathBuf, String, u8)> {
     }
 }
 
+#[cfg(desktop)]
 fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
     let fallback_str = if development {
         development_target_url()
@@ -169,6 +221,7 @@ fn resolve_reset_reload_url(current: Option<&Url>, development: bool) -> Url {
         .unwrap_or(fallback)
 }
 
+#[cfg(desktop)]
 fn should_use_reload(current: Option<&Url>, target: &Url) -> bool {
     current.is_some_and(|url| url == target && target.fragment().is_some())
 }
@@ -198,8 +251,7 @@ fn clear_web_cache_with_timeout(
     let finish = run_once(on_done);
     let finish_timeout = finish.clone();
     let completed_timeout = Arc::clone(&completed);
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(timeout).await;
+    let on_timeout = move || {
         if !completed_timeout.swap(true, Ordering::AcqRel) {
             crate::native_telemetry::report_non_fatal(
                 "native_boot_failed",
@@ -212,6 +264,16 @@ fn clear_web_cache_with_timeout(
             );
             finish_timeout(Err(()));
         }
+    };
+    #[cfg(desktop)]
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(timeout).await;
+        on_timeout();
+    });
+    #[cfg(target_os = "ios")]
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(timeout);
+        on_timeout();
     });
 
     let finish_ok = finish.clone();
@@ -322,6 +384,7 @@ pub(super) fn run_before_initial_navigation(
     });
 }
 
+#[cfg(desktop)]
 pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     if id != RESET_WEB_CACHE_MENU_ID {
         return false;
@@ -330,6 +393,7 @@ pub fn handle_menu_event(handle: &AppHandle, id: &str) -> bool {
     true
 }
 
+#[cfg(desktop)]
 fn reset_park_url() -> Url {
     #[cfg(windows)]
     let raw = super::WINDOWS_BOOTSTRAP_URL;
@@ -338,6 +402,7 @@ fn reset_park_url() -> Url {
     Url::parse(raw).expect("reset park URL must parse")
 }
 
+#[cfg(desktop)]
 pub fn reset_web_cache_and_reload(handle: &AppHandle) {
     let Some(guard) = ResetGuard::acquire(&CACHE_RESET_IN_PROGRESS) else {
         return;
@@ -445,7 +510,7 @@ fn clear_platform_web_cache(
     unsafe { profile2.ClearBrowsingData(kinds, &handler) }.map_err(|e| e.to_string())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn clear_platform_web_cache(
     platform: tauri::webview::PlatformWebview,
     on_done: impl Fn(Result<(), String>) + Send + Sync + 'static,
@@ -453,16 +518,30 @@ fn clear_platform_web_cache(
     use block2::RcBlock;
     use objc2_foundation::{NSDate, NSSet};
     use objc2_web_kit::{
-        WKWebView, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache,
+        WKWebsiteDataStore, WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeFetchCache,
         WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeServiceWorkerRegistrations,
     };
 
-    let ptr = platform.inner();
-    if ptr.is_null() {
-        return Err("missing WKWebView pointer".to_string());
-    }
-    let webview = unsafe { &*ptr.cast::<WKWebView>() };
-    let store = unsafe { webview.configuration().websiteDataStore() };
+    #[cfg(target_os = "macos")]
+    let store = {
+        use objc2_web_kit::WKWebView;
+        let ptr = platform.inner();
+        if !ptr.is_null() {
+            let webview = unsafe { &*ptr.cast::<WKWebView>() };
+            unsafe { webview.configuration().websiteDataStore() }
+        } else {
+            let mtm = objc2::MainThreadMarker::new()
+                .ok_or_else(|| "missing WKWebView pointer off main thread".to_string())?;
+            unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
+        }
+    };
+    #[cfg(target_os = "ios")]
+    let store = {
+        let _ = platform;
+        let mtm = objc2::MainThreadMarker::new()
+            .ok_or_else(|| "iOS cache reset invoked off main thread".to_string())?;
+        unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
+    };
     let types = unsafe {
         NSSet::from_slice(&[
             WKWebsiteDataTypeDiskCache,
@@ -706,6 +785,46 @@ mod tests {
         ));
         assert!(!should_proceed_initial_navigation(false, Some(&app_page)));
         assert!(!should_proceed_initial_navigation(false, None));
+    }
+
+    #[test]
+    fn ios_bundle_stamp_combines_short_version_and_build_number_with_fallbacks() {
+        assert_eq!(
+            format_ios_bundle_stamp(Some("26.12.2901"), Some("42"), "26.12.0"),
+            "26.12.2901+42"
+        );
+        // Same marketing version with bumped CFBundleVersion produces a distinct stamp.
+        assert_ne!(
+            format_ios_bundle_stamp(Some("26.12.2901"), Some("42"), "26.12.0"),
+            format_ios_bundle_stamp(Some("26.12.2901"), Some("43"), "26.12.0")
+        );
+        assert_eq!(
+            format_ios_bundle_stamp(Some("26.12.2901"), Some("  "), "26.12.0"),
+            "26.12.2901"
+        );
+        assert_eq!(
+            format_ios_bundle_stamp(None, Some("42"), "26.12.0"),
+            "26.12.0+42"
+        );
+        assert_eq!(format_ios_bundle_stamp(None, None, "26.12.0"), "26.12.0");
+
+        // Verify iOS bundle stamps flow through Ok-only persistence and bounded retries.
+        let stamp_v1 = format_ios_bundle_stamp(Some("26.12.2901"), Some("42"), "26.12.0");
+        let retry1 = next_stamp_payload(&stamp_v1, 0, Err(()));
+        assert_eq!(
+            evaluate_install_stamp(Some(&retry1), &stamp_v1, MAX_INSTALL_STAMP_RETRIES),
+            InstallStampState::NeedsClear { prior_attempts: 1 }
+        );
+        let clean = next_stamp_payload(&stamp_v1, 1, Ok(()));
+        assert_eq!(
+            evaluate_install_stamp(Some(&clean), &stamp_v1, MAX_INSTALL_STAMP_RETRIES),
+            InstallStampState::Completed
+        );
+        let stamp_v2 = format_ios_bundle_stamp(Some("26.12.2901"), Some("43"), "26.12.0");
+        assert_eq!(
+            evaluate_install_stamp(Some(&clean), &stamp_v2, MAX_INSTALL_STAMP_RETRIES),
+            InstallStampState::NeedsClear { prior_attempts: 0 }
+        );
     }
 
     #[test]
