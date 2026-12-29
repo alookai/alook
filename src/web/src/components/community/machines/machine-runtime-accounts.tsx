@@ -110,7 +110,7 @@ function AccountStatusLine({ account, isActive, autoSwitchEnabled, canAutoSwitch
   const planName = account.quota?.status === "available" ? account.quota.planName?.trim() || null : null
   const planPrefix = planName ? (
     <>
-      <span data-slot="runtime-account-plan" className="max-w-28 shrink-0 truncate text-muted-foreground">
+      <span data-slot="runtime-account-plan" className="max-w-32 shrink-0 truncate text-muted-foreground">
         {planName}
       </span>
       <span aria-hidden="true" className="text-muted-foreground/55">·</span>
@@ -380,8 +380,9 @@ export function MachineRuntimeAccountsSection({
                         <span
                           className={cn(
                             "truncate text-sm font-medium text-foreground",
-                            displayEmail && "max-w-[50%] shrink-0",
+                            displayEmail && "shrink-0",
                           )}
+                          style={displayEmail ? { maxWidth: "50%" } : undefined}
                         >
                           {account.label}
                         </span>
