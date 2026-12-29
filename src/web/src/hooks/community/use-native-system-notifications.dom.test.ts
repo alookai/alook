@@ -10,7 +10,10 @@ import {
   useNativeSystemNotifications,
 } from "./use-native-system-notifications"
 import type { DesktopSystemNotificationActivation } from "@/lib/community/notifications/system-notification-route"
-import { createNativeSystemNotificationDismissalQueue } from "@/lib/community/notifications/native-system-notification-dismissal"
+import {
+  createNativeSystemNotificationConversationDismissalQueue,
+  createNativeSystemNotificationDismissalQueue,
+} from "@/lib/community/notifications/native-system-notification-dismissal"
 import { conversationEntryFixture, dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 
@@ -1362,6 +1365,155 @@ describe("current native conversation",()=>{
       await owner.registry.cleanup()
       rendered.unmount()
       expect(presentation({ viewerUserId: "viewer", targetId: "channel_1" })).toBeUndefined()
+    },
+  )
+
+  it(
+    "catches retired-owner nativeCommand AbortError in conversation dismissal drain without sync throw",
+    async () => {
+      hookMocks.desktop = true
+      hookMocks.mobile = false
+      setRoute("/c/channels/server_1/channel_1")
+      const owner = await createCommunityQueryOwner("viewer")
+      let activeViewer: string | null = "viewer"
+      owner.registry.bindAuthentication(() => activeViewer, async () => {})
+      owner.registry.confirmAuthentication()
+
+      const conversationQueue = createNativeSystemNotificationConversationDismissalQueue({
+        getItem: (storageKey) => window.localStorage.getItem(storageKey),
+        setItem: (storageKey, value) => window.localStorage.setItem(storageKey, value),
+        removeItem: (storageKey) => window.localStorage.removeItem(storageKey),
+      })
+
+      const wrapped = ({ children }: PropsWithChildren) =>
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+          createElement(wrapper, null, children),
+        )
+      const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+      await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledTimes(1))
+
+      const uncaughtErrors: unknown[] = []
+      const unhandledRejections: unknown[] = []
+      const onWindowError = (event: ErrorEvent) => {
+        event.preventDefault()
+        uncaughtErrors.push(event.error)
+      }
+      const onUnhandledRejection = (reason: unknown) => {
+        unhandledRejections.push(reason)
+      }
+      window.addEventListener("error", onWindowError)
+      process.on("unhandledRejection", onUnhandledRejection)
+
+      try {
+        expect(conversationQueue.queue("desktop", "viewer", target)).toBe(true)
+        activeViewer = "other_account"
+        act(() => {
+          window.dispatchEvent(new Event("focus"))
+        })
+        await act(async () => {
+          await Promise.resolve()
+          await Promise.resolve()
+        })
+        expect(uncaughtErrors).toEqual([])
+        expect(unhandledRejections).toEqual([])
+        expect(hookMocks.dismissConversation).not.toHaveBeenCalled()
+        expect(conversationQueue.pending("desktop", "viewer")).toHaveLength(1)
+      } finally {
+        window.removeEventListener("error", onWindowError)
+        process.off("unhandledRejection", onUnhandledRejection)
+        rendered.unmount()
+      }
+    },
+  )
+
+  it(
+    "catches retired-owner nativeCommand AbortError in pending notification dismissal without sync throw",
+    async () => {
+      hookMocks.desktop = true
+      hookMocks.mobile = false
+      setRoute("/c/channels/server_1/channel_1")
+      const owner = await createCommunityQueryOwner("viewer")
+      let activeViewer: string | null = "viewer"
+      owner.registry.bindAuthentication(() => activeViewer, async () => {})
+      owner.registry.confirmAuthentication()
+
+      const pendingQueue = createNativeSystemNotificationDismissalQueue({
+        getItem: (storageKey) => window.sessionStorage.getItem(storageKey),
+        setItem: (storageKey, value) => window.sessionStorage.setItem(storageKey, value),
+        removeItem: (storageKey) => window.sessionStorage.removeItem(storageKey),
+        now: () => Date.now(),
+      })
+
+      const wrapped = ({ children }: PropsWithChildren) =>
+        createElement(
+          CommunityTestProvider,
+          { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+          createElement(wrapper, null, children),
+        )
+      const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+      await waitFor(() => expect(hookMocks.peek).toHaveBeenCalledTimes(1))
+
+      const uncaughtErrors: unknown[] = []
+      const unhandledRejections: unknown[] = []
+      const onWindowError = (event: ErrorEvent) => {
+        event.preventDefault()
+        uncaughtErrors.push(event.error)
+      }
+      const onUnhandledRejection = (reason: unknown) => {
+        unhandledRejections.push(reason)
+      }
+      window.addEventListener("error", onWindowError)
+      process.on("unhandledRejection", onUnhandledRejection)
+
+      try {
+        const pendingId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        expect(
+          pendingQueue.queue(
+            "desktop",
+            "viewer",
+            pendingId,
+            "/c/channels/server_1/channel_1",
+            "channel_1",
+          ),
+        ).toBe(true)
+        const realGetItem = Storage.prototype.getItem
+        let retiredOnPeek = false
+        const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+          this: Storage,
+          storageKey: string,
+        ) {
+          const result = realGetItem.call(this, storageKey)
+          if (this === window.sessionStorage && !retiredOnPeek) {
+            retiredOnPeek = true
+            activeViewer = "other_account"
+          }
+          return result
+        })
+        try {
+          act(() => {
+            window.dispatchEvent(new Event("focus"))
+          })
+          await act(async () => {
+            await Promise.resolve()
+            await Promise.resolve()
+          })
+        } finally {
+          getItemSpy.mockRestore()
+        }
+        expect(retiredOnPeek).toBe(true)
+        expect(uncaughtErrors).toEqual([])
+        expect(unhandledRejections).toEqual([])
+        expect(hookMocks.dismiss).not.toHaveBeenCalled()
+        expect(
+          pendingQueue.peek("desktop", "viewer", "/c/channels/server_1/channel_1"),
+        ).toBe(pendingId)
+      } finally {
+        window.removeEventListener("error", onWindowError)
+        process.off("unhandledRejection", onUnhandledRejection)
+        rendered.unmount()
+      }
     },
   )
 
