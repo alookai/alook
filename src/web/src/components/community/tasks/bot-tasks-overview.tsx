@@ -1,7 +1,8 @@
 "use client"
 
-import { useId, useMemo, useState } from "react"
-import { ChevronRight, X } from "@/components/icons/lucide"
+import { useMemo, useState, type ReactNode } from "react"
+import * as m from "#paraglide/messages"
+import { X } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/community-avatar"
 import { InlineMarkdown } from "@/components/community/messages/markdown/inline-marks"
 import { IconButton } from "@/components/ui/icon-button"
@@ -11,6 +12,7 @@ import {
   ScrollAreaViewport,
   ScrollBar,
 } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useOptionalCurrentUserId } from "@/contexts/community/current-user"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
@@ -37,11 +39,47 @@ import { TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 const MAX_VISIBLE_ROWS = 5
 const MAX_VISIBLE_BOT_AVATARS = 3
 
-const OVERVIEW_GROUPS: Record<BotTaskOverviewGroupKey, { label: string; fallback: string }> = {
-  blocked_by_you: { label: "Blocked by you", fallback: "Waiting on you" },
-  blocked: { label: "Blocked", fallback: "Blocked" },
-  running: { label: "Running", fallback: "Working…" },
-  hold: { label: "On hold", fallback: "On hold" },
+type OverviewTabKey = "needs_you" | "active" | "hold"
+type OverviewTaskItem = { task: BotTask; groupKey: BotTaskOverviewGroupKey }
+
+const OVERVIEW_TAB_ORDER: readonly OverviewTabKey[] = ["needs_you", "active", "hold"]
+
+const GROUP_META: Record<BotTaskOverviewGroupKey, { label: () => string; fallback: () => string }> = {
+  blocked_by_you: {
+    label: m.community_bots_tasks_blocked_by_you,
+    fallback: m.community_bots_tasks_waiting_on_you,
+  },
+  blocked: {
+    label: m.community_bots_tasks_blocked,
+    fallback: m.community_bots_tasks_blocked,
+  },
+  running: {
+    label: m.community_bots_tasks_running,
+    fallback: m.community_bots_tasks_working,
+  },
+  hold: {
+    label: m.community_bots_tasks_hold,
+    fallback: m.community_bots_tasks_hold,
+  },
+}
+
+const TAB_META: Record<OverviewTabKey, { label: () => string; empty: () => string }> = {
+  needs_you: {
+    label: m.community_bots_tasks_needs_you,
+    empty: m.community_bots_tasks_empty_needs_you,
+  },
+  active: {
+    label: m.community_bots_tasks_active,
+    empty: m.community_bots_tasks_empty_active,
+  },
+  hold: {
+    label: m.community_bots_tasks_hold,
+    empty: m.community_bots_tasks_empty_hold,
+  },
+}
+
+function isOverviewTabKey(value: unknown): value is OverviewTabKey {
+  return value === "needs_you" || value === "active" || value === "hold"
 }
 
 function compactTime(iso: string): string {
@@ -53,8 +91,7 @@ function botAvatarLabel(participant: BotTask["participants"][number]): string {
 }
 
 function formatParticipatingBotsTooltip(participants: BotTask["participants"]): string | undefined {
-  if (participants.length === 0) return undefined
-  return participants.map((p) => p.botName).join(", ")
+  return participants.length > 0 ? participants.map((p) => p.botName).join(", ") : undefined
 }
 
 type FlatTaskRowProps = {
@@ -72,7 +109,7 @@ function FlatTaskRow({
   serverName,
   onSelect,
 }: FlatTaskRowProps) {
-  const meta = OVERVIEW_GROUPS[groupKey]
+  const meta = GROUP_META[groupKey]
   const isBlockedByYou = groupKey === "blocked_by_you"
   const isHold = task.status === "hold"
   const primaryBot = task.participants[0]
@@ -93,9 +130,13 @@ function FlatTaskRow({
       ? (isBlockedByYou ? task.blockedBy?.filter((b) => b.id !== viewerUserId) : task.blockedBy)
       : undefined
   const waitingLabel = formatTaskBlockerLabel(waitingBlockers)
-  const waitingPrefix = isHold ? "Held by" : isBlockedByYou ? "Also waiting on" : "Waiting on"
+  const waitingPrefix = isHold
+    ? m.community_bots_tasks_held_by()
+    : isBlockedByYou
+      ? m.community_bots_tasks_also_waiting_on()
+      : m.community_bots_tasks_waiting_on()
   const waitingPart = waitingLabel ? `${waitingPrefix} ${waitingLabel}` : ""
-  const notePart = cleanNote ? `${meta.label}, ${plainNote}` : meta.fallback
+  const notePart = cleanNote ? `${meta.label()}, ${plainNote}` : meta.fallback()
   const statusSummary = waitingPart
     ? (cleanNote ? `${plainNote}, ${waitingPart}` : waitingPart)
     : notePart
@@ -104,7 +145,6 @@ function FlatTaskRow({
     .join(", ")
   const visibleBots = task.participants.slice(0, MAX_VISIBLE_BOT_AVATARS)
   const extraBots = task.participants.length - visibleBots.length
-  const showActorsBar = Boolean(waitingLabel || visibleBots.length > 0)
 
   return (
     <button
@@ -135,8 +175,29 @@ function FlatTaskRow({
 
       <span className={styles.overviewRowBody}>
         <span className={styles.overviewRowKicker}>
-          <span data-slot="overview-task-location" className={styles.overviewRowLocation}>
-            {location}
+          <span className={styles.overviewRowKickerMain}>
+            <span data-slot="overview-task-location" className={styles.overviewRowLocation}>
+              {location}
+            </span>
+            {visibleBots.length > 0 && (
+              <span
+                data-slot="overview-task-bots"
+                title={botsTooltip}
+                aria-hidden="true"
+                className={styles.overviewRowBots}
+              >
+                {visibleBots.map((p) => (
+                  <span key={p.botId} className={styles.overviewRowBotItem}>
+                    <Avatar label={botAvatarLabel(p)} seed={p.botId} size={14} />
+                  </span>
+                ))}
+                {extraBots > 0 && (
+                  <span data-slot="overview-task-bots-extra" className={styles.overviewRowBotExtra}>
+                    +{extraBots}
+                  </span>
+                )}
+              </span>
+            )}
           </span>
           <time
             dateTime={task.updatedAt}
@@ -166,41 +227,19 @@ function FlatTaskRow({
               className={task.status === "blocked" && !isBlockedByYou ? "opacity-80" : undefined}
             />
           </span>
-          {cleanNote ? <InlineMarkdown text={cleanNote} /> : meta.fallback}
+          {cleanNote ? <InlineMarkdown text={cleanNote} /> : meta.fallback()}
         </span>
 
-        {showActorsBar && (
+        {Boolean(waitingLabel) && (
           <span data-slot="overview-task-actors" className={styles.overviewRowActors}>
-            {waitingLabel && (
-              <TaskWaitingOn
-                blockers={waitingBlockers}
-                prefix={waitingPrefix}
-                dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
-                avatarSize={13}
-                className={styles.overviewRowWaiting}
-                nameClassName="text-foreground/80"
-              />
-            )}
-
-            {visibleBots.length > 0 && (
-              <span
-                data-slot="overview-task-bots"
-                title={botsTooltip}
-                aria-hidden="true"
-                className={styles.overviewRowBots}
-              >
-                {visibleBots.map((p) => (
-                  <span key={p.botId} className={styles.overviewRowBotItem}>
-                    <Avatar label={botAvatarLabel(p)} seed={p.botId} size={16} />
-                  </span>
-                ))}
-                {extraBots > 0 && (
-                  <span data-slot="overview-task-bots-extra" className={styles.overviewRowBotExtra}>
-                    +{extraBots}
-                  </span>
-                )}
-              </span>
-            )}
+            <TaskWaitingOn
+              blockers={waitingBlockers}
+              prefix={waitingPrefix}
+              dataSlot={isHold ? "overview-task-held-by" : "overview-task-waiting-on"}
+              avatarSize={13}
+              className={styles.overviewRowWaiting}
+              nameClassName="text-foreground/80"
+            />
           </span>
         )}
       </span>
@@ -229,37 +268,125 @@ export function BotTasksOverview({
   useFinishAnalyticsTimerOnPaint("tasks_overview.open", !isPreview)
   const contextViewerId = useOptionalCurrentUserId()
   const resolvedViewerId = viewerUserId !== undefined ? viewerUserId : contextViewerId
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<BotTaskOverviewGroupKey>>(
-    () => new Set(),
-  )
-  const groupListIdPrefix = useId()
-  const [toggledGroups, setToggledGroups] = useState<
-    Partial<Record<BotTaskOverviewGroupKey, boolean>>
-  >({})
+  const [selectedTab, setSelectedTab] = useState<OverviewTabKey | null>(null)
+  const [expandedTabs, setExpandedTabs] = useState<ReadonlySet<OverviewTabKey>>(() => new Set())
   const serversById = useCanonicalServersById()
   const serverNameFor = (task: BotTask) =>
     (task.serverId ? serversById.get(task.serverId)?.name : undefined)
     ?? task.serverName
     ?? undefined
-  const nonEmptyGroups = useMemo(
-    () => groupTasksByPriority(tasks, resolvedViewerId).filter((g) => g.tasks.length > 0),
-    [tasks, resolvedViewerId],
-  )
-  const showSectionHeaders = nonEmptyGroups.some((g) => g.key !== "running")
-  const hasActiveNonHold = nonEmptyGroups.some((g) => g.key !== "hold")
 
-  const toggleGroupVisibility = (key: BotTaskOverviewGroupKey, currentlyExpanded: boolean) => {
-    const nextExpanded = !currentlyExpanded
-    setToggledGroups((prev) => ({ ...prev, [key]: nextExpanded }))
+  const buckets = useMemo<Record<OverviewTabKey, OverviewTaskItem[]>>(() => {
+    const grouped = new Map<BotTaskOverviewGroupKey, BotTask[]>()
+    for (const g of groupTasksByPriority(tasks, resolvedViewerId)) grouped.set(g.key, g.tasks)
+    const toItems = (groupKey: BotTaskOverviewGroupKey): OverviewTaskItem[] =>
+      (grouped.get(groupKey) ?? []).map((task) => ({ task, groupKey }))
+    return {
+      needs_you: toItems("blocked_by_you"),
+      active: [...toItems("blocked"), ...toItems("running")],
+      hold: toItems("hold"),
+    }
+  }, [tasks, resolvedViewerId])
+
+  const openCount = buckets.needs_you.length + buckets.active.length + buckets.hold.length
+  const showSwitchGroup = buckets.needs_you.length > 0 || buckets.hold.length > 0
+  if (!showSwitchGroup && selectedTab !== null) {
+    setSelectedTab(null)
+  }
+  const defaultTab: OverviewTabKey = buckets.needs_you.length > 0
+    ? "needs_you"
+    : buckets.active.length > 0
+      ? "active"
+      : "hold"
+  const activeTab: OverviewTabKey = showSwitchGroup ? (selectedTab ?? defaultTab) : "active"
+
+  const handleTabChange = (nextValue: unknown) => {
+    if (!isOverviewTabKey(nextValue) || nextValue === activeTab) return
+    setSelectedTab(nextValue)
     if (!isPreview) {
       trackAnalyticsEvent({
         kind: "feature",
-        name: "tasks_overview.toggle_group",
+        name: "tasks_overview.switch_tab",
         surface: "tasks_card",
-        target: `${key}.${nextExpanded ? "expand" : "collapse"}`,
+        target: nextValue,
       })
     }
   }
+
+  const renderTaskList = (tabKey: OverviewTabKey) => {
+    const items = buckets[tabKey]
+    if (items.length === 0) {
+      return (
+        <div
+          data-slot="bot-tasks-overview-tab-empty"
+          className="flex flex-col items-center justify-center px-4 py-8 text-center"
+        >
+          <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+            {TAB_META[tabKey].empty()}
+          </p>
+        </div>
+      )
+    }
+    const visible = expandedTabs.has(tabKey) ? items : items.slice(0, MAX_VISIBLE_ROWS)
+    const hidden = items.length - visible.length
+    return (
+      <div className={styles.overviewList}>
+        {visible.map(({ task, groupKey }) => (
+          <FlatTaskRow
+            key={`${groupKey}:${task.id}`}
+            task={task}
+            groupKey={groupKey}
+            viewerUserId={resolvedViewerId}
+            serverName={serverNameFor(task)}
+            onSelect={() => {
+              if (!isPreview) {
+                trackAnalyticsEvent({
+                  kind: "interaction",
+                  name: "tasks_overview.open_task",
+                  surface: "tasks_card",
+                  target: groupKey,
+                })
+              }
+              onSelectTask(task)
+            }}
+          />
+        ))}
+        {hidden > 0 && (
+          <button
+            type="button"
+            data-testid={`overview-show-more-${tabKey}`}
+            onClick={() => setExpandedTabs((prev) => new Set(prev).add(tabKey))}
+            className={cn(
+              "min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium",
+              "text-muted-foreground transition-colors",
+              "hover:bg-sidebar-accent hover:text-foreground",
+              "focus-visible:ring-2 focus-visible:ring-ring",
+              "focus-visible:outline-none sm:min-h-7 sm:py-1",
+            )}
+          >
+            {m.community_bots_tasks_show_more({ count: hidden })}
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  const renderScrollBody = (content: ReactNode) => (
+    <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
+      <ScrollAreaViewport
+        data-slot="bot-tasks-overview-scroll"
+        aria-label={m.community_bots_tasks_scroll_aria()}
+        className={cn(
+          "h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y",
+          "overflow-x-hidden overflow-y-auto overscroll-y-contain",
+          "rounded-b-2xl scroll-fade-y scroll-fade-4",
+        )}
+      >
+        <ScrollAreaContent className="px-3 pt-1 pb-3">{content}</ScrollAreaContent>
+      </ScrollAreaViewport>
+      <ScrollBar />
+    </ScrollAreaRoot>
+  )
 
   return (
     <div
@@ -271,15 +398,12 @@ export function BotTasksOverview({
         className,
       )}
     >
-      <header
-        data-slot="bot-tasks-overview-header"
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-dashed border-border/60 px-3"
-      >
+      <header data-slot="bot-tasks-overview-header" className={styles.overviewHeader}>
         <h3
           data-slot="bot-tasks-overview-heading"
           className="min-w-0 shrink-0 font-brand text-xl leading-none font-bold tracking-tight text-foreground"
         >
-          Tasks
+          {m.community_bots_tasks_title()}
         </h3>
         {showClose && onClose && (
           <IconButton
@@ -288,8 +412,8 @@ export function BotTasksOverview({
             size="icon-sm"
             data-slot="bot-tasks-overview-close"
             data-testid={RAIL_DOCK_TID.tasksClose}
-            aria-label="Close tasks"
-            tooltip="Close"
+            aria-label={m.community_bots_tasks_close_aria()}
+            tooltip={m.community_bots_tasks_close_tooltip()}
             className="relative isolate size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground sm:size-6"
             onClick={onClose}
           >
@@ -298,118 +422,71 @@ export function BotTasksOverview({
         )}
       </header>
 
-      <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
-        <ScrollAreaViewport
-          data-slot="bot-tasks-overview-scroll"
-          aria-label="Bot tasks"
-          className="h-full max-h-[min(29rem,calc(100dvh-11rem))] w-full touch-pan-y overflow-x-hidden overflow-y-auto overscroll-y-contain rounded-b-2xl scroll-fade-y scroll-fade-4"
+      {openCount === 0 ? (
+        renderScrollBody(
+          <div
+            data-slot="bot-tasks-overview-empty"
+            className="flex flex-col items-center justify-center px-4 py-12 text-center"
+          >
+            <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+              {m.community_bots_tasks_empty()}
+            </p>
+          </div>,
+        )
+      ) : showSwitchGroup ? (
+        <Tabs
+          value={activeTab}
+          onValueChange={handleTabChange}
+          className="flex min-h-0 flex-1 flex-col gap-0"
         >
-          <ScrollAreaContent className="flex flex-col gap-1 p-1.5">
-            {nonEmptyGroups.length === 0 ? (
-              <div
-                data-slot="bot-tasks-overview-empty"
-                className="flex flex-col items-center justify-center px-4 py-12 text-center"
-              >
-                <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-                  When a bot takes something on, it shows up here.
-                </p>
-              </div>
-            ) : (
-              nonEmptyGroups.map((group) => {
-                const meta = OVERVIEW_GROUPS[group.key]
-                const defaultExpanded = group.key === "hold" ? !hasActiveNonHold : true
-                const isGroupExpanded = showSectionHeaders
-                  ? (toggledGroups[group.key] ?? defaultExpanded)
-                  : true
-                const listId = `${groupListIdPrefix}-${group.key}`
-                const visible = expandedGroups.has(group.key)
-                  ? group.tasks
-                  : group.tasks.slice(0, MAX_VISIBLE_ROWS)
-                const hidden = group.tasks.length - visible.length
+          <div className={styles.overviewSwitchWrap}>
+            <TabsList
+              scrollable
+              data-testid="overview-status-tabs"
+              aria-label={m.community_bots_tasks_tabs_aria()}
+              className={cn(
+                styles.overviewSwitchList,
+                "group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-8",
+              )}
+            >
+              {OVERVIEW_TAB_ORDER.map((tabKey) => {
+                const count = buckets[tabKey].length
+                const isUrgent = tabKey === "needs_you" && count > 0
                 return (
-                  <section
-                    key={group.key}
-                    data-slot="overview-status-group"
-                    data-task-group={group.key}
-                    aria-label={meta.label}
-                    className="flex flex-col gap-0.5"
+                  <TabsTrigger
+                    key={tabKey}
+                    value={tabKey}
+                    data-testid={`overview-tab-${tabKey}`}
+                    className={styles.overviewSwitchTrigger}
                   >
-                    {showSectionHeaders && (
-                      <button
-                        type="button"
-                        data-slot="overview-group-toggle"
-                        data-testid={`overview-group-toggle-${group.key}`}
-                        aria-expanded={isGroupExpanded}
-                        aria-controls={isGroupExpanded ? listId : undefined}
-                        onClick={() => toggleGroupVisibility(group.key, isGroupExpanded)}
-                        className={styles.overviewGroupToggle}
-                      >
-                        <span className={styles.overviewGroupToggleBar}>
-                          <span aria-hidden="true" className={styles.overviewStatusDot} />
-                          <span
-                            data-slot="overview-group-heading"
-                            className={styles.overviewGroupTitle}
-                          >
-                            {meta.label}
-                          </span>
-                          <span className={styles.overviewGroupCount}>{group.tasks.length}</span>
-                          <ChevronRight aria-hidden="true" className={styles.overviewGroupChevron} />
-                        </span>
-                      </button>
-                    )}
-                    {isGroupExpanded && (
-                      <div
-                        id={showSectionHeaders ? listId : undefined}
-                        className={styles.overviewGroupRows}
-                      >
-                        {visible.map((t) => (
-                          <FlatTaskRow
-                            key={`${group.key}:${t.id}`}
-                            task={t}
-                            groupKey={group.key}
-                            viewerUserId={resolvedViewerId}
-                            serverName={serverNameFor(t)}
-                            onSelect={() => {
-                              if (!isPreview) {
-                                trackAnalyticsEvent({
-                                  kind: "interaction",
-                                  name: "tasks_overview.open_task",
-                                  surface: "tasks_card",
-                                  target: group.key,
-                                })
-                              }
-                              onSelectTask(t)
-                            }}
-                          />
-                        ))}
-                        {hidden > 0 && (
-                          <button
-                            type="button"
-                            data-testid={`overview-show-more-${group.key}`}
-                            onClick={() =>
-                              setExpandedGroups((prev) => new Set(prev).add(group.key))
-                            }
-                            className={cn(
-                              "min-h-11 rounded-lg px-2 py-2 text-left text-xs font-medium",
-                              "text-muted-foreground transition-colors",
-                              "hover:bg-sidebar-accent hover:text-foreground",
-                              "focus-visible:ring-2 focus-visible:ring-ring",
-                              "focus-visible:outline-none sm:min-h-7 sm:py-1",
-                            )}
-                          >
-                            Show {hidden} more
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </section>
+                    {isUrgent && <span aria-hidden="true" className={styles.overviewSwitchDot} />}
+                    <span>{TAB_META[tabKey].label()}</span>
+                    <span
+                      className={cn(
+                        styles.overviewSwitchCount,
+                        isUrgent && styles.overviewSwitchCountUrgent,
+                      )}
+                    >
+                      {count}
+                    </span>
+                  </TabsTrigger>
                 )
-              })
-            )}
-          </ScrollAreaContent>
-        </ScrollAreaViewport>
-        <ScrollBar />
-      </ScrollAreaRoot>
+              })}
+            </TabsList>
+          </div>
+          {renderScrollBody(
+            <TabsContent
+              value={activeTab}
+              data-testid={`overview-tab-panel-${activeTab}`}
+              className="outline-none"
+            >
+              {renderTaskList(activeTab)}
+            </TabsContent>,
+          )}
+        </Tabs>
+      ) : (
+        renderScrollBody(renderTaskList("active"))
+      )}
     </div>
   )
 }

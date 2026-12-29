@@ -236,7 +236,6 @@
     "src/web/src/components/community/social/profile-card.tsx": 9,
     "src/web/src/components/community/social/server-setup-request-card.tsx": 4,
     "src/web/src/components/community/social/status-editor.tsx": 3,
-    "src/web/src/components/community/tasks/bot-tasks-overview.tsx": 5,
     "src/web/src/components/community/tasks/task-detail-sheet.tsx": 3,
     "src/web/src/components/community/tasks/task-detail-view.tsx": 1,
     "src/web/src/components/compare/compare-detail-view.tsx": 27,

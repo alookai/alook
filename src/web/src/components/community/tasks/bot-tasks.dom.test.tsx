@@ -424,21 +424,23 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       // Done tasks are omitted from Combo Tasks card
       expect(view.queryByTestId("overview-task-row-m3")).toBeNull()
 
-      // Strict non-overlapping priority order: Blocked by you -> Blocked -> Running
-      const groups = [...view.container.querySelectorAll('[data-slot="overview-status-group"]')]
-      expect(groups.map((g) => g.getAttribute("data-task-group"))).toEqual([
-        "blocked_by_you",
-        "blocked",
-        "running",
-      ])
-      expect(groups[0]!.textContent).toContain("Blocked by you")
-      expect(groups[1]!.textContent).toContain("Blocked")
-      expect(groups[2]!.textContent).toContain("Running")
+      // Switch Group defaults to Needs you when blocked_by_you > 0
+      const needsYouTab = view.getByTestId("overview-tab-needs_you")
+      const activeTab = view.getByTestId("overview-tab-active")
+      const holdTab = view.getByTestId("overview-tab-hold")
+      expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
+      expect(needsYouTab.textContent).toContain("Needs you")
+      expect(needsYouTab.textContent).toContain("2")
+      expect(activeTab.textContent).toContain("Active")
+      expect(activeTab.textContent).toContain("7")
+      expect(holdTab.textContent).toContain("On hold")
+      expect(holdTab.textContent).toContain("0")
 
-      // Sole-viewer blocker hides redundant "Waiting on [You]"
+      // Sole-viewer blocker hides redundant "Waiting on [You]" and omits bottom actors bar
       const soleRow = view.getByTestId("overview-task-row-m_you_sole")
       expect(soleRow.getAttribute("data-blocked-by-you")).toBe("true")
       expect(soleRow.querySelector('[data-slot="overview-task-waiting-on"]')).toBeNull()
+      expect(soleRow.querySelector('[data-slot="overview-task-actors"]')).toBeNull()
       expect(soleRow.querySelectorAll("button")).toHaveLength(0)
       expect(soleRow.textContent).not.toContain("#1003")
       expect(soleRow.textContent).toContain("Fix mobile card swipe")
@@ -452,7 +454,11 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(coWaiting.textContent).not.toContain("Owner")
       expect(coWaiting.getAttribute("title")).toBe("Also waiting on Jordan")
 
-      // Other-blocked row keeps "Waiting on <blocker>"
+      fireEvent.click(soleRow)
+
+      // Switching to Active shows other-blocked first, then running; Show more expands past 5
+      fireEvent.click(activeTab)
+      expect(activeTab.getAttribute("aria-selected")).toBe("true")
       const otherRow = view.getByTestId("overview-task-row-m_other_blk")
       expect(otherRow.getAttribute("data-blocked-by-you")).toBeNull()
       const otherWaiting = otherRow.querySelector('[data-slot="overview-task-waiting-on"]') as HTMLElement
@@ -460,14 +466,16 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(otherWaiting.textContent).toContain("Jordan")
       expect(otherWaiting.getAttribute("title")).toBe("Waiting on Jordan")
 
-      // Running has 6 items -> Show 1 more expands cleanly
-      fireEvent.click(view.getByTestId("overview-show-more-running"))
-      expect(view.getByTestId("overview-task-row-r0")).toBeTruthy()
+      // Active has 7 items (1 other-blocked + 6 running) -> Show 2 more expands cleanly
+      fireEvent.click(view.getByTestId("overview-show-more-active"))
+      const oldestRunningRow = view.getByTestId("overview-task-row-r0")
+      expect(oldestRunningRow).toBeTruthy()
+      // Running task omits lonely bottom actors footer (#10099)
+      expect(oldestRunningRow.querySelector('[data-slot="overview-task-actors"]')).toBeNull()
 
       // Clicking rows across all 3 priority buckets emits click telemetry with target = groupKey & zero PII
-      fireEvent.click(soleRow)
       fireEvent.click(otherRow)
-      fireEvent.click(view.getByTestId("overview-task-row-r0"))
+      fireEvent.click(oldestRunningRow)
       expect(onSelect).toHaveBeenCalledTimes(3)
       const clickEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open_task")
       expect(clickEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
@@ -480,32 +488,28 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         expect(JSON.stringify(ev)).not.toContain("owner_1")
       }
 
+      // Clicking a 0-count tab renders a calm empty message
+      fireEvent.click(holdTab)
+      expect(view.getByText("No tasks on hold.")).toBeTruthy()
+
       // Opt-out privacy cookie suppresses interaction telemetry cleanly
+      fireEvent.click(needsYouTab)
       sendBeacon.mockClear()
       document.cookie = "alook_analytics_consent=v1.denied; Path=/"
       try {
-        fireEvent.click(soleRow)
+        fireEvent.click(view.getByTestId("overview-task-row-m_you_sole"))
         flushAnalyticsEvents()
         expect(sendBeacon).not.toHaveBeenCalled()
       } finally {
         document.cookie = "alook_analytics_consent=; max-age=0; Path=/"
       }
 
-      // Empty sections never render (only blocked_by_you + running -> no "Blocked" group)
-      view.rerender(
-        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
-          <BotTasksOverview tasks={[blockedByMeSole, MULTI_BOT_TASKS[1]!]} onSelectTask={onSelect} showClose onClose={onClose} />
-        </CurrentUserProvider>,
-      )
-      const twoGroups = [...view.container.querySelectorAll('[data-slot="overview-status-group"]')]
-      expect(twoGroups.map((g) => g.getAttribute("data-task-group"))).toEqual(["blocked_by_you", "running"])
-
-      // 0 blocked tasks -> omits redundant "Running" sub-header ("Say it once")
+      // Only active (running/other-blocked) tasks -> omits redundant Switch Group ("Say it once")
       const runningOnly = [makeTask({ id: "solo", title: "Solo bot task", latestNote: null, channelType: "group_dm", channelName: "Release Ops", serverId: null })]
       view.rerender(<BotTasksOverview tasks={runningOnly} onSelectTask={onSelect} showClose onClose={onClose} />)
       expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Working…")
       expect(view.getByTestId("overview-task-row-solo").textContent).toContain("Group / Release Ops")
-      expect(view.queryByText("Running")).toBeNull()
+      expect(view.queryByTestId("overview-status-tabs")).toBeNull()
 
       // Done-only & empty state
       const doneOnlyEmpty = render(<BotTasksOverview tasks={[MULTI_BOT_TASKS[MULTI_BOT_TASKS.length - 1]!]} onSelectTask={onSelect} />)
@@ -518,7 +522,9 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     })
   })
 
-  it("supports uniform collapsible headers for Blocked by you / Blocked / Running / On hold, auto-expands hold-only lists, emits toggle telemetry with opt-out, and renders On hold pill & detail event glyphs", async () => {
+  it(
+    "supports 3-tab Switch Group, smart default priority, empty tabs, telemetry, and On hold glyphs",
+    async () => {
     await withMockSendBeacon(async (sendBeacon) => {
       const blockedByMe = makeTask({
         id: "h_by_you",
@@ -553,36 +559,23 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         </CurrentUserProvider>,
       )
 
-      // Active groups start expanded; On hold starts collapsed when active tasks exist
-      const byYouToggle = view.getByTestId("overview-group-toggle-blocked_by_you")
-      const runToggle = view.getByTestId("overview-group-toggle-running")
-      const holdToggle = view.getByTestId("overview-group-toggle-hold")
-      expect(byYouToggle.getAttribute("aria-expanded")).toBe("true")
-      expect(byYouToggle.getAttribute("aria-controls")).toBeTruthy()
-      expect(document.getElementById(byYouToggle.getAttribute("aria-controls")!)).not.toBeNull()
-      expect(runToggle.getAttribute("aria-expanded")).toBe("true")
-      expect(runToggle.getAttribute("aria-controls")).toBeTruthy()
-      expect(holdToggle.getAttribute("aria-expanded")).toBe("false")
-      expect(holdToggle.getAttribute("aria-controls")).toBeNull()
+      // Defaults to Needs you when blocked_by_you > 0
+      const needsYouTab = view.getByTestId("overview-tab-needs_you")
+      const activeTab = view.getByTestId("overview-tab-active")
+      const holdTab = view.getByTestId("overview-tab-hold")
+      expect(needsYouTab.getAttribute("aria-selected")).toBe("true")
       expect(view.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
-      expect(view.getByTestId("overview-task-row-h_run")).toBeTruthy()
+      expect(view.queryByTestId("overview-task-row-h_run")).toBeNull()
       expect(view.queryByTestId("overview-task-row-h_hold_1")).toBeNull()
 
-      // Clicking any active group collapses it (removing dangling aria-controls); clicking hold expands it cleanly
-      fireEvent.click(byYouToggle)
-      expect(byYouToggle.getAttribute("aria-expanded")).toBe("false")
-      expect(byYouToggle.getAttribute("aria-controls")).toBeNull()
+      // Switching tabs swaps the flat list cleanly and emits switch_tab telemetry
+      fireEvent.click(activeTab)
+      expect(activeTab.getAttribute("aria-selected")).toBe("true")
+      expect(view.getByTestId("overview-task-row-h_run")).toBeTruthy()
       expect(view.queryByTestId("overview-task-row-h_by_you")).toBeNull()
 
-      fireEvent.click(runToggle)
-      expect(runToggle.getAttribute("aria-expanded")).toBe("false")
-      expect(runToggle.getAttribute("aria-controls")).toBeNull()
-      expect(view.queryByTestId("overview-task-row-h_run")).toBeNull()
-
-      fireEvent.click(holdToggle)
-      expect(holdToggle.getAttribute("aria-expanded")).toBe("true")
-      expect(holdToggle.getAttribute("aria-controls")).toBeTruthy()
-      expect(document.getElementById(holdToggle.getAttribute("aria-controls")!)).not.toBeNull()
+      fireEvent.click(holdTab)
+      expect(holdTab.getAttribute("aria-selected")).toBe("true")
       const holdRow1 = view.getByTestId("overview-task-row-h_hold_1")
       expect(holdRow1.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       expect(holdRow1.querySelector('[data-task-status-glyph="running"]')).toBeNull()
@@ -593,18 +586,17 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(view.getByTestId("overview-task-row-h_hold_2").textContent).toContain("On hold")
       expect(view.getByTestId("overview-task-row-h_hold_2").querySelector('[data-slot="overview-task-held-by"]')).toBeNull()
 
-      const toggleEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.toggle_group")
-      expect(toggleEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
-        { kind: "feature", surface: "tasks_card", target: "blocked_by_you.collapse" },
-        { kind: "feature", surface: "tasks_card", target: "running.collapse" },
-        { kind: "feature", surface: "tasks_card", target: "hold.expand" },
+      const switchEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.switch_tab")
+      expect(switchEvents.map((e) => ({ kind: e.kind, surface: e.surface, target: e.target }))).toEqual([
+        { kind: "feature", surface: "tasks_card", target: "active" },
+        { kind: "feature", surface: "tasks_card", target: "hold" },
       ])
 
-      // Opt-out privacy cookie suppresses toggle telemetry cleanly
+      // Opt-out privacy cookie suppresses switch_tab telemetry cleanly
       sendBeacon.mockClear()
       document.cookie = "alook_analytics_consent=v1.denied; Path=/"
       try {
-        fireEvent.click(holdToggle)
+        fireEvent.click(needsYouTab)
         flushAnalyticsEvents()
         expect(sendBeacon).not.toHaveBeenCalled()
       } finally {
@@ -612,14 +604,55 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       }
       view.unmount()
 
-      // Hold-only tasks auto-expand immediately
+      // Active + Hold (0 blocked_by_you) defaults to Active; clicking 0-count Needs you shows empty message
+      const activeAndHold = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[running, hold1]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(activeAndHold.getByTestId("overview-tab-active").getAttribute("aria-selected")).toBe("true")
+      expect(activeAndHold.getByTestId("overview-task-row-h_run")).toBeTruthy()
+      fireEvent.click(activeAndHold.getByTestId("overview-tab-needs_you"))
+      expect(activeAndHold.getByText("Nothing is waiting on you right now.")).toBeTruthy()
+      activeAndHold.unmount()
+
+      // Stale selectedTab resets cleanly when Switch Group hides and later reappears (P2-1)
+      const transitionView = render(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMe, running, hold1]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      fireEvent.click(transitionView.getByTestId("overview-tab-hold"))
+      expect(transitionView.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
+      // Hide Switch Group (only active tasks remain)
+      transitionView.rerender(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[running]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(transitionView.queryByTestId("overview-status-tabs")).toBeNull()
+      expect(transitionView.getByTestId("overview-task-row-h_run")).toBeTruthy()
+      // Re-show Switch Group when a viewer-blocked task arrives -> lands on Needs you, not stale Hold
+      transitionView.rerender(
+        <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
+          <BotTasksOverview tasks={[blockedByMe, running]} onSelectTask={vi.fn()} />
+        </CurrentUserProvider>,
+      )
+      expect(transitionView.getByTestId("overview-tab-needs_you").getAttribute("aria-selected")).toBe("true")
+      expect(transitionView.getByTestId("overview-task-row-h_by_you")).toBeTruthy()
+      expect(transitionView.queryByText("No tasks on hold.")).toBeNull()
+      transitionView.unmount()
+
+      // Hold-only tasks default directly to On hold; clicking 0-count Active shows empty message
       const holdOnly = render(
         <CurrentUserProvider initialUser={{ id: "owner_1", email: "owner@example.com" }}>
           <BotTasksOverview tasks={[hold1, hold2]} onSelectTask={vi.fn()} />
         </CurrentUserProvider>,
       )
-      expect(holdOnly.getByTestId("overview-group-toggle-hold").getAttribute("aria-expanded")).toBe("true")
+      expect(holdOnly.getByTestId("overview-tab-hold").getAttribute("aria-selected")).toBe("true")
       expect(holdOnly.getByTestId("overview-task-row-h_hold_1")).toBeTruthy()
+      fireEvent.click(holdOnly.getByTestId("overview-tab-active"))
+      expect(holdOnly.getByText("No active tasks right now.")).toBeTruthy()
       holdOnly.unmount()
 
       // MessageTaskPill renders On hold · Name with Pause glyph and Held by tooltip / aria-label
@@ -958,7 +991,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const tasksPopover = tasksView.getByTestId("community-server-rail-tasks-popover")
     expect(tasksPopover.className).toContain("w-80")
     const tasksHeader = tasksView.getByTestId("bot-tasks-overview").querySelector('[data-slot="bot-tasks-overview-header"]') as HTMLElement
-    expect(tasksHeader.className).toContain("border-dashed")
+    expect(tasksHeader.className).not.toContain("border-dashed")
+    expect(tasksHeader.className).not.toContain("border-b")
     expect(tasksHeader.textContent?.trim()).toBe("Tasks")
     expect(tasksHeader.querySelector('[data-slot="bot-tasks-overview-heading"]')?.className).toContain("font-brand")
     expect(tasksView.getByTestId("community-server-rail-tasks").getAttribute("data-tasks-state")).toBe("running")
@@ -2020,10 +2054,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(viewerView.container.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Also waiting on")
     viewerView.unmount()
 
-    // Without viewerUserId, blocked tasks fail closed into Blocked (never Blocked by you)
+    // Without viewerUserId, blocked tasks fail closed into Active (never Needs you / Blocked by you)
     const anonView = render(<BotTasksOverview tasks={[coBlocked]} onSelectTask={vi.fn()} />)
-    expect(anonView.container.querySelector('[data-task-group="blocked_by_you"]')).toBeNull()
-    expect(anonView.container.querySelector('[data-task-group="blocked"]')).not.toBeNull()
+    const anonRow = anonView.getByTestId("overview-task-row-m_co_block")
+    expect(anonRow.getAttribute("data-blocked-by-you")).toBeNull()
+    expect(anonView.queryByTestId("overview-status-tabs")).toBeNull()
+    expect(anonRow.querySelector('[data-slot="overview-task-waiting-on"]')?.textContent).toContain("Waiting on")
     anonView.unmount()
   })
 
@@ -2197,6 +2233,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     )
 
     for (const c of fallbackCases) {
+      const targetTab = c.task.blockedBy?.some((b) => b.id === "owner_1") ? "needs_you" : "active"
+      fireEvent.click(view.getByTestId(`overview-tab-${targetTab}`))
       const row = view.getByTestId(`overview-task-row-${c.task.id}`)
       expect(row.getAttribute("title")).toBe(c.title)
       expect(row.getAttribute("aria-label")).toBe(c.aria)
@@ -2335,8 +2373,14 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(waitingEl.textContent).toContain("Also waiting on")
     expect(waitingEl.textContent).toContain("Jordan")
 
-    // Participating bots cluster shows max 3 avatars + "+1" overflow and full tooltip
+    // Participating bots cluster sits right after channel in kicker (before title) with max 3 avatars + "+1" overflow
     const botsEl = multiRow.querySelector('[data-slot="overview-task-bots"]')!
+    expect(
+      locEl.compareDocumentPosition(botsEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      botsEl.compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(botsEl.querySelectorAll('[data-slot="avatar"]')).toHaveLength(3)
     expect(multiRow.querySelector('[data-slot="overview-task-bots-extra"]')?.textContent).toBe("+1")
     expect(botsEl.getAttribute("title")).toBe("Claudette, Maia, Evan, Elwira")
@@ -2348,14 +2392,16 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     expect(multiRow.getAttribute("title")).toContain("Gus")
     expect(multiRow.getAttribute("title")).toContain("Claudette +3")
 
-    // Legacy cached item without author falls back gracefully to primaryBot avatar
+    // Switch to Active: legacy item falls back to primaryBot avatar and omits bottom actors footer
+    fireEvent.click(view.getByTestId("overview-tab-active"))
     const legacyRow = view.getByTestId("overview-task-row-v4_legacy_no_author")
     const legacyAvatar = legacyRow.querySelector('[data-slot="overview-task-avatar"]')!
     expect(legacyAvatar.getAttribute("data-fallback")).toBeNull()
     expect(legacyAvatar.querySelectorAll('[data-slot="avatar"]')).toHaveLength(1)
+    expect(legacyRow.querySelector('[data-slot="overview-task-actors"]')).toBeNull()
 
-    // Expand On hold and verify simultaneous progress note + Held by + sender fallback initial
-    fireEvent.click(view.getByTestId("overview-group-toggle-hold"))
+    // Switch to On hold and verify simultaneous progress note + Held by + sender fallback initial
+    fireEvent.click(view.getByTestId("overview-tab-hold"))
     const holdRow = view.getByTestId("overview-task-row-v4_hold_note")
     expect(holdRow.querySelector('[data-slot="overview-task-progress"]')?.textContent).toContain(
       "Drafted VAT pagination spec",

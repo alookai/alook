@@ -15118,6 +15118,12 @@
       "source": "src/storybook/stories/business/task-board.stories.tsx"
     },
     {
+      "id": "web-business-task-board--desktop-tasks-card-two-digit-counts-light",
+      "title": "Web/Business/Task board",
+      "name": "Desktop Tasks Card Two Digit Counts Light",
+      "source": "src/storybook/stories/business/task-board.stories.tsx"
+    },
+    {
       "id": "web-business-task-board--desktop-tasks-card-dark",
       "title": "Web/Business/Task board",
       "name": "Desktop Tasks Card Dark",
