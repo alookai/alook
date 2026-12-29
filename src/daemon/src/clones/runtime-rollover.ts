@@ -34,6 +34,32 @@ function isCloneOnActiveAccount(host: CloneLifecycleHost, entry: ActiveCloneEntr
   return currentAccountId !== undefined && currentAccountId === entry.accountId;
 }
 
+function cancelCloneRolloverOnActiveAccount(host: CloneLifecycleHost, entry: ActiveCloneEntry): void {
+  entry.pendingAccountRollover = false;
+  clearCloneRolloverTimer(entry);
+  const key = host.entryKey(entry.agentId, entry.handle);
+  const rec = host.eventHost.rateLimitRecovery?.get(key);
+  const hasInterruptedSwitch = rec?.reason === "account_switch" && rec.phase !== "attempted";
+  const canResumeLive = !entry.stopping && !entry.busy && !entry.steeringInFlight;
+  if (hasInterruptedSwitch) {
+    if (canResumeLive) {
+      rec.phase = "pending_prompt";
+    } else {
+      host.eventHost.rateLimitRecovery?.delete(key);
+    }
+  }
+  if (
+    canResumeLive
+    && (
+      hasInterruptedSwitch
+      || entry.dirty
+      || host.store.hasUndeliveredForClone(entry.agentId, entry.handle)
+    )
+  ) {
+    void flushCloneEntry(host.eventHost, entry);
+  }
+}
+
 function hibernateEntryForRollover(
   host: CloneLifecycleHost,
   entry: ActiveCloneEntry,
@@ -42,7 +68,9 @@ function hibernateEntryForRollover(
   clearCloneRolloverTimer(entry);
   entry.pendingAccountRollover = false;
   entry.discardTokenReminder = true;
-  const shouldRewake = entry.dirty || forceRewake;
+  const shouldRewake = forceRewake
+    || entry.dirty
+    || host.store.hasUndeliveredForClone(entry.agentId, entry.handle);
   const epoch = host.clearEpochs.get(entry.agentId) ?? 0;
   host.store.setCloneExternalSessionId(entry.agentId, entry.handle, null);
   clearCloneTokenCounter(host.eventHost, entry.agentId, entry.handle);
@@ -79,16 +107,16 @@ function forceCloneAccountRollover(
   ) {
     return;
   }
-  if (
-    !host.store.getClone(entry.agentId, entry.handle)
-    || !host.resolveMainAgent(entry.agentId)
-    || isCloneOnActiveAccount(host, entry)
-  ) {
+  if (!host.store.getClone(entry.agentId, entry.handle) || !host.resolveMainAgent(entry.agentId)) {
     entry.pendingAccountRollover = false;
     return;
   }
+  if (isCloneOnActiveAccount(host, entry)) {
+    cancelCloneRolloverOnActiveAccount(host, entry);
+    return;
+  }
   const hadActiveWork = isCloneEntryWorking(entry);
-  const hasQueued = entry.dirty || host.store.hasUndeliveredForClone(entry.agentId, entry.handle);
+  const hasQueued = host.store.hasUndeliveredForClone(entry.agentId, entry.handle);
   let recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
   const recoveryKey = host.entryKey(entry.agentId, entry.handle);
   if (host.eventHost.rateLimitRecovery?.get(recoveryKey)?.phase === "attempted") {
@@ -96,7 +124,7 @@ function forceCloneAccountRollover(
   } else if (hadActiveWork && !hasQueued && !recover) {
     recover = armCloneRecovery(host.eventHost, entry, "pending_prompt", "account_switch");
   }
-  hibernateEntryForRollover(host, entry, hasQueued || recover);
+  hibernateEntryForRollover(host, entry, recover);
 }
 
 function scheduleBusyCloneAccountRollover(
@@ -145,8 +173,7 @@ export function rolloverIdleCloneSessions(
     const bid = entry.backendId ?? undefined;
     if (entry.stopping || !usesManagedAccountPool(bid, targets, null, entry.hasCustomEndpoint)) continue;
     if (isCloneOnActiveAccount(host, entry)) {
-      entry.pendingAccountRollover = false;
-      clearCloneRolloverTimer(entry);
+      cancelCloneRolloverOnActiveAccount(host, entry);
       continue;
     }
     if (entry.steeringInFlight || isCloneEntryWorking(entry)) {
@@ -189,10 +216,8 @@ export function rolloverIdleCloneSessions(
 export function handleCloneIdleRollover(host: CloneLifecycleHost, entry: ActiveCloneEntry): boolean {
   if (!entry.pendingAccountRollover) return false;
   if (isCloneOnActiveAccount(host, entry)) {
-    entry.pendingAccountRollover = false;
-    clearCloneRolloverTimer(entry);
-    if (entry.dirty) void flushCloneEntry(host.eventHost, entry);
-    return false;
+    cancelCloneRolloverOnActiveAccount(host, entry);
+    return isCloneEntryWorking(entry);
   }
   const recover = consumeCloneRateLimitRecovery(host.eventHost, entry.agentId, entry.handle);
   hibernateEntryForRollover(host, entry, recover);

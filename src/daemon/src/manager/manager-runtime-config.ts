@@ -11,6 +11,7 @@ import {
   type RuntimeConfigUpdateResult,
 } from "./manager-trace-types.js";
 import { sanitizeRemoteRuntimeConfig, type RuntimeConfig } from "../runtime-config.js";
+import { clampTimeoutMs } from "../util/security.js";
 
 export function canConvergeRuntimeConfigNow(agent: AgentState | undefined): boolean {
   if (!agent || agent.status !== "running" || agent.resetting) return false;
@@ -299,7 +300,7 @@ export function scheduleBusyAccountRollover(
     clearAccountRolloverTimer(host, agentId);
     const timer = setTimeout(() => {
       forceAccountRollover(host, agentId, session);
-    }, delayMs);
+    }, clampTimeoutMs(delayMs));
     timer.unref?.();
     host.accountRolloverTimers.set(agentId, { timer, deadlineAt });
   }

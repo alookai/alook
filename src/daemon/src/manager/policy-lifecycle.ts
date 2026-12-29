@@ -66,6 +66,7 @@ export function onSpawned(
   syncExecutionProjection(agent);
   const mode = leaseIsWorking(agent.execution.lease) || agent.pendingAdmissions.length > 0 ? "busy" : "idle";
   const messages = drainInbox(agent);
+  syncRecoveryAttempted(agent, messages);
   if (mode === "idle" && messages.length > 0) {
     agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
   }

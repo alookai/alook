@@ -1106,6 +1106,70 @@ describe("LocalCloneRuntime multi-account session rollover", () => {
         await vi.advanceTimersByTimeAsync(600);
         expect(b1.closed).toBe(false);
         expect(b1.sent.some((t) => t.includes("stay-on-acc10"))).toBe(true);
+        b1.emit({ type: "turn_started" });
+
+        // 9. P1-1 bounce-back after account_switch interrupt:
+        // (a) Silent bounce-back before turn_completed { interrupted: true } immediately resumes on live session,
+        // and subsequent hibernation + later switch does NOT falsely rewake.
+        acct = "acc_14";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        acct = "acc_10";
+        b1.emit({ type: "turn_completed", interrupted: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(b1.closed).toBe(false);
+        expect(b1.sent.at(-1)).toContain("interrupted (account_switch)");
+        b1.emit({ type: "turn_started" });
+        b1.emit({ type: "turn_completed" });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_15";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cBounce.handle)).toHaveLength(1);
+
+        // (b) Interrupt during session_activity="running" -> turn_completed { interrupted: true } arms
+        // account_switch pending_switch -> explicit bounce-back immediately resumes on live session & clears state.
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cBounce.handle} bg run` });
+        await vi.advanceTimersByTimeAsync(0);
+        const b2 = sessions.get(cBounce.handle)![1]!;
+        b2.emit({ type: "turn_started" });
+        b2.emit({ type: "session_activity", observation: { status: "running", source: "agy.native" } });
+        acct = "acc_16";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        b2.emit({ type: "turn_completed", interrupted: true });
+        acct = "acc_15";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(b2.closed).toBe(false);
+        expect(b2.sent.at(-1)).toContain("interrupted (account_switch)");
+        b2.emit({ type: "turn_started" });
+        b2.emit({ type: "turn_completed" });
+        b2.emit({ type: "session_activity", observation: { status: "idle", source: "agy.native" } });
+        await rt.hibernateAgentClones("bot-f");
+        acct = "acc_17";
+        expect(rt.rolloverIdleSessions(["agy"])).toEqual({ rolledOver: 0, deferred: 0, recovered: 0 });
+        expect(sessions.get(cBounce.handle)).toHaveLength(2);
+
+        // (c) Bounce-back while steeringInFlight after turn_completed { interrupted: true } clears stale
+        // account_switch pending_switch without stranding or falsely waking after hibernate.
+        midTurnDelivery = "steer";
+        const cSteerBounce = await rt.createClone("bot-f", "Steer bounce");
+        midTurnDelivery = undefined;
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteerBounce.handle} base` });
+        await vi.advanceTimersByTimeAsync(0);
+        const sb1 = sessions.get(cSteerBounce.handle)![0]!;
+        sb1.emit({ type: "turn_started" });
+        let resSteer!: (r: { delivered: boolean }) => void;
+        sb1.onSteer = () => new Promise((r) => { resSteer = r; });
+        rt.sendMessage("bot-f", { isMain: true }, { threadSeq: null, text: `@${cSteerBounce.handle} in-flight` });
+        await vi.advanceTimersByTimeAsync(0);
+        acct = "acc_18";
+        rt.rolloverIdleSessions(["agy"], { immediate: true, graceMs: 500 });
+        sb1.emit({ type: "turn_completed", interrupted: true });
+        acct = "acc_17";
+        rt.rolloverIdleSessions(["agy"]);
+        resSteer({ delivered: false });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(sb1.closed).toBe(false);
+        expect(sb1.sent.at(-1)).toContain("in-flight");
       } finally {
         await rt.closeAll();
         vi.useRealTimers();

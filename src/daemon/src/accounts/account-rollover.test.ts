@@ -1648,6 +1648,17 @@ describe("Account session rollover & declarative sessionOwner SSOT", () => {
         });
         await completeTurn(h.sessions.bot_cfg_drain[0]!, "cd-rec-2", "sess-cd-1");
         expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(false);
+
+        // onSpawned draining queued real work while starting after a recovery spawn resets recoveryAttempted=false.
+        await h.mgr.stop("bot_cfg_drain");
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.status).toBe("idle"));
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-rec-spawn", text: "recovery while starting", recovery: true });
+        await vi.waitFor(() => expect(h.sessions.bot_cfg_drain).toHaveLength(2));
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(true);
+        h.mgr.deliver("bot_cfg_drain", { id: "cd-real-starting", text: "real queued while starting" });
+        h.sessions.bot_cfg_drain[1]!.startResolver?.();
+        await vi.waitFor(() => expect(h.mgr.snapshot().agents.bot_cfg_drain.status).toBe("running"));
+        expect(h.mgr.snapshot().agents.bot_cfg_drain.recoveryAttempted).toBe(false);
       } finally {
         await h.mgr.stopAll().catch(() => {});
       }

@@ -476,7 +476,7 @@ export function handleCloneSessionEvent(
       if (event.interrupted && entry.pendingAccountRollover) {
         if (host.rateLimitRecovery?.get(recoveryKey)?.phase === "attempted") {
           host.rateLimitRecovery.delete(recoveryKey);
-        } else if (!entry.dirty && !host.store.hasUndeliveredForClone(entry.agentId, entry.handle)) {
+        } else if (!host.store.hasUndeliveredForClone(entry.agentId, entry.handle)) {
           armCloneRecovery(host, entry, "pending_switch", "account_switch");
         }
       } else {

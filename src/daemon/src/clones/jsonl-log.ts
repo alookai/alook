@@ -163,7 +163,14 @@ export interface MsgIndexEntry {
   length: number;
 }
 
-export function isEntryRelevantToMember(
+export interface LocalAlignmentCheck {
+  blocked: boolean;
+  unreadCount: number;
+  latestMsgRef?: string;
+  channel: string;
+}
+
+function isEntryRelevantToMember(
   entry: MsgIndexEntry,
   mKey: string,
   isMain: boolean,
@@ -200,7 +207,7 @@ export function pushThreadIndexEntry(
   list.push(entry);
 }
 
-export function lowerBoundSeq(entries: readonly MsgIndexEntry[], minSeq: number): number {
+function lowerBoundSeq(entries: readonly MsgIndexEntry[], minSeq: number): number {
   let lo = 0;
   let hi = entries.length;
   while (lo < hi) {
@@ -805,6 +812,38 @@ export function mutatePendingOwnerDmDeletes(
   }
   const next = current.filter((item) => item !== id);
   if (next.length !== current.length) savePendingOwnerDmDeletes(stateDir, filePath, next);
+}
+
+export function checkLocalAlignmentInIndex(input: {
+  indexByThread: ReadonlyMap<number | null, MsgIndexEntry[]>;
+  cursors: ReadonlyMap<string, number>;
+  allowedThreads: ReadonlySet<number | null> | null;
+  mKey: string;
+  isMain: boolean;
+  bornAtSeq: number;
+  threadSeq: number | null;
+  channelBase: string;
+}): LocalAlignmentCheck {
+  const channel = formatLocalChannelRef(input.threadSeq, input.channelBase);
+  // Clones only align on threads they participate in (matches pullInbox thread scoping, preventing 409 deadlock).
+  if (!input.isMain && !input.allowedThreads?.has(input.threadSeq)) {
+    return { blocked: false, unreadCount: 0, channel };
+  }
+  const lastRead = Math.max(input.cursors.get(cursorKey(input.mKey, input.threadSeq)) ?? 0, input.bornAtSeq);
+  const entries = input.indexByThread.get(input.threadSeq);
+  let unreadCount = 0;
+  let latestSeq = 0;
+  if (entries && entries.length > 0) {
+    const start = lowerBoundSeq(entries, lastRead + 1);
+    for (let i = start; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (!isEntryRelevantToMember(entry, input.mKey, input.isMain)) continue;
+      unreadCount += 1;
+      if (entry.seq > latestSeq) latestSeq = entry.seq;
+    }
+  }
+  if (unreadCount === 0) return { blocked: false, unreadCount: 0, channel };
+  return { blocked: true, unreadCount, latestMsgRef: `${channel}#${latestSeq}`, channel };
 }
 
 export function listPendingOwnerDmDeleteAgents(stateDir: string): string[] {

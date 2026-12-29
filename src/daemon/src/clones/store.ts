@@ -9,13 +9,13 @@ import {
   pruneSatisfiedBeaconsInMap, setMaxSeq, setOrDeleteSeq, type LocalBeaconEntry,
 } from "./beacons.js";
 import {
-  CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, collectUnreadFromIndex, compactJsonlFile,
-  cursorKey, extractMentionTargets, formatLocalChannelRef, isEntryRelevantToMember, listPendingOwnerDmDeleteAgents,
-  loadJsonlIndex, loadPendingOwnerDmDeletes, loadPersistedClones, lowerBoundSeq, mutatePendingOwnerDmDeletes,
+  CLONE_HANDLE_RE, appendJsonlRecord, applyCloneExternalSession, checkLocalAlignmentInIndex, collectUnreadFromIndex,
+  compactJsonlFile, cursorKey, extractMentionTargets, formatLocalChannelRef, listPendingOwnerDmDeleteAgents,
+  loadJsonlIndex, loadPendingOwnerDmDeletes, loadPersistedClones, mutatePendingOwnerDmDeletes,
   normalizeHandle, pendingOwnerDmDeletesFilePath, pushThreadIndexEntry, readEntriesFromFile,
   recordMessageReferencedHandles, sanitizeAgentId, savePersistedClones, selectHistorySlice, toWireMessage,
-  type AppendMessageInput, type AppendMessageResult, type LocalCloneOverride, type LocalCloneRecord,
-  type LocalCloneStatus, type MsgIndexEntry, type StoredLocalMessage,
+  type AppendMessageInput, type AppendMessageResult, type LocalAlignmentCheck, type LocalCloneOverride,
+  type LocalCloneRecord, type LocalCloneStatus, type MsgIndexEntry, type StoredLocalMessage,
 } from "./jsonl-log.js";
 import {
   CLONE_SOFT_DELETE_TTL_MS, MAX_DELETED_CLONES_PER_AGENT, buildLocalMembersList, hardDeleteCloneInState,
@@ -27,8 +27,8 @@ import {
 
 export {
   extractMentionTargets, normalizeHandle, LocalClonesError,
-  type AppendMessageInput, type AppendMessageResult, type LocalCloneOverride, type LocalCloneRecord,
-  type LocalCloneStatus,
+  type AppendMessageInput, type AppendMessageResult, type LocalAlignmentCheck, type LocalCloneOverride,
+  type LocalCloneRecord, type LocalCloneStatus,
 };
 
 export interface LocalClonesStoreOptions {
@@ -91,13 +91,6 @@ export interface LocalInboxPullResult {
   ackApplied: Cursor[];
   ackFailed: [];
   ackedLocalBeacon: boolean;
-}
-
-export interface LocalAlignmentCheck {
-  blocked: boolean;
-  unreadCount: number;
-  latestMsgRef?: string;
-  channel: string;
 }
 
 export class LocalClonesStore {
@@ -835,27 +828,16 @@ export class LocalClonesStore {
   ): LocalAlignmentCheck {
     const state = this.getOrLoadAgent(agentId);
     const mKey = memberKey(memberHandle, isMain);
-    const channel = formatLocalChannelRef(threadSeq, this.channelBaseFor(agentId));
-    // Clones only align on threads they participate in (matches pullInbox thread scoping, preventing 409 deadlock).
-    if (!isMain && !state.cloneThreads.get(mKey)?.has(threadSeq)) {
-      return { blocked: false, unreadCount: 0, channel };
-    }
-    const bornAtSeq = isMain ? 0 : (state.cloneBornAtSeq.get(mKey) ?? 0);
-    const lastRead = Math.max(state.cursors.get(cursorKey(mKey, threadSeq)) ?? 0, bornAtSeq);
-    const entries = state.indexByThread.get(threadSeq);
-    let unreadCount = 0;
-    let latestSeq = 0;
-    if (entries && entries.length > 0) {
-      const start = lowerBoundSeq(entries, lastRead + 1);
-      for (let i = start; i < entries.length; i += 1) {
-        const entry = entries[i]!;
-        if (!isEntryRelevantToMember(entry, mKey, isMain)) continue;
-        unreadCount += 1;
-        if (entry.seq > latestSeq) latestSeq = entry.seq;
-      }
-    }
-    if (unreadCount === 0) return { blocked: false, unreadCount: 0, channel };
-    return { blocked: true, unreadCount, latestMsgRef: `${channel}#${latestSeq}`, channel };
+    return checkLocalAlignmentInIndex({
+      indexByThread: state.indexByThread,
+      cursors: state.cursors,
+      allowedThreads: isMain ? null : (state.cloneThreads.get(mKey) ?? null),
+      mKey,
+      isMain,
+      bornAtSeq: isMain ? 0 : (state.cloneBornAtSeq.get(mKey) ?? 0),
+      threadSeq,
+      channelBase: this.channelBaseFor(agentId),
+    });
   }
 
   /** Prepare an unread wake batch (`autoAck: true` advances cursors on commit; else issues `[ack:lxxx]` or `[ack:rxxx]`). */
@@ -991,9 +973,13 @@ export class LocalClonesStore {
       pendingOwnerDmDeletesFilePath(this.stateDir, agentId),
     ];
     this.agents.delete(agentId);
-    for (const file of paths) { try { fs.rmSync(file, { force: true }); } catch {} }
+    for (const file of paths) {
+      try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
+    }
   }
 
   /** Clears in-memory active clones on daemon shutdown while keeping persisted JSONL histories intact. */
-  closeAll(): void { this.agents.clear(); }
+  closeAll(): void {
+    this.agents.clear();
+  }
 }
