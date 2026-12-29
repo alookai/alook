@@ -258,7 +258,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
         deps.memoryTurnTracker?.beginTurn(agentId);
       }
     },
-    onTurnCompleted: ({ agentId, ok, interrupted, sessionClosing, sessionId, launchId }) => {
+    onTurnCompleted: ({ agentId, ok, interrupted, endReason, sessionClosing, sessionId, launchId }) => {
       if (!sessionClosing) {
         inboxAckBeacons.clearActiveTurn(agentId);
         if (!deps.isStopping()) channel.clearWaitingForPull(agentId);
@@ -273,9 +273,16 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       if (ok) {
         telemetry.observeSuccessfulTurn(deps.getManager()?.agentBackendId(agentId) ?? undefined);
       }
+      if (endReason) {
+        telemetry.recordTurnEndReason(agentId, endReason);
+      }
       void telemetry.activeRuntimeTracker.checkpointWorker(agentId);
       telemetry.syncDailyUsage(agentId);
       deps.getFollowWatchdog()?.observeTurnOutcome(agentId, ok);
+    },
+    onTurnEnded: ({ agentId, endReason }) => {
+      if (!deps.botSync.hasBot(agentId)) return;
+      telemetry.recordTurnEndReason(agentId, endReason);
     },
     onTokenUsageStatus: (info) => {
       if (deps.isStopping() || !deps.botSync.hasBot(info.agentId)) return;

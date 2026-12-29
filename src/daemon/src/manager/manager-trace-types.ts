@@ -1,4 +1,4 @@
-import type { AgentActivityState } from "@alook/shared";
+import type { AgentActivityState, TurnEndReason } from "@alook/shared";
 import type {
   AgentMsg,
   AgentStatus,
@@ -112,6 +112,10 @@ export interface ActiveSpawnState {
   hadActiveTurnAtInterrupt: boolean;
   stallAuditEmitted: boolean;
   commandFailed: boolean;
+  turnHasTokenUsage: boolean;
+  turnUsageUnavailable: boolean;
+  turnEndRecorded: boolean;
+  admissionExpired: boolean;
   spawnOrdinal: number;
   spawnStartedAtMs: number;
   turnStartedAtMs: number | null;
@@ -265,10 +269,12 @@ export interface ManagerRuntimeOpts {
     agentId: string;
     ok: boolean;
     interrupted?: boolean;
+    endReason?: TurnEndReason;
     sessionClosing?: boolean;
     sessionId?: string | null;
     launchId?: string | null;
   }) => void;
+  onTurnEnded?: (info: { agentId: string; endReason: TurnEndReason }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
@@ -357,6 +363,7 @@ type OptionalRuntimeOptKeys =
   | "onAgentActivity"
   | "onTurnStarted"
   | "onTurnCompleted"
+  | "onTurnEnded"
   | "onTokenUsageStatus"
   | "onTokenUsage"
   | "onContextUsage"

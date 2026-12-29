@@ -1,4 +1,5 @@
 import type { AgentMessage, AgentSessionResult, BuiltinBackendId } from "@alook/agent-driver";
+import type { TurnEndReason } from "@alook/shared";
 import type { AgentMsg } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import { abortUnreadForAccountRollover } from "./manager-delivery-pipeline.js";
@@ -47,7 +48,25 @@ export function createSessionLifecycleHandlers(
     host.log.warn("spawn failed", { agentId, runtime: driverId, reason });
     if (host.activeSpawnState.get(agentId) !== state) return;
     host.opts.onRuntimeSpawnFailed?.(driverId, reason);
-    try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_turn", surface: driverId, target: "spawn", outcome: options?.scope === "handshake_timeout" ? "timeout" : "error", errorCode: reason, durationMs: Math.max(0, host.now() - state.spawnStartedAtMs) }); } catch {}
+    const endReason: TurnEndReason = options?.scope === "handshake_timeout"
+      ? "admission_timeout"
+      : "abnormal_exit";
+    if (!state.turnEndRecorded) {
+      state.turnEndRecorded = true;
+      try { host.opts.onTurnEnded?.({ agentId, endReason }); } catch {}
+    }
+    try {
+      host.opts.onOpTelemetry?.({
+        kind: "operation",
+        name: "daemon.agent_turn",
+        surface: driverId,
+        target: "spawn",
+        outcome: options?.scope === "handshake_timeout" ? "timeout" : "error",
+        errorCode: reason,
+        endReason,
+        durationMs: Math.max(0, host.now() - state.spawnStartedAtMs),
+      });
+    } catch {}
     host.emitErrorAudit(
       agentId,
       options?.scope ?? "spawn",
@@ -89,8 +108,55 @@ export function createSessionLifecycleHandlers(
         host.emitErrorAudit(agentId, "exit", "abnormal_exit", `Session ended unexpectedly (${detail})`);
       }
     }
-    if (!host.shuttingDown && state.terminationSemantics === "killed_stalled") {
-      try { host.opts.onOpTelemetry?.({ kind: "operation", name: "daemon.agent_turn", surface: driverId, target: "bot_turn", outcome: "timeout", errorCode: "killed_stalled", durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0 }); } catch {}
+    if (!host.shuttingDown && state.terminationSemantics === "killed_stalled" && !state.admissionExpired) {
+      try {
+        host.opts.onOpTelemetry?.({
+          kind: "operation",
+          name: "daemon.agent_turn",
+          surface: driverId,
+          target: "bot_turn",
+          outcome: "timeout",
+          errorCode: "killed_stalled",
+          endReason: "stall_timeout",
+          durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
+        });
+      } catch {}
+    }
+    const hadUnrecordedTurn = !state.turnEndRecorded && (
+      state.hadActiveTurnAtInterrupt
+      || host.state.agents[agentId]?.turnActive === true
+      || state.turnStartedAtMs !== null
+    );
+    if (hadUnrecordedTurn) {
+      state.turnEndRecorded = true;
+      const teardownEndReason: TurnEndReason = state.admissionExpired
+        ? "admission_timeout"
+        : state.terminationSemantics === "killed_stalled"
+          ? "stall_timeout"
+          : state.terminationSemantics === "owner_request"
+            ? "interrupted"
+            : (host.shuttingDown || state.superseded || state.terminationSemantics === "idle_stop"
+                || host.state.agents[agentId]?.resetting === true || (!abnormal && requested))
+              ? "lifecycle_reset"
+              : "abnormal_exit";
+      try { host.opts.onTurnEnded?.({ agentId, endReason: teardownEndReason }); } catch {}
+      if (!host.shuttingDown && state.terminationSemantics !== "killed_stalled") {
+        const outcome = teardownEndReason === "interrupted" || teardownEndReason === "lifecycle_reset"
+          ? "cancelled"
+          : "error";
+        try {
+          host.opts.onOpTelemetry?.({
+            kind: "operation",
+            name: "daemon.agent_turn",
+            surface: driverId,
+            target: "bot_turn",
+            outcome,
+            ...(outcome === "error" ? { errorCode: "abnormal_exit" } : {}),
+            endReason: teardownEndReason,
+            durationMs: state.turnStartedAtMs !== null ? Math.max(0, host.now() - state.turnStartedAtMs) : 0,
+          });
+        } catch {}
+      }
     }
     const isAbnormalExit = !host.shuttingDown && !state.superseded
       && state.terminationSemantics !== "owner_request"

@@ -9,6 +9,7 @@ import {
   armEntryIdleTimer,
   clearCloneTokenCounter,
   clearEntryTimers,
+  emitCloneTurnEnd,
   handleCloneSessionEvent,
   isCloneEntryWorking,
   type ActiveCloneEntry,
@@ -665,9 +666,13 @@ export function teardownCloneEntry(
   opts: { mode: "hibernate" | "soft_delete" | "hard_delete" },
 ): Promise<void> {
   const key = host.entryKey(entry.agentId, entry.handle);
+  const wasBusy = entry.busy;
   const wasReportedWorking = entry.workingReported;
   const isHardDelete = opts.mode === "hard_delete";
   const isHibernate = opts.mode === "hibernate";
+  if (wasBusy && !entry.turnEndRecorded) {
+    emitCloneTurnEnd(host.eventHost, entry, "lifecycle_reset");
+  }
   entry.stopping = true;
   entry.busy = false;
   entry.sessionActivity = null;

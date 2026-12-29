@@ -1,4 +1,5 @@
 import type { BuiltinBackendId, SessionActivityObservation } from "@alook/agent-driver";
+import { tokenUsageCapability, type TurnEndReason } from "@alook/shared";
 import { ANALYTICS_PUBLIC_MAX_VALUE } from "@alook/shared/analytics";
 import { clampTimeoutMs } from "../util/security.js";
 import {
@@ -16,6 +17,7 @@ import {
   type CloneProviderQuotaEvent,
   type CloneSessionEvent,
   type CloneTokenUsageEvent,
+  type CloneTurnEndedEvent,
 } from "./workspace.js";
 
 export interface ActiveCloneEntry {
@@ -44,6 +46,10 @@ export interface ActiveCloneEntry {
   workingReported: boolean;
   workingSince: string | null;
   turnStartedForCurrentSend: boolean;
+  turnStartedAtMs?: number | null;
+  turnHasTokenUsage?: boolean;
+  turnUsageUnavailable?: boolean;
+  turnEndRecorded?: boolean;
   dirty: boolean;
   stopping: boolean;
   flushGen: number;
@@ -73,6 +79,7 @@ export interface CloneEventHost {
   postCloneNoticeAndWake(agentId: string, handle: string, mainHandle: string, reasonText: string): Promise<void>;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   readonly tokenCounters?: Map<string, TokenMilestoneCounter>;
   onMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
@@ -172,12 +179,38 @@ function formatWatchdogTimeout(ms: number): string {
   return `${ms}ms`;
 }
 
+export function emitCloneTurnEnd(
+  host: CloneEventHost,
+  entry: ActiveCloneEntry,
+  endReason: TurnEndReason,
+): void {
+  if (entry.turnEndRecorded) return;
+  entry.turnEndRecorded = true;
+  const startedAt = entry.turnStartedAtMs ?? null;
+  entry.turnStartedAtMs = null;
+  entry.turnHasTokenUsage = false;
+  entry.turnUsageUnavailable = false;
+  const durationMs = startedAt !== null ? Math.max(0, Date.now() - startedAt) : 0;
+  try {
+    host.onCloneTurnEnded?.({
+      agentId: entry.agentId,
+      cloneHandle: entry.handle,
+      backendId: entry.backendId,
+      endReason,
+      durationMs,
+    });
+  } catch {
+    // Telemetry hook must never disrupt clone lifecycle.
+  }
+}
+
 function armEntryStuckTurnTimer(host: CloneEventHost, entry: ActiveCloneEntry): void {
   if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
   if (host.stuckTurnTimeoutMs <= 0 || entry.stopping) return;
   entry.stuckTurnTimer = setTimeout(() => {
     entry.stuckTurnTimer = null;
     if (entry.stopping || !entry.busy) return;
+    emitCloneTurnEnd(host, entry, "stall_timeout");
     void host.terminateCloneWithNotice(
       entry.agentId,
       entry.handle,
@@ -216,7 +249,13 @@ export function handleCloneSessionEvent(
     }
     return;
   }
+  if (event.type === "token_usage_status") {
+    entry.turnUsageUnavailable = event.status === "unavailable";
+    return;
+  }
   if (event.type === "token_usage") {
+    entry.turnHasTokenUsage = true;
+    entry.turnUsageUnavailable = false;
     if (event.model && event.model !== entry.observedModel) {
       entry.observedModel = event.model;
       host.onCloneModelObserved?.(entry);
@@ -346,6 +385,16 @@ export function handleCloneSessionEvent(
       if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
       if (entry.steeringInFlight && entry.pendingAccountRollover) entry.flushGen += 1;
       entry.consecutiveSendFailures = 0;
+      const unsupportedBackend = entry.backendId !== null
+        && tokenUsageCapability(entry.backendId) !== "supported";
+      const endReason: TurnEndReason = event.interrupted
+        ? "interrupted"
+        : entry.turnHasTokenUsage
+          ? "completed"
+          : (entry.turnUsageUnavailable || unsupportedBackend)
+            ? "usage_unavailable"
+            : "completed_no_usage";
+      emitCloneTurnEnd(host, entry, endReason);
       commitPendingDelivery(entry);
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
@@ -377,6 +426,7 @@ export function handleCloneSessionEvent(
         host.fallbackFromStaleResume(entry);
         return;
       }
+      emitCloneTurnEnd(host, entry, "errored");
       entry.pendingCommit = null;
       entry.busy = false;
       entry.turnStartedForCurrentSend = false;
@@ -436,6 +486,9 @@ export function handleCloneSessionEvent(
       ) {
         host.fallbackFromStaleResume(entry);
         return;
+      }
+      if (entry.busy) {
+        emitCloneTurnEnd(host, entry, "abnormal_exit");
       }
       void host.terminateCloneWithNotice(
         entry.agentId,
@@ -572,6 +625,10 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
   entry.dirty = pulled.hasMore;
   entry.busy = true;
   entry.turnStartedForCurrentSend = false;
+  entry.turnStartedAtMs = Date.now();
+  entry.turnHasTokenUsage = false;
+  entry.turnUsageUnavailable = false;
+  entry.turnEndRecorded = false;
   entry.pendingCommit = () => {
     pulled.commitDelivery();
     if (counter && pendingMilestone !== null) {
@@ -603,6 +660,7 @@ export async function flushCloneEntry(host: CloneEventHost, entry: ActiveCloneEn
       return;
     }
     if (entry.stuckTurnTimer) { clearTimeout(entry.stuckTurnTimer); entry.stuckTurnTimer = null; }
+    emitCloneTurnEnd(host, entry, "errored");
     entry.pendingCommit = null;
     entry.busy = false;
     entry.turnStartedForCurrentSend = false;

@@ -3,6 +3,7 @@ import {
   AgentModelReportSchema,
   BotContextUsageSchema,
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
+  DailyTurnEndSummaryListSchema,
   DailyUsageSnapshotSchema,
   HostAgentCloneSnapshotSchema,
   HostBotAuditEventFrameSchema,
@@ -40,6 +41,7 @@ import { broadcastBotStatusUpdate } from "./ws-actor-egress"
 import {
   prepareActivityProfileUpsert,
   prepareQuotaReplace,
+  prepareTurnEndReasonsUpsert,
   prepareUsagePrune,
   prepareMachineTimeZoneUpdate,
   prepareUsageUpsert,
@@ -156,6 +158,7 @@ const AgentActivityBaseSchema = AgentActivityMessageSchema
     usageTimeZone: true,
     usageDay: true,
     dailyUsage: true,
+    dailyTurnEnds: true,
     quota: true,
     modelObservation: true,
     clones: true,
@@ -223,6 +226,17 @@ export async function handleActivityFrame(
     && allowedUsageDays !== null
     && parsedUsage.every((snapshot) => snapshot.botId === agentId && allowedUsageDays.has(snapshot.day))
       ? parsedUsage
+      : undefined
+  const turnEndsParse = raw.dailyTurnEnds === undefined
+    ? null
+    : DailyTurnEndSummaryListSchema.safeParse(raw.dailyTurnEnds)
+  const parsedTurnEnds = turnEndsParse?.success ? turnEndsParse.data : undefined
+  const turnEndDays = parsedTurnEnds ? new Set(parsedTurnEnds.map((summary) => summary.day)) : null
+  const validTurnEnds = parsedTurnEnds !== undefined
+    && turnEndDays?.size === parsedTurnEnds.length
+    && allowedUsageDays !== null
+    && parsedTurnEnds.every((summary) => summary.botId === agentId && allowedUsageDays.has(summary.day))
+      ? parsedTurnEnds
       : undefined
   const quotaParse = raw.quota === undefined
     ? null
@@ -334,9 +348,12 @@ export async function handleActivityFrame(
       const usageToPersist = (validUsage ?? []).filter(
         (snapshot) => !context.telemetryCache?.shouldSkipUsage(identity.machineId, snapshot),
       )
+      const turnEndsToPersist = (validTurnEnds ?? []).filter(
+        (summary) => !context.telemetryCache?.shouldSkipTurnEnds(identity.machineId, summary),
+      )
       const usagePruneOldestDay = validUsageCalendar
         ? calendarDayKeyDaysAgo(validUsageCalendar.day, TOKEN_USAGE_RETENTION_DAYS - 1)
-        : validUsage && validUsage.length > 0
+        : (validUsage && validUsage.length > 0) || (validTurnEnds && validTurnEnds.length > 0)
           ? utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1)
           : undefined
       const pruneDayToPersist = usagePruneOldestDay
@@ -361,8 +378,16 @@ export async function handleActivityFrame(
           timeZoneToPersist,
         ))
       }
+      const remainingTurnEndsByDay = new Map(turnEndsToPersist.map((summary) => [summary.day, summary]))
       for (const snapshot of usageToPersist) {
-        statements.push(prepareUsageUpsert(context.env.DB, identity.machineId, snapshot, nowIso))
+        const matchedTurnEnd = remainingTurnEndsByDay.get(snapshot.day)
+        if (matchedTurnEnd) remainingTurnEndsByDay.delete(snapshot.day)
+        statements.push(
+          prepareUsageUpsert(context.env.DB, identity.machineId, snapshot, nowIso, matchedTurnEnd?.reasons),
+        )
+      }
+      for (const summary of remainingTurnEndsByDay.values()) {
+        statements.push(prepareTurnEndReasonsUpsert(context.env.DB, identity.machineId, summary, nowIso))
       }
       if (pruneDayToPersist) {
         statements.push(prepareUsagePrune(
@@ -399,6 +424,9 @@ export async function handleActivityFrame(
       }
       for (const snapshot of usageToPersist) {
         context.telemetryCache?.recordUsage(identity.machineId, snapshot)
+      }
+      for (const summary of turnEndsToPersist) {
+        context.telemetryCache?.recordTurnEnds(identity.machineId, summary)
       }
       if (pruneDayToPersist) {
         context.telemetryCache?.recordUsagePrune(identity.machineId, agentId, pruneDayToPersist)

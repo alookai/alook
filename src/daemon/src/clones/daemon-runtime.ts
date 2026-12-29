@@ -22,6 +22,7 @@ import {
   type CloneActivityChangeEvent,
   type CloneProviderQuotaEvent,
   type CloneTokenUsageEvent,
+  type CloneTurnEndedEvent,
   type LocalCloneRuntimeOptions,
 } from "./runtime.js";
 import { DEFAULT_SOFT_DELETE_GC_INTERVAL_MS } from "./soft-delete.js";
@@ -45,6 +46,7 @@ export interface CreateDaemonLocalClonesRuntimeDeps {
   onClonesChanged?: (agentId: string) => void;
   onCloneTokenUsage?: (info: CloneTokenUsageEvent) => void;
   onCloneProviderQuota?: (info: CloneProviderQuotaEvent) => void;
+  onCloneTurnEnded?: (info: CloneTurnEndedEvent) => void;
   onCloneMemoryTokenTelemetry?: (event: MemoryTokenTelemetryEvent) => void;
   activeAccountIdFor?: (backendId: BuiltinBackendId, options?: { hasCustomEndpoint?: boolean }) => string | null;
   resolveAccountEnv?: ResolveAccountEnvFn;
@@ -262,6 +264,7 @@ export function createDaemonLocalCloneRuntime(
     onClonesChanged: deps.onClonesChanged,
     onCloneTokenUsage: deps.onCloneTokenUsage,
     onCloneProviderQuota: deps.onCloneProviderQuota,
+    onCloneTurnEnded: deps.onCloneTurnEnded,
     onMemoryTokenTelemetry: deps.onCloneMemoryTokenTelemetry,
     activeAccountIdFor: deps.activeAccountIdFor,
     onRuntimeSpawnFailed: deps.onRuntimeSpawnFailed,

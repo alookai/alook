@@ -519,6 +519,27 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onCloneProviderQuota: ({ agentId, backendId, quota, accountId }) => {
       telemetry.handleProviderQuota({ agentId, backendId, quota, accountId });
     },
+    onCloneTurnEnded: ({ agentId, backendId, endReason, durationMs }) => {
+      if (!botSync.hasBot(agentId)) return;
+      telemetry.recordTurnEndReason(agentId, endReason);
+      const outcome = endReason === "stall_timeout" || endReason === "admission_timeout"
+        ? "timeout"
+        : endReason === "interrupted" || endReason === "lifecycle_reset"
+          ? "cancelled"
+          : endReason === "errored" || endReason === "abnormal_exit"
+            ? "error"
+            : "ok";
+      telemetry.recordOpTelemetry({
+        kind: "operation",
+        name: "daemon.agent_turn",
+        surface: backendId ?? "unknown",
+        target: "clone_turn",
+        outcome,
+        ...(outcome === "error" || outcome === "timeout" ? { errorCode: endReason } : {}),
+        endReason,
+        durationMs,
+      });
+    },
     onCloneMemoryTokenTelemetry: (event) => telemetry.recordOpTelemetry({
       kind: "operation",
       name: "daemon.memory_token_reminder",

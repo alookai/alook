@@ -1,9 +1,30 @@
 import {
   calendarDayKeyDaysAgo,
+  canonicalizeDailyTurnEndReasons,
   DAILY_QUOTA_HISTORY_WINDOW_DAYS,
+  type DailyTurnEndReasonCounts,
+  type DailyTurnEndSummary,
   type DailyUsageSnapshot,
   type ProviderQuotaSnapshot,
 } from "@alook/shared";
+
+const MERGED_END_REASONS_SQL = `CASE
+      WHEN excluded.end_reasons IS NULL THEN community_bot_daily_token_usage.end_reasons
+      WHEN community_bot_daily_token_usage.end_reasons IS NULL THEN excluded.end_reasons
+      ELSE (
+        SELECT json_group_object(k, v)
+        FROM (
+          SELECT key AS k, MAX(CAST(value AS INTEGER)) AS v
+          FROM (
+            SELECT key, value FROM json_each(community_bot_daily_token_usage.end_reasons)
+            UNION ALL
+            SELECT key, value FROM json_each(excluded.end_reasons)
+          )
+          GROUP BY key
+          ORDER BY key ASC
+        )
+      )
+    END`;
 
 const USAGE_UPSERT_SQL = `
   INSERT INTO community_bot_daily_token_usage (
@@ -11,9 +32,10 @@ const USAGE_UPSERT_SQL = `
     input_tokens, output_tokens, cache_tokens,
     active_ms,
     breakdowns,
+    end_reasons,
     updated_at
   )
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
   WHERE EXISTS (
     SELECT 1 FROM community_bot_binding
     WHERE user_id = ? AND machine_id = ?
@@ -28,6 +50,7 @@ const USAGE_UPSERT_SQL = `
       ELSE MAX(community_bot_daily_token_usage.active_ms, excluded.active_ms)
     END,
     breakdowns = excluded.breakdowns,
+    end_reasons = ${MERGED_END_REASONS_SQL},
     updated_at = excluded.updated_at
   WHERE community_bot_daily_token_usage.input_tokens IS NOT excluded.input_tokens
      OR community_bot_daily_token_usage.output_tokens IS NOT excluded.output_tokens
@@ -37,7 +60,27 @@ const USAGE_UPSERT_SQL = `
        WHEN community_bot_daily_token_usage.active_ms IS NULL THEN excluded.active_ms
        ELSE MAX(community_bot_daily_token_usage.active_ms, excluded.active_ms)
      END) IS NOT community_bot_daily_token_usage.active_ms
-     OR community_bot_daily_token_usage.breakdowns IS NOT excluded.breakdowns`;
+     OR community_bot_daily_token_usage.breakdowns IS NOT excluded.breakdowns
+     OR (${MERGED_END_REASONS_SQL}) IS NOT community_bot_daily_token_usage.end_reasons`;
+
+const TURN_END_REASONS_UPSERT_SQL = `
+  INSERT INTO community_bot_daily_token_usage (
+    bot_id, day,
+    input_tokens, output_tokens, cache_tokens,
+    active_ms,
+    breakdowns,
+    end_reasons,
+    updated_at
+  )
+  SELECT ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?
+  WHERE EXISTS (
+    SELECT 1 FROM community_bot_binding
+    WHERE user_id = ? AND machine_id = ?
+  )
+  ON CONFLICT(bot_id, day) DO UPDATE SET
+    end_reasons = ${MERGED_END_REASONS_SQL},
+    updated_at = excluded.updated_at
+  WHERE (${MERGED_END_REASONS_SQL}) IS NOT community_bot_daily_token_usage.end_reasons`;
 
 const QUOTA_REPLACE_SQL = `
   INSERT INTO community_machine_backend_quota (
@@ -94,15 +137,23 @@ const QUOTA_REPLACE_SQL = `
     AND excluded.status = 'error'
   )`;
 
+function serializeEndReasons(reasons?: DailyTurnEndReasonCounts): string | null {
+  if (!reasons) return null;
+  const canonical = canonicalizeDailyTurnEndReasons(reasons);
+  return Object.keys(canonical).length > 0 ? JSON.stringify(canonical) : null;
+}
+
 export function prepareUsageUpsert(
   db: D1Database,
   machineId: string,
   snapshot: DailyUsageSnapshot,
   nowIso: string,
+  endReasons?: DailyTurnEndReasonCounts,
 ): D1PreparedStatement {
   const breakdowns = snapshot.breakdowns && snapshot.breakdowns.length > 0
     ? JSON.stringify(snapshot.breakdowns)
     : null;
+  const serializedEndReasons = serializeEndReasons(endReasons);
   return db.prepare(USAGE_UPSERT_SQL).bind(
     snapshot.botId,
     snapshot.day,
@@ -111,8 +162,25 @@ export function prepareUsageUpsert(
     snapshot.metrics.cache,
     snapshot.metrics.activeMs ?? null,
     breakdowns,
+    serializedEndReasons,
     nowIso,
     snapshot.botId,
+    machineId,
+  );
+}
+
+export function prepareTurnEndReasonsUpsert(
+  db: D1Database,
+  machineId: string,
+  summary: DailyTurnEndSummary,
+  nowIso: string,
+): D1PreparedStatement {
+  return db.prepare(TURN_END_REASONS_UPSERT_SQL).bind(
+    summary.botId,
+    summary.day,
+    serializeEndReasons(summary.reasons),
+    nowIso,
+    summary.botId,
     machineId,
   );
 }

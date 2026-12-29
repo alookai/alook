@@ -1,3 +1,4 @@
+import { TURN_END_REASONS, type TurnEndReason } from "@alook/shared";
 import { ANALYTICS_MAX_BATCH_EVENTS, ANALYTICS_MAX_DURATION_MS, ANALYTICS_PUBLIC_MAX_VALUE, isValidAnalyticsSlug, type AnalyticsEventInput, type AnalyticsEventOutcome } from "@alook/shared/analytics";
 
 export interface DaemonOpEvent {
@@ -7,6 +8,7 @@ export interface DaemonOpEvent {
   target?: string;
   outcome?: AnalyticsEventOutcome;
   errorCode?: string;
+  endReason?: TurnEndReason;
   durationMs?: number;
   value?: number;
 }
@@ -18,10 +20,23 @@ export function sanitizeAnalyticsSlug(raw: string | undefined): string | undefin
 
 function toInput(ev: DaemonOpEvent, valOverride?: number): AnalyticsEventInput {
   const surface = sanitizeAnalyticsSlug(ev.surface), target = sanitizeAnalyticsSlug(ev.target), errorCode = sanitizeAnalyticsSlug(ev.errorCode);
+  const endReason = typeof ev.endReason === "string" && (TURN_END_REASONS as readonly string[]).includes(ev.endReason)
+    ? ev.endReason
+    : undefined;
   const durationMs = typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs > 0 ? Math.min(Math.round(ev.durationMs), ANALYTICS_MAX_DURATION_MS) : undefined;
   const rawVal = valOverride ?? ev.value;
   const value = typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal > 0 ? Math.min(Math.round(rawVal), ANALYTICS_PUBLIC_MAX_VALUE) : undefined;
-  return { kind: ev.kind, name: ev.name, ...(surface ? { surface } : {}), ...(target ? { target } : {}), ...(ev.outcome ? { outcome: ev.outcome } : {}), ...(errorCode ? { errorCode } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(value !== undefined ? { value } : {}) };
+  return {
+    kind: ev.kind,
+    name: ev.name,
+    ...(surface ? { surface } : {}),
+    ...(target ? { target } : {}),
+    ...(ev.outcome ? { outcome: ev.outcome } : {}),
+    ...(errorCode ? { errorCode } : {}),
+    ...(endReason ? { endReason } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(value !== undefined ? { value } : {}),
+  };
 }
 
 export class OpTelemetryBuffer {
