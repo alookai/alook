@@ -428,9 +428,11 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       };
     },
     deliver: (agentId, message) => (
-      managerRef?.snapshot().agents[agentId]
-        ? deliverToRegisteredAgent(managerRef, agentId, message)
-        : recovery.deliverLocalMessage(agentId, message)
+      !botSync.hasBot(agentId)
+        ? false
+        : managerRef?.hasLiveSession(agentId)
+          ? deliverToRegisteredAgent(managerRef, agentId, message)
+          : recovery.deliverLocalMessage(agentId, message)
     ),
     onTelemetry: (event) => telemetry.recordOpTelemetry({ kind: "operation", name: "daemon.liveness_reminder", ...event }),
     onLog: (level, msg, fields) => log[level](msg, fields),

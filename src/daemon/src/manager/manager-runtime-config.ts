@@ -4,6 +4,7 @@ import type { AgentState } from "./manager-policy.js";
 import type { ManagerRuntimeHost } from "./manager-context.js";
 import {
   SESSION_STOP_GRACE_MS,
+  type ActiveSpawnState,
   type DaemonAgentSession,
   type ManagedSessionLifecycle,
   type RuntimeConfigUpdateResult,
@@ -350,42 +351,68 @@ export async function stopAgent(
   opts?: {
     awaitPendingSpawn?: boolean;
     throwOnStopFailure?: boolean;
+    clearAgentConfig?: boolean;
     expectedSession?: DaemonAgentSession;
     skipTeardown?: boolean;
   },
 ): Promise<void> {
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
+  let capturedSession: DaemonAgentSession | undefined;
+  let capturedOwner: ActiveSpawnState | undefined;
+  if (opts?.clearAgentConfig) {
+    host.runtimeConfigs.delete(agentId);
+    host.appliedRuntimeConfigs.delete(agentId);
+    host.pendingRuntimeConfigUpdates.delete(agentId);
+    host.pendingAccountRollover.delete(agentId);
+    host.resumeSessions.delete(agentId);
+    host.liveSessions.delete(agentId);
+    capturedSession = host.sessions.get(agentId);
+    if (capturedSession) host.sessions.delete(agentId);
+    capturedOwner = host.activeSpawnState.get(agentId);
+    if (capturedOwner) {
+      capturedOwner.superseded = true;
+      capturedOwner.discardEvents = true;
+      capturedOwner.terminationSemantics = "owner_request";
+    }
+  }
   if (!opts?.skipTeardown && host.opts.onAgentTeardown) {
     await Promise.resolve(host.opts.onAgentTeardown(agentId, "stop")).catch(() => {});
   }
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
-  const session = host.sessions.get(agentId);
-  const owner = host.activeSpawnState.get(agentId);
+  const session = opts?.clearAgentConfig ? capturedSession : host.sessions.get(agentId);
+  const owner = opts?.clearAgentConfig ? capturedOwner : host.activeSpawnState.get(agentId);
   if (!session) {
     if (owner && !owner.session && !owner.torndown) {
       owner.superseded = true;
       owner.torndown = true;
       owner.terminationSemantics = "owner_request";
-      const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
-        .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
-        .map((m) => m.unreadLaunchId!);
-      host.liveBackendIds.delete(agentId);
-      host.activeSpawnState.delete(agentId);
-      host.pendingAccountRollover.delete(agentId);
-      try {
-        host.dispatch({ type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true }, owner);
-      } finally {
-        if (owner.initialUnreadLaunchId && !strippedInboxUnread.includes(owner.initialUnreadLaunchId)) {
-          host.notifyUnreadDropped(agentId, owner.initialUnreadLaunchId, false);
+      if (host.activeSpawnState.get(agentId) === owner) {
+        const strippedInboxUnread = (host.state.agents[agentId]?.inbox ?? [])
+          .filter((m) => m.includeWakeFooter && m.unreadLaunchId)
+          .map((m) => m.unreadLaunchId!);
+        host.liveBackendIds.delete(agentId);
+        host.activeSpawnState.delete(agentId);
+        host.pendingAccountRollover.delete(agentId);
+        try {
+          host.dispatch(
+            { type: "exit", agentId, terminationSemantics: "owner_request", stripInboxUnread: true },
+            owner,
+          );
+        } finally {
+          if (owner.initialUnreadLaunchId && !strippedInboxUnread.includes(owner.initialUnreadLaunchId)) {
+            host.notifyUnreadDropped(agentId, owner.initialUnreadLaunchId, false);
+          }
+          for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
         }
-        for (const launchId of strippedInboxUnread) host.notifyUnreadDropped(agentId, launchId, true);
       }
       if (opts?.awaitPendingSpawn && owner.pendingFactory) await owner.pendingFactory;
     }
     return;
   }
   if (owner) owner.terminationSemantics = "owner_request";
-  host.abortCurrentTurn(agentId, "requested_stop");
+  if (!opts?.clearAgentConfig || host.activeSpawnState.get(agentId) === owner) {
+    host.abortCurrentTurn(agentId, "requested_stop");
+  }
   const receipt = await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
   if (opts?.throwOnStopFailure && receipt?.status === "failed") {
     throw new Error("Agent session stop failed", { cause: receipt.error });

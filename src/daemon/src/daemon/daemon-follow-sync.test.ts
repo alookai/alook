@@ -190,4 +190,70 @@ describe("daemon-follow-sync A2-P1-5 removal fencing & live-session delivery", (
 
     followSync.stop();
   });
+
+  it(
+    "A2-P1-5: ChannelFollowWatchdog skips delivery and zombie timer re-arm when cleared mid-sync or mid-deliver",
+    async () => {
+    const { ChannelFollowWatchdog } = await import("./channel-follow-watchdog.js");
+    let nowMs = 1_000;
+    const timers: Array<{ id: number; cb: () => void; cleared: boolean }> = [];
+    let releaseSync!: (val: ReturnType<typeof makeFollowEntry>[]) => void;
+    let syncGate = new Promise<ReturnType<typeof makeFollowEntry>[]>((resolve) => { releaseSync = resolve; });
+    let releaseDeliver!: (val: boolean) => void;
+    const deliverGate = new Promise<boolean>((resolve) => { releaseDeliver = resolve; });
+    let mode: "sync_race" | "deliver_race" = "sync_race";
+    const deliverCalls: string[] = [];
+
+    const wd = new ChannelFollowWatchdog({
+      now: () => nowMs,
+      scheduleMs: [1_000],
+      setTimer: (cb) => {
+        const entry = { id: timers.length + 1, cb, cleared: false };
+        timers.push(entry);
+        return entry as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (t) => {
+        (t as unknown as { cleared: boolean }).cleared = true;
+      },
+      syncAgentFollow: async () => (
+        mode === "sync_race" ? syncGate : [makeFollowEntry("ch_d", "/S#1/d")]
+      ),
+      deliver: async (agentId) => {
+        deliverCalls.push(agentId);
+        return mode === "deliver_race" ? deliverGate : true;
+      },
+    });
+
+    // 1. clearAgent + re-add mid-syncAgentFollow: detached state must NOT deliver or re-arm a zombie timer.
+    wd.hydrateAll({ bot_z: [makeFollowEntry("ch_1", "/S#1/z")] });
+    expect(timers).toHaveLength(1);
+    nowMs = 2_000;
+    timers[0]!.cb();
+    await Promise.resolve();
+    wd.clearAgent("bot_z");
+    // Re-add bot_z with a brand-new state while old syncAgentFollow is still awaiting.
+    wd.hydrateAll({ bot_z: [makeFollowEntry("ch_2", "/S#1/new")] });
+    const timersAfterReadd = timers.length;
+    releaseSync([makeFollowEntry("ch_1", "/S#1/z")]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(deliverCalls).toEqual([]);
+    expect(timers).toHaveLength(timersAfterReadd);
+
+    // 2. clearAgent mid-deliver: detached state must NOT re-arm a zombie timer in finally.
+    mode = "deliver_race";
+    syncGate = Promise.resolve([makeFollowEntry("ch_d", "/S#1/d")]);
+    wd.hydrateAll({ bot_d: [makeFollowEntry("ch_d", "/S#1/d")] });
+    const deliverTimerIdx = timers.length - 1;
+    nowMs = 4_000;
+    timers[deliverTimerIdx]!.cb();
+    await vi.waitFor(() => expect(deliverCalls).toEqual(["bot_d"]));
+    wd.clearAgent("bot_d");
+    const timersAfterClear = timers.length;
+    releaseDeliver(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(timers).toHaveLength(timersAfterClear);
+    wd.stop();
+  });
 });

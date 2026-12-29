@@ -990,6 +990,8 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     const clearTokenUsageAvailability = vi.fn();
     const observeMainSession = vi.fn();
     const observeReminderSession = vi.fn();
+    const observeTurnStart = vi.fn();
+    const beginTurn = vi.fn();
     const reportAgentSession = vi.fn(async () => {});
     const emitBotAuditEvent = vi.fn();
     const observeTurnOutcome = vi.fn();
@@ -1001,9 +1003,16 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       channel: { reportAgentSession } as never,
       inboxAckBeacons: {} as never,
       timeline: {} as never,
+      memoryTurnTracker: {
+        beginTurn,
+        finishTurn: vi.fn(async () => {}),
+        fenceReminder: vi.fn(),
+        clearAgent: vi.fn(),
+        observeFileWrite: vi.fn(),
+      } as never,
       memoryReminder: {
         observeMainSession: observeReminderSession,
-        observeTurnStart: vi.fn(),
+        observeTurnStart,
         observeTokenUsage: vi.fn(),
         cancelPending: vi.fn(),
         clearSession: vi.fn(),
@@ -1031,8 +1040,9 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
       sessionFactory: vi.fn() as never,
     });
 
-    // Removed bot is suppressed for both session and audit events.
+    // Removed bot is suppressed for session, turn-start, and audit events.
     managerOpts.onAgentSession?.({ agentId: "bot-rm", sessionId: "s-rm", launchId: "l-rm" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-rm" });
     managerOpts.onBotAuditEvent?.("bot-rm", {
       kind: "error",
       payload: { scope: "runtime", code: "err", message: "boom", model: null },
@@ -1040,6 +1050,8 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     expect(clearTokenUsageAvailability).not.toHaveBeenCalled();
     expect(observeMainSession).not.toHaveBeenCalled();
     expect(observeReminderSession).not.toHaveBeenCalled();
+    expect(observeTurnStart).not.toHaveBeenCalled();
+    expect(beginTurn).not.toHaveBeenCalled();
     expect(reportAgentSession).not.toHaveBeenCalled();
     expect(emitBotAuditEvent).not.toHaveBeenCalled();
     expect(observeTurnOutcome).not.toHaveBeenCalled();
@@ -1047,23 +1059,29 @@ describe("daemon secret scrubbing on onResetError and machine:tunnel_req failure
     // Stopping daemon suppresses even live bots.
     stopping = true;
     managerOpts.onAgentSession?.({ agentId: "bot-live", sessionId: "s-1", launchId: "l-1" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-live" });
     managerOpts.onBotAuditEvent?.("bot-live", {
       kind: "error",
       payload: { scope: "runtime", code: "err", message: "boom", model: null },
     }, { sessionId: null, launchId: null });
     expect(reportAgentSession).not.toHaveBeenCalled();
+    expect(observeTurnStart).not.toHaveBeenCalled();
+    expect(beginTurn).not.toHaveBeenCalled();
     expect(emitBotAuditEvent).not.toHaveBeenCalled();
     expect(observeTurnOutcome).not.toHaveBeenCalled();
 
     // Live bot when not stopping emits normally.
     stopping = false;
     managerOpts.onAgentSession?.({ agentId: "bot-live", sessionId: "s-2", launchId: "l-2" });
+    managerOpts.onTurnStarted?.({ agentId: "bot-live" });
     managerOpts.onBotAuditEvent?.("bot-live", {
       kind: "error",
       payload: { scope: "runtime", code: "err", message: "boom", model: null },
     }, { sessionId: null, launchId: null });
     expect(observeMainSession).toHaveBeenCalledExactlyOnceWith("bot-live", "s-2");
     expect(observeReminderSession).toHaveBeenCalledExactlyOnceWith("bot-live", "s-2");
+    expect(observeTurnStart).toHaveBeenCalledExactlyOnceWith("bot-live");
+    expect(beginTurn).toHaveBeenCalledExactlyOnceWith("bot-live");
     expect(reportAgentSession).toHaveBeenCalledTimes(1);
     expect(emitBotAuditEvent).toHaveBeenCalledTimes(1);
     expect(observeTurnOutcome).toHaveBeenCalledExactlyOnceWith("bot-live", false);

@@ -372,7 +372,10 @@ export class AgentProcessManager {
     }
   }
 
-  stop(agentId: string, opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean }): Promise<void> {
+  stop(
+    agentId: string,
+    opts?: { awaitPendingSpawn?: boolean; throwOnStopFailure?: boolean; clearAgentConfig?: boolean },
+  ): Promise<void> {
     return configOps.stopAgent(this.host, agentId, opts);
   }
   forgetAgent(agentId: string): boolean {

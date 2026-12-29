@@ -253,10 +253,15 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       deps.onBotCacheRemoved?.(botId);
     }
     const deleteManagedDir = opts.deleted && Boolean(deps.removeManagedBotDirectory);
+    manager?.forgetAgent?.(botId);
     const stopWork = Promise.resolve(
       manager?.stop(
         botId,
-        deleteManagedDir ? { awaitPendingSpawn: true, throwOnStopFailure: true } : undefined,
+        {
+          awaitPendingSpawn: true,
+          clearAgentConfig: true,
+          ...(deleteManagedDir ? { throwOnStopFailure: true } : {}),
+        },
       ),
     );
     const isStillRemoved = () => !botsById.has(botId) && enrollEpochs.get(botId) === removedEpoch;
@@ -317,14 +322,20 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
     for (const b of bots) {
       if (isFreshLiveMutation(b.id) && !preservedLiveBots.has(b.id)) continue;
       const liveEntry = preservedLiveBots.get(b.id);
-      const hasFetchedRuntime = Boolean(b.runtime);
+      const useFetchedRuntime = Boolean(
+        b.runtime
+        && (
+          !liveEntry?.runtime
+          || (b.runtimeConfigRevision ?? 0) >= (liveEntry.runtimeConfigRevision ?? 0)
+        ),
+      );
       botsById.set(b.id, {
-        runtime: b.runtime ?? liveEntry?.runtime,
-        modelName: hasFetchedRuntime ? b.modelName : (liveEntry?.modelName ?? b.modelName),
-        reasoningEffort: hasFetchedRuntime
+        runtime: useFetchedRuntime ? b.runtime : (liveEntry?.runtime ?? b.runtime),
+        modelName: useFetchedRuntime ? b.modelName : (liveEntry?.modelName ?? b.modelName),
+        reasoningEffort: useFetchedRuntime
           ? b.reasoningEffort
           : (liveEntry?.reasoningEffort ?? b.reasoningEffort),
-        runtimeConfigRevision: hasFetchedRuntime
+        runtimeConfigRevision: useFetchedRuntime
           ? b.runtimeConfigRevision
           : (liveEntry?.runtimeConfigRevision ?? b.runtimeConfigRevision),
         name: liveEntry ? liveEntry.name : b.name,
@@ -378,12 +389,30 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
   }
 
   async function refreshBotCache(): Promise<void> {
-    if (inFlightBotCacheRefresh !== null) {
+    const appliedBefore = latestAppliedSnapshotSeq;
+    let applied = false;
+    while (inFlightBotCacheRefresh !== null) {
       const joined = inFlightBotCacheRefresh;
-      await joined;
-      if (inFlightBotCacheRefresh !== null && inFlightBotCacheRefresh !== joined) {
-        await inFlightBotCacheRefresh;
+      try {
+        applied = await joined;
+      } catch (err) {
+        if (latestAppliedSnapshotSeq > appliedBefore) return;
+        if (inFlightBotCacheRefresh === null || inFlightBotCacheRefresh === joined) {
+          throw err;
+        }
+        applied = false;
+        continue;
       }
+      if (inFlightBotCacheRefresh === null || inFlightBotCacheRefresh === joined) {
+        break;
+      }
+    }
+    if (
+      applied
+      || latestAppliedSnapshotSeq > appliedBefore
+      || deps.isStopping()
+      || deps.stopSignal.aborted
+    ) {
       return;
     }
     const promise = fetchAndApplyBotSnapshot();

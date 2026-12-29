@@ -153,6 +153,7 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
         const keepExistingConfig = Boolean(
           existing && shouldKeepExistingRuntimeConfig(manager.agentRuntimeConfig?.(agentId), nextConfig),
         );
+        if (!keepExistingConfig) manager.forgetAgent?.(agentId);
         manager.register(agentId, {
           ...(keepExistingConfig ? {} : { runtimeConfig: nextConfig }),
           launchId: randomUUID(),

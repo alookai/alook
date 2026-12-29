@@ -5594,10 +5594,8 @@ describe("running liveness reminder integration", () => {
       h.event("boot", "launch_cold");
       await vi.waitFor(() => expect(h.clock.activeTimers()).toHaveLength(1));
 
-      const origSnapshot = AgentProcessManager.prototype.snapshot;
-      vi.spyOn(AgentProcessManager.prototype, "snapshot")
-        .mockImplementationOnce(function (this: AgentProcessManager) { return origSnapshot.call(this); })
-        .mockImplementationOnce(() => ({ agents: {} } as never));
+      vi.spyOn(AgentProcessManager.prototype, "hasLiveSession")
+        .mockReturnValueOnce(false);
       h.fireAt(30 * 60_000);
       await vi.waitFor(() => expect(h.livenessDeliveries()).toHaveLength(1));
 

@@ -1231,6 +1231,7 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     let mainAvailable = true;
     let releaseOldClose!: () => void;
     const oldCloseGate = new Promise<void>((resolve) => { releaseOldClose = resolve; });
+    let gateNextClose = false;
     let openCount = 0;
     const rtWipe = new LocalCloneRuntime({
       stateDir: path.join(tmpDir, "wipe-state"),
@@ -1244,14 +1245,15 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
         openCount += 1;
         fs.mkdirSync(workingDirectory, { recursive: true });
         fs.writeFileSync(path.join(workingDirectory, "marker.txt"), `clone-${openCount}`, "utf8");
-        const isFirst = openCount === 1;
+        const shouldGateClose = gateNextClose;
+        gateNextClose = false;
         return {
           backendId: "claude",
           configuredModel: "claude-opus-4-6",
           send: async () => {},
           onEvent: () => () => {},
           close: async () => {
-            if (isFirst) await oldCloseGate;
+            if (shouldGateClose) await oldCloseGate;
           },
         } as CloneManagedSession;
       },
@@ -1260,11 +1262,38 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     });
     cleanups.push(() => rtWipe.closeAll());
 
-    await rtWipe.createClone("bot-1", "Old clone");
+    await rtWipe.createClone("bot-1", "Old active clone");
+    const hibClone = await rtWipe.createClone("bot-1", "Old hibernated clone");
+    const softClone = await rtWipe.createClone("bot-1", "Old soft-deleted clone");
+    await rtWipe.deleteClone("bot-1", softClone.handle);
+    // Hibernate hibClone (so only the first active clone remains live while hibClone + softClone are non-active).
+    const hibDir = path.join(
+      tmpDir,
+      "wipe-state",
+      "workspaces",
+      "bot-1",
+      hibClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    const softDir = path.join(
+      tmpDir,
+      "wipe-state",
+      "workspaces",
+      "bot-1",
+      softClone.handle.replace(/[^A-Za-z0-9._-]/g, "_"),
+    );
+    await rtWipe.hibernateAgentClones("bot-1");
+    // Create an active clone whose close() blocks on oldCloseGate.
+    gateNextClose = true;
+    await rtWipe.createClone("bot-1", "Active closing clone");
+    expect(fs.existsSync(hibDir)).toBe(true);
+    expect(fs.existsSync(softDir)).toBe(true);
     // Simulate bot:removed deleting botsById before calling wipeAgent.
     mainAvailable = false;
     const wipePromise = rtWipe.wipeAgent("bot-1");
     await Promise.resolve();
+    // Pre-wipe hibernated & soft-deleted workspaces were already cleaned synchronously before await settled!
+    expect(fs.existsSync(hibDir)).toBe(false);
+    expect(fs.existsSync(softDir)).toBe(false);
     // Re-bind bot and create a fresh clone while the old clone's session.close() is still pending.
     mainAvailable = true;
     const freshClone = await rtWipe.createClone("bot-1", "Rebound fresh clone");
@@ -1362,17 +1391,18 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     const cRec = await rtRec.createClone("bot-rec", "Recover target");
     await rtRec.deleteClone("bot-rec", cRec.handle);
 
-    // 3a. hibernateAgentClones bumps clearEpochs while bot still exists -> queues pending DM delete without binding.
+    // 3a. hibernateAgentClones bumps clearEpochs while bot still exists -> queues pending DM delete without mutating
+    //     the soft-deleted clone back into active state.
     const recStopPromise = rtRec.recoverClone("bot-rec", cRec.handle);
     await Promise.resolve();
     await rtRec.hibernateAgentClones("bot-rec");
     releaseRecDm1(new Response(JSON.stringify({ id: "ch_hib_orphan", ref: "/.dm/owner#1/#20" }), { status: 201 }));
     await expect(recStopPromise).rejects.toThrow(/stopped or removed/);
-    expect(rtRec.store.getClone("bot-rec", cRec.handle)?.ownerDmChannelId).toBeUndefined();
+    expect(rtRec.store.getClone("bot-rec", cRec.handle)).toBeNull();
+    expect(rtRec.store.getDeletedClone("bot-rec", cRec.handle)).not.toBeNull();
     expect(rtRec.store.listPendingOwnerDmDeletes("bot-rec")).toContain("ch_hib_orphan");
 
-    // 3b. wipeAgent removes bot during recoverCloneOwnerDm -> leaves zero dirty files on disk.
-    await rtRec.deleteClone("bot-rec", cRec.handle);
+    // 3b. wipeAgent removes bot during recoverClone -> leaves zero dirty files on disk.
     const recWipePromise = rtRec.recoverClone("bot-rec", cRec.handle);
     await Promise.resolve();
     recMainAvailable = false;

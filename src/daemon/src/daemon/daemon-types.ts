@@ -294,9 +294,12 @@ export function shouldKeepExistingRuntimeConfig(
   nextConfig: RuntimeConfig,
 ): boolean {
   if (!existingConfig) return false;
+  const existingRev = existingConfig.runtimeConfigRevision ?? 0;
+  const nextRev = nextConfig.runtimeConfigRevision ?? 0;
+  if (existingRev > nextRev) return true;
+  if (existingRev < nextRev) return false;
   return (
-    (existingConfig.runtimeConfigRevision ?? 0) >= (nextConfig.runtimeConfigRevision ?? 0)
-    && existingConfig.runtime === nextConfig.runtime
+    existingConfig.runtime === nextConfig.runtime
     && runtimeModelName(existingConfig) === runtimeModelName(nextConfig)
     && (existingConfig.reasoningEffort ?? null) === (nextConfig.reasoningEffort ?? null)
   );

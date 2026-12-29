@@ -254,7 +254,7 @@ export function createDaemonManagerOptions(deps: DaemonManagerOptionsDeps): Mana
       channel.recordAgentActivity(agentId, "idle");
     },
     onTurnStarted: ({ agentId }) => {
-      if (!deps.isStopping()) {
+      if (!deps.isStopping() && deps.botSync.hasBot(agentId)) {
         deps.memoryReminder?.observeTurnStart(agentId);
         deps.memoryTurnTracker?.beginTurn(agentId);
       }

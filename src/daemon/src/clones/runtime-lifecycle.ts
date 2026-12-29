@@ -353,6 +353,50 @@ export async function recoverCloneOwnerDm(
   record.ownerDmRef = bound.ownerDmRef;
 }
 
+export async function recoverCloneInHost(
+  host: CloneLifecycleHost,
+  agentId: string,
+  cleanHandle: string,
+  runnerKey: string,
+  deleted: LocalCloneRecord | null,
+): Promise<LocalCloneRecord> {
+  const startEpoch = host.clearEpochs.get(agentId) ?? 0;
+  let freshDm: { channelId: string; ref: string } | undefined;
+  if (deleted && !host.store.getClone(agentId, cleanHandle) && !deleted.ownerDmChannelId && runnerKey) {
+    freshDm = await createOwnerDmThread(
+      host.broker.upstreamBaseUrl, agentId, runnerKey, deleted.purpose, host.ownerDmHttp,
+    );
+    const hasMainAfter = Boolean(host.resolveMainAgent(agentId));
+    if (host.isClosing() || (host.clearEpochs.get(agentId) ?? 0) !== startEpoch || !hasMainAfter) {
+      if (freshDm && (host.isClosing() || hasMainAfter)) {
+        host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
+        if (!host.isClosing()) void host.drainPendingOwnerDmDeletes?.(agentId);
+      }
+      throw host.isClosing()
+        ? new LocalClonesError(503, "daemon_stopping", "daemon is shutting down")
+        : new LocalClonesError(409, "clone_cancelled", `main bot ${agentId} was stopped or removed`);
+    }
+  }
+  let record: LocalCloneRecord;
+  try {
+    record = host.store.recoverClone(agentId, cleanHandle, Date.now());
+  } catch (err) {
+    if (freshDm) {
+      host.store.addPendingOwnerDmDelete(agentId, freshDm.channelId);
+      void host.drainPendingOwnerDmDeletes?.(agentId);
+    }
+    throw err;
+  }
+  if (freshDm) {
+    const bound = host.store.setCloneOwnerDm(agentId, record.handle, freshDm);
+    if (bound) {
+      record.ownerDmChannelId = bound.ownerDmChannelId;
+      record.ownerDmRef = bound.ownerDmRef;
+    }
+  }
+  return record;
+}
+
 export async function wakeOrCreateSidechatCloneInHost(
   host: CloneLifecycleHost,
   p: { agentId: string; channelId: string; channelRef: string; latestSeq: number; title?: string },
@@ -910,12 +954,23 @@ export async function wipeAgentInHost(
   }
   const active = [...host.entries.values()].filter((e) => e.agentId === agentId);
   const existingStops = [...(host.inFlightStops.get(agentId) ?? [])];
+  const preservedHandles = host.store.listPreservedCloneHandles(agentId);
   const hadClones = host.store.listClones(agentId).length > 0 || active.length > 0;
+  const activeHandles = new Set(active.map((entry) => entry.handle.toLowerCase()));
   const stopPromises = active.map((entry) =>
     teardownCloneEntry(host, entry, { mode: "hard_delete" }),
   );
   host.broker.revokeAllClones(agentId);
   host.store.wipeAgent(agentId);
+  const tokenCounters = host.eventHost.tokenCounters;
+  if (tokenCounters) {
+    for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
+  }
+  for (const handle of preservedHandles) {
+    if (!activeHandles.has(handle.toLowerCase())) {
+      cleanupCloneWorkspace(cloneWorkspaceDir(host.workspaceRootDir, agentId, handle));
+    }
+  }
   await Promise.allSettled([...pendingStarts, ...stopPromises, ...existingStops]);
   const reboundDuringWipe = !hadMainAtStart && Boolean(host.resolveMainAgent(agentId));
   const hasNewEntries = [...host.entries.keys()].some((k) => k.startsWith(keyPrefix));
@@ -930,9 +985,8 @@ export async function wipeAgentInHost(
   if (!superseded) {
     clearTimerMapByPrefix(host.gcTimers, keyPrefix);
     host.store.wipeAgent(agentId);
-    const tokenCounters = host.eventHost.tokenCounters;
     if (tokenCounters) {
-      for (const k of tokenCounters.keys()) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
+      for (const k of [...tokenCounters.keys()]) if (k.startsWith(keyPrefix)) tokenCounters.delete(k);
     }
     cleanupCloneWorkspace(cloneAgentWorkspaceDir(host.workspaceRootDir, agentId));
   }

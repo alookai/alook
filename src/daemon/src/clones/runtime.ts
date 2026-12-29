@@ -40,7 +40,7 @@ import {
   handleCloneIdleRollover,
   rolloverIdleCloneSessions,
   launchCloneSession,
-  recoverCloneOwnerDm,
+  recoverCloneInHost,
   syncOwnerDmThreadTitleInHost,
   teardownCloneEntry,
   wakeOrCreateSidechatCloneInHost,
@@ -683,18 +683,13 @@ export class LocalCloneRuntime {
         allowRetired: deleted.override.backendId === main.backendId,
       });
     }
-    const startEpoch = this.clearEpochs.get(agentId) ?? 0;
-    const record = this.store.recoverClone(agentId, clean, now);
-    await recoverCloneOwnerDm(this.lifecycleHost, agentId, main.runnerKey ?? "", record);
-    if (
-      this.closing
-      || (this.clearEpochs.get(agentId) ?? 0) !== startEpoch
-      || !this.opts.resolveMainAgent(agentId)
-    ) {
-      throw this.closing
-        ? new LocalClonesError(503, "daemon_stopping", "daemon is shutting down")
-        : new LocalClonesError(409, "clone_cancelled", `main bot ${agentId} was stopped or removed`);
-    }
+    const record = await recoverCloneInHost(
+      this.lifecycleHost,
+      agentId,
+      clean,
+      main.runnerKey ?? "",
+      deleted,
+    );
     this.armGcTimer(agentId, record.handle);
     this.opts.onClonesChanged?.(agentId);
     return { recovered: record.handle, ...this.toActiveCloneInfo(record, main), channel: LOCAL_CLONES_REF, status: "idle" };

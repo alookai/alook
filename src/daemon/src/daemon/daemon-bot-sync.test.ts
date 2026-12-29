@@ -165,7 +165,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(h.botSync.hasBot("bot_keep")).toBe(true);
     expect(h.botSync.getEnrolledKey("bot_removed")).toBeUndefined();
     expect(h.cloneCommandCalls).toEqual([{ botId: "bot_removed", cmd: "removed" }]);
-    expect(h.stopCalls).toEqual([{ botId: "bot_removed", options: undefined }]);
+    expect(h.stopCalls).toEqual([
+      { botId: "bot_removed", options: { awaitPendingSpawn: true, clearAgentConfig: true } },
+    ]);
     expect(h.teardownCalls).toEqual([{ botId: "bot_removed", deleted: false }]);
     expect(h.cacheRemovedCalls).toEqual(["bot_removed"]);
     // Non-destructive teardown: never delete managed dir because deactivate vs delete is unknown on reconnect.
@@ -250,7 +252,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await h.botSync.ensureBotEnrolled("bot_other");
     expect(h.botSync.hasBot("bot_other")).toBe(true);
     expect(h.botSync.hasBot("bot_gone")).toBe(false);
-    expect(h.stopCalls).toEqual([{ botId: "bot_gone", options: undefined }]);
+    expect(h.stopCalls).toEqual([
+      { botId: "bot_gone", options: { awaitPendingSpawn: true, clearAgentConfig: true } },
+    ]);
     expect(h.cacheRemovedCalls).toEqual(["bot_gone"]);
   });
 
@@ -379,6 +383,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     botSync.handleBotFrame({ type: "bot:removed", botId: "bot_err", reason: "deleted" });
     await vi.waitFor(() => expect(stopMock).toHaveBeenCalledWith("bot_err", {
       awaitPendingSpawn: true,
+      clearAgentConfig: true,
       throwOnStopFailure: true,
     }));
     await Promise.resolve();
@@ -715,24 +720,62 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(botSync.hasBot("bot_new")).toBe(true);
     expect(botSync.hasBot("bot_old")).toBe(false);
 
-    // 1b. refreshBotCache joining warmup #1 follows superseding warmup #2 when #1 finishes superseded.
+    // 1b. refreshBotCache loops across multiple superseding warmups, swallows stale rejections, and falls through
+    //     when a superseded warmup settles without applying.
     const wGate1 = makeDeferred<Response>();
     const wGate2 = makeDeferred<Response>();
+    const wGate3 = makeDeferred<Response>();
     let wIdx = 0;
     vi.stubGlobal("fetch", vi.fn(() => {
       wIdx += 1;
-      return wIdx === 1 ? wGate1.promise : wGate2.promise;
+      if (wIdx === 1) return wGate1.promise;
+      if (wIdx === 2) return wGate2.promise;
+      return wGate3.promise;
     }));
     const wFirst = botSync.coldStartWarmup();
     await Promise.resolve();
     const joinRefresh = botSync.refreshBotCache();
     const wSecond = botSync.coldStartWarmup();
-    wGate1.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_superseded")] }), { status: 200 }));
+    const wThird = botSync.coldStartWarmup();
+    // Stale warmup #1 rejects after #2/#3 already took over -> joinRefresh must NOT fail.
+    wGate1.reject(new Error("stale network drop"));
     expect(await wFirst).toBe(false);
-    wGate2.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_winner")] }), { status: 200 }));
-    await Promise.all([wSecond, joinRefresh]);
+    wGate2.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_superseded")] }), { status: 200 }));
+    expect(await wSecond).toBe(false);
+    wGate3.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_winner")] }), { status: 200 }));
+    await Promise.all([wThird, joinRefresh]);
     expect(botSync.hasBot("bot_winner")).toBe(true);
     expect(botSync.hasBot("bot_superseded")).toBe(false);
+
+    // 1c. When joined warmup resolves unapplied with no newer inFlight refresh, refreshBotCache runs a fresh fetch.
+    const wUnappliedGate = makeDeferred<Response>();
+    const wStopGate = makeDeferred<Response>();
+    let fIdx = 0;
+    vi.stubGlobal("fetch", vi.fn(() => {
+      fIdx += 1;
+      if (fIdx === 1) return wUnappliedGate.promise;
+      if (fIdx === 2) return wStopGate.promise;
+      return Promise.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_fallthrough")] }), { status: 200 }));
+    }));
+    const wU1 = botSync.coldStartWarmup();
+    await Promise.resolve();
+    const refreshFallthrough = botSync.refreshBotCache();
+    const wU2 = botSync.coldStartWarmup();
+    // Fail wU2 first (enters backoff, clears inFlightBotCacheRefresh), then settle wU1 as superseded (applied=false).
+    wStopGate.reject(new Error("transient 503"));
+    await Promise.resolve();
+    await Promise.resolve();
+    wUnappliedGate.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_stale_u1")] }), { status: 200 }));
+    expect(await wU1).toBe(false);
+    await refreshFallthrough;
+    expect(botSync.hasBot("bot_fallthrough")).toBe(true);
+    expect(botSync.hasBot("bot_stale_u1")).toBe(false);
+    // Cancel wU2's backoff timer via a clean final warmup before next section.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ bots: [makeBot("bot_fallthrough")] }), {
+      status: 200,
+    })));
+    expect(await botSync.coldStartWarmup()).toBe(true);
+    expect(await wU2).toBe(false);
 
     // 2. Overlapping coldStartWarmup #2 cancels #1's backoff retry timer immediately and drops #1.
     const retryGate = makeDeferred<Response>();
@@ -834,6 +877,49 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       await Promise.resolve();
       await Promise.resolve();
       expect(broker.check(`Bearer ${vFresh.voucher}`).ok).toBe(true);
+
+      // 4. Non-delete bot:removed passes awaitPendingSpawn:true to real manager.stop and revokes late-minted voucher.
+      const factoryGate = makeDeferred<DaemonAgentSession>();
+      let lateVoucher = "";
+      const realMgr = new AgentProcessManager({
+        driverFor: () => ({ id: "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_pending", capabilities: ["read"] },
+        }),
+        sessionFactory: async () => {
+          const s = await factoryGate.promise;
+          lateVoucher = broker.mint("bot_pending_vch", "late_l", ["read"], "crk_pending").voucher;
+          return s;
+        },
+        logger: taggedStubLogger(),
+      });
+      const syncPending = createDaemonBotSync({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+          typeof createTimelineRecorder
+        >,
+        isStopping: () => false,
+        getBroker: () => broker,
+        getManager: () => realMgr,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+      });
+      realMgr.register("bot_pending_vch", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_p",
+      });
+      realMgr.deliver("bot_pending_vch", { id: "m_p", text: "wake" });
+      syncPending.handleBotFrame({ type: "bot:removed", botId: "bot_pending_vch" });
+      factoryGate.resolve(fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession);
+      await vi.waitFor(() => expect(lateVoucher).not.toBe(""));
+      await vi.waitFor(() => expect(broker.check(`Bearer ${lateVoucher}`).ok).toBe(false));
+      expect(realMgr.snapshot().agents.bot_pending_vch).toBeUndefined();
+      await realMgr.stopAll();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -937,9 +1023,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       await botSync.refreshBotCache();
       await botSync.enrollAgent("bot_idle_stale");
 
-      // 3a. clones/daemon-runtime openSession ignores stale non-live manager runtimeConfig and uses fresh botMeta.
-      const openedRuntimes: string[] = [];
+      // 3a. clones/daemon-runtime openSession + resolveMainAgent reuse shouldKeepExistingRuntimeConfig
+      //     (equal-rev custom provider, omitted-rev stale drop, and deliverLocalPromptToMain hasLiveSession).
+      const openedConfigs: Array<{ runtime: string; hasCustomProvider: boolean }> = [];
       const ensureCloneRt = vi.fn(async () => {});
+      const deliverLocalSpy = vi.fn(async () => true);
       const broker = new CredentialBroker({
         upstreamBaseUrl: "http://127.0.0.1:1",
         voucherDir: path.join(tmpDir, "clone-vouchers"),
@@ -951,20 +1039,79 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         agentCliPath: undefined,
         workdirFor: () => tmpDir,
         daemonSessionFactory: async ({ runtimeConfig }) => {
-          openedRuntimes.push(runtimeConfig.runtime);
+          openedConfigs.push({
+            runtime: runtimeConfig.runtime,
+            hasCustomProvider: runtimeConfig.provider?.kind === "custom",
+          });
           return fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession;
         },
         getBot: (id) => botSync.getBot(id),
         ensureBotRuntime: ensureCloneRt,
         getEnrolledKey: (id) => botSync.getEnrolledKey(id),
-        deliverLocalMessage: async () => true,
+        deliverLocalMessage: deliverLocalSpy,
         getManager: () => manager,
         log: taggedStubLogger(),
       });
       localClones.setProxyUrl("http://127.0.0.1:1");
       await localClones.runtime.createClone("bot_idle_stale", "Verify non-live manager bypass");
-      expect(openedRuntimes).toEqual(["codex"]);
+      expect(openedConfigs).toEqual([{ runtime: "codex", hasCustomProvider: false }]);
+
+      // Equal-rev hibernated custom provider is preserved in both resolveMainAgent and openSession.
+      manager.register("bot_eq_custom", {
+        runtimeConfig: makeRuntimeConfig({
+          runtime: "claude",
+          provider: { kind: "custom", apiUrl: "https://custom.invalid", apiKey: "k_eq" },
+          runtimeConfigRevision: 1,
+        }),
+        launchId: "l_eq",
+      });
+      const eqBot: DaemonBot = {
+        ...makeBot("bot_eq_custom"),
+        runtime: "claude",
+        modelName: null,
+        runtimeConfigRevision: 1,
+      };
+      // Omitted-rev stale manager config ("claude") vs omitted-rev fresh botMeta ("codex") uses "codex".
+      manager.register("bot_omit_rev", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude" }),
+        launchId: "l_omit",
+      });
+      const omitBot: DaemonBot = {
+        id: "bot_omit_rev",
+        name: "OmitRev",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+        runtime: "codex",
+        modelName: "gpt-5",
+      };
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return new Response(JSON.stringify({ runnerKey: "crk_fresh" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ bots: [updatedBot, eqBot, omitBot] }), { status: 200 });
+      }));
+      await botSync.refreshBotCache();
+      await botSync.enrollAgent("bot_eq_custom");
+      await botSync.enrollAgent("bot_omit_rev");
+
+      const eqClone = await localClones.runtime.createClone("bot_eq_custom", "Keep equal-rev custom");
+      const omitClone = await localClones.runtime.createClone("bot_omit_rev", "Drop omitted-rev stale");
+      expect(eqClone.backend).toBe("claude");
+      expect(omitClone.backend).toBe("codex");
+      expect(omitClone.model).toBe("gpt-5");
+      expect(openedConfigs).toEqual([
+        { runtime: "codex", hasCustomProvider: false },
+        { runtime: "claude", hasCustomProvider: true },
+        { runtime: "codex", hasCustomProvider: false },
+      ]);
+
+      // deliverLocalPromptToMain delegates to deliverLocalMessage when !manager.hasLiveSession (idle leftover).
+      expect(await localClones.deliverLocalPromptToMain("bot_omit_rev", { id: "dl_1", text: "hi" })).toBe(true);
+      expect(deliverLocalSpy).toHaveBeenCalledWith("bot_omit_rev", { id: "dl_1", text: "hi" });
       await localClones.runtime.closeAll();
+      manager.forgetAgent("bot_eq_custom");
+      manager.forgetAgent("bot_omit_rev");
 
       // 3b. daemon-ws-handlers onDeliverImEvent re-registers with fresh rev-2 codex config when !hasLiveSession.
       const imManager = createDaemonImConnectorManager({
@@ -1134,6 +1281,104 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       expect(
         await recWithDisk.deliverLocalMessage("bot_rec_stale", { id: "it_2", text: "exp" }, "interrupted_turn"),
       ).toBe(false);
+
+      // 3g. Hibernated bot config change at the SAME revision replaces stale non-live config cleanly (no throw).
+      manager.register("bot_same_rev_im", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_same_im",
+      });
+      manager.register("bot_same_rev_rec", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        launchId: "l_same_rec",
+      });
+      const sameRevImBot: DaemonBot = {
+        ...makeBot("bot_same_rev_im"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        runtimeConfigRevision: 1,
+      };
+      const sameRevRecBot: DaemonBot = {
+        ...makeBot("bot_same_rev_rec"),
+        runtime: "codex",
+        modelName: "gpt-5",
+        runtimeConfigRevision: 1,
+      };
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith("/enroll-agent")) {
+          return new Response(JSON.stringify({ runnerKey: "crk_same" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ bots: [sameRevImBot, sameRevRecBot] }), { status: 200 });
+      }));
+      await botSync.refreshBotCache();
+      await expect(deliverIm("bot_same_rev_im", "[IM] same rev switch")).resolves.toBeUndefined();
+      expect(manager.agentRuntimeConfig("bot_same_rev_im")?.runtime).toBe("codex");
+      expect(await recovery.deliverLocalMessage("bot_same_rev_rec", { id: "sr_1", text: "wake" })).toBe(true);
+      expect(manager.agentRuntimeConfig("bot_same_rev_rec")?.runtime).toBe("codex");
+
+      // 3h. Remove -> immediate re-add before live stopWork settles clears pre-removal config without clobbering new.
+      const slowStopGate = makeDeferred<void>();
+      const slowStopSession = fakeSession({ immediateStart: true, closeOnStop: false });
+      const origStop = slowStopSession.stop.bind(slowStopSession);
+      slowStopSession.stop = async (input) => {
+        await slowStopGate.promise;
+        return origStop(input);
+      };
+      const readdMgr = new AgentProcessManager({
+        driverFor: (_agentId, cfg) => ({ id: cfg?.runtime ?? "claude" }) as never,
+        baseContextFor: (agentId) => ({
+          agentId,
+          workingDirectory: tmpDir,
+          credentialProxy: { broker, proxyUrl: "http://127.0.0.1:1", runnerKey: "crk_readd", capabilities: ["read"] },
+        }),
+        sessionFactory: () => slowStopSession as unknown as DaemonAgentSession,
+        logger: taggedStubLogger(),
+      });
+      const readdSync = createDaemonBotSync({
+        serverUrl: "http://daemon-bot-sync.test",
+        machineKey: "cmk_test",
+        stopSignal: new AbortController().signal,
+        log: taggedStubLogger(),
+        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+          typeof createTimelineRecorder
+        >,
+        isStopping: () => false,
+        getBroker: () => broker,
+        getManager: () => readdMgr,
+        getChannel: () => null,
+        invalidateAgentUnreadBoundary: vi.fn(),
+      });
+      readdMgr.register("bot_readd_live", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
+        sessionId: "old_resume_sid",
+        launchId: "l_old_live",
+      });
+      readdMgr.deliver("bot_readd_live", { id: "m_old", text: "wake" });
+      await vi.waitFor(() => expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(true));
+
+      // Remove while live -> pre-removal config is cleared synchronously before stop settles.
+      readdSync.handleBotFrame({ type: "bot:removed", botId: "bot_readd_live" });
+      expect(readdMgr.agentRuntimeConfig("bot_readd_live")).toBeNull();
+      expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(false);
+
+      // Immediately re-add with a DIFFERENT runtime at the SAME revision before stopWork resolves.
+      readdSync.handleBotFrame({
+        type: "bot:added",
+        botId: "bot_readd_live",
+        name: "ReaddedLive",
+        discriminator: "0001",
+        ownerName: "Owner",
+        ownerDiscriminator: "0001",
+      });
+      readdMgr.register("bot_readd_live", {
+        runtimeConfig: makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
+        launchId: "l_new_live",
+      });
+      slowStopGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(readdMgr.agentRuntimeConfig("bot_readd_live")?.runtime).toBe("codex");
+      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
+      await readdMgr.stopAll();
       await manager.stopAll();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1212,6 +1457,32 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     });
     expect(h.botSync.getBot("bot_upd_new")?.runtimeConfigRevision).toBe(4);
     expect(h.botSync.getBot("bot_upd_new")?.name).toBe("UpdatedAgain");
+
+    // 4. Stale lower-revision HTTP snapshot does NOT overwrite a fresher liveEntry runtimeConfigRevision.
+    const staleRevGate = makeDeferred<Response>();
+    vi.stubGlobal("fetch", vi.fn(() => staleRevGate.promise));
+    const staleRefresh = h.botSync.refreshBotCache();
+    await Promise.resolve();
+    h.botSync.handleBotFrame({
+      type: "bot:updated",
+      botId: "bot_upd_new",
+      name: "LiveRev4Name",
+      discriminator: "0003",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    staleRevGate.resolve(new Response(JSON.stringify({
+      bots: [{
+        ...makeBot("bot_upd_new", "OldRev1Name"),
+        runtime: "claude",
+        modelName: "claude-sonnet-4-6",
+        runtimeConfigRevision: 1,
+      }],
+    }), { status: 200 }));
+    await staleRefresh;
+    expect(h.botSync.getBot("bot_upd_new")?.runtime).toBe("codex");
+    expect(h.botSync.getBot("bot_upd_new")?.runtimeConfigRevision).toBe(4);
+    expect(h.botSync.getBot("bot_upd_new")?.name).toBe("LiveRev4Name");
   });
 
   it("A2-P2-3: enrollAgent passes stopSignal-linked AbortSignal and refuses state writes when stopping", async () => {

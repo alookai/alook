@@ -6,13 +6,17 @@ import { hasCustomEndpointProvider, pinLaunchAccountEnv } from "../accounts/acco
 import type { ResolveAccountEnvFn } from "../accounts/account-store.js";
 import type { MemoryTokenTelemetryEvent } from "../memory/size-reminder.js";
 import type { CredentialBroker } from "../credentials/credential-broker.js";
-import type { DaemonBot } from "../daemon/daemon-types.js";
+import {
+  buildBotRuntimeConfig,
+  shouldKeepExistingRuntimeConfig,
+  type DaemonBot,
+} from "../daemon/daemon-types.js";
 import type { Logger } from "../logger.js";
 import type { HostLaunchContext } from "../manager/host-context.js";
 import { isActivelyWorking, type AgentProcessManager, type SessionFactory } from "../manager/index.js";
 import { isCloneAccountMismatch } from "./jsonl-log.js";
 import type { AgentMsg } from "../manager/manager-policy.js";
-import { runtimeModelName } from "../runtime-config.js";
+import { runtimeModelName, type RuntimeConfig } from "../runtime-config.js";
 import {
   assertBackendAvailable,
   type CloneMachineRuntimeReader,
@@ -78,7 +82,7 @@ export function createDaemonLocalCloneRuntime(
 
   const deliverLocalPromptToMain = async (agentId: string, message: AgentMsg): Promise<boolean> => {
     const manager = deps.getManager();
-    if (manager?.snapshot().agents[agentId]) {
+    if (manager?.hasLiveSession(agentId)) {
       try {
         return (
           manager.deliver(agentId, message)
@@ -98,6 +102,24 @@ export function createDaemonLocalCloneRuntime(
     );
   };
 
+  const pickManagerRuntimeConfig = (
+    manager: AgentProcessManager | null,
+    agentId: string,
+    botMeta: Omit<DaemonBot, "id"> | undefined,
+    hasLiveMain: boolean,
+  ): RuntimeConfig | null => {
+    const cfg = manager?.agentRuntimeConfig(agentId) ?? null;
+    if (!cfg) return null;
+    if (hasLiveMain) return cfg;
+    if (!manager?.snapshot().agents[agentId] || !botMeta?.runtime) return null;
+    return shouldKeepExistingRuntimeConfig(
+      cfg,
+      buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),
+    )
+      ? cfg
+      : null;
+  };
+
   const runtime: LocalCloneRuntime = new LocalCloneRuntime({
     stateDir,
     broker: deps.broker,
@@ -112,17 +134,19 @@ export function createDaemonLocalCloneRuntime(
       const runnerKey = deps.getEnrolledKey(agentId);
       if (!botMeta || !runnerKey) return null;
       const manager = deps.getManager();
-      const agentState = manager?.snapshot().agents[agentId];
+      const hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
+      const agentState = hasLiveMain ? manager?.snapshot().agents[agentId] : undefined;
       const working = agentState ? isActivelyWorking(agentState) : false;
       const idle =
         Boolean(agentState) && !agentState!.resetting && agentState!.status === "running" && !working;
+      const managerRuntimeConfig = pickManagerRuntimeConfig(manager, agentId, botMeta, hasLiveMain);
       const activeBackend =
-        manager?.agentRuntimeConfig(agentId)?.runtime
-        ?? manager?.agentBackendId(agentId)
+        managerRuntimeConfig?.runtime
+        ?? (hasLiveMain ? manager?.agentBackendId(agentId) : null)
         ?? botMeta.runtime;
       const activeModel =
-        manager?.agentCurrentModel(agentId)
-        ?? runtimeModelName(manager?.agentRuntimeConfig(agentId) ?? undefined)
+        (hasLiveMain ? manager?.agentCurrentModel(agentId) : null)
+        ?? runtimeModelName(managerRuntimeConfig ?? undefined)
         ?? botMeta.modelName
         ?? null;
       return {
@@ -135,7 +159,7 @@ export function createDaemonLocalCloneRuntime(
         status: working ? { emoji: "🛠️", text: "Working" } : { emoji: "🧠", text: "Main" },
         workingDirectory: deps.workdirFor(agentId),
         ...(activeBackend ? { backendId: activeBackend } : {}),
-        ...(hasCustomEndpointProvider(manager?.agentRuntimeConfig(agentId) ?? undefined)
+        ...(hasCustomEndpointProvider(managerRuntimeConfig ?? undefined)
           ? { hasCustomEndpoint: true }
           : {}),
         model: activeModel,
@@ -162,16 +186,7 @@ export function createDaemonLocalCloneRuntime(
         manager = deps.getManager();
         hasLiveMain = manager?.hasLiveSession(agentId) ?? false;
       }
-      const managerRuntimeConfig = manager?.agentRuntimeConfig(agentId) ?? null;
-      const liveRuntimeConfig = hasLiveMain
-        ? managerRuntimeConfig
-        : (
-            managerRuntimeConfig
-            && manager?.snapshot().agents[agentId]
-            && (managerRuntimeConfig.runtimeConfigRevision ?? 0) > (botMeta?.runtimeConfigRevision ?? -1)
-              ? managerRuntimeConfig
-              : null
-          );
+      const liveRuntimeConfig = pickManagerRuntimeConfig(manager, agentId, botMeta, hasLiveMain);
       const fallbackBackend = hasLiveMain ? manager?.agentBackendId(agentId) : null;
       const parentRuntime =
         liveRuntimeConfig

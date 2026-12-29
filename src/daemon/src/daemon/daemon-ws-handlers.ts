@@ -82,6 +82,7 @@ export function createDaemonImConnectorManager(deps: DaemonImConnectorDeps): ImC
           manager.snapshot().agents[botId]
           && shouldKeepExistingRuntimeConfig(manager.agentRuntimeConfig?.(botId), nextConfig),
         );
+        if (!keepExistingConfig) manager.forgetAgent?.(botId);
         manager.register(botId, {
           ...(keepExistingConfig ? {} : { runtimeConfig: nextConfig }),
           launchId: `im_${randomUUID()}`,
