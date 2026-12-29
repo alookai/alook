@@ -2272,11 +2272,40 @@ describe("Hide My Bots end-to-end API security & red-team regression suite", () 
         expect(strangerBotEvents).not.toContain(WS_EVENTS.PROFILE_UPDATE)
         expect(strangerBotEvents).not.toContain(WS_EVENTS.STATUS_UPDATE)
 
-        // Clean up blocks before accepted-friend test
+        // 2b. Idempotent already-blocked retry -> STILL ONLY friend.block
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const reblockBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(reblockBotEvents).toEqual([WS_EVENTS.FRIEND_BLOCK])
+
+        // Clean up blocks before pending-request and accepted-friend tests
         await expectJson(
           await humanReq("tok-blk-iso", "/api/community/users/stranger_u/unblock", "POST"),
           200,
         )
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/unblock", "POST"),
+          200,
+        )
+
+        // 2c. Block hidden bot with pending owner-approval request -> STILL ONLY friend.block
+        sqlite.exec(`
+          INSERT INTO community_friendship (
+            id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at
+          ) VALUES (
+            'fr_blk_pend', 'blk_iso_u', 'bot_stealth', 'pending', 'owner_u', '${stamp}', '${stamp}'
+          );
+        `)
+        getWsPayloads().length = 0
+        await expectJson(
+          await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/block", "POST"),
+          200,
+        )
+        const pendingBotEvents = extractEventTypesForUser("blk_iso_u")
+        expect(pendingBotEvents).toEqual([WS_EVENTS.FRIEND_BLOCK])
         await expectJson(
           await humanReq("tok-blk-iso", "/api/community/users/bot_stealth/unblock", "POST"),
           200,

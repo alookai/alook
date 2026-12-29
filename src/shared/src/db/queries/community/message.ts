@@ -809,7 +809,6 @@ export type RawBatchedMessageWithProfileRow =
 export function stripReplyAuthorProfileFields<T extends Partial<RawBatchedMessageWithProfileRow>>(row: T) {
   const {
     isBot: _b,
-    profileUserId: _u,
     aboutMe: _a,
     bannerColor: _c,
     statusEmoji: _e,
@@ -832,7 +831,6 @@ export function extractAuthorProfileRows(
     avatarVersion: row.authorAvatarVersion,
     isBot: Boolean(row.isBot),
     ownerUserId: row.authorOwnerUserId,
-    profileUserId: row.profileUserId,
     aboutMe: row.aboutMe,
     bannerColor: row.bannerColor,
     statusEmoji: row.statusEmoji,

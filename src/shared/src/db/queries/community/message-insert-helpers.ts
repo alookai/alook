@@ -18,7 +18,6 @@ export type AuthorProfileQueryRow = {
   avatarVersion: number;
   isBot: boolean;
   ownerUserId: string | null;
-  profileUserId: string | null;
   aboutMe: string | null;
   bannerColor: string | null;
   statusEmoji: string | null;

@@ -825,6 +825,8 @@ describe("hide my bots D1 queries & security invariants", () => {
             ('th_active_proj', 'srv_hidden', 'cat_p1', 'ch_active_1', 'proj-1',
              'thread', 0, 'admin_u', 'write', '${nowIso}'),
             ('th_active_null', 'srv_hidden', 'cat_p1', 'ch_active_null', 'child-null',
+             'thread', 0, 'admin_u', 'write', '${nowIso}'),
+            ('th_active_null_proj', 'srv_hidden', 'cat_p1', 'ch_active_null', 'proj-null',
              'thread', 0, 'admin_u', 'write', '${nowIso}');
           INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
             ('msg_a1', 'ch_active_1', 'admin_u', 'hi', 1, '${nowIso}'),
@@ -832,6 +834,7 @@ describe("hide my bots D1 queries & security invariants", () => {
             ('msg_anull', 'ch_active_null', 'admin_u', 'null creator', 1, '${nowIso}'),
             ('msg_aown', 'ch_active_owner', 'admin_u', 'owner present', 1, '${nowIso}');
           UPDATE community_channel SET parent_message_id = 'msg_a1' WHERE id = 'th_active_proj';
+          UPDATE community_channel SET parent_message_id = 'msg_anull' WHERE id = 'th_active_null_proj';
           INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
             ('cm_a1_b', 'ch_active_1', 'bot_a1', 'access', '${nowIso}'),
             ('cm_an_b', 'ch_active_null', 'bot_a1', 'access', '${nowIso}'),

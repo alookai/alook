@@ -2069,4 +2069,85 @@ describe("createDaemon — merge local clones working status and token usage int
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("R1 P1-1: bot:removed mid-ensureBotRuntime fails sidechat wake with bot_unknown and 0 main fallback", async () => {
+    let botsMode: "initial" | "fail_hydrate" | "hold_ensure" = "initial";
+    let releaseHeldEnsure: (() => void) | null = null;
+    let botsRequests = 0;
+    const baseBot = {
+      id: "bot-parent",
+      name: "HelperBot",
+      discriminator: "0001",
+      description: "Parent bot",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+      runtime: "codex-cli",
+      modelName: "gpt-5",
+    };
+    const { currentWs, sessions } = await setupManualCloneDaemon({
+      handleBotsHttp: (res) => {
+        botsRequests += 1;
+        if (botsMode === "fail_hydrate") {
+          botsMode = "hold_ensure";
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "hydrate_failed" }));
+          return;
+        }
+        if (botsMode === "hold_ensure") {
+          releaseHeldEnsure = () => {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ bots: [baseBot] }));
+          };
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ bots: [baseBot] }));
+      },
+    });
+
+    const reqsBeforeAdd = botsRequests;
+    botsMode = "fail_hydrate";
+    currentWs().pushFrame({
+      type: "bot:added",
+      botId: "bot-doomed",
+      name: "DoomedBot",
+      discriminator: "0004",
+      description: "Removed mid-ensure",
+      ownerName: "owner",
+      ownerDiscriminator: "0001",
+    });
+    await vi.waitFor(() => expect(botsRequests).toBeGreaterThan(reqsBeforeAdd));
+
+    const sessionsBeforeWake = sessions.length;
+    currentWs().pushFrame({
+      type: "agent:wake",
+      agentId: "bot-doomed",
+      launchId: "l-doomed-sc-1",
+      config: makeRuntimeConfig({ runtime: "codex-cli" }),
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/.dm/owner#0001/#77",
+        channelId: "ch_dm_doomed_77",
+        latestSeq: 1,
+      },
+    });
+    await vi.waitFor(() => expect(releaseHeldEnsure).not.toBeNull());
+
+    // Remove the bot while ensureBotRuntime is in-flight, then release /bots response.
+    currentWs().pushFrame({ type: "bot:removed", botId: "bot-doomed", reason: "deleted" });
+    releaseHeldEnsure!();
+
+    await vi.waitFor(() =>
+      expect(currentWs().sent).toContainEqual(
+        expect.objectContaining({
+          type: "agent_wake_ack",
+          agentId: "bot-doomed",
+          launchId: "l-doomed-sc-1",
+          status: "error",
+          error: expect.objectContaining({ code: "bot_unknown" }),
+        }),
+      ),
+    );
+    expect(sessions).toHaveLength(sessionsBeforeWake);
+  });
 });

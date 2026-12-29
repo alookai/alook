@@ -595,6 +595,31 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await Promise.all([staleRefresh, ensurePromise]);
     expect(h.botSync.getBot("bot_retry_rt")?.runtime).toBe("codex");
 
+    // 6b. R1 P2-2: ensureBotRuntime skips redundant retry when bot:removed fires mid-refresh.
+    h.botSync.handleBotFrame({
+      type: "bot:added",
+      botId: "bot_removed_mid_ensure",
+      name: "Doomed",
+      discriminator: "0009",
+      description: "",
+      ownerName: "Owner",
+      ownerDiscriminator: "0001",
+    });
+    const rmGate = makeDeferred<Response>();
+    const rmFetch = vi.fn(async () => rmGate.promise);
+    vi.stubGlobal("fetch", rmFetch);
+    const inFlightRm = h.botSync.refreshBotCache();
+    const ensureRm = h.botSync.ensureBotRuntime("bot_removed_mid_ensure");
+    h.botSync.handleBotFrame({
+      type: "bot:removed",
+      botId: "bot_removed_mid_ensure",
+      reason: "deleted",
+    });
+    rmGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    await Promise.all([inFlightRm, ensureRm]);
+    expect(rmFetch).toHaveBeenCalledTimes(1);
+    expect(h.botSync.hasBot("bot_removed_mid_ensure")).toBe(false);
+
     // 7. P1-3: IM delivery aborts without registering if bot is removed during enrollAgent.
     const enrollGate = makeDeferred<Response>();
     vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {

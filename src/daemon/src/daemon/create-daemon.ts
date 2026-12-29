@@ -23,7 +23,12 @@ import { resolveDaemonInstallSource } from "../cli/daemon-install-source.js";
 import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
 import { createLogger } from "../logger.js";
-import { AgentProcessManager, type AgentRouter, type SessionFactory } from "../manager/index.js";
+import {
+  AgentProcessManager,
+  UnknownBotError,
+  type AgentRouter,
+  type SessionFactory,
+} from "../manager/index.js";
 import { sanitizeRemoteRuntimeConfig } from "../runtime-config.js";
 import { PiiStore } from "../pii/store.js";
 import { createMemoryTurnTracker } from "../memory/turn-diff.js";
@@ -785,25 +790,31 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     ...(ensureRuntimeHealthy ? { ensureRuntimeHealthy } : {}),
     routeWakeToClone: async (cmd) => {
       if (!isOwnerDmWake(cmd)) return false;
+      const assertCloneWakeTargetActive = () => {
+        if (stopping) throw new Error("Daemon is stopping");
+        if (!botSync.hasBot(cmd.agentId)) throw new UnknownBotError(cmd.agentId);
+      };
       if (!botSync.getBot(cmd.agentId)?.runtime) {
         try {
           await botSync.ensureBotRuntime(cmd.agentId);
         } catch {
           // Fall back to sanitized cmd.config below if runtime is still absent.
         }
-        if (stopping || !botSync.hasBot(cmd.agentId)) return false;
+        assertCloneWakeTargetActive();
         if (!botSync.getBot(cmd.agentId)?.runtime && cmd.config?.runtime) {
           botSync.seedBotRuntimeFallback(cmd.agentId, sanitizeRemoteRuntimeConfig(cmd.config));
         }
       }
       const { channelId, channel, latestSeq, channelName } = cmd.unreadNotice;
-      return localClones.runtime.wakeOrCreateSidechatClone(
+      const routed = await localClones.runtime.wakeOrCreateSidechatClone(
         cmd.agentId,
         channelId!,
         channel,
         latestSeq,
         channelName,
       );
+      if (!routed) assertCloneWakeTargetActive();
+      return routed;
     },
     e2eePubKey: e2eeKey.pubKeyB64Url,
     hostFingerprint,

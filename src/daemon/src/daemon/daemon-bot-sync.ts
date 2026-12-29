@@ -379,9 +379,19 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
 
   async function ensureBotRuntime(agentId: string): Promise<void> {
     if (botsById.get(agentId)?.runtime) return;
+    const hadBotBefore = botsById.has(agentId);
+    const epochBefore = botMutationEpochs.get(agentId) ?? 0;
     const joinedInFlight = inFlightBotCacheRefresh !== null;
     await refreshBotCache();
-    if (!botsById.get(agentId)?.runtime && joinedInFlight && !deps.isStopping()) {
+    const removedDuringRefresh =
+      (hadBotBefore || (botMutationEpochs.get(agentId) ?? 0) !== epochBefore)
+      && !botsById.has(agentId);
+    if (
+      !removedDuringRefresh
+      && !botsById.get(agentId)?.runtime
+      && joinedInFlight
+      && !deps.isStopping()
+    ) {
       await refreshBotCache();
     }
   }

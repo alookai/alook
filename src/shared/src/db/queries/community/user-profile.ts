@@ -686,7 +686,6 @@ export type JoinedResourceProfileRow = {
   avatarVersion: number;
   isBot: boolean;
   ownerUserId: string | null;
-  profileUserId: string | null;
   aboutMe: string | null;
   bannerColor: string | null;
   statusEmoji: string | null;
@@ -696,7 +695,6 @@ export type JoinedResourceProfileRow = {
 
 export const JOINED_PROFILE_EXTRA_COLUMNS = {
   isBot: user.isBot,
-  profileUserId: sql<string | null>`${communityUserProfile.userId}`.as("profile_user_id"),
   aboutMe: communityUserProfile.aboutMe,
   bannerColor: communityUserProfile.bannerColor,
   statusEmoji: communityUserProfile.statusEmoji,
