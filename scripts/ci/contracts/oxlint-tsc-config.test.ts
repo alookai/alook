@@ -25,6 +25,8 @@ const OXLINT_CONFIG_FLAG_PATTERN = /(?:^|\s)(?:-c|--config)(?:\s+|=)(?:"([^"]+)"
 const TURBO_LINT_TASK_KEY_PATTERN = /^(.+)#(lint(?::.+)?)$/
 const TSC_COMMAND_PATTERN =
   /^(?:(?:pnpm\s+exec|npx)\s+)?(?:[^\s/\\]*[/\\])*tsc(?:\.(?:c|m)?js)?(?=\s|$)/
+const LOCAL_GUARD_RUN_PREFIX_PATTERN =
+  /^node[ \t]+(?:\.\.\/)*scripts\/ci\/runners\/local-resource-guard\.mjs[ \t]+--run[ \t]+[A-Za-z0-9:._-]+[ \t]+--[ \t]+/
 const WEB_TYPECHECK_ALL_PATTERN =
   /^node[ \t]+(?:\.\.\/)*scripts\/ci\/runners\/run-web-typecheck\.mjs[ \t]+--all$/
 const TSC_TOKEN_PATTERN = /(?:^|[\s/\\])tsc(?:\.(?:c|m)?js)?(?=\s|$)/
@@ -461,8 +463,9 @@ function validateTypecheckTestCoverage(
           }
           continue
         }
-        if (!TSC_COMMAND_PATTERN.test(segment)) continue
-        const match = segment.match(TSC_PROJECT_FLAG_PATTERN)
+        const command = segment.replace(LOCAL_GUARD_RUN_PREFIX_PATTERN, "")
+        if (!TSC_COMMAND_PATTERN.test(command)) continue
+        const match = command.match(TSC_PROJECT_FLAG_PATTERN)
         const configArg = match ? (match[1] ?? match[2] ?? match[3] ?? "tsconfig.json") : "tsconfig.json"
         const configPath = resolve(pkgDir, configArg)
         const relConfig = toPosix(relative(root, configPath))
@@ -834,7 +837,9 @@ describe("typecheck tsconfig test-file coverage contract", () => {
         name: "@fixture/valid-split",
         scripts: {
           typecheck: "tsc --noEmit && tsc --noEmit -p tsconfig.tests.json",
-          "typecheck:sub": "tsc --noEmit -p sub/tsconfig.json",
+          "typecheck:sub":
+            "node ../../scripts/ci/runners/local-resource-guard.mjs"
+            + " --run fixture:sub -- tsc --noEmit -p sub/tsconfig.json",
         },
       }),
       "packages/valid-split/tsconfig.json": splitCfg,
@@ -867,6 +872,7 @@ describe("typecheck tsconfig test-file coverage contract", () => {
         name: "@fixture/bypass-split",
         scripts: {
           typecheck: "tsc --noEmit && echo tsc -p tsconfig.tests.json"
+            + " && node ../../scripts/ci/runners/other.mjs --run bad -- tsc -p tsconfig.tests.json"
             + " && tsc -p tsconfig.tests.json || true"
             + " && tsc -p tsconfig.tests.json &"
             + " && ! tsc -p tsconfig.tests.json"

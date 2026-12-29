@@ -418,6 +418,225 @@ describe("local-resource-guard", () => {
     })
   })
 
+  it("routes @alook/web build and typecheck scripts through local-resource-guard", async () => {
+    const webPkg = JSON.parse(
+      readFileSync(resolve(import.meta.dirname, "../../../src/web/package.json"), "utf8"),
+    ) as { scripts?: Record<string, string> }
+    expect(webPkg.scripts?.typecheck).toBe("node ../../scripts/ci/runners/run-web-typecheck.mjs --all")
+
+    type GuardedScriptCase = {
+      name: "build" | "build:next" | "build:blog" | "typecheck:blog" | "typecheck:auth"
+      label: string
+      cmd: string
+      args: string[]
+    }
+    const cases: GuardedScriptCase[] = [
+      { name: "build", label: "web:build", cmd: "tsx", args: ["scripts/build-web.ts"] },
+      { name: "build:next", label: "web:build:next", cmd: "tsx", args: ["scripts/build-web.ts"] },
+      { name: "build:blog", label: "web:build:blog", cmd: "tsx", args: ["blog/scripts/build-blog.ts"] },
+      {
+        name: "typecheck:blog",
+        label: "web:typecheck:blog",
+        cmd: "tsc",
+        args: ["--noEmit", "-p", "blog/tsconfig.json"],
+      },
+      {
+        name: "typecheck:auth",
+        label: "web:typecheck:auth",
+        cmd: "tsc",
+        args: ["--noEmit", "-p", "auth/tsconfig.json"],
+      },
+    ]
+
+    await withTempDir("alook-web-pkg-guard-", async (slotDir) => {
+      const lockPath = join(slotDir, "slot-0.lock")
+      let firstArgv: string[] = []
+      for (const item of cases) {
+        const tokens = (webPkg.scripts?.[item.name] ?? "").trim().split(/\s+/)
+        expect(tokens.slice(0, 2)).toEqual([
+          "node",
+          "../../scripts/ci/runners/local-resource-guard.mjs",
+        ])
+        const argv = tokens.slice(2)
+        if (firstArgv.length === 0) firstArgv = argv
+        let sawLock = false
+        let lockLabel: string | null = null
+        let sawHeldEnv: string | undefined
+        const localEnv: Record<string, string | undefined> = { ALOOK_LOCAL_GUARD_MEMORY: "0" }
+        const execLocal = vi.fn(() => {
+          sawLock = existsSync(lockPath)
+          if (sawLock) {
+            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { label?: string }
+            lockLabel = parsed.label ?? null
+          }
+          sawHeldEnv = localEnv.ALOOK_LOCAL_CHECK_SLOT_HELD
+          return { status: 0, signal: null }
+        })
+
+        expect(
+          await runGuardCli(argv, {
+            env: localEnv,
+            execute: execLocal,
+            platform: "darwin",
+            slotDir,
+            slots: 1,
+          }),
+        ).toEqual({ signal: null, status: 0 })
+        expect(execLocal).toHaveBeenCalledWith(item.cmd, item.args, {
+          env: localEnv,
+          stdio: "inherit",
+          shell: false,
+        })
+        expect(sawLock).toBe(true)
+        expect(lockLabel).toBe(item.label)
+        expect(sawHeldEnv).toBe("1")
+        expect(localEnv.ALOOK_LOCAL_CHECK_SLOT_HELD).toBeUndefined()
+        expect(existsSync(lockPath)).toBe(false)
+      }
+
+      const busyLock = JSON.stringify({
+        pid: process.pid,
+        token: "busy-holder",
+        startedAt: Date.now(),
+        label: "parent",
+      })
+      writeFileSync(lockPath, busyLock)
+      try {
+        for (const bypassEnv of [
+          { ALOOK_LOCAL_CHECK_SLOT_HELD: "1", ALOOK_LOCAL_GUARD_MEMORY: "0" },
+          { CI: "true" },
+          { CI: "1" },
+          { ALOOK_LOCAL_CHECK_SLOTS: "0" },
+        ]) {
+          const bypassExec = vi.fn().mockReturnValue({ status: 0, signal: null })
+          expect(
+            await runGuardCli(firstArgv, {
+              env: bypassEnv,
+              execute: bypassExec,
+              platform: "darwin",
+              slotDir,
+              slots: 1,
+            }),
+          ).toEqual({ signal: null, status: 0 })
+          expect(bypassExec).toHaveBeenCalledTimes(1)
+        }
+      } finally {
+        rmSync(lockPath, { force: true })
+      }
+    })
+  })
+
+  it("forwards SIGTERM to --run children, awaits exit before unlocking, and surfaces spawn errors", async () => {
+    await withTempDir("alook-guard-run-sigterm-", async (slotDir) => {
+      const lockPath = join(slotDir, "slot-0.lock")
+      expect(
+        await runGuardCli(["--run", "ok-child", "--", process.execPath, "-e", "process.exit(0)"], {
+          env: { ...process.env, CI: "true" },
+        }),
+      ).toEqual({ signal: null, status: 0 })
+
+      await expect(
+        runGuardCli(
+          ["--run", "missing-bin", "--", join(slotDir, "nonexistent-alook-guard-bin.exe")],
+          { env: { ALOOK_LOCAL_GUARD_MEMORY: "0" }, slotDir, slots: 1 },
+        ),
+      ).rejects.toThrow()
+      expect(existsSync(lockPath)).toBe(false)
+
+      if (process.platform === "win32") return
+
+      const childCode = [
+        'const fs = require("node:fs");',
+        'process.on("SIGTERM", () => {',
+        "  setTimeout(() => {",
+        "    fs.writeFileSync(process.env.CHILD_DONE_PATH, String(fs.existsSync(process.env.LOCK_PATH)));",
+        "    process.exit(0);",
+        "  }, 80);",
+        "});",
+        'fs.writeFileSync(process.env.CHILD_READY_PATH, String(process.pid));',
+        "setInterval(() => {}, 1000);",
+      ].join("\n")
+
+      const inProcReady = join(slotDir, "inproc-ready")
+      const inProcDone = join(slotDir, "inproc-done")
+      const inProcEnv: Record<string, string | undefined> = {
+        ...process.env,
+        ALOOK_LOCAL_GUARD_MEMORY: "0",
+        CHILD_READY_PATH: inProcReady,
+        CHILD_DONE_PATH: inProcDone,
+        LOCK_PATH: lockPath,
+      }
+      delete inProcEnv.CI
+      delete inProcEnv.ALOOK_LOCAL_CHECK_SLOT_HELD
+      delete inProcEnv.ALOOK_LOCAL_CHECK_SLOTS
+
+      const onSpy = vi.spyOn(process, "on")
+      let pendingRun: Promise<{ signal: string | null; status: number | null }> | undefined
+      let forwardListener: ((sig: NodeJS.Signals) => void) | undefined
+      try {
+        pendingRun = runGuardCli(
+          ["--run", "inproc-sigterm", "--", process.execPath, "-e", childCode],
+          { env: inProcEnv, slotDir, slots: 1 },
+        )
+        await waitForFile(inProcReady)
+        expect(existsSync(lockPath)).toBe(true)
+        const sigtermCall = onSpy.mock.calls.find(([event]) => event === "SIGTERM")
+        forwardListener = sigtermCall?.[1] as ((sig: NodeJS.Signals) => void) | undefined
+        expect(typeof forwardListener).toBe("function")
+        forwardListener!("SIGTERM")
+        expect(await pendingRun).toEqual({ signal: "SIGTERM", status: null })
+        expect(existsSync(inProcDone)).toBe(true)
+        expect(readFileSync(inProcDone, "utf8")).toBe("true")
+        expect(existsSync(lockPath)).toBe(false)
+        expect(process.listeners("SIGTERM")).not.toContain(forwardListener)
+      } finally {
+        const fallbackCall = onSpy.mock.calls.find(([event]) => event === "SIGTERM")
+        forwardListener ??= fallbackCall?.[1] as ((sig: NodeJS.Signals) => void) | undefined
+        onSpy.mockRestore()
+        if (forwardListener && process.listeners("SIGTERM").includes(forwardListener)) {
+          forwardListener("SIGTERM")
+        }
+        await Promise.allSettled(pendingRun ? [pendingRun] : [])
+      }
+
+      const runSignalCase = async (name: string, extraEnv: Record<string, string | undefined>) => {
+        const readyPath = join(slotDir, `${name}-ready`)
+        const donePath = join(slotDir, `${name}-done`)
+        const script = [
+          `import { runMain } from ${JSON.stringify(GUARD_URL)};`,
+          "await runMain(",
+          `  ["--run", ${JSON.stringify(name)}, "--", process.execPath, "-e", ${JSON.stringify(childCode)}],`,
+          `  { slotDir: ${JSON.stringify(slotDir)}, slots: 1 },`,
+          ");",
+        ].join("\n")
+        const worker = spawnGuardWorker(script, {
+          ...extraEnv,
+          CHILD_READY_PATH: readyPath,
+          CHILD_DONE_PATH: donePath,
+          LOCK_PATH: lockPath,
+        })
+        try {
+          await waitForFile(readyPath)
+          if (!extraEnv.CI) expect(existsSync(lockPath)).toBe(true)
+          worker.child.kill("SIGTERM")
+          const outcome = await worker.done
+          expect(outcome.signal).toBe("SIGTERM")
+          expect(existsSync(donePath)).toBe(true)
+          if (!extraEnv.CI) expect(readFileSync(donePath, "utf8")).toBe("true")
+          expect(existsSync(lockPath)).toBe(false)
+        } finally {
+          if (worker.child.exitCode === null && worker.child.signalCode === null) {
+            worker.child.kill("SIGKILL")
+            await Promise.allSettled([worker.done])
+          }
+        }
+      }
+
+      await runSignalCase("guarded-sigterm", {})
+      await runSignalCase("bypass-sigterm", { CI: "true" })
+    })
+  })
+
   it("probes memory and swap pressure across darwin, linux, windows, and fail-open error paths", () => {
     const darwinExec = vi.fn((cmd: string) => {
       if (cmd === "vm_stat") {
