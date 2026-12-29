@@ -1,6 +1,6 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useLayoutEffect, useMemo, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useLayoutEffect, useMemo, type ComponentProps, type CSSProperties, type ReactNode, type Ref } from "react"
 
 
 import { ArrowUpRight, Inbox } from "@/components/icons/lucide"
@@ -132,11 +132,11 @@ export function InboxIdentityBadge({
 }
 
 const REAR_PREVIEW_SILHOUETTES = [
-  { avatarTone: "warm", nameWidth: "34%", lines: ["94%", "78%"] },
-  { avatarTone: "cool", nameWidth: "28%", lines: ["90%", "96%", "66%"] },
-  { avatarTone: "sage", nameWidth: "38%", lines: ["92%", "82%"] },
-  { avatarTone: "warm", nameWidth: "30%", lines: ["88%", "72%"] },
-  { avatarTone: "cool", nameWidth: "36%", lines: ["94%", "60%"] },
+  { opacity: 0.94, toneVar: "var(--rear-avatar-warm)", nameWidth: "34%", lines: ["94%", "78%"] },
+  { opacity: 0.8, toneVar: "var(--rear-avatar-cool)", nameWidth: "28%", lines: ["90%", "96%", "66%"] },
+  { opacity: 0.64, toneVar: "var(--rear-avatar-sage)", nameWidth: "38%", lines: ["92%", "82%"] },
+  { opacity: 0.44, toneVar: "var(--rear-avatar-warm)", nameWidth: "30%", lines: ["88%", "72%"] },
+  { opacity: 0.24, toneVar: "var(--rear-avatar-cool)", nameWidth: "36%", lines: ["94%", "60%"] },
 ] as const
 
 export function InboxDeckCardScrollPreview({
@@ -162,14 +162,29 @@ export function InboxDeckCardScrollPreview({
         aria-hidden="true"
         className={cn("min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5", popoverStyles.deckCardFrostedBody)}
       >
-        <div className={popoverStyles.rearSilhouetteList}>
+        <div className="flex flex-col gap-4.5">
           {REAR_PREVIEW_SILHOUETTES.map((row, index) => (
-            <div key={index} className={popoverStyles.rearSilhouetteRow} data-row-index={index}>
-              <span className={popoverStyles.rearSilhouetteAvatar} data-tone={row.avatarTone} />
-              <span className={popoverStyles.rearSilhouetteText}>
-                <span className={popoverStyles.rearSilhouetteAuthor} style={{ width: row.nameWidth }} />
+            <div
+              key={index}
+              data-row-index={index}
+              className="flex items-start gap-2.5"
+              style={{ opacity: row.opacity }}
+            >
+              <span
+                className={cn("mt-px size-8.5 flex-none rounded-full", popoverStyles.rearSilhouetteAvatar)}
+                style={{ "--rear-avatar-tone": row.toneVar } as CSSProperties}
+              />
+              <span className="flex min-w-0 flex-1 flex-col gap-1.25 pt-px">
+                <span
+                  className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
+                  style={{ width: row.nameWidth, "--rear-bar-ink": "var(--rear-ink)" } as CSSProperties}
+                />
                 {row.lines.map((width, lineIndex) => (
-                  <span key={lineIndex} className={popoverStyles.rearSilhouetteLine} style={{ width }} />
+                  <span
+                    key={lineIndex}
+                    className={cn("block h-3 rounded-full", popoverStyles.rearSilhouetteBar)}
+                    style={{ width }}
+                  />
                 ))}
               </span>
             </div>

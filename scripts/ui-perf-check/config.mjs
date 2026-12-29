@@ -112,6 +112,13 @@ export const INBOX_COLD_OPEN_FLOOR_BUDGET = {
   maxMessagesPaintedMs: 800,
 }
 
+export const MOBILE_INBOX_DRAWER_FLOOR_BUDGET = {
+  maxLoadErrors: 0,
+  maxSkeletonFlashes: 0,
+  maxAttentionRequestsOnCachedReopen: 0,
+  forbidMessagesWaterfall: false,
+}
+
 export const RICH_PREVIEW_REVISIT_FLOOR_BUDGET = {
   // Pre-PR #2597 main baseline = 2 preview skeleton nodes ([data-html-preview][data-html-preview-status="loading"]
   // + inner [data-slot="skeleton"]) on warm channel revisit; tighten to 0 once PR #2597 warm preview cache merges.

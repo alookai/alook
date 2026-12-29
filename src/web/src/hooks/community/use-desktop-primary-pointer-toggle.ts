@@ -27,10 +27,16 @@ export function useDesktopPrimaryPointerToggle({
     }
   }, [])
 
-  useEffect(() => () => {
+  const resetSuppression = useCallback(() => {
     clearPointerListenersRef.current?.()
     clearSuppressTimer()
+    suppressNextClickRef.current = false
   }, [clearSuppressTimer])
+
+  useEffect(() => {
+    if (disabled) resetSuppression()
+    return resetSuppression
+  }, [disabled, resetSuppression])
 
   const onPointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
     onPrefetch?.()
@@ -43,11 +49,11 @@ export function useDesktopPrimaryPointerToggle({
       || event.altKey
       || event.shiftKey
     ) {
+      resetSuppression()
       return
     }
+    resetSuppression()
     suppressNextClickRef.current = true
-    clearPointerListenersRef.current?.()
-    clearSuppressTimer()
     if (typeof window !== "undefined") {
       const cleanup = () => {
         window.removeEventListener("pointerup", onRelease)
@@ -57,9 +63,7 @@ export function useDesktopPrimaryPointerToggle({
         }
       }
       const onCancel = () => {
-        cleanup()
-        clearSuppressTimer()
-        suppressNextClickRef.current = false
+        resetSuppression()
       }
       const onRelease = () => {
         cleanup()
@@ -74,17 +78,19 @@ export function useDesktopPrimaryPointerToggle({
       window.addEventListener("pointercancel", onCancel)
     }
     onToggle()
-  }, [clearSuppressTimer, disabled, onPrefetch, onToggle])
+  }, [clearSuppressTimer, disabled, onPrefetch, onToggle, resetSuppression])
 
   const onClick = useCallback((event: MouseEvent<HTMLButtonElement>) => {
-    clearPointerListenersRef.current?.()
-    clearSuppressTimer()
-    if (suppressNextClickRef.current) {
-      suppressNextClickRef.current = false
-      if (event.detail > 0 || event.isTrusted === false) return
+    if (disabled) {
+      resetSuppression()
+      onToggle()
+      return
     }
+    const suppressed = suppressNextClickRef.current
+    resetSuppression()
+    if (suppressed && (event.detail > 0 || event.isTrusted === false)) return
     onToggle()
-  }, [clearSuppressTimer, onToggle])
+  }, [disabled, onToggle, resetSuppression])
 
   return { onPointerDown, onClick }
 }

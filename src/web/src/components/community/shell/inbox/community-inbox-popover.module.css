@@ -928,13 +928,11 @@
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after {
-  will-change: transform, opacity;
   opacity: clamp(0, min(var(--deck-next-p) * 2.4, (1 - var(--deck-next-p)) * 2.4), 0.92);
   transform: translate3d(calc(-42% + var(--deck-next-p) * 90%), 0, 0);
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
-  will-change: transform, opacity;
   opacity: clamp(0, min(var(--deck-prev-p) * 2.4, (1 - var(--deck-prev-p)) * 2.4), 0.92);
   transform: translate3d(calc(42% - var(--deck-prev-p) * 90%), 0, 0);
 }
@@ -969,19 +967,16 @@
 
 .deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
   .deckSlot[data-deck-slot="1"] .deckCardRear::after {
-  will-change: transform, opacity;
   animation: deckCardSheenNext 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
   .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
-  will-change: transform, opacity;
   animation: deckCardSheenPrev 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
   .deckSlot[data-deck-slot="1"] .deckCardRear::after {
-  will-change: transform, opacity;
   opacity: 0;
   transform: translate3d(48%, 0, 0);
   transition:
@@ -991,12 +986,26 @@
 
 .deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
   .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
-  will-change: transform, opacity;
   opacity: 0;
   transform: translate3d(-48%, 0, 0);
   transition:
     transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
+  .deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="1"] .deckCardRear::after,
+  .deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
+    .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+    will-change: transform, opacity;
+  }
 }
 
 /* Matte rear body with pure-CSS soft message silhouettes (0 blur, 0 animation, 0 dividers) */
@@ -1018,20 +1027,7 @@
   --rear-avatar-sage: rgb(104 188 150 / 0.3);
 }
 
-.rearSilhouetteList { display: flex; flex-direction: column; gap: 18px; }
-.rearSilhouetteRow { display: flex; align-items: flex-start; gap: 10px; }
-.rearSilhouetteRow[data-row-index="0"] { opacity: 0.94; }
-.rearSilhouetteRow[data-row-index="1"] { opacity: 0.8; }
-.rearSilhouetteRow[data-row-index="2"] { opacity: 0.64; }
-.rearSilhouetteRow[data-row-index="3"] { opacity: 0.44; }
-.rearSilhouetteRow[data-row-index="4"] { opacity: 0.24; }
-
 .rearSilhouetteAvatar {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  margin-top: 1px;
-  border-radius: 999px;
   background: radial-gradient(
     circle at 50% 50%,
     var(--rear-avatar-tone, var(--rear-avatar-warm)) 0%,
@@ -1040,26 +1036,16 @@
     transparent 100%
   );
 }
-.rearSilhouetteAvatar[data-tone="warm"] { --rear-avatar-tone: var(--rear-avatar-warm); }
-.rearSilhouetteAvatar[data-tone="cool"] { --rear-avatar-tone: var(--rear-avatar-cool); }
-.rearSilhouetteAvatar[data-tone="sage"] { --rear-avatar-tone: var(--rear-avatar-sage); }
 
-.rearSilhouetteText { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5px; padding-top: 1px; }
-.rearSilhouetteAuthor,
-.rearSilhouetteLine {
-  display: block;
-  height: 12px;
-  border-radius: 999px;
+.rearSilhouetteBar {
   background: linear-gradient(
     to bottom,
     transparent 0%,
-    var(--rear-bar-ink) 33%,
-    var(--rear-bar-ink) 67%,
+    var(--rear-bar-ink, var(--rear-ink-soft)) 33%,
+    var(--rear-bar-ink, var(--rear-ink-soft)) 67%,
     transparent 100%
   );
 }
-.rearSilhouetteAuthor { --rear-bar-ink: var(--rear-ink); }
-.rearSilhouetteLine { --rear-bar-ink: var(--rear-ink-soft); }
 
 .deckCardRearFooter {
   pointer-events: none;
@@ -1234,9 +1220,6 @@
   .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after,
   .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
     opacity: 0;
-  }
-  .deckCardRear::after {
-    will-change: auto;
   }
 }
 

@@ -5,7 +5,7 @@ import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/sh
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
-import { useInboxProgressiveBatch } from "@/hooks/community/use-inbox-progressive-tail"
+import { useInboxProgressiveBatch } from "@/hooks/community/use-inbox-progressive-batch"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"

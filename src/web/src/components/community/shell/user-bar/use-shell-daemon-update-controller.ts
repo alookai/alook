@@ -279,12 +279,12 @@ export function useShellDaemonUpdateController({
     }
   }, [dispatch, machines.machines, onlineEligibleMachineIds, origin, queryClient, requestUpdate, update])
 
-  return {
+  return useMemo(() => ({
     eligibleMachines,
     eligibleMachineIds,
     update,
     collapse,
     open,
     request,
-  }
+  }), [collapse, eligibleMachineIds, eligibleMachines, open, request, update])
 }

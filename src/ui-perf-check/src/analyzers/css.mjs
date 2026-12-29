@@ -622,7 +622,22 @@ function extractTargetCompoundSelector(selector) {
       lastSplit = i
     }
   }
-  return selector.slice(lastSplit + 1).trim() || selector.trim()
+  const tail = selector.slice(lastSplit + 1).trim() || selector.trim()
+  // Strip trailing pseudo-classes/elements and attribute predicates from the compound tail
+  // so `.cardHalo` and `:global(.dark) .cardHalo[data-open]` resolve to the same class/id target,
+  // while bare element tails like `.a > div` and `.b > div` retain their full selector.
+  const withoutAttrAndPseudo = tail
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/:{1,2}[a-zA-Z-]+(?:\([^)]*\))?/g, '')
+  const classOrIdTokens = withoutAttrAndPseudo.match(/[.#][a-zA-Z0-9_-]+/g)
+  if (classOrIdTokens && classOrIdTokens.length > 0) {
+    return [...new Set(classOrIdTokens)].sort().join('')
+  }
+  const dataSlotMatch = tail.match(/\[data-(?:slot|testid)\s*=\s*["']?([^"'\]]+)["']?\]/)
+  if (dataSlotMatch) {
+    return dataSlotMatch[0]
+  }
+  return selector.trim()
 }
 
 export function extractTransitionProperties(property, value) {

@@ -335,19 +335,25 @@ test('extractTransitionProperties handles top-level functions, signed delays, ! 
   assert.ok(elapsedMs < 200, `expected linear-time parsing (<200ms), got ${elapsedMs.toFixed(1)}ms`)
 })
 
-test('detects css-masked-backdrop-blur for same-rule, @media, and split dark-mode selectors', () => {
-  const splitDarkCss = `
+test('detects css-masked-backdrop-blur across dark/attr splits without element false positives', () => {
+  const splitDarkAndAttrCss = `
 .cardHalo {
   backdrop-filter: blur(18px);
 }
-:global(.dark) .cardHalo {
+:global(.dark) .cardHalo[data-open] {
   mask-image: radial-gradient(49% 48% at 50% 50%, black 46%, transparent 100%);
 }
 .unrelated {
   mask-image: linear-gradient(to bottom, black, transparent);
 }
+.panelA > div {
+  backdrop-filter: blur(12px);
+}
+.panelB > div {
+  mask-image: linear-gradient(to bottom, black, transparent);
+}
 `
-  const res = analyzeCssContent('ui/popover.module.css', splitDarkCss)
+  const res = analyzeCssContent('ui/popover.module.css', splitDarkAndAttrCss)
   assert.deepEqual(
     res.hazards.map(h => [h.ruleId, h.selector]),
     [['css-masked-backdrop-blur', '.cardHalo']],

@@ -397,4 +397,67 @@ describe("selectInboxPinnedDms", () => {
       clearTimeoutSpy.mockRestore()
     }
   })
+
+  it("resets suppression on disabled transition (desktop -> mobile) and on touch/modifier pointerDown", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const removeSpy = vi.spyOn(window, "removeEventListener")
+    try {
+      const onOpenChange = vi.fn()
+      const view = render(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      const trigger = view.getByTestId(tid.inboxTrigger)
+
+      // Switching desktop -> mobile mid-press cleans listeners and never swallows the next mobile click
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      expect(onOpenChange).toHaveBeenCalledTimes(1)
+      removeSpy.mockClear()
+      view.rerender(
+        <InboxDockTrigger
+          breakpoint="mobile"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      expect(removeSpy.mock.calls.some(([type]) => String(type) === "pointerup")).toBe(true)
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+      // Switch back to desktop: touch or modifier press inside 250ms window clears suppression
+      view.rerender(
+        <InboxDockTrigger
+          breakpoint="desktop"
+          hasUnread
+          unreadCount={2}
+          onOpenChange={onOpenChange}
+        />,
+      )
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      expect(onOpenChange).toHaveBeenCalledTimes(3)
+
+      // Touch press within 250ms window clears suppression so its click fires cleanly
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "touch" })
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(4)
+
+      // Modifier press within 250ms window clears suppression so its click fires cleanly
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+      fireEvent.pointerUp(window)
+      expect(onOpenChange).toHaveBeenCalledTimes(5)
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse", ctrlKey: true })
+      fireEvent.click(trigger, { detail: 1 })
+      expect(onOpenChange).toHaveBeenCalledTimes(6)
+      view.unmount()
+    } finally {
+      removeSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })
