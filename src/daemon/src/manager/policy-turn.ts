@@ -8,6 +8,7 @@ import {
   cloneAgent,
   commit,
   drainInbox,
+  hasRealWork,
   identityOf,
   leaseIsWorking,
   matchesSession,
@@ -54,7 +55,12 @@ export function onTurnStarted(
     const identity = identityOf(event);
     if ((lease.state === "active" || lease.state === "suspect_active") && !sameIdentity(lease.identity, identity)) return;
     const startedCommands = new Set(event.commandIds);
+    const startedEntries = a.pendingAdmissions.filter((entry) => startedCommands.has(entry.commandId));
     a.pendingAdmissions = a.pendingAdmissions.filter((entry) => !startedCommands.has(entry.commandId));
+    a.activeTurnReal = startedEntries.length > 0
+      ? startedEntries.some((entry) => !entry.exactAgentMsg.memoryMaintenance)
+      : a.pendingRealWork;
+    a.pendingRealWork = false;
     a.execution.lease = {
       state: "active",
       identity,
@@ -201,7 +207,7 @@ export function onTurnCompleted(
   sessionInstanceId: string,
   nowMs: number,
   turnId: string,
-  endReason: "errored" | undefined,
+  endReason: "errored" | "interrupted" | undefined,
 ): ReduceResult {
   const existing = state.agents[agentId];
   if (!existing) return { state, effects: [] };
@@ -219,12 +225,21 @@ export function onTurnCompleted(
   agent.runtimePhase = "terminal";
   const clearedStallSessionId = endReason === undefined ? agent.stalledSessionId : null;
   if (clearedStallSessionId !== null) agent.stalledSessionId = null;
+  if (endReason === "errored") {
+    agent.memoryMaintenanceBlocked = true;
+    agent.memoryMaintenanceDirty = false;
+  } else if (endReason === undefined && agent.activeTurnReal) {
+    agent.memoryMaintenanceDirty = true;
+    agent.memoryMaintenanceBlocked = false;
+  }
+  agent.activeTurnReal = false;
   syncExecutionProjection(agent);
   const clearEffects: ManagerEffect[] = clearedStallSessionId === null
     ? []
     : [{ type: "clear_stall_recovery", agentId, sessionId: clearedStallSessionId }];
   if (agent.status === "running" && agent.inbox.length > 0 && !agent.resetting) {
     const messages = drainInbox(agent);
+    agent.pendingRealWork = hasRealWork(messages);
     return commit(state, agent, [
       ...clearEffects,
       ...messages.map((queued) => ({ type: "send" as const, agentId, message: queued, mode: "idle" as const })),

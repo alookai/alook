@@ -149,6 +149,7 @@ export function spawnAgentSession(
     terminationSemantics: null,
     hadActiveTurnAtInterrupt: false,
     stallAuditEmitted: false,
+    commandFailed: false,
     spawnOrdinal: host.nextSpawnOrdinal(),
     spawnStartedAtMs: host.now(),
     turnStartedAtMs: null,

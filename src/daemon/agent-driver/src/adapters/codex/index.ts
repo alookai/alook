@@ -163,13 +163,14 @@ function buildCodexThreadConfig(
   return Object.keys(config).length > 0 ? config : undefined;
 }
 
-/** True when Codex cannot resume because the prior thread rollout is gone. */
-function isCodexMissingRolloutError(message: string): boolean {
+/** True when Codex cannot resume because the prior thread rollout is gone or locked by another writer. */
+function isCodexUnresumableThreadError(message: string): boolean {
   return (
     /\bno\s+rollout\s+found\b/i.test(message) ||
     /\bmissing\s+rollout\b/i.test(message) ||
     /\brollout\b.*\b(not found|missing)\b/i.test(message) ||
-    /\b(not found|missing)\b.*\brollout\b/i.test(message)
+    /\b(not found|missing)\b.*\brollout\b/i.test(message) ||
+    /\balready\s+has\s+an\s+active\s+writer\b/i.test(message)
   );
 }
 
@@ -467,10 +468,13 @@ export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements Bac
     if (typeof parsed?.id === "number" && this.pendingAccountReadRequestIds.delete(parsed.id)) this.requestQuotaSnapshot();
     if (parsed?.method === "account/updated") this.requestAccountQuotaSnapshot();
     if (this.requestedSessionId) {
-      const failure = events.find((event) => event.kind === "error" && isCodexMissingRolloutError(event.message));
+      const failure = events.find((event) => event.kind === "error" && isCodexUnresumableThreadError(event.message));
       if (failure?.kind === "error") {
         this.pendingInitialPrompt = null;
         return [{ ...failure, code: "reset_required", scope: "session" }];
+      }
+      if (events.some((event) => event.kind === "turn_owner")) {
+        this.requestedSessionId = undefined;
       }
     }
     for (const event of events) {

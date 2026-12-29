@@ -5,6 +5,7 @@ export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 export interface AgentMsg {
   recovery?: boolean;
   ephemeral?: boolean;
+  memoryMaintenance?: boolean;
   id?: string;
   seq?: number;
   text: string;
@@ -104,6 +105,10 @@ export interface AgentState {
   turnSilence: TurnSilencePolicy;
   lastDeliverAt: number | null;
   idleSince: number | null;
+  memoryMaintenanceDirty: boolean;
+  memoryMaintenanceBlocked: boolean;
+  pendingRealWork: boolean;
+  activeTurnReal: boolean;
   stoppingSince: number | null;
   resetting: boolean;
   resettingSince: number | null;
@@ -173,7 +178,7 @@ export type ManagerEvent =
       agentId: string;
       sessionInstanceId: string;
       nowMs: number;
-      endReason?: "errored";
+      endReason?: "errored" | "interrupted";
       turnId: string;
       terminationCause?: "runtime_error" | "killed_stalled";
       errorDetail?: string;
@@ -188,6 +193,7 @@ export type ManagerEvent =
       spawnFailureReason?: string | null;
       terminationSemantics?: string | null;
       interrupted?: boolean;
+      commandFailed?: boolean;
       stripInboxUnread?: boolean;
       nowMs?: number;
     }

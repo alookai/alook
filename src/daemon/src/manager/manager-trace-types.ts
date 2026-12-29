@@ -111,6 +111,7 @@ export interface ActiveSpawnState {
   terminationSemantics: string | null;
   hadActiveTurnAtInterrupt: boolean;
   stallAuditEmitted: boolean;
+  commandFailed: boolean;
   spawnOrdinal: number;
   spawnStartedAtMs: number;
   turnStartedAtMs: number | null;

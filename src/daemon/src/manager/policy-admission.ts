@@ -8,6 +8,7 @@ import {
   cloneAgent,
   commit,
   drainInbox,
+  hasRealWork,
   leaseIsWorking,
   matchesSession,
   mutate,
@@ -96,6 +97,13 @@ export function onAdmissionSettled(
   const agent = cloneAgent(existing);
   agent.pendingAdmissions = agent.pendingAdmissions.filter((entry) =>
     entry.sessionInstanceId !== event.sessionInstanceId || entry.commandId !== event.commandId);
+  if (
+    event.outcome === "accepted"
+    && leaseIsWorking(agent.execution.lease)
+    && !record.exactAgentMsg.memoryMaintenance
+  ) {
+    agent.activeTurnReal = true;
+  }
   syncExecutionProjection(agent);
   if (
     (event.outcome === "skipped" || event.outcome === "rejected")
@@ -178,6 +186,7 @@ export function onRuntimeConfigApplied(
     || agent.inbox.length === 0
   ) return { state, effects: [] };
   const messages = drainInbox(agent);
+  agent.pendingRealWork = agent.pendingRealWork || hasRealWork(messages);
   return commit(state, agent, messages.map((message) => ({
     type: "send" as const,
     agentId: event.agentId,

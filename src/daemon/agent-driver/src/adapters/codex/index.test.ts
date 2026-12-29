@@ -741,6 +741,81 @@ describe("CodexDriver missing-rollout resume recovery", () => {
     expect(rpcWrites(proc, "turn/start")).toEqual([]);
   });
 
+  it.each(["codex-app", "codex-cli"] as const)(
+    "maps already has an active writer on thread/resume to reset_required for %s",
+    async (backend) => {
+      const driver = new CodexDriver(backend);
+      const { process: proc } = await driver.spawn({
+        ...baseCtx(),
+        backend,
+        config: { sessionId: "th_prior" },
+      });
+      await Promise.resolve();
+      const errorLine = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        error: { code: -32603, message: "failed to resume thread th_prior: rollout already has an active writer" },
+      });
+      expect(driver.normalizeLine(errorLine)).toEqual([
+        expect.objectContaining({ kind: "error", code: "reset_required", scope: "session" }),
+      ]);
+      expect(rpcWrites(proc, "thread/start")).toEqual([]);
+      driver.normalizeLine(threadStartResult("th_fresh"));
+      expect(rpcWrites(proc, "turn/start")).toEqual([]);
+    },
+  );
+
+  it("maps already has an active writer on initial turn/start before turn/started to reset_required", async () => {
+    const { driver, proc } = await spawnReadyCodex("th_prior", { config: { sessionId: "th_prior" } });
+    const turns = rpcWrites(proc, "turn/start");
+    expect(turns).toHaveLength(1);
+    const turnStartErr = JSON.stringify({
+      jsonrpc: "2.0",
+      id: turns[0]!.id,
+      error: { code: -32603, message: "thread th_prior already has an active writer" },
+    });
+    expect(driver.normalizeLine(turnStartErr)).toEqual([
+      expect.objectContaining({ kind: "error", code: "reset_required", scope: "session" }),
+    ]);
+  });
+
+  it("does not map unrelated thread/resume RPC errors to reset_required", async () => {
+    const { driver } = await spawnReadyCodex(undefined, { config: { sessionId: "th_prior" } });
+    const rateLimitLine = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 2,
+      error: { code: -32603, message: "rate limit exceeded (HTTP 429)" },
+    });
+    expect(driver.normalizeLine(rateLimitLine)).toEqual([
+      expect.objectContaining({ kind: "error", code: "codex.rpc.-32603" }),
+    ]);
+  });
+
+  it("does not misclassify mid-session errors after turn/started as reset_required", async () => {
+    const { driver } = await spawnReadyCodex("th_prior", { config: { sessionId: "th_prior" } });
+    driver.normalizeLine(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "turn/started",
+      params: { threadId: "th_prior", turn: { id: "turn_1" } },
+    }));
+    const activeWriterErr = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "error",
+      params: { error: { message: "rollout already has an active writer" } },
+    });
+    expect(driver.normalizeLine(activeWriterErr)).toEqual([
+      expect.objectContaining({ kind: "error", code: "codex.error" }),
+    ]);
+    const missingRolloutMidSession = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "error",
+      params: { error: { message: "no rollout found for sub-thread" } },
+    });
+    expect(driver.normalizeLine(missingRolloutMidSession)).toEqual([
+      expect.objectContaining({ kind: "error", code: "codex.error" }),
+    ]);
+  });
+
   it("a successful resume does NOT trigger the fallback (no spurious fresh thread/start)", async () => {
     const { proc } = await spawnReadyCodex("th_prior", { config: { sessionId: "th_prior" } });
 

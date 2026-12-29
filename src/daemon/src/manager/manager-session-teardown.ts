@@ -159,6 +159,7 @@ export function createSessionLifecycleHandlers(
         spawnFailureReason: state.spawnFailureReason,
         terminationSemantics: state.terminationSemantics,
         interrupted,
+        ...(state.commandFailed ? { commandFailed: true } : {}),
         stripInboxUnread,
         nowMs: host.now(),
       }, state);

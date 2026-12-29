@@ -6682,4 +6682,156 @@ describe("JIT pre-delivery unread preparation", () => {
       await mgr.stopAll();
     }
   });
+
+  it("fires 3h idle memory maintenance once per clean real turn and skips errored or command-failed sessions", async () => {
+    // 1. Clean real turn -> 3h maintenance runs once -> completes without reset -> +3h does NOT re-fire.
+    {
+      let now = 1_000;
+      const sentTexts: string[] = [];
+      const sentIds: string[] = [];
+      const session = b1Session([], "codex", "turn-real");
+      const origSend = session.send.bind(session);
+      session.send = vi.fn(async (input) => {
+        sentTexts.push(input.text);
+        sentIds.push(input.id);
+        return origSend(input);
+      });
+      const { mgr } = b1Manager({
+        sessions: [session],
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+      });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "real-1", seq: 1, text: "hello" },
+        sessionId: "s-idle-once",
+        turnEnd: true,
+      });
+      const owner = mgrInternal(mgr).activeSpawnState.get("a1");
+
+      now = 2_000;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+      expect(sentTexts[0]).toContain("First, read `@alook-memory.md`");
+
+      const maintCmdId = sentIds[0]!;
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      const maintTurnId = mgr.snapshot().agents.a1.turnId!;
+      emitInternalEvent(mgr, {
+        type: "turn_completed",
+        turnId: maintTurnId,
+        commandIds: [maintCmdId],
+        result: { outcome: "success", backendSessionId: "s-idle-once" },
+      }, { sequence: 11, owner });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+      expect(mgr.snapshot().agents.a1.idleSince).toBe(2_000);
+      expect(mgr.snapshot().agents.a1.memoryMaintenanceDirty).toBe(false);
+
+      now = 5_000;
+      dispatchTick(mgr, now);
+      await sleep(20);
+      expect(sentTexts).toHaveLength(1);
+      await mgr.stopAll();
+    }
+
+    // 2. Failed turn (both with explicit 429 error and without error detail) trips circuit-breaker until recovery.
+    {
+      let now = 1_000;
+      const sentTexts: string[] = [];
+      const session = b1Session([], "codex", "turn-fail-1");
+      const origSend = session.send.bind(session);
+      session.send = vi.fn(async (input) => {
+        sentTexts.push(input.text);
+        return origSend(input);
+      });
+      const { mgr } = b1Manager({
+        sessions: [session],
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+      });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "fail-1", seq: 1, text: "first" },
+        sessionId: "s-fail",
+        turnEnd: false,
+      });
+      const owner = mgrInternal(mgr).activeSpawnState.get("a1");
+      // Emit failed outcome with NO result.error object to prove outcome === "failed" alone sets endReason="errored".
+      emitInternalEvent(mgr, {
+        type: "turn_completed",
+        turnId: "turn-fail-1",
+        commandIds: ["fail-1"],
+        result: { outcome: "failed", backendSessionId: "s-fail" },
+      }, { sequence: 20, owner });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+
+      now = 3_000;
+      dispatchTick(mgr, now);
+      await sleep(20);
+      expect(sentTexts).toHaveLength(0);
+
+      // Interrupted turn does NOT clear circuit-breaker.
+      mgr.deliver("a1", { id: "int-1", seq: 2, text: "interrupted attempt" });
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      emitInternalEvent(mgr, {
+        type: "turn_completed",
+        turnId: mgr.snapshot().agents.a1.turnId!,
+        commandIds: ["int-1"],
+        result: { outcome: "interrupted", backendSessionId: "s-fail" },
+      }, { sequence: 22, owner });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+      now = 5_000;
+      dispatchTick(mgr, now);
+      await sleep(20);
+      expect(sentTexts).toHaveLength(1);
+
+      // Clean real turn clears breaker and re-enables 3h maintenance.
+      mgr.deliver("a1", { id: "ok-1", seq: 3, text: "real recovery" });
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(2));
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(true));
+      emitInternalEvent(mgr, {
+        type: "turn_completed",
+        turnId: mgr.snapshot().agents.a1.turnId!,
+        commandIds: ["ok-1"],
+        result: { outcome: "success", backendSessionId: "s-fail" },
+      }, { sequence: 24, owner });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+      now = 7_000;
+      dispatchTick(mgr, now);
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(3));
+      expect(sentTexts[2]).toContain("First, read `@alook-memory.md`");
+      await mgr.stopAll();
+    }
+
+    // 3. Mid-session root command failure stops session with commandFailed=true and trips circuit-breaker.
+    {
+      let now = 1_000;
+      const session = b1Session([], "codex", "turn-root");
+      session.send = vi.fn(async () => ({
+        status: "rejected" as const,
+        reason: "runtime_unavailable" as const,
+        error: { category: "process" as const, code: "delivery_failed", message: "send failed", retryable: false },
+      }));
+      const { mgr } = b1Manager({
+        sessions: [session],
+        now: () => now,
+        idleTimeoutMs: 0,
+        idleResetTimeoutMs: 1_000,
+      });
+      await b1DeliverInit(mgr, session, {
+        msg: { id: "root-1", seq: 1, text: "ok" },
+        sessionId: "s-cmd-fail",
+        turnEnd: true,
+      });
+
+      mgr.deliver("a1", { id: "bad-send", seq: 2, text: "trigger failure", ephemeral: true });
+      await vi.waitFor(() => expect(session.stop).toHaveBeenCalled());
+      await session.fire("exit", { reason: "requested", code: 0 });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.status).toBe("idle"));
+      expect(mgr.snapshot().agents.a1.memoryMaintenanceBlocked).toBe(true);
+      expect(mgr.snapshot().agents.a1.memoryMaintenanceDirty).toBe(false);
+      await mgr.stopAll();
+    }
+  });
 });
