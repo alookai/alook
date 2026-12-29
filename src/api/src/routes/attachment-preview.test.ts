@@ -605,6 +605,26 @@ describe("GET /c/preview/channels/:id/attachments/:attachmentId", () => {
     expect(staleVersionRes.status).toBe(200)
     expect(staleVersionRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
 
+    for (const badUrl of [
+      "https://preview.alook.page/_sandbox?v=",
+      `https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}x`,
+      `https://preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION.toUpperCase()}`,
+    ]) {
+      const badRes = await fetchIsolated(badUrl, { headers: IFRAME_CROSS_SITE })
+      expect(badRes.status).toBe(200)
+      expect(badRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+    }
+
+    for (const headBadUrl of [
+      "https://preview.alook.page/_sandbox",
+      "https://preview.alook.page/_sandbox?v=stale-version",
+    ]) {
+      const headBadRes = await fetchIsolated(headBadUrl, { method: "HEAD", headers: IFRAME_CROSS_SITE })
+      expect(headBadRes.status).toBe(200)
+      expect(headBadRes.headers.get("Cache-Control")).toBe("private, max-age=300, must-revalidate")
+      expect(await headBadRes.text()).toBe("")
+    }
+
     const stagingRes = await fetchIsolated(
       `https://staging-preview.alook.page/_sandbox?v=${HTML_PREVIEW_SANDBOX_VERSION}`,
       { headers: IFRAME_CROSS_SITE },

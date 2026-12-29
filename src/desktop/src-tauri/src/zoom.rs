@@ -15,41 +15,37 @@ const MAX_PERCENT: u16 = 200;
 const DEFAULT_PERCENT: u16 = 100;
 const STEP_PERCENT: u16 = 10;
 
-const MACOS_SHORTCUT_SCRIPT: &str = r#"
-(() => {
-  if (window.top !== window) return
-  window.addEventListener('keydown', (event) => {
-    if (!event.metaKey || event.ctrlKey || event.altKey) return
-    if (typeof window.__TAURI_INTERNALS__?.invoke !== 'function') return
-    let action
-    if (event.key === '=' || event.key === '+') action = 'in'
-    else if (event.key === '-') action = 'out'
-    else if (event.key === '0') action = 'reset'
-    else return
-    event.preventDefault()
-    event.stopPropagation()
-    void Promise.resolve(window.__TAURI_INTERNALS__.invoke('desktop_zoom_shortcut', { action })).catch(() => {})
-  })
-})()
-"#;
+macro_rules! shortcut_script_source {
+    ($modifier_guard:literal) => {
+        concat!(
+            "\n(() => {\n",
+            "  if (window.top !== window) return\n",
+            "  window.addEventListener('keydown', (event) => {\n",
+            "    if (event.isComposing || event.keyCode === 229 || event.key === 'Process') return\n",
+            "    if (",
+            $modifier_guard,
+            ") return\n",
+            "    if (typeof window.__TAURI_INTERNALS__?.invoke !== 'function') return\n",
+            "    let action\n",
+            "    if (event.key === '=' || event.key === '+') action = 'in'\n",
+            "    else if (event.key === '-') action = 'out'\n",
+            "    else if (event.key === '0') action = 'reset'\n",
+            "    else return\n",
+            "    event.preventDefault()\n",
+            "    event.stopPropagation()\n",
+            "    void Promise.resolve(window.__TAURI_INTERNALS__.invoke('desktop_zoom_shortcut', { action }))",
+            ".catch(() => {})\n",
+            "  })\n",
+            "})()\n",
+        )
+    };
+}
 
-const CONTROL_SHORTCUT_SCRIPT: &str = r#"
-(() => {
-  if (window.top !== window) return
-  window.addEventListener('keydown', (event) => {
-    if (!event.ctrlKey || event.metaKey || event.altKey) return
-    if (typeof window.__TAURI_INTERNALS__?.invoke !== 'function') return
-    let action
-    if (event.key === '=' || event.key === '+') action = 'in'
-    else if (event.key === '-') action = 'out'
-    else if (event.key === '0') action = 'reset'
-    else return
-    event.preventDefault()
-    event.stopPropagation()
-    void Promise.resolve(window.__TAURI_INTERNALS__.invoke('desktop_zoom_shortcut', { action })).catch(() => {})
-  })
-})()
-"#;
+const MACOS_SHORTCUT_SCRIPT: &str =
+    shortcut_script_source!("!event.metaKey || event.ctrlKey || event.altKey");
+
+const CONTROL_SHORTCUT_SCRIPT: &str =
+    shortcut_script_source!("!event.ctrlKey || event.metaKey || event.altKey");
 
 pub fn shortcut_script(target_os: &str) -> &'static str {
     if target_os == "macos" {
@@ -462,6 +458,86 @@ function dispatch(win, key) {
   assert.deepEqual(calls, [{ cmd: 'desktop_zoom_shortcut', args: { action: 'in' } }]);
   assert.equal(unhandled, 0);
 })();
+"#,
+                )
+                .arg(script)
+                .arg(modifier)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[test]
+    fn shortcut_script_ignores_ime_composition_events() {
+        for (os, modifier) in [("macos", "metaKey"), ("windows", "ctrlKey")] {
+            let script = shortcut_script(os);
+            let output = std::process::Command::new("node")
+                .arg("-e")
+                .arg(
+                    r#"
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const script = process.argv[1];
+const modifier = process.argv[2];
+
+const calls = [];
+const win = {
+  _listeners: [],
+  addEventListener: (_t, fn) => win._listeners.push(fn),
+  __TAURI_INTERNALS__: {
+    invoke: (cmd, args) => {
+      calls.push([cmd, args && args.action]);
+      return Promise.resolve();
+    },
+  },
+};
+win.window = win;
+win.top = win;
+vm.runInNewContext(script, win);
+
+function dispatch(key, extra = {}) {
+  let prevented = false;
+  let stopped = false;
+  const event = {
+    key,
+    keyCode: 0,
+    isComposing: false,
+    metaKey: modifier === 'metaKey',
+    ctrlKey: modifier === 'ctrlKey',
+    altKey: false,
+    preventDefault: () => { prevented = true; },
+    stopPropagation: () => { stopped = true; },
+    ...extra,
+  };
+  for (const fn of win._listeners) fn(event);
+  return { prevented, stopped };
+}
+
+for (const key of ['=', '+', '-', '0']) {
+  assert.deepEqual(dispatch(key, { isComposing: true }), { prevented: false, stopped: false });
+  assert.deepEqual(dispatch(key, { keyCode: 229 }), { prevented: false, stopped: false });
+}
+assert.deepEqual(dispatch('Process'), { prevented: false, stopped: false });
+assert.deepEqual(calls, []);
+
+const expected = [
+  ['=', 'in'],
+  ['+', 'in'],
+  ['-', 'out'],
+  ['0', 'reset'],
+];
+for (const [key, action] of expected) {
+  assert.deepEqual(dispatch(key), { prevented: true, stopped: true });
+}
+assert.deepEqual(
+  calls,
+  expected.map(([, action]) => ['desktop_zoom_shortcut', action]),
+);
 "#,
                 )
                 .arg(script)

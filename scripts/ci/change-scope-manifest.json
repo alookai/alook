@@ -971,10 +971,13 @@
     {
       "file": "scripts/ci/contracts/html-preview-csp-parity-contract.test.ts",
       "prefixes": [
-        "src/shared/src/lib/html-preview-csp.ts",
-        "src/shared/src/lib/html-attachment-preview.ts",
+        "src/shared/src/lib/",
+        "src/api/src/services/html-preview-token.ts",
+        "src/api/src/services/html-attachment-preview.ts",
         "src/daemon/src/cli/page-local-preview.ts",
-        "src/page-host/src/"
+        "src/desktop/src-tauri/src/",
+        "src/page-host/src/",
+        "src/web/public/_headers"
       ]
     },
     {
