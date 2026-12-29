@@ -780,6 +780,7 @@
   "community_messages_local_preview_confirm_desc": "Opens this local app in the side panel so you can view and annotate it.",
   "community_messages_local_preview_loading": "Loading local preview",
   "community_messages_local_preview_opening": "Opening local preview",
+  "community_messages_local_preview_unreachable": "Couldn't reach this local server.",
   "community_onboarding_no_agents_detected_failed_many": "Found {agents}, but they couldn't start. Check them in Terminal, then click Refresh.",
   "community_onboarding_no_agents_detected_failed_one": "Found {agent}, but it couldn't start. Check it in Terminal, then click Refresh.",
   "community_onboarding_no_agents_refresh": "Refresh",

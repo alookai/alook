@@ -138,11 +138,7 @@ export function LocalhostSidepanelPane({
           )}
           {confirmed && preview.status === "error" && (
             <div role="alert" className={`${CENTER_CLS} gap-2 p-4 text-sm text-muted-foreground`}>
-              <span>
-                {preview.errorKind === "limit"
-                  ? "Too many local preview panels open (max 4)."
-                  : "Couldn't reach this local server."}
-              </span>
+              <span>{m.community_messages_local_preview_unreachable()}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => setAttempt((p) => p + 1)}>
                   {m.common_action_retry()}
