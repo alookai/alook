@@ -66,6 +66,7 @@ import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
+import type { MessageChainRole } from "@/lib/community/messages/message-chain-fold"
 import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
@@ -267,6 +268,9 @@ function MessageHoverToolbar({
 type MessageProps = {
   m: RenderMsg
   bodyKey?: string
+  chainRole?: MessageChainRole
+  chainRailPaddingTop?: number
+  chainRailPaddingBottom?: number
   compact?: boolean
   pinned?: boolean
   readOnly?: boolean
@@ -324,7 +328,8 @@ function useMessageRowView({
   standaloneOverlay?: StandaloneMessageOverlayController
 }) {
   const {
-    m, bodyKey, compact, pinned, readOnly, scopeServerId, avatarSize = 40,
+    m, bodyKey, chainRole, chainRailPaddingTop, chainRailPaddingBottom,
+    compact, pinned, readOnly, scopeServerId, avatarSize = 40,
     hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
     onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onDelete, canModerateDelete, onRetry, onDismiss,
     onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId, highlighted, resolveUserName, onImageLoad,
@@ -475,6 +480,20 @@ function useMessageRowView({
       onContextMenu={interactions.onContextMenu}
       onContextMenuCapture={interactions.onContextMenuCapture}
     >
+      {chainRole ? (
+        <span
+          aria-hidden="true"
+          data-slot="message-chain-rail"
+          className="pointer-events-none absolute -z-10 w-0.5 bg-chain-rail"
+          style={{
+            left: 8 + Math.floor(avatarSize / 2) - 1,
+            top: chainRole === "step-first"
+              ? 4 + avatarSize + 4
+              : 4 - (chainRailPaddingTop ?? 4),
+            bottom: 4 - (chainRailPaddingBottom ?? 4),
+          }}
+        />
+      ) : null}
       <MessageCell
         message={m}
         authorName={authorName}

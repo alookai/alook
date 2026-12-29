@@ -11,6 +11,7 @@ import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { BotTask } from "@/lib/community/models/bot-task"
+import type { MessageChainRole } from "@/lib/community/messages/message-chain-fold"
 
 // A thin, memoized per-row wrapper between the virtualized list and `Message`.
 //
@@ -25,6 +26,9 @@ import type { BotTask } from "@/lib/community/models/bot-task"
 export interface MessageRowProps {
   m: RenderMsg
   bodyKey?: string
+  chainRole?: MessageChainRole
+  chainRailPaddingTop?: number
+  chainRailPaddingBottom?: number
   viewerUserId?: string
   onSubmitDecisionCard?: (messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>
   liveRespondedUserIds?: readonly string[]
@@ -69,7 +73,9 @@ export interface MessageRowProps {
 
 function MessageRowImpl(props: MessageRowProps) {
   const {
-    m, bodyKey, viewerUserId, onSubmitDecisionCard, liveRespondedUserIds, hoverCapable, pinned, highlighted, onOpenThread, onOpenProfile,
+    m, bodyKey, chainRole, chainRailPaddingTop, chainRailPaddingBottom,
+    viewerUserId, onSubmitDecisionCard, liveRespondedUserIds, hoverCapable, pinned, highlighted,
+    onOpenThread, onOpenProfile,
     onToggleReactionId, onReactId, onReplyId, onQuoteBlockId, mentionText, onInsertMentionText, onPinId, onMarkId, onCreateThreadId,
     onCopyId, onDeleteId, canModerateDelete, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment, onOpenPage, pageSourceMessageId,
     resolveUserName, onImageLoad,
@@ -122,6 +128,9 @@ function MessageRowImpl(props: MessageRowProps) {
       <Message
         m={m}
         bodyKey={bodyKey}
+        chainRole={chainRole}
+        chainRailPaddingTop={chainRailPaddingTop}
+        chainRailPaddingBottom={chainRailPaddingBottom}
         viewerUserId={viewerUserId}
         onSubmitDecisionCard={onSubmitDecisionCard}
         liveRespondedUserIds={liveRespondedUserIds}
