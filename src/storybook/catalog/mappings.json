@@ -1546,6 +1546,20 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/machines/mobile-sign-in-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--modal-four-states",
+        "region": "All 4 mobile sign-in dialog states (waiting QR + code, desktop confirm, success, expired)"
+      },
+      {
+        "story": "web-business-mobile-sign-in-handoff--modal-dialog-live",
+        "region": "Live portaled MobileSignInDialog waiting state"
+      }
+    ],
+    "reason": "The authored stories mount the real MobileSignInDialog and MobileSignInDialogBody with deterministic preview states."
+  },
   "src/web/src/components/community/machines/pair-machine-sheet.tsx": {
     "kind": "composition",
     "examples": [
@@ -5043,6 +5057,26 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/(auth)/sign-in/mobile/mobile-sign-in-client.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--sign-in-six-digit-and-notice",
+        "region": "Already-signed-in fail-closed notice and mobile QR trampoline cards"
+      }
+    ],
+    "reason": "The authored story mounts the real /sign-in/mobile trampoline and already-signed-in fail-closed notice."
+  },
+  "src/web/src/app/(auth)/sign-in/mobile/page.tsx": {
+    "kind": "environment",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--sign-in-six-digit-and-notice",
+        "region": "Static-export /sign-in/mobile page wrapper delegating to MobileSignInClient"
+      }
+    ],
+    "reason": "Next.js Suspense route wrapper rendering MobileSignInClient."
+  },
   "src/web/src/app/(auth)/sign-in/page.tsx": {
     "kind": "environment",
     "examples": [
@@ -5092,6 +5126,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/(auth)/sign-in/sign-in-mobile-code.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-mobile-sign-in-handoff--sign-in-six-digit-and-notice",
+        "region": "Lazy /sign-in 6-digit code fallback pane"
+      }
+    ],
+    "reason": "The authored story mounts SignInMobileCode directly inside a sign-in card frame."
   },
   "src/web/src/app/(auth)/sign-in/sign-in-mobile-typewriter.tsx": {
     "kind": "composition",

@@ -1,0 +1,238 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+import {
+  claimMobileHandoff, consumeMobileHandoffFragment, createMobileHandoff, createMobileHandoffPkce,
+  decideMobileHandoff, exchangeMobileHandoff, getMobileHandoffStatus, type MobileHandoffApiErrorCode,
+} from "@/lib/mobile-handoff-client"
+
+const POLL_MS = 1500
+const TICK_MS = 1000
+const APPROVED = new Set(["approved", "exchanging", "consumed"])
+const REJECTED = new Set(["rejected", "cancelled", "replaced", "failed"])
+
+export type DesktopHandoffState =
+  | { phase: "loading" }
+  | { phase: "waiting"; sessionId: string; qrUrl: string; code: string; expiresAt: number; remainingSec: number }
+  | {
+      phase: "confirm"; sessionId: string; deviceHint: string
+      expiresAt: number; remainingSec: number; approving: boolean
+    }
+  | { phase: "approved" }
+  | { phase: "terminal"; reason: "expired" | "rejected" | "error"; code?: MobileHandoffApiErrorCode }
+
+export type MobileClaimState =
+  | { phase: "idle"; error?: "invalid_code" | "rate_limited" | "generic" }
+  | { phase: "submitting" }
+  | { phase: "waiting"; claimId: string; claimVerifier: string; expiresAt: number }
+  | { phase: "authenticated"; redirectPath: string }
+  | { phase: "terminal"; reason: "expired" | "rejected" | "error"; code?: MobileHandoffApiErrorCode }
+
+const remainingSeconds = (expiresAt: number) => Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
+
+function startSerializedPoll(signal: AbortSignal, step: () => Promise<boolean>): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let inFlight = false
+  let stopped = false
+  const schedule = () => {
+    if (stopped || signal.aborted) return
+    timer = setTimeout(() => {
+      if (stopped || signal.aborted || inFlight) return
+      inFlight = true
+      void step()
+        .then((keepGoing) => { if (!keepGoing) stopped = true })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false
+          if (!stopped && !signal.aborted) schedule()
+        })
+    }, POLL_MS)
+  }
+  schedule()
+  return () => {
+    stopped = true
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
+export function useDesktopMobileSignIn(open: boolean, previewState?: DesktopHandoffState) {
+  const [runNonce, setRunNonce] = useState(0)
+  const [entry, setEntry] = useState<{ key: string; state: DesktopHandoffState } | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+  const runKey = `${open ? 1 : 0}:${runNonce}`
+  const state: DesktopHandoffState =
+    previewState ?? (open && entry?.key === runKey ? entry.state : { phase: "loading" })
+
+  const updateCurrent = useCallback((updater: (cur: DesktopHandoffState) => DesktopHandoffState) => {
+    setEntry((prev) => {
+      const cur = prev?.key === runKey ? prev.state : { phase: "loading" as const }
+      const next = updater(cur)
+      return prev?.key === runKey && next === cur ? prev : { key: runKey, state: next }
+    })
+  }, [runKey])
+
+  const refresh = useCallback(() => { if (!previewState) setRunNonce((n) => n + 1) }, [previewState])
+  useEffect(() => {
+    if (previewState || !open) {
+      abortRef.current?.abort()
+      abortRef.current = null
+      return
+    }
+    const controller = new AbortController()
+    abortRef.current = controller
+    void createMobileHandoff(controller.signal).then((res) => {
+      if (controller.signal.aborted) return
+      setEntry({
+        key: runKey,
+        state: res.ok
+          ? { phase: "waiting", ...res.data, remainingSec: remainingSeconds(res.data.expiresAt) }
+          : { phase: "terminal", reason: "error", code: res.code },
+      })
+    }).catch(() => {})
+    return () => { controller.abort() }
+  }, [open, runKey, previewState])
+  const active = !previewState && open && (state.phase === "waiting" || state.phase === "confirm")
+  const activeSessionId = active ? state.sessionId : null
+  const activeExpiresAt = active ? state.expiresAt : null
+  useEffect(() => {
+    if (!activeSessionId || activeExpiresAt === null) return
+    const controller = new AbortController()
+    const tick = setInterval(() => {
+      const next = remainingSeconds(activeExpiresAt)
+      updateCurrent((cur) => {
+        if (cur.phase !== "waiting" && cur.phase !== "confirm") return cur
+        if (next <= 0) return { phase: "terminal", reason: "expired" }
+        return cur.remainingSec === next ? cur : { ...cur, remainingSec: next }
+      })
+    }, TICK_MS)
+    const stopPoll = startSerializedPoll(controller.signal, async () => {
+      const res = await getMobileHandoffStatus(activeSessionId, controller.signal)
+      if (controller.signal.aborted) return false
+      if (!res.ok) return true
+      const { status, deviceHint, expiresAt, confirmExpiresAt } = res.data
+      if (status === "scanned") {
+        const deadline = confirmExpiresAt ?? expiresAt
+        updateCurrent((cur) => (cur.phase === "confirm" && cur.sessionId === activeSessionId ? cur : {
+          phase: "confirm", sessionId: activeSessionId, deviceHint: deviceHint || "Mobile device",
+          expiresAt: deadline, remainingSec: remainingSeconds(deadline), approving: false,
+        }))
+        return true
+      }
+      if (APPROVED.has(status)) updateCurrent(() => ({ phase: "approved" }))
+      else if (status === "expired") updateCurrent(() => ({ phase: "terminal", reason: "expired" }))
+      else if (REJECTED.has(status)) updateCurrent(() => ({ phase: "terminal", reason: "rejected" }))
+      else return true
+      return false
+    })
+    return () => {
+      controller.abort()
+      clearInterval(tick)
+      stopPoll()
+    }
+  }, [activeSessionId, activeExpiresAt, updateCurrent])
+  const confirmSessionId = !previewState && state.phase === "confirm" ? state.sessionId : null
+  const decide = useCallback(async (action: "approve" | "reject") => {
+    if (!confirmSessionId) return
+    if (action === "approve") updateCurrent((cur) => (cur.phase === "confirm" ? { ...cur, approving: true } : cur))
+    try {
+      const res = await decideMobileHandoff(confirmSessionId, action, abortRef.current?.signal)
+      updateCurrent(() => !res.ok
+        ? { phase: "terminal", reason: res.code === "invalid_state" ? "expired" : "error", code: res.code }
+        : res.data.status === "approved" ? { phase: "approved" } : { phase: "terminal", reason: "rejected" })
+    } catch { /* Aborted by dialog close or unmount. */ }
+  }, [confirmSessionId, updateCurrent])
+  return { state, refresh, approve: () => { void decide("approve") }, reject: () => { void decide("reject") } }
+}
+
+export function useMobileCodeSignIn({ onAuthenticated, previewState }: {
+  onAuthenticated?: (redirectPath: string) => void; previewState?: MobileClaimState
+} = {}) {
+  const [state, setState] = useState<MobileClaimState>(previewState ?? { phase: "idle" })
+  const onAuthRef = useRef(onAuthenticated)
+  useEffect(() => { onAuthRef.current = onAuthenticated }, [onAuthenticated])
+  const claim = useCallback(async (input: { code: string } | { qrToken: string }) => {
+    if (previewState) return
+    setState({ phase: "submitting" })
+    try {
+      const { verifier, challenge } = await createMobileHandoffPkce()
+      const res = await claimMobileHandoff("code" in input
+        ? { code: input.code, claimChallenge: challenge }
+        : { qrToken: input.qrToken, claimChallenge: challenge })
+      if (!res.ok) {
+        const codeErr = res.code === "rate_limited"
+          ? "rate_limited" : res.code === "invalid_or_expired" ? "invalid_code" : "generic"
+        setState("code" in input
+          ? { phase: "idle", error: codeErr }
+          : { phase: "terminal", reason: res.code === "invalid_or_expired" ? "expired" : "error", code: res.code })
+        return
+      }
+      setState({ phase: "waiting", claimId: res.data.claimId, claimVerifier: verifier, expiresAt: res.data.expiresAt })
+    } catch {
+      setState({ phase: "idle", error: "generic" })
+    }
+  }, [previewState])
+  const waiting = !previewState && state.phase === "waiting" ? state : null
+  useEffect(() => {
+    if (!waiting) return
+    const controller = new AbortController()
+    const stopPoll = startSerializedPoll(controller.signal, async () => {
+      if (Date.now() >= waiting.expiresAt) {
+        setState({ phase: "terminal", reason: "expired" })
+        return false
+      }
+      const res = await exchangeMobileHandoff(waiting.claimId, waiting.claimVerifier, controller.signal)
+      if (controller.signal.aborted) return false
+      if (!res.ok) {
+        setState({ phase: "terminal", reason: "error", code: res.code })
+        return false
+      }
+      if (res.data.status === "authenticated") {
+        setState({ phase: "authenticated", redirectPath: res.data.redirectPath })
+        onAuthRef.current?.(res.data.redirectPath)
+        return false
+      }
+      if (res.data.status === "expired" || res.data.status === "rejected") {
+        setState({ phase: "terminal", reason: res.data.status })
+        return false
+      }
+      return true
+    })
+    return () => {
+      controller.abort()
+      stopPoll()
+    }
+  }, [waiting])
+  return {
+    state: previewState ?? state,
+    submitCode: (code: string) => { void claim({ code }) },
+    submitQrToken: (qrToken: string) => { void claim({ qrToken }) },
+    reset: useCallback(() => { if (!previewState) setState({ phase: "idle" }) }, [previewState]),
+  }
+}
+
+type FragmentSnapshot = { checked: boolean; token: string | null }
+const SERVER_FRAGMENT: FragmentSnapshot = { checked: false, token: null }
+
+export function useMobileHandoffFragmentToken(overrideToken?: string | null): FragmentSnapshot {
+  const [store] = useState(() => {
+    let snap = SERVER_FRAGMENT
+    const subs = new Set<() => void>()
+    return {
+      subscribe: (fn: () => void) => {
+        subs.add(fn)
+        return () => {
+          subs.delete(fn)
+        }
+      },
+      get: () => snap,
+      capture: () => {
+        if (snap.checked) return
+        snap = { checked: true, token: consumeMobileHandoffFragment() }
+        subs.forEach((fn) => fn())
+      },
+    }
+  })
+  const snap = useSyncExternalStore(store.subscribe, store.get, () => SERVER_FRAGMENT)
+  useEffect(() => { if (overrideToken === undefined) store.capture() }, [overrideToken, store])
+  return overrideToken !== undefined ? { checked: true, token: overrideToken } : snap
+}

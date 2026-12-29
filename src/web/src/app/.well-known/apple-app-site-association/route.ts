@@ -2,14 +2,18 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-static";
 
-// Replace TEAM_ID with your Apple Developer Team ID after enrollment
 const APPLE_APP_SITE_ASSOCIATION = {
   applinks: {
     apps: [],
     details: [
       {
-        appIDs: ["TEAM_ID.ai.alook.app"],
-        paths: ["*"],
+        appID: "5RF24VHDQB.ai.alook.ios",
+        components: [
+          {
+            "/": "/sign-in/mobile",
+            comment: "Desktop-to-mobile QR sign-in handoff",
+          },
+        ],
       },
     ],
   },
