@@ -9,6 +9,13 @@ import type {
   AlookStateUnreadEntry,
 } from "./state"
 import type { AlookStreamMessage } from "./stream"
+import {
+  isDirectProfileSurface, isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike, mapDictEntries,
+  maskMemberToHuman, maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted, maskResourceProfileToHuman,
+  patchResourceProfile, patchUserSurfaces, resolveChannelServerId, setKey, syncUserOnlineAndActivity,
+} from "./state-reducer-surfaces"
+
+export { maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted }
 
 type Dict<T> = Readonly<Record<string, T>>
 type Ev<K extends CommunityWsEvent["type"]> = Extract<CommunityWsEvent, { type: K }>
@@ -31,19 +38,10 @@ export const filterKeys = <T>(m: Dict<T>, valid: Dict<unknown>): Record<string, 
   Object.fromEntries(Object.entries(m).filter(([k]) => k in valid))
 export const sortChIds = (ids: readonly string[], ch: Dict<CommunityChannelResource>): string[] =>
   [...new Set(ids)].sort((a, b) => (ch[a]?.position ?? 0) - (ch[b]?.position ?? 0) || a.localeCompare(b))
-const setKey = <T>(m: Dict<T>, k: string, v: T): Record<string, T> => ({ ...m, [k]: v })
 const omitKey = <T>(m: Dict<T>, k: string) => Object.fromEntries(Object.entries(m).filter(([key]) => key !== k))
 const omitKeys = <T>(m: Dict<T>, removed: ReadonlySet<string>): Record<string, T> =>
   Object.fromEntries(Object.entries(m).filter(([key]) => !removed.has(key)))
 const patchKey = <T>(m: Dict<T>, k: string, p: Partial<T>) => (m[k] ? { ...m, [k]: { ...m[k]!, ...p } } : null)
-const mapDictEntries = <T>(m: Dict<T>, fn: (v: T, k: string) => T | null): Record<string, T> | null => {
-  let next: Record<string, T> | null = null
-  for (const [k, v] of Object.entries(m)) {
-    const updated = fn(v, k)
-    if (updated !== null) (next ??= { ...m })[k] = updated
-  }
-  return next
-}
 const bySeq = (a: CommunityMessageResource, b: CommunityMessageResource) => a.seq - b.seq || a.id.localeCompare(b.id)
 const removeBy = <T>(xs: readonly T[], p: (x: T) => boolean) => (xs.some(p) ? xs.filter((x) => !p(x)) : null)
 const replaceBy = <T>(xs: readonly T[], p: (x: T) => boolean, fn: (x: T) => T) =>
@@ -256,58 +254,6 @@ const patchBotIfChanged = (
   return patchKey(bots, botId, patch) ?? bots
 }
 
-const isMemberBotLike = (m: AlookStateServerMember): boolean =>
-  m.kind === "bot" || m.isBot === true || Boolean(m.ownerUserId) || Boolean(m.addRestrictedReason)
-
-const isProfileBotLike = (p: CommunityResourceProfile): boolean =>
-  p.kind === "bot" || Boolean(p.ownerUserId) || p.ownedByViewer === true || Boolean(p.botRuntime)
-
-const maskMemberToHuman = (m: AlookStateServerMember): AlookStateServerMember => {
-  const { isBot: _isBot, ownerUserId: _owner, addRestrictedReason: _restricted, ...rest } = m
-  return { ...rest, kind: "human", statusEmoji: null, statusText: null }
-}
-
-const maskResourceProfileToHuman = (p: CommunityResourceProfile): CommunityResourceProfile => ({
-  ...p,
-  aboutMe: "",
-  kind: "human",
-  ownerUserId: null,
-  ownerHandle: null,
-  ownedByViewer: false,
-  botRuntime: null,
-  statusEmoji: null,
-  statusText: null,
-})
-
-const patchResourceProfile = (
-  p: CommunityResourceProfile,
-  ev: Ev<"community:profile.update">,
-  options: { preserveOwnBot: boolean; allowBotPromotion: boolean },
-): CommunityResourceProfile => {
-  const publicFields = { name: ev.name, discriminator: ev.discriminator, bannerColor: ev.bannerColor }
-  if (ev.kind === "human") {
-    if (options.preserveOwnBot) return { ...p, ...publicFields, aboutMe: ev.aboutMe }
-    return isProfileBotLike(p)
-      ? { ...maskResourceProfileToHuman(p), ...publicFields, aboutMe: ev.aboutMe }
-      : { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "human" }
-  }
-  if (!options.allowBotPromotion && !isProfileBotLike(p)) {
-    return { ...p, ...publicFields }
-  }
-  return { ...p, ...publicFields, aboutMe: ev.aboutMe, kind: "bot", ownerUserId: ev.ownerUserId }
-}
-
-const resolveChannelServerId = (s: AlookStateSnapshot, chId: string): string | null | undefined => {
-  if (chId in s.channels) return s.channels[chId]!.serverId
-  if (s.dms.some((d) => d.id === chId)) return null
-  for (const [parentId, loaded] of Object.entries(s.messagesByChannel)) {
-    if (parentId === chId || !loaded.messages.some((m) => m.thread?.id === chId)) continue
-    if (parentId in s.channels) return s.channels[parentId]!.serverId
-    if (s.dms.some((d) => d.id === parentId)) return null
-  }
-  return undefined
-}
-
 const updatePresenceForUser = (
   s: AlookStateSnapshot,
   presence: AlookStateSnapshot["presence"],
@@ -319,8 +265,8 @@ const updatePresenceForUser = (
   let changed = !same(presence.onlineUserIds, onlineUserIds)
   for (const sid of Object.keys(s.servers)) {
     const prev = byServer[sid] ?? []
-    const rel = s.membersByServer[sid]?.some((m) => m.userId === userId)
-      ?? (userId === s.me?.id || (!online && prev.includes(userId)))
+    const rel = (!online && prev.includes(userId))
+      || (s.membersByServer[sid]?.some((m) => m.userId === userId) ?? userId === s.me?.id)
     const next = rel ? toggle(prev, userId, online) : prev
     if (rel && !same(prev, next)) {
       byServer[sid] = next
@@ -356,9 +302,11 @@ const applyBotRuntimeEntries = (
   let bots: Dict<AlookStateBot> = s.bots
   let presence = s.presence
   let needsRefresh = false
+  const surfaceUpdates = new Map<string, { online: boolean; clearActivity: boolean }>()
   if (removedSet.size > 0) {
     needsRefresh = true
     for (const botId of removedSet) {
+      surfaceUpdates.set(botId, { online: false, clearActivity: true })
       const existing = bots[botId]
       if (!existing) continue
       bots = patchBotIfChanged(bots, botId, {
@@ -374,6 +322,7 @@ const applyBotRuntimeEntries = (
     const online = entry.online && entry.state !== "offline"
     const suppressActivity = !online
       || (entry.state === "idle" && !entry.clones.some((c) => c.status === "working"))
+    surfaceUpdates.set(entry.botId, { online, clearActivity: suppressActivity })
     const existing = bots[entry.botId]
     if (!existing) {
       needsRefresh = true
@@ -389,6 +338,7 @@ const applyBotRuntimeEntries = (
   if (options.snapshot) {
     for (const [botId, existing] of Object.entries(bots)) {
       if (seenIds.has(botId)) continue
+      surfaceUpdates.set(botId, { online: false, clearActivity: true })
       bots = patchBotIfChanged(bots, botId, {
         presence: "offline",
         ...clearStaleBotActivityPatch(existing),
@@ -396,8 +346,54 @@ const applyBotRuntimeEntries = (
       presence = updatePresenceForUser(s, presence, botId, false)
     }
   }
-  const nextState = bots !== s.bots || presence !== s.presence ? { ...s, bots, presence } : s
+  let nextState = bots !== s.bots || presence !== s.presence ? { ...s, bots, presence } : s
+  for (const [botId, upd] of surfaceUpdates) {
+    nextState = syncUserOnlineAndActivity(nextState, botId, upd.online, upd.clearActivity)
+  }
   return needsRefresh ? { state: nextState, refresh: "bots" } : nextState
+}
+
+const removeFriendAndMask = (
+  s: AlookStateSnapshot,
+  match: (f: { id: string; userId: string }) => boolean,
+  userId?: string,
+): HandlerResult => {
+  const targetUserId = userId
+    ?? s.friends.accepted.find(match)?.userId
+    ?? s.friends.pending.find(match)?.userId
+  const accepted = removeBy(s.friends.accepted, match)
+  const pending = removeBy(s.friends.pending, match)
+  const base = accepted || pending
+    ? {
+        ...s,
+        friends: {
+          ...s.friends,
+          accepted: accepted ?? s.friends.accepted,
+          pending: pending ?? s.friends.pending,
+        },
+      }
+    : s
+  return {
+    state: targetUserId ? maskNonServerBotsForUsers(base, [targetUserId]) : base,
+    refresh: "friends",
+  }
+}
+
+const resolveSnapshotStatus = <T extends { statusEmoji?: string | null; statusText?: string | null }>(
+  cur: T,
+  canShowBot: boolean,
+  statusEntry: { statusEmoji: string | null; statusText: string | null } | undefined,
+  clearWhenMissing: boolean,
+): { statusEmoji: T["statusEmoji"]; statusText: T["statusText"] } => {
+  if (statusEntry) {
+    return canShowBot
+      ? { statusEmoji: statusEntry.statusEmoji, statusText: statusEntry.statusText }
+      : { statusEmoji: cur.statusEmoji, statusText: cur.statusText }
+  }
+  if (clearWhenMissing && isBotActivityActive(cur.statusEmoji, cur.statusText)) {
+    return { statusEmoji: null, statusText: null }
+  }
+  return { statusEmoji: cur.statusEmoji, statusText: cur.statusText }
 }
 
 const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>> = {
@@ -407,8 +403,6 @@ const REFRESH_HINTS: Partial<Record<CommunityWsEvent["type"], StateRefreshHint>>
   "community:category.reorder": "servers", "community:schedule.changed": "schedules",
   "community:friend.request": "friends", "community:friend.accept": "friends",
   "community:friend.reject": "friends",
-  "community:friend.remove": "friends",
-  "community:friend.block": "friends",
   "community:friend.unblock": "friends",
 }
 const MSG_UPDATE_KEYS = ["approval", "botCreation", "serverSetup", "botTrigger"] as const
@@ -550,9 +544,21 @@ const HANDLERS: Handlers = {
     return setList(s, "membersByServer", ev.serverId, (l) =>
       l.some((m) => m.userId === ev.member.userId) ? null : [...l, joined])
   },
-  "community:member.leave": (s, ev) => ev.userId === s.me?.id
-    ? evictServer(s, ev.serverId)
-    : setList(s, "membersByServer", ev.serverId, (l) => removeBy(l, (m) => m.userId === ev.userId)),
+  "community:member.leave": (s, ev) => {
+    if (ev.userId === s.me?.id) return evictServer(s, ev.serverId)
+    const next = setList(s, "membersByServer", ev.serverId, (l) => removeBy(l, (m) => m.userId === ev.userId))
+    const prevPres = next.presence.byServer[ev.serverId]
+    if (!prevPres || !prevPres.includes(ev.userId)) return next
+    return {
+      ...next,
+      presence: {
+        ...next.presence,
+        byServer: setKey(next.presence.byServer, ev.serverId, prevPres.filter((id) => id !== ev.userId)),
+      },
+    }
+  },
+  "community:friend.remove": (s, ev) => removeFriendAndMask(s, (f) => f.id === ev.friendshipId),
+  "community:friend.block": (s, ev) => removeFriendAndMask(s, (f) => f.userId === ev.userId, ev.userId),
   "community:member.update": (s, ev) => {
     if (Object.keys(ev.changes).length === 0 && ev.userId) {
       const uid = ev.userId
@@ -591,7 +597,8 @@ const HANDLERS: Handlers = {
           ...(!ev.online ? clearStaleBotActivityPatch(prevBot) : {}),
         })
       : s.bots
-    return presence !== s.presence || bots !== s.bots ? { ...s, bots, presence } : s
+    const base = presence !== s.presence || bots !== s.bots ? { ...s, bots, presence } : s
+    return syncUserOnlineAndActivity(base, ev.userId, ev.online, !ev.online)
   },
   "community:presence.snapshot": (s, ev) => {
     const online = new Set(s.presence.onlineUserIds)
@@ -610,6 +617,7 @@ const HANDLERS: Handlers = {
       ...scopeSet,
       ...ev.onlineUserIds,
       ...(ev.botStatuses?.map((e) => e.userId) ?? []),
+      ...(ev.serverId ? (s.membersByServer[ev.serverId]?.map((m) => m.userId) ?? []) : []),
     ])
     for (const uid of covered) {
       const existing = bots[uid]
@@ -626,34 +634,92 @@ const HANDLERS: Handlers = {
         ...statusPatch,
       })
     }
-    return { ...s, bots, presence: { onlineUserIds: [...online], byServer } }
+    let next: AlookStateSnapshot = { ...s, bots, presence: { onlineUserIds: [...online], byServer } }
+    const isDirectScope = ev.scope === "direct" && !ev.serverId
+    for (const uid of covered) {
+      const isOnline = onlineInSnapshot.has(uid)
+      const hasPresenceAuthority = scopeSet.has(uid) || isOnline
+      const statusEntry = statusById?.get(uid)
+      next = patchUserSurfaces(next, uid, {
+        member: (m, sid) => {
+          const inServerScope = ev.serverId === sid
+          const nextStatus = inServerScope || hasPresenceAuthority
+            ? (isOnline ? "online" : "offline")
+            : m.status
+          const clearWhenMissing = (!isOnline && (inServerScope || hasPresenceAuthority))
+            || (statusById !== null && (inServerScope || (!ev.serverId && !isDirectScope)))
+          const { statusEmoji, statusText } = resolveSnapshotStatus(
+            m,
+            isOwnBotMember(next, m) || isMemberBotLike(m),
+            statusEntry,
+            clearWhenMissing,
+          )
+          if (m.status === nextStatus && m.statusEmoji === statusEmoji && m.statusText === statusText) return null
+          return { ...m, status: nextStatus, statusEmoji, statusText }
+        },
+        profile: (p, ctx) => {
+          const inProfileScope = ev.serverId
+            ? ctx.surface === "channel" && resolveChannelServerId(next, ctx.channelId!) === ev.serverId
+            : isDirectScope ? isDirectProfileSurface(next, ctx) : true
+          const clearWhenMissing = (!isOnline && (hasPresenceAuthority || inProfileScope))
+            || (statusById !== null && inProfileScope)
+          const { statusEmoji, statusText } = resolveSnapshotStatus(
+            p,
+            isOwnBotProfile(next, p) || isProfileBotLike(p),
+            statusEntry,
+            clearWhenMissing,
+          )
+          if (p.statusEmoji === statusEmoji && p.statusText === statusText) return null
+          return { ...p, statusEmoji, statusText }
+        },
+      })
+    }
+    return next
   },
   "community:status.update": (s, ev) => {
     const p = { statusEmoji: ev.statusEmoji, statusText: ev.statusText }
-    return patchUser(s, ev.userId, p, p)
+    const base = patchUser(s, ev.userId, p, p)
+    const hasNonNullStatus = ev.statusEmoji !== null || ev.statusText !== null
+    const blockedByHideMyBots = (ev.isBot === true && hasNonNullStatus)
+      || isBotActivityActive(ev.statusEmoji, ev.statusText)
+    return patchUserSurfaces(base, ev.userId, {
+      member: (m) => {
+        if (blockedByHideMyBots && !isOwnBotMember(base, m) && !isMemberBotLike(m)) return null
+        if (m.statusEmoji === ev.statusEmoji && m.statusText === ev.statusText) return null
+        return { ...m, ...p }
+      },
+      profile: (prof) => {
+        if (blockedByHideMyBots && !isOwnBotProfile(base, prof) && !isProfileBotLike(prof)) return null
+        if (prof.statusEmoji === ev.statusEmoji && prof.statusText === ev.statusText) return null
+        return { ...prof, ...p }
+      },
+    })
   },
-  "community:identity.update": (s, ev) => patchUser(
-    s, ev.userId, { avatar: ev.avatar, avatarVersion: ev.avatarVersion },
-    { image: ev.avatar, avatarVersion: ev.avatarVersion },
-  ),
+  "community:identity.update": (s, ev) => {
+    const base = patchUser(
+      s, ev.userId, { avatar: ev.avatar, avatarVersion: ev.avatarVersion },
+      { image: ev.avatar, avatarVersion: ev.avatarVersion },
+    )
+    const patchAvatar = <T extends { avatar: string | null; avatarVersion: number }>(item: T): T | null =>
+      item.avatar === ev.avatar && item.avatarVersion === ev.avatarVersion
+        ? null
+        : { ...item, avatar: ev.avatar, avatarVersion: ev.avatarVersion }
+    return patchUserSurfaces(base, ev.userId, { member: patchAvatar, profile: patchAvatar })
+  },
   "community:profile.update": (s, ev) => {
     const isOwnBot = ev.userId in s.bots || Boolean(s.me && ev.ownerUserId === s.me.id)
     const isAcceptedFriend = s.friends.accepted.some((f) => f.userId === ev.userId)
-    const isOwnBotProfile = (p: CommunityResourceProfile) =>
-      isOwnBot || p.ownedByViewer === true || Boolean(s.me && p.ownerUserId === s.me.id)
-    const isOwnBotMember = (m: AlookStateServerMember) =>
-      isOwnBot || Boolean(s.me && m.ownerUserId === s.me.id)
     const patchProfile = (p: CommunityResourceProfile, allowBotPromotion: boolean) =>
-      patchResourceProfile(p, ev, { preserveOwnBot: isOwnBotProfile(p), allowBotPromotion })
+      patchResourceProfile(p, ev, { preserveOwnBot: isOwnBot || isOwnBotProfile(s, p), allowBotPromotion })
     const base = patchUser(
       s, ev.userId,
       { name: ev.name, discriminator: ev.discriminator, aboutMe: ev.aboutMe, bannerColor: ev.bannerColor },
       { name: ev.name, discriminator: ev.discriminator },
     )
-    const nextMembersByServer = mapDictEntries(s.membersByServer, (list) =>
-      replaceBy(list, (m) => m.userId === ev.userId, (m) => {
+    return patchUserSurfaces(base, ev.userId, {
+      member: (m) => {
         if (ev.kind === "human") {
-          if (isOwnBotMember(m)) return { ...m, name: ev.name, discriminator: ev.discriminator }
+          if (isOwnBot || isOwnBotMember(base, m)) return { ...m, name: ev.name, discriminator: ev.discriminator }
           return isMemberBotLike(m)
             ? { ...maskMemberToHuman(m), name: ev.name, discriminator: ev.discriminator }
             : { ...m, name: ev.name, discriminator: ev.discriminator, kind: "human" }
@@ -668,44 +734,15 @@ const HANDLERS: Handlers = {
           kind: "bot",
           ...(s.me && ev.ownerUserId === s.me.id ? { isBot: true as const, ownerUserId: ev.ownerUserId } : {}),
         }
-      }))
-    const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
-      const existing = ch.profiles[ev.userId]
-      if (!existing) return null
-      const allowBotPromotion = isOwnBot || (isAcceptedFriend && resolveChannelServerId(s, chId) === null)
-      return { ...ch, profiles: setKey(ch.profiles, ev.userId, patchProfile(existing, allowBotPromotion)) }
-    })
-    const existingFriend = s.friends.profiles[ev.userId]
-    const nextFriends = existingFriend
-      ? {
-          ...s.friends,
-          profiles: setKey(s.friends.profiles, ev.userId, patchProfile(existingFriend, isOwnBot || isAcceptedFriend)),
+      },
+      profile: (p, ctx) => {
+        if (ctx.surface === "channel") {
+          const isDmSurface = resolveChannelServerId(base, ctx.channelId!) === null
+          return patchProfile(p, isOwnBot || (isDmSurface && isAcceptedFriend))
         }
-      : null
-    let dmsChanged = false
-    const nextDms = s.dms.map((dm) => {
-      if ("kind" in dm) {
-        const previews = replaceBy(
-          dm.memberPreviews,
-          (p) => p.id === ev.userId,
-          (p) => patchProfile(p, isOwnBot || isAcceptedFriend),
-        )
-        if (!previews) return dm
-        dmsChanged = true
-        return { ...dm, memberPreviews: previews }
-      }
-      if (dm.profile.id !== ev.userId) return dm
-      dmsChanged = true
-      return { ...dm, profile: patchProfile(dm.profile, isOwnBot || isAcceptedFriend) }
+        return patchProfile(p, isOwnBot || isAcceptedFriend)
+      },
     })
-    if (base === s && !nextMembersByServer && !nextMessagesByChannel && !nextFriends && !dmsChanged) return s
-    return {
-      ...base,
-      ...(nextMembersByServer ? { membersByServer: nextMembersByServer } : {}),
-      ...(nextMessagesByChannel ? { messagesByChannel: nextMessagesByChannel } : {}),
-      ...(nextFriends ? { friends: nextFriends } : {}),
-      ...(dmsChanged ? { dms: nextDms } : {}),
-    }
   },
   "community:machine.created": (s, ev) => {
     const existing = s.machines[ev.machine.id]

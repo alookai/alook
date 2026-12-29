@@ -11,12 +11,34 @@ import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conver
 import { communityRowData } from "@/lib/community-db/write"
 import { profileSchema } from "@/lib/community-db/schema"
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), list: vi.fn(), positionEntry: null as object | null, failed: true, breakpoint: "mobile", identity: true, identityName: "Peer", identityError: false, identitySettled: false, blocked: false, windowBlocked: false, dmsLoading: false, messagesLoading: false, canRead: true, initialDisplayReady: true }))
+const mocks = vi.hoisted(() => ({
+  api: vi.fn(),
+  list: vi.fn(),
+  positionEntry: null as object | null,
+  failed: true,
+  breakpoint: "mobile",
+  identity: true,
+  identityName: "Peer",
+  identityError: false,
+  identitySettled: false,
+  friend: false,
+  blocked: false,
+  windowBlocked: false,
+  dmsLoading: false,
+  messagesLoading: false,
+  canRead: true,
+  initialDisplayReady: true,
+}))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/contexts/community/current-user", () => ({ useCurrentUser: () => ({ id: "u_me", name: "Me", avatar: "M" }) }))
 vi.mock("@/hooks/community/use-dms", () => ({ useDms: () => ({ dms: mocks.identity ? ["dm_1", "dm_2"].map(id => ({ id, userId: "peer", name: mocks.identityName, avatar: "P" })) : [], isLoading: mocks.dmsLoading, isFetching: mocks.dmsLoading, isError: mocks.identityError, isSuccess: mocks.identitySettled, refetch: vi.fn() }) }))
-vi.mock("@/hooks/community/use-friends", () => ({ useFriends: () => ({ friends: [], blocked: mocks.blocked ? [{ id: "peer", userId: "peer" }] : [] }) }))
+vi.mock("@/hooks/community/use-friends", () => ({
+  useFriends: () => ({
+    friends: mocks.friend ? [{ id: "peer", userId: "peer", name: "Peer" }] : [],
+    blocked: mocks.blocked ? [{ id: "peer", userId: "peer", name: "Peer" }] : [],
+  }),
+}))
 vi.mock("@/hooks/community/use-messages", () => ({ useDmMessages: () => ({ messages: mocks.failed ? [{ id: "failed", clientNonce: "retry_nonce", authorId: "u_me", type: "chat", content: "retry" }] : [], positionEntry: mocks.positionEntry, initialDisplayReady: mocks.initialDisplayReady, readSnapshotFetching: mocks.windowBlocked, positionDataState: mocks.windowBlocked ? "pending" : "ready", isLoading: mocks.messagesLoading, isPending: mocks.messagesLoading, isError: false, latestSeq: 0, navigationBlocked: mocks.windowBlocked }) }))
 vi.mock("@/hooks/community/use-channel-metadata", () => ({ useChannelMetadata: () => ({ canRead: mocks.canRead, status: mocks.canRead ? "readable" : "pending", denied: false, revoked: false }) }))
 vi.mock("@/hooks/community/use-channel-following-bots", async importOriginal => ({
@@ -40,7 +62,11 @@ vi.mock("@/hooks/community/use-community-ws", () => ({ communityWsSubscribe: vi.
 vi.mock("@/hooks/community/mutations", async importOriginal => ({ ...await importOriginal<typeof import("@/hooks/community/mutations")>(), useAddReactionApi: () => vi.fn(), useToggleReactionApi: () => vi.fn(), useToggleMark: () => vi.fn(), useSetChannelNotif: () => ({ mutate: vi.fn() }) }))
 vi.mock("./dm-header", () => ({
   DmHeaderSkeleton: () => React.createElement("header", { "data-testid": "pending-peer" }),
-  DmHeader: ({ onBack, dm, titleState = "ready" }: { onBack?: () => void; dm: { name: string }; titleState?: "ready" | "pending" | "unavailable" }) => React.createElement("header", null,
+  DmHeader: ({ onBack, dm, titleState = "ready" }: {
+    onBack?: () => void
+    dm: { name: string; peerKind?: string }
+    titleState?: "ready" | "pending" | "unavailable"
+  }) => React.createElement("header", { "data-peer-kind": dm.peerKind ?? "" },
     titleState === "ready" ? React.createElement("span", { "data-testid": "resolved-peer-title" }, dm.name)
       : React.createElement("div", { "data-testid": "pending-peer-title", "data-title-state": titleState }),
     onBack ? React.createElement("button", { onClick: onBack, "aria-label": "Back" }) : null),
@@ -54,7 +80,24 @@ vi.mock("@/components/community/messages/list/message-list", () => ({ MessageLis
   return React.createElement("button", { onClick: () => props.onRetry?.("failed") }, "Retry")
 } }))
 
-beforeEach(() => { mocks.api.mockReset(); mocks.list.mockReset(); mocks.positionEntry = null; mocks.failed = true; mocks.breakpoint = "mobile"; mocks.identity = true; mocks.identityName = "Peer"; mocks.identityError = false; mocks.identitySettled = false; mocks.blocked = false; mocks.windowBlocked = false; mocks.dmsLoading = false; mocks.messagesLoading = false; mocks.canRead = true; mocks.initialDisplayReady = true })
+beforeEach(() => {
+  mocks.api.mockReset()
+  mocks.list.mockReset()
+  mocks.positionEntry = null
+  mocks.failed = true
+  mocks.breakpoint = "mobile"
+  mocks.identity = true
+  mocks.identityName = "Peer"
+  mocks.identityError = false
+  mocks.identitySettled = false
+  mocks.friend = false
+  mocks.blocked = false
+  mocks.windowBlocked = false
+  mocks.dmsLoading = false
+  mocks.messagesLoading = false
+  mocks.canRead = true
+  mocks.initialDisplayReady = true
+})
 
 function posted(body: { content: string; nonce: string }) {
   return { profiles: messageProfilesFixture([messageResourceFixture({ id: "confirmed", channelId: "dm_1", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, seq: 9, content: body.content, clientNonce: body.nonce, createdAt: "2026-10-09T00:00:00Z", embeds: [] })]), deduped: false, message: messageResourceFixture({ id: "confirmed", channelId: "dm_1", authorId: "u_me", authorName: "Me", authorAvatarVersion: 0, seq: 9, content: body.content, clientNonce: body.nonce, createdAt: "2026-10-09T00:00:00Z", embeds: [] }) }
@@ -451,6 +494,49 @@ describe("DM unified loading ownership", () => {
       expect(surface).not.toHaveAttribute("aria-busy")
       expect(mocks.list.mock.lastCall?.[0]).toMatchObject({ loading: false })
       expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it(
+    "R6-R2 P2-1: cold deep-link DmView derives peerKind fail-closed across own, friend, non-friend, and blocked bots",
+    async () => {
+    const owner = await createDmOwner()
+    const baseProfile = profileSchema.parse(communityRowData(owner.registry.collections.profiles.get("peer")))
+    mocks.identity = false
+    mocks.failed = false
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(
+      CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true },
+      children,
+    )
+
+    // 1. Non-friend external bot -> human.
+    await act(async () => owner.registry.collections.profiles.utils.writeUpsert({
+      ...baseProfile, kind: "bot", ownerUserId: "u_other",
+    }))
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    try {
+      await waitFor(() => expect(view.container.querySelector("header")).toHaveAttribute("data-peer-kind", "human"))
+
+      // 2. Accepted unblocked friend bot -> bot.
+      mocks.friend = true
+      view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+      await waitFor(() => expect(view.container.querySelector("header")).toHaveAttribute("data-peer-kind", "bot"))
+
+      // 3. Blocked bot (even if still present in stale friends list) -> human.
+      mocks.blocked = true
+      view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+      await waitFor(() => expect(view.container.querySelector("header")).toHaveAttribute("data-peer-kind", "human"))
+
+      // 4. Viewer-owned bot -> bot.
+      mocks.friend = false
+      mocks.blocked = false
+      await act(async () => owner.registry.collections.profiles.utils.writeUpsert({
+        ...baseProfile, kind: "bot", ownerUserId: "u_me",
+      }))
+      view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+      await waitFor(() => expect(view.container.querySelector("header")).toHaveAttribute("data-peer-kind", "bot"))
     } finally {
       view.unmount()
     }

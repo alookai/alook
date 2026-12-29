@@ -56,4 +56,5 @@ export type OpenProfile = (
   e: React.MouseEvent,
   discriminator?: string,
   userId?: string,
+  scopeServerId?: string | null,
 ) => void

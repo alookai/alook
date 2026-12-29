@@ -7,7 +7,7 @@ import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { projectHomeRailAttention } from "@/lib/community/channels/forum-sidebar"
 import { projectPostedMessage } from "@/lib/community/messages/message-wire"
-import { notifyManager, QueryClient } from "@tanstack/react-query"
+import { notifyManager, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
@@ -20,7 +20,7 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { canonicalChannelRow, serverMembershipKey } from "./schema"
+import { canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey } from "./schema"
 import { rememberMessageAccessScope } from "./message-access-scope"
 import { getLastChannel, setLastChannel } from "@/lib/community/navigation/last-channel"
 import {
@@ -39,7 +39,7 @@ import { publishCommunityResourceBundle, publishCommunityForumFeed, ingestDms, i
 import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
 
-import { writeCommunityCollectionRows } from "./write"
+import { writeCommunityCollectionChanges, writeCommunityCollectionRows } from "./write"
 import { applySoftDeletedMessageToDb } from "./sync-ws-project"
 import { applyTypingIndicator } from "@/lib/community/messages/typing"
 
@@ -3366,5 +3366,174 @@ describe("revision tracking and typing membership lookup", () => {
     expect(() =>
       ingestMessages(db, new Set(["ch-set-1", "ch-set-2"]), [m1, m3], profiles, { alreadyValidated: true }),
     ).toThrow("Message channel mismatch")
+  })
+
+  it(
+    "R6 B-P0-2 & B-P1-3: friend.remove/block/accept scrubs Group DM members and purgeCommunityServer downgrades bots",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    const retireSpy = vi.spyOn(db, "retireAuxiliaryDisk").mockResolvedValue(undefined)
+
+    // Seed Group DM + historical DM (so gcProfiles retains bot_only_s1) + server channels + friendships + bots.
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "gdm_1", serverId: null, name: "Group", type: "group_dm" })),
+      canonicalChannelRow(channelResourceFixture({ id: "dm_hist", serverId: null, name: "DM", type: "dm" })),
+      canonicalChannelRow(channelResourceFixture({ id: "ch_s1", serverId: "s1", name: "general", type: "text" })),
+      canonicalChannelRow(channelResourceFixture({ id: "ch_s2", serverId: "s2", name: "general", type: "text" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("gdm_1", "bot_fr", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_hist", "bot_only_s1", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_hist", "bot_own", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "friendships", [
+      { id: "fr_bot_1", userId: "bot_fr", kind: "accepted" },
+      { id: "fr_bot_keep", userId: "bot_keep_friend", kind: "accepted" },
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [
+      {
+        id: "bot_fr", name: "FrBot", discriminator: "0001", avatar: null, avatarVersion: 0,
+        aboutMe: "bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working", kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_only_s1", name: "S1Bot", discriminator: "0002", avatar: null, avatarVersion: 0,
+        aboutMe: "s1 bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_shared_s2", name: "S2Bot", discriminator: "0003", avatar: null, avatarVersion: 0,
+        aboutMe: "s2 bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+        kind: "bot", ownerUserId: "u_bob",
+      },
+      {
+        id: "bot_own", name: "OwnBot", discriminator: "0004", avatar: null, avatarVersion: 0,
+        aboutMe: "own", bannerColor: null, statusEmoji: "⚡", statusText: "Working", kind: "bot", ownerUserId: "viewer",
+      },
+      {
+        id: "bot_keep_friend", name: "KeepFriendBot", discriminator: "0005", avatar: null, avatarVersion: 0,
+        aboutMe: "friend", bannerColor: null, statusEmoji: null, statusText: null, kind: "bot", ownerUserId: "u_bob",
+      },
+    ])
+
+    // 1. B-P0-2: friend.remove captures userId BEFORE deleting friendship and scrubs serverId===null channelMembers.
+    const gdmKey = communityKeys.channelMembers("gdm_1")
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      members: [{ userId: "bot_fr", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.remove", friendshipId: "fr_bot_1" })
+    expect(db.collections.friendships.get("fr_bot_1")).toBeUndefined()
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "bot_fr", isBot: false, statusEmoji: undefined, statusText: undefined })
+    expect(retireSpy).toHaveBeenCalledWith([
+      { kind: "user-visibility", id: "bot_fr" },
+      { kind: "channel-member", channelId: "gdm_1", userId: "bot_fr", relation: "access" },
+    ])
+
+    // B-P0-2: friend.accept invalidates Group DM channelMembers to restore friend visibility.
+    await writeCommunityCollectionChanges(db, "friendships", [
+      { id: "fr_bot_2", userId: "bot_fr", kind: "incoming" },
+    ])
+    const invSpy = vi.spyOn(db.queryClient, "invalidateQueries")
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.accept", friendshipId: "fr_bot_2" })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: gdmKey, exact: true }, { cancelRefetch: false })
+
+    // B-P0-2: friend.block scrubs Group DM channelMembers.
+    db.queryClient.setQueryData(gdmKey, {
+      serverId: null,
+      members: [{ userId: "bot_fr", isBot: true, statusEmoji: "⚡", statusText: "Working" }],
+    })
+    projectCommunityWsEventToDb(db.queryClient, { type: "community:friend.block", userId: "bot_fr" })
+    expect(
+      (db.queryClient.getQueryData<{ members: Array<Record<string, unknown>> }>(gdmKey))?.members[0],
+    ).toEqual({ userId: "bot_fr", isBot: false, statusEmoji: undefined, statusText: undefined })
+
+    // 2. B-P1-3: purgeCommunityServer downgrades non-owner non-friend bots with no other visible server,
+    // clears botActivityById, removes inactive unscoped profile, while sparing own bot, friend bot, & s2 visible bot.
+    seedServers(db, [railServer({ id: "s1", name: "S1" }), railServer({ id: "s2", name: "S2" })])
+    await writeCommunityCollectionChanges(db, "serverMemberships", [
+      { id: "s1:bot_only_s1", serverId: "s1", userId: "bot_only_s1", memberId: "m1", role: "member", viewer: false },
+      {
+        id: "s1:bot_shared_s2", serverId: "s1", userId: "bot_shared_s2", memberId: "m2", role: "member", viewer: false,
+      },
+      {
+        id: "s2:bot_shared_s2", serverId: "s2", userId: "bot_shared_s2", memberId: "m3", role: "member", viewer: false,
+      },
+      { id: "s1:bot_own", serverId: "s1", userId: "bot_own", memberId: "m4", role: "member", viewer: false },
+      {
+        id: "s1:bot_keep_friend", serverId: "s1", userId: "bot_keep_friend",
+        memberId: "m5", role: "member", viewer: false,
+      },
+    ])
+    db.queryClient.setQueryData(communityKeys.members("s2"), {
+      pages: [{ members: [{ userId: "bot_shared_s2", isBot: true }] }],
+    })
+    db.queryClient.setQueryData(communityKeys.profile("bot_only_s1"), { id: "bot_only_s1", kind: "bot" })
+    db.runtime.ws.actions.setBotActivity("bot_only_s1", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_shared_s2", "⚡", "Working")
+
+    purgeCommunityServer(db, "s1")
+
+    expect(db.collections.profiles.get("bot_only_s1")).toMatchObject({
+      kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+    })
+    expect(db.runtime.ws.get().botActivityById.get("bot_only_s1")).toBeNull()
+    expect(db.queryClient.getQueryState(communityKeys.profile("bot_only_s1"))).toBeUndefined()
+    expect(db.collections.profiles.get("bot_shared_s2")?.kind).toBe("bot")
+    expect(db.runtime.ws.get().botActivityById.get("bot_shared_s2")).toEqual({
+      statusEmoji: "⚡", statusText: "Working",
+    })
+    expect(db.collections.profiles.get("bot_own")?.kind).toBe("bot")
+    expect(db.collections.profiles.get("bot_keep_friend")?.kind).toBe("bot")
+    invSpy.mockRestore()
+    retireSpy.mockRestore()
+  })
+
+  it(
+    "R6-R2 P1-3: purgeCommunityServer downgrades message-seen bot with historical DM & NO serverMemberships row",
+    async () => {
+    const db = await registry()
+    await db.preload()
+    seedServers(db, [railServer({ id: "s1", name: "S1" })])
+    await writeCommunityCollectionChanges(db, "channels", [
+      canonicalChannelRow(channelResourceFixture({ id: "dm_hist", serverId: null, type: "dm", name: "DM" })),
+    ])
+    await writeCommunityCollectionChanges(db, "channelMemberships", [
+      canonicalChannelMembershipRow("dm_hist", "viewer", "access", { source: "explicit" }),
+      canonicalChannelMembershipRow("dm_hist", "bot_no_mem_row", "access", { source: "explicit" }),
+    ])
+    await writeCommunityCollectionChanges(db, "profiles", [{
+      id: "bot_no_mem_row", name: "GhostBot", discriminator: "0009", avatar: null, avatarVersion: 0,
+      aboutMe: "hidden bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      kind: "bot", ownerUserId: "u_bob",
+    }])
+    db.runtime.ws.actions.setBotActivity("bot_no_mem_row", "⚡", "Working")
+    db.runtime.ws.actions.setBotActivity("bot_activity_only", "⚡", "Working")
+    const activeCardKey = communityKeys.profile("bot_no_mem_row")
+    db.queryClient.setQueryData(activeCardKey, {
+      id: "bot_no_mem_row", name: "GhostBot", discriminator: "0009", image: null, avatarVersion: 0,
+      aboutMe: "hidden bio", bannerColor: null, statusEmoji: "⚡", statusText: "Working",
+      mutualServers: 1, kind: "bot", ownedByViewer: false,
+    })
+    const cardObs = new QueryObserver(db.queryClient, { queryKey: activeCardKey, staleTime: Infinity, enabled: true })
+    const unsubCard = cardObs.subscribe(() => undefined)
+    try {
+      // No (s1, bot_no_mem_row) serverMemberships row exists — only historical DM keeps profile alive through GC.
+      expect(db.collections.serverMemberships.has(serverMembershipKey("s1", "bot_no_mem_row"))).toBe(false)
+      purgeCommunityServer(db, "s1")
+
+      expect(db.collections.profiles.get("bot_no_mem_row")).toMatchObject({
+        kind: "human", aboutMe: "", ownerUserId: null, statusEmoji: null, statusText: null,
+      })
+      expect(db.runtime.ws.get().botActivityById.get("bot_no_mem_row")).toBeNull()
+      expect(db.runtime.ws.get().botActivityById.get("bot_activity_only")).toBeNull()
+      expect(db.queryClient.getQueryData(activeCardKey)).toMatchObject({
+        kind: "human", aboutMe: "", statusEmoji: null, statusText: null,
+      })
+    } finally {
+      unsubCard()
+    }
   })
 })

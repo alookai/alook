@@ -347,12 +347,13 @@ export function ShellFrame(props: ShellFrameProps) {
     event,
     discriminator,
     targetUserId,
+    scopeServerId,
   ) => {
     if (inboxOpenRequest !== null || userBarExtension.active !== "none") {
       dismissUserBarExtension()
       return
     }
-    openProfile(name, event, discriminator, targetUserId)
+    openProfile(name, event, discriminator, targetUserId, scopeServerId)
     dispatchUserBarExtension({ type: "extension.open", extension: "profile" })
   }, [dismissUserBarExtension, dispatchUserBarExtension, inboxOpenRequest, openProfile, userBarExtension.active])
   const onUserBarOpenUpdate = useCallback(() => {

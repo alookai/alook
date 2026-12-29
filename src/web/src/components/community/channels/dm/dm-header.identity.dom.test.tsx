@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { DmHeader, DmHeaderSkeleton } from "./dm-header"
 import { tid } from "@/lib/community/testids"
 import type { DM } from "@/lib/community/models/people"
@@ -52,4 +54,36 @@ it.each(["pending", "unavailable"] as const)("keeps Back usable while recipient 
   fireEvent.click(screen.getByRole("button", { name: "Back" }))
   expect(back).toHaveBeenCalledOnce()
   view.unmount()
+})
+
+it("R6 B-P0-1: DmHeader renders BotWorkingBadge fail-closed only when peerKind === 'bot'", async () => {
+  const { client, registry } = await createCommunityQueryOwner("u_viewer")
+  const base: DM = {
+    id: "dm-bot", userId: "bot-1", name: "Helper", discriminator: "0042",
+    avatar: "H", avatarVersion: 0, status: "online", preview: "",
+  }
+  registry.collections.profiles.utils.writeUpsert({
+    id: "bot-1", name: "Helper", discriminator: "0042", avatar: "H", avatarVersion: 0,
+    aboutMe: "", bannerColor: null, statusEmoji: "⚡", statusText: "Working", kind: "bot", ownerUserId: "u_other",
+  })
+  registry.runtime.ws.actions.setPresence("bot-1", "online")
+  registry.runtime.ws.actions.setBotActivity("bot-1", "⚡", "Working")
+  const wrap = (dm: DM) => (
+    <CommunityTestProvider client={client} registry={registry} userId="u_viewer" retainOwner>
+      <DmHeader dm={dm} />
+    </CommunityTestProvider>
+  )
+  try {
+    const view = render(wrap(base))
+    expect(screen.queryByText("Working")).toBeNull()
+
+    view.rerender(wrap({ ...base, peerKind: "human" }))
+    expect(screen.queryByText("Working")).toBeNull()
+
+    view.rerender(wrap({ ...base, peerKind: "bot" }))
+    expect(screen.getByText("Working")).toBeInTheDocument()
+    view.unmount()
+  } finally {
+    client.clear()
+  }
 })

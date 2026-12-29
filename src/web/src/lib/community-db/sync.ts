@@ -23,6 +23,7 @@ export type {
 
 export {
   purgeCommunityServer,
+  reconcileNonServerFriendBotVisibility,
   collectChannelScopeIds,
   retireCommunityChannelReading,
   purgeCommunityChannel,

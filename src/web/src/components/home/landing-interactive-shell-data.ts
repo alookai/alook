@@ -406,6 +406,9 @@ for (const [id, profile] of DEMO_PROFILES) {
 for (const person of people) {
   DEMO_DMS.push({ id: `demo-dm-${person.id.slice(5)}`, userId: person.id, name: person.name!, discriminator: person.discriminator!, avatar: person.avatar!, avatarVersion: 0, status: "online", preview: "" })
 }
+for (const dm of DEMO_DMS) {
+  dm.peerKind = DEMO_PROFILES.get(dm.userId)?.kind ?? "human"
+}
 
 function groupMemberPreview(id: string): GroupDmMemberPreview {
   const profile = DEMO_PROFILES.get(id)!

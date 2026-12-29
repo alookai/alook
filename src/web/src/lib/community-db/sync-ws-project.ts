@@ -28,7 +28,12 @@ import {
 } from "@/lib/community/bots/bot-cache-lifecycle"
 import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
-import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
+import {
+  collectChannelScopeIds,
+  purgeCommunityChannel,
+  purgeCommunityForumPost,
+  reconcileNonServerFriendBotVisibility,
+} from "./sync-retire"
 import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
 import { removeSettledCommunityFriendCommands } from "./sync-structure"
 
@@ -176,17 +181,25 @@ export function projectCommunityWsEventToDb(
       upsertRows(registry, "friendships", [{ id: row.id, userId: outgoing ? row.addresseeId : row.requesterId, kind: outgoing ? "outgoing" : "incoming" }])
       return
     }
-    case "community:friend.accept":
+    case "community:friend.accept": {
+      const targetUserId = readCommunityCollectionRow(registry, "friendships", event.friendshipId)?.userId
       patchRows(registry, "friendships", (row) => ({ ...row, kind: "accepted" as const, needsOwnerApproval: null }), (row) => row.id === event.friendshipId, [event.friendshipId], ["kind", "needsOwnerApproval"])
       deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
       removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
+      if (targetUserId) reconcileNonServerFriendBotVisibility(registry, targetUserId, "restore")
       return
+    }
     case "community:friend.reject":
-    case "community:friend.remove":
+    case "community:friend.remove": {
+      const targetUserId = event.type === "community:friend.remove"
+        ? readCommunityCollectionRow(registry, "friendships", event.friendshipId)?.userId
+        : undefined
       deleteRows(registry, "friendships", (row) => row.id === event.friendshipId, [event.friendshipId])
       deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
       removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
+      if (targetUserId) reconcileNonServerFriendBotVisibility(registry, targetUserId, "hide")
       return
+    }
     case "community:friend.block": {
       const retired = collectionRows(registry, "friendships").filter((row) => row.userId === event.userId).map((row) => row.id)
       recordEventWrites(registry, "friendships", [`user:${event.userId}`])
@@ -194,6 +207,7 @@ export function projectCommunityWsEventToDb(
       if (event.blockedByViewer) upsertRows(registry, "friendships", [{ id: `blocked:${event.userId}`, userId: event.userId, kind: "blocked" }])
       deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.actorUserId === event.userId)
       removeSettledCommunityFriendCommands(queryClient, retired)
+      reconcileNonServerFriendBotVisibility(registry, event.userId, "hide")
       return
     }
     case "community:friend.unblock": {

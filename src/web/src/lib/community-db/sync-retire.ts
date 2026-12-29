@@ -9,10 +9,15 @@ import { clearLastChannel, getLastChannel } from "@/lib/community/navigation/las
 import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/navigation/last-me-location"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import {
+  applyBotVisibilityTransition,
+  hasVisibleBotServerCache,
   pruneBotTasksForMessage,
   pruneSidebarFollowingBots,
   retireBotCaches,
+  scrubProfileCards,
 } from "@/lib/community/bots/bot-cache-lifecycle"
+import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
 
 function pruneInboxCaches(
@@ -144,6 +149,57 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   }
 }
 
+function downgradeBotsWithoutVisibleSource(
+  registry: CommunityDbRegistry,
+  candidateUserIds?: Iterable<string>,
+): string[] {
+  const friendships = collectionRows(registry, "friendships")
+  const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
+  const acceptedIds = new Set(
+    friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
+  )
+  const wsState = registry.runtime.ws.get()
+  const rawIds = candidateUserIds ?? [
+    ...collectionRows(registry, "profiles").filter((p) => p.kind === "bot").map((p) => p.id),
+    ...[...wsState.botActivityById].filter(([, a]) => Boolean(a)).map(([id]) => id),
+  ]
+  const downgraded = [...new Set(rawIds)].filter((userId) => {
+    if (!userId || userId === registry.accountId || acceptedIds.has(userId) || wsState.botRuntimeById.has(userId)) {
+      return false
+    }
+    const profile = registry.collections.profiles.get(userId)
+    return (profile?.kind === "bot" || Boolean(wsState.botActivityById.get(userId)))
+      && !isViewerOwnedBotProfile(profile, registry.accountId) && !hasVisibleBotServerCache(registry, userId)
+  })
+  if (downgraded.length === 0) return downgraded
+  registry.runtime.ws.actions.applyBotActivitySnapshot(downgraded, [])
+  const patches = downgraded
+    .filter((id) => registry.collections.profiles.get(id)?.kind === "bot")
+    .map((id) => ({ id, identityAbout: { kind: "human" as const } }))
+  void writeCommunityProfilePatches(patches, registry)
+  for (const userId of downgraded) scrubProfileCards(registry.queryClient, communityKeys.profile(userId), true)
+  return downgraded
+}
+
+export function reconcileNonServerFriendBotVisibility(
+  registry: CommunityDbRegistry,
+  userId: string,
+  mode: "hide" | "restore",
+): void {
+  if (!userId || userId === registry.accountId) return
+  const hide = mode === "hide"
+  if (hide && isViewerOwnedBotProfile(registry.collections.profiles.get(userId), registry.accountId)) return
+  applyBotVisibilityTransition(registry, {
+    userId,
+    nextKind: hide ? "human" : "bot",
+    serverId: null,
+    ...(hide ? {} : { prevKind: "human" as const }),
+  })
+  if (hide && !downgradeBotsWithoutVisibleSource(registry, [userId]).includes(userId)) {
+    scrubProfileCards(registry.queryClient, communityKeys.profile(userId), true, false)
+  }
+}
+
 export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: string) {
   if (isProtectedFromQueryWrite(registry, "servers", serverId)) return
   void retireBotCaches(registry, [{ kind: "server-admin", id: serverId }])
@@ -184,6 +240,7 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
       row.serverId === serverId || Boolean(row.channelId && removedChannelIds.has(row.channelId))
     ))
     garbageCollectCommunityProfiles(registry)
+    downgradeBotsWithoutVisibleSource(registry)
   })
 }
 

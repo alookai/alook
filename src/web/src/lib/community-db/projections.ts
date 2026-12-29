@@ -424,11 +424,18 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
   }, [channelMemberships, channels, registry?.accountId])
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
   const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds]), true, ["by-ids", stablePeerUserIds.join("\0")]).data
+  const friendships = useFriendshipRows()
   const livePresence = useDmLivePresence(registry, includePresence && !previewProfiles, stablePeerUserIds)
   const attention = useDmAttentionScopes()
   return useMemo(() => {
     const viewerId = registry?.accountId
     if (!viewerId || !channels || !channelMemberships || (!profiles && !previewProfiles)) return undefined
+    const blockedIds = new Set(friendships.filter((row) => row.kind === "blocked").map((row) => row.userId))
+    const acceptedFriendIds = new Set(
+      friendships.filter((row) => row.kind === "accepted" && !blockedIds.has(row.userId)).map((row) => row.userId),
+    )
+    const isDmVisibleBot = (raw: CommunityProfile | undefined) =>
+      raw?.kind === "bot" && (isViewerOwnedBotProfile(raw, viewerId) || acceptedFriendIds.has(raw.id))
     const peerByChannelId = new Map<string, string>()
     const accessUsersByChannelId = new Map<string, string[]>()
     for (const membership of channelMemberships) {
@@ -472,7 +479,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
               name: profile.name,
               avatar: profile.avatar,
               avatarVersion: profile.avatarVersion,
-              ...(raw?.kind ? { kind: raw.kind } : {}),
+              kind: isDmVisibleBot(raw) ? "bot" : "human",
             }
           })
           const displayName = formatGroupDmDisplayName(channel.name, memberPreviews)
@@ -506,7 +513,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
           id: channel.id,
           userId: peerUserId,
           kind: "dm",
-          ...(rawProfile.kind ? { peerKind: rawProfile.kind } : {}),
+          peerKind: isDmVisibleBot(rawProfile) ? "bot" : "human",
           status: profile.presence,
           preview: channel.preview ?? "",
           ...(channel.lastMessageAt ? { activityAt: channel.lastMessageAt } : {}),
@@ -515,7 +522,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
           ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
         }]
       }))
-  }, [attention, registry, channels, channelMemberships, profiles, previewProfiles, livePresence])
+  }, [attention, registry, channels, channelMemberships, profiles, previewProfiles, friendships, livePresence])
 }
 
 export function useRouteChannelProjection(channelId: string | null) {

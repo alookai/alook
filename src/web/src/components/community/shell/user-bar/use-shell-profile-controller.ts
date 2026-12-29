@@ -75,6 +75,7 @@ export type ShellProfileState = {
   data: Profile
   x: number
   y: number
+  scopeServerId?: string | null
 }
 
 type Options = Pick<ShellFrameProps, "view" | "activeServerId"> & {
@@ -152,7 +153,11 @@ export function useShellProfileController({
   const friendsEnabled = Boolean(profileTarget) || view === "dm"
   const friendsQuery = useFriends({ enabled: friendsEnabled, includePresence: false })
   const { friends, pending, blocked } = friendsQuery
-  const profileServerId = resolveProfileServerId(view, activeServerId)
+  const routeProfileServerId = resolveProfileServerId(view, activeServerId)
+  const profileServerId =
+    profileTarget && profileTarget.scopeServerId !== undefined
+      ? profileTarget.scopeServerId
+      : routeProfileServerId
   const { members } = useServerMembers(profileTarget ? profileServerId : null)
   const createOrGetDm = useCreateOrGetDm()
   const sendFriendRequest = useSendFriendRequest()
@@ -253,7 +258,6 @@ export function useShellProfileController({
   const isBlockedProfile = Boolean(profileUserId && blocked.some((user) => user.userId === profileUserId))
   const hideNonServerProfile = Boolean(
     !profileServerId
-    && activeDmId
     && profileUserId
     && profileUserId !== currentUser.id
     && !isFriend
@@ -372,23 +376,27 @@ export function useShellProfileController({
     y: number,
     discriminator?: string,
     targetUserId?: string,
+    scopeServerId?: string | null,
   ) => {
+    const resolvedServerId = scopeServerId !== undefined ? scopeServerId : routeProfileServerId
+    const scopedOverride = scopeServerId !== undefined ? { scopeServerId } : {}
     const isSelf = targetUserId
       ? targetUserId === currentUser.id
       : !!discriminator && name === currentUser.name && discriminator === currentUser.discriminator
     if (isSelf) {
-      const selfMember = profileServerId
+      const selfMember = resolvedServerId
         ? members.find((member) => member.userId === currentUser.id)
         : undefined
       setProfile({
         data: {
           userId: currentUser.id,
-          contextLabel: resolveProfileContextLabel(profileServerId, selfMember),
+          contextLabel: resolveProfileContextLabel(resolvedServerId, selfMember),
           mutual: 0,
           identity: { kind: "human" },
         },
         x,
         y,
+        ...scopedOverride,
       })
       return
     }
@@ -402,21 +410,23 @@ export function useShellProfileController({
     setProfile({
       data: {
         ...(userId ? { userId } : { name, discriminator }),
-        contextLabel: resolveProfileContextLabel(profileServerId, member),
+        contextLabel: resolveProfileContextLabel(resolvedServerId, member),
         mutual: 0,
       },
       x,
       y,
+      ...scopedOverride,
     })
-  }, [currentUser.discriminator, currentUser.id, currentUser.name, friends, members, profileServerId, setProfile])
+  }, [currentUser.discriminator, currentUser.id, currentUser.name, friends, members, routeProfileServerId, setProfile])
 
   const openProfile = useCallback((
     name: string,
     event: React.MouseEvent,
     discriminator?: string,
     targetUserId?: string,
+    scopeServerId?: string | null,
   ) => {
-    openProfileAt(name, event.clientX, event.clientY, discriminator, targetUserId)
+    openProfileAt(name, event.clientX, event.clientY, discriminator, targetUserId, scopeServerId)
   }, [openProfileAt])
 
   const openOwnerProfile = useCallback((owner: OwnerProfileRef) => {
@@ -429,6 +439,7 @@ export function useShellProfileController({
       profile.y,
       parsed.discriminator,
       owner.id,
+      profile.scopeServerId,
     )
   }, [openProfileAt, profile])
 

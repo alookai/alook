@@ -47,7 +47,7 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
                   </span>
                 )}
               </Title>
-              {dm.kind !== "group_dm" && dm.peerKind !== "human" && dm.userId && (
+              {dm.kind !== "group_dm" && dm.peerKind === "bot" && dm.userId && (
                 <BotWorkingBadge userId={dm.userId} authorName={dm.name} />
               )}
             </>

@@ -379,5 +379,43 @@ describe("R5-P0-4 human masking clears stale bot status without erasing known hu
       statusEmoji: null,
       statusText: null,
     })
+
+    // R6 B-P1-5: human -> human partial patch preserves human aboutMe and custom status (even if text matches preset),
+    // while bot -> human partial patch still clears aboutMe and status.
+    writeCommunityProfilePatches([{
+      id: "human_keep",
+      identityAbout: { name: "Alice", discriminator: "0005", aboutMe: "Staff engineer", kind: "human" },
+      avatar: { avatar: null, avatarVersion: 1 },
+      status: { statusEmoji: "⚡", statusText: "Working" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "human_keep",
+      identityAbout: { name: "Alice Renamed", kind: "human" },
+    }], registry)
+    expect(registry.collections.profiles.get("human_keep")).toMatchObject({
+      name: "Alice Renamed",
+      kind: "human",
+      aboutMe: "Staff engineer",
+      statusEmoji: "⚡",
+      statusText: "Working",
+    })
+
+    writeCommunityProfilePatches([{
+      id: "bot_downgrade",
+      identityAbout: { name: "Bot", discriminator: "0006", aboutMe: "Bot bio", kind: "bot", ownerUserId: "u_other" },
+      avatar: { avatar: null, avatarVersion: 1 },
+      status: { statusEmoji: "⚡", statusText: "Working" },
+    }], registry)
+    writeCommunityProfilePatches([{
+      id: "bot_downgrade",
+      identityAbout: { kind: "human" },
+    }], registry)
+    expect(registry.collections.profiles.get("bot_downgrade")).toMatchObject({
+      kind: "human",
+      aboutMe: "",
+      ownerUserId: null,
+      statusEmoji: null,
+      statusText: null,
+    })
   })
 })
