@@ -614,6 +614,9 @@ function policyExecutors(
       const inactiveCachedPresenceChannelIds = new Set<string>()
       const inactiveCachedMemberChannelIds = new Set<string>()
       const inactiveParentNotifyMemberChannelIds = new Set<string>()
+      const inactiveCachedAddableChannelIds = new Set<string>()
+      const inactiveCachedPostersChannelIds = new Set<string>()
+      const inactiveCachedPermissionsChannelIds = new Set<string>()
       for (const key of queryKeys) {
         if (isChannelScopedKey(key, "presence") && !focusedChannelIdSet.has(key[2])) {
           inactiveCachedPresenceChannelIds.add(key[2])
@@ -623,6 +626,20 @@ function policyExecutors(
           } else {
             inactiveCachedMemberChannelIds.add(key[2])
           }
+        } else if (isChannelScopedKey(key, "addable-members", true) && !focusedChannelIdSet.has(key[2])) {
+          inactiveCachedAddableChannelIds.add(key[2])
+        } else if (
+          isChannelScopedKey(key, "posters")
+          && !focusedChannelIdSet.has(key[2])
+          && !parentChannelIdSet.has(key[2])
+        ) {
+          inactiveCachedPostersChannelIds.add(key[2])
+        } else if (
+          isChannelScopedKey(key, "permissions")
+          && !focusedChannelIdSet.has(key[2])
+          && !parentChannelIdSet.has(key[2])
+        ) {
+          inactiveCachedPermissionsChannelIds.add(key[2])
         }
       }
       return settleOrThrow([
@@ -638,6 +655,15 @@ function policyExecutors(
         ),
         ...[...inactiveParentNotifyMemberChannelIds].map((id) =>
           invalidateQueryKey(queryClient, communityKeys.channelMembers(id, "notify"), "none"),
+        ),
+        ...[...inactiveCachedAddableChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelAddableMembers(id), "none"),
+        ),
+        ...[...inactiveCachedPostersChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelPosters(id), "none", true),
+        ),
+        ...[...inactiveCachedPermissionsChannelIds].map((id) =>
+          invalidateQueryKey(queryClient, communityKeys.channelPermissions(id), "none", true),
         ),
         ...[...inactiveCachedPresenceChannelIds].map((id) =>
           invalidateQueryKey(queryClient, communityKeys.channelPresence(id), "none", true),

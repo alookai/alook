@@ -2,7 +2,7 @@ import type {
   AccountAttentionSnapshot, CommunityChannelResource, CommunityMemberRelation,
   CommunityMessageResource, CommunityResourceProfile, CommunityRole, CommunitySelfProfileRead, CommunityWsEvent,
 } from "@alook/shared"
-import { isBotActivityActive } from "@alook/shared/bot-activity-presets"
+import { isBotActivityActive, isBotActivityStatus } from "@alook/shared/bot-activity-presets"
 import type { AlookMessagesPage } from "./domains/messages"
 import type {
   AlookStateBot, AlookStateChannelMessages, AlookStateMarkItem, AlookStateServerMember, AlookStateSnapshot,
@@ -10,9 +10,10 @@ import type {
 } from "./state"
 import type { AlookStreamMessage } from "./stream"
 import {
-  isDirectProfileSurface, isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike, mapDictEntries,
-  maskMemberToHuman, maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted, maskResourceProfileToHuman,
-  patchResourceProfile, patchUserSurfaces, resolveChannelServerId, setKey, syncUserOnlineAndActivity,
+  isDirectProfileSurface, isKnownBotInState, isMemberBotLike, isOwnBotMember, isOwnBotProfile, isProfileBotLike,
+  mapDictEntries, maskMemberToHuman, maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted,
+  maskResourceProfileToHuman, patchResourceProfile, patchUserSurfaces, resolveChannelServerId, setKey,
+  syncUserOnlineAndActivity,
 } from "./state-reducer-surfaces"
 
 export { maskNonServerBotsForUsers, maskNonServerBotsOutsideAccepted }
@@ -626,7 +627,7 @@ const HANDLERS: Handlers = {
       const statusEntry = statusById?.get(uid)
       const statusPatch: Partial<AlookStateBot> = statusEntry
         ? { statusEmoji: statusEntry.statusEmoji, statusText: statusEntry.statusText }
-        : (statusById !== null || !isOnline)
+        : (!isOnline || (statusById !== null && (scopeSet.has(uid) || ev.scope === undefined)))
           ? clearStaleBotActivityPatch(existing)
           : {}
       bots = patchBotIfChanged(bots, uid, {
@@ -679,9 +680,9 @@ const HANDLERS: Handlers = {
   "community:status.update": (s, ev) => {
     const p = { statusEmoji: ev.statusEmoji, statusText: ev.statusText }
     const base = patchUser(s, ev.userId, p, p)
-    const hasNonNullStatus = ev.statusEmoji !== null || ev.statusText !== null
-    const blockedByHideMyBots = (ev.isBot === true && hasNonNullStatus)
-      || isBotActivityActive(ev.statusEmoji, ev.statusText)
+    const blockedByHideMyBots = ev.isBot === true
+      || isBotActivityStatus(ev.statusEmoji, ev.statusText)
+      || isKnownBotInState(base, ev.userId)
     return patchUserSurfaces(base, ev.userId, {
       member: (m) => {
         if (blockedByHideMyBots && !isOwnBotMember(base, m) && !isMemberBotLike(m)) return null
@@ -779,7 +780,11 @@ const HANDLERS: Handlers = {
     }
     const bots = omitKeys(s.bots, removedBotIds)
     const presence = removePresenceForUsers(s.presence, removedBotIds)
-    return { state: { ...s, machines, bots, presence }, refresh: "bots" }
+    let nextState: AlookStateSnapshot = { ...s, machines, bots, presence }
+    for (const botId of removedBotIds) {
+      nextState = syncUserOnlineAndActivity(nextState, botId, false, true)
+    }
+    return { state: nextState, refresh: "bots" }
   },
   "community:bot.runtime_snapshot": (s, ev) => applyBotRuntimeEntries(s, ev.bots, { snapshot: true }),
   "community:bot.runtime_update": (s, ev) => applyBotRuntimeEntries(s, ev.bots, { removedBotIds: ev.removedBotIds }),

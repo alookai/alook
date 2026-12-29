@@ -147,6 +147,11 @@ const scheduleWindow = (o: AlookStateScheduleOption) => !o ? null : typeof o ===
   ? { from: o.from, to: o.to }
   : { from: new Date(Date.now() - DAY_MS).toISOString(), to: new Date(Date.now() + 30 * DAY_MS).toISOString() }
 
+const unblockedAcceptedIds = (friends: AlookStateFriends): Set<string> => {
+  const blocked = new Set(friends.blocked.map((b) => b.userId))
+  return new Set(friends.accepted.filter((f) => !blocked.has(f.userId)).map((f) => f.userId))
+}
+
 export function createAlookState(client: AlookStateClient, options: AlookStateOptions = {}): AlookState {
   const {
     onError, includeSchedules = true, includePresence = true, includeMarks = true,
@@ -250,8 +255,6 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     if (hint === "friends") {
       if (!includeFriends) return
       const { friends, presence } = await fetchFriends(signal, snapshot.friends)
-      const blockedIds = new Set(friends.blocked.map((b) => b.userId))
-      const acceptedIds = new Set(friends.accepted.filter((f) => !blockedIds.has(f.userId)).map((f) => f.userId))
       let nextPres = snapshot.presence
       if (presence && !presence.stale) {
         const online = new Set(snapshot.presence.onlineUserIds)
@@ -259,7 +262,10 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         for (const uid of presence.online) online.add(uid)
         nextPres = { ...snapshot.presence, onlineUserIds: [...online] }
       }
-      const nextSnap = maskNonServerBotsOutsideAccepted({ ...snapshot, friends, presence: nextPres }, acceptedIds)
+      const nextSnap = maskNonServerBotsOutsideAccepted(
+        { ...snapshot, friends, presence: nextPres },
+        unblockedAcceptedIds(friends),
+      )
       return commit(g, nextSnap)
     }
     if (hint === "marks") {
@@ -370,7 +376,18 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       const channelsByServer: Record<string, string[]> = {}
       const categoriesByServer: Record<string, CommunityCategoryResource[]> = {}
       const byServer: Record<string, string[]> = {}
-      const friendOnline = friendsRes?.presence && !friendsRes.presence.stale ? friendsRes.presence.online : []
+      const nextFriends = friendsRes ? friendsRes.friends : snapshot.friends
+      const nextBots = bots ? byId(bots.bots) : snapshot.bots
+      const acceptedIds = unblockedAcceptedIds(nextFriends)
+      const friendOrOwnBotIds = new Set<string>([
+        ...acceptedIds,
+        ...Object.keys(nextBots),
+      ])
+      const friendOnline = friendsRes?.presence
+        ? friendsRes.presence.stale
+          ? snapshot.presence.onlineUserIds.filter((uid) => friendOrOwnBotIds.has(uid))
+          : friendsRes.presence.online
+        : []
       const online = new Set<string>(friendOnline)
       settled.forEach((res, i) => {
         if (res.status === "rejected") return reportErr(res.reason, { phase: "hydrate", targetId: srvs.servers[i]!.id })
@@ -392,17 +409,21 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         hydratingSeq = null
         bufferedEvents.length = 0
       }
-      applyEvents(applyAttentionSnapshot({
+      const baseHydrated = applyAttentionSnapshot({
         ...snapshot, hydrated: true, hydratedAt: Date.now(), me, servers, channels, channelsByServer,
         categoriesByServer: includeCategories ? categoriesByServer : snapshot.categoriesByServer,
-        dms: dms.conversations, friends: friendsRes ? friendsRes.friends : snapshot.friends,
-        machines: machs ? byId(machs.machines) : snapshot.machines, bots: bots ? byId(bots.bots) : snapshot.bots,
+        dms: dms.conversations, friends: nextFriends,
+        machines: machs ? byId(machs.machines) : snapshot.machines, bots: nextBots,
         schedules: win ? (schedules ?? null) : snapshot.schedules,
         presence: includePresence ? { onlineUserIds: [...online], byServer } : snapshot.presence,
         messagesByChannel: filterKeys(snapshot.messagesByChannel, channels),
         membersByServer: filterKeys(snapshot.membersByServer, servers),
         membersByChannel: filterKeys(snapshot.membersByChannel, channels),
-      }, att, marks, seenMentions), replayed)
+      }, att, marks, seenMentions)
+      const hydrated = friendsRes
+        ? maskNonServerBotsOutsideAccepted(baseHydrated, acceptedIds)
+        : baseHydrated
+      applyEvents(hydrated, replayed)
       return snapshot
     } finally {
       if (hydratingSeq === seq) {

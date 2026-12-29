@@ -25,11 +25,13 @@ import {
   applyBotVisibilityTransition,
   pruneBotMarksQueries,
   retireBotCaches,
+  scrubProfileCards,
 } from "@/lib/community/bots/bot-cache-lifecycle"
 import { readCommunityCollectionRow } from "./write"
 import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
 import {
   collectChannelScopeIds,
+  downgradeBotsWithoutVisibleSource,
   purgeCommunityChannel,
   purgeCommunityForumPost,
   reconcileNonServerFriendBotVisibility,
@@ -514,6 +516,8 @@ export function projectCommunityWsEventToDb(
         )
         deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === event.userId && row.relation === "notify", notifyKeys)
         deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === event.userId && row.relation === "access")
+        scrubProfileCards(queryClient, communityKeys.profile(event.userId, event.serverId), true)
+        downgradeBotsWithoutVisibleSource(registry, [event.userId])
       }
       return
     }

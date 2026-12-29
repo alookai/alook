@@ -38,6 +38,7 @@ import { fetchBotTaskDetailPage, scheduleBotTaskDetailNewestRefresh } from "@/li
 import { handleBotRuntimeUpdate, handleBotTaskUpdate } from "@/lib/community/ws/presence-machine-events"
 import { handleMessageCreate, handleMessageDelete, handleMessageUpdated } from "@/lib/community/ws/message-events"
 import { communityKeys } from "@/lib/query-keys"
+import { useUiHandlers } from "@/stores/community"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { BotTasksOverview } from "./bot-tasks-overview"
 import { LazyTaskDetailSheet } from "./lazy-task-detail-sheet"
@@ -2453,7 +2454,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(mentionPill.textContent).toBe("@Maya")
       expect(mentionPill.getAttribute("data-canonical-text")).toBe("@Maya#1001")
       fireEvent.click(mentionPill)
-      expect(onOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001")
+      expect(onOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001", undefined, "srv1")
 
       const refPill = noteBox.querySelector<HTMLElement>(
         '[data-canonical-text="/Studio#1001/design-review#41"]',
@@ -2484,8 +2485,74 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         .getByTestId("task-event-ev_rich_1")
         .querySelector<HTMLElement>('[data-slot="mention-pill"]')!
       fireEvent.click(regMention)
-      expect(registryOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001", undefined)
+      expect(registryOpenProfile).toHaveBeenCalledWith("Maya", expect.anything(), "1001", undefined, "srv1")
       detailViaRegistry.unmount()
+
+      // R7 B-P1-3: DM / Group DM task (serverId: null) and cross-server task (serverId: "srv_task")
+      // always pass task.serverId ?? null even when background currentServerId is another server ("srv_bg").
+      registry.runtime.ui.actions.setCurrentServerId("srv_bg")
+      for (const scopeCase of [
+        { serverId: null as string | null, expectedScope: null as string | null },
+        { serverId: "srv_task", expectedScope: "srv_task" },
+      ]) {
+        const scopedPropSpy = vi.fn()
+        const scopedRegSpy = vi.fn()
+        registry.runtime.ui.setState((prev) => ({
+          ...prev,
+          uiHandlers: { ...prev.uiHandlers, openProfile: scopedRegSpy },
+        }))
+        const scopedTask = makeTask({
+          id: `scope_${scopeCase.serverId ?? "dm"}`,
+          serverId: scopeCase.serverId,
+          channelType: scopeCase.serverId ? "text" : "group_dm",
+          title: "Scoped task",
+          status: "blocked",
+          latestNote: noteWithHandleAndRef,
+        })
+        const propView = render(
+          <TaskDetailView task={scopedTask} events={events} canReply={false} onOpenProfile={scopedPropSpy} />,
+          { wrapper },
+        )
+        fireEvent.click(
+          propView.getByTestId("task-event-ev_rich_1").querySelector<HTMLElement>('[data-slot="mention-pill"]')!,
+        )
+        expect(scopedPropSpy).toHaveBeenCalledWith(
+          "Maya", expect.anything(), "1001", undefined, scopeCase.expectedScope,
+        )
+        propView.unmount()
+
+        const regView = render(
+          <TaskDetailView task={scopedTask} events={events} canReply={false} />,
+          { wrapper },
+        )
+        fireEvent.click(
+          regView.getByTestId("task-event-ev_rich_1").querySelector<HTMLElement>('[data-slot="mention-pill"]')!,
+        )
+        expect(scopedRegSpy).toHaveBeenCalledWith(
+          "Maya", expect.anything(), "1001", undefined, scopeCase.expectedScope,
+        )
+        regView.unmount()
+
+        // useUiHandlers().openProfile also forwards the 5th scopeServerId argument intact.
+        scopedRegSpy.mockClear()
+        function UiHandlerProbe() {
+          const handlers = useUiHandlers()
+          return (
+            <button
+              type="button"
+              onClick={(e) => handlers.openProfile("Maya", e, "1001", "u_maya", scopeCase.expectedScope)}
+            >
+              probe
+            </button>
+          )
+        }
+        const probeView = render(<UiHandlerProbe />, { wrapper })
+        fireEvent.click(probeView.getByText("probe"))
+        expect(scopedRegSpy).toHaveBeenCalledWith(
+          "Maya", expect.anything(), "1001", "u_maya", scopeCase.expectedScope,
+        )
+        probeView.unmount()
+      }
 
       // Overview row keeps non-interactive inline preview (never nests <button>/<a> inside row button)
       const overview = render(

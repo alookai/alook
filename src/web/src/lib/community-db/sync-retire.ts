@@ -1,7 +1,7 @@
 import type { CommunityApiError } from "@/lib/errors"
 import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/community/runtime-owner"
 import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
-import { communityKeys, isChannelScopedKey, isServerScopedKey } from "@/lib/query-keys"
+import { communityKeys, isChannelScopedKey, isProfileCardKey, isServerScopedKey } from "@/lib/query-keys"
 import { pruneChannelRefPointers } from "@/lib/community/messages/channel-ref-pointers"
 import { clearTypingIndicator } from "@/lib/community/messages/typing"
 import { takeMessageIdsForAccessScope } from "./message-access-scope"
@@ -149,7 +149,7 @@ export function retireCommunityNotificationScope(registry: CommunityDbRegistry, 
   }
 }
 
-function downgradeBotsWithoutVisibleSource(
+export function downgradeBotsWithoutVisibleSource(
   registry: CommunityDbRegistry,
   candidateUserIds?: Iterable<string>,
 ): string[] {
@@ -216,6 +216,11 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
   registry.queryClient.setQueryData<string[]>(communityKeys.servers(), (current) => current?.filter((id) => id !== serverId))
   void registry.queryClient.cancelQueries({ queryKey: communityKeys.server(serverId) }, { revert: false })
   registry.queryClient.removeQueries({ queryKey: communityKeys.server(serverId) })
+  for (const query of registry.queryClient.getQueryCache().findAll({ queryKey: ["community", "profile"] })) {
+    if (isProfileCardKey(query.queryKey) && query.queryKey.length === 4 && query.queryKey[3] === serverId) {
+      scrubProfileCards(registry.queryClient, query.queryKey, true)
+    }
+  }
   const community = registry.runtime.ui.get()
   if (community.currentServerId === serverId) {
     registry.runtime.ui.actions.setCurrentChannelId(null)

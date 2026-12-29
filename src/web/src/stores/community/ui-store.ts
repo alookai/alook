@@ -35,7 +35,13 @@ export type CommunityUiHandlers = {
   previewForwardedMessages?: (target: ForwardedMessagesPreviewTarget) => void
   preloadMediaOverlays?: () => void
   openPage?: (page: AlookPageOpenTarget) => void
-  openProfile?: (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => void
+  openProfile?: (
+    name: string,
+    e: React.MouseEvent,
+    discriminator?: string,
+    userId?: string,
+    scopeServerId?: string | null,
+  ) => void
   openUserSettings?: (initialTab?: UserSettingsInitialTab) => void
   goBackMobile?: (parentPath?: string) => void
   navigatePath?: (href: string) => void
