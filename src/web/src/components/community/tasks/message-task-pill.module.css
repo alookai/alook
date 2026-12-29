@@ -145,12 +145,6 @@
   background: var(--tb-dot-bg);
 }
 
-.overviewSwitchLabel {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.25rem;
-}
-
 .overviewSwitchCount {
   flex-shrink: 0;
   font-size: 0.6875rem;

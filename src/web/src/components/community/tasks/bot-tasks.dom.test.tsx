@@ -3127,9 +3127,12 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     for (const tabId of ["overview-tab-needs_you", "overview-tab-active", "overview-tab-hold"]) {
       const trigger = view.getByTestId(tabId)
-      const labelGroup = trigger.querySelector<HTMLElement>(`.${taskStyles.overviewSwitchLabel}`)
+      const labelGroup = trigger.querySelector<HTMLElement>('[data-slot="overview-switch-label"]')
       expect(labelGroup).not.toBeNull()
       expect(labelGroup?.parentElement).toBe(trigger)
+      expect(labelGroup?.className).toContain("inline-flex")
+      expect(labelGroup?.className).toContain("items-baseline")
+      expect(labelGroup?.className).toContain("gap-1")
       const children = [...(labelGroup?.children ?? [])] as HTMLElement[]
       expect(children).toHaveLength(2)
       expect(children[1]?.className).toContain(taskStyles.overviewSwitchCount)
@@ -3145,7 +3148,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const zeroNeedsTab = view.getByTestId("overview-tab-needs_you")
     expect(zeroNeedsTab.querySelector(`.${taskStyles.overviewSwitchDot}`)).toBeNull()
     const zeroCount = zeroNeedsTab.querySelector<HTMLElement>(
-      `.${taskStyles.overviewSwitchLabel} > .${taskStyles.overviewSwitchCount}`,
+      `[data-slot="overview-switch-label"] > .${taskStyles.overviewSwitchCount}`,
     )
     expect(zeroCount).not.toBeNull()
     expect(zeroCount?.textContent).toBe("0")
@@ -3155,9 +3158,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
 
     const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "message-task-pill.module.css")
     const css = readFileSync(cssPath, "utf8")
-    const labelBlock = css.match(/\.overviewSwitchLabel\s*\{([^}]*)\}/)?.[1] ?? ""
-    expect(labelBlock).toMatch(/display:\s*inline-flex/)
-    expect(labelBlock).toMatch(/align-items:\s*baseline/)
+    expect(css).not.toContain(".overviewSwitchLabel")
     const countBlock = css.match(/\.overviewSwitchCount\s*\{([^}]*)\}/)?.[1] ?? ""
     expect(countBlock).toMatch(/font-size:\s*0\.6875rem/)
     expect(countBlock).toMatch(/font-variant-numeric:\s*tabular-nums/)

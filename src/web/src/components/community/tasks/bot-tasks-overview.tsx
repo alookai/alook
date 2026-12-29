@@ -457,7 +457,7 @@ export function BotTasksOverview({
                     data-testid={`overview-tab-${tabKey}`}
                   >
                     {isUrgent && <span aria-hidden="true" className={styles.overviewSwitchDot} />}
-                    <span className={styles.overviewSwitchLabel}>
+                    <span data-slot="overview-switch-label" className="inline-flex items-baseline gap-1">
                       <span>{TAB_META[tabKey].label()}</span>
                       <span
                         className={cn(
