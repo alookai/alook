@@ -60,6 +60,7 @@ export * as communityDiagnosticReport from "./queries/community/diagnostic-repor
 export * as communityFunnelAnalytics from "./queries/community/funnel-analytics";
 export * as productAnalytics from "./queries/product-analytics";
 export const nativeOauth = nativeOauthQueries;
+export * as mobileHandoff from "./queries/mobile-handoff";
 
 export * as billing from "./queries/billing";
 

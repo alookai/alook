@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import type { MobileHandoffDeviceHint } from "../lib/mobile-handoff-contract";
 
 // `ownerUserId` is a real, already-applied self-referencing FK — see
 // `src/web/migrations/0050_community_bots.sql` (`ownerUserId TEXT REFERENCES
@@ -234,6 +235,98 @@ export const nativeOauthAttempt = sqliteTable(
           AND ${t.failedAt} IS NULL AND ${t.cancelledAt} IS NULL
           AND ${t.failureCode} IS NULL
         )`,
+    ),
+  ],
+);
+
+export const MOBILE_HANDOFF_STATUSES = [
+  "pending",
+  "scanned",
+  "approved",
+  "exchanging",
+  "consumed",
+  "rejected",
+  "cancelled",
+  "replaced",
+  "failed",
+] as const;
+export type MobileHandoffStatus = (typeof MOBILE_HANDOFF_STATUSES)[number];
+
+export const mobileSigninHandoff = sqliteTable(
+  "mobile_signin_handoff",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    qrTokenHash: text("qr_token_hash").notNull(),
+    codeHash: text("code_hash").notNull(),
+    status: text("status").$type<MobileHandoffStatus>().notNull().default("pending"),
+    claimChallenge: text("claim_challenge"),
+    deviceHint: text("device_hint").$type<MobileHandoffDeviceHint>(),
+    ottCiphertext: text("ott_ciphertext"),
+    ottHash: text("ott_hash"),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    expiresAt: integer("expires_at").notNull(),
+    confirmExpiresAt: integer("confirm_expires_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    scannedAt: integer("scanned_at"),
+    approvedAt: integer("approved_at"),
+    consumedAt: integer("consumed_at"),
+    rejectedAt: integer("rejected_at"),
+    cancelledAt: integer("cancelled_at"),
+    replacedAt: integer("replaced_at"),
+    failedAt: integer("failed_at"),
+  },
+  (t) => [
+    uniqueIndex("uq_mobile_signin_handoff_qr_hash").on(t.qrTokenHash),
+    uniqueIndex("uq_mobile_signin_handoff_active_code")
+      .on(t.codeHash)
+      .where(sql`status = 'pending'`),
+    uniqueIndex("uq_mobile_signin_handoff_user_live")
+      .on(t.userId)
+      .where(sql`status IN ('pending', 'scanned', 'approved', 'exchanging')`),
+    index("idx_mobile_signin_handoff_user_status").on(t.userId, t.status),
+    index("idx_mobile_signin_handoff_expires_at").on(t.expiresAt),
+    index("idx_mobile_signin_handoff_terminal_cleanup").on(t.status, t.updatedAt),
+    check(
+      "ck_mobile_signin_handoff_id",
+      sql`length(${t.id}) BETWEEN 22 AND 64 AND ${t.id} NOT GLOB '*[^A-Za-z0-9_-]*'`,
+    ),
+    check("ck_mobile_signin_handoff_user", sql`length(${t.userId}) BETWEEN 1 AND 128`),
+    check(
+      "ck_mobile_signin_handoff_hashes",
+      sql`length(${t.qrTokenHash}) = 64 AND ${t.qrTokenHash} NOT GLOB '*[^0-9a-f]*'
+        AND length(${t.codeHash}) = 64 AND ${t.codeHash} NOT GLOB '*[^0-9a-f]*'
+        AND (${t.claimChallenge} IS NULL OR (
+          length(${t.claimChallenge}) = 43
+          AND ${t.claimChallenge} NOT GLOB '*[^A-Za-z0-9_-]*'
+        ))
+        AND (${t.deviceHint} IS NULL OR length(${t.deviceHint}) BETWEEN 1 AND 64)
+        AND (${t.ottCiphertext} IS NULL OR length(${t.ottCiphertext}) BETWEEN 32 AND 512)
+        AND (${t.ottHash} IS NULL OR (
+          length(${t.ottHash}) = 64 AND ${t.ottHash} NOT GLOB '*[^0-9a-f]*'
+        ))`,
+    ),
+    check(
+      "ck_mobile_signin_handoff_status",
+      sql`${t.status} IN (
+          'pending', 'scanned', 'approved', 'exchanging',
+          'consumed', 'rejected', 'cancelled', 'replaced', 'failed'
+        )
+        AND typeof(${t.failedAttempts}) = 'integer' AND ${t.failedAttempts} BETWEEN 0 AND 5`,
+    ),
+    check(
+      "ck_mobile_signin_handoff_epochs",
+      sql`typeof(${t.createdAt}) = 'integer' AND ${t.createdAt} BETWEEN 0 AND 9007199254740991
+        AND typeof(${t.updatedAt}) = 'integer'
+        AND ${t.updatedAt} BETWEEN ${t.createdAt} AND 9007199254740991
+        AND typeof(${t.expiresAt}) = 'integer' AND ${t.expiresAt} = ${t.createdAt} + 60000
+        AND (${t.confirmExpiresAt} IS NULL OR (
+          typeof(${t.confirmExpiresAt}) = 'integer'
+          AND ${t.scannedAt} IS NOT NULL
+          AND ${t.confirmExpiresAt} = max(${t.expiresAt}, ${t.scannedAt} + 30000)
+          AND ${t.confirmExpiresAt} <= ${t.createdAt} + 90000
+        ))`,
     ),
   ],
 );

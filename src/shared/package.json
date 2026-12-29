@@ -51,6 +51,7 @@
     "./redaction": "./src/lib/redaction.ts",
     "./billing": "./src/billing/billing.ts",
     "./native-oauth": "./src/lib/native-oauth-contract.ts",
+    "./mobile-handoff": "./src/lib/mobile-handoff-contract.ts",
     "./safe-redirect": "./src/lib/safe-redirect.ts",
     "./server-theme": "./src/community/server-theme.ts",
     "./email-templates": "./src/lib/email-templates.ts",

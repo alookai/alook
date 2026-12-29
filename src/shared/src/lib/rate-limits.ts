@@ -49,6 +49,24 @@ export const RATE_LIMITS = {
   "auth:otpVerifyIp": { windowMs: 900_000, max: 15, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "auth:accountDeletionOtp": { windowMs: 60_000, max: 5, auth: "authenticated", keyKind: "email", storage: "sharded", maxWindowMs: SHARDED_RATE_LIMIT_WINDOW_MAX_MS },
   "auth:nativeAttempt": { windowMs: 60_000, max: 10, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
+  "auth:mobileHandoffCreate": {
+    windowMs: 60_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "auth:mobileHandoffDesktopPoll": {
+    windowMs: 60_000, max: 60, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "auth:mobileHandoffDecision": {
+    windowMs: 60_000, max: 20, failClosed: true, auth: "authenticated", keyKind: "user", storage: "sharded",
+  },
+  "auth:mobileHandoffClaimIp": {
+    windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
+  "auth:mobileHandoffCodeIp": {
+    windowMs: 900_000, max: 10, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
+  "auth:mobileHandoffExchangeIp": {
+    windowMs: 60_000, max: 45, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded",
+  },
   "billing:publicPricing": { windowMs: 60_000, max: 20, failClosed: true, auth: "unauthenticated", keyKind: "ip", storage: "sharded" },
   "community:inviteJoinUser": { windowMs: 600_000, max: 10, failClosed: true, auth: "authenticated", keyKind: "user", storage: "durable" },
   "community:inviteJoinIp": { windowMs: 600_000, max: 15, failClosed: true, auth: "authenticated", keyKind: "ip", storage: "sharded" },
