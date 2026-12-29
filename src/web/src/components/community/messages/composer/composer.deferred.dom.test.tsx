@@ -444,5 +444,28 @@ describe("Composer deferred mobile mount", () => {
     }, { timeout: 5_000 })
     expect(document.activeElement).toBe(combobox)
     view.unmount()
+
+    // Also skip autoFocus while a message selection Quote pill is active (zero getSelection() layout cost).
+    const quoteView = renderWithQueryClient(
+      <>
+        <div data-testid={tid.messageSelectionQuotePill}>
+          <button type="button">Quote</button>
+        </div>
+        <Composer
+          {...baseProps({ autoFocus: true, deferEditorMount: true, deferEditorDelayMs: 0 })}
+        />
+      </>,
+    )
+    const quoteBtn = quoteView.getByRole("button", { name: "Quote" })
+    act(() => {
+      quoteBtn.focus()
+    })
+    await waitFor(() => {
+      expect(
+        quoteView.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]'),
+      ).not.toBeNull()
+    }, { timeout: 5_000 })
+    expect(document.activeElement).toBe(quoteBtn)
+    quoteView.unmount()
   })
 })

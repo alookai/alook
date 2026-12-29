@@ -806,8 +806,10 @@ export function useComposerController(
     ) {
       return
     }
-    const openDialog = document.querySelector('[role="dialog"], [role="alertdialog"]')
-    if (openDialog && !openDialog.contains(editor.view.dom)) return
+    const blockingSurface = document.querySelector(
+      `[role="dialog"], [role="alertdialog"], [data-testid="${tid.messageSelectionQuotePill}"]`,
+    )
+    if (blockingSurface && !blockingSurface.contains(editor.view.dom)) return
     const activeOverlay = activeEl?.closest('[role="menu"], [role="listbox"]')
     if (activeOverlay && !activeOverlay.contains(editor.view.dom)) return
     suppressSuggestions(() => editor.commands.focus("end", { scrollIntoView: false }))
