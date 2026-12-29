@@ -406,21 +406,27 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
     expect(mocks.getSessionWithUserByToken).not.toHaveBeenCalled()
 
-    // 3) consent=denied -> skips write, still clears alook_ft
-    const s3 = await setupCallback()
-    const deniedRes = await app.request(
-      s3.urls.signup,
-      {
-        headers: {
-          Cookie: `${s3.bindCookie}; ${sessionPair}; alook_analytics_consent=v1.denied; ${validFtPair}`,
+    // 3) consent=denied (including duplicate/malformed shadowing cookies) -> skips write, still clears alook_ft
+    for (const deniedConsent of [
+      "alook_analytics_consent=v1.denied",
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted",
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A",
+    ]) {
+      const s3 = await setupCallback()
+      const deniedRes = await app.request(
+        s3.urls.signup,
+        {
+          headers: {
+            Cookie: `${s3.bindCookie}; ${sessionPair}; ${deniedConsent}; ${validFtPair}`,
+          },
         },
-      },
-      makeEnv(),
-    )
-    expect(deniedRes.status).toBe(302)
-    expect(deniedRes.headers.getSetCookie()).toContain(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-    )
+        makeEnv(),
+      )
+      expect(deniedRes.status).toBe(302)
+      expect(deniedRes.headers.getSetCookie()).toContain(
+        "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      )
+    }
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
 
     // 4) malformed, oversized, and invalid-path alook_ft -> ignored safely without failing callback

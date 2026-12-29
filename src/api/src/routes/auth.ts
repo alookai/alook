@@ -4,6 +4,7 @@ import {
   readBoundedJsonRequest,
   readBoundedTextRequest,
 } from "@alook/shared"
+import { formatFirstTouchClearSetCookie } from "@alook/shared/attribution-validation"
 import { queries } from "@alook/shared/db"
 import { isSelfHostedEnv, resolveMode } from "@alook/shared/mode"
 import { stripInternalRedirectQueryParams } from "@alook/shared/safe-redirect"
@@ -657,6 +658,7 @@ export const authRoutes = new Hono<AppEnv>()
       for (const cookie of buildClearAnalyticsUidCookies(isHttps)) {
         next.headers.append("Set-Cookie", cookie)
       }
+      next.headers.append("Set-Cookie", formatFirstTouchClearSetCookie(isHttps))
       return next
     }
     return res

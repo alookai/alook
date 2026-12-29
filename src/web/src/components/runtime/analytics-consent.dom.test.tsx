@@ -200,6 +200,7 @@ describe("AnalyticsConsent", () => {
     route.pathname = pathname
     window.history.replaceState({}, "", pathname)
     clearCookies()
+    localStorage.clear()
     bootstrapGoogleAnalytics()
     render(<AnalyticsConsent />)
     expect(screen.queryByTestId(tid.analyticsConsentBanner)).not.toBeInTheDocument()

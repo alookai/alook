@@ -26,12 +26,6 @@ function isSecureCookieContext(origin?: string): boolean {
   return typeof origin === "string" && origin.startsWith("https://")
 }
 
-function writeFirstTouchCookie(setCookieValue: string): void {
-  try {
-    if (typeof document !== "undefined") document.cookie = setCookieValue
-  } catch {}
-}
-
 export function clearFirstTouchAttribution(): void {
   try { safeStorage()?.removeItem(FIRST_TOUCH_ATTRIBUTION_KEY) } catch {}
   try {
@@ -56,8 +50,22 @@ export function recordFirstTouchAttribution(input: {
 }): void {
   if (input.consentDenied || input.isNative) { clearFirstTouchAttribution(); return }
   const storage = safeStorage()
-  if (!storage || readFirstTouchAttribution()) return
-  const landing = input.pathname === "/c/invite" || input.pathname.startsWith("/c/invite/")
+  if (!storage) return
+  const isInvite = input.pathname === "/c/invite" || input.pathname.startsWith("/c/invite/")
+  const existing = readFirstTouchAttribution()
+  if (existing) {
+    if (!input.isPublicPath && !isInvite && input.pathname !== "/sign-in") return
+    try {
+      if (
+        typeof document === "undefined"
+        || extractRawCookieValue(document.cookie ?? "", FIRST_TOUCH_COOKIE) !== null
+      ) return
+      const cookie = formatFirstTouchSetCookie(existing, isSecureCookieContext(input.origin))
+      if (cookie) document.cookie = cookie
+    } catch {}
+    return
+  }
+  const landing = isInvite
     ? "/c/invite"
     : input.isPublicPath ? normalizePublicLandingPage(input.pathname) : null
   if (!landing) return
@@ -72,8 +80,10 @@ export function recordFirstTouchAttribution(input: {
     firstTouchAt: new Date().toISOString(),
   }
   try { storage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, JSON.stringify(record)) } catch {}
-  const cookie = formatFirstTouchSetCookie(record, isSecureCookieContext(input.origin))
-  if (cookie) writeFirstTouchCookie(cookie)
+  try {
+    const cookie = formatFirstTouchSetCookie(record, isSecureCookieContext(input.origin))
+    if (cookie && typeof document !== "undefined") document.cookie = cookie
+  } catch {}
 }
 
 export async function syncSignupAttribution(input: {

@@ -196,6 +196,89 @@ describe("first-touch-attribution", () => {
     expect(cookieWrites.at(-1)).toBe("alook_ft=; Path=/; Max-Age=0; SameSite=Lax")
   })
 
+  it("backfills missing alook_ft on /download and /sign-in with remaining TTL, and skips /c/me, denied, native", () => {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+    const seed = () => {
+      storage.setItem(
+        FIRST_TOUCH_ATTRIBUTION_KEY,
+        JSON.stringify({
+          firstLandingPage: "/blog/openclaw",
+          firstReferrerHost: "chatgpt.com",
+          utmSource: "chatgpt",
+          utmMedium: "referral",
+          utmCampaign: "pre-deploy",
+          utmContent: null,
+          utmTerm: null,
+          firstTouchAt: thirtyDaysAgo,
+        }),
+      )
+    }
+
+    seed()
+    recordFirstTouchAttribution({
+      pathname: "/download",
+      isPublicPath: true,
+      referrer: "",
+      origin: "https://alook.ai",
+    })
+    expect(cookieWrites).toHaveLength(1)
+    const maxAgeMatch = /Max-Age=(\d+)/.exec(cookieWrites[0]!)
+    expect(Number(maxAgeMatch?.[1])).toBeGreaterThan(59 * 86400)
+    expect(Number(maxAgeMatch?.[1])).toBeLessThanOrEqual(60 * 86400)
+    expect(
+      parseFirstTouchCookie(extractRawCookieValue(cookieWrites[0]!.split(";", 1)[0]!, FIRST_TOUCH_COOKIE)),
+    ).toMatchObject({
+      firstLandingPage: "/blog/openclaw",
+      firstReferrerHost: "chatgpt.com",
+      utmSource: "chatgpt",
+      utmCampaign: "pre-deploy",
+      firstTouchAt: thirtyDaysAgo,
+    })
+
+    cookieWrites.length = 0
+    recordFirstTouchAttribution({
+      pathname: "/sign-in",
+      isPublicPath: false,
+      referrer: "",
+      origin: "https://alook.ai",
+    })
+    expect(cookieWrites).toHaveLength(1)
+    expect(
+      parseFirstTouchCookie(extractRawCookieValue(cookieWrites[0]!.split(";", 1)[0]!, FIRST_TOUCH_COOKIE)),
+    ).toMatchObject({ firstLandingPage: "/blog/openclaw", firstTouchAt: thirtyDaysAgo })
+
+    cookieWrites.length = 0
+    recordFirstTouchAttribution({
+      pathname: "/c/me",
+      isPublicPath: false,
+      referrer: "",
+      origin: "https://alook.ai",
+    })
+    expect(cookieWrites).toEqual([])
+    expect(readFirstTouchAttribution()?.firstLandingPage).toBe("/blog/openclaw")
+
+    recordFirstTouchAttribution({
+      pathname: "/download",
+      isPublicPath: true,
+      referrer: "",
+      origin: "https://alook.ai",
+      consentDenied: true,
+    })
+    expect(cookieWrites).toEqual([])
+    expect(readFirstTouchAttribution()).toBeNull()
+
+    seed()
+    recordFirstTouchAttribution({
+      pathname: "/download",
+      isPublicPath: true,
+      referrer: "",
+      origin: "https://alook.ai",
+      isNative: true,
+    })
+    expect(cookieWrites).toEqual([])
+    expect(readFirstTouchAttribution()).toBeNull()
+  })
+
   it("sends COMMUNITY_CONTRACT_HEADER on signup attribution & first_human_message and clears storage on 2xx or 4xx (not 5xx)", async () => {
     recordFirstTouchAttribution({
       pathname: "/tools/agents-md-generator",

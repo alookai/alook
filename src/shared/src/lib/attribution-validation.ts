@@ -146,12 +146,20 @@ export function parseFirstTouchCookie(
   return parseFirstTouchRecord(decoded, nowMs);
 }
 
-export function formatFirstTouchSetCookie(record: FirstTouchRecord, secure: boolean): string | null {
-  const normalized = parseFirstTouchRecord(JSON.stringify(record), Date.parse(record.firstTouchAt));
+export function formatFirstTouchSetCookie(
+  record: FirstTouchRecord,
+  secure: boolean,
+  nowMs = Date.now(),
+): string | null {
+  const normalized = parseFirstTouchRecord(JSON.stringify(record), nowMs);
   if (!normalized) return null;
   const encoded = encodeURIComponent(JSON.stringify(normalized));
   if (encoded.length > FIRST_TOUCH_COOKIE_MAX_LENGTH) return null;
-  const suffix = `Path=/; Max-Age=${FIRST_TOUCH_TTL_SECONDS}; SameSite=Lax${secure ? "; Secure" : ""}`;
+  const remainingSec = Math.floor(
+    (Date.parse(normalized.firstTouchAt) + FIRST_TOUCH_TTL_MS - nowMs) / 1000,
+  );
+  const maxAge = Math.max(1, Math.min(FIRST_TOUCH_TTL_SECONDS, remainingSec));
+  const suffix = `Path=/; Max-Age=${maxAge}; SameSite=Lax${secure ? "; Secure" : ""}`;
   return `${FIRST_TOUCH_COOKIE}=${encoded}; ${suffix}`;
 }
 

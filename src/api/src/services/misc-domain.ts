@@ -71,21 +71,22 @@ const ANALYTICS_CONSENT_VERSION = "v1"
 export type ApiAnalyticsConsentDecision = "granted" | "denied"
 
 export function readAnalyticsConsent(cookieHeader: string): ApiAnalyticsConsentDecision | null {
-  let value: string | null = null
+  let granted = false
   for (const part of cookieHeader.split(";")) {
     const separator = part.indexOf("=")
     if (separator < 0) continue
     const name = part.slice(0, separator).trim()
     if (name !== ANALYTICS_CONSENT_COOKIE) continue
+    let decoded: string
     try {
-      value = decodeURIComponent(part.slice(separator + 1).trim())
+      decoded = decodeURIComponent(part.slice(separator + 1).trim())
     } catch {
-      return null
+      continue
     }
+    if (decoded === `${ANALYTICS_CONSENT_VERSION}.denied`) return "denied"
+    if (decoded === `${ANALYTICS_CONSENT_VERSION}.granted`) granted = true
   }
-  if (value === `${ANALYTICS_CONSENT_VERSION}.granted`) return "granted"
-  if (value === `${ANALYTICS_CONSENT_VERSION}.denied`) return "denied"
-  return null
+  return granted ? "granted" : null
 }
 
 export type ApiOwnerDiagnosticReportSource = Readonly<{

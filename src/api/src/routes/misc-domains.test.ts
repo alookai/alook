@@ -563,6 +563,36 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
       expect.objectContaining({ userId: "u_alice", firstLandingPage: null, firstReferrerHost: null, utmSource: null, firstTouchAt: null }),
     )
 
+    for (const dupConsent of [
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted",
+      "alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A",
+      "alook_analytics_consent=%E0%A4%A; alook_analytics_consent=v1.denied",
+    ]) {
+      m.enrichUserAttribution.mockResolvedValueOnce({ updated: true })
+      const dupRes = await req.human("POST", "/api/community/analytics/attribution", {
+        headers: { ...SAME_ORIGIN, Cookie: `${makeCookie()}; ${dupConsent}` },
+        body: {
+          entrySource: "web_landing",
+          clientType: "web",
+          firstLandingPage: "/blog/openclaw",
+          firstReferrerHost: "google.com",
+          utmSource: "google",
+        },
+        env,
+      })
+      expect(dupRes.status).toBe(200)
+      expect(m.enrichUserAttribution).toHaveBeenLastCalledWith(
+        { kind: "primary-db" },
+        expect.objectContaining({
+          userId: "u_alice",
+          firstLandingPage: null,
+          firstReferrerHost: null,
+          utmSource: null,
+          firstTouchAt: null,
+        }),
+      )
+    }
+
     expect((await req.human("POST", "/api/community/analytics/attribution", {
       headers: SAME_ORIGIN,
       body: { entrySource: "invite", clientType: "web", firstLandingPage: "/c/invite/secret-token-leak" },

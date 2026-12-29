@@ -27,14 +27,26 @@ const validRecord: FirstTouchRecord = {
 
 describe("attribution-validation first-touch cookie helpers", () => {
   it("formats, extracts, and parses a valid first-touch cookie with Secure toggled by scheme", () => {
-    const httpsCookie = formatFirstTouchSetCookie(validRecord, true);
+    const httpsCookie = formatFirstTouchSetCookie(validRecord, true, NOW_MS);
     expect(httpsCookie).toMatch(
       /^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax; Secure$/,
     );
-    const httpCookie = formatFirstTouchSetCookie(validRecord, false);
+    const httpCookie = formatFirstTouchSetCookie(validRecord, false, NOW_MS);
     expect(httpCookie).toMatch(
       /^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax$/,
     );
+
+    const thirtyDaysLater = NOW_MS + 30 * 24 * 60 * 60 * 1000;
+    expect(formatFirstTouchSetCookie(validRecord, true, thirtyDaysLater)).toMatch(
+      /^alook_ft=[^;]+; Path=\/; Max-Age=5184000; SameSite=Lax; Secure$/,
+    );
+    const expiredMs = NOW_MS + 91 * 24 * 60 * 60 * 1000;
+    expect(formatFirstTouchSetCookie(validRecord, true, expiredMs)).toBeNull();
+    const futureRecord = {
+      ...validRecord,
+      firstTouchAt: new Date(NOW_MS + 10 * 60 * 1000).toISOString(),
+    };
+    expect(formatFirstTouchSetCookie(futureRecord, true, NOW_MS)).toBeNull();
 
     const cookiePair = httpsCookie!.split(";", 1)[0]!;
     const raw = extractRawCookieValue(`foo=1; ${cookiePair}; bar=2`, FIRST_TOUCH_COOKIE);
@@ -130,19 +142,46 @@ describe("attribution-validation first-touch cookie helpers", () => {
     });
 
     expect(
-      formatFirstTouchSetCookie({ ...validRecord, firstLandingPage: "/c/private" }, true),
+      formatFirstTouchSetCookie({ ...validRecord, firstLandingPage: "/c/private" }, true, NOW_MS),
     ).toBeNull();
-    const hugeCjk = "中".repeat(100);
+    const multibyteUtm = "\u4e2d".repeat(100);
     expect(
       formatFirstTouchSetCookie(
         {
           ...validRecord,
-          utmSource: hugeCjk,
-          utmMedium: hugeCjk,
-          utmCampaign: hugeCjk,
+          utmSource: multibyteUtm,
+          utmMedium: multibyteUtm,
+          utmCampaign: multibyteUtm,
         },
         true,
+        NOW_MS,
       ),
     ).toBeNull();
+  });
+
+  it("resists __proto__ pollution and handles extractRawCookieValue edge cases", () => {
+    const protoPayload =
+      `{"__proto__":{"utmSource":"evil"},"firstLandingPage":"/pricing","firstTouchAt":"${NOW_ISO}"}`;
+    const parsed = parseFirstTouchRecord(protoPayload, NOW_MS);
+    expect(parsed).toEqual({
+      firstLandingPage: "/pricing",
+      firstReferrerHost: null,
+      utmSource: null,
+      utmMedium: null,
+      utmCampaign: null,
+      utmContent: null,
+      utmTerm: null,
+      firstTouchAt: NOW_ISO,
+    });
+    expect(({} as Record<string, unknown>).utmSource).toBeUndefined();
+
+    expect(extractRawCookieValue("alook_ft=first; alook_ft=second", FIRST_TOUCH_COOKIE)).toBe("first");
+    const validRaw = formatFirstTouchSetCookie(validRecord, true, NOW_MS)!.split(";", 1)[0]!.slice(9);
+    const emptyFirst = extractRawCookieValue(`alook_ft=; alook_ft=${validRaw}`, FIRST_TOUCH_COOKIE);
+    expect(emptyFirst).toBe("");
+    expect(parseFirstTouchCookie(emptyFirst, NOW_MS)).toBeNull();
+    expect(extractRawCookieValue("ALOOK_FT=upper", FIRST_TOUCH_COOKIE)).toBeNull();
+    expect(extractRawCookieValue("  alook_ft =  val  ; other=1", FIRST_TOUCH_COOKIE)).toBe("val");
+    expect(extractRawCookieValue("alook_ft=a=b=c; other=1", FIRST_TOUCH_COOKIE)).toBe("a=b=c");
   });
 });
