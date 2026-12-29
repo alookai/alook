@@ -1280,6 +1280,14 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         source: 'import { \\u0073pawnAgentProcess as runAgent } from "@alook/agent-driver/host"\nexport const run = () => runAgent("sh", [], { env: process.env })',
       },
       {
+        name: "default-and-unicode-escaped-spawnAgentProcess",
+        workerOnly: false,
+        source: [
+          'import Host, { \\u0073pawnAgentProcess as runAgent } from "@alook/agent-driver/host"',
+          'export const run = () => (void Host, runAgent("sh", [], { env: process.env }))',
+        ].join("\n"),
+      },
+      {
         name: "multiline-import-worker-threads",
         workerOnly: true,
         source: 'import {\n  Worker,\n} from\n  "node:worker_threads"\nexport const run = () => new Worker("./w.js", { env: process.env })',
@@ -1338,6 +1346,12 @@ describe("daemon security contract (tunnel, bot sync, email, transfer, triggers 
         tc.name,
       ).toEqual([])
     }
+
+    const pathologicalComments = `import/*${"*//*".repeat(1000)}*/\nconst x = new Map()`
+    const t0 = performance.now()
+    expect(mayContainUserRunnerSpawn(pathologicalComments, false)).toBe(false)
+    expect(mayContainUserRunnerSpawn(pathologicalComments, true)).toBe(false)
+    expect(performance.now() - t0).toBeLessThan(20)
 
     const allDaemonFiles = walkRepoFiles(REPO_ROOT, ["src/daemon/src"], isProdTs)
     const workerCandidates = allDaemonFiles.filter((f) => mayContainUserRunnerSpawn(f.source, true))

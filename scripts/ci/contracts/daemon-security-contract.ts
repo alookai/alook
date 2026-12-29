@@ -8,6 +8,9 @@ import {
   objectExprWiresProperty, propName, resolveLexicalDecl, scriptKindFor, stmtAlwaysExits,
   unwrap, varDeclScope, walkAst, walkWithLoop,
 } from "./ast-scan-helpers"
+import { mayContainUserRunnerSpawn } from "./daemon-security-prefilter"
+
+export { mayContainUserRunnerSpawn }
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
 
@@ -669,23 +672,6 @@ function exprUsesScrubber(
   return exprUsesScrubber(
     local.expr, local.atNode ?? fromNode, ctx, allowed, requireRedactPatterns, depth + 1, allowDelete,
   )
-}
-
-const MODULE_SPEC_ESCAPE_RE =
-  /(?:from|require(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\(|import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\()(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*["'`][^"'`]*\\/
-const IMPORT_UNICODE_IDENT_ESCAPE_RE =
-  /import(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*\{[^}]*\\u(?:[0-9a-fA-F]{4}|\{[0-9a-fA-F]+\})/
-
-export function mayContainUserRunnerSpawn(source: string, workerOnly = false): boolean {
-  if (workerOnly) {
-    if (!/\bnew\b/.test(source)) return false
-    return source.includes("worker_threads") || MODULE_SPEC_ESCAPE_RE.test(source)
-  }
-  return source.includes("child_process")
-    || source.includes("worker_threads")
-    || source.includes("spawnAgentProcess")
-    || MODULE_SPEC_ESCAPE_RE.test(source)
-    || IMPORT_UNICODE_IDENT_ESCAPE_RE.test(source)
 }
 
 export function inspectUserRunnerEnvScrub(
