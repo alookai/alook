@@ -397,11 +397,39 @@ function extractStaticOnlyElementTexts(element: ts.JsxElement): string[] | null 
   return variants.map((v) => v.replace(/\s+/g, " ").trim()).filter(Boolean)
 }
 
+const MESSAGES_EN_PATH = path.resolve(SRC_ROOT, "../messages/en.json")
+const MESSAGES_EN_CACHE: Readonly<Record<string, string>> = (() => {
+  const raw = JSON.parse(readFileSync(MESSAGES_EN_PATH, "utf8")) as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (k !== "$schema" && typeof v === "string") out[k] = v
+  }
+  return out
+})()
+
+function resolveBreadcrumbAriaLabel(attr: ts.JsxAttribute | undefined): string | undefined {
+  const staticVal = staticStringAttr(attr)
+  if (staticVal) return staticVal
+  if (!attr?.initializer || !ts.isJsxExpression(attr.initializer) || !attr.initializer.expression) {
+    return undefined
+  }
+  const expr = unwrapTsExpression(attr.initializer.expression)
+  if (
+    ts.isCallExpression(expr)
+    && ts.isPropertyAccessExpression(expr.expression)
+    && ts.isIdentifier(expr.expression.expression)
+    && expr.expression.expression.text === "m"
+  ) {
+    return MESSAGES_EN_CACHE[expr.expression.name.text]
+  }
+  return undefined
+}
+
 function isInsideBreadcrumbNav(node: ts.Node): boolean {
   let current: ts.Node | undefined = node.parent
   while (current) {
     if (ts.isJsxElement(current) && jsxTagName(current.openingElement.tagName) === "nav") {
-      const label = staticStringAttr(getJsxAttribute(current.openingElement.attributes, "aria-label"))
+      const label = resolveBreadcrumbAriaLabel(getJsxAttribute(current.openingElement.attributes, "aria-label"))
       if (label && /breadcrumb/i.test(label)) return true
     }
     current = current.parent
@@ -658,6 +686,11 @@ describe("a11y and mobile touch-target contracts", () => {
               <span aria-hidden="true">/</span>
               <span aria-current="page">JSON</span>
             </nav>
+            <nav aria-label={m.common_breadcrumb_aria()}>
+              <a href="/tools">All tools</a>
+              <span aria-hidden="true">/</span>
+              <span aria-current="page">JSON</span>
+            </nav>
           </div>
         )
       }
@@ -665,5 +698,20 @@ describe("a11y and mobile touch-target contracts", () => {
     expect(
       findAriaHiddenSemanticSeparatorViolations(valid, "valid-separator.tsx"),
     ).toEqual([])
+
+    const nonBreadcrumbParaglide = parseTsFixture(`
+      export function NonBreadcrumbNav() {
+        return (
+          <nav aria-label={m.nav_compare()}>
+            <span>1</span>
+            <span aria-hidden="true">/</span>
+            <span>2</span>
+          </nav>
+        )
+      }
+    `, "non-breadcrumb-paraglide.tsx")
+    expect(
+      findAriaHiddenSemanticSeparatorViolations(nonBreadcrumbParaglide, "non-breadcrumb-paraglide.tsx"),
+    ).toHaveLength(1)
   })
 })

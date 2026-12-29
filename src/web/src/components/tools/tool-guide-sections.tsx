@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { LandingFooter } from "@/components/home/landing-footer"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { ZoneLink } from "@/components/layout/public-layout"
@@ -16,15 +17,21 @@ function ToolLocalFreeStamp({ compact, className }: { compact?: boolean; classNa
   if (compact) {
     return (
       <div data-slot="tool-local-free-stamp-compact" className={`pointer-events-none inline-flex -rotate-2 items-center rounded-sm border border-current px-2 py-0.5 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
-        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
+        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">
+          {m.tools_stamp_local_free()}
+        </span>
       </div>
     )
   }
   return (
     <div data-slot="tool-local-free-stamp" className={`pointer-events-none inline-flex -rotate-3 flex-col items-center rounded-sm border-2 border-current p-0.5 text-primary opacity-90 mix-blend-multiply select-none dark:mix-blend-normal ${className ?? ""}`}>
       <div className="flex flex-col items-center gap-1 rounded-xs border border-dashed border-current/70 px-2.5 py-1.5 text-center">
-        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">100% LOCAL &amp; FREE</span>
-        <span className="font-mono text-xs leading-none font-medium tracking-wider whitespace-nowrap opacity-85">IN BROWSER · ZERO UPLOAD</span>
+        <span className="font-mono text-xs leading-none font-bold tracking-wider whitespace-nowrap">
+          {m.tools_stamp_local_free()}
+        </span>
+        <span className="font-mono text-xs leading-none font-medium tracking-wider whitespace-nowrap opacity-85">
+          {m.tools_stamp_in_browser()}
+        </span>
       </div>
     </div>
   )
@@ -36,8 +43,17 @@ export function ToolHeroHeader({ breadcrumbLabel, eyebrow, heading, subtitle }: 
       <header className="hero pt-3 pb-3 sm:pt-5 sm:pb-4">
         <div className="flex items-center justify-between gap-3">
           {breadcrumbLabel ? (
-            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <Link href="/tools" prefetch={false} className="shrink-0 font-medium text-muted-foreground transition-colors hover:text-foreground">All tools</Link>
+            <nav
+              aria-label={m.common_breadcrumb_aria()}
+              className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <Link
+                href="/tools"
+                prefetch={false}
+                className="shrink-0 font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {m.tools_breadcrumb_all()}
+              </Link>
               <span aria-hidden="true">/</span>
               <span aria-current="page" className="truncate font-medium text-foreground">{breadcrumbLabel}</span>
             </nav>
@@ -89,8 +105,22 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
   const schemaJson = serializeJsonLd({
     "@context": "https://schema.org",
     "@graph": [
-      { "@type": "WebApplication", name: props.title, url, description: props.description, applicationCategory: "DeveloperApplication", operatingSystem: "Any", isAccessibleForFree: true, offers: { "@type": "Offer", price: "0", priceCurrency: "USD" }, publisher: { "@type": "Organization", name: "Alook", url: "https://alook.ai" } },
-      buildBreadcrumbSchema([{ name: "Home", item: "https://alook.ai/" }, { name: "Tools", item: TOOLS_HUB_URL }, { name: props.breadcrumbName, item: url }]),
+      {
+        "@type": "WebApplication",
+        name: props.title,
+        url,
+        description: props.description,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Any",
+        isAccessibleForFree: true,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+        publisher: { "@type": "Organization", name: m.brand_name(), url: "https://alook.ai" },
+      },
+      buildBreadcrumbSchema([
+        { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+        { name: m.tools_breadcrumb_label(), item: TOOLS_HUB_URL },
+        { name: props.breadcrumbName, item: url },
+      ]),
       buildFaqSchema(props.faqs),
     ],
   })
@@ -162,8 +192,10 @@ export function ToolRoutePage(props: ToolRoutePageProps) {
                 {editorial.paragraphs.map((p, i) => <p key={i} className="m-0">{p}</p>)}
               </div>
               <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
-                <span>Explore more tools &amp; guides:</span>
-                <Link href="/tools" prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>All free tools</Link>
+                <span>{m.tools_guide_explore_more()}</span>
+                <Link href="/tools" prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>
+                  {m.tools_guide_all_free_tools()}
+                </Link>
                 {getOtherTools(props.slug).map((tool) => (
                   <Link key={tool.slug} href={tool.href} prefetch={false} className={TOOL_GUIDE_LINK_CLASS}>{tool.shortName}</Link>
                 ))}

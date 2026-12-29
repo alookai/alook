@@ -2,6 +2,7 @@
 
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import Link from "next/link"
+import * as m from "#paraglide/messages"
 import { AlertCircle, ArrowRight, ArrowUpRight, Check, ChevronDown, Code2Icon, Copy, Download, FileText, Link2, RotateCcw, Shield, TriangleAlertIcon, Upload } from "@/components/icons/lucide"
 import technostalgia from "@/components/brand/technostalgia"
 import landing from "@/components/home/landing-page.module.css"
@@ -51,7 +52,15 @@ export function ToolPageFrame({ embedTitle, embedUrl, embedSubtitle, embedPowere
       <div className={`landing ${technostalgia.theme} ${landing.page} flex min-h-svh flex-col bg-(--landing-section-bg) p-4 text-foreground ${TOOL_PAGE_FOCUS}`} data-embed-mode="true">
         <div className="mx-auto mb-3 flex w-full max-w-295 flex-wrap items-center justify-between gap-2">
           <span className="font-heading text-base font-semibold">{embedTitle}</span>
-          <a href={embedUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4 hover:opacity-75">Open full guide<ArrowUpRight className="size-3.5" aria-hidden="true" /></a>
+          <a
+            href={embedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium underline underline-offset-4 hover:opacity-75"
+          >
+            {m.tools_shell_open_full_guide()}
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </a>
         </div>
         <main className="flex-1">{workbench}</main>
         <footer className="mx-auto mt-3 flex w-full max-w-295 flex-wrap items-center justify-between gap-2 pt-2 text-xs text-muted-foreground">
@@ -80,7 +89,13 @@ export function ToolWorkbenchSection({ ariaLabel, mode, onModeChange, modeAriaLa
           <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-3 py-2.5 sm:px-4">
             <Tabs value={mode} onValueChange={onModeChange} className="max-w-full">
               <div className={TOOL_TABS_SCROLL_CLASS}>
-                <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>{modes.map((m) => <TabsTrigger key={m.id} value={m.id} className="shrink-0">{m.label}</TabsTrigger>)}</TabsList>
+                <TabsList aria-label={modeAriaLabel} className={TOOL_TABS_LIST_CLASS}>
+                  {modes.map((item) => (
+                    <TabsTrigger key={item.id} value={item.id} className="shrink-0">
+                      {item.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
               </div>
             </Tabs>
             {headerRight}
@@ -194,7 +209,20 @@ export function ToolTextInputCard(p: TextInputCardProps) {
         {p.extraToolbar}
         <input ref={fileRef} type="file" accept={p.accept} className="sr-only" aria-label={p.uploadAriaLabel} onChange={(e) => { void handleFile(e.target.files?.[0]); e.target.value = "" }} />
         <Button type="button" variant="outline" size="sm" className={`${TOOL_ACTION_BTN} px-2.5 text-xs`} onClick={() => fileRef.current?.click()}><Upload className="size-3.5" aria-hidden="true" />{p.uploadLabel}</Button>
-        <Button type="button" variant="ghost" size="sm" className={`${TOOL_ACTION_BTN} px-2 text-xs text-muted-foreground`} onClick={() => { setUploadedName(null); setUploadError(null); p.onClear() }}><RotateCcw className="size-3.5" aria-hidden="true" />Clear</Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className={`${TOOL_ACTION_BTN} px-2 text-xs text-muted-foreground`}
+          onClick={() => {
+            setUploadedName(null)
+            setUploadError(null)
+            p.onClear()
+          }}
+        >
+          <RotateCcw className="size-3.5" aria-hidden="true" />
+          {m.tools_shell_clear()}
+        </Button>
       </div>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={p.inputId} className="text-xs text-muted-foreground">{p.inputLabel}</Label>
@@ -218,13 +246,42 @@ export function ToolShareButton({ fallbackUrl, getHash, testId }: { fallbackUrl:
     try { await copyTextToClipboard(url); setCopied("share") } catch { /* ignore clipboard denial */ }
   }
   return (
-    <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={() => void handleShare()} data-testid={testId}>
-      {copied === "share" ? <><Check className="size-3.5" aria-hidden="true" />Link copied</> : <><Link2 className="size-3.5" aria-hidden="true" />Share link</>}
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className={TOOL_ACTION_BTN}
+      onClick={() => void handleShare()}
+      data-testid={testId}
+    >
+      {copied === "share" ? (
+        <>
+          <Check className="size-3.5" aria-hidden="true" />
+          {m.tools_shell_link_copied()}
+        </>
+      ) : (
+        <>
+          <Link2 className="size-3.5" aria-hidden="true" />
+          {m.tools_shell_share_link()}
+        </>
+      )}
     </Button>
   )
 }
 
-export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: { label: string; snippet: string; testId: string; copied: boolean; onCopy: () => void }) {
+export function ToolEmbedDisclosure({
+  label,
+  snippet,
+  testId,
+  copied,
+  onCopy,
+}: {
+  label: string
+  snippet: string
+  testId: string
+  copied: boolean
+  onCopy: () => void
+}) {
   return (
     <details className="group">
       <summary data-slot="tool-summary" className={`${TOOL_SUMMARY_CLASS} rounded-b-2xl px-4 py-2.5 text-xs font-medium text-muted-foreground transition-colors group-open:rounded-b-none hover:text-foreground`}>
@@ -235,7 +292,17 @@ export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: 
         <pre className="m-0 rounded-lg bg-muted px-3 py-2.5 font-mono text-xs leading-normal wrap-break-word whitespace-pre-wrap" data-testid={testId}><code>{snippet}</code></pre>
         <div>
           <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} onClick={onCopy}>
-            {copied ? <><Check className="size-3.5" aria-hidden="true" />Embed code copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy embed code</>}
+            {copied ? (
+              <>
+                <Check className="size-3.5" aria-hidden="true" />
+                {m.tools_shell_embed_copied()}
+              </>
+            ) : (
+              <>
+                <Copy className="size-3.5" aria-hidden="true" />
+                {m.tools_shell_copy_embed()}
+              </>
+            )}
           </Button>
         </div>
       </div>
@@ -243,12 +310,46 @@ export function ToolEmbedDisclosure({ label, snippet, testId, copied, onCopy }: 
   )
 }
 
-export function ToolSecretBanner({ secretCount, actionLabel, onAction, actionTestId, bannerTestId, done, doneText }: { secretCount: number; actionLabel: string; onAction: () => void; actionTestId: string; bannerTestId: string; done: boolean; doneText: string }) {
+export function ToolSecretBanner({
+  secretCount,
+  actionLabel,
+  onAction,
+  actionTestId,
+  bannerTestId,
+  done,
+  doneText,
+}: {
+  secretCount: number
+  actionLabel: string
+  onAction: () => void
+  actionTestId: string
+  bannerTestId: string
+  done: boolean
+  doneText: string
+}) {
   if (secretCount > 0) {
     return (
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-destructive/10 px-4 py-2 text-xs text-foreground" data-testid={bannerTestId}>
-        <span className="inline-flex items-center gap-1.5 font-medium"><TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />{pluralize(secretCount, "hardcoded secret")} found in input</span>
-        <Button type="button" size="sm" variant="destructive" className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`} onClick={onAction} data-testid={actionTestId}><Shield className="size-3.5" aria-hidden="true" />{actionLabel}</Button>
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 bg-destructive/10 px-4 py-2 text-xs text-foreground"
+        data-testid={bannerTestId}
+      >
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+          {m.tools_shell_secrets_found({
+            countLabel: pluralize(secretCount, "hardcoded secret"),
+          })}
+        </span>
+        <Button
+          type="button"
+          size="sm"
+          variant="destructive"
+          className={`${TOOL_ACTION_BTN} gap-1.5 px-2.5 text-xs`}
+          onClick={onAction}
+          data-testid={actionTestId}
+        >
+          <Shield className="size-3.5" aria-hidden="true" />
+          {actionLabel}
+        </Button>
       </div>
     )
   }
@@ -295,14 +396,44 @@ export function ToolOutputPanel(p: OutputPanelProps) {
             {p.extraBadge}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button type="button" size="sm" className={TOOL_ACTION_BTN} disabled={p.disabled} onClick={() => copy("output", p.content)}>
-              {copiedState === "output" ? <><Check className="size-3.5" aria-hidden="true" />Copied</> : <><Copy className="size-3.5" aria-hidden="true" />Copy</>}
+            <Button
+              type="button"
+              size="sm"
+              className={TOOL_ACTION_BTN}
+              disabled={p.disabled}
+              onClick={() => copy("output", p.content)}
+            >
+              {copiedState === "output" ? (
+                <>
+                  <Check className="size-3.5" aria-hidden="true" />
+                  {m.common_state_copied()}
+                </>
+              ) : (
+                <>
+                  <Copy className="size-3.5" aria-hidden="true" />
+                  {m.common_action_copy()}
+                </>
+              )}
             </Button>
-            <Button type="button" variant="outline" size="sm" className={TOOL_ACTION_BTN} disabled={p.disabled} onClick={() => downloadTextFile(p.filename, p.content, p.mimeType)}>
-              <Download className="size-3.5" aria-hidden="true" />Download
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={TOOL_ACTION_BTN}
+              disabled={p.disabled}
+              onClick={() => downloadTextFile(p.filename, p.content, p.mimeType)}
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              {m.nav_download()}
             </Button>
             {p.extraAction}
-            <span className="sr-only" role="status" aria-live="polite">{copiedState === "output" ? "Copied to clipboard" : copiedState === "embed" ? "Embed code copied to clipboard" : ""}</span>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copiedState === "output"
+                ? m.tools_shell_copied_sr()
+                : copiedState === "embed"
+                  ? m.tools_shell_embed_copied_sr()
+                  : ""}
+            </span>
           </div>
         </div>
       </div>
@@ -323,7 +454,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
                 href={p.copySuccessHook.href ?? "/download"}
                 className="inline-flex items-center gap-1 font-semibold whitespace-nowrap text-(--landing-accent-dim) underline underline-offset-4 hover:opacity-75 dark:text-(--landing-accent)"
               >
-                {p.copySuccessHook.linkLabel ?? "Download Alook"}
+                {p.copySuccessHook.linkLabel ?? m.agents_rt_docs_download_alook()}
                 <ArrowRight className="size-3 shrink-0" aria-hidden="true" />
               </Link>
             </div>
@@ -334,7 +465,7 @@ export function ToolOutputPanel(p: OutputPanelProps) {
               onClick={() => setShowCopyHook(false)}
               className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
-              Dismiss
+              {m.tools_shell_dismiss()}
             </Button>
           </div>
         ) : null}
@@ -347,9 +478,9 @@ export function ToolOutputPanel(p: OutputPanelProps) {
 }
 
 const STATUS_META: Record<AuditStatus, { order: number; label: string; variant: "destructive" | "outline" | "secondary" }> = {
-  error: { order: 0, label: "Error", variant: "destructive" },
-  warning: { order: 1, label: "Warning", variant: "outline" },
-  pass: { order: 2, label: "Pass", variant: "secondary" },
+  error: { order: 0, label: m.tools_audit_error(), variant: "destructive" },
+  warning: { order: 1, label: m.tools_audit_warning(), variant: "outline" },
+  pass: { order: 2, label: m.tools_audit_pass(), variant: "secondary" },
 }
 
 type AuditCardProps = { score: number; grade: string; scoreLabel: string; progressLabel: string; summary: string; metaText: string; checks: readonly AuditCheck[]; emptyHint: string; action?: ReactNode; footer?: ReactNode }
@@ -367,7 +498,13 @@ export function ToolAuditScoreCard({ score, grade, scoreLabel, progressLabel, su
           </div>
           <div className="flex flex-wrap items-center gap-2" aria-live="polite">
             {action}
-            <Badge variant={tone === "error" ? "destructive" : tone === "warn" ? "outline" : "secondary"} className="font-mono text-xs" data-testid="audit-grade">Grade {grade}</Badge>
+            <Badge
+              variant={tone === "error" ? "destructive" : tone === "warn" ? "outline" : "secondary"}
+              className="font-mono text-xs"
+              data-testid="audit-grade"
+            >
+              {m.tools_audit_grade({ grade })}
+            </Badge>
           </div>
         </div>
         <div role="progressbar" aria-label={progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={score} className="h-2 w-full overflow-hidden rounded-full bg-muted">
@@ -394,7 +531,11 @@ export function ToolAuditScoreCard({ score, grade, scoreLabel, progressLabel, su
                   <Badge variant={meta.variant} className="text-xs">{meta.label}</Badge>
                 </div>
                 <p className="m-0 text-sm leading-snug text-muted-foreground">{item.detail}</p>
-                {item.fix ? <p className="m-0 text-xs leading-snug text-foreground"><span className="font-semibold">Fix:</span> {item.fix}</p> : null}
+                {item.fix ? (
+                  <p className="m-0 text-xs leading-snug text-foreground">
+                    <span className="font-semibold">{m.tools_audit_fix_label()}</span> {item.fix}
+                  </p>
+                ) : null}
               </li>
             )
           })}

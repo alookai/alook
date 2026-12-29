@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
+import * as m from "#paraglide/messages"
 import { CompareDetailView } from "@/components/compare/compare-detail-view"
 import { COMPARE_PAGES, getComparisonPage } from "@/lib/compare"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
@@ -17,7 +18,7 @@ export async function generateMetadata({
   const page = getComparisonPage(slug)
   if (!page) return {}
   return buildPublicPageMetadata({
-    title: `Alook vs ${page.competitorName} — Which AI Agent Workspace Fits You?`,
+    title: m.seo_compare_detail_meta_title({ name: page.competitorName }),
     description: page.metaDescription ?? page.heroDescription,
     path: `/compare/${page.slug}`,
     alternateTypes: { "text/markdown": `/compare/${page.slug}.md` },
