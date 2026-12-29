@@ -139,7 +139,9 @@ test("warm late New preserves a fixed DM tail through media growth, takeover and
   const warmDocument = await page.evaluate(() => performance.timeOrigin)
   await root.hover()
   await page.mouse.wheel(0, -240)
-  await expect.poll(() => root.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThanOrEqual(80)
+  await expect
+    .poll(() => root.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeGreaterThanOrEqual(80)
   await waitForCommittedGeometry(root)
   const unread = await actors.seed.seedMessage("bob", dmId, "late peer boundary")
   await expect.poll(() => proxy.frames.flatMap(communityFrameEvents).some(event =>

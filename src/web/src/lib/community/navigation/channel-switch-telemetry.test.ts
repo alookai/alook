@@ -44,18 +44,21 @@ describe("resolveChannelSwitchTarget", () => {
         surface: "forum",
         target: "warm",
         matchId: "f1",
+        preservePointerDown: true,
       })
       startChannelSwitchTimer(client, "desktop_tab", "f1", { registry })
       expect(spy).toHaveBeenLastCalledWith("nav", "channel.switch", {
         surface: "desktop_tab",
         target: "warm",
         matchId: "f1",
+        preservePointerDown: true,
       })
       startChannelSwitchTimer(client, "dm", "dm-cold", { kind: "dm" })
       expect(spy).toHaveBeenLastCalledWith("nav", "channel.switch", {
         surface: "dm",
         target: "cold",
         matchId: "dm-cold",
+        preservePointerDown: true,
       })
     } finally {
       spy.mockRestore()

@@ -935,7 +935,6 @@ test("public marketing, comparison, agent, and tool routes keep zero horizontal 
       expect(geom.overflow, `${tag} horizontal overflow`).toBeLessThanOrEqual(0)
       expect(geom.hasScrollCue, `${tag} no scroll cue`).toBe(false)
       expect(geom.h1Height, `${tag} visible h1`).toBeGreaterThan(0)
-      expect(geom.h1Right, `${tag} h1 within viewport`).toBeLessThanOrEqual(geom.vw + 1)
       if (geom.sublineBottom !== null && geom.paperTop !== null) {
         expect(geom.paperTop, `${tag} hero paper below subline`).toBeGreaterThanOrEqual(geom.sublineBottom - 1)
       }

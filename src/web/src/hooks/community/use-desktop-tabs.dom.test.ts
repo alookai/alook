@@ -534,17 +534,26 @@ describe("useDesktopTabs", () => {
 
       act(() => { result.current.selectTab(dmTab.id) })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
-        surface: "desktop_tab", target: "cold", matchId: "dm-a",
+        surface: "desktop_tab",
+        target: "cold",
+        matchId: "dm-a",
+        preservePointerDown: true,
       })
 
       act(() => { result.current.selectTab(channelTab.id) })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
-        surface: "desktop_tab", target: "cold", matchId: "c2",
+        surface: "desktop_tab",
+        target: "cold",
+        matchId: "c2",
+        preservePointerDown: true,
       })
 
       act(() => { result.current.selectHome() })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
-        surface: "desktop_tab", target: "cold", matchId: "c1",
+        surface: "desktop_tab",
+        target: "cold",
+        matchId: "c1",
+        preservePointerDown: true,
       })
 
       startSpy.mockClear()
@@ -556,14 +565,20 @@ describe("useDesktopTabs", () => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", ctrlKey: true, bubbles: true, cancelable: true }))
       })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
-        surface: "desktop_tab", target: "cold", matchId: "dm-a",
+        surface: "desktop_tab",
+        target: "cold",
+        matchId: "dm-a",
+        preservePointerDown: true,
       })
 
       act(() => {
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", ctrlKey: true, bubbles: true, cancelable: true }))
       })
       expect(startSpy).toHaveBeenLastCalledWith("nav", "channel.switch", {
-        surface: "desktop_tab", target: "cold", matchId: "c2",
+        surface: "desktop_tab",
+        target: "cold",
+        matchId: "c2",
+        preservePointerDown: true,
       })
     } finally {
       startSpy.mockRestore()

@@ -202,7 +202,14 @@ function ChannelRouteFrame(target: RouteTarget) {
   const resolvingLayout = routeModel.routeLifecycle === "pending" && routeModel.skeletonSubtype === "unknown" && !routeModel.metadataError
   const navigationRef = useLatestRef(navigation)
   const enterThread = useCallback((id: string) => {
-    if (id !== channelId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", preservePointerDown: true, matchId: id })
+    if (id !== channelId) {
+      startAnalyticsTimer("nav", "thread.open", {
+        surface: "open",
+        preserve: "create",
+        preservePointerDown: true,
+        matchId: id,
+      })
+    }
     const href = channelHref(serverParam, id)
     if (focusedDesktop) { openInTab?.(href, { activate: true }); return }
     navigationRef.current.push(href)

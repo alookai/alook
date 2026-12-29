@@ -287,8 +287,9 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
     }
     if (report.geometry.layoutParityViolations.length > 0) {
       const sample = report.geometry.layoutParityViolations[0]!
+      const count = report.geometry.layoutParityViolations.length
       hardFailures.push(
-        `layout parity (${report.geometry.layoutParityViolations.length}): [${sample.stage}] ${sample.kind} ${sample.selector} (${sample.detail})`,
+        `layout parity (${count}): [${sample.stage}] ${sample.kind} ${sample.selector} (${sample.detail})`,
       )
     }
     if (report.performance.domNodeCount > MAX_SAFE_DOM_NODES) {

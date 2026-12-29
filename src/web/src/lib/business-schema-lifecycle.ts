@@ -1,13 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { createStore } from "@tanstack/store"
-const trackUpgradeRecovery = (target: string, outcome: "ok" | "error" | "timeout", errorCode?: string, durationMs?: number) => {
-  const generation = discoverGeneration
-  void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => (
-    generation === discoverGeneration && trackAnalyticsEvent({
-      kind: "lifecycle", name: "upgrade.recovery", surface: "web_update", target, outcome, errorCode, ...(durationMs !== undefined ? { durationMs } : {}),
-    })
-  )).catch(() => {})
-}
 import {
   BUSINESS_UPDATE_BUDGET_PARAM, BUSINESS_UPDATE_MARKER, MAX_CROSS_BUILD_ATTEMPTS, UPDATE_ATTEMPT_STORAGE_KEY,
   businessUpdateMarker, businessUpdateUrl, clearUpdateTimingHandoff, computeNextAttemptRecord, consumeUpdateTimingHandoff,
@@ -15,9 +7,16 @@ import {
   isChunkResourceErrorEvent, isCurrentBusinessDocument, isValidReleaseVersion, isValidWebBuildId,
   parseBusinessUpdateBudget, parseBusinessUpdateMarker, parseUpdateAttemptRecord, pickHigherReleaseVersion,
   readUpdateAttemptRecord, resetLastVersionProbeFailureForTests, restoreUpdateAttemptRecord,
-  stripBusinessUpdateParams, writeUpdateAttemptRecord, writeUpdateTimingHandoff,
+  stripBusinessUpdateParams, trackUpgradeRecoveryEvent, writeUpdateAttemptRecord, writeUpdateTimingHandoff,
   type LiveWebVersion, type UpdateAttemptRecord, type VersionProbeFailure,
 } from "./service-worker/business-upgrade"
+
+const trackUpgradeRecovery = (
+  target: string, outcome: "ok" | "error" | "timeout", errorCode?: string, durationMs?: number,
+) => {
+  const generation = discoverGeneration
+  trackUpgradeRecoveryEvent(() => generation === discoverGeneration, target, outcome, errorCode, durationMs)
+}
 import {
   isDocumentCleanForAutoUpdate, notifyAutoReloadBlockerChanged,
   registerAutoReloadBlocker, registerAutoReloadCleanlinessProbe,

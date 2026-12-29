@@ -738,13 +738,8 @@ test.describe("Mobile WebKit real touch core stability", () => {
       const release = new Promise<void>((resolve) => { releaseUpload = resolve })
       const handler: Parameters<Page["route"]>[1] = async (route) => {
         if (route.request().method() === "POST") {
-          // Fetch immediately while WebKit's multipart/form-data body buffer is intact,
-          // then hold the response so the upload stays genuinely in-flight across WS reconnect.
-          const response = await route.fetch()
           resolveArrived()
           await release
-          await route.fulfill({ response })
-          return
         }
         await route.continue()
       }

@@ -189,7 +189,14 @@ describe("pointerdown-timer", () => {
 
     // 5. createSuggestionBridge starts autocomplete.open on onStart and cancels on onExit/Escape
     const fakeEditor = { view: { composing: false } } as never
-    const popupRef = { current: { items: [] as string[], selectedIndex: 0, command: null as ((v: string) => void) | null, getRect: null } }
+    const popupRef = {
+      current: {
+        items: [] as string[],
+        selectedIndex: 0,
+        command: null as ((v: string) => void) | null,
+        getRect: null,
+      },
+    }
     const bridge = createSuggestionBridge({
       editorRef: { current: fakeEditor },
       eligible: () => true,

@@ -396,7 +396,13 @@ function ServerSidebar({
     markSwitch("channel", id)
     const href = channelHref(serverId, id)
     const ui = getCommunityRuntime(queryClient).ui.get()
-    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) startAnalyticsTimer("nav", "thread.open", { surface: "open", preservePointerDown: true, matchId: id })
+    if (ui.currentChannelId !== id && (typeof window === "undefined" || window.location.pathname !== href)) {
+      startAnalyticsTimer("nav", "thread.open", {
+        surface: "open",
+        preservePointerDown: true,
+        matchId: id,
+      })
+    }
     cancelPendingNavigation()
     ui.uiHandlers.navigatePath?.(href)
   }, [cancelPendingNavigation, queryClient, serverId])

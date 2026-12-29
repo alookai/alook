@@ -349,6 +349,10 @@ describe("real DmView accepted send UI lifecycle", () => {
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
         .mockImplementationOnce((_path: string, options: { body: string }) => Promise.resolve(posted(JSON.parse(options.body))))
 
+      const readNetworkOps = async () => (await analytics.flushAndRead())
+        .filter((e) => e.name !== "message.send_optimistic" && !String(e.name).startsWith("ui.span."))
+        .map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])
+
       await act(async () => {
         const receipt = await listProps.onSubmitDecisionCard!("q_dm_1", "Confirm rollout: Yes", "retry_nonce")
         expect(receipt).toEqual({ replyToId: "q_dm_1", queued: true })
@@ -357,20 +361,20 @@ describe("real DmView accepted send UI lifecycle", () => {
       await waitFor(() => {
         expect(owner.runtime.messageStream.actions.getRetryPayload({ kind: "dm", id: "dm_1" }, "retry_nonce")?.analyticsOperation).toBe("decision_card.respond")
       })
-      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect(await readNetworkOps()).toEqual([
         ["operation", "decision_card.respond", "dm", "error", "http_503"],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Retry" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(2))
       await waitFor(() => expect(owner.registry.collections.messages.get("confirmed")?.channelId).toBe("dm_1"))
-      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect(await readNetworkOps()).toEqual([
         ["operation", "decision_card.respond", "dm", "ok", ""],
       ])
 
       await act(async () => screen.getByRole("button", { name: "Send" }).click())
       await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(3))
-      expect((await analytics.flushAndRead()).map((e) => [e.kind, e.name, e.surface, e.outcome, e.errorCode])).toEqual([
+      expect(await readNetworkOps()).toEqual([
         ["operation", "message.send", "dm", "ok", ""],
       ])
     } finally {

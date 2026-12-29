@@ -478,7 +478,12 @@ export const DmSidebar = memo(function DmSidebar({
     return { childThreadsByParent: threads, unreadChildIdsByParent: unreads }
   }, [dmAttentionScopes, dmChildThreads])
   const handleOpenSidechat = useCallback((id: string) => {
-    startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", preservePointerDown: true, matchId: id })
+    startAnalyticsTimer("nav", "thread.open", {
+      surface: "open",
+      preserve: "create",
+      preservePointerDown: true,
+      matchId: id,
+    })
     onPickDm(id)
   }, [onPickDm])
   useSkeletonRevealMotion({ ref: listContentRef, loading: Boolean(loading && dms.length === 0) })

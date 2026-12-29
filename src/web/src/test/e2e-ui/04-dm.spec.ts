@@ -8,7 +8,7 @@ import {
   finishSkeletonContinuityObserver,
   startSkeletonContinuityObserver,
 } from "./_fixtures/skeleton-continuity-observer"
-import { sendMessage } from "./_fixtures/actions"
+import { gotoAfterUserWsAuth, sendMessage } from "./_fixtures/actions"
 import { proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 
 import { captureNotificationRequests, gotoAfterNotificationStartup, notificationPaths, notificationResponsesFinished } from "./_fixtures/community-notification-requests"

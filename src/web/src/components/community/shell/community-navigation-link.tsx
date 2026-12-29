@@ -49,14 +49,14 @@ export function CommunityNavigationLink({
       if (enabled && !active && isPrimaryUnmodifiedPointerDown(event)) {
         const main = resolveCommunityModulePlan(href).main
         if (main.kind === "dm") {
-          const ch = registry?.collections.channels.get(main.dmId)
+          const ch = registry?.collections?.channels?.get(main.dmId)
           if (ch?.type === "thread") {
             startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: main.dmId })
           } else {
             startChannelSwitchPointerDownTimer(registry?.queryClient, "dm", main.dmId, { kind: "dm", registry })
           }
         } else if (main.kind === "server-conversation") {
-          const ch = registry?.collections.channels.get(main.leafId)
+          const ch = registry?.collections?.channels?.get(main.leafId)
           if (ch?.type === "thread") {
             startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: main.leafId })
           } else {

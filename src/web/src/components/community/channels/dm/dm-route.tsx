@@ -302,7 +302,14 @@ export function DmRoute({
   ])
 
   const enterThread = useCallback((threadId: string) => {
-    if (threadId !== dmId) startAnalyticsTimer("nav", "thread.open", { surface: "open", preserve: "create", preservePointerDown: true, matchId: threadId })
+    if (threadId !== dmId) {
+      startAnalyticsTimer("nav", "thread.open", {
+        surface: "open",
+        preserve: "create",
+        preservePointerDown: true,
+        matchId: threadId,
+      })
+    }
     if (focusedDesktop) { openInTab?.(dmHref(threadId), { activate: true }); return }
     const push = navigation?.push ?? router.push
     push(dmHref(threadId))

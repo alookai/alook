@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { afterAll, afterEach, beforeAll, vi } from "vitest"
+import { afterAll, beforeAll, vi } from "vitest"
 
 if (typeof globalThis.AsyncLocalStorage === "undefined") {
   globalThis.AsyncLocalStorage = AsyncLocalStorage
@@ -22,10 +22,6 @@ function ensureNativeTimers() {
 
 beforeAll(() => {
   ensureNativeTimers()
-  globalThis.__alookResetAnalytics?.()
-})
-
-afterEach(() => {
   globalThis.__alookResetAnalytics?.()
 })
 
