@@ -248,7 +248,11 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
     <>
       {sidechatPeer && <div className="mt-4 mb-2">{sidechatAvatar(48)}</div>}
       <h2 className="text-2xl font-semibold leading-tight">{sidechatBotName}</h2>
-      {sidechatTopic && <p data-slot="sidechat-hero-topic" className="mt-0.5 text-sm font-medium text-foreground/80">{sidechatTopic}</p>}
+      {sidechatTopic && (
+        <p data-slot="sidechat-hero-topic" className="mt-0.5 text-sm font-medium text-foreground/80 wrap-break-word">
+          {sidechatTopic}
+        </p>
+      )}
       <p className="mt-1 text-sm text-muted-foreground">Start talking here to keep this topic separate from your main DM.</p>
     </>
   ) : opener

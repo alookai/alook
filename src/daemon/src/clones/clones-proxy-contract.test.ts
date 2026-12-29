@@ -1017,6 +1017,89 @@ describe("Local Clones Proxy Contract & Security Boundaries", () => {
     expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", "Bad", { fetchImpl: badFetch, retryDelaysMs: [0, 0] })).toBeUndefined();
     expect(badCalls).toBe(1);
 
+    // >100-char purpose is sent untruncated on modern API, falls back once to 100-char
+    // word-boundary `…` on 400 with a fresh Idempotency-Key, and preserves surrogate pairs
+    const longPurpose = `${"Fix clones DM thread title truncation ".repeat(3)}BEFORE and AFTER screenshot verification`;
+    expect(longPurpose.length).toBeGreaterThan(100);
+    let sentModernName = "";
+    const modernRes = await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
+      fetchImpl: async (_input, init) => {
+        sentModernName = (JSON.parse(String(init?.body ?? "{}")) as { name: string }).name;
+        return new Response(JSON.stringify({ id: "ch_long_1", ref: "/.dm/owner#1001/#21" }), {
+          status: 201, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    });
+    expect(modernRes).toEqual({ channelId: "ch_long_1", ref: "/.dm/owner#1001/#21" });
+    expect(sentModernName).toBe(longPurpose);
+
+    const fallbackNames: string[] = [];
+    const fallbackKeys: string[] = [];
+    const legacyApiRes = await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
+      fetchImpl: async (_input, init) => {
+        fallbackNames.push((JSON.parse(String(init?.body ?? "{}")) as { name: string }).name);
+        fallbackKeys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
+        if (fallbackNames.length === 1) {
+          return new Response(JSON.stringify({ error: "name must be 1-100 characters" }), {
+            status: 400, headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ id: "ch_legacy_1", ref: "/.dm/owner#1001/#22" }), {
+          status: 201, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    });
+    expect(legacyApiRes).toEqual({ channelId: "ch_legacy_1", ref: "/.dm/owner#1001/#22" });
+    expect(fallbackNames).toHaveLength(2);
+    expect(fallbackNames[0]).toBe(longPurpose);
+    expect(fallbackNames[1]!.length).toBeLessThanOrEqual(100);
+    expect(fallbackNames[1]!.endsWith("…")).toBe(true);
+    expect(fallbackNames[1]).not.toMatch(/\b[A-Za-z]{1,4}…$/);
+    expect(new Set(fallbackKeys).size).toBe(2);
+
+    // Non-length 400 on >100-char title aborts on attempt 1 without fallback retry
+    let nonLength400Calls = 0;
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
+      fetchImpl: async () => {
+        nonLength400Calls += 1;
+        return new Response(JSON.stringify({ error: "botId is invalid" }), {
+          status: 400, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    })).toBeUndefined();
+    expect(nonLength400Calls).toBe(1);
+
+    // Double length-400 stops after the single legacy fallback (never loops)
+    let double400Calls = 0;
+    expect(await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", longPurpose, {
+      fetchImpl: async () => {
+        double400Calls += 1;
+        return new Response(JSON.stringify({ error: "name must be 1-100 characters" }), {
+          status: 400, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    })).toBeUndefined();
+    expect(double400Calls).toBe(2);
+
+    // Surrogate pairs near the 500-char ceiling are never split
+    const emojiPurpose = `${"a".repeat(498)}😀tail`;
+    let sentEmojiName = "";
+    await createOwnerDmThread("http://upstream.test", "bot-1", "rk_1", emojiPurpose, {
+      fetchImpl: async (_input, init) => {
+        sentEmojiName = (JSON.parse(String(init?.body ?? "{}")) as { name: string }).name;
+        return new Response(JSON.stringify({ id: "ch_emoji_1", ref: "/.dm/owner#1001/#23" }), {
+          status: 201, headers: { "content-type": "application/json" },
+        });
+      },
+      retryDelaysMs: [0, 0],
+    });
+    expect(sentEmojiName).toBe(`${"a".repeat(498)}…`);
+    expect(sentEmojiName.length).toBeLessThanOrEqual(500);
+
     // P1-4: 409 Conflict with Retry-After (idempotency in_progress) retries with same Idempotency-Key; bare 409 aborts
     const replayKeys: string[] = [];
     let conflictCalls = 0;

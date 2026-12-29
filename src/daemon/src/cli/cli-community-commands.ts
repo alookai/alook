@@ -7,7 +7,7 @@ import {
   parseLocalClonesTarget,
   parseRef,
 } from "../server/contract.js";
-import { MAX_CHANNEL_NAME_LENGTH } from "@alook/shared/constants/community";
+import { MAX_THREAD_NAME_LENGTH } from "@alook/shared/constants/community";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { nowLocalISO } from "../util/local-time.js";
 import { formatAgentMessages } from "../util/agent-message.js";
@@ -254,8 +254,8 @@ async function cmdChannelRename(opts: Record<string, unknown>): Promise<unknown>
   const rawName = opts.name as string | undefined;
   if (rawName === undefined) throw new CliError("channel rename: --name <name> is required");
   const name = rawName.trim();
-  if (!name || name.length > MAX_CHANNEL_NAME_LENGTH) {
-    throw new CliError(`channel rename: --name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`);
+  if (!name || name.length > MAX_THREAD_NAME_LENGTH) {
+    throw new CliError(`channel rename: --name must be 1-${MAX_THREAD_NAME_LENGTH} characters`);
   }
 
   if (isLocalRef(channel)) {
@@ -496,7 +496,7 @@ export function registerCommunityCommands(program: Command): void {
     + "(/.group/<id>/#N), or owner DM (/.dm/<peer>/#N); forum posts keep their opening post title and cannot be renamed",
   )
     .option("--channel <ref>", "side thread ref (e.g. /demo#1234/general/#10, /.group/<id>/#5, or /.dm/<peer>/#5)")
-    .option("--name <name>", `short topic name (1-${MAX_CHANNEL_NAME_LENGTH} characters)`)
+    .option("--name <name>", `short topic name (1-${MAX_THREAD_NAME_LENGTH} characters)`)
     .addHelpText(
       "after",
       [

@@ -4,11 +4,14 @@ import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
+import { truncateChannelTitle } from "@alook/shared"
 import {
   closeDesktopSlotTab,
   dmSummaryFromInbox,
   exitDeletedBotChatTarget,
   findCachedActiveDmId,
+  resolveBotClonePurpose,
+  resolveSidechatDisplayTitle,
 } from "./dm-cache"
 
 it("projects a provisional Inbox peer without claiming canonical presence", () => {
@@ -187,5 +190,50 @@ describe("closeDesktopSlotTab and exitDeletedBotChatTarget", () => {
       onFallbackNavigate,
     })
     expect(onFallbackNavigate).toHaveBeenCalledOnce()
+  })
+})
+
+describe("resolveSidechatDisplayTitle and resolveBotClonePurpose", () => {
+  const fullPurpose =
+    "Fix clones owner DM thread 100-char title truncation BEFORE and AFTER screenshots so long tasks stay readable"
+
+  it("restores full live clone purpose for legacy 100-char, 99-char surrogate, and ellipsis-truncated prefixes", () => {
+    expect(resolveSidechatDisplayTitle(fullPurpose.slice(0, 100), fullPurpose)).toBe(fullPurpose)
+    expect(resolveSidechatDisplayTitle(fullPurpose.slice(0, 99), fullPurpose)).toBe(fullPurpose)
+    expect(resolveSidechatDisplayTitle(truncateChannelTitle(fullPurpose, 100), fullPurpose)).toBe(fullPurpose)
+    const unbroken = "x".repeat(120)
+    expect(resolveSidechatDisplayTitle(truncateChannelTitle(unbroken, 100), unbroken)).toBe(unbroken)
+    expect(
+      resolveBotClonePurpose({ id: "ch_side_1", purpose: fullPurpose }, fullPurpose.slice(0, 100)),
+    ).toBe(fullPurpose)
+  })
+
+  it("handles consecutive whitespace at the truncation boundary without misclassifying shorter renames", () => {
+    const multiSpacePurpose = `${"a".repeat(70)}      ${"b".repeat(40)}`
+    const truncated = truncateChannelTitle(multiSpacePurpose, 100)
+    expect(truncated).toBe(`${"a".repeat(70)}…`)
+    expect(resolveSidechatDisplayTitle(truncated, multiSpacePurpose)).toBe(multiSpacePurpose)
+
+    const longSpaceRunPurpose = `${"a".repeat(60)}${" ".repeat(40)}tail`
+    expect(resolveSidechatDisplayTitle(truncateChannelTitle(longSpaceRunPurpose, 100), longSpaceRunPurpose)).toBe(
+      longSpaceRunPurpose,
+    )
+
+    // Spaces ending before the 75% word-boundary threshold (index 73 < 74) are not ellipsis truncations
+    const shortSpacePurpose = `${"a".repeat(70)}    ${"b".repeat(40)}`
+    expect(resolveSidechatDisplayTitle(`${"a".repeat(70)}…`, shortSpacePurpose)).toBe(`${"a".repeat(70)}…`)
+  })
+
+  it("preserves manual user renames and handles empty or shorter clone purposes", () => {
+    expect(resolveSidechatDisplayTitle("Renamed topic", fullPurpose)).toBe("Renamed topic")
+    expect(resolveSidechatDisplayTitle("Fix clones", fullPurpose)).toBe("Fix clones")
+    expect(resolveSidechatDisplayTitle("Fix…", fullPurpose)).toBe("Fix…")
+    expect(resolveSidechatDisplayTitle("x".repeat(100), fullPurpose)).toBe("x".repeat(100))
+    expect(resolveSidechatDisplayTitle("Manual", null)).toBe("Manual")
+    expect(resolveSidechatDisplayTitle("", fullPurpose)).toBe("")
+    expect(resolveSidechatDisplayTitle(fullPurpose, "Shorter")).toBe(fullPurpose)
+    expect(
+      resolveBotClonePurpose({ id: "ch_side_1", purpose: fullPurpose }, "Manually Renamed"),
+    ).toBe("Manually Renamed")
   })
 })

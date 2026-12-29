@@ -467,4 +467,36 @@ describe("createThreadForUser 3-wave D1 collapse, permission parity, and m.threa
     expect(elapsedMs).toBeLessThan(RTT_MS * 4)
     await flushWaitUntil()
   })
+
+  it("allows thread names up to 500 chars while rejecting >500 and capping channels at 100", async () => {
+    const db = createDb(budgeted.d1)
+    sqlite.exec(
+      `INSERT INTO community_message (id, channel_id, seq, author_id, content, created_at)
+       VALUES ('msg_long_title', 'ch_pub', 99, 'u_owner', 'Root for long title test', '${new Date().toISOString()}')`,
+    )
+    const tooLongThread = await createThreadForUser(
+      { db, env, executionCtx: execCtx },
+      { messageId: "msg_long_title", actorUserId: "u_owner", name: "t".repeat(501) },
+    )
+    expect(tooLongThread).toEqual({ ok: false, status: 400, error: "name must be 1-500 characters" })
+
+    const longTitle = "Thread purpose ".repeat(12).trim()
+    const okThread = await createThreadForUser(
+      { db, env, executionCtx: execCtx },
+      { messageId: "msg_long_title", actorUserId: "u_owner", name: longTitle },
+    )
+    expect(okThread.ok).toBe(true)
+    if (okThread.ok) expect(okThread.value.name).toBe(longTitle)
+    await flushWaitUntil()
+
+    const tooLongChannelRes = await callApi("/api/community/channels", {
+      method: "POST",
+      headers: humanHeaders("tok_owner"),
+      body: JSON.stringify({ serverId: "srv_1", name: "c".repeat(101), type: "text" }),
+    })
+    expect(tooLongChannelRes.status).toBe(400)
+    await expect(tooLongChannelRes.json()).resolves.toMatchObject({
+      error: { message: "name must be 1-100 characters" },
+    })
+  })
 })

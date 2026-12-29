@@ -1370,6 +1370,7 @@ describe("channel rename", () => {
     ["text side thread", "/demo#1234/general/#42", "  Auth timeout investigation  ", "Auth timeout investigation"],
     ["group side thread", "/.group/ab12cd34/#7", "Release checklist", "Release checklist"],
     ["owner DM thread", "/.dm/alice#0042/#3", "QA Live Check", "QA Live Check"],
+    ["owner DM thread >100 chars", "/.dm/alice#0042/#4", "a".repeat(180), "a".repeat(180)],
   ])("renames a %s ref with trimmed name", async (_label, channel, rawName, expectedName) => {
     const renameChannel = vi.fn(async (req: { channel: string; name: string }) => ({ channel: req.channel, name: req.name }));
     expect(await runCli(["channel", "rename", "--channel", channel, "--name", rawName], { renameChannel: renameChannel as ServerApi["renameChannel"] }))
@@ -1380,8 +1381,11 @@ describe("channel rename", () => {
   it.each([
     [["--name", "Topic"], "channel rename: --channel <ref> is required"],
     [["--channel", "/demo#1234/general/#10"], "channel rename: --name <name> is required"],
-    [["--channel", "/demo#1234/general/#10", "--name", "   "], "channel rename: --name must be 1-100 characters"],
-    [["--channel", "/demo#1234/general/#10", "--name", "a".repeat(101)], "channel rename: --name must be 1-100 characters"],
+    [["--channel", "/demo#1234/general/#10", "--name", "   "], "channel rename: --name must be 1-500 characters"],
+    [
+      ["--channel", "/demo#1234/general/#10", "--name", "a".repeat(501)],
+      "channel rename: --name must be 1-500 characters",
+    ],
   ])("validates required flags and bounds for %j before calling the API", async (args, error) => {
     const renameChannel = vi.fn();
     expect(await runCli(["channel", "rename", ...args], { renameChannel })).toEqual({ error });

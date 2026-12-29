@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
+} from "react"
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "../channel-header"
@@ -26,7 +28,7 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
-import { closeDesktopSlotTab } from "@/lib/community/channels/dm-cache"
+import { closeDesktopSlotTab, resolveSidechatDisplayTitle } from "@/lib/community/channels/dm-cache"
 import {
   useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
@@ -103,7 +105,34 @@ function GroupDmThreadPane({
   })
   useChannelPresence(parentGroupDmId, true)
 
-  const resolvedName = routeChannel?.name ?? channelName
+  const runtime = useCommunityRuntime()
+  const readLiveClonePurpose = () => {
+    if (!isDmSidechat) return null
+    const byId = runtime.ws.get().botRuntimeById
+    if (rosterPeerId) {
+      return byId.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose ?? null
+    }
+    for (const entry of byId.values()) {
+      const match = entry.clones.find((c) => c.id === threadId)
+      if (match) return match.purpose
+    }
+    return null
+  }
+  const liveClonePurpose = useSyncExternalStore(
+    useCallback(
+      (onStoreChange) => {
+        if (!isDmSidechat) return () => {}
+        const sub = runtime.ws.subscribe(onStoreChange)
+        return () => sub.unsubscribe()
+      },
+      [isDmSidechat, runtime.ws],
+    ),
+    readLiveClonePurpose,
+    readLiveClonePurpose,
+  )
+
+  const rawName = routeChannel?.name ?? channelName
+  const resolvedName = isDmSidechat ? resolveSidechatDisplayTitle(rawName, liveClonePurpose) : rawName
   const resolvedParentMessageId = routeChannel?.parentMessageId ?? parentMessageId
   const resolvedCreatorId = routeChannel?.creatorId ?? creatorId
   const channelMeta = useMemo(() => ({

@@ -86,12 +86,36 @@ export function normalizeSidechatTopic(topic: string | null | undefined): string
   return /^(new chat|sidechat)$/i.test(clean) ? "" : clean
 }
 
+const LEGACY_CLONE_TITLE_SLICE_CHARS = 100
+
+export function resolveSidechatDisplayTitle(
+  channelName: string,
+  clonePurpose?: string | null,
+): string {
+  const purpose = clonePurpose?.trim() ?? ""
+  const name = channelName.trim()
+  if (!purpose || !name || purpose.length <= name.length) return channelName
+  const isLegacySlice =
+    name === purpose.slice(0, LEGACY_CLONE_TITLE_SLICE_CHARS).trimEnd()
+    || name === purpose.slice(0, LEGACY_CLONE_TITLE_SLICE_CHARS - 1).trimEnd()
+  if (isLegacySlice) return purpose
+  const stem = name.endsWith("…") ? name.slice(0, -1).trimEnd() : ""
+  if (!stem || name.length > LEGACY_CLONE_TITLE_SLICE_CHARS || !purpose.startsWith(stem)) {
+    return channelName
+  }
+  const trailingWs = purpose.slice(stem.length).search(/\S|$/)
+  const cutOffset = trailingWs > 0 ? stem.length + trailingWs - 1 : stem.length
+  return cutOffset >= Math.floor((LEGACY_CLONE_TITLE_SLICE_CHARS - 1) * 0.75) ? purpose : channelName
+}
+
 export function resolveBotClonePurpose(
   task: { id: string; purpose: string },
   channelName?: string | null,
 ): string {
   if (isSyntheticCloneId(task.id)) return task.purpose
-  return normalizeSidechatTopic(channelName) || normalizeSidechatTopic(task.purpose) || "New chat"
+  const normalizedChannel = normalizeSidechatTopic(channelName)
+  if (normalizedChannel) return resolveSidechatDisplayTitle(normalizedChannel, task.purpose)
+  return normalizeSidechatTopic(task.purpose) || "New chat"
 }
 
 export function formatDirectThreadTitle(parentName: string, topic: string | null | undefined, isDmThread: boolean): string {

@@ -4,7 +4,13 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { AtSign, Bell, BellOff, Lock, PencilOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
-import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import {
+  MAX_GROUP_DM_NAME_LENGTH,
+  MAX_THREAD_NAME_LENGTH,
+  NOTIF_LEVELS,
+  USE_SERVER_DEFAULT,
+  type NotifLevel,
+} from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
@@ -668,7 +674,10 @@ function HeaderRenameDialog({
   }, [label, open, setDraft])
   const draftPreview = previewSlug(draft)
   const trimmedDraft = draft.trim()
-  const validDraft = freeform ? (!isTopic || trimmedDraft.length > 0) && trimmedDraft.length <= 64 : Boolean(draftPreview.slug)
+  const maxFreeformLength = isTopic ? MAX_THREAD_NAME_LENGTH : MAX_GROUP_DM_NAME_LENGTH
+  const validDraft = freeform
+    ? (!isTopic || trimmedDraft.length > 0) && trimmedDraft.length <= maxFreeformLength
+    : Boolean(draftPreview.slug)
   const dirty = trimmedDraft !== label
   const save = async () => {
     if (savingRef.current) return
@@ -706,7 +715,7 @@ function HeaderRenameDialog({
           <Input
             data-testid={freeform ? tid.groupDmRenameInput : undefined}
             value={draft}
-            maxLength={freeform ? 64 : undefined}
+            maxLength={freeform ? maxFreeformLength : undefined}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
             placeholder={isTopic ? "Topic name" : freeform ? "Group name (optional)" : "thread-name"}

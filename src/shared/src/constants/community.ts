@@ -8,6 +8,7 @@ export const DEFAULT_USER_SEARCH_LIMIT = 20
 export const MAX_SERVER_NAME_LENGTH = 100
 export const MAX_SERVER_DESCRIPTION_LENGTH = 2000
 export const MAX_CHANNEL_NAME_LENGTH = 100
+export const MAX_THREAD_NAME_LENGTH = 500
 export const MAX_CHANNEL_TOPIC_LENGTH = 1024
 export const MAX_GROUP_DM_MEMBERS = 32
 export const MAX_GROUP_DM_NAME_LENGTH = 64
@@ -106,6 +107,31 @@ export function truncateMessagePreview(text: string): string {
     prefixEnd = endOffset
   }
   return `${text.slice(0, prefixEnd)}…`
+}
+
+export function truncateChannelTitle(raw: string, maxChars: number): string {
+  const text = raw.trim()
+  if (maxChars <= 0) return ""
+  if (text.length <= maxChars) return text
+  if (maxChars === 1) return "…"
+  const budget = maxChars - 1
+  let prefixEnd = 0
+  for (const { segment, index } of MESSAGE_PREVIEW_SEGMENTER.segment(text)) {
+    const endOffset = index + segment.length
+    if (endOffset > budget) break
+    prefixEnd = endOffset
+  }
+  const slice = text.slice(0, prefixEnd)
+  const atWordEnd = prefixEnd < text.length && /\s/.test(text[prefixEnd]!)
+  let clean = slice
+  if (!atWordEnd) {
+    const lastSpace = slice.search(/\s\S*$/)
+    if (lastSpace >= Math.floor(budget * 0.75) && lastSpace > 0) {
+      clean = slice.slice(0, lastSpace)
+    }
+  }
+  clean = clean.trimEnd()
+  return `${clean || slice}…`
 }
 
 export const DEFAULT_INBOX_PAGE_SIZE = 100

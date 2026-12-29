@@ -17,6 +17,7 @@ import {
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
   MAX_FORUM_TAG_LENGTH,
+  MAX_THREAD_NAME_LENGTH,
   normalizeChannelBotDefaultPermission,
   PRESENCE_MEMBER_CAP,
   slugify,
@@ -221,8 +222,9 @@ export const channelItemRoutes = new Hono<AppEnv>()
       } else {
         if (typeof body.name !== "string") return c.json({ error: "name must be a string" }, 400)
         const trimmed = body.name.trim()
-        if (!trimmed || trimmed.length > MAX_CHANNEL_NAME_LENGTH) {
-          return c.json({ error: `name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters` }, 400)
+        const maxNameLength = isThread(channel.type) ? MAX_THREAD_NAME_LENGTH : MAX_CHANNEL_NAME_LENGTH
+        if (!trimmed || trimmed.length > maxNameLength) {
+          return c.json({ error: `name must be 1-${maxNameLength} characters` }, 400)
         }
         if (isThread(channel.type)) {
           changes.name = trimmed

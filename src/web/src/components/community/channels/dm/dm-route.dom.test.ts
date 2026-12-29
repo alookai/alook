@@ -335,6 +335,108 @@ it("renders DM sidechat with bot peer (warm + cold roster), hides Leave, enables
   } finally { view.unmount() }
 })
 
+it("restores live clone.purpose for legacy 100-char sidechats while preserving manual renames", async () => {
+  threadSurfaceProps.last = null
+  const registry = renderCommunityHook(() => useOptionalCommunityDbRegistry()).result.current!
+  const now = "2026-12-29T12:00:00.000Z"
+  const fullPurpose =
+    "Fix clones owner DM thread 100-char title truncation BEFORE and AFTER screenshots across desktop and mobile"
+  const truncatedName = fullPurpose.slice(0, 100)
+  const base = {
+    serverId: null, categoryId: null, topic: "", position: 0, parentMessageId: null,
+    messageCount: 1, archived: false, muted: false, lastMessageAt: now, createdAt: now, tags: [], pending: false,
+  }
+  await act(async () => {
+    await registry.collections.profiles.utils.writeInsert({
+      id: "bot-evan", name: "Evan You", discriminator: "6524", avatar: "E", avatarVersion: 1,
+      kind: "bot", ownerUserId: "viewer", presence: "online",
+    })
+    await registry.collections.channels.utils.writeInsert([
+      { ...base, id: "dm-evan", name: null, type: "dm", parentChannelId: null, creatorId: "viewer" },
+      {
+        ...base, id: "th-legacy", name: truncatedName,
+        type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
+      },
+      {
+        ...base, id: "th-renamed", name: "Manual topic",
+        type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
+      },
+      {
+        ...base, id: "th-cold-peer", name: truncatedName,
+        type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
+      },
+      {
+        ...base, id: "th-peer-miss", name: truncatedName,
+        type: "thread", parentChannelId: "dm-evan", creatorId: "bot-evan",
+      },
+    ])
+    await registry.collections.channelMemberships.utils.writeInsert([
+      {
+        id: "th-legacy:bot-evan:access", channelId: "th-legacy",
+        userId: "bot-evan", relation: "access", source: "explicit",
+      },
+      {
+        id: "th-renamed:bot-evan:access", channelId: "th-renamed",
+        userId: "bot-evan", relation: "access", source: "explicit",
+      },
+      {
+        id: "th-peer-miss:bot-evan:access", channelId: "th-peer-miss",
+        userId: "bot-evan", relation: "access", source: "explicit",
+      },
+    ])
+    registry.runtime.ws.actions.applyBotRuntimeSnapshot([
+      {
+        botId: "bot-evan",
+        machineId: "m1",
+        online: true,
+        state: "working",
+        clones: [
+          { id: "th-legacy", purpose: fullPurpose, status: "working", createdAt: now },
+          { id: "th-renamed", purpose: fullPurpose, status: "working", createdAt: now },
+          { id: "th-cold-peer", purpose: fullPurpose, status: "working", createdAt: now },
+        ],
+      },
+      {
+        botId: "bot-other",
+        machineId: "m2",
+        online: true,
+        state: "working",
+        clones: [
+          { id: "th-peer-miss", purpose: fullPurpose, status: "working", createdAt: now },
+        ],
+      },
+    ])
+  })
+  mocks.verification.status = "readable"
+
+  const legacyView = render(React.createElement(DmRoute, { dmId: "th-legacy" }))
+  try {
+    await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe(fullPurpose))
+  } finally { legacyView.unmount() }
+
+  const renamedView = render(React.createElement(DmRoute, { dmId: "th-renamed" }))
+  try {
+    await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe("Manual topic"))
+  } finally { renamedView.unmount() }
+
+  // Known rosterPeerId looks up only byId.get(rosterPeerId) and never falls back to scanning other bots
+  const valuesSpy = vi.spyOn(registry.runtime.ws.get().botRuntimeById, "values")
+  const peerMissView = render(React.createElement(DmRoute, { dmId: "th-peer-miss" }))
+  try {
+    await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe(truncatedName))
+    expect(valuesSpy).not.toHaveBeenCalled()
+  } finally {
+    valuesSpy.mockRestore()
+    peerMissView.unmount()
+  }
+
+  // Cold deep-link where rosterPeerId isn't hydrated yet still resolves via botRuntimeById scan
+  const coldPeerView = render(React.createElement(DmRoute, { dmId: "th-cold-peer" }))
+  try {
+    await waitFor(() => expect(threadSurfaceProps.last?.channelName).toBe(fullPurpose))
+  } finally { coldPeerView.unmount() }
+})
+
 describe("DM sidechat & group DM thread mobile swipe-back and backdrop alignment", () => {
   async function renderSidechat(opts: {
     breakpoint: "mobile" | "desktop"

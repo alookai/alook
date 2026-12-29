@@ -641,7 +641,7 @@ describe("community/channels core & presence routes", () => {
     })
     expect(extraFieldRes.status).toBe(403)
 
-    // Top-level server channel rename by human admin still slugifies
+    // Top-level server channel rename by human admin still slugifies and enforces 1-100 char cap
     const topLevel = { ...textAnchor, parentChannelId: null }
     q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(makeAccessCtx(topLevel, topLevel, { role: "admin" }))
     q.communityChannel.updateChannel.mockResolvedValueOnce({ id: "ch_text", serverId: "srv_1", name: "Release-Notes", type: "text" })
@@ -651,6 +651,49 @@ describe("community/channels core & presence routes", () => {
     })
     expect(topLevelHumanRes.status).toBe(200)
     expect(q.communityChannel.updateChannel).toHaveBeenCalledWith(expect.anything(), "ch_text", { name: "Release-Notes" })
+
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(topLevel, topLevel, { role: "admin" }),
+    )
+    const topLevelTooLongRes = await req.human("PATCH", "/api/community/channels/ch_text", {
+      body: { name: "a".repeat(101) },
+    })
+    expect(topLevelTooLongRes.status).toBe(400)
+    await expect(topLevelTooLongRes.json()).resolves.toMatchObject({
+      error: { message: "name must be 1-100 characters" },
+    })
+
+    // Thread rename allows >100 up to 500 chars and rejects >500
+    const longThreadName = "Thread ".repeat(25).trim()
+    const resolveThreadUrl = "/api/community/channels/resolve?ref=%2Fdemo%231234%2Fgeneral%2F%2310"
+    mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
+        textAnchor,
+      ),
+    )
+    q.communityChannel.updateChannel.mockResolvedValueOnce({
+      id: "thr_1", serverId: "srv_1", name: longThreadName, type: "thread", parentChannelId: "ch_text",
+    })
+    q.communityMember.listMemberUserIds.mockResolvedValueOnce(["human_1"])
+    const longThreadRes = await req.bot("PATCH", resolveThreadUrl, {
+      body: { name: longThreadName },
+    })
+    expect(longThreadRes.status).toBe(200)
+
+    mockResolveTargetForMember.mockResolvedValueOnce({ kind: "channel", channelId: "thr_1" })
+    q.communityChannel.resolveChannelAccessContext.mockResolvedValueOnce(
+      makeAccessCtx(
+        { id: "thr_1", serverId: "srv_1", name: "Thread", type: "thread", parentChannelId: "ch_text", archived: 0 },
+        textAnchor,
+      ),
+    )
+    const tooLongThreadRes = await req.bot("PATCH", resolveThreadUrl, {
+      body: { name: "x".repeat(501) },
+    })
+    expect(tooLongThreadRes.status).toBe(400)
+    await expect(tooLongThreadRes.json()).resolves.toMatchObject({ error: "name must be 1-500 characters" })
   })
 
   it("PATCH /api/community/channels/:id validates, persists, advances read-state revisions, and broadcasts defaultNotificationLevel", async () => {

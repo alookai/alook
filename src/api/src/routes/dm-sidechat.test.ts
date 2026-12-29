@@ -104,6 +104,21 @@ describe("DM sidechat pure-reuse API routes", () => {
     ["human + botId default name", "owner", { type: "thread", botId: "bot_1" }, 201, "/.dm/Cecilia#7971/#2"],
     ["bot + botId (no parentChannelId)", "bot", { type: "thread", botId: "bot_1", name: "Clone 1" }, 201, "/.dm/Alice#1001/#3"],
     ["bot + parentChannelId", "bot", { type: "thread", parentChannelId: "dm_bot", name: "Clone 2" }, 201, "/.dm/Alice#1001/#4"],
+    [
+      "bot + >100-char clone purpose (160 chars)",
+      "bot",
+      { type: "thread", botId: "bot_1", name: "Fix clones DM thread ".repeat(8).trim() },
+      201,
+      "/.dm/Alice#1001/#5",
+    ],
+    [
+      "bot + 500-char clone purpose",
+      "bot",
+      { type: "thread", botId: "bot_1", name: "p".repeat(500) },
+      201,
+      "/.dm/Alice#1001/#6",
+    ],
+    ["bot + 501-char name -> 400", "bot", { type: "thread", botId: "bot_1", name: "p".repeat(501) }, 400, null],
     ["empty name -> 400", "owner", { type: "thread", parentChannelId: "dm_bot", name: "  " }, 400, null],
     ["missing parent & botId -> 400", "owner", { type: "thread", parentChannelId: "", botId: "" }, 400, null],
     ["human<->human DM -> 403", "owner", { type: "thread", parentChannelId: "dm_human", name: "No" }, 403, null],
@@ -175,7 +190,8 @@ describe("DM sidechat pure-reuse API routes", () => {
       .get() as { c: number }).c).toBe(0)
 
     const botThreads = await getJson<{ threads: Array<{ id: string; name: string }> }>("/api/community/channels/dm_bot/threads", ownerH)
-    expect(botThreads.threads.length).toBe(4)
+    expect(botThreads.threads.length).toBe(6)
+    expect(botThreads.threads.some((t) => t.name === "p".repeat(500))).toBe(true)
     expect((await getJson<{ threads: unknown[] }>("/api/community/channels/dm_human/threads", ownerH)).threads).toEqual([])
     const th1 = botThreads.threads.find((t) => t.name === "Plan A")!.id
     expect((await api(`/api/community/channels/${th1}?entry=1`, { headers: ownerH })).status).toBe(200)
@@ -188,6 +204,15 @@ describe("DM sidechat pure-reuse API routes", () => {
     const cliRecent = await getJson<{ channels: Array<{ ref: string }> }>("/api/community/servers/channels?view=recent", botH)
     expect(cliRecent.channels.some((c) => c.ref === "/.dm/Alice#1001/#1")).toBe(true)
 
+    const resolveRefUrl = `/api/community/channels/resolve?ref=${encodeURIComponent("/.dm/Alice#1001/#1")}`
+    const longRenameRes = await api(resolveRefUrl, {
+      method: "PATCH", headers: botH, body: JSON.stringify({ name: "Long thread title ".repeat(10).trim() }),
+    })
+    expect(longRenameRes.status).toBe(200)
+    const tooLongRenameRes = await api(resolveRefUrl, {
+      method: "PATCH", headers: botH, body: JSON.stringify({ name: "x".repeat(501) }),
+    })
+    expect(tooLongRenameRes.status).toBe(400)
     const renameRes = await api(`/api/community/channels/resolve?ref=${encodeURIComponent("/.dm/Alice#1001/#1")}`, {
       method: "PATCH", headers: botH, body: JSON.stringify({ name: "Renamed Sidechat" }),
     })
@@ -244,7 +269,7 @@ describe("DM sidechat pure-reuse API routes", () => {
       type: "thread", messageId: dmHumanMsg.message.id, name: "No",
     })).status).toBe(400)
     expect((await post("/api/community/channels/resolve/messages", botH, {
-      channel: "/.dm/Alice#1001/#5", content: { text: "no" },
+      channel: "/.dm/Alice#1001/#99", content: { text: "no" },
     })).status).toBe(404)
 
     // 4. Unassigned & explicitly-mentioned --ask decision cards in DM child thread (covers both branches in message-create.ts)
