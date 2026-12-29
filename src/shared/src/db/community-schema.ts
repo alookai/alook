@@ -12,6 +12,7 @@ import {
 import { and, desc, eq, isNotNull, isNull, not, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import type { AccessMode } from "../lib/community-capabilities";
+import type { PartnerThemePackStatus } from "../community/partner-theme-pack";
 import type { ServerBadge } from "../community/resources";
 import type { ServerRailEntry } from "../community/server-rail";
 import { user } from "./schema";
@@ -868,3 +869,59 @@ export const communityUserMeme = sqliteTable(
 );
 
 export type CommunityUserMemeRow = typeof communityUserMeme.$inferSelect;
+
+export const partnerThemePacks = sqliteTable(
+  "partner_theme_packs",
+  {
+    id: text("id").primaryKey(),
+    label: text("label").notNull(),
+    description: text("description").notNull().default(""),
+    status: text("status").$type<PartnerThemePackStatus>().notNull().default("draft"),
+    sortOrder: integer("sort_order").notNull().default(100),
+    schemaVersion: integer("schema_version").notNull().default(1),
+    configJson: text("config_json").notNull(),
+    eligibleServerIdsJson: text("eligible_server_ids_json"),
+    version: integer("version").notNull().default(1),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("idx_partner_theme_packs_status_sort").on(t.status, t.sortOrder, t.id),
+    check(
+      "ck_partner_theme_packs_id",
+      sql`length(${t.id}) BETWEEN 1 AND 64
+        AND ${t.id} NOT GLOB '*[^a-z0-9_-]*'
+        AND substr(${t.id}, 1, 1) GLOB '[a-z0-9]'`,
+    ),
+    check(
+      "ck_partner_theme_packs_label",
+      sql`length(${t.label}) BETWEEN 1 AND 64 AND length(trim(${t.label})) >= 1`,
+    ),
+    check("ck_partner_theme_packs_description", sql`length(${t.description}) <= 200`),
+    check("ck_partner_theme_packs_status", sql`${t.status} IN ('draft', 'active', 'archived')`),
+    check(
+      "ck_partner_theme_packs_sort_order",
+      sql`typeof(${t.sortOrder}) = 'integer' AND ${t.sortOrder} BETWEEN 0 AND 10000`,
+    ),
+    check(
+      "ck_partner_theme_packs_schema_version",
+      sql`typeof(${t.schemaVersion}) = 'integer' AND ${t.schemaVersion} = 1`,
+    ),
+    check(
+      "ck_partner_theme_packs_config_json",
+      sql`length(CAST(${t.configJson} AS BLOB)) BETWEEN 2 AND 8192`,
+    ),
+    check(
+      "ck_partner_theme_packs_eligible_server_ids_json",
+      sql`${t.eligibleServerIdsJson} IS NULL
+        OR length(CAST(${t.eligibleServerIdsJson} AS BLOB)) BETWEEN 2 AND 4096`,
+    ),
+    check(
+      "ck_partner_theme_packs_version",
+      sql`typeof(${t.version}) = 'integer' AND ${t.version} >= 1`,
+    ),
+  ],
+);
+
+export type PartnerThemePackRow = typeof partnerThemePacks.$inferSelect;
+export type NewPartnerThemePackRow = typeof partnerThemePacks.$inferInsert;

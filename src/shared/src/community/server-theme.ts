@@ -48,6 +48,8 @@ export const KNOWN_SERVER_THEME_PACK_IDS = [
   "sf-build-night",
 ] as const
 
+export const BUILTIN_SERVER_THEME_PACK_IDS = KNOWN_SERVER_THEME_PACK_IDS
+
 
 export const SERVER_THEME_MODES = ["inherit", "light", "dark"] as const
 export type ServerThemeMode = (typeof SERVER_THEME_MODES)[number]

@@ -70,4 +70,5 @@ export * as communitySchedule from "./queries/community/schedule";
 export * as communityBotPrivateInbox from "./queries/community/bot-private-inbox";
 export * as communityBotWebhook from "./queries/community/bot-webhook";
 export * as communityBotFollow from "./queries/community/bot-follow";
+export * as communityPartnerThemePack from "./queries/community/partner-theme-pack";
 export * as reliability from "./queries/community/reliability";

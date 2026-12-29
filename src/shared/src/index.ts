@@ -836,6 +836,7 @@ export type {
 export * from "./community/bot-webhook";
 export * from "./community/bot-webhook-payload-filter";
 export * from "./community/server-theme";
+export * from "./community/partner-theme-pack";
 export * from "./community/state-machines";
 
 export type {
