@@ -1796,8 +1796,9 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
       clearedStatusBotIds: ["bot-defer-cleared"],
     })
 
-    // Part B: pre-existing pendingStatusUpdates + clearedStatusBotIds hit 503 while bot:removed
-    // lands mid-await (even if /push hydration fails) -> lifecycle check purges removed bot.
+    // Part B: pre-existing pendingStatusUpdates + clearedStatusBotIds hit 503 while a lifecycle
+    // event (bot:added, which bumps agentLifecycleGenerations without clearing the maps) lands
+    // mid-await -> flushPendingClearedStatuses lifecycle guard purges both stale entries.
     const purged = setupReadyRace("hash-preexisting-removed-mid-503", true)
     purged.ws.serializeAttachment({
       ...(purged.ws.deserializeAttachment() as Record<string, unknown>),
@@ -1833,30 +1834,20 @@ describe("WebSocketDurableObject — machine pending sync, runtimeSynced, and fo
 
     const readyPurge = sendWsJson(purged.durable, purged.ws, makeReadyFrame({ runningAgents: [] }))
     await vi.waitFor(() => expect(release503).toBeTypeOf("function"))
-    // Simulate /push bot:removed bumping lifecycle gen while storage.get fails for /push hydration.
-    const origGet = purged.storage.get.getMockImplementation()
-    let failPushHydration = true
-    purged.storage.get.mockImplementation(async (key: string) => {
-      if (key === "machine_pending_sync" && failPushHydration) {
-        throw new Error("transient storage error")
-      }
-      return origGet ? origGet(key) : purged.store.get(key)
-    })
     await purged.durable.fetch(
       new Request("http://internal/push", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "bot:removed", botId: "bot-pre-removed", reason: "deleted" }),
+        body: JSON.stringify({ type: "bot:added", botId: "bot-pre-removed" }),
       }),
     )
     await purged.durable.fetch(
       new Request("http://internal/push", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ type: "bot:removed", botId: "bot-cleared-removed", reason: "deleted" }),
+        body: JSON.stringify({ type: "bot:added", botId: "bot-cleared-removed" }),
       }),
     )
-    failPushHydration = false
     release503()
     await readyPurge
 
