@@ -37,9 +37,9 @@ import {
   reuseOrRunForegroundTask,
 } from "./foreground-reconcile-runs"
 import {
-  scrubInactiveReconnectChannelBotCaches,
-  scrubInactiveReconnectServerBotCaches,
+  scrubReconnectChannelBotCaches,
   scrubReconnectProfileCards,
+  scrubReconnectServerBotCaches,
 } from "./reconnect-bot-scrub"
 import {
   type CommunityWsReconcilePolicy,
@@ -647,7 +647,7 @@ function policyExecutors(
           inactiveCachedPermissionsChannelIds.add(key[2])
         }
       }
-      scrubInactiveReconnectChannelBotCaches(queryClient, viewerUserId)
+      scrubReconnectChannelBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         ...channelIds.flatMap((id) => [
           invalidateQueryKey(queryClient, communityKeys.channelMembers(id), "active"),
@@ -766,7 +766,7 @@ function policyExecutors(
       const hasAllServerPrefs = Boolean(
         queryClient.getQueryCache().find({ queryKey: communityKeys.allServerMyPreferences(), exact: true }),
       )
-      scrubInactiveReconnectServerBotCaches(queryClient, viewerUserId)
+      scrubReconnectServerBotCaches(queryClient, viewerUserId)
       return settleOrThrow([
         skipServersListInvalidation
           ? (reusableRail!.completedAt === null ? reusableRail!.promise : Promise.resolve())

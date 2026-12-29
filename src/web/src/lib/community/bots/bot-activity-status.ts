@@ -190,7 +190,7 @@ export function applyLiveBotRuntimeToProfile(
     effectiveActivity === null
     || (isBotIdentity && effectivePresence === "offline")
   ) && isBotActivityActive(profile?.statusEmoji, profile?.statusText)
-  const applyActivity = Boolean(effectiveActivity) && effectivePresence !== "offline"
+  const applyActivity = profile?.kind !== "human" && Boolean(effectiveActivity) && effectivePresence !== "offline"
   if (
     profile
     && !clearStale

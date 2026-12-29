@@ -52,9 +52,7 @@ function getForegroundReconcileState(queryClient: QueryClient, create = false): 
 export function noteCommunityWsDisconnect(queryClient: QueryClient) {
   const state = getForegroundReconcileState(queryClient)
   if (!state) return
-  for (const [key, run] of state.runs) {
-    if (run.completedAt !== null) state.runs.delete(key)
-  }
+  state.runs.clear()
 }
 
 export function consumeReconnectBoundaryForegroundRuns(

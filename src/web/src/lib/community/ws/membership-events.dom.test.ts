@@ -1238,6 +1238,9 @@ describe("membership metadata and access lifetime", () => {
       const allPrefsKey = communityKeys.allServerMyPreferences()
       const srv1MembersKey = communityKeys.members("srv_1")
       const chAddableKey = communityKeys.channelAddableMembers("ch_s1")
+      const chPermsS1 = communityKeys.channelPermissions("ch_s1")
+      const chPostersS1 = communityKeys.channelPosters("ch_s1")
+      const chPermsS2 = communityKeys.channelPermissions("ch_s2")
       capturedQueryClient.setQueryData(srv1PrefsKey, { serverId: "srv_1", hideMyBots: false })
       capturedQueryClient.setQueryData(srv2PrefsKey, { serverId: "srv_2", hideMyBots: false })
       capturedQueryClient.setQueryData(allPrefsKey, { servers: [] })
@@ -1246,12 +1249,26 @@ describe("membership metadata and access lifetime", () => {
         pageParams: [null],
       })
       capturedQueryClient.setQueryData(chAddableKey, { serverId: "srv_1", members: [] })
+      capturedQueryClient.setQueryData(chPermsS1, { overrides: [] })
+      capturedQueryClient.setQueryData(chPostersS1, { posters: [] })
+      capturedQueryClient.setQueryData(chPermsS2, { overrides: [] })
+      const { writeCommunityCollectionChanges } = await import("@/lib/community-db/write")
+      const { canonicalChannelRow } = await import("@/lib/community-db/schema")
+      const { channelResourceFixture } = await import("@/test/community-resource-fixtures")
+      const { getCommunityDbRegistry } = await import("@/lib/community-db/collections")
+      await writeCommunityCollectionChanges(getCommunityDbRegistry(capturedQueryClient)!, "channels", [
+        canonicalChannelRow(channelResourceFixture({ id: "ch_s1", serverId: "srv_1", type: "text", name: "c1" })),
+        canonicalChannelRow(channelResourceFixture({ id: "ch_s2", serverId: "srv_2", type: "text", name: "c2" })),
+      ])
 
       emitMemberUpdate("srv_1", "", {})
 
       expect(capturedQueryClient.getQueryState(srv1PrefsKey)?.isInvalidated).toBe(true)
       expect(capturedQueryClient.getQueryState(allPrefsKey)?.isInvalidated).toBe(true)
       expect(capturedQueryClient.getQueryState(chAddableKey)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(chPermsS1)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(chPostersS1)?.isInvalidated).toBe(true)
+      expect(capturedQueryClient.getQueryState(chPermsS2)?.isInvalidated).toBe(false)
       expect(capturedQueryClient.getQueryState(srv2PrefsKey)?.isInvalidated).toBe(false)
       expect(
         capturedQueryClient.getQueryData<{ pages: Array<{ liveRevision: number }> }>(srv1MembersKey)

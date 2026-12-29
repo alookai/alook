@@ -2809,4 +2809,301 @@ describe("applyStreamEvent reducer", () => {
       }
     },
   )
+
+  it(
+    "R9 B-P1-4 & B-P1-5: scoped profile.update reveals only target server and message.create preserves visible bots",
+    () => {
+      const { fx } = createMockFetch()
+      const maskedBot: CommunityResourceProfile = {
+        ...mkProfile("b_ext", "ExtBot"),
+        kind: "human", ownerUserId: null, aboutMe: "", statusEmoji: null, statusText: null,
+      }
+      const visFriendBot: CommunityResourceProfile = {
+        ...mkProfile("b_fr", "FriendBot"),
+        kind: "bot", ownerUserId: "u_bob", aboutMe: "fr bio", statusEmoji: "⚡", statusText: "Working",
+      }
+      const ownBot: CommunityResourceProfile = {
+        ...mkProfile("b1", "OwnBot"),
+        kind: "bot", ownerUserId: "u1", ownedByViewer: true, aboutMe: "own bio",
+        statusEmoji: "⚡", statusText: "Working",
+      }
+      const visSrvBot: CommunityResourceProfile = {
+        ...mkProfile("b_srv", "SrvBot"),
+        kind: "bot", ownerUserId: "u_bob", aboutMe: "srv bio", statusEmoji: "⚡", statusText: "Working",
+      }
+      const hiddenNonFriend: CommunityResourceProfile = {
+        ...mkProfile("b_hid", "HidBot"),
+        kind: "bot", ownerUserId: "u_bob", aboutMe: "stale",
+      }
+      const mkPage = (chId: string, profiles: Record<string, CommunityResourceProfile>) => ({
+        messages: [mkMsg(`m_${chId}`, chId, 1)],
+        profiles,
+        hasMoreOlder: false, hasMoreNewer: false, olderCursor: null, newerCursor: null, latestSeq: 1,
+      })
+      let s: AlookStateSnapshot = {
+        ...baseState(),
+        servers: { s1: fx.srv, s2: { ...fx.srv, id: "s2", name: "S2" } },
+        channels: { c1: fx.ch1, c2: mkCh("c2", "s2"), gdm1: fx.gdmCh },
+        bots: { b1: { ...fx.bot, id: "b1" } },
+        friends: {
+          accepted: [{ id: "fr_b", userId: "b_fr", sub: "" }],
+          pending: [], blocked: [],
+          profiles: { b_fr: visFriendBot },
+        },
+        membersByServer: {
+          s1: [
+            {
+              ...maskedBot, id: "ms1_ext", userId: "b_ext", role: "member", status: "online", sub: "",
+              ownerUserId: undefined, statusEmoji: null, statusText: null,
+            },
+            {
+              ...visSrvBot, id: "ms1_srv", userId: "b_srv", role: "member", status: "online", sub: "",
+              isBot: true, ownerUserId: "u_bob", statusEmoji: "⚡", statusText: "Working",
+            },
+          ],
+          s2: [
+            {
+              ...maskedBot, id: "ms2_ext", userId: "b_ext", role: "member", status: "online", sub: "",
+              ownerUserId: undefined, statusEmoji: null, statusText: null,
+            },
+          ],
+        },
+        messagesByChannel: {
+          c1: mkPage("c1", { b_ext: maskedBot, b_srv: visSrvBot, b1: ownBot }),
+          c2: mkPage("c2", { b_ext: maskedBot }),
+          gdm1: mkPage("gdm1", { b_ext: maskedBot, b_fr: visFriendBot, b1: ownBot, b_hid: hiddenNonFriend }),
+        },
+        dms: [{ ...fx.gdm, id: "gdm1", memberPreviews: [maskedBot, visFriendBot, ownBot] }],
+      }
+
+      // 1. B-P1-4: profile.update with serverId="s1" promotes ONLY s1 members & c1 profiles; s2 & gdm1 stay masked!
+      s = apply(s, {
+        type: "community:profile.update",
+        userId: "b_ext",
+        name: "ExtBot",
+        discriminator: "0001",
+        aboutMe: "revealed bio",
+        bannerColor: "#222",
+        kind: "bot",
+        ownerUserId: "u_bob",
+        serverId: "s1",
+      }).state
+      expect(s.membersByServer.s1?.[0]).toMatchObject({ kind: "bot", isBot: true, ownerUserId: "u_bob" })
+      expect(s.messagesByChannel.c1?.profiles.b_ext).toMatchObject({
+        kind: "bot", ownerUserId: "u_bob", aboutMe: "revealed bio",
+      })
+      expect(s.membersByServer.s2?.[0]?.kind).toBe("human")
+      expect(s.messagesByChannel.c2?.profiles.b_ext?.kind).toBe("human")
+      expect(s.messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("human")
+      const gdmAfterReveal = s.dms[0]!
+      expect("kind" in gdmAfterReveal ? gdmAfterReveal.memberPreviews[0]?.kind : null).toBe("human")
+
+      // 2. B-P1-5: message.create carrying masked human profiles preserves owned, friend-direct, & visible-server bots
+      // while still allowing hidden non-friend bot to mask down to human!
+      s = apply(s, {
+        type: "community:message.create",
+        channelId: "gdm1",
+        serverId: null,
+        message: { ...mkMsg("m_g2", "gdm1", 2), authorId: "b_fr" },
+        profiles: [
+          { ...mkProfile("b_fr", "FriendBotRenamed"), kind: "human", ownerUserId: null, aboutMe: "" },
+          { ...mkProfile("b1", "OwnBotRenamed"), kind: "human", ownerUserId: null, aboutMe: "" },
+          { ...mkProfile("b_hid", "HidBot"), kind: "human", ownerUserId: null, aboutMe: "" },
+        ],
+      }).state
+      expect(s.messagesByChannel.gdm1?.profiles.b_fr).toMatchObject({
+        name: "FriendBotRenamed", kind: "bot", ownerUserId: "u_bob", statusEmoji: "⚡", statusText: "Working",
+      })
+      expect(s.messagesByChannel.gdm1?.profiles.b1).toMatchObject({
+        name: "OwnBotRenamed", kind: "bot", ownedByViewer: true, statusEmoji: "⚡", statusText: "Working",
+      })
+      expect(s.messagesByChannel.gdm1?.profiles.b_hid?.kind).toBe("human")
+
+      s = apply(s, {
+        type: "community:message.create",
+        channelId: "c1",
+        serverId: "s1",
+        message: { ...mkMsg("m_c2", "c1", 2), authorId: "b_srv" },
+        profiles: [{ ...mkProfile("b_srv", "SrvBotRenamed"), kind: "human", ownerUserId: null, aboutMe: "" }],
+      }).state
+      expect(s.messagesByChannel.c1?.profiles.b_srv).toMatchObject({
+        name: "SrvBotRenamed", kind: "bot", ownerUserId: "u_bob", statusEmoji: "⚡", statusText: "Working",
+      })
+    },
+  )
+
+  it(
+    "R9 B-P1-2 & B-P1-6: reconcile fail-closed masks bots, includeFriends:false friend.remove, friends unmask",
+    async () => {
+      const { fx } = createMockFetch()
+      const botExt: CommunityResourceProfile = {
+        ...mkProfile("b_ext", "ExtBot"),
+        kind: "bot", ownerUserId: "u_bob", aboutMe: "bot bio", statusEmoji: "⚡", statusText: "Working",
+      }
+      const botExtHuman: CommunityResourceProfile = {
+        ...mkProfile("b_ext", "ExtBot"),
+        kind: "human", ownerUserId: null, aboutMe: "", statusEmoji: null, statusText: null,
+      }
+      const botOwn: CommunityResourceProfile = {
+        ...mkProfile("b1", "OwnBot"),
+        kind: "bot", ownerUserId: "u1", ownedByViewer: true, aboutMe: "own", statusEmoji: "⚡", statusText: "Working",
+      }
+
+      // Part A: reconcile() fail-closed masks preserved server bots BEFORE loadMembers/loadChannel finishes.
+      let reconPhase = false
+      let resolveMembers!: (r: Response) => void
+      let resolveChannel!: (r: Response) => void
+      const reconMock = createMockFetch({
+        "/api/community/bots": () => jsonRes({ bots: [{ ...fx.bot, id: "b1", presence: "online" }] }),
+        "/api/community/servers/s1/members": () => {
+          if (reconPhase) return new Promise<Response>((r) => { resolveMembers = r })
+          return jsonRes({
+            members: [
+              { ...botExt, id: "m_ext", userId: "b_ext", role: "member", status: "online", sub: "", isBot: true },
+              { ...botOwn, id: "m_own", userId: "b1", role: "member", status: "online", sub: "", isBot: true },
+            ],
+            hasMore: false, cursor: null, limit: 50,
+          })
+        },
+        "/api/community/channels/c1/messages": () => {
+          if (reconPhase) return new Promise<Response>((r) => { resolveChannel = r })
+          return jsonRes({
+            ...fx.msgPage([{ ...mkMsg("m_c1", "c1", 1), authorId: "b_ext" }], 1),
+            channelId: "c1",
+            profiles: [botExt, botOwn],
+            surfaceReceipt: { channelId: "c1", surfaceKind: "channel" },
+          })
+        },
+      })
+      const liveRecon = mkClient(reconMock.fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await liveRecon.start()
+        await liveRecon.loadMembers("s1")
+        await liveRecon.loadChannel("c1")
+        expect(liveRecon.getSnapshot().membersByServer.s1?.[0]?.kind).toBe("bot")
+        expect(liveRecon.getSnapshot().messagesByChannel.c1?.profiles.b_ext?.kind).toBe("bot")
+
+        reconPhase = true
+        const reconPromise = liveRecon.reconcile()
+        // Wait for hydrate(true) to commit BEFORE loadMembers/loadChannel settle:
+        await new Promise((r) => setTimeout(r, 20))
+        expect(liveRecon.getSnapshot().membersByServer.s1?.[0]).toMatchObject({ kind: "human", statusEmoji: null })
+        expect(liveRecon.getSnapshot().membersByServer.s1?.[1]?.kind).toBe("bot")
+        expect(liveRecon.getSnapshot().messagesByChannel.c1?.profiles.b_ext).toMatchObject({
+          kind: "human", aboutMe: "",
+        })
+        expect(liveRecon.getSnapshot().messagesByChannel.c1?.profiles.b1?.kind).toBe("bot")
+
+        // Server confirms b_ext is still hidden on s1 -> stays human; owned b1 stays bot:
+        resolveMembers(jsonRes({
+          members: [
+            { ...botExtHuman, id: "m_ext", userId: "b_ext", role: "member", status: "online", sub: "" },
+            { ...botOwn, id: "m_own", userId: "b1", role: "member", status: "online", sub: "", isBot: true },
+          ],
+          hasMore: false, cursor: null, limit: 50,
+        }))
+        resolveChannel(jsonRes({
+          ...fx.msgPage([{ ...mkMsg("m_c1", "c1", 1), authorId: "b_ext" }], 1),
+          channelId: "c1",
+          profiles: [botExtHuman, botOwn],
+          surfaceReceipt: { channelId: "c1", surfaceKind: "channel" },
+        }))
+        await reconPromise
+        expect(liveRecon.getSnapshot().membersByServer.s1?.[0]?.kind).toBe("human")
+      } finally {
+        liveRecon.close()
+      }
+
+      // Part B: includeFriends: false — friend.remove fail-closed masks direct surfaces & refreshes dms;
+      // hydrate() masks direct messagesByChannel bots not in fresh dms.conversations.
+      let dmsPhase: "bot" | "human" = "bot"
+      const noFrMock = createMockFetch({
+        "/api/community/users/me/dms": () => jsonRes({
+          conversations: [
+            { ...fx.gdm, id: "gdm1", memberPreviews: [dmsPhase === "bot" ? botExt : botExtHuman] },
+          ],
+        }),
+        "/api/community/channels/gdm1/messages": () => jsonRes({
+          ...fx.msgPage([{ ...mkMsg("m_g1", "gdm1", 1), authorId: "b_ext" }], 1),
+          channelId: "gdm1",
+          profiles: [botExt],
+          surfaceReceipt: { channelId: "gdm1", surfaceKind: "group_dm" },
+        }),
+      })
+      const liveNoFr = mkClient(noFrMock.fetcher).createState({
+        includeFriends: false,
+        stream: { WebSocket: FakeSocket },
+      })
+      try {
+        await liveNoFr.start()
+        await liveNoFr.loadChannel("gdm1")
+        expect(liveNoFr.getSnapshot().messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("bot")
+
+        dmsPhase = "human"
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({ type: "community:friend.remove", friendshipId: "fr_unknown" })
+        // Immediately masked synchronously + refreshed via dms:
+        expect(liveNoFr.getSnapshot().messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("human")
+        await flush()
+        await flush()
+        const gdmNow = liveNoFr.getSnapshot().dms[0]!
+        expect("kind" in gdmNow ? gdmNow.memberPreviews[0]?.kind : null).toBe("human")
+
+        // Hydrate when includeFriends: false also masks direct messagesByChannel bots outside fresh dms:
+        await liveNoFr.loadChannel("gdm1")
+        expect(liveNoFr.getSnapshot().messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("bot")
+        await liveNoFr.hydrate()
+        expect(liveNoFr.getSnapshot().messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("human")
+      } finally {
+        liveNoFr.close()
+      }
+
+      // Part C: B-P1-6 — runRefresh("friends") unmasks newly accepted friend bot in cached Group DM, DM & messages!
+      let frPhase: "none" | "accepted" = "none"
+      const frMock = createMockFetch({
+        "/api/community/users/me/dms": () => jsonRes({
+          conversations: [
+            { ...fx.dm, id: "dm_ext", userId: "b_ext", profile: botExtHuman },
+            { ...fx.gdm, id: "gdm1", memberPreviews: [botExtHuman] },
+          ],
+        }),
+        "/api/community/channels/gdm1/messages": () => jsonRes({
+          ...fx.msgPage([{ ...mkMsg("m_g1", "gdm1", 1), authorId: "b_ext" }], 1),
+          channelId: "gdm1",
+          profiles: [botExtHuman],
+          surfaceReceipt: { channelId: "gdm1", surfaceKind: "group_dm" },
+        }),
+        "/api/community/friends/accepted": () => jsonRes({
+          contractVersion: C,
+          friends: frPhase === "none" ? [] : [{ id: "fr_new", userId: "b_ext", sub: "" }],
+          resources: { ...fx.bundle, profiles: frPhase === "none" ? [] : [botExt] },
+        }),
+        "/api/community/friends/blocked": () => jsonRes({
+          contractVersion: C, blocked: [], resources: { ...fx.bundle, profiles: [] },
+        }),
+      })
+      const liveFr = mkClient(frMock.fetcher).createState({ stream: { WebSocket: FakeSocket } })
+      try {
+        await liveFr.start()
+        await liveFr.loadChannel("gdm1")
+        expect(liveFr.getSnapshot().messagesByChannel.gdm1?.profiles.b_ext?.kind).toBe("human")
+
+        frPhase = "accepted"
+        const ws = FakeSocket.instances.at(-1)!
+        ws.emitAuthOk()
+        ws.emitEvent({ type: "community:friend.accept", friendshipId: "fr_new" })
+        await flush()
+        await flush()
+        const snap = liveFr.getSnapshot()
+        const dmExt = snap.dms.find((d) => d.id === "dm_ext")!
+        const gdm1 = snap.dms.find((d) => d.id === "gdm1")!
+        expect("kind" in dmExt ? null : dmExt.profile).toMatchObject({ kind: "bot", ownerUserId: "u_bob" })
+        expect("kind" in gdm1 ? gdm1.memberPreviews[0] : null).toMatchObject({ kind: "bot", ownerUserId: "u_bob" })
+        expect(snap.messagesByChannel.gdm1?.profiles.b_ext).toMatchObject({ kind: "bot", ownerUserId: "u_bob" })
+      } finally {
+        liveFr.close()
+      }
+    },
+  )
 })

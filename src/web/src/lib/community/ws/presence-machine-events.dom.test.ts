@@ -412,6 +412,52 @@ describe("useCommunityWs — presence", () => {
     }
   })
 
+  it(
+    "R9 B-P1-1: server presence.snapshot clears stale botActivityById for online hidden bot, spares cross/friend/own",
+    async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const registry = getCommunityDbRegistry(capturedQueryClient)!
+    await seedProfiles([
+      statusProfile("bot_hid_on", "HidOnBot", "⚡", "Working on it", { kind: "bot" }),
+      statusProfile("bot_cross_on", "CrossOnBot", "⚡", "Working on it", { kind: "bot" }),
+      statusProfile("bot_fr_on", "FriendOnBot", "⚡", "Working on it", { kind: "bot" }),
+      statusProfile("bot_own_on", "OwnOnBot", "⚡", "Working on it", { kind: "bot", ownerUserId: "u_me" }),
+    ])
+    const mkMem = (serverId: string, memberId: string, userId: string) => ({
+      id: `${serverId}:${userId}`, serverId, memberId, userId, role: "member" as const, viewer: false,
+    })
+    await writeCommunityCollectionChanges(registry, "serverMemberships", [
+      mkMem("srv_a", "m1", "bot_hid_on"),
+      mkMem("srv_a", "m2", "bot_cross_on"),
+      mkMem("srv_b", "m3", "bot_cross_on"),
+      mkMem("srv_a", "m4", "bot_fr_on"),
+      mkMem("srv_a", "m5", "bot_own_on"),
+    ])
+    await writeCommunityCollectionChanges(registry, "friendships", [
+      { id: "fr_bot", userId: "bot_fr_on", kind: "accepted" },
+    ])
+    capturedQueryClient.setQueryData(communityKeys.members("srv_b"), {
+      pages: [{ members: [{ id: "m3", userId: "bot_cross_on", isBot: true }] }],
+    })
+    for (const id of ["bot_hid_on", "bot_cross_on", "bot_fr_on", "bot_own_on"]) {
+      wsActions().setBotActivity(id, "⚡", "Working on it")
+    }
+
+    // All 4 bots are ONLINE in srv_a, but botStatuses is [] (e.g. hidden on srv_a):
+    emitScopedSnapshot(
+      "server",
+      ["bot_hid_on", "bot_cross_on", "bot_fr_on", "bot_own_on"],
+      [],
+      [],
+      "srv_a",
+    )
+
+    expect(botActivityOf("bot_hid_on")).toBeNull()
+    expect(botActivityOf("bot_cross_on")).toEqual(WORKING_ACTIVITY)
+    expect(botActivityOf("bot_fr_on")).toEqual(WORKING_ACTIVITY)
+    expect(botActivityOf("bot_own_on")).toEqual(WORKING_ACTIVITY)
+  })
+
 })
 describe("useCommunityWs — status.update", () => {
   it("does not create a durable status track in Zustand", async () => {

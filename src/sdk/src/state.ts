@@ -15,9 +15,11 @@ import type { AlookScheduleDomain } from "./domains/schedule"
 import type { AlookServerRecord, AlookServersDomain, ServerMembersListQuery } from "./domains/servers"
 import { isAbortError } from "./errors"
 import {
-  applyAttentionSnapshot, applyStreamEvent, byId, createEmptyStateSnapshot, filterKeys,
-  maskNonServerBotsOutsideAccepted, mergeMessagesPage, sortChIds, type StateRefreshHint,
+  applyAttentionSnapshot, applyStreamEvent, byId, collectDirectBotProfilesFromDms, createEmptyStateSnapshot,
+  filterKeys, maskNonServerBotsOutsideAccepted, maskPreservedServerBotSurfaces, mergeMessagesPage, sortChIds,
+  unmaskDirectBotsFromProfiles, type StateRefreshHint,
 } from "./state-reducer"
+import { isProfileBotLike } from "./state-reducer-surfaces"
 import type { AlookClientStreamOptions, AlookStream, AlookStreamMessage, AlookStreamPhase } from "./stream"
 import { isPromiseLike } from "./stream-frame"
 
@@ -232,8 +234,15 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
     if (hint === "servers") return void (await hydrate())
     if (hint === "dms") {
       const dms = await client.me.getDms<CommunityDmsRead>({ signal })
+      if (isStale(g, startHydrateSeq)) return
       const channels = { ...snapshot.channels, ...Object.fromEntries(dms.conversations.map((d) => [d.id, d.channel])) }
-      return commit(g, { ...snapshot, dms: dms.conversations, channels }, startHydrateSeq)
+      let nextSnap: AlookStateSnapshot = { ...snapshot, dms: dms.conversations, channels }
+      if (!includeFriends) {
+        const dmBotProfiles = collectDirectBotProfilesFromDms(dms.conversations)
+        nextSnap = maskNonServerBotsOutsideAccepted(nextSnap, new Set(dmBotProfiles.keys()))
+        nextSnap = unmaskDirectBotsFromProfiles(nextSnap, dmBotProfiles)
+      }
+      return commit(g, nextSnap, startHydrateSeq)
     }
     if (hint === "bots") {
       if (!includeBots) return
@@ -266,10 +275,17 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         for (const uid of presence.online) online.add(uid)
         nextPres = { ...snapshot.presence, onlineUserIds: [...online] }
       }
-      const nextSnap = maskNonServerBotsOutsideAccepted(
+      const nextAccepted = unblockedAcceptedIds(friends)
+      let nextSnap = maskNonServerBotsOutsideAccepted(
         { ...snapshot, friends, presence: nextPres },
-        unblockedAcceptedIds(friends),
+        nextAccepted,
       )
+      const acceptedBotProfiles = new Map<string, CommunityResourceProfile>()
+      for (const uid of nextAccepted) {
+        const prof = friends.profiles[uid]
+        if (prof && isProfileBotLike(prof)) acceptedBotProfiles.set(uid, prof)
+      }
+      nextSnap = unmaskDirectBotsFromProfiles(nextSnap, acceptedBotProfiles)
       return commit(g, nextSnap, startHydrateSeq)
     }
     if (hint === "marks") {
@@ -310,6 +326,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       const res = applyStreamEvent(cur, ev, seenMentions)
       cur = res.state
       if (res.refresh) hints.add(res.refresh)
+      if (res.refresh === "dms" && ev.type === "community:friend.remove" && includeFriends) hints.add("friends")
     }
     setSnapshot(cur)
     for (const hint of hints) scheduleRefresh(hint)
@@ -341,7 +358,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
   })
   let unsubStream: (() => void) | null = stream.onAny(handleFrame)
 
-  async function hydrate(): Promise<AlookStateSnapshot> {
+  async function hydrate(failClosedPreserved = false): Promise<AlookStateSnapshot> {
     if (isClosed()) return snapshot
     const g = gen
     const seq = ++hydrateSeq
@@ -424,9 +441,11 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
         membersByServer: filterKeys(snapshot.membersByServer, servers),
         membersByChannel: filterKeys(snapshot.membersByChannel, channels),
       }, att, marks, seenMentions)
-      const hydrated = friendsRes
-        ? maskNonServerBotsOutsideAccepted(baseHydrated, acceptedIds)
-        : baseHydrated
+      const directVisibleBotIds = friendsRes
+        ? acceptedIds
+        : new Set(collectDirectBotProfilesFromDms(dms.conversations).keys())
+      let hydrated = maskNonServerBotsOutsideAccepted(baseHydrated, directVisibleBotIds)
+      if (failClosedPreserved) hydrated = maskPreservedServerBotSurfaces(hydrated)
       applyEvents(hydrated, replayed)
       return snapshot
     } finally {
@@ -474,7 +493,7 @@ export function createAlookState(client: AlookStateClient, options: AlookStateOp
       [Object.keys(snapshot.membersByServer), () => snapshot.servers, loadMembers, "loadMembers"],
       [Object.keys(snapshot.membersByChannel), () => snapshot.channels, loadChannelMembers, "loadChannelMembers"],
     ] as const
-    await hydrate()
+    await hydrate(true)
     if (isStale(g)) return snapshot
     await Promise.all(prev.flatMap(([ids, valid, fn, phase]) =>
       ids.filter((id) => id in valid()).map((id) => fn(id).catch((err) => reportErr(err, { phase, targetId: id }))),

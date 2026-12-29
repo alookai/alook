@@ -6,9 +6,11 @@ import { parseCommunityUserCardRead, type CommunityUserCardRead } from "@alook/s
 import { webSdk } from "@/lib/alook-sdk"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 
+import { applyBotVisibilityTransition } from "@/lib/community/bots/bot-cache-lifecycle"
 import { patchProfilePreservingGlobalBot, retireCommunityProfile } from "@/lib/community/social/profile-seed"
 import { isViewerOwnedBotProfile } from "@/lib/community/social/bot-ownership"
 import { ApiError } from "@/lib/errors"
+import { communityKeys } from "@/lib/query-keys"
 import {
   assertCommunityLiveSnapshotTokenCurrent,
   captureCommunityLiveSnapshotToken,
@@ -31,8 +33,7 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
   const presence = registry?.runtime.ws.actions.beginPresenceSnapshot()
   const existingProfile = registry?.collections.profiles.get(userId)
   const wasNonOwnedBot = Boolean(
-    serverId
-    && registry
+    registry
     && existingProfile?.kind === "bot"
     && !isViewerOwnedBotProfile(existingProfile, registry.accountId),
   )
@@ -85,8 +86,18 @@ export const userProfileQueryFn = (userId: string, serverId?: string | null) => 
       context.signal,
       token,
     )
-    if (serverId && wasNonOwnedBot && profile.kind !== "bot" && registry) {
-      reconcileDemotedServerBots(registry, [userId], serverId)
+    if (wasNonOwnedBot && profile.kind !== "bot" && registry) {
+      if (serverId) {
+        reconcileDemotedServerBots(registry, [userId], serverId)
+      } else {
+        registry.runtime.ws.actions.applyBotActivitySnapshot([userId], [])
+        applyBotVisibilityTransition(registry, {
+          userId,
+          nextKind: "human",
+          prevKind: "bot",
+          skipExactProfileKey: communityKeys.profile(userId),
+        })
+      }
     }
     return profile
   } catch (error) {
