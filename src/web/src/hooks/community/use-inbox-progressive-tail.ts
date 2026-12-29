@@ -34,17 +34,13 @@ export function useInboxProgressiveTail(
     }
     viewport?.addEventListener("scroll", onScroll, { passive: true })
 
-    if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-      cancelIdle = scheduleIdleTask(hydrate, INBOX_PROGRESSIVE_IDLE_TIMEOUT_MS)
-    } else {
-      firstRafId = window.requestAnimationFrame(() => {
-        firstRafId = null
-        secondRafId = window.requestAnimationFrame(() => {
-          secondRafId = null
-          cancelIdle = scheduleIdleTask(hydrate, INBOX_PROGRESSIVE_IDLE_TIMEOUT_MS)
-        })
+    firstRafId = window.requestAnimationFrame(() => {
+      firstRafId = null
+      secondRafId = window.requestAnimationFrame(() => {
+        secondRafId = null
+        cancelIdle = scheduleIdleTask(hydrate, INBOX_PROGRESSIVE_IDLE_TIMEOUT_MS)
       })
-    }
+    })
 
     return () => {
       cancelled = true

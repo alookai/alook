@@ -274,13 +274,7 @@ export function useUserBarMorph({
         pendingWaitModeRef.current = null
         startMorph()
       }
-      if (typeof queueMicrotask === "function") {
-        queueMicrotask(step)
-      } else if (typeof requestAnimationFrame === "function") {
-        pendingWaitRafRef.current = requestAnimationFrame(step)
-      } else {
-        step()
-      }
+      queueMicrotask(step)
     } else {
       startMorph()
     }

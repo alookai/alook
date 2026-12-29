@@ -14,11 +14,7 @@ const MeSidebar = createPreloadableLazy(
   { view: ViewRecovery, compact: true },
 ).Component
 
-export function DmSidebarSlot({
-  visible = true,
-  href,
-  routeCommitted = true,
-}: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
+export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
   const { frame } = useCommunityRouteFrame()
   const target = normalizeCommunityHref(href ?? frame.href)
   const inMe = target.scope.kind === "me"

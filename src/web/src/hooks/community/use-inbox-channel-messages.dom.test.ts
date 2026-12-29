@@ -854,8 +854,10 @@ describe("exact Inbox channel check", () => {
     })
     expect(mocks.api).toHaveBeenCalledTimes(1)
     expect(view.getByText("Open this chat for earlier unread messages")).toBeVisible()
-    expect(view.getByText("Unread 100")).toBeVisible()
     expect(view.getByText("Unread 71")).toBeVisible()
+    await waitFor(() => {
+      expect(view.getByText("Unread 100")).toBeVisible()
+    })
     expect(view.queryByText("Unread 70")).toBeNull()
   })
 
