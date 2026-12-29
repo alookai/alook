@@ -81,14 +81,12 @@ function messageAtViewportTop(root: HTMLElement): string {
   for (const node of nodes) {
     const rect = node.getBoundingClientRect()
     if (rect.top <= viewport.top + 1) {
-      lastAtOrAbove = node
+      if (rect.bottom > viewport.top + 1) lastAtOrAbove = node
     } else {
       break
     }
   }
-  const chosen = lastAtOrAbove ?? nodes[0]
-  if (!chosen?.dataset.msgId) throw new Error("Expected at least one mounted message")
-  return chosen.dataset.msgId
+  return lastAtOrAbove?.dataset.msgId ?? firstVisibleMessageId(root)
 }
 
 beforeEach(() => {

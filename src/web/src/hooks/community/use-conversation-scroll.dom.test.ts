@@ -1912,4 +1912,89 @@ describe("useConversationScroll", () => {
     growAndResize("m13", 320)
     expectPinnedTail(h.root)
   })
+
+  it("syncs virtualizer offset on smooth-landed jump settle even when |scrollTop - top| <= 0.5", () => {
+    mockNoReducedMotion()
+    const smooth = spySmoothScrollTo()
+    const syncScrollOffset = vi.fn()
+    const items = makeMessages(40)
+    let rootEl: HTMLElement | null = null
+    const h = mount({
+      items,
+      virtualizerBridge: {
+        getTotalSize: () => rootEl?.scrollHeight ?? 0,
+        getListTopOffset: () => 0,
+        getItemBounds: () => null,
+        findLastIndexAbove: () => -1,
+        findFirstMessageAtOrBelow: () => null,
+        estimatePrefixHeight: () => 0,
+        syncScrollOffset,
+        setTransientPinKeys: () => {},
+      },
+    })
+    rootEl = h.root
+    const maxScroll = maxScrollOf(h.root)
+    scrollAndRun(h.root, 200)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+
+    // Trigger smooth jump to bottom via localSubmitVersion.
+    smooth.clear()
+    h.update({ localSubmitVersion: 1 })
+    expect(smooth.smoothCalls).toHaveLength(1)
+    syncScrollOffset.mockClear()
+
+    // Smooth scroll lands within <= 0.5px of target -> smooth-landed clears writeFence before reconcileScroll("jump").
+    setScrollAndDispatch(h.root, maxScroll)
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(syncScrollOffset).toHaveBeenCalledWith(maxScroll)
+  })
+
+  it("re-targets an in-flight smooth present jump when notifyTotalSizeChanged reports tail height growth", () => {
+    mockNoReducedMotion()
+    const smooth = spySmoothScrollTo()
+    const items = makeMessages(40)
+    const h = mount({ items })
+    const initialMax = maxScrollOf(h.root)
+    scrollAndRun(h.root, 200)
+    expect(scrollFixture.latest.followingTail).toBe(false)
+
+    // Start smooth jump to bottom from scrollback history.
+    smooth.clear()
+    h.update({ localSubmitVersion: 1 })
+    expect(smooth.targets()).toEqual([initialMax])
+
+    // While smooth jump is still in flight, tail rows grow by +440px (e.g. uncached tall reply measurement).
+    scrollFixture.bodyHeights.set("m39", 520)
+    const grownMax = maxScrollOf(h.root)
+    expect(grownMax - initialMax).toBeGreaterThanOrEqual(400)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
+        defer: false,
+        totalSize: h.root.scrollHeight,
+      })
+    })
+    expect(smooth.targets().at(-1)).toBe(grownMax)
+
+    // Smooth scroll lands at the updated final bottom instead of stopping 440px short.
+    setScrollAndDispatch(h.root, grownMax)
+    runFrames()
+    expect(scrollFixture.latest.followingTail).toBe(true)
+    expect(h.root.scrollTop).toBe(grownMax)
+
+    // Also verify deferred notifyTotalSizeChanged during an in-flight smooth jump schedules a frame to re-target.
+    scrollAndRun(h.root, 200)
+    smooth.clear()
+    h.update({ localSubmitVersion: 2 })
+    expect(smooth.targets()).toEqual([grownMax])
+    scrollFixture.bodyHeights.set("m38", 520)
+    const secondGrownMax = maxScrollOf(h.root)
+    act(() => {
+      scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged({
+        defer: true,
+        totalSize: h.root.scrollHeight,
+      })
+    })
+    runFrames(1)
+    expect(smooth.targets().at(-1)).toBe(secondGrownMax)
+  })
 })
