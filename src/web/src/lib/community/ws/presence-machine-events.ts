@@ -1,6 +1,11 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { pruneBotTasksForRemovedBots } from "@/lib/community/bots/bot-cache-lifecycle"
-import { isOwnedBotRuntimeOnline, runtimeSuppressesBotActivity } from "@/lib/community/bots/bot-activity-status"
+import {
+  filterLiveBotClones,
+  isOwnedBotRuntimeOnline,
+  isSyntheticCloneId,
+  runtimeSuppressesBotActivity,
+} from "@/lib/community/bots/bot-activity-status"
 import { clearTypingIndicatorForUser } from "@/lib/community/messages/typing"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -174,6 +179,14 @@ function syncOwnedBotRuntimeSideEffects(
       && runtimeSuppressesBotActivity(entry, false, scopes)
     if (!isOwnedBotRuntimeOnline(entry) || becameIdle) {
       clearTypingIndicatorForUser(queryClient, entry.botId)
+    } else if (prev?.state === "working" && entry.state === "idle") {
+      const activeCloneChannelIds = new Set<string>()
+      for (const clone of filterLiveBotClones(entry.clones, scopes)) {
+        if (clone.status === "working" && !isSyntheticCloneId(clone.id)) {
+          activeCloneChannelIds.add(clone.id)
+        }
+      }
+      clearTypingIndicatorForUser(queryClient, entry.botId, activeCloneChannelIds)
     }
   }
   for (const botId of removedBotIds) clearTypingIndicatorForUser(queryClient, botId)

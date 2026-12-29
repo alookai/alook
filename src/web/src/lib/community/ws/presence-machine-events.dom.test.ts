@@ -982,10 +982,10 @@ describe("useCommunityWs — machines", () => {
       expect(presenceOf("bot_known")).toBe("online")
       expect(botActivityOf("bot_known")).toBeNull()
 
-      // Custom-status bot: transitioning working -> idle-with-working-clone preserves wake typing,
-      // while transitioning to fully idle (no working clones) clears ephemeral wake typing immediately.
+      // Custom-status bot: transitioning main working -> idle while a channel-bound clone keeps working
+      // preserves wake typing on that clone's channel, then clears it when the clone goes idle.
       const workingClone = {
-        id: "c_0123456789abcdef",
+        id: "dm_known",
         purpose: "Task",
         status: "working" as const,
         createdAt: "2026-12-28T00:00:00.000Z",
@@ -2141,6 +2141,79 @@ describe("useCommunityWs — machines", () => {
         status: "offline",
         lastSeenAt: "2026-12-28T02:00:00.000Z",
       })
+    },
+  )
+
+  it(
+    "clears non-clone channel typing when main transitions working to idle while a clone keeps working",
+    async () => {
+      await mountHook({ viewerUserId: "u_me" })
+      const now = "2026-12-29T10:00:00.000Z"
+
+      emitEvent({
+        type: "community:bot.runtime_snapshot",
+        bots: [
+          {
+            botId: "bot_main_and_clone",
+            machineId: "mach_1",
+            online: true,
+            state: "working",
+            clones: [
+              { id: "ch_side_b", purpose: "Side channel task", status: "working", createdAt: now },
+              { id: "ch_side_idle", purpose: "Finished side task", status: "idle", createdAt: now },
+            ],
+          },
+          {
+            botId: "bot_synth_clone",
+            machineId: "mach_1",
+            online: true,
+            state: "working",
+            clones: [
+              { id: "c_0123456789abcdef", purpose: "Local task", status: "working", createdAt: now },
+            ],
+          },
+        ],
+      })
+
+      applyTypingIndicator(capturedQueryClient, "ch:ch_general", "bot_main_and_clone", "AlphaBot", 30_000)
+      applyTypingIndicator(capturedQueryClient, "ch:ch_general", "u_other", "Bob", 30_000)
+      applyTypingIndicator(capturedQueryClient, "dm:dm_main", "bot_main_and_clone", "AlphaBot", 30_000)
+      applyTypingIndicator(capturedQueryClient, "ch:ch_side_b", "bot_main_and_clone", "AlphaBot", 30_000)
+      applyTypingIndicator(capturedQueryClient, "ch:ch_side_idle", "bot_main_and_clone", "AlphaBot", 30_000)
+      applyTypingIndicator(capturedQueryClient, "ch:ch_general", "bot_synth_clone", "BetaBot", 30_000)
+
+      emitEvent({
+        type: "community:bot.runtime_update",
+        bots: [
+          {
+            botId: "bot_main_and_clone",
+            machineId: "mach_1",
+            online: true,
+            state: "idle",
+            clones: [
+              { id: "ch_side_b", purpose: "Side channel task", status: "working", createdAt: now },
+              { id: "ch_side_idle", purpose: "Finished side task", status: "idle", createdAt: now },
+            ],
+          },
+          {
+            botId: "bot_synth_clone",
+            machineId: "mach_1",
+            online: true,
+            state: "idle",
+            clones: [
+              { id: "c_0123456789abcdef", purpose: "Local task", status: "working", createdAt: now },
+            ],
+          },
+        ],
+      })
+
+      const typing = getCapturedRuntime().ui.get().typingByScope
+      expect(typing.get("ch:ch_general")?.has("bot_main_and_clone")).toBe(false)
+      expect(typing.get("ch:ch_general")?.has("bot_synth_clone")).toBe(false)
+      expect(typing.get("ch:ch_general")?.get("u_other")).toBe("Bob")
+      expect(typing.get("dm:dm_main")).toBeUndefined()
+      expect(typing.get("ch:ch_side_idle")).toBeUndefined()
+      expect(typing.get("ch:ch_side_b")?.get("bot_main_and_clone")).toBe("AlphaBot")
     },
   )
 })

@@ -911,7 +911,9 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
     if (!userId) return undefined
     if (preview) return preview.get(userId)
     const missingHydratedOwned = Boolean(live?.[3]) && !live?.[2] && isViewerOwnedBotProfile(profile, viewerId)
-    return applyLiveBotRuntimeToProfile(profile, userId, live?.[0], live?.[1], live?.[2], missingHydratedOwned)
+    return applyLiveBotRuntimeToProfile(
+      profile, userId, live?.[0], live?.[1], live?.[2], missingHydratedOwned, live?.[4],
+    )
   }, [userId, preview, profile, live, viewerId])
 }
 

@@ -52,12 +52,13 @@ function BotLocalTriggersPipeline({
   online,
   onReconnectMachine,
 }: {
-  bot: { id: string; name: string; image?: string | null }
+  bot: { id: string; name: string; image?: string | null; isActive?: boolean }
   machineId: string
   online: boolean
   onReconnectMachine?: () => void
 }) {
-  const live = useBotLocalTriggers(bot.id, machineId, online)
+  const botInactive = bot.isActive === false
+  const live = useBotLocalTriggers(bot.id, machineId, online, !botInactive)
   const source = useCommunityViewSource(`local-triggers-chat:${bot.id}`)
   const { start, pending: startingChat } = useStartBotChat(source)
   const listRevealRef = useRef<HTMLDivElement>(null)
@@ -115,14 +116,15 @@ function BotLocalTriggersPipeline({
             botName={bot.name}
             triggers={live.triggers}
             pending={live.pending}
+            botInactive={botInactive}
             unavailable={live.unavailable}
             machineOffline={live.machineOffline}
             reconnectAction={reconnectAction}
             error={live.error}
             onStartPreset={startPrompt}
             startingPreset={startingChat}
-            onSetEnabled={(id, enabled) => { void live.setEnabled(id, enabled) }}
-            onRunNow={(id) => { void live.runNow(id) }}
+            onSetEnabled={(id, enabled) => { if (!botInactive || !enabled) void live.setEnabled(id, enabled) }}
+            onRunNow={(id) => { if (!botInactive) void live.runNow(id) }}
             onDelete={live.remove}
           />
         </div>
