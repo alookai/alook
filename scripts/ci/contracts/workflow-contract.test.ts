@@ -4770,7 +4770,7 @@ function isRustIgnoreAttrBody(raw: string): boolean {
   return splitTopLevelCommas(body.slice(cfgHead[0].length, -1)).slice(1).some(isRustIgnoreAttrBody)
 }
 
-function stripRustCommentsAndStringBodies(source: string): string {
+function stripRustCommentsAndStringBodies(source: string, stripStrings = true): string {
   let out = ""
   for (let i = 0; i < source.length;) {
     if (source[i] === "/" && source[i + 1] === "*") {
@@ -4792,8 +4792,9 @@ function stripRustCommentsAndStringBodies(source: string): string {
     let matched = false
     for (const [re, replacement] of RUST_LEX_TOKENS) {
       re.lastIndex = i
-      if (re.exec(source)) {
-        out += replacement
+      const hit = re.exec(source)
+      if (hit) {
+        out += stripStrings || replacement === "" ? replacement : hit[0]
         i = re.lastIndex
         matched = true
         break
@@ -4890,7 +4891,7 @@ describe("Desktop Rust loopback preview proxy matrix contract", () => {
     expect(activeTestCount).toBeGreaterThanOrEqual(4)
     expect(stripRustCommentsAndStringBodies(desktopRustEntry)).toContain("mod local_preview_proxy;")
     const proxySrc = readFileSync(resolve(repositoryRoot, "src/desktop/src-tauri/src/local_preview_proxy.rs"), "utf8")
-    expect(proxySrc).toContain('#[path = "local_preview_proxy_tests.rs"]')
+    expect(stripRustCommentsAndStringBodies(proxySrc, false)).toContain('#[path = "local_preview_proxy_tests.rs"]')
   })
 
   it("runs the full Rust loopback proxy suite in Desktop Rust CI without skipping and routes manifest paths", () => {

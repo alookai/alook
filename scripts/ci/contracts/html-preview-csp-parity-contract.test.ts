@@ -39,23 +39,27 @@ function parseCsp(surface: string, header: string | null): Map<string, string[]>
 
 function findForbiddenCssVars(css: string): string[] {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "")
-  const forbidden: string[] = []
+  const forbidden = new Set<string>()
   for (const match of withoutComments.matchAll(CSS_VAR_CALL_RE)) {
     const token = match[1]!.trim()
-    if (!ALLOWED_SHADOW_CSS_VAR_RE.test(token)) forbidden.push(token)
+    if (!ALLOWED_SHADOW_CSS_VAR_RE.test(token)) forbidden.add(token)
   }
-  return forbidden
+  return [...forbidden]
 }
 
-function executeAnnotateShadowCss(scriptBody: string): string {
+function executeAnnotateShadowCss(scriptBody: string): { css: string; picked: number; pinsRendered: number } {
   type FakeNode = {
     tagName: string
+    className: string
     textContent: string
     innerHTML: string
     inlineCss: string[]
     children: FakeNode[]
   }
   const shadowRoots: FakeNode[] = []
+  const listeners = new Map<string, Array<(ev: unknown) => void>>()
+  const rafQueue: Array<() => void> = []
+  const sent: string[] = []
   const noop = () => {}
   const empty = () => ""
   const makeNode = (tag: string): FakeNode & Record<string, unknown> => {
@@ -76,7 +80,9 @@ function executeAnnotateShadowCss(scriptBody: string): string {
       },
     })
     const node: FakeNode & Record<string, unknown> = {
+      nodeType: 1,
       tagName: tag.toUpperCase(),
+      className: "",
       textContent: "",
       innerHTML: "",
       inlineCss,
@@ -102,28 +108,86 @@ function executeAnnotateShadowCss(scriptBody: string): string {
     }
     return node
   }
+  const rootEl = Object.assign(makeNode("html"), { clientWidth: 800, clientHeight: 600 })
+  const bodyEl = makeNode("body")
+  const mockTarget = Object.assign(makeNode("button"), {
+    id: "target-btn",
+    isConnected: true,
+    parentElement: bodyEl,
+    classList: [],
+    textContent: "Save",
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 10, top: 20, right: 110, bottom: 50, width: 100, height: 30 }),
+  })
+  const flushRafs = () => {
+    while (rafQueue.length > 0) rafQueue.shift()!()
+  }
+  const emit = (type: string, ev: unknown) => {
+    for (const fn of [...(listeners.get(type) ?? [])]) fn(ev)
+  }
   const ctx: Record<string, unknown> = {
-    document: { documentElement: makeNode("html"), body: makeNode("body"), createElement: makeNode },
-    addEventListener: noop,
-    removeEventListener: noop,
-    requestAnimationFrame: () => 0,
+    document: {
+      documentElement: rootEl,
+      body: bodyEl,
+      createElement: makeNode,
+      elementFromPoint: () => mockTarget,
+    },
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      listeners.set(type, [...(listeners.get(type) ?? []), fn])
+    },
+    removeEventListener(type: string, fn: (ev: unknown) => void) {
+      listeners.set(type, (listeners.get(type) ?? []).filter((f) => f !== fn))
+    },
+    requestAnimationFrame(cb: () => void) {
+      rafQueue.push(cb)
+      return rafQueue.length
+    },
     cancelAnimationFrame: noop,
     setTimeout: () => 0,
     clearTimeout: noop,
   }
   ctx.window = ctx
-  vm.runInNewContext(`(() => {\nfunction send() {}\n${scriptBody}\nsetAnnotateMode(true);\n})()`, ctx)
   const css: string[] = []
-  const collect = (node: FakeNode) => {
-    if (node.tagName === "STYLE") {
-      if (typeof node.textContent === "string" && node.textContent) css.push(node.textContent)
+  let pinsRendered = 0
+  const collectAll = () => {
+    const visited = new Set<FakeNode>()
+    const collect = (node: FakeNode) => {
+      if (visited.has(node)) return
+      visited.add(node)
+      if (node.className === "hl") pinsRendered += 1
+      if (node.tagName === "STYLE" && typeof node.textContent === "string" && node.textContent) {
+        css.push(node.textContent)
+      }
       if (typeof node.innerHTML === "string" && node.innerHTML) css.push(node.innerHTML)
+      css.push(...node.inlineCss)
+      for (const child of node.children) collect(child)
     }
-    css.push(...node.inlineCss)
-    for (const child of node.children) collect(child)
+    collect(rootEl)
+    for (const root of shadowRoots) collect(root)
   }
-  for (const root of shadowRoots) collect(root)
-  return css.join("\n")
+  const driver = {
+    send(type: string) {
+      sent.push(type)
+    },
+    drive(setMode: (on: boolean) => void, setPins: (ids: number[], activeId: number | null) => void) {
+      setMode(true)
+      emit("pointermove", { clientX: 40, clientY: 40 })
+      flushRafs()
+      emit("click", { button: 0, clientX: 40, clientY: 40, preventDefault: noop, stopImmediatePropagation: noop })
+      setPins([1], 1)
+      flushRafs()
+      collectAll()
+      setMode(false)
+      flushRafs()
+      collectAll()
+    },
+  }
+  ctx.__driver = driver
+  vm.runInNewContext(
+    `(() => {\nconst send = __driver.send;\n${scriptBody}\n__driver.drive(setAnnotateMode, setAnnotatePins);\n})()`,
+    ctx,
+  )
+  return { css: css.join("\n"), picked: sent.filter((t) => t === "alook-html-annotate-pick").length, pinsRendered }
 }
 
 function headersRouteMatchesSandbox(rawRoute: string): boolean {
@@ -227,13 +291,29 @@ describe("untrusted HTML preview CSP parity contract", () => {
     expect(findForbiddenCssVars("color:var(--alook-accent, var(/* c */ --background))")).toEqual(["--background"])
     expect(findForbiddenCssVars("border:2px solid var(--alook-annotate-accent,#2563eb)")).toEqual([])
 
-    const shadowCss = executeAnnotateShadowCss(HTML_PREVIEW_ANNOTATE_SCRIPT)
-    expect(shadowCss.length).toBeGreaterThan(0)
+    const run = executeAnnotateShadowCss(HTML_PREVIEW_ANNOTATE_SCRIPT)
+    expect(run.picked).toBe(1)
+    expect(run.pinsRendered).toBeGreaterThan(0)
+    expect(run.css.length).toBeGreaterThan(0)
     expect(
-      findForbiddenCssVars(shadowCss),
+      findForbiddenCssVars(run.css),
       "Shadow DOM injected CSS must only reference var(--alook-*) to prevent host bare-HSL IACVT",
     ).toEqual([])
-    expect([...shadowCss.matchAll(CSS_VAR_CALL_RE)].length).toBeGreaterThan(0)
+    expect([...run.css.matchAll(CSS_VAR_CALL_RE)].length).toBeGreaterThan(0)
+
+    const hoverInjected = HTML_PREVIEW_ANNOTATE_SCRIPT.replace(
+      'hoverBox.style.display = "block";',
+      'hoverBox.style.borderColor = "var(--primary)"; hoverBox.style.display = "block";',
+    )
+    expect(hoverInjected).not.toBe(HTML_PREVIEW_ANNOTATE_SCRIPT)
+    expect(findForbiddenCssVars(executeAnnotateShadowCss(hoverInjected).css)).toEqual(["--primary"])
+
+    const cursorInjected = HTML_PREVIEW_ANNOTATE_SCRIPT.replace(
+      "cursor:crosshair!important",
+      "outline-color:var(--ring)!important;cursor:crosshair!important",
+    )
+    expect(cursorInjected).not.toBe(HTML_PREVIEW_ANNOTATE_SCRIPT)
+    expect(findForbiddenCssVars(executeAnnotateShadowCss(cursorInjected).css)).toEqual(["--ring"])
 
     const attachShadowFiles = [
       ...collectMatchingFiles(
@@ -334,7 +414,8 @@ describe("untrusted HTML preview CSP parity contract", () => {
         expect(trimmed, label).not.toMatch(/^(?:cloudflare-)?cdn-cache-control\s*:/i)
         if (/^cache-control\s*:/i.test(trimmed)) {
           expect(trimmed, label).not.toMatch(/\b(?:immutable|public|s-maxage)\b/i)
-          expect(trimmed, label).toMatch(/\b(?:private|no-store|no-cache)\b/i)
+          expect(trimmed, label).toMatch(/\b(?:private|no-store)\b/i)
+          expect(trimmed, label).toMatch(/\b(?:must-revalidate|no-store|no-cache)\b/i)
         }
       }
     }
