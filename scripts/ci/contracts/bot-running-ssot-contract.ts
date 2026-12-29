@@ -42,6 +42,12 @@ export const BOT_RUNNING_SSOT_ALLOWLIST: readonly BotRunningSsotAllowlistEntry[]
     maxCount: 1,
     reason: "Clears interruptPending once main stops working (agent:interrupt stops only main, not clones).",
   },
+  {
+    file: "src/web/src/lib/community/ws/presence-machine-events.ts",
+    fn: "syncOwnedBotRuntimeSideEffects",
+    maxCount: 2,
+    reason: "Clears stale main-channel typing on main working->idle transition while preserving active clone channels.",
+  },
 ] as const
 
 const EQUALITY_OPS = new Set<ts.SyntaxKind>([

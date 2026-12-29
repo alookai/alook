@@ -35,6 +35,11 @@ describe("bot-running-ssot-contract", () => {
         fn: "ProfileCardContent",
         maxCount: 1,
       },
+      {
+        file: "src/web/src/lib/community/ws/presence-machine-events.ts",
+        fn: "syncOwnedBotRuntimeSideEffects",
+        maxCount: 2,
+      },
     ]
     expect(
       BOT_RUNNING_SSOT_ALLOWLIST.map(({ file, fn, maxCount }) => ({ file, fn, maxCount })),
@@ -318,6 +323,15 @@ describe("bot-running-ssot-contract", () => {
         "  return false",
         "}",
       ].join("\n"),
+      "src/web/src/hooks/community/p-for-of-array.ts": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
+        "export function f(bots: readonly OwnedBotRuntimeEntry[]) {",
+        "  for (const entry of bots) {",
+        '    if (entry.state === "idle") return false',
+        "  }",
+        "  return true",
+        "}",
+      ].join("\n"),
       "src/web/src/hooks/community/p-for-of-entry-state.ts": [
         "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
         "  for (const [, { state }] of botRuntimeById) {",
@@ -402,6 +416,7 @@ describe("bot-running-ssot-contract", () => {
       "p-hook-container.ts",
       "p-for-of.ts",
       "p-for-of-entry-rt.ts",
+      "p-for-of-array.ts",
       "p-for-of-entry-state.ts",
       "p-for-of-entries-idle.ts",
       "p-entries-some.ts",
