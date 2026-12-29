@@ -12,6 +12,8 @@
 @source not "../test";
 @source not "../**/*.test.*";
 @source not "../**/*.json";
+@source not "../../messages";
+@source not "../../.cache";
 @source not "../components/ui/calendar.tsx";
 @source not "../components/ui/resizable.tsx";
 @source not "../lib/theme/packs";

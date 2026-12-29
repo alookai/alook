@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages";
 import {
   AGENT_RUNTIME_PAGES,
   getAgentDetailFaqs,
@@ -217,9 +218,9 @@ export function buildPricingMd(siteUrl: string = MARKDOWN_SITE_URL): string {
   );
 
   return [
-    "# Pricing — Free, Studio & House Plans — Alook",
+    `# ${m.pricing_meta_title()}`,
     "",
-    "> People and rooms are always free. Pay only for more AI agents or machines — zero token markup.",
+    `> ${m.pricing_subline()}`,
     "",
     `Canonical: ${siteUrl}/pricing`,
     `Full LLM index: ${siteUrl}/llms.txt`,

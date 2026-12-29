@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
+import { ensureParaglide } from "../../../src/web/scripts/ensure-paraglide.mjs"
 import { loadScopeManifest, matchedCiContractTests, validateExecutionPlan } from "./changed-scopes.mjs"
 import { mergeIstanbulCoverageReports, sanitizeV8CoverageReport } from "./merge-unit-coverage.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
@@ -32,6 +33,7 @@ export const NO_COVERAGE_CI_CONTRACT_SPECS = new Set([
   "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
   "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
   "scripts/ci/contracts/dom-translation-safety-contract.test.ts",
+  "scripts/ci/contracts/web-copy-hygiene-contract.test.ts",
   "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
   "scripts/ci/contracts/file-line-limit-contract.test.ts",
   "scripts/ci/contracts/filename-convention-contract.test.ts",
@@ -309,6 +311,16 @@ export function formatReceiptOutput(receipt, { list = false, receiptFile } = {})
   return `Unit selection (${mode}${shardText}): ${selected_files}/${discovered_files} files across ${projects.length} project(s), ${delegated_files.length} delegated, plan ${String(plan_hash).slice(0, 12)} -> ${receiptFile}\n`
 }
 
+export function ensureParaglideForScope(scope, { root = ROOT, ensure = ensureParaglide } = {}) {
+  const needsParaglide = !scope.projects
+    || scope.projects.some(
+      (project) => project.startsWith("web-") || project.startsWith("blog-") || project === "storybook",
+    )
+  if (needsParaglide && existsSync(resolve(root, "src/web/messages/en.json"))) {
+    ensure(resolve(root, "src/web"))
+  }
+}
+
 export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false, shard = null, runtimeSplit = null, blobFile, coverageDir } = {}) {
   validateExecutionPlan(plan)
   const scope = unitProjects(plan)
@@ -328,6 +340,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
     blobFile,
     coverageDir,
   })
+  ensureParaglideForScope(scope)
   const ctx = await createVitest(opts)
   let primaryClosed = false
   const closePrimary = async () => {

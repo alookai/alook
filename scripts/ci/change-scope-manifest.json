@@ -928,6 +928,15 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/web-copy-hygiene-contract.test.ts",
+      "prefixes": [
+        "src/web/src/",
+        "src/web/blog/src/",
+        "src/web/messages/",
+        "src/web/project.inlang/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/primitive-touch-and-tabs-contract.test.ts",
       "prefixes": [
         "src/web/src/"

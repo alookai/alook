@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, realpathSync } from "node:fs"
 import { join, posix } from "node:path"
 import { fileURLToPath } from "node:url"
+import { ensureParaglide } from "../../../src/web/scripts/ensure-paraglide.mjs"
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)))
 const WEB_DIR = join(ROOT, "src/web")
@@ -73,8 +74,14 @@ export function parseCliArgs(argv) {
 
 export function runWebLintShard(
   shardFiles,
-  { execute = spawnSync, webDir = WEB_DIR, oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint") } = {},
+  {
+    execute = spawnSync,
+    webDir = WEB_DIR,
+    oxlintBin = join(ROOT, "node_modules/oxlint/bin/oxlint"),
+    prepareMessages = webDir === WEB_DIR && execute === spawnSync ? () => ensureParaglide(webDir) : null,
+  } = {},
 ) {
+  if (prepareMessages) prepareMessages()
   const oxlintResult = execute(
     process.execPath,
     [oxlintBin, "--type-aware", "--deny-warnings", "-c", ".oxlintrc.json", ...shardFiles],

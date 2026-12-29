@@ -76,6 +76,10 @@ export const FORBIDDEN_PUBLIC_HTML_SUBSTRINGS: readonly string[] = [
   "/fonts/ma-shan-zheng/",
 ]
 
+// Paraglide tree-shaking canary: copy from `pricing_included_subline` in `messages/en.json`
+// that must render on `/pricing` and must NEVER leak into `/` or `/sign-in` initial JS chunks.
+export const PRICING_PARAGLIDE_CANARY = "Zero per-seat fees. Zero token markup."
+
 // Calibrated to the optimized baseline with ~10–15% headroom so routine copy edits
 // never flake while any real JS/CSS/preload leak immediately breaks the production build:
 //   HTML: 225.3 KiB raw / 35.4 KiB gz
@@ -102,7 +106,7 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
     "googletagmanager.com",
     "pbs.twimg.com",
   ],
-  forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+  forbiddenInitialJsSubstrings: [...FORBIDDEN_PUBLIC_JS_SUBSTRINGS, PRICING_PARAGLIDE_CANARY],
   forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
 }
 
@@ -120,7 +124,7 @@ const AGENTS_ROUTE_BUDGET = {
   maxCssFileCount: 6,
   maxCssRawBytes: 420 * 1024,
   maxCssGzipBytes: 74 * 1024,
-  forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+  forbiddenInitialJsSubstrings: [...FORBIDDEN_PUBLIC_JS_SUBSTRINGS, PRICING_PARAGLIDE_CANARY],
   forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
 }
 
@@ -167,7 +171,7 @@ export const PUBLIC_ROUTE_BUDGETS: readonly (PublicRouteAssetBudget & {
     maxCssFileCount: 5,
     maxCssRawBytes: 310 * 1024,
     maxCssGzipBytes: 50 * 1024,
-    forbiddenInitialJsSubstrings: FORBIDDEN_PUBLIC_JS_SUBSTRINGS,
+    forbiddenInitialJsSubstrings: [...FORBIDDEN_PUBLIC_JS_SUBSTRINGS, PRICING_PARAGLIDE_CANARY],
     forbiddenInitialCssSubstrings: FORBIDDEN_PUBLIC_CSS_SUBSTRINGS,
   },
   {
@@ -224,6 +228,7 @@ export type PublicRouteBuildMetrics = {
   forbiddenJsHits: ForbiddenJsHit[]
   forbiddenCssHits: ForbiddenCssHit[]
   forbiddenHtmlHits: string[]
+  hasPricingCanary?: boolean
 }
 
 export type LandingBuildMetrics = {
@@ -290,6 +295,10 @@ export function measurePublicRouteOutput(
   const forbiddenHtmlHits = entry.kind === "html"
     ? FORBIDDEN_PUBLIC_HTML_SUBSTRINGS.filter((marker) => text.includes(marker))
     : []
+  const hasPricingCanary = entry.route === "/pricing"
+    ? text.includes(PRICING_PARAGLIDE_CANARY)
+      || measureStaticAssets(nextDir, scriptUrls, [PRICING_PARAGLIDE_CANARY]).forbiddenHits.length > 0
+    : undefined
 
   return {
     route: entry.route,
@@ -303,6 +312,7 @@ export function measurePublicRouteOutput(
     forbiddenJsHits: js.forbiddenHits,
     forbiddenCssHits: css.forbiddenHits,
     forbiddenHtmlHits,
+    ...(hasPricingCanary !== undefined ? { hasPricingCanary } : {}),
   }
 }
 
@@ -330,7 +340,7 @@ export function measureLandingBuildOutput(
   }
 
   const { scriptUrls, styleUrls } = extractHtmlAssets(html)
-  const js = measureStaticAssets(nextDir, scriptUrls, FORBIDDEN_PUBLIC_JS_SUBSTRINGS)
+  const js = measureStaticAssets(nextDir, scriptUrls, LANDING_BUILD_BUDGET.forbiddenInitialJsSubstrings)
   const css = measureStaticAssets(nextDir, styleUrls, FORBIDDEN_PUBLIC_CSS_SUBSTRINGS)
   const hasSsrDemoIframe = /<iframe\b[^>]*\bsrc="\/demo(?:[?"#]|$)/i.test(html)
   const hasSsrLcpPicture = /<picture\b[^>]*>[\s\S]*?<source\b[^>]*media="\(prefers-color-scheme:\s*dark\)"[^>]*srcSet="\/landing\/typewriter-workspace-dark\.webp"[\s\S]*?<img\b[^>]*src="\/landing\/typewriter-workspace\.webp"[^>]*fetchPriority="high"[\s\S]*?<\/picture>/i.test(html)
@@ -474,6 +484,9 @@ export function assertLandingBuildBudget(
     const routeBudget = PUBLIC_ROUTE_BUDGETS.find((entry) => entry.route === routeMetrics.route)
     if (routeBudget) {
       violations.push(...assertPublicRouteBudget(routeMetrics, routeBudget))
+    }
+    if (routeMetrics.route === "/pricing" && routeMetrics.hasPricingCanary === false) {
+      violations.push(`[/pricing] Paraglide tree-shaking canary "${PRICING_PARAGLIDE_CANARY}" missing from /pricing build output`)
     }
   }
 

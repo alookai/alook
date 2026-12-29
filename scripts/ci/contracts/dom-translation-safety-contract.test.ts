@@ -92,4 +92,47 @@ describe("DOM reconciliation & browser translation safety contract", () => {
     expect(report.scannedFileCount).toBe(1)
     expect(report.violations).toEqual([])
   })
+
+  it("treats Paraglide m.*() and named #paraglide/messages calls as bare text while allowing wrapped spans and non-message helpers", () => {
+    const badSource = [
+      'import * as m from "#paraglide/messages"',
+      'import { common_open_alook } from "#paraglide/messages"',
+      "function FragileParaglide({ show, copied }: { show: boolean; copied: boolean }) {",
+      "  return (",
+      "    <div>",
+      "      <span>{show && m.common_action_try_again()}</span>",
+      "      <button>{copied ? <Check /> : common_open_alook()}</button>",
+      "      <button>{copied ? <Check /> : <Copy />}{copied ? m.common_action_try_again() : common_open_alook()}</button>",
+      "      <span>{m.common_action_try_again()}{show && <Badge />}</span>",
+      "    </div>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const badViolations = findDomTranslationSafetyViolationsInSource("src/web/src/fragile-pg.tsx", badSource)
+    expect(badViolations.map((v) => ({ line: v.line, rule: v.rule }))).toEqual([
+      { line: 6, rule: "no-conditional-bare-text" },
+      { line: 7, rule: "no-mixed-element-text-ternary" },
+      { line: 8, rule: "no-bare-text-after-dynamic-jsx" },
+      { line: 9, rule: "no-bare-text-before-conditional-jsx" },
+    ])
+
+    const safeSource = [
+      'import * as m from "#paraglide/messages"',
+      'import { renderBadge } from "./helpers"',
+      "function SafeParaglide({ show, copied }: { show: boolean; copied: boolean }) {",
+      "  return (",
+      "    <div>",
+      "      <span>{show ? <span>{m.common_action_try_again()}</span> : null}</span>",
+      "      <button>{copied ? <Check /> : <span>{m.common_action_try_again()}</span>}</button>",
+      "      <button>{copied ? <Check /> : <Copy />}<span>{m.common_action_try_again()}</span></button>",
+      "      <span>{show && renderBadge()}</span>",
+      "    </div>",
+      "  )",
+      "}",
+    ].join("\n")
+
+    const safeReport = validateDomTranslationSafety(root, [{ file: "src/web/src/safe-pg.tsx", source: safeSource }])
+    expect(safeReport.violations).toEqual([])
+  })
 })

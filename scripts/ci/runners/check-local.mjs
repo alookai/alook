@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url"
 import { buildExecutionPlan, loadScopeManifest, parseNameStatus, queryNativeTasks, stablePlanJson } from "./changed-scopes.mjs"
 import { isLocalGuardActive, isMainEntry, resolveLocalCheckSlots, withLocalCheckSlot } from "./local-resource-guard.mjs"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
+import { ensureParaglide } from "../../../src/web/scripts/ensure-paraglide.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)))
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/
@@ -156,6 +157,7 @@ export function runLocalChecks(
     knip = false,
     changes = [],
     serialWaves = isLocalGuardActive() && resolveLocalCheckSlots() === 1,
+    prepareParaglide = ensureParaglide,
   } = {},
 ) {
   if (!fast && !plan.full && (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length)) {
@@ -164,6 +166,15 @@ export function runLocalChecks(
     writeFileSync(file, stablePlanJson(plan) + "\n")
   }
   const waves = localCheckWaves(plan, { fast, knip, changes, root })
+  const needsWebParaglide = fast
+    && waves.some((wave) =>
+      wave.some(
+        (cmd) => cmd[0] === "pnpm" && cmd[1] === "--dir" && (cmd[2] === "src/web" || cmd[2] === "src/storybook"),
+      ),
+    )
+  if (needsWebParaglide && prepareParaglide && existsSync(resolve(root, "src/web/messages/en.json"))) {
+    prepareParaglide(resolve(root, "src/web"))
+  }
   const spawnOptions = { cwd: root, stdio: "inherit", shell: process.platform === "win32" }
   if (execute) {
     for (const [command, ...args] of waves.flat()) {

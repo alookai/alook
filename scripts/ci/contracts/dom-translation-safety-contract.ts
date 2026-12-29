@@ -134,13 +134,50 @@ function isNullishLiteral(expr: ts.Expression): boolean {
   )
 }
 
-function isTextLiteral(expr: ts.Expression): boolean {
+interface ParaglideBindings {
+  readonly namespaces: ReadonlySet<string>
+  readonly namedKeys: ReadonlySet<string>
+}
+
+const PARAGLIDE_MESSAGES_SPECIFIER = "#paraglide/messages"
+
+function collectParaglideBindings(sf: ts.SourceFile): ParaglideBindings {
+  const namespaces = new Set<string>()
+  const namedKeys = new Set<string>()
+  for (const stmt of sf.statements) {
+    if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
+    if (stmt.moduleSpecifier.text !== PARAGLIDE_MESSAGES_SPECIFIER) continue
+    const clause = stmt.importClause
+    if (!clause?.namedBindings || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue
+    if (ts.isNamespaceImport(clause.namedBindings)) {
+      namespaces.add(clause.namedBindings.name.text)
+    } else if (ts.isNamedImports(clause.namedBindings)) {
+      for (const el of clause.namedBindings.elements) {
+        if (!el.isTypeOnly) namedKeys.add(el.name.text)
+      }
+    }
+  }
+  return { namespaces, namedKeys }
+}
+
+function isParaglideMessageCall(expr: ts.Expression, bindings: ParaglideBindings): boolean {
+  if (!ts.isCallExpression(expr)) return false
+  const callee = unwrap(expr.expression)
+  if (ts.isIdentifier(callee)) return bindings.namedKeys.has(callee.text)
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+    return bindings.namespaces.has(callee.expression.text)
+  }
+  return false
+}
+
+function isTextLiteral(expr: ts.Expression, bindings: ParaglideBindings): boolean {
   const inner = unwrap(expr)
   return (
     ts.isStringLiteral(inner)
     || ts.isNoSubstitutionTemplateLiteral(inner)
     || ts.isTemplateExpression(inner)
     || ts.isNumericLiteral(inner)
+    || isParaglideMessageCall(inner, bindings)
   )
 }
 
@@ -225,16 +262,16 @@ function isDynamicJsxElement(child: ts.JsxChild): boolean {
 }
 
 /** Bare text child that browser translators can replace with `<font>` and detach from parent. */
-function isBareTextChild(child: ts.JsxChild): boolean {
+function isBareTextChild(child: ts.JsxChild, bindings: ParaglideBindings): boolean {
   if (isNonEmptyJsxText(child)) return true
   if (!ts.isJsxExpression(child) || !child.expression) return false
   if (isWhitespaceOnlyStringExpr(child)) return false
   const inner = unwrap(child.expression)
-  if (isTextLiteral(inner)) return true
+  if (isTextLiteral(inner, bindings)) return true
   if (
     ts.isConditionalExpression(inner)
-    && isTextLiteral(inner.whenTrue)
-    && isTextLiteral(inner.whenFalse)
+    && isTextLiteral(inner.whenTrue, bindings)
+    && isTextLiteral(inner.whenFalse, bindings)
   ) {
     return true
   }
@@ -251,6 +288,7 @@ export function findDomTranslationSafetyViolationsInSource(
   matchedAllowlistKeys?: Set<string>,
 ): DomTranslationSafetyViolation[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
+  const paraglideBindings = collectParaglideBindings(sf)
   const violations: DomTranslationSafetyViolation[] = []
 
   function checkOpening(opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement): void {
@@ -325,7 +363,7 @@ export function findDomTranslationSafetyViolationsInSource(
       // T1a: {cond && "text"} or {cond ? "text" : null}
       if (isLogicalAnd(inner)) {
         const right = rightmostLogicalAnd(inner)
-        if (isTextLiteral(right)) {
+        if (isTextLiteral(right, paraglideBindings)) {
           violations.push({
             file,
             line: lineOf(sf, child),
@@ -336,8 +374,8 @@ export function findDomTranslationSafetyViolationsInSource(
       } else if (ts.isConditionalExpression(inner)) {
         const whenTrue = unwrap(inner.whenTrue)
         const whenFalse = unwrap(inner.whenFalse)
-        const tText = isTextLiteral(whenTrue)
-        const fText = isTextLiteral(whenFalse)
+        const tText = isTextLiteral(whenTrue, paraglideBindings)
+        const fText = isTextLiteral(whenFalse, paraglideBindings)
         const tNull = isNullishLiteral(whenTrue)
         const fNull = isNullishLiteral(whenFalse)
         const tJsx = isJsxNode(whenTrue)
@@ -377,7 +415,7 @@ export function findDomTranslationSafetyViolationsInSource(
       // T2: dynamic/swapping JSX element immediately before bare text (insertBefore anchor crash)
       if (isDynamicJsxElement(child)) {
         const next = sig[i + 1]
-        if (next && isBareTextChild(next)) {
+        if (next && isBareTextChild(next, paraglideBindings)) {
           violations.push({
             file,
             line: lineOf(sf, next),
@@ -390,7 +428,7 @@ export function findDomTranslationSafetyViolationsInSource(
       // T3a: bare text immediately before conditional mount/unmount JSX element
       if (isConditionalMountJsx(child)) {
         const prev = sig[i - 1]
-        if (prev && isBareTextChild(prev)) {
+        if (prev && isBareTextChild(prev, paraglideBindings)) {
           violations.push({
             file,
             line: lineOf(sf, prev),

@@ -54,6 +54,7 @@ export default defineConfig({
         "**/*.webkit.ts",
         "**/node_modules/**",
         "src/page-host/.cache/**",
+        "src/web/.cache/**",
         "**/.next/**",
         "**/out/**",
         "src/web/blog/out/**",

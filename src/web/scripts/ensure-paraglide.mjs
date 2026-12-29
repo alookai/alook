@@ -1,0 +1,253 @@
+import { spawnSync } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const DEFAULT_WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const COMPILER_ARGS = [
+  "compile", "--project", "./project.inlang",
+  "--strategy", "baseLocale", "--disable-async-local-storage",
+  "--output-structure", "message-modules", "--emit-ts-declarations",
+  "--is-development", "false", "--experimental-static-locale", '"en"',
+  "--no-emit-git-ignore", "--no-emit-prettier-ignore", "--no-emit-readme",
+]
+const REQUIRED_OUTPUTS = [".stamp", "messages.js", "messages.d.ts", "runtime.js", "runtime.d.ts"]
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4))
+
+function sleepSync(ms) {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms)
+}
+
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === "EPERM"
+  }
+}
+
+function resolvePackageDir(webRoot, pkgName) {
+  const directDir = join(webRoot, "node_modules", ...pkgName.split("/"))
+  if (existsSync(join(directDir, "package.json"))) return directDir
+  const req = createRequire(join(webRoot, "package.json"))
+  let dir = dirname(req.resolve(pkgName))
+  while (true) {
+    const candidate = join(dir, "package.json")
+    if (existsSync(candidate)) {
+      const parsed = JSON.parse(readFileSync(candidate, "utf8"))
+      if (parsed?.name === pkgName) return dir
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  throw new Error(`Could not resolve installed package directory for ${pkgName} from ${webRoot}`)
+}
+
+function readInstalledVersion(webRoot, pkgName) {
+  try {
+    const pkg = JSON.parse(readFileSync(join(resolvePackageDir(webRoot, pkgName), "package.json"), "utf8"))
+    return typeof pkg.version === "string" ? pkg.version : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
+
+export function computeParaglideStamp(webRoot = DEFAULT_WEB_ROOT) {
+  const hash = createHash("sha256")
+  for (const rel of ["messages/en.json", "project.inlang/settings.json"]) {
+    const filePath = join(webRoot, rel)
+    if (!existsSync(filePath)) {
+      throw new Error(`Missing Paraglide input file: ${filePath}`)
+    }
+    hash.update(rel)
+    hash.update("\0")
+    hash.update(readFileSync(filePath))
+    hash.update("\0")
+  }
+  hash.update(readInstalledVersion(webRoot, "@inlang/paraglide-js"))
+  hash.update("\0")
+  hash.update(readInstalledVersion(webRoot, "@inlang/plugin-message-format"))
+  hash.update("\0")
+  hash.update(COMPILER_ARGS.join("\0"))
+  return hash.digest("hex")
+}
+
+export function isParaglideFresh(webRoot = DEFAULT_WEB_ROOT, expectedStamp = computeParaglideStamp(webRoot)) {
+  const outDir = join(webRoot, ".cache/paraglide")
+  for (const rel of REQUIRED_OUTPUTS) {
+    if (!existsSync(join(outDir, rel))) return false
+  }
+  try {
+    return readFileSync(join(outDir, ".stamp"), "utf8").trim() === expectedStamp
+  } catch {
+    return false
+  }
+}
+
+function tryRemoveStaleLock(lockPath, staleLockMs) {
+  try {
+    const raw = readFileSync(lockPath, "utf8")
+    const parsed = JSON.parse(raw)
+    if (typeof parsed?.pid === "number" && !isProcessAlive(parsed.pid)) {
+      unlinkSync(lockPath)
+      return true
+    }
+  } catch {
+    // Fall back to mtime age check when lock payload is empty/corrupt or unreadable.
+  }
+  try {
+    const ageMs = Date.now() - statSync(lockPath).mtimeMs
+    if (ageMs >= staleLockMs) {
+      unlinkSync(lockPath)
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+function acquireLock(lockPath, { lockTimeoutMs, staleLockMs, pollMs }) {
+  const token = `${process.pid}-${Date.now()}-${randomBytes(6).toString("hex")}`
+  const payload = JSON.stringify({ pid: process.pid, token, startedAt: Date.now() })
+  const deadline = Date.now() + lockTimeoutMs
+  while (true) {
+    try {
+      const fd = openSync(lockPath, "wx")
+      try {
+        writeFileSync(fd, payload, "utf8")
+      } finally {
+        closeSync(fd)
+      }
+      return token
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error
+      if (tryRemoveStaleLock(lockPath, staleLockMs)) continue
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for Paraglide compile lock (${lockPath}) after ${lockTimeoutMs}ms`)
+      }
+      sleepSync(pollMs)
+    }
+  }
+}
+
+function releaseLock(lockPath, token) {
+  try {
+    const parsed = JSON.parse(readFileSync(lockPath, "utf8"))
+    if (parsed?.token === token) unlinkSync(lockPath)
+  } catch {
+    // Lock already gone or replaced after expiry.
+  }
+}
+
+function resolveParaglideCli(webRoot) {
+  const pkgDir = resolvePackageDir(webRoot, "@inlang/paraglide-js")
+  const pkgPath = join(pkgDir, "package.json")
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8"))
+  const relBin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.["paraglide-js"]
+  if (!relBin) throw new Error(`Could not resolve paraglide-js binary from ${pkgPath}`)
+  return resolve(pkgDir, relBin)
+}
+
+function atomicSwapDirectory(tmpDir, targetDir) {
+  const backupDir = `${targetDir}.old-${process.pid}-${randomBytes(4).toString("hex")}`
+  const hadExisting = existsSync(targetDir)
+  if (hadExisting) renameSync(targetDir, backupDir)
+  try {
+    renameSync(tmpDir, targetDir)
+  } catch (error) {
+    if (hadExisting && existsSync(backupDir) && !existsSync(targetDir)) {
+      try {
+        renameSync(backupDir, targetDir)
+      } catch {
+        // Best-effort rollback before rethrowing.
+      }
+    }
+    throw error
+  }
+  if (hadExisting) {
+    rmSync(backupDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * @typedef {{
+ *   force?: boolean
+ *   lockTimeoutMs?: number
+ *   staleLockMs?: number
+ *   pollMs?: number
+ *   runCompiler?: (ctx: { webRoot: string; outDir: string; args: string[] }) => void
+ * }} EnsureParaglideOptions
+ */
+
+/** @param {string} [webRoot] @param {EnsureParaglideOptions} [options] */
+export function ensureParaglide(
+  webRoot = DEFAULT_WEB_ROOT,
+  { force = false, lockTimeoutMs = 60_000, staleLockMs = 60_000, pollMs = 25, runCompiler = undefined } = {},
+) {
+  const resolvedRoot = resolve(webRoot)
+  const stamp = computeParaglideStamp(resolvedRoot)
+  if (!force && isParaglideFresh(resolvedRoot, stamp)) {
+    return { compiled: false, stamp }
+  }
+
+  const cacheRoot = join(resolvedRoot, ".cache")
+  mkdirSync(cacheRoot, { recursive: true })
+  const lockPath = join(cacheRoot, "paraglide.lock")
+  const targetDir = join(cacheRoot, "paraglide")
+  const token = acquireLock(lockPath, { lockTimeoutMs, staleLockMs, pollMs })
+  const tmpDir = join(cacheRoot, `.paraglide-tmp-${process.pid}-${randomBytes(4).toString("hex")}`)
+
+  try {
+    if (!force && isParaglideFresh(resolvedRoot, stamp)) {
+      return { compiled: false, stamp }
+    }
+    mkdirSync(tmpDir, { recursive: true })
+    if (runCompiler) {
+      runCompiler({ webRoot: resolvedRoot, outDir: tmpDir, args: [...COMPILER_ARGS, "--outdir", tmpDir] })
+    } else {
+      const cliBin = resolveParaglideCli(resolvedRoot)
+      const result = spawnSync(process.execPath, [cliBin, ...COMPILER_ARGS, "--outdir", tmpDir], {
+        cwd: resolvedRoot,
+        stdio: "pipe",
+        encoding: "utf8",
+      })
+      if (result.error) throw result.error
+      if (result.status !== 0) {
+        const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim()
+        throw new Error(`Paraglide compile failed (exit ${result.status ?? "null"})${output ? `:\n${output}` : ""}`)
+      }
+    }
+    writeFileSync(join(tmpDir, ".stamp"), `${stamp}\n`, "utf8")
+    atomicSwapDirectory(tmpDir, targetDir)
+    return { compiled: true, stamp }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true })
+    releaseLock(lockPath, token)
+  }
+}
+
+const scriptPath = fileURLToPath(import.meta.url)
+if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
+  const force = process.argv.includes("--force")
+  const result = ensureParaglide(DEFAULT_WEB_ROOT, { force })
+  if (process.argv.includes("--verbose")) {
+    console.log(`[paraglide] ${result.compiled ? "compiled" : "fresh"} (${result.stamp.slice(0, 12)})`)
+  }
+}

@@ -601,6 +601,23 @@ describe("Tailwind v4 @source coverage contract", () => {
         source,
         `${filename} must exclude src/web/src/**/*.json from Tailwind scanning`,
       ).toContain('@source not "../**/*.json";')
+      expect(
+        source,
+        `${filename} must exclude src/web/messages from Tailwind scanning`,
+      ).toContain('@source not "../../messages";')
+      expect(
+        source,
+        `${filename} must exclude src/web/.cache (Paraglide generated output) from Tailwind scanning`,
+      ).toContain('@source not "../../.cache";')
+    }
+    for (const [label, cssPath] of [
+      ["tools-utilities.css", path.join(appDir, "tools/tools-utilities.css")],
+      ["blog-utilities.css", path.join(blogAppDir, "blog/blog-utilities.css")],
+    ] as const) {
+      expect(
+        readFileSync(cssPath, "utf8"),
+        `${label} must use source(none) so messages/ and .cache/ are never scanned`,
+      ).toContain("source(none)")
     }
 
     const publicCss = readFileSync(path.join(appDir, "public-utilities.css"), "utf8")

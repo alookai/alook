@@ -216,6 +216,18 @@ describe("local canonical checks", () => {
         ["pnpm", "--dir", "src/web", "exec", "oxlint", "--type-aware", "--threads=2", "--deny-warnings", "--no-error-on-unmatched-pattern", "-c", ".oxlintrc.json", "src/components/sample.tsx"],
         ["pnpm", "--dir", "src/web", "exec", "eslint", "--max-warnings=0", "--no-warn-ignored", "src/components/sample.tsx"],
       ])
+      mkdirSync(join(fixture.root, "src/web/messages"), { recursive: true })
+      writeFileSync(join(fixture.root, "src/web/messages/en.json"), "{}\n")
+      const preparedRoots: string[] = []
+      runLocalChecks(null, {
+        root: fixture.root,
+        fast: true,
+        changes: [{ status: "M", path: webFile }],
+        prepareParaglide: (dir: string) => { preparedRoots.push(dir) },
+        execute: () => ({ status: 0 }),
+      })
+      expect(preparedRoots).toEqual([resolve(fixture.root, "src/web")])
+      rmSync(join(fixture.root, "src/web/messages"), { recursive: true, force: true })
       rmSync(join(fixture.root, webFile), { force: true })
       rmSync(join(fixture.root, "src/web/.oxlintrc.json"), { force: true })
       rmSync(join(fixture.root, "src/web/eslint.config.mjs"), { force: true })

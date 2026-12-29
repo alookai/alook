@@ -24,6 +24,7 @@ src/test/e2e-ui/.auth/
 .wrangler/state.e2e-backup/
 
 # next.js
+/.cache/
 /.next/
 /blog/.next/
 /blog/out/

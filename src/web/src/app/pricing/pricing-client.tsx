@@ -3,6 +3,7 @@
 /* eslint-disable @next/next/no-location-assign-relative-destination -- Product entrances require a new document to unload public tracking. */
 
 import { lazy, Suspense, useEffect, useRef, type ReactNode, type RefObject } from "react"
+import * as m from "#paraglide/messages"
 import { useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import type { PublicPricing, BillingOffer } from "@alook/shared/billing"
@@ -27,7 +28,7 @@ function SelectedPlanMessage({ offer, fallback }: {
 }) {
   const search = useSearchParams()
   const selected = offer(search.get("plan") ?? "")
-  const text = selected ? `${selected.plan.displayName} selected. Choose it below to continue.` : fallback
+  const text = selected ? m.pricing_status_selected_plan({ planName: selected.plan.displayName }) : fallback
   return <span>{text}</span>
 }
 
@@ -65,17 +66,19 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     trackPricingView({ auth_state: signedIn ? "signed_in" : "guest", current_plan: currentPlan })
   }, [catalog.data, currentPlan, sessionError, sessionPending, signedIn, summary, viewTrackedRef])
   const label = (plan: string) => {
-    if (billing.isBusy) return "Opening…"
+    if (billing.isBusy) return m.pricing_action_opening()
     if (plan === "free") {
-      if (signedIn && summary?.subscription && !summary.isFounder) return "Manage cancellation"
-      return signedIn && !sessionPending ? "Open Alook" : "Start free"
+      if (signedIn && summary?.subscription && !summary.isFounder) return m.pricing_action_manage_cancellation()
+      return signedIn && !sessionPending ? m.common_open_alook() : m.pricing_action_start_free()
     }
-    if (summary?.subscription?.scheduledChange?.plan.id === plan) return "Scheduled"
-    if (!summary?.isFounder && summary?.plan.id === plan) return "Current plan"
+    if (summary?.subscription?.scheduledChange?.plan.id === plan) return m.pricing_action_scheduled()
+    if (!summary?.isFounder && summary?.plan.id === plan) return m.pricing_action_current_plan()
     const item = offer(plan)
-    if (item) return `Choose ${item.plan.displayName}`
-    if (busy) return plan === "studio" ? "Choose Studio" : plan === "house" ? "Choose House" : "Choose plan"
-    return "Unavailable"
+    if (item) return m.pricing_action_choose_plan_named({ planName: item.plan.displayName })
+    if (busy) {
+      return plan === "studio" ? m.pricing_action_choose_studio() : m.pricing_action_choose_house()
+    }
+    return m.pricing_action_unavailable()
   }
   const choose = (plan: string) => {
     if (disabled(plan)) return
@@ -109,12 +112,12 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     if (summary?.isFounder) { setFounderOffer(item); return }
     void (summary?.subscription ? billing.portal(item.priceId) : billing.checkout(item.priceId, false, "pricing_page"))
   }
-  const fallbackMessage = summary ? `Your current plan: ${summary.plan.displayName}.` : ""
+  const fallbackMessage = summary ? m.pricing_status_current_plan({ planName: summary.plan.displayName }) : ""
   const message = summary?.isFounder
-    ? <span>{`Your Founder plan includes permanent ${summary.plan.displayName} access.`}</span>
+    ? <span>{m.pricing_status_founder_plan({ planName: summary.plan.displayName })}</span>
     : <Suspense fallback={<span>{fallbackMessage}</span>}><SelectedPlanMessage offer={offer} fallback={fallbackMessage} /></Suspense>
-  const error = sessionError ? "Couldn't check your sign-in status. Reload this page to try again."
-    : unavailable ? "Couldn't load plans. Try again before choosing a plan."
+  const error = sessionError ? m.pricing_error_session_failed()
+    : unavailable ? m.pricing_error_load_failed()
     : billing.actionError
   const retry = () => {
     if (sessionError) { window.location.reload(); return }
