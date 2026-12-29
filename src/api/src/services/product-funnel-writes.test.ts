@@ -475,7 +475,7 @@ describe("product funnel cross-layer, rollout-skew, and hot-path guarantees", ()
       )
       expect(cbRes.status).toBe(302)
       expect(cbRes.headers.getSetCookie()).toContain(
-        "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+        "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
       )
 
       const afterCallback = sqlite.prepare(

@@ -4,10 +4,54 @@ export const ATTRIBUTION_SIGNUP_METHODS = ["email", "google", "github", "apple",
 export const ATTRIBUTION_CONVERSATION_TYPES = ["dm", "channel", "thread"] as const;
 
 export const FIRST_TOUCH_COOKIE = "alook_ft";
+export const HOST_FIRST_TOUCH_COOKIE = "__Host-alook_ft";
+export const ANALYTICS_CONSENT_COOKIE = "alook_analytics_consent";
+const ANALYTICS_CONSENT_VERSION = "v1";
 const FIRST_TOUCH_TTL_SECONDS = 90 * 24 * 60 * 60;
 const FIRST_TOUCH_TTL_MS = FIRST_TOUCH_TTL_SECONDS * 1000;
 const FIRST_TOUCH_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const FIRST_TOUCH_COOKIE_MAX_LENGTH = 2048;
+
+export type AnalyticsConsentDecision = "granted" | "denied";
+
+export function firstTouchCookieName(secure: boolean): string {
+  return secure ? HOST_FIRST_TOUCH_COOKIE : FIRST_TOUCH_COOKIE;
+}
+
+export function analyticsConsentCookieValue(decision: AnalyticsConsentDecision): string {
+  return `${ANALYTICS_CONSENT_VERSION}.${decision}`;
+}
+
+export function parseAnalyticsConsentCookie(
+  value: string | null | undefined,
+): AnalyticsConsentDecision | null {
+  if (value === `${ANALYTICS_CONSENT_VERSION}.granted`) return "granted";
+  if (value === `${ANALYTICS_CONSENT_VERSION}.denied`) return "denied";
+  return null;
+}
+
+export function readAnalyticsConsentCookie(
+  cookieHeader: string,
+): AnalyticsConsentDecision | null {
+  let granted = false;
+  let malformed = false;
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== ANALYTICS_CONSENT_COOKIE) continue;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      malformed = true;
+      continue;
+    }
+    const decision = parseAnalyticsConsentCookie(decoded);
+    if (decision === "denied") return "denied";
+    if (decision === "granted") granted = true;
+    else malformed = true;
+  }
+  return granted && !malformed ? "granted" : null;
+}
 
 export type FirstTouchRecord = {
   firstLandingPage: string;
@@ -121,20 +165,34 @@ export function parseFirstTouchRecord(raw: string, nowMs = Date.now()): FirstTou
   };
 }
 
+export function hasCookieName(cookieHeader: string, name: string): boolean {
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator >= 0 && part.slice(0, separator).trim() === name) return true;
+  }
+  return false;
+}
+
 export function extractRawCookieValue(cookieHeader: string, name: string): string | null {
+  let match: string | null = null;
   for (const part of cookieHeader.split(";")) {
     const separator = part.indexOf("=");
     if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
-    return part.slice(separator + 1).trim();
+    if (match !== null) return null;
+    match = part.slice(separator + 1).trim();
   }
-  return null;
+  return match;
 }
 
 export function parseFirstTouchCookie(
   rawCookieValue: string | null | undefined,
   nowMs = Date.now(),
 ): FirstTouchRecord | null {
-  if (!rawCookieValue || rawCookieValue.length > FIRST_TOUCH_COOKIE_MAX_LENGTH || hasControlChar(rawCookieValue)) {
+  if (
+    !rawCookieValue
+    || rawCookieValue.length > FIRST_TOUCH_COOKIE_MAX_LENGTH
+    || hasControlChar(rawCookieValue)
+  ) {
     return null;
   }
   let decoded: string;
@@ -144,6 +202,17 @@ export function parseFirstTouchCookie(
     return null;
   }
   return parseFirstTouchRecord(decoded, nowMs);
+}
+
+export function readFirstTouchCookie(
+  cookieHeader: string,
+  secure: boolean,
+  nowMs = Date.now(),
+): FirstTouchRecord | null {
+  return parseFirstTouchCookie(
+    extractRawCookieValue(cookieHeader, firstTouchCookieName(secure)),
+    nowMs,
+  );
 }
 
 export function formatFirstTouchSetCookie(
@@ -160,11 +229,12 @@ export function formatFirstTouchSetCookie(
   );
   const maxAge = Math.max(1, Math.min(FIRST_TOUCH_TTL_SECONDS, remainingSec));
   const suffix = `Path=/; Max-Age=${maxAge}; SameSite=Lax${secure ? "; Secure" : ""}`;
-  return `${FIRST_TOUCH_COOKIE}=${encoded}; ${suffix}`;
+  return `${firstTouchCookieName(secure)}=${encoded}; ${suffix}`;
 }
 
 export function formatFirstTouchClearSetCookie(secure: boolean): string {
-  return `${FIRST_TOUCH_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure ? "; Secure" : ""}`;
+  const suffix = `Path=/; Max-Age=0; SameSite=Lax${secure ? "; Secure" : ""}`;
+  return `${firstTouchCookieName(secure)}=; ${suffix}`;
 }
 
 export {

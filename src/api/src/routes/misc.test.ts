@@ -377,7 +377,7 @@ describe("misc Phase 3 routes (releases, daemon, marketing, privacy, internal)",
     )
     expect(deniedRes.status).toBe(200)
     expect(deniedRes.headers.getSetCookie()).toContain(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
     )
 
     const noInternalHeader = await app.request(

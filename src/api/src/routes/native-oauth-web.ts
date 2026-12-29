@@ -1,8 +1,7 @@
 import type { NativeOauthPlatform, NativeOauthProvider } from "@alook/shared"
 import {
-  FIRST_TOUCH_COOKIE,
-  extractRawCookieValue,
-  parseFirstTouchCookie,
+  readAnalyticsConsentCookie,
+  readFirstTouchCookie,
 } from "@alook/shared/attribution-validation"
 import { createLogger } from "@alook/shared/logger"
 import { queries, type Database } from "@alook/shared/db"
@@ -12,7 +11,6 @@ import apiPkg from "../../package.json"
 import { getAuth, runWithAuthExecutionContext } from "../services/better-auth"
 import { bytesToHex, constantTimeStringEqual } from "../services/bot-webhook-crypto"
 import { getPrimaryDb } from "../services/db"
-import { readAnalyticsConsent } from "../services/misc-domain"
 import {
   expireBrowserAnalyticsCookies,
   isNativeOauthAttemptId,
@@ -102,11 +100,12 @@ async function maybeEnrichNativeSignupFirstTouch(
   db: Database,
   secret: string,
   attempt: { platform: NativeOauthPlatform; provider: NativeOauthProvider },
+  secure: boolean,
 ): Promise<void> {
   try {
     const cookieHeader = request.headers.get("cookie") ?? ""
-    if (readAnalyticsConsent(cookieHeader) === "denied") return
-    const firstTouch = parseFirstTouchCookie(extractRawCookieValue(cookieHeader, FIRST_TOUCH_COOKIE))
+    if (readAnalyticsConsentCookie(cookieHeader) === "denied") return
+    const firstTouch = readFirstTouchCookie(cookieHeader, secure)
     if (!firstTouch) return
 
     const session = await resolveHumanSession(request, {
@@ -123,14 +122,7 @@ async function maybeEnrichNativeSignupFirstTouch(
       clientType: nativeClient,
       signupMethod: attempt.provider,
       appVersion: apiPkg.version,
-      firstLandingPage: firstTouch.firstLandingPage,
-      firstReferrerHost: firstTouch.firstReferrerHost,
-      utmSource: firstTouch.utmSource,
-      utmMedium: firstTouch.utmMedium,
-      utmCampaign: firstTouch.utmCampaign,
-      utmContent: firstTouch.utmContent,
-      utmTerm: firstTouch.utmTerm,
-      firstTouchAt: firstTouch.firstTouchAt,
+      ...firstTouch,
     })
   } catch {
     callbackLog.warn("native OAuth first-touch attribution enrichment skipped")
@@ -252,7 +244,7 @@ export const nativeOauthWebRoutes = new Hono<AppEnv>()
         if (!attached) return nativeOauthErrorPage(410)
 
         if (kind === "signup") {
-          await maybeEnrichNativeSignupFirstTouch(c.req.raw, db, secret, attempt)
+          await maybeEnrichNativeSignupFirstTouch(c.req.raw, db, secret, attempt, secure)
         }
 
         return redirectClearingBindCookie(

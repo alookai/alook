@@ -565,6 +565,7 @@ describe("community misc routes (invites, devices, schedule, channel-ref, share-
 
     for (const dupConsent of [
       "alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted",
+      "alook_analytics_consent=v1.granted; alook_analytics_consent=v1.denied",
       "alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A",
       "alook_analytics_consent=%E0%A4%A; alook_analytics_consent=v1.denied",
     ]) {

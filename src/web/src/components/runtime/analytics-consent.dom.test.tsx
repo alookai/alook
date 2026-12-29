@@ -31,9 +31,10 @@ import { tid } from "@/lib/community/testids"
 import { GOOGLE_ADS_TAG_ID, GOOGLE_ADS_TRACKING_ENABLED } from "@/lib/product-analytics-contract"
 
 function clearCookies() {
+  const secure = window.location.protocol === "https:" ? "; Secure" : ""
   for (const cookie of document.cookie.split(";")) {
     const name = cookie.split("=", 1)[0]?.trim()
-    if (name) document.cookie = `${name}=; Max-Age=0; Path=/`
+    if (name) document.cookie = `${name}=; Max-Age=0; Path=/${secure}`
   }
 }
 

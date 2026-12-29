@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANALYTICS_CONSENT_COOKIE,
   FIRST_TOUCH_COOKIE,
+  HOST_FIRST_TOUCH_COOKIE,
+  analyticsConsentCookieValue,
   extractRawCookieValue,
+  firstTouchCookieName,
   formatFirstTouchClearSetCookie,
   formatFirstTouchSetCookie,
+  hasCookieName,
   isPublicAnalyticsPath,
   normalizePublicLandingPage,
+  parseAnalyticsConsentCookie,
   parseFirstTouchCookie,
   parseFirstTouchRecord,
+  readAnalyticsConsentCookie,
+  readFirstTouchCookie,
   type FirstTouchRecord,
 } from "./attribution-validation";
 
@@ -26,19 +34,24 @@ const validRecord: FirstTouchRecord = {
 };
 
 describe("attribution-validation first-touch cookie helpers", () => {
-  it("formats, extracts, and parses a valid first-touch cookie with Secure toggled by scheme", () => {
+  it("formats, extracts, and parses __Host-alook_ft on HTTPS and alook_ft on HTTP without Domain", () => {
+    expect(firstTouchCookieName(true)).toBe(HOST_FIRST_TOUCH_COOKIE);
+    expect(firstTouchCookieName(false)).toBe(FIRST_TOUCH_COOKIE);
+
     const httpsCookie = formatFirstTouchSetCookie(validRecord, true, NOW_MS);
     expect(httpsCookie).toMatch(
-      /^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax; Secure$/,
+      /^__Host-alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax; Secure$/,
     );
+    expect(httpsCookie).not.toContain("Domain=");
     const httpCookie = formatFirstTouchSetCookie(validRecord, false, NOW_MS);
     expect(httpCookie).toMatch(
       /^alook_ft=[^;]+; Path=\/; Max-Age=7776000; SameSite=Lax$/,
     );
+    expect(httpCookie).not.toContain("Domain=");
 
     const thirtyDaysLater = NOW_MS + 30 * 24 * 60 * 60 * 1000;
     expect(formatFirstTouchSetCookie(validRecord, true, thirtyDaysLater)).toMatch(
-      /^alook_ft=[^;]+; Path=\/; Max-Age=5184000; SameSite=Lax; Secure$/,
+      /^__Host-alook_ft=[^;]+; Path=\/; Max-Age=5184000; SameSite=Lax; Secure$/,
     );
     const expiredMs = NOW_MS + 91 * 24 * 60 * 60 * 1000;
     expect(formatFirstTouchSetCookie(validRecord, true, expiredMs)).toBeNull();
@@ -48,13 +61,18 @@ describe("attribution-validation first-touch cookie helpers", () => {
     };
     expect(formatFirstTouchSetCookie(futureRecord, true, NOW_MS)).toBeNull();
 
-    const cookiePair = httpsCookie!.split(";", 1)[0]!;
-    const raw = extractRawCookieValue(`foo=1; ${cookiePair}; bar=2`, FIRST_TOUCH_COOKIE);
+    const httpsPair = httpsCookie!.split(";", 1)[0]!;
+    const httpPair = httpCookie!.split(";", 1)[0]!;
+    const raw = extractRawCookieValue(`foo=1; ${httpsPair}; bar=2`, HOST_FIRST_TOUCH_COOKIE);
     expect(raw).toBeTruthy();
     expect(parseFirstTouchCookie(raw, NOW_MS)).toEqual(validRecord);
-    expect(extractRawCookieValue("foo=1; bar=2", FIRST_TOUCH_COOKIE)).toBeNull();
+    expect(readFirstTouchCookie(`foo=1; ${httpsPair}; bar=2`, true, NOW_MS)).toEqual(validRecord);
+    expect(readFirstTouchCookie(`foo=1; ${httpPair}; bar=2`, true, NOW_MS)).toBeNull();
+    expect(readFirstTouchCookie(`foo=1; ${httpPair}; bar=2`, false, NOW_MS)).toEqual(validRecord);
+    expect(readFirstTouchCookie(`foo=1; ${httpsPair}; bar=2`, false, NOW_MS)).toBeNull();
+    expect(extractRawCookieValue("foo=1; bar=2", HOST_FIRST_TOUCH_COOKIE)).toBeNull();
     expect(formatFirstTouchClearSetCookie(true)).toBe(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
     );
     expect(formatFirstTouchClearSetCookie(false)).toBe(
       "alook_ft=; Path=/; Max-Age=0; SameSite=Lax",
@@ -159,7 +177,7 @@ describe("attribution-validation first-touch cookie helpers", () => {
     ).toBeNull();
   });
 
-  it("resists __proto__ pollution and handles extractRawCookieValue edge cases", () => {
+  it("resists __proto__ pollution and fails closed on duplicate cookie tossing", () => {
     const protoPayload =
       `{"__proto__":{"utmSource":"evil"},"firstLandingPage":"/pricing","firstTouchAt":"${NOW_ISO}"}`;
     const parsed = parseFirstTouchRecord(protoPayload, NOW_MS);
@@ -175,13 +193,39 @@ describe("attribution-validation first-touch cookie helpers", () => {
     });
     expect(({} as Record<string, unknown>).utmSource).toBeUndefined();
 
-    expect(extractRawCookieValue("alook_ft=first; alook_ft=second", FIRST_TOUCH_COOKIE)).toBe("first");
-    const validRaw = formatFirstTouchSetCookie(validRecord, true, NOW_MS)!.split(";", 1)[0]!.slice(9);
-    const emptyFirst = extractRawCookieValue(`alook_ft=; alook_ft=${validRaw}`, FIRST_TOUCH_COOKIE);
-    expect(emptyFirst).toBe("");
-    expect(parseFirstTouchCookie(emptyFirst, NOW_MS)).toBeNull();
+    const httpsPair = formatFirstTouchSetCookie(validRecord, true, NOW_MS)!.split(";", 1)[0]!;
+    const httpPair = formatFirstTouchSetCookie(validRecord, false, NOW_MS)!.split(";", 1)[0]!;
+    expect(extractRawCookieValue("alook_ft=first; alook_ft=second", FIRST_TOUCH_COOKIE)).toBeNull();
+    expect(extractRawCookieValue(`alook_ft=; ${httpPair}`, FIRST_TOUCH_COOKIE)).toBeNull();
+    expect(readFirstTouchCookie(`${httpsPair}; ${httpsPair}`, true, NOW_MS)).toBeNull();
+    expect(readFirstTouchCookie(`${httpPair}; ${httpPair}`, false, NOW_MS)).toBeNull();
+    expect(hasCookieName(`${httpsPair}; ${httpsPair}`, HOST_FIRST_TOUCH_COOKIE)).toBe(true);
+    expect(hasCookieName("ALOOK_FT=upper", FIRST_TOUCH_COOKIE)).toBe(false);
     expect(extractRawCookieValue("ALOOK_FT=upper", FIRST_TOUCH_COOKIE)).toBeNull();
     expect(extractRawCookieValue("  alook_ft =  val  ; other=1", FIRST_TOUCH_COOKIE)).toBe("val");
     expect(extractRawCookieValue("alook_ft=a=b=c; other=1", FIRST_TOUCH_COOKIE)).toBe("a=b=c");
+  });
+
+  it("reads analytics consent cookies fail-closed across duplicate, malformed, denied, and granted values", () => {
+    expect(analyticsConsentCookieValue("granted")).toBe("v1.granted");
+    expect(analyticsConsentCookieValue("denied")).toBe("v1.denied");
+    expect(parseAnalyticsConsentCookie("v1.granted")).toBe("granted");
+    expect(parseAnalyticsConsentCookie("v1.denied")).toBe("denied");
+    expect(parseAnalyticsConsentCookie("v0.granted")).toBeNull();
+    expect(parseAnalyticsConsentCookie(null)).toBeNull();
+
+    const c = ANALYTICS_CONSENT_COOKIE;
+    expect(readAnalyticsConsentCookie("")).toBeNull();
+    expect(readAnalyticsConsentCookie(`other=1; ${c}=v1.granted`)).toBe("granted");
+    expect(readAnalyticsConsentCookie(`${c}=v1.granted; ${c}=v1.granted`)).toBe("granted");
+    expect(readAnalyticsConsentCookie(`${c}=v1.denied`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=v1.denied; ${c}=v1.granted`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=v1.granted; ${c}=v1.denied`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=v1.denied; ${c}=%E0%A4%A`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=%E0%A4%A; ${c}=v1.denied`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=v1.denied; ${c}=v1.invalid`)).toBe("denied");
+    expect(readAnalyticsConsentCookie(`${c}=%E0%A4%A`)).toBeNull();
+    expect(readAnalyticsConsentCookie(`${c}=v1.granted; ${c}=%E0%A4%A`)).toBeNull();
+    expect(readAnalyticsConsentCookie(`${c}=v1.granted; ${c}=v1.invalid`)).toBeNull();
   });
 });

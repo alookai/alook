@@ -1,9 +1,9 @@
 import {
-  FIRST_TOUCH_COOKIE,
   extractExternalReferrerHost,
-  extractRawCookieValue,
+  firstTouchCookieName,
   formatFirstTouchClearSetCookie,
   formatFirstTouchSetCookie,
+  hasCookieName,
   normalizePublicLandingPage,
   parseFirstTouchRecord,
   sanitizeUtmValue,
@@ -30,18 +30,29 @@ export function clearFirstTouchAttribution(): void {
   try { safeStorage()?.removeItem(FIRST_TOUCH_ATTRIBUTION_KEY) } catch {}
   try {
     if (typeof document === "undefined") return
-    if (extractRawCookieValue(document.cookie ?? "", FIRST_TOUCH_COOKIE) === null) return
-    document.cookie = formatFirstTouchClearSetCookie(isSecureCookieContext())
+    const secure = isSecureCookieContext()
+    if (!hasCookieName(document.cookie ?? "", firstTouchCookieName(secure))) return
+    document.cookie = formatFirstTouchClearSetCookie(secure)
   } catch {}
 }
 
-export function readFirstTouchAttribution(): FirstTouchRecord | null {
+function readStoredFirstTouch(): { record: FirstTouchRecord; cookieMirrored: boolean } | null {
   const raw = safeStorage()?.getItem(FIRST_TOUCH_ATTRIBUTION_KEY)
   if (!raw) return null
-  const parsed = parseFirstTouchRecord(raw)
-  if (parsed) return parsed
-  clearFirstTouchAttribution()
-  return null
+  const record = parseFirstTouchRecord(raw)
+  if (!record) {
+    clearFirstTouchAttribution()
+    return null
+  }
+  const parsed = JSON.parse(raw) as Record<string, unknown>
+  return {
+    record,
+    cookieMirrored: Object.hasOwn(parsed, "cookieMirrored") && parsed.cookieMirrored === true,
+  }
+}
+
+export function readFirstTouchAttribution(): FirstTouchRecord | null {
+  return readStoredFirstTouch()?.record ?? null
 }
 
 export function recordFirstTouchAttribution(input: {
@@ -52,15 +63,23 @@ export function recordFirstTouchAttribution(input: {
   const storage = safeStorage()
   if (!storage) return
   const isInvite = input.pathname === "/c/invite" || input.pathname.startsWith("/c/invite/")
-  const existing = readFirstTouchAttribution()
+  const existing = readStoredFirstTouch()
   if (existing) {
-    if (!input.isPublicPath && !isInvite && input.pathname !== "/sign-in") return
+    if (
+      existing.cookieMirrored
+      || (!input.isPublicPath && !isInvite && input.pathname !== "/sign-in")
+    ) {
+      return
+    }
+    if (typeof document === "undefined") return
+    const secure = isSecureCookieContext(input.origin)
     try {
-      if (
-        typeof document === "undefined"
-        || extractRawCookieValue(document.cookie ?? "", FIRST_TOUCH_COOKIE) !== null
-      ) return
-      const cookie = formatFirstTouchSetCookie(existing, isSecureCookieContext(input.origin))
+      storage.setItem(
+        FIRST_TOUCH_ATTRIBUTION_KEY,
+        JSON.stringify({ ...existing.record, cookieMirrored: true }),
+      )
+      if (hasCookieName(document.cookie ?? "", firstTouchCookieName(secure))) return
+      const cookie = formatFirstTouchSetCookie(existing.record, secure)
       if (cookie) document.cookie = cookie
     } catch {}
     return
@@ -79,10 +98,19 @@ export function recordFirstTouchAttribution(input: {
     utmTerm: sanitizeUtmValue(input.searchParams?.get("utm_term")),
     firstTouchAt: new Date().toISOString(),
   }
-  try { storage.setItem(FIRST_TOUCH_ATTRIBUTION_KEY, JSON.stringify(record)) } catch {}
+  let mirrored = false
   try {
     const cookie = formatFirstTouchSetCookie(record, isSecureCookieContext(input.origin))
-    if (cookie && typeof document !== "undefined") document.cookie = cookie
+    if (cookie && typeof document !== "undefined") {
+      document.cookie = cookie
+      mirrored = true
+    }
+  } catch {}
+  try {
+    storage.setItem(
+      FIRST_TOUCH_ATTRIBUTION_KEY,
+      JSON.stringify(mirrored ? { ...record, cookieMirrored: true } : record),
+    )
   } catch {}
 }
 

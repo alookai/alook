@@ -116,7 +116,10 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
     }
   })
 
-  async function startNativeOauth(attemptId: string): Promise<{
+  async function startNativeOauth(
+    attemptId: string,
+    baseUrl = "https://alook.ai",
+  ): Promise<{
     bindCookie: string
     urls: { signin: string; signup: string; error: string }
   }> {
@@ -138,9 +141,9 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       platform: "ios",
     })
     const startRes = await app.request(
-      `https://alook.ai/auth/native/start?attempt=${attemptId}`,
+      `${baseUrl}/auth/native/start?attempt=${attemptId}`,
       {},
-      makeEnv(),
+      makeEnv({ BETTER_AUTH_URL: baseUrl }),
     )
     expect(startRes.status).toBe(302)
     const setCookie = startRes.headers.getSetCookie().find((c) => c.startsWith("alook_native_oauth_bind="))
@@ -315,16 +318,17 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       "alook_native_oauth_bind=; Max-Age=0; Path=/auth/native/callback; HttpOnly; SameSite=Lax; Secure",
       "is_new_signup=; Max-Age=0; Path=/; SameSite=Lax; Secure",
       "is_sign_in=; Max-Age=0; Path=/; SameSite=Lax; Secure",
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
+      "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
     ])
   })
 
   it(
-    "enriches first-touch on signup only, guards denied consent and bad cookies, and fails open on DB error",
+    "enriches first-touch on signup only, guards consent/tossed/duplicate cookies, "
+      + "supports HTTP fallback, and fails open on DB error",
     async () => {
     const token = "u".repeat(48)
     const nowIso = new Date().toISOString()
-    const validFtSetCookie = formatFirstTouchSetCookie({
+    const ftRecord = {
       firstLandingPage: "/blog/openclaw",
       firstReferrerHost: "chatgpt.com",
       utmSource: "chatgpt",
@@ -333,12 +337,15 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       utmContent: null,
       utmTerm: null,
       firstTouchAt: nowIso,
-    }, true)!
-    const validFtPair = validFtSetCookie.split(";", 1)[0]!
+    }
+    const validFtPair = formatFirstTouchSetCookie(ftRecord, true)!.split(";", 1)[0]!
+    const httpFtPair = formatFirstTouchSetCookie(ftRecord, false)!.split(";", 1)[0]!
     const sig = createHmac("sha256", "secret-key").update("tok_signup").digest("base64")
     const sessionPair = `__Secure-better-auth.session_token=${encodeURIComponent(`tok_signup.${sig}`)}`
-    const setupCallback = async () => {
-      const started = await startNativeOauth(validAttemptId)
+    const httpSessionPair = `better-auth.session_token=${encodeURIComponent(`tok_signup.${sig}`)}`
+    const clearHttpsFt = "__Host-alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure"
+    const setupCallback = async (baseUrl = "https://alook.ai") => {
+      const started = await startNativeOauth(validAttemptId, baseUrl)
       mocks.getOpenedAttempt.mockResolvedValueOnce({
         id: validAttemptId,
         platform: "macos",
@@ -356,7 +363,7 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       return started
     }
 
-    // 1) signup + valid alook_ft + authenticated session -> writes attribution and clears alook_ft
+    // 1) signup + valid __Host-alook_ft + authenticated session -> writes attribution and clears __Host-alook_ft
     const s1 = await setupCallback()
     mocks.getSessionWithUserByToken.mockResolvedValueOnce(
       makeHumanSession({ userId: "u_desktop_new", email: "new@alook.ai" }),
@@ -371,9 +378,7 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
     expect(signupOk.headers.get("location")).toBe(
       `ai.alook.desktop://auth/native/return?attempt=${validAttemptId}&code=${token}`,
     )
-    expect(signupOk.headers.getSetCookie()).toContain(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-    )
+    expect(signupOk.headers.getSetCookie()).toContain(clearHttpsFt)
     expect(mocks.enrichUserAttribution).toHaveBeenCalledWith(
       { kind: "primary-db" },
       expect.objectContaining({
@@ -390,7 +395,7 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       }),
     )
 
-    // 2) signin -> NEVER writes attribution, still clears alook_ft
+    // 2) signin -> NEVER writes attribution, still clears __Host-alook_ft
     mocks.enrichUserAttribution.mockClear()
     mocks.getSessionWithUserByToken.mockClear()
     const s2 = await setupCallback()
@@ -400,17 +405,17 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
       makeEnv(),
     )
     expect(signinRes.status).toBe(302)
-    expect(signinRes.headers.getSetCookie()).toContain(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-    )
+    expect(signinRes.headers.getSetCookie()).toContain(clearHttpsFt)
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
     expect(mocks.getSessionWithUserByToken).not.toHaveBeenCalled()
 
-    // 3) consent=denied (including duplicate/malformed shadowing cookies) -> skips write, still clears alook_ft
+    // 3) consent=denied (including duplicate/malformed shadowing cookies) -> skips write, still clears __Host-alook_ft
     for (const deniedConsent of [
       "alook_analytics_consent=v1.denied",
       "alook_analytics_consent=v1.denied; alook_analytics_consent=v1.granted",
+      "alook_analytics_consent=v1.granted; alook_analytics_consent=v1.denied",
       "alook_analytics_consent=v1.denied; alook_analytics_consent=%E0%A4%A",
+      "alook_analytics_consent=%E0%A4%A; alook_analytics_consent=v1.denied",
     ]) {
       const s3 = await setupCallback()
       const deniedRes = await app.request(
@@ -423,19 +428,21 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
         makeEnv(),
       )
       expect(deniedRes.status).toBe(302)
-      expect(deniedRes.headers.getSetCookie()).toContain(
-        "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-      )
+      expect(deniedRes.headers.getSetCookie()).toContain(clearHttpsFt)
     }
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
 
-    // 4) malformed, oversized, and invalid-path alook_ft -> ignored safely without failing callback
+    // 4) tossed non-__Host- cookie, duplicate __Host- cookies, and malformed/oversized/invalid-path cookies -> ignored
     const badCookies = [
-      "alook_ft=%E0%A4%A",
-      `alook_ft=${"a".repeat(2060)}`,
-      `alook_ft=${encodeURIComponent(JSON.stringify({ firstLandingPage: "/c/me", firstTouchAt: nowIso }))}`,
-      `alook_ft=${encodeURIComponent(JSON.stringify({ firstLandingPage: "/c/invite/secret", firstTouchAt: nowIso }))}`,
-      "alook_ft=%7Bnot-json",
+      httpFtPair,
+      `${validFtPair}; ${validFtPair}`,
+      "__Host-alook_ft=%E0%A4%A",
+      `__Host-alook_ft=${"a".repeat(2060)}`,
+      `__Host-alook_ft=${encodeURIComponent(JSON.stringify({ firstLandingPage: "/c/me", firstTouchAt: nowIso }))}`,
+      `__Host-alook_ft=${encodeURIComponent(
+        JSON.stringify({ firstLandingPage: "/c/invite/secret", firstTouchAt: nowIso }),
+      )}`,
+      "__Host-alook_ft=%7Bnot-json",
     ]
     for (const badFt of badCookies) {
       const sb = await setupCallback()
@@ -445,13 +452,39 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
         makeEnv(),
       )
       expect(res.status).toBe(302)
-      expect(res.headers.getSetCookie()).toContain(
-        "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-      )
+      expect(res.headers.getSetCookie()).toContain(clearHttpsFt)
     }
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
 
-    // 5) missing session -> skips write cleanly without failing callback
+    // 5) non-HTTPS (http://localhost) fallback reads alook_ft, clears alook_ft, and rejects duplicate alook_ft
+    const localBase = "http://localhost:3000"
+    const sHttp = await setupCallback(localBase)
+    mocks.getSessionWithUserByToken.mockResolvedValueOnce(
+      makeHumanSession({ userId: "u_desktop_http", email: "http@alook.ai" }),
+    )
+    mocks.enrichUserAttribution.mockResolvedValueOnce({ updated: true })
+    const httpOk = await app.request(
+      sHttp.urls.signup,
+      { headers: { Cookie: `${sHttp.bindCookie}; ${httpSessionPair}; ${httpFtPair}` } },
+      makeEnv({ BETTER_AUTH_URL: localBase }),
+    )
+    expect(httpOk.status).toBe(302)
+    expect(httpOk.headers.getSetCookie()).toContain("alook_ft=; Path=/; Max-Age=0; SameSite=Lax")
+    expect(mocks.enrichUserAttribution).toHaveBeenCalledWith(
+      { kind: "primary-db" },
+      expect.objectContaining({ userId: "u_desktop_http", firstLandingPage: "/blog/openclaw" }),
+    )
+    mocks.enrichUserAttribution.mockClear()
+    const sHttpDup = await setupCallback(localBase)
+    const httpDup = await app.request(
+      sHttpDup.urls.signup,
+      { headers: { Cookie: `${sHttpDup.bindCookie}; ${httpSessionPair}; ${httpFtPair}; ${httpFtPair}` } },
+      makeEnv({ BETTER_AUTH_URL: localBase }),
+    )
+    expect(httpDup.status).toBe(302)
+    expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
+
+    // 6) missing session -> skips write cleanly without failing callback
     const s5 = await setupCallback()
     const noSessionRes = await app.request(
       s5.urls.signup,
@@ -461,7 +494,7 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
     expect(noSessionRes.status).toBe(302)
     expect(mocks.enrichUserAttribution).not.toHaveBeenCalled()
 
-    // 6) DB error in enrichUserAttribution -> fails open without breaking callback
+    // 7) DB error in enrichUserAttribution -> fails open without breaking callback
     const s6 = await setupCallback()
     mocks.getSessionWithUserByToken.mockResolvedValueOnce(
       makeHumanSession({ userId: "u_desktop_err", email: "err@alook.ai" }),
@@ -476,8 +509,6 @@ describe("GET /auth/native/start and /auth/native/callback", () => {
     expect(dbErrRes.headers.get("location")).toBe(
       `ai.alook.desktop://auth/native/return?attempt=${validAttemptId}&code=${token}`,
     )
-    expect(dbErrRes.headers.getSetCookie()).toContain(
-      "alook_ft=; Path=/; Max-Age=0; SameSite=Lax; Secure",
-    )
+    expect(dbErrRes.headers.getSetCookie()).toContain(clearHttpsFt)
   })
 })
