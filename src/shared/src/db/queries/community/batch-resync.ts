@@ -427,6 +427,7 @@ export async function getLatestUnreadMessagesForAgents(
 export async function listMarkedBotIdsWithVisibleMarks(
   db: Database,
   entries: ReadonlyArray<{ botId: string; anchorChannelIds: readonly string[] }>,
+  opts?: { actionableOnly?: boolean },
 ): Promise<Set<string>> {
   const plan = createBatchPlan();
   const slots = [];
@@ -435,7 +436,7 @@ export async function listMarkedBotIdsWithVisibleMarks(
     if (uniqueAnchors.length === 0) continue;
     slots.push({
       botId: entry.botId,
-      countSlot: plan.add(buildCountMarksForUserAnchorScopedQuery(db, entry.botId, uniqueAnchors)),
+      countSlot: plan.add(buildCountMarksForUserAnchorScopedQuery(db, entry.botId, uniqueAnchors, opts)),
     });
   }
   const out = new Set<string>();

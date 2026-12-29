@@ -415,15 +415,26 @@ export async function isMessageMarked(
   return rows.length > 0;
 }
 
+function activeMarkPredicates(actionableOnly?: boolean) {
+  return actionableOnly
+    ? [
+        eq(communityMessageMark.following, 1),
+        eq(communityMessageMark.hold, 0),
+        eq(communityMessageMark.blocked, 0),
+      ]
+    : [eq(communityMessageMark.hold, 0)];
+}
+
 /**
  * Cheap prefilter returning the subset of `userIds` that hold at least one
- * active (non-hold) mark row, allowing multi-bot callers (e.g. daemon
- * resync-wakes) to skip scoped `countMarksForUser` joins for bots with zero
- * active marks.
+ * active (non-hold, or strictly actionable when `actionableOnly` is set) mark
+ * row, allowing multi-bot callers (e.g. daemon resync-wakes) to skip scoped
+ * `countMarksForUser` joins for bots with zero matching marks.
  */
 export async function listUserIdsWithAnyMarks(
   db: Database,
   userIds: readonly string[],
+  opts?: { actionableOnly?: boolean },
 ): Promise<Set<string>> {
   const uniqueUserIds = [...new Set(userIds)];
   if (uniqueUserIds.length === 0) return new Set();
@@ -433,7 +444,7 @@ export async function listUserIdsWithAnyMarks(
     .where(
       and(
         inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)),
-        eq(communityMessageMark.hold, 0),
+        ...activeMarkPredicates(opts?.actionableOnly),
       ),
     );
   return new Set(rows.map((row) => row.userId));
@@ -526,6 +537,7 @@ export function buildCountMarksForUserAnchorScopedQuery(
   db: Database,
   userId: string,
   uniqueAnchorIds: readonly string[],
+  opts?: { actionableOnly?: boolean },
 ) {
   return db
     .select({ count: count().as("mark_count") })
@@ -537,7 +549,7 @@ export function buildCountMarksForUserAnchorScopedQuery(
     .where(
       and(
         eq(communityMessageMark.userId, userId),
-        eq(communityMessageMark.hold, 0),
+        ...activeMarkPredicates(opts?.actionableOnly),
         inArray(
           sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           jsonTextSet(db, uniqueAnchorIds),
@@ -559,12 +571,14 @@ export function buildUserMarkAnchorsQuery(db: Database, userId: string) {
 export async function countMarksForUser(
   db: Database,
   userId: string,
-  opts: { visibleChannelIds?: string[]; visibleAnchorChannelIds?: string[] }
+  opts: { visibleChannelIds?: string[]; visibleAnchorChannelIds?: string[]; actionableOnly?: boolean }
 ): Promise<number> {
   if (opts.visibleAnchorChannelIds !== undefined) {
     const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
     if (uniqueAnchorIds.length === 0) return 0;
-    const rows = await buildCountMarksForUserAnchorScopedQuery(db, userId, uniqueAnchorIds);
+    const rows = await buildCountMarksForUserAnchorScopedQuery(db, userId, uniqueAnchorIds, {
+      actionableOnly: opts.actionableOnly,
+    });
     return rows[0]?.count ?? 0;
   }
 
@@ -579,7 +593,7 @@ export async function countMarksForUser(
         .where(
           and(
             eq(communityMessageMark.userId, userId),
-            eq(communityMessageMark.hold, 0),
+            ...activeMarkPredicates(opts.actionableOnly),
             inArray(communityMessageMark.channelId, ids)
           )
         );

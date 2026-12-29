@@ -211,6 +211,8 @@ export interface CreateDaemonOptions {
   onSelfSleep?: () => void;
   /** Injectable self-sleep clock; tests only, defaults to Node timers. */
   selfSleepClock?: DaemonSelfSleepClock;
+  /** Injectable control-channel & recovery clock; tests only, defaults to Date.now. */
+  clockNow?: () => number;
   /** Injectable runtime self-heal overrides; tests only. */
   runtimeSelfHeal?: Pick<RuntimeSelfHealOptions, "refreshPath" | "probeRuntime" | "cooldownMs" | "now">;
   /** Injectable runtime reprobe overrides; tests only. */

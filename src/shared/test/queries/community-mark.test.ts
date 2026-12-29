@@ -14,6 +14,7 @@ import { user } from "../../src/db/schema"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as marks from "../../src/db/queries/community/mark"
+import { listMarkedBotIdsWithVisibleMarks } from "../../src/db/queries/community/batch-resync"
 import { listAccessVisibleAnchorScopeForUser } from "../../src/db/queries/community/agent-inbox"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -236,6 +237,80 @@ describe("durable mark notes", () => {
     await expect(marks.countMarksForUser(db, "owner", { visibleAnchorChannelIds: ["channel"] })).resolves.toBe(0)
     await expect(marks.countMarksForUser(db, "owner", { visibleChannelIds: ["channel", "hidden"] })).resolves.toBe(1)
     await expect(marks.listMarksForUser(db, "other", { visibleChannelIds: ["channel"] })).resolves.toHaveLength(1)
+  })
+
+  it("filters actionableOnly resync-wakes queries strictly to hold=0, blocked=0, following=1 without altering non-resync callers", async () => {
+    sqlite.exec(`
+      INSERT INTO user (id, name, email, discriminator) VALUES
+        ('bot_running', 'BotRunning', 'br@example.test', '0011'),
+        ('bot_hold', 'BotHold', 'bh@example.test', '0012'),
+        ('bot_blocked', 'BotBlocked', 'bb@example.test', '0013'),
+        ('bot_unfollowed', 'BotUnfollowed', 'bu@example.test', '0014');
+    `)
+    await marks.markMessage(db, {
+      userId: "bot_running",
+      channelId: "channel",
+      messageId: "message",
+      following: true,
+      blocked: false,
+      hold: false,
+    })
+    await marks.markMessage(db, {
+      userId: "bot_hold",
+      channelId: "channel",
+      messageId: "message",
+      following: false,
+      blocked: false,
+      hold: true,
+    })
+    await marks.markMessage(db, {
+      userId: "bot_blocked",
+      channelId: "channel",
+      messageId: "message",
+      following: true,
+      blocked: true,
+      blockedBy: ["owner"],
+      hold: false,
+    })
+    await marks.markMessage(db, {
+      userId: "bot_unfollowed",
+      channelId: "channel",
+      messageId: "message",
+      following: false,
+      blocked: false,
+      hold: false,
+    })
+
+    const allBots = ["bot_running", "bot_hold", "bot_blocked", "bot_unfollowed"]
+    await expect(marks.listUserIdsWithAnyMarks(db, allBots, { actionableOnly: true }))
+      .resolves.toEqual(new Set(["bot_running"]))
+    await expect(marks.listUserIdsWithAnyMarks(db, allBots))
+      .resolves.toEqual(new Set(["bot_running", "bot_blocked", "bot_unfollowed"]))
+
+    const actionableAnchorOpts = { visibleAnchorChannelIds: ["channel"], actionableOnly: true }
+    const actionableChannelOpts = { visibleChannelIds: ["channel"], actionableOnly: true }
+    await expect(marks.countMarksForUser(db, "bot_running", actionableAnchorOpts)).resolves.toBe(1)
+    await expect(marks.countMarksForUser(db, "bot_hold", actionableAnchorOpts)).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "bot_blocked", actionableAnchorOpts)).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "bot_unfollowed", actionableAnchorOpts)).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "bot_running", actionableChannelOpts)).resolves.toBe(1)
+    await expect(marks.countMarksForUser(db, "bot_blocked", actionableChannelOpts)).resolves.toBe(0)
+    await expect(marks.countMarksForUser(db, "bot_unfollowed", actionableChannelOpts)).resolves.toBe(0)
+
+    await expect(
+      listMarkedBotIdsWithVisibleMarks(
+        db,
+        allBots.map((botId) => ({ botId, anchorChannelIds: ["channel"] })),
+        { actionableOnly: true },
+      ),
+    ).resolves.toEqual(new Set(["bot_running"]))
+
+    // Non-resync callers (listMarksForUser & buildUserMarkAnchorsQuery) still see blocked/unfollowed marks.
+    const visibleChannelOpts = { visibleChannelIds: ["channel"] }
+    await expect(marks.listMarksForUser(db, "bot_blocked", visibleChannelOpts)).resolves.toHaveLength(1)
+    await expect(marks.listMarksForUser(db, "bot_unfollowed", visibleChannelOpts)).resolves.toHaveLength(1)
+    await expect(marks.buildUserMarkAnchorsQuery(db, "bot_blocked")).resolves.toEqual([{ anchorId: "channel" }])
+    await expect(marks.buildUserMarkAnchorsQuery(db, "bot_unfollowed")).resolves.toEqual([{ anchorId: "channel" }])
   })
 
   it("lists notes from current rows and excludes invisible channels in the query", async () => {

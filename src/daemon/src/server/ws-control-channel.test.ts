@@ -1011,6 +1011,123 @@ describe("WsControlChannel — logging", () => {
     expect(ws.terminated).toBe(true);
   });
 
+  it("refreshes pongDeadline on inbound message frames, sends JSON ping, handles JSON pong silently, and defaults timeout to 45s", async () => {
+    vi.useFakeTimers();
+    const logger = stubLogger();
+    const commands: unknown[] = [];
+    const { ch, sockets } = makeChannel({ logger });
+    ch.onResync(EMPTY_RESYNC);
+    ch.onCommand((cmd) => { commands.push(cmd); });
+    try {
+      ch.connect();
+      const ws = sockets[0]!;
+      ws.emit("open");
+
+      // Advance past old 30s threshold with zero pongs: still alive under 45s default timeout,
+      // and sends both RFC 6455 ping and JSON app-level {"type":"ping"}.
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(ws.terminated).toBe(false);
+      expect(ws.frames().some((frame) => frame.type === "ping")).toBe(true);
+
+      // Inbound JSON {"type":"pong"} refreshes deadline and never warns or dispatches to command listeners.
+      emitJson(ws, { type: "pong" });
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(ws.terminated).toBe(false);
+
+      // RFC 6455 pong frame also refreshes deadline.
+      ws.emit("pong");
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(ws.terminated).toBe(false);
+
+      // Any inbound message frame (e.g. machine:heartbeat) also refreshes pongDeadline.
+      emitJson(ws, { type: "machine:heartbeat", nonce: "hb_live" });
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(ws.terminated).toBe(false);
+      expect(commands).toEqual([]);
+      expect(logger.calls.warn.some(([m]) => m === "dropped malformed HostCommand frame")).toBe(false);
+
+      // Silence past 45s terminates the dead socket on the next heartbeat tick.
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(ws.terminated).toBe(true);
+    } finally {
+      ch.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("grants one probe grace window after a macOS timer-coalescing wall-clock jump, then terminates if still dead", async () => {
+    vi.useFakeTimers();
+    let now = 1_000;
+    const { ch, sockets } = makeChannel({
+      now: () => now,
+      heartbeat: { pingIntervalMs: 15_000, pongTimeoutMs: 45_000 },
+    });
+    ch.onResync(EMPTY_RESYNC);
+    try {
+      ch.connect();
+      const ws = sockets[0]!;
+      ws.emit("open");
+
+      // Simulate macOS sleep / timer-coalescing jump of 90s past the 45s deadline.
+      now += 90_000;
+      const pingsBefore = ws.frames().filter((f) => f.type === "ping").length;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(ws.terminated).toBe(false);
+      expect(ws.frames().filter((f) => f.type === "ping").length).toBeGreaterThan(pingsBefore);
+
+      // Live socket replies with {"type":"pong"} -> clears jump grace and stays alive.
+      emitJson(ws, { type: "pong" });
+      now += 15_000;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(ws.terminated).toBe(false);
+
+      // Second sleep jump where the socket actually died: grants 1 grace window, then kills after grace expires.
+      now += 90_000;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(ws.terminated).toBe(false);
+      now += 90_000;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(ws.terminated).toBe(true);
+    } finally {
+      ch.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports isInitialConnect and disconnectedDurationMs accurately to onOpen hooks", async () => {
+    vi.useFakeTimers();
+    let now = 10_000;
+    const opens: Array<{ isInitialConnect: boolean; disconnectedDurationMs: number }> = [];
+    const { ch, sockets } = makeChannel({
+      now: () => now,
+      reconnect: { baseMs: 100, maxMs: 100 },
+    });
+    ch.onResync(EMPTY_RESYNC);
+    ch.onOpen((info) => opens.push(info));
+    try {
+      ch.connect();
+      sockets[0]!.emit("open");
+      expect(opens).toEqual([{ isInitialConnect: true, disconnectedDurationMs: 0 }]);
+
+      // Brief 5s disconnect -> isInitialConnect: false, disconnectedDurationMs: 5_000
+      sockets[0]!.emit("close");
+      now += 5_000;
+      await vi.advanceTimersByTimeAsync(100);
+      sockets[1]!.emit("open");
+      expect(opens.at(-1)).toEqual({ isInitialConnect: false, disconnectedDurationMs: 5_000 });
+
+      // Prolonged 3m disconnect -> isInitialConnect: false, disconnectedDurationMs: 180_000
+      sockets[1]!.emit("close");
+      now += 180_000;
+      await vi.advanceTimersByTimeAsync(100);
+      sockets[2]!.emit("open");
+      expect(opens.at(-1)).toEqual({ isInitialConnect: false, disconnectedDurationMs: 180_000 });
+    } finally {
+      ch.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("threads optional machine_deleted reason and deletedBotIds on AUTH_REJECTED", () => {
     const seen: unknown[] = [];
     const { ch, ws } = openChannel({ onAuthRejected: (info) => { seen.push(info); } });

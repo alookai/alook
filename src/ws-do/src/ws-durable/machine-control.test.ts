@@ -241,6 +241,12 @@ describe("WebSocketDurableObject", () => {
         expect(mockHashCredential).toHaveBeenCalledWith("cmk_secret")
         expect(mockFindCredentialByHash).toHaveBeenCalledWith({}, "hash:cmk_secret")
         expect(ctx.acceptWebSocket).toHaveBeenCalledTimes(1)
+        expect(ctx.setWebSocketAutoResponse).toHaveBeenCalledWith(
+          expect.objectContaining({
+            request: '{"type":"ping"}',
+            response: '{"type":"pong"}',
+          }),
+        )
         const server = (ctx.acceptWebSocket as ReturnType<typeof vi.fn>).mock.calls[0]![0]
         expect(server.serializeAttachment).toHaveBeenCalledWith({
           type: "community-machine",
@@ -738,7 +744,12 @@ describe("on-demand model discovery dispatch", () => {
     })
     store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
 
-    // 1. Bot is disabled: agent_activity(idle) caches isActive: false for 30s.
+    // 1. Mixed-version N↔N+1 safety: if JSON app ping reaches webSocketMessage (e.g. older ws-do before auto-response),
+    //    it is parsed as JSON and ignored without closing the machine socket.
+    await durable.webSocketMessage(socket as never, '{"type":"ping"}')
+    expect(socket.close).not.toHaveBeenCalled()
+
+    // 2. Bot is disabled: agent_activity(idle) caches isActive: false for 30s.
     mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "codex-cli", isActive: false } as never)
     mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
     await durable.webSocketMessage(
