@@ -8,7 +8,8 @@ import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getQualifiedConversationScope } from "@/lib/community/navigation/conversation-entry"
-import { cancelAnalyticsTimer, finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
 import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isChannelMetadataTokenCurrent, conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -173,6 +174,7 @@ export function MessageContextSheet(props: React.ComponentProps<typeof MessageCo
   const ws = useSelector(runtime.ws, state => state)
   const lifecycle = useSelector(runtime.lifecycle, state => state)
   const denied = runtime.ws.actions.isChannelAccessRevoked(props.channelId, props.serverId)
+  useAnalyticsOpenTimer("anchor.jump", props.open, props.open)
   if (!props.open || !lifecycle.active || ws.profileViewerId === null || !getCommunityDbRegistry(client)) return null
   const token = captureCommunityLiveSnapshotToken(client, props.channelId)
   const scopeKey = conversationListScopeKey({ proof: token, tag: null })
@@ -464,11 +466,7 @@ function MessageContextSheetContent({
   const bodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!open) {
-      cancelAnalyticsTimer("anchor.jump")
-      return
-    }
-    if (!anchorId) return
+    if (!open || !anchorId) return
     // `targetSeq` in the effect key so re-clicking the SAME pill (open→close→
     // open→same seq) still fires — closing keeps `anchorId` unchanged, so a
     // deps=[open, anchorId] effect would skip the reopen.

@@ -12,6 +12,7 @@ import { MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/con
 import { ConversationFooterShell, ConversationFooterSlotProvider, useConversationFooterSlot } from "../composer/conversation-footer-shell"
 import { renderMessageListView } from "./message-list-view"
 import { tid } from "@/lib/community/testids"
+import { peekAnalyticsTimerToken, startAnalyticsTimer } from "@/lib/analytics-foundation"
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
 const contractSources: Record<string, string> = {
@@ -1270,6 +1271,39 @@ describe("useMessageListController", () => {
       }))
       expect(latest.items).not.toBe(itemsV1)
       expect(latest.items.some((it) => it.kind === "message" && it.m.id === "m2" && it.hasBotTask)).toBe(true)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("defers jump highlight clear while smooth scrolling and finishes anchor.jump once visible", () => {
+    const view = rtlRender(React.createElement(Probe, { value: props({ messages: [peer(1), peer(2)] }) }))
+    try {
+      startAnalyticsTimer("anchor.jump", "anchor.jump", { surface: "channel", target: "in_window" })
+      visibleMessageIds = []
+      scrollNode.scrollTop = 100
+      act(() => latest.jumpTo("m2"))
+      expect(latest.jumped).toBe("m2")
+
+      // Frame 1: target row not yet in viewport -> tracks scrollTop, keeps highlight armed.
+      scrollNode.scrollTop = 180
+      runNextFrame()
+      expect(latest.jumped).toBe("m2")
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+
+      // Frame 2: target row enters viewport while smooth scroll still moving -> finishes timer, defers clear.
+      visibleMessageIds = ["m2"]
+      scrollNode.scrollTop = 260
+      runNextFrame()
+      expect(latest.jumped).toBe("m2")
+      act(() => { vi.advanceTimersByTime(1600) })
+      expect(latest.jumped).toBe("m2")
+
+      // Frame 3+: flush afterPaint + scrollTop settle -> arms 1600ms highlight clear timer.
+      while (frameCallbacks.size > 0) runNextFrame()
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBe(0)
+      act(() => { vi.advanceTimersByTime(1600) })
+      expect(latest.jumped).toBeNull()
     } finally {
       view.unmount()
     }

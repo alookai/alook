@@ -10,6 +10,7 @@ import { DmView } from "./dm-view"
 import { dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { communityRowData } from "@/lib/community-db/write"
 import { profileSchema } from "@/lib/community-db/schema"
+import { cancelAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   messagesLoading: false,
   canRead: true,
   initialDisplayReady: true,
+  seqContext: vi.fn(),
 }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
@@ -55,7 +57,9 @@ vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
   }),
 }))
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({ useNativeSystemNotificationConversationDismissal: vi.fn() }))
-vi.mock("./use-dm-seq-context", () => ({ useDmSeqContext: vi.fn() }))
+vi.mock("./use-dm-seq-context", () => ({
+  useDmSeqContext: (input: unknown) => mocks.seqContext(input),
+}))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({ commitCommunityChannelRoute: vi.fn() }))
 vi.mock("@/hooks/community/use-notification-settings", () => ({ useNotificationSettings: () => ({ channel: {} }) }))
 vi.mock("@/hooks/community/use-community-ws", () => ({ communityWsSubscribe: vi.fn(), communityWsUnsubscribe: vi.fn(), communityWsSendTyping: vi.fn(), communityWsEndTyping: vi.fn() }))
@@ -83,6 +87,7 @@ vi.mock("@/components/community/messages/list/message-list", () => ({ MessageLis
 beforeEach(() => {
   mocks.api.mockReset()
   mocks.list.mockReset()
+  mocks.seqContext.mockReset()
   mocks.positionEntry = null
   mocks.failed = true
   mocks.breakpoint = "mobile"
@@ -541,6 +546,25 @@ describe("DM unified loading ownership", () => {
       }))
       view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
       await waitFor(() => expect(view.container.querySelector("header")).toHaveAttribute("data-peer-kind", "bot"))
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it("starts anchor.jump analytics timer when jumping to a DM message seq", async () => {
+    cancelAnalyticsTimer("anchor.jump")
+    const owner = await createDmOwner()
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true },
+      children,
+    )
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    try {
+      const arg = mocks.seqContext.mock.lastCall?.[0] as { setContextSeq: (seq: number | null) => void }
+      act(() => arg.setContextSeq(42))
+      expect(peekAnalyticsTimerToken("anchor.jump")).toBeGreaterThan(0)
+      cancelAnalyticsTimer("anchor.jump")
     } finally {
       view.unmount()
     }

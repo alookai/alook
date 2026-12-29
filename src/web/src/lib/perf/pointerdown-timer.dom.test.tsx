@@ -126,6 +126,13 @@ describe("pointerdown-timer", () => {
     vi.advanceTimersByTime(100)
     expect(peekAnalyticsTimerToken("nav", "th_abandoned")).toBe(0)
 
+    // 3b. pointerup followed by pointercancel before fallback window clears pending timeout
+    startPointerDownAnalyticsTimer("nav", "thread.open", { surface: "open", matchId: "th_up_cancel" })
+    window.dispatchEvent(new Event("pointerup"))
+    window.dispatchEvent(new Event("pointercancel"))
+    expect(peekAnalyticsTimerToken("nav", "th_up_cancel")).toBe(0)
+    vi.advanceTimersByTime(100)
+
     // 4. Keyboard activation (click without prior pointerdown) starts normally
     const kbToken = startAnalyticsTimer("nav", "thread.open", {
       surface: "open",

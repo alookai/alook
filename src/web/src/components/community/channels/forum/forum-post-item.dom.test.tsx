@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { ForumThread } from "@/lib/community/models/message"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
+import { cancelAnalyticsTimer, peekAnalyticsTimerToken } from "@/lib/analytics-foundation"
 import { ForumPostItem } from "./forum-post-item"
 
 const authorProfile: CommunityProfile = {
@@ -225,5 +226,23 @@ describe("ForumPostItem layout", () => {
     expect(titleText.querySelector("em")).toHaveTextContent("worker")
     expect(titleText.querySelector("del")).toHaveTextContent("legacy")
     expect(Array.from(titleText.querySelectorAll("*"), (el) => el.tagName)).toEqual(["CODE", "STRONG", "CODE", "EM", "DEL"])
+  })
+
+  it("starts a thread.open pointerdown timer on primary unmodified press only", () => {
+    cancelAnalyticsTimer("nav")
+    const view = render(
+      <ForumPostItem
+        post={makePost({ id: "post-pd" })}
+        profilesByUserId={profiles}
+        onOpen={vi.fn()}
+      />,
+    )
+    const card = view.getByTestId(tid.forumThreadCard("post-pd"))
+    fireEvent.pointerDown(card, { button: 2, pointerType: "mouse" })
+    expect(peekAnalyticsTimerToken("nav", "post-pd")).toBe(0)
+
+    fireEvent.pointerDown(card, { button: 0, pointerType: "mouse" })
+    expect(peekAnalyticsTimerToken("nav", "post-pd")).toBeGreaterThan(0)
+    cancelAnalyticsTimer("nav")
   })
 })
