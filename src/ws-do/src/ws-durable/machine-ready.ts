@@ -1,4 +1,5 @@
 import {
+  filterBotsAtLifecycleSeq,
   flushPendingClearedStatuses,
   flushPendingMachineOnlineSync,
   publishMachinePresence,
@@ -491,14 +492,6 @@ export async function handleReadyFrame(
     const summary = await summaryWithOverlay(context, machine)
 
     const botsLifecycleSeq = context.telemetryCache?.getLifecycleSeq()
-    const filterBotsAtLifecycleSeq = <T extends { id: string }>(
-      bots: readonly T[],
-    ): T[] => {
-      if (botsLifecycleSeq === undefined) return [...bots]
-      return bots.filter(
-        (bot) => (context.telemetryCache?.getAgentLifecycleGeneration(bot.id) ?? 0) <= botsLifecycleSeq,
-      )
-    }
 
     let boundBots: ReadonlyArray<{ id: string }> | undefined
     try {
@@ -535,7 +528,7 @@ export async function handleReadyFrame(
     if (!stillSupersededByNewerReady) {
       context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
       if (boundBots !== undefined) {
-        const liveBoundBots = filterBotsAtLifecycleSeq(boundBots)
+        const liveBoundBots = filterBotsAtLifecycleSeq(context, boundBots, botsLifecycleSeq)
         const runningAgentSet = new Set(ready.runningAgents)
         const runningMainAgentSet = ready.runningMainAgents !== undefined
           ? new Set(ready.runningMainAgents)
@@ -591,7 +584,7 @@ export async function handleReadyFrame(
     // open clients even when the runtime set and versions are unchanged.
     if (shouldBroadcastPresence) {
       const liveBoundBots = boundBots !== undefined
-        ? filterBotsAtLifecycleSeq(boundBots)
+        ? filterBotsAtLifecycleSeq(context, boundBots, botsLifecycleSeq)
         : undefined
       const published = await publishMachinePresence(
         context,

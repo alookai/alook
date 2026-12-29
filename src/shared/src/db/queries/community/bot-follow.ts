@@ -458,12 +458,12 @@ export async function clearBotChannelFollowsForMachine(
     .filter((ch) => ch.parentType === "forum" && Boolean(ch.parentMessageId))
     .map((ch) => ch.parentMessageId!);
   const eligibleParentIds = channelMeta
-    .filter((ch) => ch.type === "text" || ch.type === "group_dm")
+    .filter((ch) => ch.type === "text" || ch.type === "group_dm" || ch.type === "dm")
     .map((ch) => ch.id);
   const nonForumClearedThreads = channelMeta.filter(
     (ch) =>
       ch.type === "thread"
-      && (ch.parentType === "text" || ch.parentType === "group_dm")
+      && (ch.parentType === "text" || ch.parentType === "group_dm" || ch.parentType === "dm")
       && Boolean(ch.parentMessageId)
       && Boolean(ch.parentChannelId)
       && !uniqueChannelIdSet.has(ch.parentChannelId!),

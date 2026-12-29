@@ -139,9 +139,9 @@ export async function sendRequest(
         friendship: updated,
         supersededIds: [],
         broadcasts: [
-      ...friendAcceptBroadcasts(updated),
-      ...(await buildCardUpdateBroadcasts(db, updated)),
-    ],
+          ...friendAcceptBroadcasts(updated),
+          ...(await buildCardUpdateBroadcasts(db, updated)),
+        ],
       };
     }
   }

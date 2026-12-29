@@ -829,7 +829,39 @@ describe("communityBotFollow queries (real migrations)", () => {
         "thr_dm_proj:bot_1",
       ])
 
+      // Clearing a DM side-thread follow while parent DM opener mark remains retains the projection.
+      await q.buildSetBotChannelFollowStatement(db, {
+        botId: "bot_1",
+        channelId: "thr_dm_proj",
+        serverId: null,
+        now,
+      })
+      const clearedChild = await q.clearBotChannelFollowsForMachine(db, {
+        machineId: "machine_1",
+        botId: "bot_1",
+        channelIds: ["thr_dm_proj"],
+        ownerUserId: "owner_1",
+      })
+      expect(clearedChild.authorized).toBe(true)
+      expect(clearedChild.clearedChannelIds).toEqual(["thr_dm_proj"])
+      expect(clearedChild.retainedProjectedChannelIds).toEqual(["thr_dm_proj"])
+      expect(clearedChild.unfollowedProjectedThreads).toEqual([])
+
+      // Clearing the parent DM follow reports the projected DM side thread in unfollowedProjectedThreads.
+      const clearedParent = await q.clearBotChannelFollowsForMachine(db, {
+        machineId: "machine_1",
+        botId: "bot_1",
+        channelIds: ["dm_owner"],
+        ownerUserId: "owner_1",
+      })
+      expect(clearedParent.authorized).toBe(true)
+      expect(clearedParent.clearedChannelIds).toEqual(["dm_owner"])
+      expect(clearedParent.unfollowedProjectedThreads).toEqual([
+        { channelId: "thr_dm_proj", serverId: null },
+      ])
+
       // Blocking the DM peer excludes both the parent DM and its child threads from DM hydration.
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "dm_owner", serverId: null, now })
       sqlite.exec(`
         INSERT INTO community_friendship (id, requester_id, addressee_id, status, blocker_id, created_at, updated_at)
         VALUES ('fr_blk_own', 'owner_1', 'bot_1', 'blocked', 'owner_1', '${now}', '${now}');

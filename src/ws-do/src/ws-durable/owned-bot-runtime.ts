@@ -517,19 +517,29 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
   context: WsDurableContext,
   targetUserId: string,
   events: readonly CommunityBotRuntimeUpdate[],
-): Promise<{ ok: true; changed: boolean[] } | { ok: false; status: number; error: string }> {
-  if (events.length === 0) return { ok: true, changed: [] }
+): Promise<
+  | { ok: true; changed: boolean[]; sdkChanged: boolean[] }
+  | { ok: false; status: number; error: string }
+> {
+  if (events.length === 0) return { ok: true, changed: [], sdkChanged: [] }
   const hydrated = await hydrateForWrite(context, targetUserId)
   if (!hydrated.ok) return hydrated
   const runtimeState = hydrated.state
-  if (!runtimeState) return { ok: true, changed: events.map(() => false) }
+  if (!runtimeState) {
+    return { ok: true, changed: events.map(() => false), sdkChanged: events.map(() => false) }
+  }
 
   let anyChanged = false
   let contextChanged = false
+  const sdkChanged: boolean[] = []
   const changed = events.map((event) => {
     let eventChanged = false
+    let sdkEventChanged = false
     for (const botId of event.removedBotIds ?? []) {
-      if (runtimeState.byBotId.delete(botId)) eventChanged = true
+      if (runtimeState.byBotId.delete(botId)) {
+        eventChanged = true
+        sdkEventChanged = true
+      }
       if (runtimeState.contextUsageByBotId.delete(botId)) contextChanged = true
     }
     for (const entry of event.bots) {
@@ -537,17 +547,20 @@ export async function applyOwnedBotRuntimeBroadcastBatch(
       if (!normalized.online && runtimeState.contextUsageByBotId.delete(normalized.botId)) {
         contextChanged = true
       }
-      if (!areEntriesEqual(runtimeState.byBotId.get(normalized.botId), normalized)) {
+      const prev = runtimeState.byBotId.get(normalized.botId)
+      if (!areEntriesEqual(prev, normalized)) {
         setBoundedMapEntry(runtimeState.byBotId, normalized.botId, normalized, MAX_OWNED_BOT_RUNTIME_ENTRIES)
         eventChanged = true
+        if (!areSdkEntriesEqual(prev, normalized)) sdkEventChanged = true
       }
     }
     if (eventChanged) anyChanged = true
+    sdkChanged.push(sdkEventChanged)
     return eventChanged
   })
   if (anyChanged) await persist(context, runtimeState)
   if (contextChanged) await persistContextUsage(context, runtimeState)
-  return { ok: true, changed }
+  return { ok: true, changed, sdkChanged }
 }
 
 export async function handleOwnedBotRuntimeRequest(

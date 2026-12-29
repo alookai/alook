@@ -231,6 +231,7 @@ export async function readCommunityThreadsResource(
   const replyIds = items.flatMap((item) => (item.replyToId ? [item.replyToId] : []))
   const ids = items.map((item) => item.id)
   const scopeIds = [parent.id, ...children.map((child) => child.id)]
+  const profileScope = scopeForChannel(userId, parent)
   const contextForChannel = await loadApiMessageContext(
     db,
     userId,
@@ -240,6 +241,7 @@ export async function readCommunityThreadsResource(
       replyTarget: { replyIds, channelIds: scopeIds },
       ...(initialProfileIds.length > 0 ? { authorProfileIds: initialProfileIds } : {}),
       serverId: parent.serverId ?? null,
+      profileScope,
     },
   )
   const messages = items.map((item) =>
@@ -255,11 +257,9 @@ export async function readCommunityThreadsResource(
     }
   }
   messages.push(...relatedById.values())
-  const hasPrefetchedProfiles =
-    items.length > 0 && contextForChannel(items[0]!.channelId).prefetchedProfiles !== undefined
-  const prefetchedProfiles = hasPrefetchedProfiles
-    ? (contextForChannel(items[0]!.channelId).prefetchedProfiles ?? [])
-    : []
+  const prefetchedRaw = contextForChannel(parent.id).prefetchedProfiles
+  const hasPrefetchedProfiles = prefetchedRaw !== undefined
+  const prefetchedProfiles = prefetchedRaw ?? []
   const resolvedProfileIds = new Set([
     ...(hasPrefetchedProfiles ? initialProfileIds : []),
     ...prefetchedProfiles.map((profile) => profile.id),
@@ -279,11 +279,7 @@ export async function readCommunityThreadsResource(
   ]
   const deltaProfiles =
     missingProfileIds.length > 0
-      ? await readCommunityResourceProfiles(
-          db,
-          missingProfileIds,
-          scopeForChannel(userId, parent),
-        )
+      ? await readCommunityResourceProfiles(db, missingProfileIds, profileScope)
       : []
   return communityReadSchemas(contract).threads.parse({
     contractVersion: contract,

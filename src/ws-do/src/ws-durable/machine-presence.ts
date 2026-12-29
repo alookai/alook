@@ -47,6 +47,7 @@ async function publishBotPresenceBatch(
   context: WsDurableContext,
   botIds: readonly string[],
   online: boolean,
+  botsLifecycleSeq?: number,
 ): Promise<boolean> {
   const db = createDb(context.env.DB)
   const serverFanout = (async (): Promise<boolean> => {
@@ -55,7 +56,9 @@ async function publishBotPresenceBatch(
         () => queries.communityMember.listServerIdsForUsers(db, botIds),
         { route: "ws-do:machine-presence-servers" },
       )
-      const serverEntries = groupBotIdsByServer(botIds, serverIdsByBot)
+      const liveBotIds = filterBotIdsAtLifecycleSeq(context, botIds, botsLifecycleSeq)
+      if (liveBotIds.length === 0) return true
+      const serverEntries = groupBotIdsByServer(liveBotIds, serverIdsByBot)
       if (serverEntries.length === 0) return true
       let ok = true
       await settleInBatches(serverEntries, async ([serverId, serverBotIds]) => {
@@ -96,7 +99,9 @@ async function publishBotPresenceBatch(
         () => queries.communityFriendship.listDirectPresencePeersForUsers(db, botIds),
         { route: "ws-do:broadcast-audience-peers" },
       )
-      const deliveries = botIds.flatMap((botId) => {
+      const liveBotIds = filterBotIdsAtLifecycleSeq(context, botIds, botsLifecycleSeq)
+      if (liveBotIds.length === 0) return true
+      const deliveries = liveBotIds.flatMap((botId) => {
         const peerIds = peersByBot.get(botId)?.allPeerIds ?? []
         return peerIds.length > 0
           ? [{
@@ -349,7 +354,7 @@ export async function flushPendingMachineOnlineSync(
   return false
 }
 
-function filterBotsAtLifecycleSeq<T extends { id: string }>(
+export function filterBotsAtLifecycleSeq<T extends { id: string }>(
   context: WsDurableContext,
   bots: readonly T[],
   lifecycleSeq: number | undefined,
@@ -420,6 +425,7 @@ export async function publishMachinePresence(
       context,
       liveBots.map((bot) => bot.id),
       status.online,
+      botsLifecycleSeq,
     )
     return ownerNotified && runtimeOk && batchOk
   } catch (err) {

@@ -10,6 +10,7 @@ import { ChannelAccessCache } from "./channel-access-cache"
 import {
   chunkEncodedCommunityBodies,
   createInternalCommunityUserBatchRequest,
+  createInternalCommunityUserBroadcastRequest,
 } from "../internal-user-broadcast"
 import { handleCommunityDeliveriesBroadcast } from "../routes/broadcast"
 import { handleUserFetch } from "./user-delivery"
@@ -585,13 +586,63 @@ describe("user-broadcast-batch", () => {
       sdkFrames.filter((raw) => JSON.parse(raw).type === WS_EVENTS.UNREAD_BUMP),
     ).toHaveLength(4)
 
+    // Clone-only BOT_RUNTIME_UPDATE via /community-broadcast-batch and /community-broadcast delivers to
+    // browser sockets while emitting ZERO redundant frames to SDK sockets (P2-2).
+    humanFrames.length = 0
+    sdkFrames.length = 0
+    const clone2 = { ...clone, id: "c_fedcba9876543210", purpose: "Second private clone" }
+    const cloneOnlyBatchReq = createInternalCommunityUserBatchRequest("u_owner", [
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{
+          botId: "bot_0",
+          machineId: "mach_1",
+          online: true,
+          state: "working",
+          clones: [clone, clone2],
+        }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    ])
+    const cloneOnlyBatchRes = await handleUserFetch(
+      context,
+      cloneOnlyBatchReq,
+      new URL(cloneOnlyBatchReq.url),
+    )
+    expect(cloneOnlyBatchRes?.status).toBe(200)
+    await expect(cloneOnlyBatchRes!.json()).resolves.toEqual({ sent: 1 })
+    expect(humanFrames).toHaveLength(1)
+    expect(JSON.parse(humanFrames[0]!).bots[0].clones).toEqual([clone, clone2])
+    expect(sdkFrames).toHaveLength(0)
+
+    humanFrames.length = 0
+    const cloneOnlySingleReq = createInternalCommunityUserBroadcastRequest(
+      "u_owner",
+      JSON.stringify({
+        type: WS_EVENTS.BOT_RUNTIME_UPDATE,
+        bots: [{ botId: "bot_0", machineId: "mach_1", online: true, state: "working", clones: [clone2] }],
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+      }),
+    )
+    const cloneOnlySingleRes = await handleUserFetch(
+      context,
+      cloneOnlySingleReq,
+      new URL(cloneOnlySingleReq.url),
+    )
+    expect(cloneOnlySingleRes?.status).toBe(200)
+    await expect(cloneOnlySingleRes!.json()).resolves.toEqual({ sent: 1 })
+    expect(humanFrames).toHaveLength(1)
+    expect(JSON.parse(humanFrames[0]!).bots[0].clones).toEqual([clone2])
+    expect(sdkFrames).toHaveLength(0)
+
     // Removing all remaining bots in one batch calls storage.delete once (no extra storage.put).
+    storagePut.mockClear()
     const removeReq = createInternalCommunityUserBatchRequest("u_owner", [
       JSON.stringify(makeRuntimeEvent("bot_0", Array.from({ length: 8 }, (_, i) => `bot_${i}`))),
     ])
     const removeRes = await handleUserFetch(context, removeReq, new URL(removeReq.url))
     expect(removeRes?.status).toBe(200)
     expect(storageDelete).toHaveBeenCalledTimes(1)
-    expect(storagePut).toHaveBeenCalledTimes(1)
+    expect(storagePut).not.toHaveBeenCalled()
   })
 })

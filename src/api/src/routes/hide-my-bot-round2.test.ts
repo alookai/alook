@@ -536,6 +536,41 @@ describe("Hide My Bots Round 2 API security regressions", () => {
     expect(hidProfile?.avatar).toBe("/api/community/users/bot_forum_hid/avatar?v=3")
     expect(hidProfile?.statusText).not.toBe("Secret work")
     expect(JSON.stringify(res)).not.toContain("/api/community/bots/")
+
+    // Also verify include=participants alone (items.length === 0) hydrates identically via prefetchedProfiles.
+    const participantsOnlyRes = await expectJson<{
+      included: {
+        messages: unknown[]
+        profiles: Array<{
+          id: string
+          kind?: string
+          ownerUserId?: string | null
+          avatar?: string | null
+          statusEmoji?: string | null
+          statusText?: string | null
+        }>
+      }
+    }>(
+      await humanReq(
+        "tok-stranger",
+        "/api/community/channels/ch_forum_r9/threads?include=participants",
+      ),
+    )
+    expect(participantsOnlyRes.included.messages).toEqual([])
+    const pOnlyById = new Map(participantsOnlyRes.included.profiles.map((p) => [p.id, p]))
+    expect(pOnlyById.get("bot_forum_vis")).toMatchObject({
+      id: "bot_forum_vis",
+      kind: "bot",
+      ownerUserId: "owner_r9_a",
+      statusEmoji: "⚡",
+      statusText: "Public work",
+    })
+    expect(pOnlyById.get("bot_forum_hid")).toMatchObject({
+      id: "bot_forum_hid",
+      kind: "human",
+      avatar: "/api/community/users/bot_forum_hid/avatar?v=3",
+    })
+    expect("ownerUserId" in (pOnlyById.get("bot_forum_hid") ?? {})).toBe(false)
   })
 
   it(

@@ -23,7 +23,7 @@ import {
 import { MachineTelemetryCache } from "./telemetry-cache"
 import { publishMachinePresence, renewMachineBotsPresence } from "./machine-presence"
 import { WS_EVENTS } from "@alook/shared"
-import type { WsDurableContext } from "./internal"
+import { createMachineRuntimeSyncState, type WsDurableContext } from "./internal"
 
 const BOT_BINDING = { machineId: "cm_1", runtime: "codex-cli" }
 const IDLE_PROFILE = { statusEmoji: "💤", statusText: "Idle" }
@@ -384,18 +384,7 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
       env,
       log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
       telemetryCache: cache,
-      machineRuntimeSync: {
-        pendingOnlinePresenceBroadcast: false,
-        pendingOwnedBotRuntimeSync: false,
-        pendingStatusUpdates: new Map(),
-        pendingClearedStatusBotIds: new Set(),
-        latestReadySeq: 0,
-        latestOfflineSeq: 0,
-        latestActivitySeqByBotId: new Map(),
-        firstReadySeqBySocket: new WeakMap(),
-        forceCloseGen: 0,
-        rpcQueue: Promise.resolve(),
-      },
+      machineRuntimeSync: createMachineRuntimeSyncState(),
       subrequestBatchSize: 4,
     } as unknown as WsDurableContext
 
@@ -452,6 +441,55 @@ describe("WebSocketDurableObject — machine-telemetry lifecycle fencing", () =>
     )
     const renewedIds = renewBodies.flatMap((b) => (b.userId ? [b.userId] : (b.userIds ?? [])))
     expect(renewedIds).toEqual(["bot-ok-renew"])
+
+    // 3. publishBotPresenceBatch re-filters bots removed mid-listServerIdsForUsers / mid-direct-peer lookup.
+    let resolveBatchServers!: (servers: string[]) => void
+    let resolveBatchFriends!: (friends: string[]) => void
+    mockListBotsForMachine.mockResolvedValueOnce([
+      { id: "bot-batch-ok", name: "Ok", discriminator: "0001", description: "" },
+      { id: "bot-batch-rm", name: "Rm", discriminator: "0002", description: "" },
+    ])
+    mockListServerIdsForUser.mockImplementationOnce(() => Promise.resolve(["srv_1"]))
+    mockListServerIdsForUser.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveBatchServers = resolve
+    }))
+    mockGetFriendUserIds.mockImplementationOnce(() => Promise.resolve(["peer-ok"]))
+    mockGetFriendUserIds.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveBatchFriends = resolve
+    }))
+    mockStubFetch.mockClear()
+    const batchRacePromise = publishMachinePresence(
+      presenceCtx,
+      "user-1",
+      {
+        type: WS_EVENTS.MACHINE_STATUS,
+        machineId: "cm_1",
+        status: "online",
+        lastSeenAt: "2026-12-29T00:00:00.000Z",
+      },
+      true,
+    )
+    await vi.waitFor(() => {
+      expect(resolveBatchServers).toBeTypeOf("function")
+      expect(resolveBatchFriends).toBeTypeOf("function")
+    })
+    cache.invalidateAgent("bot-batch-rm", { lifecycle: true })
+    resolveBatchServers(["srv_1"])
+    resolveBatchFriends(["peer-rm"])
+    await batchRacePromise
+
+    const batchRoomBodies = await readStubFetchBodies<{ userId?: string; userIds?: string[] }>(
+      "/room/presence-change",
+    )
+    const roomOnlineIds = batchRoomBodies.flatMap((b) => (b.userId ? [b.userId] : (b.userIds ?? [])))
+    expect(roomOnlineIds).toEqual(["bot-batch-ok"])
+    const directBodies = await readStubFetchBodies<{ type?: string; userId?: string }>(
+      "/community-broadcast",
+    )
+    const presenceUsers = directBodies
+      .filter((b) => b.type === WS_EVENTS.PRESENCE_UPDATE)
+      .map((b) => b.userId)
+    expect(presenceUsers).toEqual(["bot-batch-ok"])
   })
 
   it("fences setBotBindingWithOwner and handleAuditFrame behind generation and lifecycle (A1-P2-4)", async () => {

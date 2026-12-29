@@ -165,6 +165,7 @@ function broadcastCommunityBatch(
   entries: ReadonlyArray<{
     event: CommunityWsEvent
     body: string
+    skipSdk?: boolean
   }>,
   targetUserId: string,
 ): number {
@@ -202,7 +203,7 @@ function broadcastCommunityBatch(
     }
     if (entry.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
       sendToSockets(nonSdkTargets, entry.body)
-      if (sdkTargets.length > 0) {
+      if (sdkTargets.length > 0 && !entry.skipSdk) {
         const slim = encodeCommunityBrowserEvent(projectSdkBotRuntimeUpdate(entry.event))
         if (slim.ok) sendToSockets(sdkTargets, slim.body)
       }
@@ -377,12 +378,16 @@ export async function handleUserFetch(
       context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
       return jsonResponse({ sent: 0 }, 200)
     }
+    let skipSdk = false
     if (event.event.type === WS_EVENTS.BOT_RUNTIME_UPDATE) {
       const updated = await applyOwnedBotRuntimeBroadcastBatch(context, targetUserId, [event.event])
       if (!updated.ok) return jsonResponse({ error: updated.error }, updated.status)
       if (!updated.changed[0]) return jsonResponse({ sent: 0 }, 200)
+      skipSdk = !updated.sdkChanged[0]
     }
-    return Response.json({ sent: broadcastCommunityBatch(context, [event], targetUserId) })
+    return Response.json({
+      sent: broadcastCommunityBatch(context, [{ ...event, skipSdk }], targetUserId),
+    })
   }
 
   if (url.pathname === "/broadcast" && request.method === "POST") {
