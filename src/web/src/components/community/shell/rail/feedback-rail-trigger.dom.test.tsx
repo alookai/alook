@@ -410,5 +410,14 @@ describe("ServerRail Zen Feedback", () => {
     fireEvent.click(composerEl()!.querySelector("button")!)
     expect(sentEl()).not.toBeNull()
     expect(sentEl()!.querySelectorAll('svg circle[class*="matrixFlash"]')).toHaveLength(37)
+
+    // Analytics failure during open must be swallowed cleanly without blocking the popover
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(popoverEl()).toBeNull() })
+    mocks.trackAnalyticsEvent.mockImplementationOnce(() => {
+      throw new Error("analytics unavailable")
+    })
+    fireEvent.click(getByTestId(tid.serverRailFeedback))
+    await waitFor(() => { expect(composerEl()).not.toBeNull() })
   })
 })
