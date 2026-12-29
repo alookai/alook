@@ -260,13 +260,32 @@ function expectWsMessage(bodies: Array<Record<string, unknown>>, matcher: Record
   expect(bodies).toContainEqual(expect.objectContaining({ message: expect.objectContaining(matcher) }))
 }
 
+function extractBroadcastEvents(bodies: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const events: Array<Record<string, unknown>> = []
+  for (const body of bodies) {
+    if (Array.isArray(body.deliveries)) {
+      for (const item of body.deliveries as Array<{ event?: Record<string, unknown> }>) {
+        if (item?.event) events.push(item.event)
+      }
+    } else if (body.message && typeof body.message === "object") {
+      events.push(body.message as Record<string, unknown>)
+    } else {
+      events.push(body)
+    }
+  }
+  return events
+}
+
 function expectOnlinePresenceAndRuntime(
   bodies: Array<Record<string, unknown>>,
   botId: string,
   machineId = "mach-1",
 ) {
-  expectWsMessage(bodies, { type: WS_EVENTS.PRESENCE_UPDATE, userId: botId, online: true })
-  expect(bodies).toContainEqual(
+  const events = extractBroadcastEvents(bodies)
+  expect(events).toContainEqual(
+    expect.objectContaining({ type: WS_EVENTS.PRESENCE_UPDATE, userId: botId, online: true }),
+  )
+  expect(events).toContainEqual(
     expect.objectContaining({
       type: WS_EVENTS.BOT_RUNTIME_UPDATE,
       bots: [{ botId, machineId, online: true, state: "idle", clones: [] }],
@@ -476,16 +495,6 @@ describe("community bots core routes", () => {
       capacity: { ownedCount: 1, activeCount: 1 },
       once: true,
     })
-    q.communityBot.getBotWakeContext.mockResolvedValueOnce({
-      state: "ready",
-      machineId: "mach-1",
-      runtime: "claude",
-      modelName: "claude-sonnet-4-6",
-      reasoningEffort: null,
-      runtimeConfigRevision: 0,
-      name: "Beta",
-      discriminator: "5678",
-    })
 
     const ws = makeWsRecorder()
     const created = await postBot(
@@ -506,6 +515,7 @@ describe("community bots core routes", () => {
     const pushedBodies = ws.bodies()
     expect(pushedBodies).toContainEqual(expect.objectContaining({ type: "bot:added", botId: "bot-new" }))
     expect(pushedBodies).toContainEqual(expect.objectContaining({ type: "agent:event", agentId: "bot-new" }))
+    expect(q.communityBot.getBotWakeContext).not.toHaveBeenCalled()
     expectOnlinePresenceAndRuntime(pushedBodies, "bot-new")
   })
 
@@ -962,7 +972,13 @@ describe("community bots core routes", () => {
         capacity: { ownedCount: 1, activeCount: 1 },
         once: true,
       })
-      q.communityBot.getBotWakeContext.mockRejectedValueOnce(new Error("greet_lookup_failed"))
+      const baseWsFetch = ws.wsFetch.getMockImplementation()!
+      ws.wsFetch.mockImplementation(async (input, init) => {
+        if (typeof init?.body === "string" && init.body.includes("\"agent:event\"")) {
+          throw new Error("greet_push_failed")
+        }
+        return baseWsFetch(input, init)
+      })
 
       const greetErrRes = await postBot(
         { name: "ResilientBot", machineId: "mach-1", runtime: "claude", model: "claude-sonnet-4-6", greet: true },

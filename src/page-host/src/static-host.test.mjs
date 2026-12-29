@@ -84,6 +84,14 @@ function createMemoryR2() {
         : Buffer.from(typeof value === "string" ? value : await new Response(value).arrayBuffer());
       store.set(key, { bytes, httpMetadata: opts.httpMetadata ?? {} });
     },
+    async head(key) {
+      const entry = store.get(key);
+      if (!entry) return null;
+      return {
+        httpMetadata: entry.httpMetadata,
+        size: entry.bytes.byteLength,
+      };
+    },
     async get(key) {
       const entry = store.get(key);
       if (!entry) return null;
@@ -1601,6 +1609,205 @@ describe("static HTML page host", () => {
       ["page_host.public_share", pageHostPkg.version, "public_share", "miss", "ok", ""],
       ["page_host.public_share", pageHostPkg.version, "public_share", "", "error", "http_500"],
     ]);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([
+      expect.any(Number),
+      1,
+      1,
+      zipBytes.byteLength,
+    ]);
+    expect(writeDataPoint.mock.calls[1][0].doubles).toEqual([expect.any(Number), 1]);
+  });
+
+  it(
+    "uses bucket.head, overlaps manifest read with puts, offloads eviction via waitUntil, and logs import size",
+    async () => {
+    const bucket = createMemoryR2();
+    const writeDataPoint = vi.fn();
+    const env = makeEnv(bucket, { ANALYTICS: { writeDataPoint } });
+    const artifactId = "art_optcommit1234";
+    const serviceHeaders = { authorization: `Bearer ${SERVICE_KEY}`, "content-type": "application/json" };
+
+    // 1. Multi-file import emits random 12-hex ver and logs fileCount (double3) + compressedBytes (double4)
+    const zipV1 = makeZip([
+      { name: "index.html", data: "<h1>v1</h1>" },
+      { name: "app.js", data: "console.log(1)" },
+    ]);
+    const origGet = bucket.get.bind(bucket);
+    const origPut = bucket.put.bind(bucket);
+    let manifestGetStarted = false;
+    let putStartedWhileManifestPending = false;
+    let resolveManifestRead;
+    const manifestGate = new Promise((r) => { resolveManifestRead = r; });
+    bucket.get = async (key) => {
+      if (key === `pages/${artifactId}/manifest.json` && !manifestGetStarted) {
+        manifestGetStarted = true;
+        await manifestGate;
+      }
+      return origGet(key);
+    };
+    bucket.put = async (key, value, opts) => {
+      if (manifestGetStarted && key.startsWith(`pages/${artifactId}/`) && !key.endsWith("manifest.json")) {
+        putStartedWhileManifestPending = true;
+        resolveManifestRead();
+      }
+      return origPut(key, value, opts);
+    };
+    const impV1 = await (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        body: zipV1,
+      }),
+      env,
+    )).json();
+    expect(impV1.ver).toMatch(/^[a-f0-9]{12}$/);
+    expect(putStartedWhileManifestPending).toBe(true);
+    expect(writeDataPoint.mock.calls[0][0].doubles).toEqual([
+      expect.any(Number),
+      1,
+      2,
+      zipV1.byteLength,
+    ]);
+    bucket.get = origGet;
+    bucket.put = origPut;
+
+    // 2. Stage & commit v2, then v3 (evicting v1): commit uses bucket.head (never bucket.get on index.html)
+    // and schedules evicted-version cleanup via ctx.waitUntil without blocking the 200 response
+    const stageZip = async (label) => (await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}`, "x-alook-stage": "1" },
+        body: makeZip([{ name: "index.html", data: `<h1>${label}</h1>` }]),
+      }),
+      env,
+    )).json();
+    const v2 = await stageZip("v2");
+    await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+        method: "PUT",
+        headers: serviceHeaders,
+        body: JSON.stringify({ ver: v2.ver, title: "v2", fileCount: 1, expectedPreviousVer: impV1.ver }),
+      }),
+      env,
+    );
+    const v3 = await stageZip("v3");
+
+    const headSpy = vi.spyOn(bucket, "head");
+    const getSpy = vi.spyOn(bucket, "get");
+    const origDelete = bucket.delete.bind(bucket);
+    let releaseEvictDelete;
+    const evictGate = new Promise((r) => { releaseEvictDelete = r; });
+    bucket.delete = async (keys) => {
+      await evictGate;
+      return origDelete(keys);
+    };
+    const waitTasks = [];
+    const ctx = { waitUntil: vi.fn((p) => { waitTasks.push(p); }) };
+
+    const commitRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/resources/${artifactId}/manifest`, {
+        method: "PUT",
+        headers: serviceHeaders,
+        body: JSON.stringify({ ver: v3.ver, title: "v3", fileCount: 1, expectedPreviousVer: v2.ver }),
+      }),
+      env,
+      ctx,
+    );
+    expect(commitRes.status).toBe(200);
+    expect(headSpy).toHaveBeenCalledWith(`pages/${artifactId}/${v3.ver}/index.html`);
+    expect(getSpy).not.toHaveBeenCalledWith(`pages/${artifactId}/${v3.ver}/index.html`);
+    expect(ctx.waitUntil).toHaveBeenCalledTimes(1);
+    expect(bucket.store.has(`pages/${artifactId}/${impV1.ver}/index.html`)).toBe(true);
+
+    releaseEvictDelete();
+    await Promise.all(waitTasks);
+    expect(bucket.store.has(`pages/${artifactId}/${impV1.ver}/index.html`)).toBe(false);
+    expect(bucket.store.has(`pages/${artifactId}/${v2.ver}/index.html`)).toBe(true);
+    expect(bucket.store.has(`pages/${artifactId}/${v3.ver}/index.html`)).toBe(true);
+
+    // 3. Cleanup still cleans staged files if manifest read rejects concurrently with R2 puts
+    bucket.get = async (key) => {
+      if (key === `pages/${artifactId}/manifest.json`) throw new Error("manifest_r2_down");
+      return origGet(key);
+    };
+    bucket.delete = origDelete;
+    const errRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        body: makeZip([{ name: "index.html", data: "<h1>err</h1>" }]),
+      }),
+      env,
+    );
+    expect(errRes.status).toBe(500);
+    const storedVersions = new Set(
+      [...bucket.store.keys()]
+        .map((k) => /^pages\/art_optcommit1234\/([a-f0-9]{12})\//.exec(k)?.[1])
+        .filter(Boolean),
+    );
+    expect([...storedVersions].sort((a, b) => a.localeCompare(b))).toEqual(
+      [v2.ver, v3.ver].sort((a, b) => a.localeCompare(b)),
+    );
+
+    // 4. Peak R2 concurrency stays <= 6 across manifest+puts, and mid-upload failure aborts remaining puts
+    // and settles all in-flight sibling puts BEFORE deletePrefix starts cleanup
+    const manyFiles = [
+      { name: "index.html", data: "<h1>Many</h1>" },
+      ...Array.from({ length: 14 }, (_, i) => ({ name: `a${i}.txt`, data: `file-${i}` })),
+    ];
+    const manyZip = makeZip(manyFiles);
+    let activeR2 = 0;
+    let peakR2 = 0;
+    let putCount = 0;
+    let activeWhenCleanupStarted = -1;
+    const origList = bucket.list.bind(bucket);
+    bucket.get = async (key) => {
+      activeR2 += 1;
+      peakR2 = Math.max(peakR2, activeR2);
+      try {
+        await new Promise((r) => setTimeout(r, 4));
+        return await origGet(key);
+      } finally {
+        activeR2 -= 1;
+      }
+    };
+    bucket.put = async (key, value, opts) => {
+      activeR2 += 1;
+      peakR2 = Math.max(peakR2, activeR2);
+      const seq = ++putCount;
+      try {
+        await new Promise((r) => setTimeout(r, seq === 2 ? 2 : 12));
+        if (seq === 2) throw new Error("mid_upload_r2_failure");
+        return await origPut(key, value, opts);
+      } finally {
+        activeR2 -= 1;
+      }
+    };
+    bucket.list = async (opts) => {
+      if (activeWhenCleanupStarted === -1) activeWhenCleanupStarted = activeR2;
+      return origList(opts);
+    };
+    const midFailRes = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${SERVICE_KEY}` },
+        body: manyZip,
+      }),
+      env,
+    );
+    expect(midFailRes.status).toBe(500);
+    expect(peakR2).toBeGreaterThan(1);
+    expect(peakR2).toBeLessThanOrEqual(6);
+    expect(putCount).toBeLessThan(manyFiles.length);
+    expect(activeWhenCleanupStarted).toBe(0);
+    const versionsAfterMidFail = new Set(
+      [...bucket.store.keys()]
+        .map((k) => /^pages\/art_optcommit1234\/([a-f0-9]{12})\//.exec(k)?.[1])
+        .filter(Boolean),
+    );
+    expect([...versionsAfterMidFail].sort((a, b) => a.localeCompare(b))).toEqual(
+      [v2.ver, v3.ver].sort((a, b) => a.localeCompare(b)),
+    );
   });
 
   it("sets default-src 'none' CSP on .pdf and non-HTML assets and rejects bare headerless private /_p/ requests", async () => {

@@ -674,4 +674,45 @@ describe("Tailwind v4 @source coverage contract", () => {
       "excluding ../**/*.json must drop changelog prose candidates from public-utilities.css",
     ).toBeGreaterThan(0)
   })
+
+  it("aliases every route *-utilities.css sheet to preview/empty.css in Storybook", () => {
+    const storybookRoot = path.resolve(webRoot, "../storybook")
+    const configFiles = [
+      path.join(storybookRoot, ".storybook/main.ts"),
+      path.join(storybookRoot, "vitest.config.ts"),
+    ]
+    const utilityImports = [
+      "@/app/public-utilities.css",
+      "@/app/community-utilities.css",
+      "@/app/tools/tools-utilities.css",
+      "./blog-utilities.css",
+      "./blog/blog-utilities.css",
+      "../guides-utilities.css",
+    ]
+    const aliasRe =
+      /\{\s*find:\s*(?:"([^"]+)"|\/((?:\\\/|[^/])+)\/),\s*replacement:\s*resolve\([^)]*empty\.css"\),?\s*\}/g
+
+    for (const configPath of configFiles) {
+      const source = readFileSync(configPath, "utf8")
+      const matchers: Array<(specifier: string) => boolean> = []
+      for (const match of source.matchAll(aliasRe)) {
+        if (match[1]) {
+          const exact = match[1]
+          matchers.push((specifier) => specifier === exact)
+        } else if (match[2]) {
+          const re = new RegExp(match[2])
+          matchers.push(
+            (specifier) => re.test(specifier) && specifier.replace(re, "/empty.css") === "/empty.css",
+          )
+        }
+      }
+      const relConfig = path.relative(path.resolve(webRoot, "../.."), configPath)
+      for (const specifier of utilityImports) {
+        expect(
+          matchers.some((fn) => fn(specifier)),
+          `${relConfig} must alias ${specifier} to preview/empty.css`,
+        ).toBe(true)
+      }
+    }
+  })
 })

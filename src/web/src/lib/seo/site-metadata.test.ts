@@ -24,18 +24,38 @@ describe("canonical site metadata", () => {
       canonical: SITE_URL,
       types: { "text/markdown": "/llms.txt" },
     })
-    expect(siteStructuredData.find((entry) => entry["@type"] === "WebApplication")).not.toHaveProperty("slogan")
+    const webApp = siteStructuredData.find((entry) => entry["@type"] === "WebApplication")
+    expect(webApp).not.toHaveProperty("slogan")
+    expect(webApp).toMatchObject({
+      "@type": "WebApplication",
+      "@id": "https://alook.ai/#software",
+      name: "Alook",
+      url: "https://alook.ai",
+      applicationCategory: "CommunicationApplication",
+      applicationSubCategory: "Multiplayer AI Team Chat & Community IM",
+      license: "https://www.apache.org/licenses/LICENSE-2.0",
+      disambiguatingDescription: expect.stringContaining("unrelated to Alook Browser"),
+    })
     expect(siteStructuredData.find((entry) => entry["@type"] === "Organization")).toMatchObject({
       "@type": "Organization",
+      "@id": "https://alook.ai/#organization",
       name: "Alook",
       alternateName: ["Alook AI", "alook.ai"],
+      disambiguatingDescription: expect.stringContaining("unrelated to Alook Browser"),
       url: "https://alook.ai",
       sameAs: [
         "https://github.com/alookai/alook",
+        "https://github.com/alookai",
         "https://x.com/alook_ai",
         "https://discord.com/invite/24PHyEHU3M",
         "https://apps.apple.com/app/alook-ai/id6808140039",
         "https://play.google.com/store/apps/details?id=ai.alook.android",
+        "https://opensourcealternative.to/project/alook",
+        "https://www.uneed.best/tool/alook",
+        "https://devhunt.org/tool/alook",
+        "https://startupbase.io/@alookai",
+        "https://superpublic.org/tools/alook",
+        "https://alookteam.substack.com/",
       ],
       slogan: expect.any(String),
     })

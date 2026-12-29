@@ -131,7 +131,7 @@ export function BotPrivacyManagedPanel({
   shell: PrivacyPanelShellConfig
   renderPipeline: (props: {
     owner: string
-    bot: { id: string; name: string; image?: string | null; machineId: string }
+    bot: { id: string; name: string; image?: string | null; machineId: string; isActive?: boolean }
     online: boolean
     onReconnectMachine?: () => void
   }) => ReactNode

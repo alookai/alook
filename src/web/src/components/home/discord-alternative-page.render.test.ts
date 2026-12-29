@@ -27,15 +27,22 @@ vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 
 import { DiscordAlternativePage } from "./discord-alternative-page"
+import { DISCORD_ALTERNATIVE_PILLAR } from "./campaign-pillar-content"
+import { CampaignPillarSections } from "./campaign-pillar-sections"
 import { LANDING_RELEASE_PREVIEW } from "@/lib/changelog-summary"
 import { DISCORD_ALTERNATIVE_FAQS, DISCORD_ALTERNATIVE_HERO, DISCORD_ALTERNATIVE_VALUES } from "./discord-alternative-content"
-import { LANDING_HERO } from "./landing-content"
+import { HOME_FAQS, LANDING_HERO } from "./landing-content"
+
+const HOME_FAQ_QUESTIONS = new Set(HOME_FAQS.map((item) => item.question))
 
 describe("DiscordAlternativePage render", () => {
-  it.each([false, true])("reuses LandingPage layout with Discord-alternative content (loggedIn=%s)", (isLoggedIn) => {
+  it.each([false, true])("reuses LandingPage layout with Discord-alternative pillar content (loggedIn=%s)", (isLoggedIn) => {
     sessionState.isLoggedIn = isLoggedIn
     withRenderedLandingDocument(
-      createElement(DiscordAlternativePage, { releasePreview: LANDING_RELEASE_PREVIEW }),
+      createElement(DiscordAlternativePage, {
+        releasePreview: LANDING_RELEASE_PREVIEW,
+        pillarSlot: createElement(CampaignPillarSections, { pillar: DISCORD_ALTERNATIVE_PILLAR }),
+      }),
       "https://alook.ai/discord-alternative",
       (doc) => {
         const hero = doc.querySelector('[data-testid="landing-hero"]')
@@ -54,18 +61,27 @@ describe("DiscordAlternativePage render", () => {
 
         expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Feels like Discord")
         expect(doc.querySelector("#use-cases")).toBeNull()
+        expect(doc.querySelector("#testimonials")).toBeNull()
+        expect(doc.querySelector("#product")).toBeNull()
 
         const valueEl = doc.querySelector("#value")
-        const testimonialsEl = doc.querySelector("#testimonials")
         const releaseEl = doc.querySelector('[data-testid="landing-release-section"]')
-        const productEl = doc.querySelector("#product")
+        const pillarEl = doc.querySelector('[data-testid="campaign-pillar-sections"]')
         expect(valueEl).not.toBeNull()
-        expect(testimonialsEl).not.toBeNull()
         expect(releaseEl).not.toBeNull()
-        expect(productEl).not.toBeNull()
-        expect(valueEl!.compareDocumentPosition(testimonialsEl!) & 4).toBe(4)
-        expect(testimonialsEl!.compareDocumentPosition(releaseEl!) & 4).toBe(4)
-        expect(releaseEl!.compareDocumentPosition(productEl!) & 4).toBe(4)
+        expect(pillarEl).not.toBeNull()
+        expect(valueEl!.compareDocumentPosition(releaseEl!) & 4).toBe(4)
+        expect(releaseEl!.compareDocumentPosition(pillarEl!) & 4).toBe(4)
+
+        expect(pillarEl!.querySelector("#pillar-opener-heading")?.textContent).toBe(
+          DISCORD_ALTERNATIVE_PILLAR.opener.heading,
+        )
+        expect(pillarEl!.querySelector("table")).not.toBeNull()
+        expect(pillarEl!.textContent).toContain(DISCORD_ALTERNATIVE_PILLAR.opener.directAnswer)
+        expect(pillarEl!.textContent).toContain(DISCORD_ALTERNATIVE_PILLAR.comparison.boundaryNote)
+        for (const guide of DISCORD_ALTERNATIVE_PILLAR.relatedGuides.items) {
+          expect(pillarEl!.querySelector(`a[href="${guide.href}"]`)).not.toBeNull()
+        }
 
         const valueTitles = Array.from(doc.querySelectorAll('[data-testid^="landing-value-"] h2')).map(h => h.textContent)
         expect(valueTitles).toEqual(DISCORD_ALTERNATIVE_VALUES.map(v => v.title))
@@ -76,13 +92,29 @@ describe("DiscordAlternativePage render", () => {
         expect(faqSchema["@type"]).toBe("FAQPage")
         expect(faqSchema.mainEntity).toHaveLength(DISCORD_ALTERNATIVE_FAQS.length)
         expect(faqSchema.mainEntity[0].name).toBe(DISCORD_ALTERNATIVE_FAQS[0].question)
+        for (const item of DISCORD_ALTERNATIVE_FAQS) {
+          expect(HOME_FAQ_QUESTIONS.has(item.question)).toBe(false)
+        }
 
         const closing = doc.querySelector('[data-testid="landing-closing"]')
         expect(closing?.querySelector("h2")?.textContent).toContain("Keep the channels.")
 
-        const bodyText = doc.body.textContent ?? ""
+        for (const heading of doc.querySelectorAll("h1, h2, h3")) {
+          const text = (heading.textContent ?? "").replace(/\s+/g, " ").trim()
+          expect(text.endsWith("."), `Heading should not end with period: ${text}`).toBe(false)
+        }
+
+        const bodyClone = doc.body.cloneNode(true) as HTMLElement
+        bodyClone.querySelector('[data-testid="landing-release-section"]')?.remove()
+        const bodyText = bodyClone.textContent ?? ""
+        expect(bodyText).not.toContain("—")
         expect(bodyText).not.toMatch(/AI agents are optional/i)
         expect(bodyText).not.toMatch(/use Alook just for people/i)
+        expect(bodyText).not.toMatch(/\bscrub\b/i)
+        expect(bodyText).not.toMatch(/folder sandbox/i)
+        expect(bodyText).not.toMatch(/approval cards/i)
+        expect(bodyText).toMatch(/hard-block/i)
+        expect(doc.querySelector(".uppercase")).toBeNull()
       },
     )
   })

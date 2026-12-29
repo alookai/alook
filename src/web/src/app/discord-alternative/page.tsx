@@ -1,4 +1,6 @@
 import * as m from "#paraglide/messages"
+import { DISCORD_ALTERNATIVE_PILLAR } from "@/components/home/campaign-pillar-content"
+import { CampaignPillarSections } from "@/components/home/campaign-pillar-sections"
 import {
   DISCORD_ALTERNATIVE_META_DESCRIPTION,
   DISCORD_ALTERNATIVE_META_TITLE,
@@ -20,14 +22,17 @@ const pageSchemaJson = buildRootPillarSchema({
   description: DISCORD_ALTERNATIVE_META_DESCRIPTION,
   path: "/discord-alternative",
   breadcrumbLabel: m.nav_discord_alternative(),
-  dateModified: "2026-12-21",
+  dateModified: DISCORD_ALTERNATIVE_PILLAR.lastModified,
 })
 
 export default function Page() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: pageSchemaJson }} />
-      <DiscordAlternativePage releasePreview={LANDING_RELEASE_PREVIEW} />
+      <DiscordAlternativePage
+        releasePreview={LANDING_RELEASE_PREVIEW}
+        pillarSlot={<CampaignPillarSections pillar={DISCORD_ALTERNATIVE_PILLAR} />}
+      />
     </>
   )
 }

@@ -16,6 +16,7 @@ import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import {
   useCanonicalCommunityProfile,
   useCanonicalProfilesByUserId,
+  useCanonicalProfilesProjection,
   useDmProjection,
 } from "@/lib/community-db/projections"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
@@ -1749,4 +1750,150 @@ describe("bot runtime single-source-of-truth & typing derivation", () => {
     unmount()
     qc.clear()
   })
+
+  it(
+    "revoking a clone's channel access aligns canonical profiles, ws-store, and all surfaces to idle",
+    async () => {
+      const now = "2026-12-29T10:00:00.000Z"
+      const revokedRuntime = {
+        botId: "bot_revoked_clone",
+        machineId: "m_1",
+        online: true,
+        state: "idle" as const,
+        clones: [
+          {
+            id: "ch_revoked_clone",
+            purpose: "Private channel task",
+            status: "working" as const,
+            createdAt: now,
+          },
+        ],
+      }
+
+      // Direct unit check on applyLiveBotRuntimeToProfile with channelAccessScopes.
+      const baseProfile = {
+        id: "bot_revoked_clone",
+        name: "RevokedCloneBot",
+        discriminator: "4321",
+        kind: "bot" as const,
+        ownerUserId: "u_me",
+        presence: "online" as const,
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      }
+      const revokedScopes = new Map([["ch_revoked_clone", { revoked: true }]])
+      expect(
+        applyLiveBotRuntimeToProfile(
+          baseProfile,
+          "bot_revoked_clone",
+          "online",
+          { statusEmoji: "⚡", statusText: "Working on it" },
+          revokedRuntime,
+          false,
+          revokedScopes,
+        ),
+      ).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+
+      const { qc, registry, runtime, wrapper } = await createBotRuntimeFixture()
+      try {
+        await writeCommunityCollectionChanges(registry, "profiles", [
+          {
+            ...profileResourceFixture({
+              id: "bot_revoked_clone",
+              name: "RevokedCloneBot",
+              discriminator: "4321",
+              kind: "bot",
+              ownerUserId: "u_me",
+              statusEmoji: "⚡",
+              statusText: "Working on it",
+            }),
+            presence: "online",
+          },
+        ])
+        qc.setQueryData(communityKeys.bots(), {
+          bots: [
+            {
+              id: "bot_revoked_clone",
+              machineId: "m_1",
+              runtime: "claude",
+              modelName: "claude-sonnet-4-6",
+              reasoningEffort: null,
+              runtimeConfigRevision: 1,
+              isActive: true,
+            },
+          ],
+          observed: true,
+        })
+
+        act(() => {
+          runtime.ws.actions.applyBotRuntimeSnapshot([revokedRuntime])
+          runtime.ws.actions.setBotActivity("bot_revoked_clone", "⚡", "Working on it")
+        })
+
+        const hooks = renderHook(
+          () => ({
+            projection: useCanonicalProfilesProjection(["bot_revoked_clone"]),
+            single: useCanonicalCommunityProfile("bot_revoked_clone"),
+            badge: useBotWorkingBadgeState("bot_revoked_clone"),
+            runningOwned: useRunningOwnedBots(),
+          }),
+          { wrapper },
+        )
+
+        try {
+          await waitFor(() => {
+            expect(hooks.result.current.projection.data.get("bot_revoked_clone")?.statusText).toBe("Working on it")
+            expect(hooks.result.current.single?.statusText).toBe("Working on it")
+            expect(hooks.result.current.badge.isWorking).toBe(true)
+            expect(hooks.result.current.runningOwned.runningBots.map((b) => b.id)).toEqual(["bot_revoked_clone"])
+          })
+          expect(runtime.ws.get().botActivityById.get("bot_revoked_clone")).toEqual({
+            statusEmoji: "⚡",
+            statusText: "Working on it",
+          })
+
+          // Unrelated channel scope change keeps working state intact.
+          act(() => {
+            runtime.ws.actions.observeChannelScope("srv_1", "ch_unrelated")
+          })
+          expect(hooks.result.current.projection.data.get("bot_revoked_clone")?.statusText).toBe("Working on it")
+          expect(hooks.result.current.single?.statusText).toBe("Working on it")
+
+          // Revoking the clone's bound channel aligns MemberList/Friends, single profile, DM badge,
+          // Combo Live, and ws-store to idle immediately.
+          act(() => {
+            runtime.ws.actions.revokeChannelAccess("srv_1", "ch_revoked_clone")
+          })
+          await waitFor(() => {
+            const projected = hooks.result.current.projection.data.get("bot_revoked_clone")
+            expect(projected).toMatchObject({ presence: "online", statusEmoji: null, statusText: null })
+            expect(deriveBotRuntimeState(projected).state).toBe("idle")
+            expect(hooks.result.current.single).toMatchObject({
+              presence: "online",
+              statusEmoji: null,
+              statusText: null,
+            })
+            expect(hooks.result.current.badge.isWorking).toBe(false)
+            expect(hooks.result.current.runningOwned.runningBots).toEqual([])
+            expect(runtime.ws.get().botActivityById.get("bot_revoked_clone")).toBeNull()
+          })
+
+          // Reverse order: subsequent runtime update while channel is already revoked also suppresses activity.
+          act(() => {
+            runtime.ws.actions.setBotActivity("bot_revoked_clone", "⚡", "Working on it")
+            runtime.ws.actions.applyBotRuntimeUpdate([revokedRuntime])
+          })
+          expect(runtime.ws.get().botActivityById.get("bot_revoked_clone")).toBeNull()
+          expect(hooks.result.current.projection.data.get("bot_revoked_clone")).toMatchObject({
+            statusEmoji: null,
+            statusText: null,
+          })
+        } finally {
+          hooks.unmount()
+        }
+      } finally {
+        qc.clear()
+      }
+    },
+  )
 })

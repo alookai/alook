@@ -622,3 +622,53 @@ test('Alook report configuration preserves Community (/c), Alook Docs 50KB, User
   assert.match(md, /transitions=\*\*2\/2\*\*/)
   assert.match(md, /`CommunityModuleRoute` entries/)
 })
+
+test('Alook CSS rules reject masked backdrop-filter blur and Inbox wall-clock floor flags open stalls', () => {
+  const badHaloCss = `
+.cardHalo {
+  backdrop-filter: blur(18px) saturate(92%);
+  mask-image: radial-gradient(49% 48% at 49% 50%, black 46%, transparent 100%);
+}
+`
+  const cssRes = analyzeCssContent(
+    'src/web/src/components/community/shell/inbox/community-inbox-popover.module.css',
+    badHaloCss,
+    alookConfig.css,
+  )
+  assert.deepEqual(
+    cssRes.hazards.map(h => h.ruleId),
+    ['css-masked-backdrop-blur'],
+  )
+
+  const okFloor = analyzeInboxToggleFloor({
+    scenario: 'popover_inbox_toggle',
+    firstVisibleMotionMs: 24.5,
+    messagesPaintedMs: 62.1,
+    budget: INBOX_TOGGLE_FLOOR_BUDGET,
+  })
+  assert.equal(okFloor.hazards.length, 0)
+
+  const slowFloor = analyzeInboxToggleFloor({
+    scenario: 'popover_inbox_toggle',
+    firstVisibleMotionMs: 120,
+    messagesPaintedMs: 260,
+    requireWallClock: true,
+    budget: INBOX_TOGGLE_FLOOR_BUDGET,
+  })
+  assert.deepEqual(
+    slowFloor.hazards.map(h => h.ruleId),
+    ['runtime-inbox-first-visible-motion-budget', 'runtime-inbox-messages-painted-budget'],
+  )
+
+  const missingWallClockFloor = analyzeInboxToggleFloor({
+    scenario: 'popover_inbox_toggle',
+    firstVisibleMotionMs: null,
+    messagesPaintedMs: null,
+    requireWallClock: true,
+    budget: INBOX_TOGGLE_FLOOR_BUDGET,
+  })
+  assert.deepEqual(
+    missingWallClockFloor.hazards.map(h => h.ruleId),
+    ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
+  )
+})

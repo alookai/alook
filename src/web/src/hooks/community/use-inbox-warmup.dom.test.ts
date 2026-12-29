@@ -61,11 +61,17 @@ describe("useInboxWarmup", () => {
       },
     )
     try {
-      await act(async () => { await vi.advanceTimersByTimeAsync(3_500) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(750) })
       expect(preloadChunk).not.toHaveBeenCalled()
       expect(apiFetchMock).not.toHaveBeenCalled()
 
+      // JS chunk preloads after 1s + idle without prematurely fetching unread /messages
       await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+      expect(preloadChunk).toHaveBeenCalledTimes(1)
+      expect(apiFetchMock).not.toHaveBeenCalled()
+
+      // Top-1 unread /messages prefetches after 4s + idle
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000) })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
       expect(apiFetchMock).toHaveBeenCalledTimes(1)
       expect(apiFetchMock).toHaveBeenCalledWith(
@@ -113,16 +119,16 @@ describe("useInboxWarmup", () => {
       createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
 
     const earlyHook = renderHook(() => useInboxWarmup(owner.client, [], preloadChunk), { wrapper: Wrapper })
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(750) })
     expect(requestIdleCallbackSpy).not.toHaveBeenCalled()
     expect(preloadChunk).not.toHaveBeenCalled()
     earlyHook.unmount()
-    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
     expect(requestIdleCallbackSpy).not.toHaveBeenCalled()
     expect(preloadChunk).not.toHaveBeenCalled()
 
     const midHook = renderHook(() => useInboxWarmup(owner.client, [], preloadChunk), { wrapper: Wrapper })
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
     expect(requestIdleCallbackSpy).toHaveBeenCalledTimes(1)
     expect(preloadChunk).not.toHaveBeenCalled()
     midHook.unmount()
@@ -134,7 +140,7 @@ describe("useInboxWarmup", () => {
       await act(async () => { liveHook.result.current() })
       expect(preloadChunk).toHaveBeenCalledTimes(1)
 
-      await act(async () => { await vi.advanceTimersByTimeAsync(4_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
       expect(requestIdleCallbackSpy).toHaveBeenCalledTimes(2)
       for (const cb of [...idleCallbacks.values()]) cb()
       expect(preloadChunk).toHaveBeenCalledTimes(2)

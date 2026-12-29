@@ -32,12 +32,14 @@ import {
   type BotTriggerStoredResult,
   type DailyUsageBreakdownEntry,
   type DailyUsageMetric,
+  type ReasoningEffort,
 } from "@alook/shared"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { sanitizeAnalyticsSlug } from "@alook/shared/analytics"
 import { recordAnalyticsEvent } from "./analytics"
 import { fanOutBotActivation } from "./bot-fanout"
 import { pushBotEventToMachine } from "./bot-push"
+import type { ApiExecutionContextLike } from "./broadcast"
 import { generateApiId } from "./member-dto"
 import type { ApiEnv } from "../types"
 import type { ApiWsDoEnv } from "./ws-do-client"
@@ -170,71 +172,129 @@ function botGreetingWakePrompt(input: {
   ].join("\n")
 }
 
+type CreatedBotLifecycleTarget = {
+  id: string
+  name: string
+  discriminator: string
+  description: string
+  machineId: string
+  runtime?: string
+  modelName?: string | null
+  reasoningEffort?: ReasoningEffort | null
+  runtimeConfigRevision?: number
+}
+
 export async function completeBotCreation(
   env: ApiWsDoEnv,
   db: Database,
   ownerId: string,
   owner: { name: string; discriminator: string },
-  bots: readonly {
-    id: string
-    name: string
-    discriminator: string
-    description: string
-    machineId: string
-  }[],
-  options: { greet?: boolean } = {},
+  bots: readonly CreatedBotLifecycleTarget[],
+  options: { greet?: boolean; executionCtx?: ApiExecutionContextLike } = {},
 ): Promise<{ dmIds: Map<string, string>; onlineBotIds: ReadonlySet<string> | null }> {
   const greet = options.greet ?? true
-  try {
-    await queries.communityFriendship.ensureNewSiblingBotFriendships(
-      db,
-      ownerId,
-      bots.map((bot) => bot.id),
-    )
-  } catch {
-    // Best-effort sibling friendship backfill.
-  }
-
   const dmIds = new Map<string, string>()
-  for (const bot of bots) {
-    try {
-      const dm = await queries.communityDm.createOrGetDM(db, { userId1: ownerId, userId2: bot.id })
-      if (dm?.id) dmIds.set(bot.id, dm.id)
-    } catch {
-      // Best-effort owner DM creation.
-    }
-  }
 
-  const onlineBotIds = await fanOutBotActivation(
-    { env, db },
-    { ownerId, owner, bots },
-  )
+  const [onlineBotIds] = await Promise.all([
+    fanOutBotActivation(
+      { env, db, executionCtx: options.executionCtx },
+      { ownerId, owner, bots, freshlyCreated: true },
+    ),
+    (async () => {
+      try {
+        await queries.communityFriendship.ensureNewSiblingBotFriendships(
+          db,
+          ownerId,
+          bots.map((bot) => bot.id),
+        )
+      } catch {
+        // Best-effort sibling friendship backfill.
+      }
+    })(),
+    ...bots.map(async (bot) => {
+      try {
+        const dm = await queries.communityDm.createOrGetDM(db, { userId1: ownerId, userId2: bot.id })
+        if (dm?.id) dmIds.set(bot.id, dm.id)
+      } catch {
+        // Best-effort owner DM creation.
+      }
+    }),
+  ])
 
   if (greet) {
-    for (const bot of bots) {
-      try {
-        const wakeContext = await queries.communityBot.getBotWakeContext(db, bot.id)
-        if (wakeContext.state !== "ready") continue
-        await pushBotEventToMachine(env, wakeContext.machineId, {
-          type: "agent:event",
-          agentId: bot.id,
-          config: makeRuntimeConfig({
-            runtime: wakeContext.runtime,
-            model: resolveModelConfig(wakeContext.modelName),
-            reasoningEffort: wakeContext.reasoningEffort ?? undefined,
-            runtimeConfigRevision: wakeContext.runtimeConfigRevision,
-            agentName: wakeContext.name,
-            agentHandle: `@${formatHandle(wakeContext.name, wakeContext.discriminator)}`,
-          }),
-          launchId: generateApiId(),
-          prompt: botGreetingWakePrompt({
-            owner,
-            bot: { name: bot.name, description: bot.description },
-          }),
-        })
-      } catch {
-        // Best-effort initial greeting wake.
+    const sendGreetingWakes = async () => {
+      const missingRuntimeBots = bots.filter((bot) => bot.runtime === undefined)
+      const fetchedWakeById = new Map<
+        string,
+        Awaited<ReturnType<typeof queries.communityBot.getBotWakeContext>>
+      >()
+      if (missingRuntimeBots.length === 1) {
+        const onlyBot = missingRuntimeBots[0]!
+        try {
+          fetchedWakeById.set(onlyBot.id, await queries.communityBot.getBotWakeContext(db, onlyBot.id))
+        } catch {
+          // Best-effort initial greeting wake.
+        }
+      } else if (missingRuntimeBots.length > 1) {
+        try {
+          const batch = await queries.communityBot.getBotWakeContexts(
+            db,
+            missingRuntimeBots.map((bot) => bot.id),
+          )
+          for (const [id, ctx] of batch) fetchedWakeById.set(id, ctx)
+        } catch {
+          // Best-effort initial greeting wake.
+        }
       }
+      for (const bot of bots) {
+        try {
+          const wakeContext = bot.runtime !== undefined
+            ? {
+                state: "ready" as const,
+                machineId: bot.machineId,
+                runtime: bot.runtime,
+                modelName: bot.modelName ?? null,
+                reasoningEffort: bot.reasoningEffort ?? null,
+                runtimeConfigRevision: bot.runtimeConfigRevision ?? 0,
+                name: bot.name,
+                discriminator: bot.discriminator,
+              }
+            : fetchedWakeById.get(bot.id)
+          if (!wakeContext || wakeContext.state !== "ready") continue
+          await pushBotEventToMachine(env, wakeContext.machineId, {
+            type: "agent:event",
+            agentId: bot.id,
+            config: makeRuntimeConfig({
+              runtime: wakeContext.runtime,
+              model: resolveModelConfig(wakeContext.modelName),
+              reasoningEffort: wakeContext.reasoningEffort ?? undefined,
+              runtimeConfigRevision: wakeContext.runtimeConfigRevision,
+              agentName: wakeContext.name,
+              agentHandle: `@${formatHandle(wakeContext.name, wakeContext.discriminator)}`,
+            }),
+            launchId: generateApiId(),
+            prompt: botGreetingWakePrompt({
+              owner,
+              bot: { name: bot.name, description: bot.description },
+            }),
+          })
+        } catch {
+          // Best-effort initial greeting wake.
+        }
+      }
+    }
+    const greetWork = sendGreetingWakes()
+    if (options.executionCtx) {
+      let scheduled = false
+      try {
+        options.executionCtx.waitUntil(greetWork)
+        scheduled = true
+      } catch {
+        // Fall back to awaiting inline when waitUntil is unavailable.
+      }
+      if (!scheduled) await greetWork
+    } else {
+      await greetWork
     }
   }
 
@@ -262,15 +322,32 @@ export async function createBotFromValidatedBody(
   db: Database,
   userId: string,
   body: ReturnType<typeof CommunityBotCreateRequestSchema.parse>,
+  options: { executionCtx?: ApiExecutionContextLike } = {},
 ): Promise<Response> {
   const startedAt = Date.now()
-  const capacity = await queries.productPlan.getBotCapacitySummary(db, userId)
+  const [capacityRes, machineRes, ownerRes] = await Promise.allSettled([
+    queries.productPlan.getBotCapacitySummary(db, userId),
+    queries.communityBot.getMachineForOwner(db, body.machineId, userId),
+    queries.user.getUserPublic(db, userId),
+  ])
+  if (capacityRes.status === "rejected") throw capacityRes.reason
+  const capacity = capacityRes.value
   if (capacity.ownedCount >= capacity.limit) {
-    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: capacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
+    recordAnalyticsEvent(env, {
+      kind: "operation",
+      name: "bot.create",
+      actorId: userId,
+      surface: "paywall",
+      target: capacity.plan.id,
+      outcome: "error",
+      errorCode: "bot_limit_reached",
+      durationMs: Date.now() - startedAt,
+    })
     return botLimitReachedResponse(capacity)
   }
 
-  const machine = await queries.communityBot.getMachineForOwner(db, body.machineId, userId)
+  if (machineRes.status === "rejected") throw machineRes.reason
+  const machine = machineRes.value
   if (!machine) return Response.json({ error: "machine not found" }, { status: 404 })
 
   const runtime = machine.availableRuntimes.find((r) => r.id === body.runtime)
@@ -292,6 +369,15 @@ export async function createBotFromValidatedBody(
     throw error
   }
 
+  if (ownerRes.status === "rejected") throw ownerRes.reason
+  const owner = ownerRes.value
+  if (!owner) {
+    return Response.json(
+      { error: "owner not resolvable — retry after re-authenticating" },
+      { status: 500 },
+    )
+  }
+
   const allowRemoteMachines = body.allowRemoteMachines ?? true
   let created: Awaited<ReturnType<typeof queries.communityBot.createBot>>
   try {
@@ -309,16 +395,17 @@ export async function createBotFromValidatedBody(
   } catch (error) {
     if (!queries.communityBot.isBotEntitlementLimitError(error)) throw error
     const currentCapacity = await queries.productPlan.getBotCapacitySummary(db, userId)
-    recordAnalyticsEvent(env, { kind: "operation", name: "bot.create", actorId: userId, surface: "paywall", target: currentCapacity.plan.id, outcome: "error", errorCode: "bot_limit_reached", durationMs: Date.now() - startedAt })
+    recordAnalyticsEvent(env, {
+      kind: "operation",
+      name: "bot.create",
+      actorId: userId,
+      surface: "paywall",
+      target: currentCapacity.plan.id,
+      outcome: "error",
+      errorCode: "bot_limit_reached",
+      durationMs: Date.now() - startedAt,
+    })
     return botLimitReachedResponse(currentCapacity)
-  }
-
-  const owner = await queries.user.getUserPublic(db, userId)
-  if (!owner) {
-    return Response.json(
-      { error: "owner not resolvable — retry after re-authenticating" },
-      { status: 500 },
-    )
   }
 
   const { dmIds, onlineBotIds } = await completeBotCreation(
@@ -333,9 +420,13 @@ export async function createBotFromValidatedBody(
         discriminator: created.discriminator,
         description: created.description,
         machineId: body.machineId,
+        runtime: body.runtime,
+        modelName,
+        reasoningEffort: effortResolution.canonicalEffort,
+        runtimeConfigRevision: 0,
       },
     ],
-    { greet: body.greet },
+    { greet: body.greet, executionCtx: options.executionCtx },
   )
   const machineOnline = onlineBotIds ? onlineBotIds.has(created.botId) : machine.status === "online"
 
@@ -378,6 +469,7 @@ export async function createBotForUser(
   db: Database,
   userId: string,
   rawBody: unknown,
+  options: { executionCtx?: ApiExecutionContextLike } = {},
 ): Promise<Response> {
   const parsed = CommunityBotCreateRequestSchema.safeParse(rawBody)
   if (!parsed.success) {
@@ -395,7 +487,7 @@ export async function createBotForUser(
   if (requiresExplicitModel(body.runtime) && !body.model?.trim()) {
     return Response.json({ error: "Choose a model before saving" }, { status: 400 })
   }
-  return createBotFromValidatedBody(env, db, userId, body)
+  return createBotFromValidatedBody(env, db, userId, body, options)
 }
 
 export function botCreationFailure(

@@ -592,9 +592,10 @@ export async function fanOutBotActivation(
     owner?: { name: string; discriminator: string } | null
     bots: readonly BotLifecycleFanoutTarget[]
     emitFollowUpdates?: boolean
+    freshlyCreated?: boolean
   },
 ): Promise<ReadonlySet<string> | null> {
-  const { ownerId, bots, emitFollowUpdates } = input
+  const { ownerId, bots, emitFollowUpdates, freshlyCreated } = input
   if (bots.length === 0) return new Set()
   const owner = input.owner !== undefined
     ? input.owner
@@ -603,20 +604,23 @@ export async function fanOutBotActivation(
         return null
       })
   if (owner) {
-    for (const bot of bots) {
-      if (!bot.machineId) continue
-      await pushBotEventToMachine(deps.env, bot.machineId, {
-        type: "bot:added",
-        botId: bot.id,
-        name: bot.name,
-        discriminator: bot.discriminator,
-        description: bot.description || undefined,
-        ownerName: owner.name,
-        ownerDiscriminator: owner.discriminator,
-      }).catch((err) => {
-        log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
-      })
-    }
+    await Promise.all(
+      bots.map((bot) =>
+        bot.machineId
+          ? pushBotEventToMachine(deps.env, bot.machineId, {
+              type: "bot:added",
+              botId: bot.id,
+              name: bot.name,
+              discriminator: bot.discriminator,
+              description: bot.description || undefined,
+              ownerName: owner.name,
+              ownerDiscriminator: owner.discriminator,
+            }).catch((err) => {
+              log.warn("bot_activation_push_failed", { botId: bot.id, err: String(err) })
+            })
+          : Promise.resolve(),
+      ),
+    )
   }
   const readOnlineBotIds = (ids: readonly string[]): Promise<ReadonlySet<string> | null> =>
     queries.communityMachine
@@ -627,6 +631,31 @@ export async function fanOutBotActivation(
         return null
       })
   let latestOnlineBotIds = await readOnlineBotIds(bots.map((b) => b.id))
+  if (freshlyCreated && !emitFollowUpdates) {
+    if (!latestOnlineBotIds) return null
+    const onlineBots = bots.filter((bot) => latestOnlineBotIds!.has(bot.id))
+    if (onlineBots.length === 0) return latestOnlineBotIds
+    const runtimeEntries: OwnedBotRuntimeEntry[] = onlineBots
+      .filter((bot): bot is BotLifecycleFanoutTarget & { machineId: string } => Boolean(bot.machineId))
+      .map((bot) => ({
+        botId: bot.id,
+        machineId: bot.machineId,
+        online: true,
+        state: "idle",
+        clones: [],
+      }))
+    const deliveries: ApiCommunityUserDelivery[] = [
+      ...onlineBots.map((bot) => ({
+        userId: ownerId,
+        event: { type: WS_EVENTS.PRESENCE_UPDATE, userId: bot.id, online: true },
+      })),
+      ...(runtimeEntries.length > 0
+        ? [{ userId: ownerId, event: { type: WS_EVENTS.BOT_RUNTIME_UPDATE, bots: runtimeEntries } }]
+        : []),
+    ]
+    await broadcastDeliveriesSafe(deps, deliveries)
+    return latestOnlineBotIds
+  }
   const onlineIds = bots.filter((bot) => latestOnlineBotIds?.has(bot.id)).map((bot) => bot.id)
   const filterStillOnline = async (ids: readonly string[]): Promise<string[]> => {
     const live = await readOnlineBotIds(ids)

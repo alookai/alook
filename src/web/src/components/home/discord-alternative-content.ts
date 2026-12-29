@@ -37,7 +37,7 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
     description: m.campaign_discord_val_flows_desc(),
     bullets: [
       m.campaign_discord_val_flows_b1(),
-      m.campaign_discord_val_flows_b2(),
+      m.campaign_shared_bullet_bridges(),
       m.campaign_discord_val_flows_b3(),
     ],
     cta: m.campaign_discord_val_flows_cta(),

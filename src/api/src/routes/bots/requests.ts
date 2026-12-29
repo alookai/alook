@@ -25,6 +25,7 @@ import {
   makeFanoutDeps,
   parseValidatedJsonBody,
   requireBotActor,
+  tryGetExecutionCtx,
 } from "../route-helpers"
 
 function pickTriggerCredentials(body: {
@@ -162,6 +163,7 @@ export const botsRequestRoutes = new Hono<AppEnv>()
                 ? [{ ...item.createdBot, description: item.description, machineId: item.machineId }]
                 : [],
             ),
+            { executionCtx: tryGetExecutionCtx(c) },
           )
         }
       }

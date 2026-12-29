@@ -259,6 +259,9 @@ export function analyzeInboxToggleFloor({
   skeletonCount = 0,
   attentionRequests = [],
   messageRequests = [],
+  firstVisibleMotionMs = null,
+  messagesPaintedMs = null,
+  requireWallClock = false,
   budget = INBOX_TOGGLE_FLOOR_BUDGET,
 }) {
   const hazards = []
@@ -302,12 +305,80 @@ export function analyzeInboxToggleFloor({
       reason: `Cached Inbox reopen "${scenario}" triggered ${messageRequests.length} /messages waterfall request(s) (budget: 0): ${messageRequests.join(', ')}.`,
     })
   }
+  const roundedMotionMs = firstVisibleMotionMs != null && Number.isFinite(Number(firstVisibleMotionMs))
+    ? Math.round(Number(firstVisibleMotionMs) * 100) / 100
+    : null
+  const roundedMessagesMs = messagesPaintedMs != null && Number.isFinite(Number(messagesPaintedMs))
+    ? Math.round(Number(messagesPaintedMs) * 100) / 100
+    : null
+  if (requireWallClock && Number.isFinite(budget.maxFirstVisibleMotionMs) && roundedMotionMs === null) {
+    hazards.push({
+      ruleId: 'runtime-inbox-first-visible-motion-missing',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs,
+      reason:
+        `Inbox open "${scenario}" did not record pointerdown->first-visible-motion timing ` +
+        `(fail-closed; check selector drift or open timeout).`,
+    })
+  } else if (
+    roundedMotionMs !== null
+    && Number.isFinite(budget.maxFirstVisibleMotionMs)
+    && roundedMotionMs > budget.maxFirstVisibleMotionMs
+  ) {
+    hazards.push({
+      ruleId: 'runtime-inbox-first-visible-motion-budget',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      firstVisibleMotionMs: roundedMotionMs,
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs,
+      reason:
+        `Inbox open "${scenario}" took ${roundedMotionMs}ms from pointerdown to first visible card motion ` +
+        `(budget: <= ${budget.maxFirstVisibleMotionMs}ms).`,
+    })
+  }
+  if (requireWallClock && Number.isFinite(budget.maxMessagesPaintedMs) && roundedMessagesMs === null) {
+    hazards.push({
+      ruleId: 'runtime-inbox-messages-painted-missing',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs,
+      reason:
+        `Inbox open "${scenario}" did not record pointerdown->messages-painted timing ` +
+        `(fail-closed; check selector drift or open timeout).`,
+    })
+  } else if (
+    roundedMessagesMs !== null
+    && Number.isFinite(budget.maxMessagesPaintedMs)
+    && roundedMessagesMs > budget.maxMessagesPaintedMs
+  ) {
+    hazards.push({
+      ruleId: 'runtime-inbox-messages-painted-budget',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      messagesPaintedMs: roundedMessagesMs,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs,
+      reason:
+        `Inbox open "${scenario}" took ${roundedMessagesMs}ms from pointerdown to first messages paint ` +
+        `(budget: <= ${budget.maxMessagesPaintedMs}ms).`,
+    })
+  }
   return {
     scenario,
     loadErrorCount,
     skeletonCount,
     attentionRequests,
     messageRequests,
+    firstVisibleMotionMs: roundedMotionMs,
+    messagesPaintedMs: roundedMessagesMs,
+    budget: {
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs ?? null,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs ?? null,
+    },
     hazards,
   }
 }

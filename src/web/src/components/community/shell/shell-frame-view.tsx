@@ -412,6 +412,92 @@ export function ShellFrameView({
     rail.onOpenHref,
     rail.onOpenMachines,
   ])
+  const sidebarKind = checkpoint.sidebar.kind
+  const sidebarSkeletonServerId = checkpoint.sidebar.kind === "server-skeleton"
+    ? checkpoint.sidebar.serverId
+    : null
+  const targetSidebarServerId = targetSidebar.kind === "server" ? targetSidebar.serverId : null
+  const railElement = useMemo(() => (
+    <ShellServerRail
+      railProps={rail.railProps}
+      breakpoint={breakpoint}
+      bottomInset={userBarClearancePx}
+      footer={railFooter}
+    />
+  ), [breakpoint, rail.railProps, railFooter, userBarClearancePx])
+  const sidebarElement = useMemo(() => (focused ? null : (
+    <>
+      <div
+        ref={sidebarMotionRef}
+        hidden={sidebarKind !== "keep"}
+        inert={sidebarKind !== "keep"}
+        aria-hidden={sidebarKind !== "keep" || undefined}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <DmSidebarSlot
+          key={`dm-sidebar:${profile.currentUser.id}`}
+          visible={sidebarKind === "keep"}
+          href={contentHref}
+          routeCommitted={routeCommitted}
+        />
+        <ServerSidebarSlot key={`server-sidebar:${profile.currentUser.id}`}
+          serverId={targetSidebarServerId} href={contentHref} routeCommitted={routeCommitted} />
+        {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}
+      </div>
+      {sidebarKind === "server-skeleton" && sidebarSkeletonServerId !== null
+        ? <ChannelSidebarSkeleton targetServerId={sidebarSkeletonServerId} />
+        : sidebarKind === "me-skeleton" ? <DmSidebarSkeleton /> : null}
+    </>
+  )), [
+    breakpoint,
+    contentHref,
+    focused,
+    profile.currentUser.id,
+    routeCommitted,
+    sidebar,
+    sidebarKind,
+    sidebarSkeletonServerId,
+    targetSidebarServerId,
+  ])
+  const focusedSlots = desktopTabs?.focusedSlots
+  const mainElement = useMemo(() => (
+    <div ref={mainMotionRef} data-slot="community-main-motion" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div hidden={Boolean(slotId)} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
+        <DesktopChatPane
+          key={profile.currentUser.id}
+          active={!slotId}
+          enablePane={breakpoint === "desktop"}
+          guardSlotId={desktopSlotId(profile.currentUser.id, DESKTOP_HOME_ID)}
+        >
+          {!slotId ? (awaitingDesktopSlot ? <CommunityPendingFrame href={contentHref} /> : main) : null}
+          {!slotId && <LazyTaskDetailSheet />}
+        </DesktopChatPane>
+      </div>
+      {focusedSlots?.map(({ slotId: id, routeKey }) => (
+        <div key={id} hidden={id !== slotId} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
+          <DesktopDestination
+            key={routeKey}
+            routeKey={routeKey}
+            slotId={id}
+            active={id === slotId}
+            enablePane={breakpoint === "desktop"}
+          >
+            {id === slotId ? main : null}
+            {id === slotId && <LazyTaskDetailSheet />}
+          </DesktopDestination>
+        </div>
+      ))}
+    </div>
+  ), [awaitingDesktopSlot, breakpoint, contentHref, focusedSlots, main, profile.currentUser.id, slotId])
+  const overlaysElement = useMemo(() => (!isInitial && (
+    <ShellFrameOverlays
+      controller={profile}
+      breakpoint={breakpoint}
+      extraDialogs={extraDialogs}
+      suppressProfileCard={profileInExtension}
+      serverThemeScope={serverThemeScope}
+    />
+  )), [breakpoint, extraDialogs, isInitial, profile, profileInExtension, serverThemeScope])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }
@@ -433,50 +519,10 @@ export function ShellFrameView({
       motionKey={checkpoint.targetHref}
       mobileMotionRef={mobileMotionRef}
       serverThemeScope={serverThemeScope}
-      rail={(
-        <ShellServerRail
-          railProps={rail.railProps}
-          breakpoint={breakpoint}
-          bottomInset={userBarClearancePx}
-          footer={railFooter}
-        />
-      )}
+      rail={railElement}
       preserveHiddenMobileModules
-      sidebar={focused ? null : <>
-        <div
-          ref={sidebarMotionRef}
-          hidden={checkpoint.sidebar.kind !== "keep"}
-          inert={checkpoint.sidebar.kind !== "keep"}
-          aria-hidden={checkpoint.sidebar.kind !== "keep" || undefined}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <DmSidebarSlot key={`dm-sidebar:${profile.currentUser.id}`} visible={checkpoint.sidebar.kind === "keep"} href={contentHref} routeCommitted={routeCommitted} />
-          <ServerSidebarSlot key={`server-sidebar:${profile.currentUser.id}`}
-            serverId={targetSidebar.kind === "server" ? targetSidebar.serverId : null} href={contentHref} routeCommitted={routeCommitted} />
-          {breakpoint === "desktop" ? sidebar() : sidebar({ noHeader: false })}
-        </div>
-        {checkpoint.sidebar.kind === "server-skeleton"
-          ? <ChannelSidebarSkeleton targetServerId={checkpoint.sidebar.serverId} />
-          : checkpoint.sidebar.kind === "me-skeleton" ? <DmSidebarSkeleton /> : null}
-      </>}
-      main={(
-        <div ref={mainMotionRef} data-slot="community-main-motion" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div hidden={Boolean(slotId)} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
-            <DesktopChatPane key={profile.currentUser.id} active={!slotId} enablePane={breakpoint === "desktop"} guardSlotId={desktopSlotId(profile.currentUser.id, DESKTOP_HOME_ID)}>
-              {!slotId ? (awaitingDesktopSlot ? <CommunityPendingFrame href={contentHref} /> : main) : null}
-              {!slotId && <LazyTaskDetailSheet />}
-            </DesktopChatPane>
-          </div>
-          {desktopTabs?.focusedSlots?.map(({ slotId: id, routeKey }) => (
-            <div key={id} hidden={id !== slotId} className="flex min-h-0 min-w-0 flex-1 flex-col hidden:hidden">
-              <DesktopDestination key={routeKey} routeKey={routeKey} slotId={id} active={id === slotId} enablePane={breakpoint === "desktop"}>
-                {id === slotId ? main : null}
-                {id === slotId && <LazyTaskDetailSheet />}
-              </DesktopDestination>
-            </div>
-          ))}
-        </div>
-      )}
+      sidebar={sidebarElement}
+      main={mainElement}
       userBarClearancePx={userBarClearancePx}
       userBar={(
         <UserBar
@@ -493,15 +539,7 @@ export function ShellFrameView({
           extension={userBarExtensionProp}
         />
       )}
-      overlays={!isInitial && (
-        <ShellFrameOverlays
-          controller={profile}
-          breakpoint={breakpoint}
-          extraDialogs={extraDialogs}
-          suppressProfileCard={profileInExtension}
-          serverThemeScope={serverThemeScope}
-        />
-      )}
+      overlays={overlaysElement}
       />
     </>
   )
@@ -535,7 +573,7 @@ const ShellServerRail = memo(function ShellServerRail({
   )
 })
 
-function DesktopDestination({ routeKey, slotId, active, enablePane, children }: {
+const DesktopDestination = memo(function DesktopDestination({ routeKey, slotId, active, enablePane, children }: {
   routeKey: string
   slotId?: string
   active: boolean
@@ -550,4 +588,4 @@ function DesktopDestination({ routeKey, slotId, active, enablePane, children }: 
   }))
   if (!allowed) return children
   return <DesktopChatPane slotId={slotId} active={active} enablePane={enablePane}>{children}</DesktopChatPane>
-}
+})

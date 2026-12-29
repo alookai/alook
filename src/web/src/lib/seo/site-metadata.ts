@@ -1,7 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import * as m from "#paraglide/messages";
 import { BRAND_DESCRIPTION, BRAND_SLOGAN, BRAND_TITLE } from "@/lib/brand-copy";
-import { ALOOK_ORGANIZATION } from "@/lib/seo/entities";
+import {
+	ALOOK_DISAMBIGUATING_DESCRIPTION,
+	ALOOK_ORGANIZATION,
+	ALOOK_SOFTWARE_ID,
+} from "@/lib/seo/entities";
 
 export const SITE_URL = "https://alook.ai";
 export const SITE_OG_IMAGE_URL = "/social/readme-card-5bd18df22853.png";
@@ -63,10 +67,14 @@ export const siteStructuredData = [
 	{
 		"@context": "https://schema.org",
 		"@type": "WebApplication",
+		"@id": ALOOK_SOFTWARE_ID,
 		name: m.brand_name(),
 		url: SITE_URL,
 		description: BRAND_DESCRIPTION,
-		applicationCategory: "DeveloperApplication",
+		disambiguatingDescription: ALOOK_DISAMBIGUATING_DESCRIPTION,
+		applicationCategory: "CommunicationApplication",
+		applicationSubCategory: "Multiplayer AI Team Chat & Community IM",
+		license: "https://www.apache.org/licenses/LICENSE-2.0",
 		operatingSystem: "All",
 		offers: {
 			"@type": "Offer",

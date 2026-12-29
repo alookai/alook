@@ -628,6 +628,9 @@ test('popover_inbox_toggle aligns inboxFloor with the selected median attempt ac
         return 0
       }
       if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+      if (fn.toString().includes('community-inbox-trigger')) {
+        return { firstVisibleMotionMs: 24, messagesPaintedMs: 58 }
+      }
       return fn.toString().includes('return null') ? null : []
     }
     const scenarioTraces = []
@@ -703,6 +706,9 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
       return 0
     }
     if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    if (fn.toString().includes('community-inbox-trigger')) {
+      return { firstVisibleMotionMs: 42, messagesPaintedMs: 96 }
+    }
     return fn.toString().includes('return null') ? null : []
   }
   const scenarioTraces = []
@@ -729,6 +735,41 @@ test('runChannelInteractionProbes traces cold open before warm toggle and flags 
     scenarioTraces[coldIdx].hazards.map(h => h.ruleId),
     ['runtime-inbox-load-error-flash'],
   )
+
+  // Fail-closed: throwing page.evaluate during wall-clock capture must emit missing-timing errors
+  const brokenEmitter = new EventEmitter()
+  brokenEmitter.locator = makeLoc
+  brokenEmitter.keyboard = { async press() {} }
+  brokenEmitter.mouse = { async move() {}, async click() {}, async wheel() {} }
+  brokenEmitter.waitForTimeout = async () => {}
+  brokenEmitter.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') return 0
+    if (arg && typeof arg === 'object' && 'observerKey' in arg) return undefined
+    if (fn.toString().includes('community-inbox-trigger')) throw new Error('Execution context destroyed')
+    return fn.toString().includes('return null') ? null : []
+  }
+  const brokenTraces = []
+  await runChannelInteractionProbes({
+    page: brokenEmitter,
+    cdp: {},
+    dataset: { serverA: { id: 'srv-a', betaCh: 'ch-beta', largeCh: 'ch-large', threadAnchorMsgId: null } },
+    coveredSurfaces: new Set(),
+    scenarioTraces: brokenTraces,
+    leakProbes: [],
+    settleChannelWarmVisitFn: async () => {},
+    waitForPaintedFn: async () => {},
+    waitForRichPreviewReadyFn: async () => true,
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      const result = await fn()
+      return { result, analysis: { scenario, metrics: {}, hazards: [] } }
+    },
+  })
+  const brokenToggle = brokenTraces.find(t => t.scenario === 'popover_inbox_toggle')
+  assert.deepEqual(
+    brokenToggle.hazards.map(h => h.ruleId),
+    ['runtime-inbox-first-visible-motion-missing', 'runtime-inbox-messages-painted-missing'],
+  )
 })
 
 test('runMobileViewportNavigation flags load errors during mobile_inbox_drawer_open', async () => {
@@ -754,6 +795,8 @@ test('runMobileViewportNavigation flags load errors during mobile_inbox_drawer_o
 
   const drawerTrace = scenarioTraces.find(t => t.scenario === 'mobile_inbox_drawer_open')
   assert.ok(drawerTrace, 'expected mobile_inbox_drawer_open trace')
+  assert.equal(drawerTrace.inboxFloor.budget.maxFirstVisibleMotionMs, null)
+  assert.equal(drawerTrace.inboxFloor.budget.maxMessagesPaintedMs, null)
   assert.deepEqual(
     drawerTrace.hazards.map(h => h.ruleId),
     ['runtime-inbox-load-error-flash'],
