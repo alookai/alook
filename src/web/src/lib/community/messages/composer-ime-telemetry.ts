@@ -8,9 +8,9 @@ import {
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
 
-export const COMPOSER_IME_LAG_THRESHOLD_MS = 100
+const COMPOSER_IME_LAG_THRESHOLD_MS = 100
 export const MAX_COMPOSER_IME_LAG_EVENTS_PER_SESSION = 10
-export const MAX_COMPOSER_IME_SAMPLE_MS = 15_000
+const MAX_COMPOSER_IME_SAMPLE_MS = 15_000
 
 let sessionEmittedCount = 0
 

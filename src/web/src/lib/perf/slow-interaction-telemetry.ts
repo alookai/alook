@@ -7,7 +7,7 @@ import {
   trackAnalyticsEvent,
 } from "@/lib/analytics-foundation"
 
-export const SLOW_INTERACTION_THRESHOLD_MS = 150
+const SLOW_INTERACTION_THRESHOLD_MS = 150
 export const MAX_SLOW_INTERACTIONS_PER_SESSION = 15
 export const SLOW_INTERACTION_COOLDOWN_MS = 1_000
 

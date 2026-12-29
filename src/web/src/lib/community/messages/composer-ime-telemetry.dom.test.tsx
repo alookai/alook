@@ -105,9 +105,11 @@ describe("useComposerImeTelemetry (ui.composer_ime_lag)", () => {
     expect(rafMock).not.toHaveBeenCalled()
 
     // Smooth 500ms CJK composition at ~16ms frames -> worstFrameMs <= 100ms -> 0 events.
+    // cjk-fixture
     fireEvent.compositionStart(input, { data: "秘密消息" })
     for (let i = 0; i < 30; i += 1) tickRaf(16)
     vi.advanceTimersByTime(16)
+    // cjk-fixture
     fireEvent.compositionEnd(input, { data: "秘密消息" })
 
     flushAnalyticsEvents()
