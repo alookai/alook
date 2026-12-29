@@ -189,7 +189,7 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
       />,
     )
     expect(isInboxOpenTelemetryPending()).toBe(true)
-    fireEvent.click(view.getByRole("tab", { name: "Pinned chats" }))
+    fireEvent.click(view.getByRole("tab", { name: "Pinned" }))
     expect(isInboxOpenTelemetryPending()).toBe(false)
     view.unmount()
   })

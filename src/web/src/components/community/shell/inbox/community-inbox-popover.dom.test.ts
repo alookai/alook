@@ -2158,7 +2158,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     const tabList = view.getByTestId(tid.inboxTabList)
     const pinnedTab = tabList.querySelector<HTMLElement>('tabs-trigger[value="pinned"]')!
     expect(pinnedTab).not.toBeNull()
-    expect(pinnedTab.textContent?.trim()).toBe("Pinned chats")
+    expect(pinnedTab.textContent?.trim()).toBe("Pinned")
     expect(pinnedTab.querySelector("tabs-count")).toBeNull()
   })
 
