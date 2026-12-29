@@ -265,6 +265,7 @@ jobs:
               assert entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
               assert entitlements["com.apple.developer.associated-domains"] == [
                   "applinks:auth.alook.ai",
+                  "applinks:alook.ai",
                   "webcredentials:auth.alook.ai",
               ]
               assert entitlements["com.apple.security.application-groups"] == [
@@ -594,8 +595,8 @@ jobs:
               )
 
           link_filters = [intent_filter for intent_filter in filters if link_data(intent_filter)]
-          assert len(link_filters) == 2, "expected exactly two packaged deep-link filters"
-          verified = [
+          assert len(link_filters) == 4, "expected exactly four packaged deep-link filters"
+          verified_oauth = [
               intent_filter
               for intent_filter in link_filters
               if "android:autoVerify" in intent_filter
@@ -606,7 +607,7 @@ jobs:
                   ("path", "/auth/native/return"),
               ]
           ]
-          fallback = [
+          fallback_oauth = [
               intent_filter
               for intent_filter in link_filters
               if "android:autoVerify" not in intent_filter
@@ -617,8 +618,32 @@ jobs:
                   ("path", "/native/return"),
               ]
           ]
-          assert len(verified) == 1, "exact verified HTTPS App Link missing"
-          assert len(fallback) == 1, "exact non-verified fallback link missing"
+          verified_handoff = [
+              intent_filter
+              for intent_filter in link_filters
+              if "android:autoVerify" in intent_filter
+              and link_data(intent_filter)
+              == [
+                  ("scheme", "https"),
+                  ("host", "alook.ai"),
+                  ("path", "/sign-in/mobile"),
+              ]
+          ]
+          fallback_handoff = [
+              intent_filter
+              for intent_filter in link_filters
+              if "android:autoVerify" not in intent_filter
+              and link_data(intent_filter)
+              == [
+                  ("scheme", "ai.alook"),
+                  ("host", "sign-in"),
+                  ("path", "/mobile"),
+              ]
+          ]
+          assert len(verified_oauth) == 1, "exact verified OAuth HTTPS App Link missing"
+          assert len(fallback_oauth) == 1, "exact non-verified OAuth fallback link missing"
+          assert len(verified_handoff) == 1, "exact verified mobile handoff HTTPS App Link missing"
+          assert len(fallback_handoff) == 1, "exact non-verified mobile handoff fallback link missing"
           PY
 
           grep -F 'AUTH_WORKER_HOST = "auth.alook.ai"' src/web/auth/index.ts

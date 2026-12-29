@@ -1,4 +1,8 @@
-import { replaceInlineQuotesForPreview, type BotTaskEventKind } from "@alook/shared"
+import {
+  messagePreviewCoreText,
+  sanitizeInlinePreviewMarkup,
+  type BotTaskEventKind,
+} from "@alook/shared"
 import type { Msg } from "@/lib/community/models/message"
 
 export type BotTaskStatus = "blocked" | "running" | "hold" | "done"
@@ -133,23 +137,13 @@ export function groupTasksByPriority(
   ]
 }
 
-const MENTION_DISCRIMINATOR_RE = /(^|[\s([{"'“‘])@([^\s@#]+)#\d{4}(?=\b|[\s,.:;!?)\]}"'”’]|$)/gu
-const MARKDOWN_LINK_RE = /\[([^\]]+)\]\((?:[^()\s]+)\)/gu
-const BLOCK_PREFIX_RE = /^(?:(?:#{1,6}|>)\s+|[-*+]\s+)/u
-const MARKDOWN_UNDERLINE_EMPHASIS_RE = /(^|[^\p{L}\p{N}_])_{1,2}([^_]+?)_{1,2}(?=$|[^\p{L}\p{N}_])/gu
 const LEADING_ANY_MENTION_RE = /^@[^\s@#]+(?=[\s,:;—–-]|$)[\s,:;—–-]*/u
 
 export function formatTaskPreviewText(
   raw: string | null | undefined,
   participantNames?: readonly string[],
 ): string {
-  const collapsed = replaceInlineQuotesForPreview(raw ?? "")
-    .replace(/\r?\n+/g, " ")
-    .replace(BLOCK_PREFIX_RE, "")
-    .replace(MARKDOWN_LINK_RE, "$1")
-    .replace(MENTION_DISCRIMINATOR_RE, "$1@$2")
-    .replace(/\s{2,}/g, " ")
-    .trim()
+  const collapsed = sanitizeInlinePreviewMarkup(raw)
   const names = participantNames?.map((n) => n.trim()).filter(Boolean)
   if (!collapsed || !names?.length) return collapsed
 
@@ -186,9 +180,7 @@ export function formatTaskPlainText(
   raw: string | null | undefined,
   participantNames?: readonly string[],
 ): string {
-  return formatTaskPreviewText(raw, participantNames)
-    .replace(MARKDOWN_UNDERLINE_EMPHASIS_RE, "$1$2")
-    .replace(/[`*~]/g, "")
+  return messagePreviewCoreText({ content: formatTaskPreviewText(raw, participantNames) })
 }
 
 export function formatTaskBotLabel(participants: readonly Pick<BotTaskParticipant, "botName">[]): string {

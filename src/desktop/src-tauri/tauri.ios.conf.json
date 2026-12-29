@@ -5,5 +5,35 @@
     "iOS": {
       "developmentTeam": "5RF24VHDQB"
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "https"
+          ],
+          "host": "auth.alook.ai",
+          "path": [
+            "/auth/native/return"
+          ]
+        },
+        {
+          "scheme": [
+            "https"
+          ],
+          "host": "alook.ai",
+          "path": [
+            "/sign-in/mobile"
+          ]
+        },
+        {
+          "scheme": [
+            "ai.alook"
+          ],
+          "appLink": false
+        }
+      ]
+    }
   }
 }

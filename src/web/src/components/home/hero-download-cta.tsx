@@ -168,7 +168,7 @@ export function resolveHeroDownloadAction(
   return {
     label: desktop.label,
     href: installer?.url ?? desktop.fallbackHref,
-    sizeLabel: formatInstallerSizeLabel(installer?.bytes) ?? desktop.estimatedSize,
+    sizeLabel: desktop.estimatedSize,
     iconPlatform: environment.platform,
   }
 }

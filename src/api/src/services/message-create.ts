@@ -76,6 +76,7 @@ export type ApiCreateMessageResult =
       attentionIds?: string[]
       mentionResolution?: ApiMentionResolution
       createdThread?: CreatedThreadRow
+      unarchivedForumTags?: string[]
       broadcast?: () => Promise<void>
       deduped?: boolean
     }
@@ -175,6 +176,7 @@ export async function createCommunityMessage(
     explicitMentionedUserIds?: readonly string[]
     preserveReadState?: boolean
     skipAuthorWatermark?: boolean
+    unarchiveForumOpenerMessageId?: string
   },
 ): Promise<ApiCreateMessageResult> {
   const { db } = deps
@@ -564,6 +566,9 @@ export async function createCommunityMessage(
     ...(resolvedChannel?.archived !== undefined
       ? { channelArchived: Boolean(resolvedChannel.archived) }
       : {}),
+    ...(params.unarchiveForumOpenerMessageId
+      ? { unarchiveForumOpenerMessageId: params.unarchiveForumOpenerMessageId }
+      : {}),
     ...(type ? { type } : {}),
     ...(embeds !== undefined ? { embeds } : {}),
     ...(questionAssigneeUserIds?.length ? { questionAssigneeUserIds } : {}),
@@ -923,6 +928,9 @@ export async function createCommunityMessage(
     ...(mentionResolution ? { mentionResolution } : {}),
     ...(authorResourceProfile ? { authorResourceProfile } : {}),
     ...(createdThreadRow ? { createdThread: createdThreadRow } : {}),
+    ...(created.unarchivedForumTags !== undefined
+      ? { unarchivedForumTags: created.unarchivedForumTags }
+      : {}),
     ...(deferBroadcast ? { broadcast: runBroadcastAndSideEffects } : {}),
   }
 }

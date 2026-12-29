@@ -4,6 +4,8 @@ import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { publicTid } from "@/lib/public-testids"
 
 const mocks = vi.hoisted(() => ({
+  isMobile: vi.fn(() => false),
+  tauriInvoke: vi.fn(),
   useSession: vi.fn<() => {
     data: { user?: { id: string; isBot?: boolean; deletedAt?: string | null } } | null
     isPending: boolean
@@ -11,6 +13,11 @@ const mocks = vi.hoisted(() => ({
   }>(() => ({ data: null, isPending: false, error: null })),
   otpOnChange: undefined as undefined | ((value: string) => void),
   externalLinkClick: vi.fn(),
+}))
+
+vi.mock("@alook/shared/mode", () => ({
+  isMobile: mocks.isMobile,
+  tauriInvoke: mocks.tauriInvoke,
 }))
 
 vi.mock("@/components/community/messages/markdown/message-external-link", () => ({
@@ -70,6 +77,8 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     vi.clearAllMocks()
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS] })
     vi.setSystemTime(1_790_000_000_000)
+    mocks.isMobile.mockReturnValue(false)
+    mocks.tauriInvoke.mockReset()
     mocks.useSession.mockReturnValue({ data: null, isPending: false, error: null })
     window.history.replaceState(null, "", "/sign-in/mobile")
   })
@@ -192,6 +201,83 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     })
     await flushUntil(() => screen.getByText("Sign-in cancelled"))
     view2.unmount()
+  })
+
+  it("auto-claims native mobile tokens and supersedes terminal on warm re-scan", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const start = Date.now()
+    const coldToken = `qr_cold_${"c".repeat(34)}`
+    const warmToken = `qr_warm_${"w".repeat(34)}`
+    class FakeChannel {
+      onmessage: (payload?: unknown) => void = () => {}
+    }
+    const prevTauri = (window as unknown as { __TAURI__?: unknown }).__TAURI__
+    ;(window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+      core: { Channel: FakeChannel },
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock
+      .mockResolvedValueOnce(jsonRes({ error: "invalid_or_expired" }, 400))
+      .mockResolvedValueOnce(jsonRes({ claimId: "w".repeat(22), status: "scanned", expiresAt: start + 60_000 }))
+      .mockResolvedValueOnce(jsonRes({ status: "authenticated", redirectPath: "/c/me" }))
+    vi.stubGlobal("fetch", fetchMock)
+    mocks.tauriInvoke
+      .mockResolvedValueOnce(coldToken)
+      .mockResolvedValueOnce(11)
+      .mockResolvedValueOnce(warmToken)
+      .mockResolvedValueOnce(undefined)
+
+    try {
+      window.history.replaceState(null, "", "/sign-in/mobile")
+      const view = render(<MobileSignInClient />)
+      // Cold native mobile auto-claims immediately without rendering the browser trampoline.
+      await flushUntil(() => screen.getByText("Link expired"))
+      expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
+      expect(screen.queryByRole("button", { name: "Open Alook" })).toBeNull()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(String(fetchMock.mock.calls[0]?.[1]?.body)).toContain(coldToken)
+
+      // Warm re-scan delivers a fresh token that immediately supersedes terminal and auto-claims.
+      const listenCall = mocks.tauriInvoke.mock.calls.find(([cmd]) => cmd === "mobile_handoff_listen")
+      const activeChannel = (listenCall?.[1] as { channel: FakeChannel } | undefined)?.channel
+      act(() => { activeChannel?.onmessage() })
+      await flushUntil(() => screen.getByText("Approve on desktop"))
+      expect(screen.queryByTestId(publicTid.signInMobileTrampoline)).toBeNull()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(String(fetchMock.mock.calls[1]?.[1]?.body)).toContain(warmToken)
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500)
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+
+      view.unmount()
+      expect(mocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_unlisten", {
+        registrationId: 11,
+      })
+    } finally {
+      ;(window as unknown as { __TAURI__?: unknown }).__TAURI__ = prevTauri
+    }
+  })
+
+  it("fails closed on native mobile when viewer is already signed in without claiming", async () => {
+    mocks.isMobile.mockReturnValue(true)
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal("fetch", fetchMock)
+    mocks.useSession.mockReturnValue({
+      data: { user: { id: "human_native", isBot: false, deletedAt: null } },
+      isPending: false,
+      error: null,
+    })
+    mocks.tauriInvoke.mockResolvedValueOnce(`qr_signed_${"s".repeat(34)}`)
+
+    window.history.replaceState(null, "", "/sign-in/mobile")
+    render(<MobileSignInClient />)
+    await flushUntil(() => screen.getByTestId(publicTid.signInMobileAlreadySignedIn))
+
+    expect(screen.getByText("Already signed in")).toBeTruthy()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.tauriInvoke).toHaveBeenCalledWith("mobile_handoff_take_token")
   })
 })
 

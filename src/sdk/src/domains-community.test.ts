@@ -105,6 +105,7 @@ describe("@alook/sdk community domains", () => {
       [messages.send("c1", { content: "hi" }), "POST /channels/c1/messages"],
       [messages.delete("m1"), "DELETE /messages/m1"],
       [messages.setTags("m1", ["bug"]), "PUT /messages/m1/tags"],
+      [messages.removeTag("m1", "archived"), "DELETE /messages/m1/tags/archived"],
       [
         messages.forward({ sourceChannelId: "c1", messageIds: ["m1"], targetChannelId: "c2" }),
         "POST /messages/forward",

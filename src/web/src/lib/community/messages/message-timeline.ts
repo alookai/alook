@@ -63,41 +63,17 @@ function pushParticipant(list: TimelineParticipant[], candidate: TimelinePartici
   if (list.length < 4 && key && !list.some((p) => (p.id ?? p.name) === key)) list.push(candidate)
 }
 
-export function normalizeTimelinePreviewText(raw: string): string {
-  const cleaned = raw
-    .replace(/\r\n?/g, "\n")
-    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*$/gm, "")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/(^|[\s([{"'“‘])@([^\s@#]+)#\d{4}(?=\b|[\s,.:;!?)\]}"'”’]|$)/gu, "$1@$2")
-    .replace(/https?:\/\/|\/c\/invite\//gi, "")
-    .replace(/(?:\*\*|__|~~|`)/g, "")
-  const lines = cleaned
-    .split("\n")
-    .map((line) => line.replace(/^[ \t]*(?:#{1,6}\s+|>\s+)/, "").replace(/[ \t]+/g, " ").trim())
-    .filter((line) => line.length > 0)
-  return lines.join("\n")
-}
-
 export function formatTimelineMessagePreview(
   msg: Msg | undefined,
   externalText?: string,
 ): { text: string; deleted?: boolean } {
   if (msg?.deletedAt) return { text: "Original message deleted", deleted: true }
-  const hasRichOnly = Boolean(
-    msg
-    && !(msg.content ?? "").trim()
-    && (msg.attachments?.length || msg.embeds?.length || msg.pages?.length
-      || msg.forwarded || msg.decisionCard || msg.approval
-      || msg.botCreation || msg.serverSetup || msg.botTrigger || msg.emailSendApproval || msg.botError),
-  )
-  if (!hasRichOnly) {
-    const raw = msg ? (msg.content ?? "") : (externalText ?? "")
-    const normalized = normalizeTimelinePreviewText(raw)
-    if (normalized) return { text: normalized }
-  }
-  const fallback = msg ? messagePreviewText(msg).trim() : externalText?.trim()
-  return { text: normalizeTimelinePreviewText(fallback || "Referenced message") || "Referenced message" }
+  const preview = msg
+    ? messagePreviewText(msg, { multiline: true })
+    : externalText
+      ? messagePreviewText({ content: externalText }, { multiline: true })
+      : ""
+  return { text: preview || "Referenced message" }
 }
 
 function weightedCharUnits(text: string): number {

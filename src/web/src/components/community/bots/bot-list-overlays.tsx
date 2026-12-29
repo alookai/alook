@@ -11,12 +11,15 @@ const CreateBotSheet = createPreloadableLazy(
 const EditBotSheet = createPreloadableLazy(
   () => import("./edit-bot-sheet").then((m) => m.EditBotSheet),
 ).Component
+const BotWebhooksSheet = createPreloadableLazy(
+  () => import("./bot-webhooks-sheet").then((m) => m.BotWebhooksSheet),
+).Component
 Object.assign(AgentHelpGallery, { displayName: "AgentHelpGallery" })
 Object.assign(CreateBotSheet, { displayName: "CreateBotSheet" })
 Object.assign(EditBotSheet, { displayName: "EditBotSheet" })
+Object.assign(BotWebhooksSheet, { displayName: "BotWebhooksSheet" })
 
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
-import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 import { BotActivityModal } from "./bot-activity-dialog"
 import { BugReportDialog } from "./bug-report-dialog"
 import type { BotListController, BotListOverlaySlots } from "./bot-list-types"
@@ -46,7 +49,15 @@ export function renderBotListOverlaySlots(
       />
     ),
     memberships: controller.membershipBot ? <BotMembershipsSheet key={`memberships:${controller.membershipsGeneration}`} bot={controller.membershipBot} open={controller.membershipsOpen} onOpenChange={controller.setMembershipsOpen} /> : null,
-    webhooks: controller.webhooksBot ? <BotWebhooksSheet key={`webhooks:${controller.webhooksGeneration}`} bot={controller.webhooksBot} open={controller.webhooksOpen} onOpenChange={controller.setWebhooksOpen} /> : null,
+    webhooks: controller.webhooksBot ? (
+      <BotWebhooksSheet
+        key={`webhooks:${controller.webhooksGeneration}`}
+        loadControl={overlayLoad(() => controller.setWebhooksOpen(false), controller.webhooksOpen)}
+        bot={controller.webhooksBot}
+        open={controller.webhooksOpen}
+        onOpenChange={controller.setWebhooksOpen}
+      />
+    ) : null,
     activity: (
       <BotActivityModal
         key={`activity:${controller.activityGeneration}`}

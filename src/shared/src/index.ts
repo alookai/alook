@@ -788,8 +788,23 @@ export {
   type RuntimeVersionKvCache,
 } from "./community/runtime-latest-versions";
 
-export { replaceInlineQuotesForPreview } from "./lib/chat-markdown-scan";
-export { messagePreview, messagePreviewText } from "./lib/message-preview";
+export {
+  formatSelectionQuotePreview,
+  messagePreviewCore,
+  messagePreviewCoreText,
+  sanitizeInlinePreviewMarkup,
+  type MessagePreviewAttachment,
+  type MessagePreviewCoreInput,
+  type MessagePreviewEmailSendApproval,
+  type MessagePreviewMode,
+  type MessagePreviewOptions,
+  type MessagePreviewPage,
+} from "./lib/message-preview-core";
+export {
+  messagePreview,
+  messagePreviewText,
+  type MessagePreviewInput,
+} from "./lib/message-preview";
 
 export * from "./community/feedback";
 export * from "./community/decision-card";

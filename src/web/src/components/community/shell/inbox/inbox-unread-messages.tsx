@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
-import { FORUM_ARCHIVE_TAG, messagePreviewText } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/shared"
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
@@ -277,7 +277,7 @@ export function InboxUnreadMessages({
               const fallbackOpenForumPost = !openForumPost && isForumChannel && rawThread && onOpenForumPost
                 ? () => onOpenForumPost({
                     channelId: rawThread.id,
-                    channelName: rawThread.name ?? item.m.content ?? "Post",
+                    channelName: rawThread.name || messagePreview(item.m) || "Post",
                     openerMessageId: item.m.id,
                     ...(item.m.seq === undefined ? {} : { openerSeq: item.m.seq }),
                     lastMessageAt: postChannel?.lastMessageAt ?? rawThread.lastReplyAt ?? item.m.createdAt ?? "",

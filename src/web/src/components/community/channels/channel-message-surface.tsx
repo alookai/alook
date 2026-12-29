@@ -166,6 +166,7 @@ export function ChannelMessageSurfaceShell({
   resolveUserName,
   header,
   hero,
+  composerAccessoryEnd,
   composerPlaceholder,
   autoFocusComposer,
   deferEditorMount,
@@ -191,6 +192,7 @@ export function ChannelMessageSurfaceShell({
   onOpenPanelThread: (threadId: string) => void
   header: ReactNode
   hero?: ReactNode
+  composerAccessoryEnd?: ReactNode
   composerPlaceholder?: string
   autoFocusComposer: boolean
   deferEditorMount: boolean
@@ -200,6 +202,19 @@ export function ChannelMessageSurfaceShell({
 }) {
   const canWrite = canPost
   const isThread = subtype === "thread"
+  const readOnlyAccessory = canWrite && isReadOnly ? (
+    <ChannelReadOnlyWriterNotice
+      inline
+      canManagePosters={canManagePosters}
+      onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
+    />
+  ) : null
+  const trailingAccessory = canWrite && composerAccessoryEnd && readOnlyAccessory ? (
+    <div className="flex h-full items-center gap-1.5">
+      {composerAccessoryEnd}
+      {readOnlyAccessory}
+    </div>
+  ) : (canWrite ? composerAccessoryEnd : null) ?? readOnlyAccessory ?? undefined
 
   return (
     <MessageChannelController
@@ -287,13 +302,7 @@ export function ChannelMessageSurfaceShell({
                 localSubmitVersion: controller.localSubmitVersion,
                 typingScope: controller.typingScope,
                 typingUsers: controller.typingUsers,
-                composerAccessoryEnd: canWrite && isReadOnly ? (
-                  <ChannelReadOnlyWriterNotice
-                    inline
-                    canManagePosters={canManagePosters}
-                    onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
-                  />
-                ) : undefined,
+                composerAccessoryEnd: trailingAccessory,
                 ...(isThread ? {} : { embedded, secondary }),
                 ...(deferColdSwitchMount ? { deferColdSwitchMount: true } : {}),
               }}

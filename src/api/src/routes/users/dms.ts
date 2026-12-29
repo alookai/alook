@@ -1,4 +1,4 @@
-import { MAX_GROUP_DM_MEMBERS, parseCommunityDmsRead, WS_EVENTS } from "@alook/shared"
+import { MAX_GROUP_DM_MEMBERS, messagePreview, parseCommunityDmsRead, WS_EVENTS } from "@alook/shared"
 import { queries, withD1Retry } from "@alook/shared/db"
 import { Hono, type Context } from "hono"
 import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
@@ -202,7 +202,7 @@ export const usersDmsRoutes = new Hono<AppEnv>()
       memberPreviews: membersWithMeta.slice(0, 4),
       lastMessageAt: created.lastMessageAt,
       createdAt: created.createdAt,
-      preview: sysMsg?.content ?? "",
+      preview: sysMsg ? messagePreview(sysMsg) : "",
     })
 
     return c.json({ conversation }, 201)

@@ -1074,6 +1074,34 @@
     ],
     "reason": "Extracted IM pairing panel rendered inside BotWebhooksSheet for WeChat QR and IM pairing code flows."
   },
+  "src/web/src/components/community/bots/bot-local-trigger-create-card.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-bot-local-trigger-option--local-trigger-selected-light",
+        "region": "Triggers sheet > Local trigger panel (light)"
+      },
+      {
+        "story": "web-business-bot-local-trigger-option--local-trigger-selected-dark",
+        "region": "Triggers sheet > Local trigger panel (dark)"
+      },
+      {
+        "story": "web-business-bot-local-trigger-option--interactive-real-sheet",
+        "region": "Triggers sheet > Apps chooser > Local trigger"
+      }
+    ],
+    "reason": "Direct stories render BotLocalTriggerCreateCard in light, dark, and interactive BotWebhooksSheet flows."
+  },
+  "src/web/src/components/community/bots/bot-trigger-history-panel.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-webhook-payload-filter--interactive-sheet",
+        "region": "Triggers sheet > Trigger row > History"
+      }
+    ],
+    "reason": "Extracted trigger delivery history wrapper rendered inside BotWebhooksSheet when a trigger row expands History."
+  },
   "src/web/src/components/community/bots/bot-webhooks-sheet.tsx": {
     "kind": "composition",
     "examples": [
@@ -2273,6 +2301,20 @@
       }
     ],
     "reason": "Mounted directly by TextChannelSurface and ThreadChannelSurface in the authored conversation surface stories; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/channels/archived-post-notice.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-archived-post-notice--restorable-light",
+        "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in light theme."
+      },
+      {
+        "story": "web-business-archived-post-notice--restorable-dark",
+        "region": "Archived forum post pill above the composer and ConfirmDialog restore prompt in dark theme."
+      }
+    ],
+    "reason": "Mounted inside ThreadChannelSurface composerAccessoryEnd when viewing an archived forum post."
   },
   "src/web/src/components/community/channels/channel-read-only.tsx": {
     "kind": "composition",

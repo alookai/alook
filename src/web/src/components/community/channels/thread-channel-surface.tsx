@@ -37,6 +37,7 @@ import {
   useChannelSurfaceFeed,
   type SharedChannelSurfaceProps,
 } from "./channel-message-surface"
+import { ArchivedForumPostNotice } from "./archived-post-notice"
 
 const ignoreNestedThread = () => {}
 
@@ -48,6 +49,9 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
   parentChannelId: string | null
   parentMessageId: string | null
   parentIsForum: boolean
+  isArchivedForumPost?: boolean
+  canRestoreArchivedPost?: boolean
+  forumPostTags?: string[]
   isDmSidechat?: boolean
   sidechatPeer?: { userId: string; name: string; avatar: string; presence?: Presence } | null
   threadOpenerHandoff?: ThreadOpenerReadHandoff | null
@@ -69,6 +73,9 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
     parentChannelId,
     parentMessageId,
     parentIsForum,
+    isArchivedForumPost = false,
+    canRestoreArchivedPost = false,
+    forumPostTags,
     isDmSidechat = false,
     sidechatPeer = null,
     threadOpenerHandoff,
@@ -295,6 +302,16 @@ export function ThreadChannelSurface(props: SharedChannelSurfaceProps & {
       onOpenPanelThread={onOpenChild}
       header={header}
       hero={hero}
+      composerAccessoryEnd={parentIsForum && isArchivedForumPost ? (
+        <ArchivedForumPostNotice
+          serverId={serverId}
+          forumChannelId={parentChannelId}
+          threadId={channelId}
+          openerMessageId={parentMessageId}
+          previousTags={forumPostTags}
+          canRestore={canRestoreArchivedPost}
+        />
+      ) : undefined}
       composerPlaceholder={isDmSidechat ? `Message ${sidechatBotName}` : undefined}
       autoFocusComposer={breakpoint === "desktop"}
       deferEditorMount={breakpoint !== "unknown" || Boolean(props.embedded)}
