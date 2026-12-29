@@ -373,7 +373,7 @@ export function TriggerFlowDemo({
                 </span>
                 <span className="truncate text-xs font-semibold">{channel}</span>
               </div>
-              <span className="shrink-0 font-(family-name:--font-caveat) text-base font-bold leading-none text-[#737373] dark:text-[#9ca3af]">
+              <span className="shrink-0 font-brand text-base font-bold leading-none text-[#737373] dark:text-[#9ca3af]">
                 Alook
               </span>
             </div>

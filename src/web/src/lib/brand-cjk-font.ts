@@ -2,18 +2,31 @@ export const BRAND_CJK_FONT_FAMILY = "Ma Shan Zheng"
 export const BRAND_CJK_FONT_STYLESHEET_HREF = "/fonts/ma-shan-zheng/5.3.2/400.css"
 export const BRAND_CJK_FONT_LINK_ID = "alook-brand-cjk-font"
 
-const CJK_BRAND_INITIAL_PATTERN =
+export type BrandCjkTextInput = string | null | undefined | Iterable<string | null | undefined>
+
+const BRAND_CJK_CHAR_PATTERN =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u
 
 export function isCjkBrandInitial(text: string): boolean {
-  return CJK_BRAND_INITIAL_PATTERN.test(text)
+  return BRAND_CJK_CHAR_PATTERN.test(text)
+}
+
+export function containsCjkBrandChar(input: BrandCjkTextInput): boolean {
+  if (!input) return false
+  if (typeof input === "string") return BRAND_CJK_CHAR_PATTERN.test(input)
+  for (const item of input) {
+    if (item && BRAND_CJK_CHAR_PATTERN.test(item)) return true
+  }
+  return false
 }
 
 export function ensureBrandCjkFontLoaded(
-  text?: string,
-  doc: Pick<Document, "getElementById" | "createElement" | "head"> | undefined = typeof document === "undefined" ? undefined : document,
+  text?: BrandCjkTextInput,
+  doc: Pick<Document, "getElementById" | "createElement" | "head"> | undefined = typeof document === "undefined"
+    ? undefined
+    : document,
 ): boolean {
-  if (text !== undefined && !isCjkBrandInitial(text)) return false
+  if (text !== undefined && !containsCjkBrandChar(text)) return false
   if (!doc?.head) return false
   if (doc.getElementById(BRAND_CJK_FONT_LINK_ID)) return true
   const link = doc.createElement("link")

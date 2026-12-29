@@ -16,16 +16,18 @@ vi.mock("@/hooks/community/use-slides-stage", () => ({
   useSlideKeyboardNav: () => {},
 }))
 
+const mockDocData = vi.hoisted(() => ({
+  id: "page_slides_1",
+  title: "Q4 Deck",
+  markdown: "# Slide One\n\nBody text\n\n---\n\n## Slide Two\n\nDetails",
+  etag: "etag_1",
+  canEdit: true,
+  themeCss: null as string | null,
+}))
+
 vi.mock("@/hooks/community/use-page-viewer-prefetch", () => ({
   useAlookDocQuery: () => ({
-    data: {
-      id: "page_slides_1",
-      title: "Q4 Deck",
-      markdown: "# Slide One\n\nBody text\n\n---\n\n## Slide Two\n\nDetails",
-      etag: "etag_1",
-      canEdit: true,
-      themeCss: null,
-    },
+    data: mockDocData,
     isLoading: false,
     isError: false,
     error: null,
@@ -94,5 +96,41 @@ describe("AlookSlidesSheetSurface", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "Dark" }))
     expect(screen.getByTestId("mock-slide-stage")).toHaveAttribute("data-tone", "inverted")
+  })
+
+  it("loads Ma Shan Zheng only when slides render CJK brand accents without any ServerIcon", () => {
+    document.getElementById("alook-brand-cjk-font")?.remove()
+    mockDocData.markdown = "<!-- theme: alook-light -->\n\n# Ship *Fast*"
+    mockDocData.themeCss = null
+    const view = render(
+      <AlookSlidesSheetSurface
+        openNonce={1}
+        page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+        open
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title) => <h1>{title}</h1>}
+        shareTrigger={() => null}
+      />,
+    )
+    expect(document.getElementById("alook-brand-cjk-font")).toBeNull()
+
+    mockDocData.markdown = "<!-- theme: alook-light -->\n\n# 2026 *\u8def\u7ebf\u56fe*"
+    view.rerender(
+      <AlookSlidesSheetSurface
+        openNonce={2}
+        page={{ kind: "alook_page", id: "page_slides_1", title: "Q4 Deck", type: "slides" }}
+        open
+        fullscreen={false}
+        onToggleFullscreen={vi.fn()}
+        onClose={vi.fn()}
+        titleSlot={(title) => <h1>{title}</h1>}
+        shareTrigger={() => null}
+      />,
+    )
+    expect(document.getElementById("alook-brand-cjk-font")).not.toBeNull()
+    document.getElementById("alook-brand-cjk-font")?.remove()
+    mockDocData.markdown = "# Slide One\n\nBody text\n\n---\n\n## Slide Two\n\nDetails"
   })
 })

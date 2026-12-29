@@ -782,6 +782,18 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/brand-font-ssot-contract.test.ts",
+      "prefixes": [
+        "src/web/src/",
+        "src/web/blog/src/",
+        "src/web/app-store-capture/",
+        "src/web/readme-capture/",
+        "src/shared/src/",
+        "src/api/src/",
+        "src/storybook/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/canonical-ref-contract.test.ts",
       "prefixes": [
         "src/shared/",

@@ -28,7 +28,7 @@
 
 .hand {
   color: var(--tn-blue);
-  font-family: var(--font-caveat), cursive;
+  font-family: var(--font-brand);
   font-weight: 700;
   letter-spacing: 0;
 }

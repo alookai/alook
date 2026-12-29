@@ -8,6 +8,7 @@ import {
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { IconButton } from "@/components/ui/icon-button"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useElementScale } from "@/hooks/use-element-scale"
 import { cn } from "@/lib/utils"
 import styles from "./public-preview.module.css"
@@ -112,6 +113,7 @@ export function PublicPreviewShell(props: {
   const stageRef = useRef<HTMLDivElement>(null)
   const scale = useElementScale(stageRef, 1120)
   const badge = serverBadge ?? (server ? { initial: "S", bg: "#facc15", color: "#18181b" } : null)
+  useBrandCjkFont([badge?.initial, serverName])
 
   return (
     <div

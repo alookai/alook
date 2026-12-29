@@ -64,7 +64,7 @@
 }
 
 .botAnnotationTitle {
-  font-family: var(--font-caveat), cursive;
+  font-family: var(--font-brand);
   font-size: 35px;
   font-weight: 700;
   line-height: 0.92;
@@ -73,7 +73,7 @@
 
 .botAnnotationHint {
   padding-inline-start: 4px;
-  font-family: var(--font-caveat), cursive;
+  font-family: var(--font-brand);
   font-size: 19px;
   font-weight: 600;
   line-height: 1;

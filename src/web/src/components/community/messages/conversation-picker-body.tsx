@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   buildForwardChannelGroups,
@@ -155,6 +156,7 @@ export function ConversationPickerBody({
   emptyChannelsText: string
 }) {
   const activeTabKey = activeScope === "dms" ? "home" : activeScope
+  useBrandCjkFont(picker.activeChannelGroups.map((group) => group.name))
   const orderedDms = useMemo(() => {
     const pinned = picker.dmTargets.filter((dm) => Boolean(dm.pinnedAt))
     const regular = picker.dmTargets.filter((dm) => !dm.pinnedAt)

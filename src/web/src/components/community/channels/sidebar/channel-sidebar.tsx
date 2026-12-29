@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useSkeletonGroupRef } from "@/hooks/use-skeleton-group"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
@@ -157,6 +158,7 @@ function ChannelSidebarContent({
   forumThreadsByParent = {}, activeThreadId, onSelectForumThread, onTogglePinThread, onLeaveThread,
 }: ChannelSidebarProps) {
   const { collapsed, catOrder, order, catNames, catPrivate, catPending, toggleCat } = tree
+  useBrandCjkFont([serverName, ...Object.values(catNames)])
   const scrollRef = useRef<HTMLDivElement>(null)
   useCommunityDndScrolling(scrollRef, "community/channel-tree")
   const menuActionsRef = useRef<ContextMenuPrimitive.Root.Actions | null>(null)

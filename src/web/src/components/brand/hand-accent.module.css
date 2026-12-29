@@ -1,7 +1,7 @@
 .accent {
   display: inline-block;
   color: var(--tn-blue, #3d67a8);
-  font-family: var(--font-caveat), cursive;
+  font-family: var(--font-brand);
   font-size: 1.14em;
   font-weight: 700;
   letter-spacing: 0;

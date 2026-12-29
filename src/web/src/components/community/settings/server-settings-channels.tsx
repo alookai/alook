@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useBrandCjkFont } from "@/hooks/use-brand-cjk-font"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 import { getErrorMessage, toastApiError } from "@/lib/api/client"
@@ -85,6 +86,7 @@ export function ServerSettingsChannelsView({
   const [collapsed, setCollapsed] = useAtom(useCreateAtom<Set<string>>(new Set<string>()))
   const hoverCapable = useHoverCapable()
   const groupedChannels = useMemo(() => (channels ? groupChannels(channels) : null), [channels])
+  useBrandCjkFont(groupedChannels?.map(([, group]) => group.name))
   const notifOptions = useMemo(() => getChannelDefaultNotificationOptions(serverDefaultNotificationLevel), [serverDefaultNotificationLevel])
   const serverDefaultDisplay = serverDefaultNotificationLabel(serverDefaultNotificationLevel)
 

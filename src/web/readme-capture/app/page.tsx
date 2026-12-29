@@ -105,7 +105,7 @@ export default function ReadmeCapturePage() {
           }
 
           .tn-room-server {
-            font-family: var(--font-caveat), cursive;
+            font-family: var(--font-brand);
             font-size: 20px;
             font-weight: 700;
             line-height: 1;

@@ -448,6 +448,78 @@ describe("GET /p/:token public share route", () => {
     },
   )
 
+  it("conditionally injects Ma Shan Zheng stylesheet and style-src only for public slides with CJK brand accents", async () => {
+    const renderSlides = async (markdown: string, themeCss?: string) => {
+      const mdRecord = {
+        etag: "slides_cjk_etag",
+        httpEtag: '"slides_cjk_etag"',
+        customMetadata: {},
+        text: async () => markdown,
+      }
+      const themeRecord = themeCss
+        ? { etag: "theme_etag", httpEtag: '"theme_etag"', customMetadata: {}, text: async () => themeCss }
+        : null
+      const env = makeEnv({
+        ALOOK_PAGE_HOST: undefined,
+        COMMUNITY_MEDIA: {
+          head: vi.fn(async (key: string) => {
+            if (key === "docs/page_slides_cjk/content.md") return mdRecord
+            if (key === "pages/page_slides_cjk/theme.css") return themeRecord
+            return null
+          }),
+          get: vi.fn(async (key: string) => {
+            if (key === "docs/page_slides_cjk/content.md") return mdRecord
+            if (key === "pages/page_slides_cjk/theme.css") return themeRecord
+            return null
+          }),
+        } as unknown as R2Bucket,
+      })
+      mocks.byToken.mockResolvedValueOnce({
+        id: "page_slides_cjk",
+        artifactId: "art_slides_cjk",
+        ownerUserId: "owner",
+        publicShareToken: validToken,
+        type: "slides",
+        title: "Slides CJK Test",
+        createdAt: "2026-12-16T05:00:00.000Z",
+      })
+      const res = await app.request(`https://alook.page/p/${validToken}`, {}, env)
+      expect(res.status).toBe(200)
+      return {
+        csp: res.headers.get("content-security-policy") ?? "",
+        html: await res.text(),
+      }
+    }
+
+    const cjkAccent = await renderSlides("<!-- theme: alook-light -->\n\n# 2026 *\u8def\u7ebf\u56fe*")
+    expect(cjkAccent.html).toContain(
+      '<link rel="stylesheet" href="https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css">',
+    )
+    expect(cjkAccent.csp).toMatch(/style-src 'sha256-[^']+' https:\/\/alook\.ai;/)
+    expect(cjkAccent.csp).toContain("font-src 'self' https://alook.ai")
+
+    const latinAccent = await renderSlides("<!-- theme: alook-light -->\n\n# Ship *Fast*")
+    expect(latinAccent.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(latinAccent.csp).toMatch(/style-src 'sha256-[^']+';/)
+
+    const plainCjkHeading = await renderSlides("<!-- theme: alook-light -->\n\n# \u8def\u7ebf\u56fe")
+    expect(plainCjkHeading.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(plainCjkHeading.csp).toMatch(/style-src 'sha256-[^']+';/)
+
+    const swissCjk = await renderSlides("<!-- theme: swiss -->\n\n# 2026 *\u8def\u7ebf\u56fe*")
+    expect(swissCjk.html).not.toContain("/fonts/ma-shan-zheng/")
+    expect(swissCjk.csp).toMatch(/style-src 'sha256-[^']+';/)
+
+    const customThemeCjk = await renderSlides(
+      "# \u8def\u7ebf\u56fe",
+      ".alook-slide-title { font-family: var(--font-brand); }",
+    )
+    expect(customThemeCjk.html).toContain(
+      '<link rel="stylesheet" href="https://alook.ai/fonts/ma-shan-zheng/5.3.2/400.css">',
+    )
+    expect(customThemeCjk.csp).toMatch(/style-src 'sha256-[^']+' https:\/\/alook\.ai;/)
+  })
+
   it("includes font-src CSP, favicon, and shared badge on unavailable and rate-limited page shells", async () => {
     const unavailable = await app.request("https://alook.page/p/short", {}, makeEnv())
     expect(unavailable.status).toBe(404)
