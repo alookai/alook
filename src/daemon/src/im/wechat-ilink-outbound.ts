@@ -18,7 +18,7 @@ import {
   isSessionExpiredResponse,
   splitWeChatText,
 } from "./wechat-ilink-protocol.js";
-import { uploadOutboundMediaToCdn } from "./wechat-ilink-media.js";
+import { checkWeChatOutboundAlive, uploadOutboundMediaToCdn } from "./wechat-ilink-media.js";
 
 export interface WeChatOutboundContext {
   getConfig: () => DaemonImTriggerConfig;
@@ -27,6 +27,9 @@ export interface WeChatOutboundContext {
   cdnBaseUrl: string;
   logger: WeChatLogger | null;
   onSessionExpired: () => void;
+  isStopped?: () => boolean;
+  isWriteAlive?: () => boolean;
+  signal?: AbortSignal;
 }
 
 async function postSendMessageItems(
@@ -41,6 +44,8 @@ async function postSendMessageItems(
 
   let contextToken = entry.contextToken;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    const blockedBefore = checkWeChatOutboundAlive(ctx);
+    if (blockedBefore) return blockedBefore;
     const clientId = `alook_${randomUUID()}`;
     const msgPayload: Record<string, unknown> = {
       from_user_id: "",
@@ -64,8 +69,11 @@ async function postSendMessageItems(
         headers: ilinkPostHeaders(token, body),
         body,
         redirect: "manual",
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
       });
       const data = (await res.json().catch(() => null)) as IlinkApiErrorLike | null;
+      const blockedAfter = checkWeChatOutboundAlive(ctx);
+      if (blockedAfter) return blockedAfter;
 
       if (isSessionExpiredResponse(data)) {
         // Hermes #80125 fallback: a stale context_token can return -14 or -2 ("prepare failed" /
@@ -108,6 +116,8 @@ async function postSendMessageItems(
       }
       return { ok: true, messageId: clientId };
     } catch (err) {
+      const blockedErr = checkWeChatOutboundAlive(ctx);
+      if (blockedErr) return blockedErr;
       return {
         ok: false,
         status: 502,
@@ -125,9 +135,8 @@ export async function sendWeChatMessage(
   text: string,
   attachments: readonly WeChatOutboundAttachment[] = [],
 ): Promise<WeChatSendResult> {
-  if (!ctx.getConfig().enabled) {
-    return { ok: false, status: 409, error: "WeChat IM trigger is paused" };
-  }
+  const blockedEntry = checkWeChatOutboundAlive(ctx);
+  if (blockedEntry) return blockedEntry;
   if (!ctx.state.token) {
     return { ok: false, status: 409, error: "WeChat is not linked — scan QR code first" };
   }
@@ -141,12 +150,16 @@ export async function sendWeChatMessage(
 
   let lastMessageId: string | null = null;
   for (const chunk of splitWeChatText(text)) {
+    const blockedChunk = checkWeChatOutboundAlive(ctx);
+    if (blockedChunk) return blockedChunk;
     const textRes = await postSendMessageItems(ctx, entry, [{ type: 1, text_item: { text: chunk } }]);
     if (!textRes.ok) return textRes;
     lastMessageId = textRes.messageId;
   }
 
   if (attachments.length === 0) return { ok: true, messageId: lastMessageId };
+  const blockedMedia = checkWeChatOutboundAlive(ctx);
+  if (blockedMedia) return blockedMedia;
 
   let sessionExpiredNotified = false;
   const guardedCtx: WeChatOutboundContext = {
@@ -161,15 +174,17 @@ export async function sendWeChatMessage(
   const failed = await pipelineBounded(
     attachments,
     4,
-    (att) => uploadOutboundMediaToCdn(guardedCtx, entry, att),
+    async (att) => checkWeChatOutboundAlive(guardedCtx) ?? uploadOutboundMediaToCdn(guardedCtx, entry, att),
     async (uploaded): Promise<Extract<WeChatSendResult, { ok: false }> | undefined> => {
+      const blockedItem = checkWeChatOutboundAlive(guardedCtx);
+      if (blockedItem) return blockedItem;
       if (!uploaded.ok) return uploaded;
       const mediaRes = await postSendMessageItems(guardedCtx, entry, [uploaded.item]);
       if (!mediaRes.ok) return mediaRes;
       lastMessageId = mediaRes.messageId;
       return undefined;
     },
-    { shouldStop: (uploaded) => !uploaded.ok },
+    { shouldStop: (uploaded) => !uploaded.ok || checkWeChatOutboundAlive(guardedCtx) !== null },
   );
   if (failed) return failed;
 

@@ -41,6 +41,7 @@ import {
   type PendingBotStatusUpdate,
   type WsDurableContext,
 } from "./internal"
+import { scheduleHeartbeatAlarm } from "./machine-lifecycle"
 import { reconcileWakeTypingOnActivity } from "./machine-wake-typing"
 import { notifyUserOwnedBotRuntime } from "./owned-bot-runtime"
 import { notifyUserDO } from "./presence-typing"
@@ -608,15 +609,19 @@ export async function handleActivityFrame(
         if (activitySeq > 0 && sync.latestActivitySeqByBotId.get(agentId) === activitySeq) {
           sync.latestActivitySeqByBotId.delete(agentId)
         }
-        if (runtimeState === "idle") {
+        const hasWorkingClones = Boolean(effectiveClones?.some((c) => c.status === "working"))
+        if ((state === "idle" || state === "stopping") && runtimeState === "idle" && !hasWorkingClones) {
           try {
             await hydrateMachinePendingSync(context)
-            if (
-              !isAborted()
-              && sync.pendingOwnedBotRuntimeSync
-              && upgradePendingStaleClearForBot(sync, agentId, "idle_only")
-            ) {
-              await persistMachinePendingSync(context)
+            if (!isAborted()) {
+              const wasPending = sync.pendingOwnedBotRuntimeSync
+              sync.pendingOwnedBotRuntimeSync = true
+              const upgraded = upgradePendingStaleClearForBot(sync, agentId, "idle_only")
+              if (!upgraded) sync.pendingSyncMutationGen += 1
+              if (!wasPending || upgraded) {
+                await persistMachinePendingSync(context)
+                if (!isAborted()) await scheduleHeartbeatAlarm(context)
+              }
             }
           } catch (err) {
             context.log.warn("activity_stale_clear_upgrade_failed", { agentId, err: String(err) })

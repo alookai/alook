@@ -1,5 +1,18 @@
 [
   {
+    "version": "v26.12.2902",
+    "date": "2026-12-29",
+    "summary": "Built-in bot templates, faster chat boot, and realtime reliability",
+    "highlights": [
+      "Added built-in bot role templates with an onboarding browser, enabled owner and admin server bots to create categories and channels, and expanded thread titles up to 500 characters.",
+      "Added in-app feedback in the server rail, a Bot Memory Updates unread notification toggle in Settings and Inbox, a refreshed Tasks card, and synchronized Settings row layout across screen widths.",
+      "Reclaimed over 639 KiB of initial chat JavaScript, eliminated channel-switching and server-folder layout stalls, reduced idle GPU overhead, and fixed avatar and server icon uploads across desktop and mobile browsers.",
+      "Hardened WebSocket heartbeat recovery, bot status synchronization, stop and delete lifecycle guards across messaging integrations, machine privacy filter protection, and public status health probes.",
+      "Synced Qwen 3.6 model pricing, updated the contact page, unified CJK brand typography, and expanded localized copy across tools and guides."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2902"
+  },
+  {
     "version": "v26.12.2901",
     "date": "2026-12-29",
     "summary": "Partner themes, mobile QR sign-in, split-pane quoting, and native hardening",

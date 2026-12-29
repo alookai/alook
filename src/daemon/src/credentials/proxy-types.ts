@@ -53,12 +53,15 @@ export interface CredentialProxyOptions {
   ) => void;
   onOutboundMessageSent?: (agentId: string) => void;
   onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
-  onLocalExternalSend?: (input: {
-    agentId: string;
-    externalRef: string;
-    text: string;
-    attachments?: LocalExternalSendAttachment[];
-  }) => Promise<
+  onLocalExternalSend?: (
+    input: {
+      agentId: string;
+      externalRef: string;
+      text: string;
+      attachments?: LocalExternalSendAttachment[];
+    },
+    opts?: { isWriteAlive?: () => boolean },
+  ) => Promise<
     | { ok: true; response: ExternalSendResponse }
     | { ok: false; status: number; error: string }
   >;

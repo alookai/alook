@@ -8,6 +8,9 @@ import {
   objectExprWiresProperty, propName, resolveLexicalDecl, scriptKindFor, stmtAlwaysExits,
   unwrap, varDeclScope, walkAst, walkWithLoop,
 } from "./ast-scan-helpers"
+import { mayContainUserRunnerSpawn } from "./daemon-security-prefilter"
+
+export { mayContainUserRunnerSpawn }
 
 export const MAX_SAFE_TIMEOUT_MS = 2_147_483_647
 
@@ -675,8 +678,9 @@ export function inspectUserRunnerEnvScrub(
   relPath: string,
   source: string,
   allowedScrubbers: ReadonlySet<string>,
-  options: { workerOnly?: boolean; requireRedactPatterns?: boolean } = {},
+  options: { workerOnly?: boolean; requireRedactPatterns?: boolean; skipPreFilter?: boolean } = {},
 ): DaemonSecurityViolation[] {
+  if (!options.skipPreFilter && !mayContainUserRunnerSpawn(source, Boolean(options.workerOnly))) return []
   const sf = parseSource(relPath, source)
   const ctx = makeCtx(sf)
   const childBindings = collectModuleBindings(sf, CHILD_SPECS, CHILD_METHODS)

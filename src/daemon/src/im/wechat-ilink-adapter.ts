@@ -38,6 +38,7 @@ export class WeChatIlinkAdapter {
   private state: WeChatStoredState;
   private pollAbort: AbortController | null = null;
   private qrAbort: AbortController | null = null;
+  private stopAbort = new AbortController();
   private stopped = false;
   private readonly fetchImpl: typeof fetch;
   private readonly qrPollIntervalMs: number;
@@ -68,6 +69,10 @@ export class WeChatIlinkAdapter {
 
   get triggerConfig(): DaemonImTriggerConfig {
     return this.config;
+  }
+
+  get isStopped(): boolean {
+    return this.stopped;
   }
 
   hasReplyRef(ref: string): boolean {
@@ -106,6 +111,9 @@ export class WeChatIlinkAdapter {
 
   start(): void {
     this.stopped = false;
+    if (this.stopAbort.signal.aborted) {
+      this.stopAbort = new AbortController();
+    }
     if (this.config.enabled && this.state.token) {
       this.callbacks.onStatus({
         type: "im_status",
@@ -139,6 +147,7 @@ export class WeChatIlinkAdapter {
 
   stop(deleteLocalState = false): void {
     this.stopped = true;
+    this.stopAbort.abort();
     this.stopPollLoop();
     this.stopQrLoop();
     if (deleteLocalState) {
@@ -241,6 +250,7 @@ export class WeChatIlinkAdapter {
     ref: string,
     text: string,
     attachments: readonly WeChatOutboundAttachment[] = [],
+    opts?: { isWriteAlive?: () => boolean },
   ): Promise<WeChatSendResult> {
     return sendWeChatMessage(
       {
@@ -250,6 +260,9 @@ export class WeChatIlinkAdapter {
         cdnBaseUrl: this.cdnBaseUrl,
         logger: this.logger,
         onSessionExpired: () => this.handleSessionExpired(),
+        isStopped: () => this.stopped,
+        signal: this.stopAbort.signal,
+        ...(opts?.isWriteAlive ? { isWriteAlive: opts.isWriteAlive } : {}),
       },
       ref,
       text,

@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } fr
 import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { pipelineBounded } from "@alook/shared/concurrency";
+import type { DaemonImTriggerConfig } from "../server/contract.js";
 import {
   ILINK_CHANNEL_VERSION,
   MAX_INBOUND_ATTACHMENTS,
@@ -14,6 +15,7 @@ import {
   type WeChatLogger,
   type WeChatOutboundAttachment,
   type WeChatReplyRefEntry,
+  type WeChatSendResult,
   type WeChatStoredState,
 } from "./wechat-ilink-types.js";
 import {
@@ -35,10 +37,29 @@ export interface WeChatInboundMediaContext {
 }
 
 export interface WeChatOutboundMediaContext {
+  getConfig?: () => DaemonImTriggerConfig;
   state: WeChatStoredState;
   cdnBaseUrl: string;
   fetchImpl: typeof fetch;
   onSessionExpired: () => void;
+  isStopped?: () => boolean;
+  isWriteAlive?: () => boolean;
+  signal?: AbortSignal;
+}
+
+export function checkWeChatOutboundAlive(
+  ctx: Pick<WeChatOutboundMediaContext, "getConfig" | "isStopped" | "isWriteAlive" | "signal">,
+): Extract<WeChatSendResult, { ok: false }> | null {
+  if (ctx.isStopped?.() || ctx.signal?.aborted) {
+    return { ok: false, status: 409, error: "WeChat IM trigger is stopped" };
+  }
+  if (ctx.isWriteAlive && !ctx.isWriteAlive()) {
+    return { ok: false, status: 403, error: "Bot is no longer active on this machine" };
+  }
+  if (ctx.getConfig && !ctx.getConfig().enabled) {
+    return { ok: false, status: 409, error: "WeChat IM trigger is paused" };
+  }
+  return null;
 }
 
 export function parseIlinkAesKey(raw: string): Buffer | null {
@@ -307,6 +328,8 @@ export async function uploadOutboundMediaToCdn(
   | { ok: true; item: Record<string, unknown> }
   | { ok: false; status: number; error: string }
 > {
+  const blockedBefore = checkWeChatOutboundAlive(ctx);
+  if (blockedBefore) return blockedBefore;
   if (!ctx.state.token) {
     return { ok: false, status: 409, error: "WeChat is not linked — scan QR code first" };
   }
@@ -347,7 +370,10 @@ export async function uploadOutboundMediaToCdn(
       headers: ilinkPostHeaders(ctx.state.token, upBody),
       body: upBody,
       redirect: "manual",
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
+    const blockedAfterUrl = checkWeChatOutboundAlive(ctx);
+    if (blockedAfterUrl) return blockedAfterUrl;
     const upUrlData = (await upUrlRes.json().catch(() => null)) as {
       ret?: number;
       errcode?: number;
@@ -356,6 +382,8 @@ export async function uploadOutboundMediaToCdn(
       upload_param?: string;
       upload_full_url?: string;
     } | null;
+    const blockedAfterParse = checkWeChatOutboundAlive(ctx);
+    if (blockedAfterParse) return blockedAfterParse;
 
     if (isSessionExpiredResponse(upUrlData)) {
       if (upUrlData?.errcode === SESSION_EXPIRED_ERRCODE || upUrlData?.ret === SESSION_EXPIRED_ERRCODE) {
@@ -388,7 +416,10 @@ export async function uploadOutboundMediaToCdn(
       headers: { "content-type": "application/octet-stream" },
       body: new Uint8Array(ciphertext),
       redirect: "manual",
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
+    const blockedAfterCdn = checkWeChatOutboundAlive(ctx);
+    if (blockedAfterCdn) return blockedAfterCdn;
     if (!cdnRes.ok) {
       return { ok: false, status: 502, error: `WeChat CDN upload failed (${cdnRes.status})` };
     }
@@ -424,6 +455,8 @@ export async function uploadOutboundMediaToCdn(
       },
     };
   } catch (err) {
+    const blockedOnErr = checkWeChatOutboundAlive(ctx);
+    if (blockedOnErr) return blockedOnErr;
     return {
       ok: false,
       status: 502,

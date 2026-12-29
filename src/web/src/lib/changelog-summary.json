@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2902",
+    "date": "2026-12-29",
+    "summary": "Built-in bot templates, faster chat boot, and realtime reliability",
+    "highlightCount": 5
+  },
+  {
     "version": "v26.12.2901",
     "date": "2026-12-29",
     "summary": "Partner themes, mobile QR sign-in, split-pane quoting, and native hardening",

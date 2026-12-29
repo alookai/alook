@@ -16,7 +16,7 @@ import { createDaemonComputerDriver } from "../cli/computer-driver-factory.js";
 import { scanAttachmentForPii } from "../pii/attachment-filter.js";
 import { PiiError } from "../pii/evaluator.js";
 import { checkTextsForPii, logPiiFailure, writePiiError, type PiiLogSink, type PiiProxy } from "../pii/proxy.js";
-import { MACHINE_INHERITED_PII_ID } from "../pii/store.js";
+import { isValidBotPiiId, MACHINE_INHERITED_PII_ID } from "../pii/store.js";
 import {
   isValidLocalMachineId,
   REMOTE_TRANSFER_CIPHERTEXT_TAG_BYTES,
@@ -761,8 +761,8 @@ export async function handleRemoteComputerTunnelReq(
   if (!isValidLocalMachineId(cmd.sourceMachineId)) {
     return tunnelErrFrame(cmd.requestId, 400, "INVALID_TUNNEL", "invalid source machine id");
   }
-  const isRetiredWork = cmd.agentId.startsWith("work:");
-  const allowed = !isRetiredWork && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
+  const allowed = isValidBotPiiId(cmd.agentId)
+    && (deps.isAllowedRemoteBot ? await deps.isAllowedRemoteBot(cmd.agentId) : false);
   if (!allowed) {
     deps.logWarn?.("rejected unauthorized remote computer tunnel RPC", {
       agentId: cmd.agentId,

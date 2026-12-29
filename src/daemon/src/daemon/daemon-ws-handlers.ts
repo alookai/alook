@@ -20,7 +20,7 @@ import type { Logger } from "../logger.js";
 import type { AgentProcessManager, AgentRouter } from "../manager/index.js";
 import { AUDIT_ERROR_MESSAGE_MAX_LEN, scrubAuditSecrets } from "../manager/tool-audit-extractor.js";
 import type { RuntimeConfig } from "../runtime-config.js";
-import type { PiiStore } from "../pii/store.js";
+import { isValidBotPiiId, type PiiStore } from "../pii/store.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
 import { LocalTriggerError } from "../triggers/types.js";
 import { WS_CONTROL_COMMAND_CONSUMED, type WsControlChannel } from "../server/ws-control-channel.js";
@@ -335,7 +335,9 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
           }
           return;
         }
-        imConnectorManager.syncTriggers(data.triggers);
+        imConnectorManager.syncTriggers(
+          data.triggers.filter((t) => typeof t?.botId === "string" && isValidBotPiiId(t.botId)),
+        );
         pendingAuthoritativeImSync = false;
       }
     } catch (error) {
@@ -450,6 +452,10 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
         });
       }
     };
+    if (!isValidBotPiiId(command.botId)) {
+      reportImFenced("removed");
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
     if (deps.isStopping()) {
       reportImFenced("stopped");
       return WS_CONTROL_COMMAND_CONSUMED;
@@ -511,6 +517,15 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   });
   channel.onCommand((command) => {
     if (command.type !== "pii:manage") return;
+    if (!isValidBotPiiId(command.botId)) {
+      channel.reportPiiResult({
+        type: "pii_result",
+        botId: command.botId,
+        requestId: command.requestId,
+        result: { status: "error", code: "PII_BOT_NOT_FOUND" },
+      });
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
     void (async () => {
       try {
         const fence = botSync.writeFence?.capture(command.botId);
@@ -543,6 +558,15 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
   });
   channel.onCommand((command) => {
     if (command.type !== "local_triggers:manage") return;
+    if (!isValidBotPiiId(command.botId)) {
+      channel.reportLocalTriggersResult({
+        type: "local_triggers_result",
+        botId: command.botId,
+        requestId: command.requestId,
+        result: { status: "error", code: "BOT_NOT_FOUND" },
+      });
+      return WS_CONTROL_COMMAND_CONSUMED;
+    }
     void (async () => {
       try {
         if (!deps.localTriggers) {
@@ -702,11 +726,13 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
       return;
     }
     if (cmd.type === "bot:added") {
+      if (!isValidBotPiiId(cmd.botId)) return;
       imCommandGeneration += 1;
       requestAuthoritativeImSync();
       return;
     }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
+    if (cmd.type === "bot:removed" && !isValidBotPiiId(cmd.botId)) return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     if (cmd.type === "agent:stop") {
       botSync.markBotStopped?.(agentId);
