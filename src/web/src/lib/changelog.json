@@ -1,5 +1,18 @@
 [
   {
+    "version": "v26.12.2901",
+    "date": "2026-12-29",
+    "summary": "Partner themes, mobile QR sign-in, split-pane quoting, and native hardening",
+    "highlights": [
+      "Added five new native Light and Dark server themes (Studio, Forest, Terminal, Nordic, Terracotta), two bespoke partner themes (AI Agents Berlin and SF Build Night), and Partner Server badges.",
+      "Added Desktop-to-Mobile QR code and 6-digit sign-in handoff with native iOS Universal Links and Android App Links intake.",
+      "Enabled text selection quoting directly inside Desktop split-pane file, code, table, Markdown, and HTML previews, and kept gallery arrow navigation active while image lightbox zoom is engaged.",
+      "Fixed intermittent bottom-half message clipping when sending from scrollback history, improved Desktop CJK IME typing responsiveness, and unified non-Markdown message previews across all surfaces.",
+      "Hardened mobile push notification routing, silent cross-device push dismissal, iOS and Android share intake and background recovery, and Desktop WebView recovery, notifications, and local preview handling."
+    ],
+    "releaseUrl": "https://github.com/alookai/alook/releases/tag/v26.12.2901"
+  },
+  {
     "version": "v26.12.2804",
     "date": "2026-12-28",
     "summary": "Lighter public pages, tighter bot sync, and desktop runtime fixes",

@@ -1,5 +1,11 @@
 [
   {
+    "version": "v26.12.2901",
+    "date": "2026-12-29",
+    "summary": "Partner themes, mobile QR sign-in, split-pane quoting, and native hardening",
+    "highlightCount": 5
+  },
+  {
     "version": "v26.12.2804",
     "date": "2026-12-28",
     "summary": "Lighter public pages, tighter bot sync, and desktop runtime fixes",
@@ -309,18 +315,6 @@
     "version": "v0.1.78",
     "date": "2026-12-01",
     "summary": "Usage & token cost charts, public web link sharing, and IM bridge hardening",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.77",
-    "date": "2026-11-29",
-    "summary": "Schedule acknowledgments, interrupted-work recovery, and unified Triggers UI",
-    "highlightCount": 3
-  },
-  {
-    "version": "v0.1.76",
-    "date": "2026-11-29",
-    "summary": "Bidirectional IM bridges with media attachments and faster scroll caching",
     "highlightCount": 3
   }
 ]
