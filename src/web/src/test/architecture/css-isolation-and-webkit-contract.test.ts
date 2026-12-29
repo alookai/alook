@@ -60,7 +60,28 @@ interface ParsedRule {
 
 const FORBIDDEN_FIELDSET_DISPLAY = new Set(["flex", "inline-flex", "grid", "inline-grid"])
 const ROUTE_ROOT_GLOBAL_RE = /^:global\(\s*(?:html|body)\[data-[a-z0-9-]+(?:=[^\]]+)?\]\s*\)/i
+const MAX_INLINE_CSS_RASTER_URI_BYTES = 10 * 1024
+const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi
+const EXTERNAL_RASTER_URL_RE = /^(?!data:)[^?#]*\.(?:png|jpe?g|webp|gif|avif)(?:[?#].*)?$/i
+const INLINE_RASTER_DATA_URI_RE = /^data:image\/(?:png|jpe?g|webp|gif|avif)(?:;[^,]*)?,[\s\S]+$/i
 const normSel = (s: string) => s.replace(/\s+/g, " ").trim()
+
+function findCssRasterTextureViolations(css: string, file: string): string[] {
+  const hits: string[] = []
+  for (const match of stripCssComments(css).matchAll(CSS_URL_RE)) {
+    const raw = (match[1] ?? match[2] ?? match[3] ?? "").trim()
+    if (!raw) continue
+    if (EXTERNAL_RASTER_URL_RE.test(raw)) {
+      hits.push(`${file}: external raster url(${raw})`)
+    } else if (INLINE_RASTER_DATA_URI_RE.test(raw)) {
+      const bytes = Buffer.byteLength(raw, "utf8")
+      if (bytes > MAX_INLINE_CSS_RASTER_URI_BYTES) {
+        hits.push(`${file}: inline raster data URI ${bytes}B exceeds ${MAX_INLINE_CSS_RASTER_URI_BYTES}B`)
+      }
+    }
+  }
+  return hits
+}
 
 function collectRules(
   css: string,
@@ -294,5 +315,22 @@ describe("CSS cross-surface isolation and WebKit layout compatibility contracts"
     }
     assertMonotonicRatchet(unlayeredImportant, UNLAYERED_IMPORTANT_RATCHET, "unlayered !important")
     assertMonotonicRatchet(classTilde, CLASS_TILDE_SELECTOR_RATCHET, "[class~=]")
+  })
+
+  it("forbids external raster url() and caps inline raster data URIs at <=10 KiB across all CSS files", () => {
+    expect(cssFiles.flatMap((f) => findCssRasterTextureViolations(f.css, f.rel))).toEqual([])
+    const okInline = `.a { background-image: url("data:image/png;base64,${"A".repeat(100)}"); }`
+    const overInline = `.a { background-image: url("data:image/png;base64,${"A".repeat(10 * 1024)}"); }`
+    const svgInline = '.a { mask-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http://www.w3.org/2000/svg%22/%3E"); }'
+    const externalCss = [
+      '.a { background: url("/foo.png"); }',
+      ".b { background: url('./foo.webp?v=1'); }",
+      '.c { background: url("https://example.com/a.jpg#frag"); }',
+      "/* url('/ignored.png') */",
+    ].join("\n")
+    expect(findCssRasterTextureViolations(okInline, "fixture.css")).toEqual([])
+    expect(findCssRasterTextureViolations(svgInline, "fixture.css")).toEqual([])
+    expect(findCssRasterTextureViolations(overInline, "fixture.css")).toHaveLength(1)
+    expect(findCssRasterTextureViolations(externalCss, "fixture.css")).toHaveLength(3)
   })
 })

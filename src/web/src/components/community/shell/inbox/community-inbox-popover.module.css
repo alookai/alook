@@ -1009,25 +1009,23 @@
   pointer-events: none;
 }
 
-/* Tactile archival paper-grain surface for empty and >3 overflow tail cards (pre-baked static PNG, zero dot-grid) */
+/* Tactile archival paper-grain surface for empty and >3 overflow tail cards (inlined dual-tone PNG, zero network fetch, zero dot-grid) */
 .deckTailCard {
+  --deck-tail-grain: url("data:image/png;base64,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");
   position: relative;
   overflow: hidden;
   background-color: #ebe2d2;
   background-color: color-mix(in oklab, var(--popover), #ccbba0 44%);
   background-image:
-    url("/inbox-grain-light.png"),
+    var(--deck-tail-grain),
     linear-gradient(180deg, rgb(255 252 246 / 0.45) 0%, rgb(214 198 172 / 0.22) 100%);
-  background-size: 140px 140px, 100% 100%;
+  background-size: 84px 84px, 100% 100%;
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
   box-shadow:
     0 18px 36px -14px rgb(46 34 20 / 0.2),
     0 4px 12px -4px rgb(46 34 20 / 0.1),
     0 0 0 1px rgb(92 75 56 / 0.18),
     inset 0 1px 0 0 rgb(255 255 255 / 0.68);
-}
-
-.deckTailCard {
-  color: color-mix(in oklab, var(--foreground) 72%, transparent);
 }
 
 .deckTailHeader::after {
@@ -1047,19 +1045,15 @@
 :global([data-theme-mode="dark"]) .deckTailCard {
   background-color: #191816;
   background-image:
-    url("/inbox-grain-dark.png"),
+    var(--deck-tail-grain),
     linear-gradient(180deg, rgb(255 255 255 / 0.06) 0%, rgb(0 0 0 / 0.28) 100%);
-  background-size: 140px 140px, 100% 100%;
+  background-size: 84px 84px, 100% 100%;
+  color: rgb(255 250 242 / 0.72);
   box-shadow:
     0 20px 42px -12px rgb(0 0 0 / 0.92),
     0 6px 16px -6px rgb(0 0 0 / 0.68),
     0 0 0 1px rgb(255 255 255 / 0.14),
     inset 0 1px 0 0 rgb(255 255 255 / 0.18);
-}
-
-:global(.dark) .deckTailCard,
-:global([data-theme-mode="dark"]) .deckTailCard {
-  color: rgb(255 250 242 / 0.72);
 }
 
 :global(.dark) .deckTailScript,
