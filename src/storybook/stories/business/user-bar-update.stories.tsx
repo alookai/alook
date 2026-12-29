@@ -22,9 +22,27 @@ import { createThemeScope } from "@/lib/theme/pack-contract"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { fixtureMachine } from "../../preview/machine-fixture"
 
+const studioMac = {
+  ...fixtureMachine,
+  id: "machine-studio",
+  displayName: "Studio Mac",
+  hostname: "studio-mac.local",
+  status: "online" as const,
+}
+
+const linuxBuildBox = {
+  ...fixtureMachine,
+  id: "machine-linux",
+  displayName: "Linux Build Box",
+  hostname: "linux-build-box.local",
+  platform: "linux",
+  arch: "x64",
+  status: "online" as const,
+}
+
 const initialUpdate: UserBarUpdateState = {
   phase: "available",
-  targetMachineIds: [fixtureMachine.id],
+  targetMachineIds: [studioMac.id, linuxBuildBox.id],
   acceptedMachineIds: [],
   failedMachineIds: [],
   pendingMachineIds: [],
@@ -36,17 +54,65 @@ const meta = {
   tags: ["autodocs", "ai-generated"],
   args: {
     update: initialUpdate,
-    eligibleMachines: [fixtureMachine],
+    eligibleMachines: [studioMac, linuxBuildBox],
     onRequestUpdate: fn(),
   },
-  decorators: [(Story) => <BusinessFixtures><div className="max-w-xs rounded-xl border border-border bg-popover shadow-sm"><Story /></div></BusinessFixtures>],
-  parameters: { docs: { description: { component: "Rail-anchored connector update panel and bottom-left alert trigger with typed local machine states." } } },
+  decorators: [(Story, context) => (
+    <BusinessFixtures>
+      {context.parameters.layout === "fullscreen"
+        ? <Story />
+        : <div className="w-80 rounded-xl border border-border bg-popover shadow-sm"><Story /></div>}
+    </BusinessFixtures>
+  )],
+  parameters: {
+    docs: {
+      description: {
+        component: "Rail-anchored connector update panel and bottom-left alert trigger with typed local machine states.",
+      },
+    },
+  },
 } satisfies Meta<typeof DaemonUpdatePanel>
 export default meta
 type Story = StoryObj<typeof meta>
 export const Available: Story = {}
-export const Updating: Story = { args: { update: { ...initialUpdate, phase: "updating", pendingMachineIds: [fixtureMachine.id] } } }
-export const Retry: Story = { args: { update: { ...initialUpdate, phase: "retry", failedMachineIds: [fixtureMachine.id] } } }
+export const Updating: Story = {
+  args: {
+    update: {
+      phase: "updating",
+      targetMachineIds: [fixtureMachine.id],
+      acceptedMachineIds: [fixtureMachine.id],
+      failedMachineIds: [],
+      pendingMachineIds: [],
+    },
+    eligibleMachines: [{ ...fixtureMachine, displayName: "", hostname: "Studio-MacBook-Pro.local" }],
+  },
+}
+export const UpdatingMixed: Story = {
+  args: {
+    update: {
+      phase: "updating",
+      targetMachineIds: [studioMac.id, linuxBuildBox.id],
+      acceptedMachineIds: [studioMac.id],
+      failedMachineIds: [],
+      pendingMachineIds: [],
+    },
+  },
+}
+export const Retry: Story = {
+  args: {
+    update: {
+      phase: "retry",
+      targetMachineIds: [studioMac.id, linuxBuildBox.id],
+      acceptedMachineIds: [studioMac.id],
+      failedMachineIds: [linuxBuildBox.id],
+      pendingMachineIds: [],
+      failureReasons: {
+        [linuxBuildBox.id]: "Permission denied — check folder permissions or update manually on this machine.",
+      },
+    },
+    eligibleMachines: [studioMac, { ...linuxBuildBox, status: "offline" }],
+  },
+}
 
 function RailAlertDemo({
   update,
@@ -97,7 +163,7 @@ function RailAlertDemo({
                 </div>
                 <DaemonUpdateRailAlert
                   update={update}
-                  eligibleMachines={[{ ...fixtureMachine, displayName: "Gus’s MacBook Pro" }]}
+                  eligibleMachines={[studioMac, linuxBuildBox]}
                   open={open}
                   onOpenChange={setOpen}
                   onRequestUpdate={fn()}
@@ -149,13 +215,11 @@ function RailAlertDemo({
 
 export const RailFooterStacked: Story = {
   parameters: { layout: "fullscreen" },
-  decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>],
   render: () => <RailAlertDemo update={initialUpdate} themeMode="light" defaultOpen />,
 }
 
 export const RailFooterStackedDark: Story = {
   globals: { theme: "dark" },
   parameters: { layout: "fullscreen" },
-  decorators: [(Story) => <BusinessFixtures><Story /></BusinessFixtures>],
   render: () => <RailAlertDemo update={initialUpdate} themeMode="dark" defaultOpen />,
 }
