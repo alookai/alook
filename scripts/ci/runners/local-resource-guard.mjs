@@ -189,13 +189,43 @@ export function countBusySlots(dir, count, staleCorruptMs = 5_000) {
   return busy
 }
 
+/**
+ * @typedef {{
+ *   totalBytes: number
+ *   availableBytes: number
+ *   swapUsedBytes: number | null
+ * }} LocalMemorySnapshot
+ */
+
+/**
+ * @typedef {{
+ *   root?: string
+ *   label?: string
+ *   slots?: number
+ *   slotDir?: string
+ *   env?: Record<string, string | undefined>
+ *   pollMs?: number
+ *   pressurePollMs?: number
+ *   warnAfterMs?: number
+ *   staleCorruptMs?: number
+ *   probeMemory?: () => LocalMemorySnapshot | null
+ *   maxPressureWaitMs?: number
+ * }} LocalCheckSlotOptions
+ */
+
+/**
+ * @template T
+ * @param {() => Promise<T> | T} fn
+ * @param {LocalCheckSlotOptions} [options]
+ * @returns {Promise<T>}
+ */
 export async function withLocalCheckSlot(
   fn,
   {
     root = process.cwd(),
     label = "check",
-    slots,
-    slotDir,
+    slots = undefined,
+    slotDir = undefined,
     env = process.env,
     pollMs = 200,
     pressurePollMs = DEFAULT_PRESSURE_POLL_MS,
@@ -388,6 +418,12 @@ function normalizeRealPath(targetPath) {
   }
 }
 
+/**
+ * @param {string} metaUrl
+ * @param {string} [argv1]
+ * @param {string} [platform]
+ * @returns {boolean}
+ */
 export function isMainEntry(metaUrl, argv1 = process.argv[1], platform = process.platform) {
   if (!argv1) return false
   const entryPath = normalizeRealPath(argv1)
@@ -397,4 +433,16 @@ export function isMainEntry(metaUrl, argv1 = process.argv[1], platform = process
     : entryPath === modulePath
 }
 
-if (isMainEntry(import.meta.url)) await runMain()
+export function runCliEntry(argv = process.argv.slice(2), options = {}) {
+  const writeErr = options.writeErr ?? ((text) => process.stderr.write(text))
+  const setExitCode = options.setExitCode ?? ((code) => {
+    process.exitCode = code
+  })
+  return runMain(argv, options).catch((error) => {
+    writeErr(`${error instanceof Error ? error.message : String(error)}\n`)
+    setExitCode(1)
+    return null
+  })
+}
+
+if (isMainEntry(import.meta.url)) void runCliEntry()
