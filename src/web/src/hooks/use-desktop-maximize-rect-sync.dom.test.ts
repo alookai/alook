@@ -94,27 +94,27 @@ describe("useDesktopMaximizeRectSync", () => {
     act(() => { rafQueue.shift()!(40) })
     expect(rectSpy).not.toHaveBeenCalled()
 
-    // Window resize re-measures via rAF; zero-sized rect reports null.
+    // Window resize re-measures immediately; zero-sized rect reports null.
     rectSpy.mockClear()
     act(() => { window.dispatchEvent(new Event("resize")) })
-    act(() => { rafQueue.shift()!(48) })
     expect(rectSpy).toHaveBeenCalledTimes(1)
 
     rectSpy.mockReturnValueOnce({
       left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}),
     })
     act(() => { window.dispatchEvent(new Event("resize")) })
-    act(() => { rafQueue.shift()!(64) })
     expect(reportRect).toHaveBeenLastCalledWith(null)
 
     // Disconnected button reports null without measuring.
     button.remove()
     act(() => { window.dispatchEvent(new Event("resize")) })
-    act(() => { rafQueue.shift()!(80) })
     expect(reportRect).toHaveBeenLastCalledWith(null)
 
-    // Pending rAF is cancelled cleanly on unmount.
-    act(() => { window.dispatchEvent(new Event("resize")) })
+    // Pending overlay rAF is cancelled cleanly on unmount.
+    await act(async () => {
+      document.body.appendChild(document.createElement("div"))
+      await Promise.resolve()
+    })
     unmount()
     expect(window.cancelAnimationFrame).toHaveBeenCalled()
     expect(reportRect).toHaveBeenLastCalledWith(null)

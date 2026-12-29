@@ -73,22 +73,26 @@ export function useDesktopMaximizeRectSync({
       reportRect(lastReportedRect)
     }
 
-    let pendingForceMeasure = false
-    const scheduleSync = (forceMeasure = false) => {
-      if (forceMeasure) pendingForceMeasure = true
+    const cancelScheduledSync = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId)
+      }
+      rafId = null
+    }
+
+    const onResize = () => {
+      cancelScheduledSync()
+      sync(true)
+    }
+    const onOverlayMutation = () => {
       if (rafId !== null) return
       rafId = window.requestAnimationFrame(() => {
         rafId = null
-        const measure = pendingForceMeasure
-        pendingForceMeasure = false
-        sync(measure)
+        sync(false)
       })
     }
 
     sync(true)
-
-    const onResize = () => scheduleSync(true)
-    const onOverlayMutation = () => scheduleSync(false)
 
     let resizeObserver: ResizeObserver | null = null
     if (typeof ResizeObserver !== "undefined" && buttonRef.current) {
@@ -108,9 +112,7 @@ export function useDesktopMaximizeRectSync({
     window.addEventListener("alook:geometry-change", onResize)
 
     return () => {
-      if (rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafId)
-      }
+      cancelScheduledSync()
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
       window.removeEventListener("resize", onResize)

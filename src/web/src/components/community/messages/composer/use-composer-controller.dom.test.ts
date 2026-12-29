@@ -122,6 +122,7 @@ type EditorOptions = {
     handlePaste: (_view: unknown, event: ClipboardEvent, slice?: unknown) => boolean
     clipboardTextParser: (text: string, context: never) => unknown
   }
+  onCreate?: (props: { editor: TestEditor }) => void
   onUpdate: (props: { editor: TestEditor }) => void
   onBlur: (props: { editor: TestEditor }) => void
 }
@@ -145,9 +146,13 @@ type TestEditor = {
     }
   }
   view: {
+    composing?: boolean
     dispatch: ReturnType<typeof vi.fn>
     dom: {
       setAttribute: ReturnType<typeof vi.fn>
+      getAttribute?: ReturnType<typeof vi.fn>
+      contains?: ReturnType<typeof vi.fn>
+      blur?: ReturnType<typeof vi.fn>
     }
   }
   setEditable: ReturnType<typeof vi.fn>
@@ -1723,20 +1728,49 @@ describe("useComposerController", () => {
     const onDirty = vi.fn()
     const onDraftChange = vi.fn()
     let docEmpty = false
-    const getJSON = vi.fn(() => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "\u4f60\u597d" }] }] }))
-    const mockEditor = {
-      state: { doc: { isEmpty: () => docEmpty } },
-      view: { composing: false, dom: { getAttribute: () => null, setAttribute: () => {}, contains: () => false, blur: () => {} } },
+    const getJSON = vi.fn(() => ({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "\u4f60\u597d" }] }],
+    }))
+    const mockEditor: TestEditor = {
+      state: {
+        tr: {},
+        selection: { from: 0, to: 0 },
+        doc: {
+          content: { size: 2 },
+          isEmpty: () => docEmpty,
+          textBetween: vi.fn(() => ""),
+        },
+      },
+      view: {
+        composing: false,
+        dispatch: vi.fn(),
+        dom: {
+          getAttribute: vi.fn(() => null),
+          setAttribute: vi.fn(),
+          contains: vi.fn(() => false),
+          blur: vi.fn(),
+        },
+      },
       isDestroyed: false,
       isFocused: true,
       isEmpty: false,
-      isEditable: true,
       options: { editable: true },
+      getText: vi.fn(() => ""),
       getJSON,
       on: vi.fn(),
       off: vi.fn(),
       setEditable: vi.fn(),
-      commands: { focus: vi.fn(), blur: vi.fn(), clearContent: vi.fn(), setContent: vi.fn() },
+      commands: {
+        focus: vi.fn(),
+        blur: vi.fn(),
+        clearContent: vi.fn(),
+        setContent: vi.fn(),
+        liftEmptyBlock: vi.fn(),
+        splitListItem: vi.fn(),
+        undoInputRule: vi.fn(),
+      },
+      chain: vi.fn(),
     }
     mocks.useEditor.mockImplementation((opts: EditorOptions) => {
       editorOptions = opts

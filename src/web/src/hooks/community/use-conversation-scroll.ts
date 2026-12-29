@@ -11,13 +11,16 @@ import type { ConversationListScope } from "@/lib/community/navigation/conversat
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import { capturePreviewReadingAnchor, takePreviewResize } from "./html-preview-reading-anchor"
+import { bindConversationDragListeners, isCompositionInputEvent } from "./conversation-scroll-drag"
 import {
-  PHYSICAL_BOTTOM_TOLERANCE_PX, WHEEL_UPWARD_THRESHOLD_PX, bindConversationDragListeners, captureDetachAnchor,
+  PHYSICAL_BOTTOM_TOLERANCE_PX, WHEEL_UPWARD_THRESHOLD_PX, captureDetachAnchor,
   buildSyncedLayoutSnapshot, canScrollableDescendantScrollUp, captureAutomaticBridgeAnchor, captureAutomaticBridgeBottomId, captureBottomVisibleMessageId, captureBridgeAnchor, captureRowKeyAnchor, captureVisibleAnchor, computeDragAnchorAdjustment, computeLoadedBelowCount,
   computeTargetScrollTop, computeTrackedMessageVisibility, createInitialUiSnapshot,
   distanceFromEnd, estimatePrependPrefixDelta, evaluateScrollWriteFence, findMessageIndex,
-  firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isCompositionInputEvent,
-  isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition, isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry, resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
+  firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible,
+  isInteractiveKeyboardTarget, isLeadingFirstKeyFoldTransition,
+  isUpwardScrollAwayFromTailGeometry, leadingStateOf, measureMessageRow, readScrollGeometry,
+  resolveAnchorBounds, resolveClampDrop, subscribeDocumentVisibility, tryDetachedPureTailAppendGeometry,
   type ActiveDrag, type ConversationScrollInput, type PaginationOp, type PositionOutcome, type PresentOp, type ReadingAnchor, type ReconcileTrigger,
   type ResolvedConversationScrollProps, type ScrollBridgeControl,
   type ScrollGeometrySnapshot, type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
@@ -1160,7 +1163,10 @@ function createScrollEngine(
         obs(footer.querySelector<HTMLElement>(COMPOSER_HEIGHT_SLOT_SELECTOR), { attributes: true, attributeFilter: [COMPOSER_MORPHING_ATTR], subtree: false })
         return obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
       }
-      const onFooterSync = () => { attachFooter(); queueFooter() }
+      const onFooterSync = () => {
+        attachFooter()
+        queueFooter()
+      }
       const onFooterInput = (event: Event) => {
         if (!isCompositionInputEvent(event)) onFooterSync()
       }
