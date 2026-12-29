@@ -1,3 +1,5 @@
+import * as m from "#paraglide/messages"
+
 const reasons: Record<string, string> = {
   PROVIDER_NOT_FOUND: "Provider not found",
   ID_TOKEN_NOT_SUPPORTED: "ID token not supported",
@@ -63,21 +65,21 @@ const callbackCodeAliases: Record<string, string> = {
 }
 
 const callbackMessages: Record<string, string> = {
-  ACCESS_DENIED: "Sign-in was cancelled. You can try again.",
-  STATE_MISMATCH: "This sign-in attempt expired. Try again.",
-  USER_EMAIL_NOT_FOUND: "That sign-in service didn't share your email. Try another option or use email.",
-  EMAIL_NOT_VERIFIED: "Verify your email with that sign-in service, or sign in with email.",
-  ACCOUNT_NOT_LINKED: "Could not link that account. Try signing in with your original method.",
-  SIGNUP_DISABLED: "Sign-up with this sign-in service is unavailable. Try email instead.",
-  DISPOSABLE_EMAIL_NOT_ALLOWED: "Disposable email addresses are not allowed. Use a permanent email address or another account.",
-  INVALID_EMAIL_DOMAIN: "This email domain cannot receive emails. Try another sign-in method or use a different email.",
-  ACCOUNT_DELETED: "This account has been deleted and cannot sign in.",
+  ACCESS_DENIED: m.auth_oauth_callback_access_denied(),
+  STATE_MISMATCH: m.auth_oauth_error_expired(),
+  USER_EMAIL_NOT_FOUND: m.auth_oauth_callback_email_not_found(),
+  EMAIL_NOT_VERIFIED: m.auth_oauth_callback_email_not_verified(),
+  ACCOUNT_NOT_LINKED: m.auth_oauth_callback_account_not_linked(),
+  SIGNUP_DISABLED: m.auth_oauth_callback_signup_disabled(),
+  DISPOSABLE_EMAIL_NOT_ALLOWED: m.auth_oauth_callback_disposable_email(),
+  INVALID_EMAIL_DOMAIN: m.auth_oauth_callback_invalid_domain(),
+  ACCOUNT_DELETED: m.auth_error_account_deleted(),
 }
 
 export function oauthCallbackErrorMessage(errorCode: string): string {
   return Object.hasOwn(callbackMessages, errorCode)
     ? callbackMessages[errorCode]
-    : "Couldn't complete sign-in. Try again or use email."
+    : m.auth_oauth_callback_generic()
 }
 
 export function authFailureParams(error: unknown): Record<string, string> {

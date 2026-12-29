@@ -43,9 +43,12 @@ describe("minimal account deletion architecture", () => {
 
   it("keeps the completion state in the sign-in URL across reloads", () => {
     const signIn = source("src/app/(auth)/sign-in/sign-in-client.tsx")
+    const messages = JSON.parse(source("messages/en.json")) as Record<string, string>
     expect(signIn).toContain('searchParams.get("account_deleted") === "1"')
-    expect(signIn).toContain("Account deleted")
-    expect(signIn).toContain("Your account and its data were removed.")
+    expect(signIn).toContain("m.auth_account_deleted()")
+    expect(signIn).toContain("m.auth_account_deleted_desc()")
+    expect(messages.auth_account_deleted).toBe("Account deleted")
+    expect(messages.auth_account_deleted_desc).toBe("Your account and its data were removed.")
     expect(signIn).toContain("data-testid={publicTid.accountDeletionComplete}")
   })
 })
