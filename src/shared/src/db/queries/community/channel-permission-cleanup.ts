@@ -12,6 +12,7 @@ import {
 import { deactivateParticipatingCursorsBuilder } from "../../../community/kernel/cursor";
 import { inJsonTextSetSql, jsonTextSet } from "../json-set";
 import { listReadableChannelsForUser } from "./channel";
+import { createFlatChannelReadablePlan } from "./channel-readable-sql";
 import { buildDeleteBotTaskEventsForUsersInChannelTree } from "./bot-task";
 import { buildDeleteChannelPinsForUsersInChannelsStatement } from "./thread-pin";
 
@@ -98,25 +99,41 @@ export async function filterAndMergeRemovedBotFollows(
   if (projected.length === 0) return [...direct];
   const fallbackParentId = Array.isArray(channelId) ? (channelId[0] ?? "") : channelId;
   const extraVisible = new Set(extraVisibleOwnerIds ?? []);
-  const parentIdsByOwner = new Map<string, Set<string>>();
+  const parentIdSet = new Set<string>();
+  const ownerIdSet = new Set<string>();
   for (const row of projected) {
     const parentId = row.parentChannelId ?? fallbackParentId;
     if (!parentId || !row.ownerUserId || extraVisible.has(row.ownerUserId)) continue;
-    const set = parentIdsByOwner.get(row.ownerUserId);
-    if (set) set.add(parentId);
-    else parentIdsByOwner.set(row.ownerUserId, new Set([parentId]));
+    parentIdSet.add(parentId);
+    ownerIdSet.add(row.ownerUserId);
   }
-  const visibleByOwner = new Map<string, Set<string>>();
-  if (parentIdsByOwner.size > 0) {
-    const entries = [...parentIdsByOwner.entries()];
-    const readableLists = await Promise.all(
-      entries.map(([ownerId, parentIds]) =>
-        listReadableChannelsForUser(db, ownerId, [...parentIds]),
-      ),
-    );
-    entries.forEach(([ownerId], idx) => {
-      visibleByOwner.set(ownerId, new Set(readableLists[idx]!.map((ch) => ch.id)));
+  const visiblePairs = new Set<string>();
+  if (parentIdSet.size > 0 && ownerIdSet.size > 0) {
+    const plan = createFlatChannelReadablePlan("proj_follow_vis", user.id, {
+      viewerUser: {
+        id: user.id,
+        isBot: user.isBot,
+        ownerUserId: user.ownerUserId,
+        deletedAt: user.deletedAt,
+      },
     });
+    const rows = await plan
+      .apply(
+        db
+          .select({
+            channelId: communityChannel.id,
+            ownerId: user.id,
+          })
+          .from(communityChannel)
+          .innerJoin(
+            user,
+            and(inJsonTextSetSql(user.id, [...ownerIdSet]), sql`+${user.deletedAt} IS NULL`),
+          ),
+      )
+      .where(and(inJsonTextSetSql(communityChannel.id, [...parentIdSet]), plan.where));
+    for (const row of rows) {
+      visiblePairs.add(`${row.channelId}\0${row.ownerId}`);
+    }
   }
   return mergeRemovedBotFollows(
     direct,
@@ -124,7 +141,7 @@ export async function filterAndMergeRemovedBotFollows(
       if (!row.ownerUserId) return false;
       if (extraVisible.has(row.ownerUserId)) return true;
       const parentId = row.parentChannelId ?? fallbackParentId;
-      return Boolean(parentId && visibleByOwner.get(row.ownerUserId)?.has(parentId));
+      return Boolean(parentId && visiblePairs.has(`${parentId}\0${row.ownerUserId}`));
     }),
   );
 }

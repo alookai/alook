@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { HUMAN_STATUS_PRESETS } from "../../src/community/status-presets"
 import { pickMaskedBotStatus } from "../../src/community/actor-egress"
 import * as botFollow from "../../src/db/queries/community/bot-follow"
+import { filterAndMergeRemovedBotFollows } from "../../src/db/queries/community/channel-permission-cleanup"
 import * as inviteQueries from "../../src/db/queries/community/invite"
 import * as machineQueries from "../../src/db/queries/community/machine"
 import * as markQueries from "../../src/db/queries/community/mark"
@@ -961,6 +962,34 @@ describe("hide my bots D1 queries & security invariants", () => {
         expect(budgeted.counters.d1Batches).toBe(1)
         expect(budgeted.counters.d1Rpcs).toBe(1)
         expect(emptyBot).toEqual({ removedFollows: [], removedMarks: [] })
+
+        // R2 P1: multi-owner x single-channel projected side-thread filter runs in 1 single D1 query.
+        budgeted.reset()
+        const mergedMultiOwner = await filterAndMergeRemovedBotFollows(
+          db,
+          "ch_active_owner",
+          [],
+          [
+            {
+              botId: "bot_a1",
+              ownerUserId: "owner_a",
+              channelId: "th_proj_a",
+              parentChannelId: "ch_active_owner",
+              serverId: "srv_hidden",
+            },
+            {
+              botId: "bot_b1",
+              ownerUserId: "owner_b",
+              channelId: "th_proj_b",
+              parentChannelId: "ch_active_owner",
+              serverId: "srv_hidden",
+            },
+          ],
+        )
+        expect(budgeted.counters.d1Rpcs).toBe(1)
+        expect(mergedMultiOwner).toEqual([
+          { botId: "bot_a1", channelId: "th_proj_a", serverId: "srv_hidden" },
+        ])
       } finally {
         sqlite.close()
       }

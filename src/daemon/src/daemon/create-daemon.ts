@@ -794,6 +794,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         if (stopping) throw new Error("Daemon is stopping");
         if (!botSync.hasBot(cmd.agentId)) throw new UnknownBotError(cmd.agentId);
       };
+      assertCloneWakeTargetActive();
       if (!botSync.getBot(cmd.agentId)?.runtime) {
         try {
           await botSync.ensureBotRuntime(cmd.agentId);
@@ -813,7 +814,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         latestSeq,
         channelName,
       );
-      if (!routed) assertCloneWakeTargetActive();
+      if (!routed) {
+        assertCloneWakeTargetActive();
+        throw new Error(`Sidechat clone unavailable for bot ${cmd.agentId}`);
+      }
       return routed;
     },
     e2eePubKey: e2eeKey.pubKeyB64Url,
