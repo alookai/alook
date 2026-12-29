@@ -199,21 +199,11 @@ export function makeFanoutDeps(c: Context<AppEnv>, db: Database): ApiFanoutDeps 
   }
 }
 
-export function makeDispatchDeps(c: Context<AppEnv>, db: Database): ApiDispatchDeps {
-  return {
-    db,
-    env: c.env,
-    executionCtx: tryGetExecutionCtx(c),
-  }
-}
+export const makeDispatchDeps = (c: Context<AppEnv>, db: Database): ApiDispatchDeps =>
+  makeFanoutDeps(c, db)
 
-export function makeMessageSendDeps(c: Context<AppEnv>, db: Database): ApiMessageSendDeps {
-  return {
-    db,
-    env: c.env,
-    executionCtx: tryGetExecutionCtx(c),
-  }
-}
+export const makeMessageSendDeps = (c: Context<AppEnv>, db: Database): ApiMessageSendDeps =>
+  makeFanoutDeps(c, db)
 
 export function writeCommunityContractJson(
   data: unknown,

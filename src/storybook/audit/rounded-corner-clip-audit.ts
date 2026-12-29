@@ -366,15 +366,19 @@ function collectCornerClipRoots(root: FocusAuditQueryRoot, includeDocumentPortal
   return roots
 }
 
-function isCompletelyClippedByAnyOverflowAncestor(el: HTMLElement, rect: DOMRect): boolean {
+export function isCompletelyClippedByAnyOverflowAncestor(
+  el: HTMLElement,
+  rect: DOMRect,
+  clipsAxis: (overflow: string) => boolean = isOverflowClippingValue,
+): boolean {
   let visibleLeft = rect.left
   let visibleRight = rect.right
   let visibleTop = rect.top
   let visibleBottom = rect.bottom
   for (const anc of getClippingChainAncestors(el)) {
     const style = window.getComputedStyle(anc)
-    const clipsX = isOverflowClippingValue(style.overflowX)
-    const clipsY = isOverflowClippingValue(style.overflowY)
+    const clipsX = clipsAxis(style.overflowX)
+    const clipsY = clipsAxis(style.overflowY)
     if (!clipsX && !clipsY) continue
     const ancRect = anc.getBoundingClientRect()
     if (clipsX) {

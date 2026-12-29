@@ -78,7 +78,7 @@ function makeTelemetry(options: {
 
 function makeClaudeManager(overrides: Partial<{
   agentActivity: (agentId: string) => HostAgentActivity["state"] | null;
-  agentBackendId: (agentId: string) => BuiltinBackendId | null;
+  agentBackendId: (agentId: string) => string | null;
   agentCurrentModel: (agentId: string) => string | null;
   liveAgentActivities: () => Array<{ agentId: string; state: HostAgentActivity["state"] }>;
 }> = {}) {
@@ -89,6 +89,111 @@ function makeClaudeManager(overrides: Partial<{
     modelReportFor: () => undefined,
     liveAgentActivities: overrides.liveAgentActivities ?? (() => []),
   };
+}
+
+type CloneSnapshot = NonNullable<HostAgentActivity["clones"]>[number];
+
+function makeLocalClones(overrides: Partial<{
+  hasWorkingClones: (id: string) => boolean;
+  workingCloneAgentIds: () => string[];
+  loadedCloneAgentIds: () => string[];
+  listCloneSnapshots: (id: string) => CloneSnapshot[];
+  activeBackendId: () => BuiltinBackendId | null;
+  activeModel: () => string | null;
+}> = {}) {
+  return {
+    hasWorkingClones: overrides.hasWorkingClones ?? (() => false),
+    workingCloneAgentIds: overrides.workingCloneAgentIds ?? (() => []),
+    loadedCloneAgentIds: overrides.loadedCloneAgentIds ?? (() => []),
+    listCloneSnapshots: overrides.listCloneSnapshots ?? (() => []),
+    activeBackendId: overrides.activeBackendId ?? (() => null),
+    activeModel: overrides.activeModel ?? (() => null),
+  };
+}
+
+function makeRecordingChannel(
+  sent: HostAgentActivity[],
+  opts?: {
+    status?: () => "open" | "closed";
+    onReport?: (payload: HostAgentActivity) => boolean | void | Promise<boolean | void>;
+  },
+) {
+  return () => ({
+    status: opts?.status ? opts.status() : "open",
+    reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
+      if (opts?.onReport) {
+        let res: boolean | void | Promise<boolean | void>;
+        try {
+          res = opts.onReport(payload);
+        } catch (err) {
+          return Promise.reject(err);
+        }
+        if (res instanceof Promise) {
+          return res.then((v) => {
+            if (v === false) return false;
+            sent.push(payload);
+            return true;
+          });
+        }
+        if (res === false) return false;
+      }
+      sent.push(payload);
+      return true;
+    }),
+  });
+}
+
+function makeCloneSnapshot(handle: string, overrides: Partial<CloneSnapshot> = {}): CloneSnapshot {
+  return {
+    handle,
+    purpose: "Task",
+    status: "working",
+    createdAt: "2026-12-28T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function recordDuration(
+  telemetry: ReturnType<typeof createDaemonTelemetry>,
+  botId: string,
+  durationMs: number,
+  backendId: BuiltinBackendId,
+  model: string | null = null,
+) {
+  const now = Date.now();
+  return telemetry.dailyTokenUsage.recordActiveDuration(
+    botId,
+    now - durationMs,
+    now,
+    { backendId, model },
+  );
+}
+
+function makeGate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+function gateNextUsageWindow(
+  telemetry: ReturnType<typeof createDaemonTelemetry>,
+  matchBotId?: string,
+) {
+  const orig = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
+  const entered = makeGate();
+  const gate = makeGate();
+  let blocked = false;
+  const spy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
+    if (!blocked && (!matchBotId || botId === matchBotId)) {
+      blocked = true;
+      entered.release();
+      await gate.promise;
+    }
+    return orig(botId);
+  });
+  return { waitEntered: () => entered.promise, release: gate.release, spy };
 }
 
 describe("daemon-telemetry quota auth-failure backoff", () => {
@@ -237,26 +342,18 @@ function makeUsageSyncHarness(options?: {
   const { telemetry } = makeTelemetry({
     workingDirectoryBase: root,
     header: "test-telemetry-sync",
-    getManager: () => ({
-      agentActivity: (agentId: string) => (agentId === "bot-1" ? parentState : null),
-      agentBackendId: (agentId: string) => (agentId === "bot-1" ? "codex-cli" : null),
-      agentCurrentModel: (agentId: string) => (agentId === "bot-1" ? "gpt-5.4" : null),
-      modelReportFor: () => undefined,
+    getManager: () => makeClaudeManager({
+      agentActivity: (agentId) => (agentId === "bot-1" ? parentState : null),
+      agentBackendId: (agentId) => (agentId === "bot-1" ? "codex-cli" : null),
+      agentCurrentModel: (agentId) => (agentId === "bot-1" ? "gpt-5.4" : null),
       liveAgentActivities: () => (parentState ? [{ agentId: "bot-1", state: parentState }] : []),
     }),
-    getLocalClones: () => ({
-      hasWorkingClones: (agentId: string) => agentId === "bot-1" && hasWorkingClones,
+    getLocalClones: () => makeLocalClones({
+      hasWorkingClones: (agentId) => agentId === "bot-1" && hasWorkingClones,
       workingCloneAgentIds: () => (hasWorkingClones ? ["bot-1"] : []),
-      activeBackendId: () => null,
-      activeModel: () => null,
     }),
-    getChannel: () => ({
-      reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
-        if (options?.reportAgentActivityImpl) {
-          await options.reportAgentActivityImpl(payload);
-        }
-        sent.push(payload);
-      }),
+    getChannel: makeRecordingChannel(sent, {
+      onReport: options?.reportAgentActivityImpl,
     }),
   });
 
@@ -271,13 +368,7 @@ function makeUsageSyncHarness(options?: {
 describe("daemon-telemetry dailyUsage sync reliability", () => {
   it("does not drop dailyUsage on rapid idle -> running re-wake and preserves live running state", async () => {
     const h = makeUsageSyncHarness({ initialParentState: "idle" });
-    const now = Date.now();
-    await h.telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-1",
-      now - 45_000,
-      now,
-      { backendId: "codex-cli", model: "gpt-5.4" },
-    );
+    await recordDuration(h.telemetry, "bot-1", 45_000, "codex-cli", "gpt-5.4");
 
     h.telemetry.reportAgentActivity({ agentId: "bot-1", state: "idle" });
     h.setParentState("running");
@@ -294,13 +385,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
 
   it("syncs dailyUsage on syncDailyUsage while another clone is still running without emitting idle", async () => {
     const h = makeUsageSyncHarness({ initialParentState: "idle", hasWorkingClones: true });
-    const now = Date.now();
-    await h.telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-1",
-      now - 90_000,
-      now,
-      { backendId: "claude", model: "claude-opus-4-6" },
-    );
+    await recordDuration(h.telemetry, "bot-1", 90_000, "claude", "claude-opus-4-6");
 
     h.telemetry.syncDailyUsage("bot-1");
 
@@ -315,13 +400,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
 
   it("resyncActivities includes locally persisted idle bots that have not woken yet after restart", async () => {
     const first = makeUsageSyncHarness({ initialParentState: "idle" });
-    const now = Date.now();
-    await first.telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-persisted",
-      now - 120_000,
-      now,
-      { backendId: "cursor", model: null },
-    );
+    await recordDuration(first.telemetry, "bot-persisted", 120_000, "cursor", null);
     await first.telemetry.sealAndDrain();
 
     const restarted = makeUsageSyncHarness({
@@ -356,13 +435,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         }
       },
     });
-    const now = Date.now();
-    await h.telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-1",
-      now - 30_000,
-      now,
-      { backendId: "codex-cli", model: "gpt-5.4" },
-    );
+    await recordDuration(h.telemetry, "bot-1", 30_000, "codex-cli", "gpt-5.4");
 
     h.telemetry.syncDailyUsage("bot-1");
     await vi.waitFor(() => expect(failFirst).toBe(false));
@@ -380,12 +453,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         }
       },
     });
-    await h2.telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-1",
-      now - 60_000,
-      now,
-      { backendId: "codex-cli", model: "gpt-5.4" },
-    );
+    await recordDuration(h2.telemetry, "bot-1", 60_000, "codex-cli", "gpt-5.4");
     h2.telemetry.syncDailyUsage("bot-1");
     await vi.waitFor(() => expect(failOnce).toBe(false));
     await new Promise((r) => setTimeout(r, 10));
@@ -395,48 +463,38 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
   });
 
   it("includes sorted clone snapshots on activity reports, resyncs, and clears with empty array when last clone is removed", async () => {
-    let snapshots: NonNullable<HostAgentActivity["clones"]> = [
-      {
-        handle: "Bot#0001#2001",
+    let snapshots: CloneSnapshot[] = [
+      makeCloneSnapshot("Bot#0001#2001", {
         purpose: "Working task",
-        status: "working",
         createdAt: "2026-12-13T10:00:00.000Z",
         workingSince: "2026-12-13T10:01:00.000Z",
         model: "gpt-5.4",
-      },
-      {
-        handle: "Bot#0001#2002",
+      }),
+      makeCloneSnapshot("Bot#0001#2002", {
         purpose: "Idle task",
         status: "idle",
         createdAt: "2026-12-13T09:55:00.000Z",
         workingSince: null,
         model: null,
-      },
+      }),
     ];
     const sent: HostAgentActivity[] = [];
-    const codexManager = {
-      agentActivity: () => "idle",
+    const codexManager = makeClaudeManager({
       agentBackendId: () => "codex-cli",
       agentCurrentModel: () => "gpt-5.4",
-      modelReportFor: () => undefined,
-      liveAgentActivities: () => [],
-    };
+    });
     const { telemetry } = makeTelemetry({
       header: "test-telemetry-clones",
       getManager: () => codexManager,
-      getLocalClones: () => ({
-        hasWorkingClones: (id: string) => id === "bot-1" && snapshots.some((c) => c.status === "working"),
+      getLocalClones: () => makeLocalClones({
+        hasWorkingClones: (id) => id === "bot-1" && snapshots.some((c) => c.status === "working"),
         workingCloneAgentIds: () => (snapshots.some((c) => c.status === "working") ? ["bot-1"] : []),
         loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
-        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        listCloneSnapshots: (id) => (id === "bot-1" ? snapshots : []),
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
       }),
-      getChannel: () => ({
-        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
-          sent.push(payload);
-        }),
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     telemetry.reportClonesSnapshot("bot-1");
@@ -475,11 +533,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     const { telemetry: restartedTelemetry } = makeTelemetry({
       header: "test-telemetry-restart",
       getManager: () => ({ ...codexManager, liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }] }),
-      getLocalClones: () => ({
-        hasWorkingClones: () => false,
-        workingCloneAgentIds: () => [],
-        loadedCloneAgentIds: () => [],
-        listCloneSnapshots: () => [],
+      getLocalClones: () => makeLocalClones({
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
       }),
@@ -500,10 +554,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       getManager: () => makeClaudeManager({
         liveAgentActivities: () => [{ agentId: "bot-1", state: "idle" }],
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     // Cross-backend clone usage with omitted model MUST NOT fall back to parent's claude-opus-4-6
@@ -518,10 +569,7 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
       backendId: "claude",
       usage: { input: 400, output: 100, cache: 0 },
     });
-    await telemetry.dailyTokenUsage.recordActiveDuration("bot-1", Date.now() - 5_000, Date.now(), {
-      backendId: "claude",
-      model: "claude-opus-4-6",
-    });
+    await recordDuration(telemetry, "bot-1", 5_000, "claude", "claude-opus-4-6");
 
     await vi.waitFor(async () => {
       const winBefore = await telemetry.dailyTokenUsage.usageWindow("bot-1");
@@ -578,24 +626,15 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
         agentBackendId: () => hostBackend,
         agentCurrentModel: () => (hostBackend ? "claude-opus-4-6" : null),
       }),
-      getLocalClones: () => ({
-        hasWorkingClones: () => false,
-        workingCloneAgentIds: () => [],
+      getLocalClones: () => makeLocalClones({
         loadedCloneAgentIds: () => ["bot-1"],
-        listCloneSnapshots: () => [],
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
-    await telemetry.dailyTokenUsage.recordActiveDuration("bot-1", Date.now() - 8_000, Date.now(), {
-      backendId: "claude",
-      model: "claude-opus-4-6",
-    });
+    await recordDuration(telemetry, "bot-1", 8_000, "claude", "claude-opus-4-6");
     telemetry.recordTokenUsage({
       agentId: "bot-1",
       backendId: "codex-cli",
@@ -636,11 +675,8 @@ describe("daemon-telemetry dailyUsage sync reliability", () => {
     const { telemetry } = makeTelemetry({
       header: "test-telemetry-model-iso",
       getManager: () => makeClaudeManager({ agentCurrentModel: () => hostModel }),
-      getLocalClones: () => ({
-        hasWorkingClones: () => false,
-        workingCloneAgentIds: () => [],
+      getLocalClones: () => makeLocalClones({
         loadedCloneAgentIds: () => ["bot-1"],
-        listCloneSnapshots: () => [],
         activeBackendId: () => "codex-cli",
         activeModel: () => "gpt-5.4",
       }),
@@ -812,24 +848,19 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const dir = makeTempDir("daemon-telemetry-main-state-");
     const sent: HostAgentActivity[] = [];
     let parentState: HostAgentActivity["state"] = "idle";
-    const cloneSnap = {
-      handle: "Bot#0001#9001",
+    const cloneSnap = makeCloneSnapshot("Bot#0001#9001", {
       purpose: "Background task",
-      status: "working" as const,
       createdAt: "2026-12-26T00:00:00.000Z",
       workingSince: "2026-12-26T00:00:01.000Z",
-    };
+    });
     const { telemetry } = makeTelemetry({
       workingDirectoryBase: dir,
       header: "test-main-state",
-      getManager: () => ({
+      getManager: () => makeClaudeManager({
         agentActivity: () => parentState,
-        agentBackendId: () => "claude",
-        agentCurrentModel: () => "claude-opus-4-6",
-        modelReportFor: () => undefined,
         liveAgentActivities: () => [{ agentId: "bot-1", state: parentState }],
       }),
-      getLocalClones: () => ({
+      getLocalClones: () => makeLocalClones({
         hasWorkingClones: () => true,
         workingCloneAgentIds: () => ["bot-1"],
         loadedCloneAgentIds: () => ["bot-1"],
@@ -837,10 +868,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
         activeBackendId: () => "claude",
         activeModel: () => "claude-opus-4-6",
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: async (payload: HostAgentActivity) => { sent.push(payload); },
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     telemetry.reportAgentActivity({ agentId: "bot-1", state: "running", mainState: "idle" });
@@ -869,21 +897,18 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       const { telemetry } = makeTelemetry({
         workingDirectoryBase: dir,
         header: "test-context-usage",
-        getManager: () => ({
-          agentActivity: (id: string) => (id === "bot-1" ? "running" : "idle"),
+        getManager: () => makeClaudeManager({
+          agentActivity: (id) => (id === "bot-1" ? "running" : "idle"),
           agentBackendId: () => "codex",
           agentCurrentModel: () => "gpt-5.4",
-          modelReportFor: () => undefined,
           liveAgentActivities: () => [{ agentId: "bot-1", state: "running" }],
         }),
-        getChannel: () => ({
-          status: "open",
-          reportAgentActivity: async (payload: HostAgentActivity) => {
+        getChannel: makeRecordingChannel(sent, {
+          onReport: () => {
             if (failNextSend) {
               failNextSend = false;
               throw new Error("transient_ws_drop");
             }
-            sent.push(payload);
           },
         }),
       });
@@ -957,12 +982,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const dir = makeTempDir("daemon-telemetry-send-false-");
     let sendResult = true;
     const sent: Array<{ payload: HostAgentActivity; delivered: boolean }> = [];
-    let snapshots = [{
-      handle: "Bot#0001#1111",
-      purpose: "Task",
-      status: "working" as const,
-      createdAt: "2026-12-27T00:00:00.000Z",
-    }];
+    let snapshots = [makeCloneSnapshot("Bot#0001#1111", { createdAt: "2026-12-27T00:00:00.000Z" })];
 
     const { telemetry } = makeTelemetry({
       workingDirectoryBase: dir,
@@ -971,11 +991,11 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
         agentActivity: () => "running",
         liveAgentActivities: () => [{ agentId: "bot-1", state: "running" }],
       }),
-      getLocalClones: () => ({
+      getLocalClones: () => makeLocalClones({
         hasWorkingClones: () => snapshots.length > 0,
         workingCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
         loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
-        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        listCloneSnapshots: (id) => (id === "bot-1" ? snapshots : []),
         activeBackendId: () => "claude",
         activeModel: () => "claude-opus-4-6",
       }),
@@ -1024,12 +1044,12 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     const dir = makeTempDir("daemon-telemetry-resync-race-");
     const sent: HostAgentActivity[] = [];
     let parentState: HostAgentActivity["state"] = "idle";
-    let snapshots = [{
-      handle: "Bot#0001#4444",
-      purpose: "Active sidechat",
-      status: "idle" as const,
-      createdAt: "2026-12-28T00:00:00.000Z",
-    }];
+    let snapshots = [
+      makeCloneSnapshot("Bot#0001#4444", {
+        purpose: "Active sidechat",
+        status: "idle",
+      }),
+    ];
 
     const { telemetry } = makeTelemetry({
       workingDirectoryBase: dir,
@@ -1038,21 +1058,13 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
         agentActivity: () => parentState,
         liveAgentActivities: () => [{ agentId: "bot-1", state: parentState }],
       }),
-      getLocalClones: () => ({
-        hasWorkingClones: () => false,
-        workingCloneAgentIds: () => [],
+      getLocalClones: () => makeLocalClones({
         loadedCloneAgentIds: () => (snapshots.length > 0 ? ["bot-1"] : []),
-        listCloneSnapshots: (id: string) => (id === "bot-1" ? snapshots : []),
+        listCloneSnapshots: (id) => (id === "bot-1" ? snapshots : []),
         activeBackendId: () => "claude",
         activeModel: () => "claude-opus-4-6",
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
-          sent.push(payload);
-          return true;
-        }),
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     telemetry.recordContextUsage({ agentId: "bot-1", used: 42_000, limit: 200_000 });
@@ -1060,20 +1072,15 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     sent.length = 0;
 
     // Hold usageWindow open to simulate async I/O during resyncActivities().
-    let releaseUsage!: () => void;
-    const origUsageWindow = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
-    vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementationOnce(async (botId) => {
-      await new Promise<void>((resolve) => { releaseUsage = resolve; });
-      return origUsageWindow(botId);
-    });
-
+    const g1 = gateNextUsageWindow(telemetry);
     const resyncPromise = telemetry.resyncActivities();
-    await vi.waitFor(() => expect(releaseUsage).toBeTypeOf("function"));
+    await g1.waitEntered();
 
     // Concurrently delete the clone and clear contextUsage while usageWindow is in flight (state stays idle).
     snapshots = [];
     telemetry.clearContextUsage("bot-1", { notify: false });
-    releaseUsage();
+    g1.release();
+    g1.spy.mockRestore();
 
     const activities = await resyncPromise;
     expect(activities).toHaveLength(1);
@@ -1087,24 +1094,22 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     });
 
     // If state moves while usageWindow is in flight, the stale pre-await snapshot is dropped cleanly.
-    let releaseUsage2!: () => void;
-    vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementationOnce(async (botId) => {
-      await new Promise<void>((resolve) => { releaseUsage2 = resolve; });
-      return origUsageWindow(botId);
-    });
+    const g2 = gateNextUsageWindow(telemetry);
     const movedPromise = telemetry.resyncActivities();
-    await vi.waitFor(() => expect(releaseUsage2).toBeTypeOf("function"));
+    await g2.waitEntered();
     parentState = "running";
-    releaseUsage2();
+    g2.release();
+    g2.spy.mockRestore();
     expect(await movedPromise).toEqual([]);
 
     // resyncActivities alone MUST NOT mark reported sets (e.g. if socket closed before sendFrame).
-    const freshSnap = [{
-      handle: "Bot#0001#5555",
-      purpose: "Fresh",
-      status: "idle" as const,
-      createdAt: "2026-12-28T00:01:00.000Z",
-    }];
+    const freshSnap = [
+      makeCloneSnapshot("Bot#0001#5555", {
+        purpose: "Fresh",
+        status: "idle",
+        createdAt: "2026-12-28T00:01:00.000Z",
+      }),
+    ];
     snapshots = freshSnap;
     telemetry.recordContextUsage({ agentId: "bot-1", used: 10_000 });
     // Clear via notify: false so reported sets start empty, then resync without calling markActivityReported.
@@ -1137,13 +1142,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
           { agentId: "bot-2", state: "running" },
         ],
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: vi.fn(async (payload: HostAgentActivity) => {
-          sent.push(payload);
-          return true;
-        }),
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     // 1. Real unreadable daily-token-usage.json: idle transition still emits without dailyUsage.
@@ -1174,38 +1173,23 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
   it("resyncActivities includes idle bots with unreported clone or contextUsage clears after disconnect", async () => {
     const dir = makeTempDir("daemon-telemetry-resync-clears-");
     let connected = true;
-    let snapshots: NonNullable<HostAgentActivity["clones"]> = [
-      {
-        handle: "Bot#0001#2001",
-        purpose: "Task",
-        status: "working",
-        createdAt: "2026-12-28T00:00:00.000Z",
+    let snapshots: CloneSnapshot[] = [
+      makeCloneSnapshot("Bot#0001#2001", {
         workingSince: "2026-12-28T00:01:00.000Z",
         model: "gpt-5.4",
-      },
+      }),
     ];
     const sent: HostAgentActivity[] = [];
     const { telemetry } = makeTelemetry({
       workingDirectoryBase: dir,
       header: "test-resync-dirty-clears",
-      getManager: () => makeClaudeManager({
-        agentActivity: () => "idle",
-        liveAgentActivities: () => [],
+      getManager: () => makeClaudeManager(),
+      getLocalClones: () => makeLocalClones({
+        listCloneSnapshots: (id) => (id === "bot-clones" ? snapshots : []),
       }),
-      getLocalClones: () => ({
-        workingCloneAgentIds: () => [],
-        loadedCloneAgentIds: () => [],
-        hasWorkingClones: () => false,
-        activeBackendId: () => null,
-        listCloneSnapshots: (id: string) => (id === "bot-clones" ? snapshots : []),
-      }),
-      getChannel: () => ({
-        status: connected ? "open" : "closed",
-        reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
-          if (!connected) return false;
-          sent.push(payload);
-          return true;
-        }),
+      getChannel: makeRecordingChannel(sent, {
+        status: () => (connected ? "open" : "closed"),
+        onReport: () => connected,
       }),
     });
 
@@ -1244,38 +1228,22 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       const dir = makeTempDir("daemon-telemetry-clear-agent-");
       let working = true;
       const sent: HostAgentActivity[] = [];
+      const snap = makeCloneSnapshot("Bot#0001#2002", {
+        workingSince: "2026-12-28T00:01:00.000Z",
+        model: "claude-opus-4-6",
+      });
       const { telemetry } = makeTelemetry({
         workingDirectoryBase: dir,
         header: "test-clear-agent",
         activityReassertMs: 50,
-        getManager: () => makeClaudeManager({
-          agentActivity: () => "idle",
-          liveAgentActivities: () => [],
-        }),
-        getLocalClones: () => ({
+        getManager: () => makeClaudeManager(),
+        getLocalClones: () => makeLocalClones({
           workingCloneAgentIds: () => (working ? ["bot-rm"] : []),
-          loadedCloneAgentIds: () => [],
-          hasWorkingClones: (id: string) => working && id === "bot-rm",
+          hasWorkingClones: (id) => working && id === "bot-rm",
           activeBackendId: () => "claude",
-          listCloneSnapshots: (id: string) =>
-            working && id === "bot-rm"
-              ? [{
-                  handle: "Bot#0001#2002",
-                  purpose: "Task",
-                  status: "working",
-                  createdAt: "2026-12-28T00:00:00.000Z",
-                  workingSince: "2026-12-28T00:01:00.000Z",
-                  model: "claude-opus-4-6",
-                }]
-              : [],
+          listCloneSnapshots: (id) => (working && id === "bot-rm" ? [snap] : []),
         }),
-        getChannel: () => ({
-          status: "open",
-          reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
-            sent.push(payload);
-            return true;
-          }),
-        }),
+        getChannel: makeRecordingChannel(sent),
       });
 
       await telemetry.activeRuntimeTracker.observeActivity(
@@ -1315,25 +1283,11 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       workingDirectoryBase: dir,
       header: "test-hasbot-resync",
       hasBot: (agentId) => activeBots.has(agentId),
-      getManager: () => makeClaudeManager({
-        agentActivity: () => "idle",
-        liveAgentActivities: () => [],
-      }),
+      getManager: () => makeClaudeManager(),
     });
 
-    const now = Date.now();
-    await telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-rm",
-      now - 5_000,
-      now,
-      { backendId: "claude", model: "claude-opus-4-6" },
-    );
-    await telemetry.dailyTokenUsage.recordActiveDuration(
-      "bot-keep",
-      now - 5_000,
-      now,
-      { backendId: "claude", model: "claude-opus-4-6" },
-    );
+    await recordDuration(telemetry, "bot-rm", 5_000, "claude", "claude-opus-4-6");
+    await recordDuration(telemetry, "bot-keep", 5_000, "claude", "claude-opus-4-6");
     activeBots.delete("bot-rm");
     telemetry.clearAgent("bot-rm");
 
@@ -1353,39 +1307,24 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
       header: "test-r2-races",
       hasBot: (agentId) => activeBots.has(agentId),
       getManager: () => makeClaudeManager({
-        agentActivity: () => "idle",
         liveAgentActivities: () => [
           { agentId: "bot-race", state: "idle" },
           { agentId: "bot-keep", state: "idle" },
         ],
       }),
-      getChannel: () => ({
-        status: "open",
-        reportAgentActivity: vi.fn((payload: HostAgentActivity) => {
-          sent.push(payload);
-          return true;
-        }),
-      }),
+      getChannel: makeRecordingChannel(sent),
     });
 
     // 1. resyncActivities post-await removal: bot-race is active when resync starts, removed while usageWindow awaits.
-    const origUsageWindow = telemetry.dailyTokenUsage.usageWindow.bind(telemetry.dailyTokenUsage);
-    let releaseUsage!: () => void;
-    const usageGate = new Promise<void>((resolve) => {
-      releaseUsage = resolve;
-    });
-    const usageSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
-      if (botId === "bot-race") await usageGate;
-      return origUsageWindow(botId);
-    });
+    const gResync = gateNextUsageWindow(telemetry, "bot-race");
     const resyncPromise = telemetry.resyncActivities();
     await Promise.resolve();
     activeBots.delete("bot-race");
     telemetry.clearAgent("bot-race");
-    releaseUsage();
+    gResync.release();
     const resynced = await resyncPromise;
     expect(resynced.map((a) => a.agentId)).toEqual(["bot-keep"]);
-    usageSpy.mockRestore();
+    gResync.spy.mockRestore();
 
     // 2. reportTelemetryForIdleAgent (via handleProviderQuota) skips removed bot when hasBot === false.
     const sentBeforeQuota = sent.length;
@@ -1398,18 +1337,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     expect(sent.length).toBe(sentBeforeQuota);
 
     // 3. Remove/re-add queuedUsageSync isolation: stale cancelled syncDailyUsage does not suppress re-added bot's sync.
-    let releaseFirstSync!: () => void;
-    const firstSyncGate = new Promise<void>((resolve) => {
-      releaseFirstSync = resolve;
-    });
-    let blockedOnce = false;
-    const syncSpy = vi.spyOn(telemetry.dailyTokenUsage, "usageWindow").mockImplementation(async (botId) => {
-      if (botId === "bot-race" && !blockedOnce) {
-        blockedOnce = true;
-        await firstSyncGate;
-      }
-      return origUsageWindow(botId);
-    });
+    const gSync = gateNextUsageWindow(telemetry, "bot-race");
     activeBots.add("bot-race");
     await telemetry.dailyTokenUsage.record(
       "bot-race",
@@ -1422,20 +1350,17 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     telemetry.clearAgent("bot-race");
     // Re-add immediately while first cancelled sync is still awaiting usageWindow.
     telemetry.syncDailyUsage("bot-race");
-    releaseFirstSync();
+    gSync.release();
     await vi.waitFor(() => {
       expect(sent.some((p) => p.agentId === "bot-race" && p.dailyUsage !== undefined)).toBe(true);
     });
-    syncSpy.mockRestore();
+    gSync.spy.mockRestore();
 
     // 4. recordTokenUsage resolving after bot:removed + clearAgent emits 0 phantom agent_activity frames.
     const origRecord = telemetry.dailyTokenUsage.record.bind(telemetry.dailyTokenUsage);
-    let releaseRecord!: () => void;
-    const recordGate = new Promise<void>((resolve) => {
-      releaseRecord = resolve;
-    });
+    const recordGate = makeGate();
     const recordSpy = vi.spyOn(telemetry.dailyTokenUsage, "record").mockImplementation(async (...args) => {
-      await recordGate;
+      await recordGate.promise;
       return origRecord(...args);
     });
     const sentBeforeLateRecord = sent.length;
@@ -1446,7 +1371,7 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
     });
     activeBots.delete("bot-race");
     telemetry.clearAgent("bot-race");
-    releaseRecord();
+    recordGate.release();
     await new Promise((r) => setTimeout(r, 20));
     expect(sent.length).toBe(sentBeforeLateRecord);
     recordSpy.mockRestore();
@@ -1467,12 +1392,10 @@ describe("daemon-telemetry per-machine isolation and legacy migration", () => {
           { agentId: "bot-main-removed", state: "starting" },
         ],
       }),
-      getLocalClones: () => ({
+      getLocalClones: () => makeLocalClones({
         workingCloneAgentIds: () => ["bot-clone-live", "bot-clone-removed"],
-        loadedCloneAgentIds: () => [],
         hasWorkingClones: () => true,
         activeBackendId: () => "claude",
-        listCloneSnapshots: () => [],
       }),
     });
 

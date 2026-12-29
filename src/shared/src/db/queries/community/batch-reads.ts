@@ -65,18 +65,9 @@ import {
   type BundleQuestionTarget,
 } from "./batch-bundle-context";
 import { createLogger } from "../../../logger";
+import { safeParseEmbeds } from "./message";
 
 const log = createLogger({ service: "community-batch-reads" });
-
-function safeParseEmbeds(raw: string | null, messageId: string): unknown | undefined {
-  if (!raw) return undefined;
-  try {
-    return JSON.parse(raw);
-  } catch (err) {
-    log.warn("embeds_parse_failed", { messageId, err });
-    return undefined;
-  }
-}
 
 export function buildMessageAttachmentsQuery(db: Database, uniqueMessageIds: readonly string[]) {
   return selectBatchedAttachmentsWhere(
@@ -113,7 +104,7 @@ export function mapParsedMessages(
 ): BatchedMessageRow[] {
   return rows.map((row) => {
     const base = stripReplyAuthorProfileFields(row) as RawBatchedMessageRow;
-    return { ...base, embeds: safeParseEmbeds(base.embeds, base.id) };
+    return { ...base, embeds: safeParseEmbeds(base.embeds, base.id, log) };
   });
 }
 

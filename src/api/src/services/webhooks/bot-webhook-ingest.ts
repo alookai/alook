@@ -21,8 +21,7 @@ import {
   verifyGenericWebhookSecret,
   verifyGitHubWebhookSignature,
   verifyGitLabWebhookToken,
-  verifyLinearWebhookSignature,
-  verifySentryWebhookSignature,
+  verifyHmacSha256HexSignature,
   verifySlackWebhookSignature,
   verifyStandardWebhookSignature,
   verifyStripeWebhookSignature,
@@ -731,7 +730,7 @@ async function ingestBotWebhookInner(
 
     case "linear": {
       const parsed = await parseSignedJson((s) =>
-        verifyLinearWebhookSignature(bodyResult.bytes, req.headers.get("linear-signature"), s),
+        verifyHmacSha256HexSignature(bodyResult.bytes, req.headers.get("linear-signature"), s),
       )
       if (!parsed.ok) return parsed.response
       const linearBody =
@@ -750,7 +749,7 @@ async function ingestBotWebhookInner(
 
     case "sentry": {
       const parsed = await parseSignedJson((s) =>
-        verifySentryWebhookSignature(bodyResult.bytes, req.headers.get("sentry-hook-signature"), s),
+        verifyHmacSha256HexSignature(bodyResult.bytes, req.headers.get("sentry-hook-signature"), s),
       )
       if (!parsed.ok) return parsed.response
       parsedPayload = parsed.value

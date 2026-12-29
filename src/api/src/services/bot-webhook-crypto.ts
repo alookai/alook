@@ -306,16 +306,7 @@ export async function verifyGitHubWebhookSignature(
   return verifyHmacHex(rawBytes, signatureHeader.slice("sha256=".length), secret, "SHA-256")
 }
 
-export async function verifyLinearWebhookSignature(
-  rawBytes: Uint8Array,
-  signatureHeader: string | null,
-  secret: string,
-): Promise<boolean> {
-  if (!signatureHeader) return false
-  return verifyHmacHex(rawBytes, signatureHeader, secret, "SHA-256")
-}
-
-export async function verifySentryWebhookSignature(
+export async function verifyHmacSha256HexSignature(
   rawBytes: Uint8Array,
   signatureHeader: string | null,
   secret: string,

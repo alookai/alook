@@ -97,14 +97,18 @@ const q = vi.hoisted(() => {
 vi.mock("../../services/db", () => makeMockDbServices())
 vi.mock("@alook/shared/db", () => mockSharedDbQueries(q))
 vi.mock("@alook/shared/wake-dispatch", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>("@alook/shared/wake-dispatch")
+  const actual = await vi.importActual<typeof import("@alook/shared/wake-dispatch")>(
+    "@alook/shared/wake-dispatch",
+  )
   return {
     ...actual,
     dispatchOneUnreadWake: (...args: unknown[]) => mockDispatchOneUnreadWake(...args),
   }
 })
 vi.mock("@alook/shared/bot-private-inbox-dispatch", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>("@alook/shared/bot-private-inbox-dispatch")
+  const actual = await vi.importActual<typeof import("@alook/shared/bot-private-inbox-dispatch")>(
+    "@alook/shared/bot-private-inbox-dispatch",
+  )
   return {
     ...actual,
     resyncBotPrivateInboxForBots: (...args: unknown[]) => mockResyncBotPrivateInboxForBots(...args),
@@ -116,6 +120,8 @@ import { makeD1Error } from "@alook/shared/db/resilience-testing"
 import { app } from "../../app"
 
 const REPORT_ID = "dbr_0123456789abcdef"
+const DAEMON_BASE = "https://alook.ai/api/community/daemon"
+const BOX_ACTIVATE = { hostname: "box", platform: "darwin", arch: "arm64" }
 
 function makeEnv(overrides: {
   wsFetch?: ReturnType<typeof vi.fn>
@@ -141,6 +147,70 @@ function makeEnv(overrides: {
   } as ApiEnv
 }
 
+type DaemonReqOptions = {
+  method?: string
+  token?: string | null
+  headers?: Record<string, string>
+  json?: unknown
+  rawBody?: BodyInit
+  execCtx?: ExecutionContext
+}
+
+function daemonReq(path: string, env: ApiEnv, opts: DaemonReqOptions = {}) {
+  const headers: Record<string, string> = {}
+  if (opts.token !== null) headers.Authorization = `Bearer ${opts.token ?? "cmk_live"}`
+  if (opts.json !== undefined) headers["Content-Type"] = "application/json"
+  Object.assign(headers, opts.headers)
+  const init: RequestInit = {
+    method: opts.method ?? "GET",
+    headers,
+    ...(opts.rawBody !== undefined
+      ? { body: opts.rawBody }
+      : opts.json !== undefined
+        ? { body: JSON.stringify(opts.json) }
+        : {}),
+  }
+  const url = `${DAEMON_BASE}${path}`
+  return opts.execCtx
+    ? app.fetch(new Request(url, init), env, opts.execCtx)
+    : app.request(url, init, env)
+}
+
+function parseWsCalls(wsFetch: ReturnType<typeof vi.fn>) {
+  return (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
+    .map(([input, init]) => ({
+      url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+    }))
+}
+
+function makeDiagReport(overrides: Record<string, unknown> = {}) {
+  return {
+    id: REPORT_ID,
+    ownerUserId: "u_owner",
+    machineId: "m_1",
+    status: "pending",
+    deadlineAt: Date.now() + 60_000,
+    failureCode: null,
+    r2Key: null,
+    sha256: null,
+    sizeBytes: null,
+    ...overrides,
+  }
+}
+
+function makeTransition(
+  credential: string,
+  machineId: string,
+  revokedDoNames: string[] = [],
+) {
+  return { credential, machineId, userId: "u_owner", revokedDoNames }
+}
+
+function makeOfflineMachine(id: string, hostname = "box") {
+  return { id, hostname, status: "offline", lastSeenAt: null }
+}
+
 describe("community/daemon routes (11 routes, 12 handlers)", () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -157,41 +227,25 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     const wsFetch = vi.fn(async () => Response.json({ ok: true }))
     const env = makeEnv({ wsFetch })
     const execCtx = { waitUntil } as unknown as ExecutionContext
-
-    const noAuth = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
+    const postActivate = (opts: DaemonReqOptions = {}, targetEnv: ApiEnv = env) =>
+      daemonReq("/activate", targetEnv, {
         method: "POST",
-        body: "{bad-json",
-      }),
-      env,
-      execCtx,
-    )
+        token: "cmt_tok",
+        execCtx,
+        ...opts,
+      })
+
+    const noAuth = await postActivate({ token: null, rawBody: "{bad-json" })
     expect(noAuth.status).toBe(401)
 
-    const badJson = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_tok" },
-        body: "{bad-json",
-      }),
-      env,
-      execCtx,
-    )
+    const badJson = await postActivate({ rawBody: "{bad-json" })
     expect(badJson.status).toBe(400)
     await expect(badJson.json()).resolves.toEqual({
       error: "invalid JSON body",
       sessionOutcome: "not_committed",
     })
 
-    const badPayload = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      }),
-      env,
-      execCtx,
-    )
+    const badPayload = await postActivate({ json: {} })
     expect(badPayload.status).toBe(400)
     await expect(badPayload.json()).resolves.toMatchObject({
       error: "invalid payload",
@@ -199,18 +253,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       details: { formErrors: [], fieldErrors: expect.any(Object) },
     })
 
-    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
-      credential: "cmk_new",
-      machineId: "m_new",
-      userId: "u_owner",
-      revokedDoNames: ["old-do-1", "old-do-2"],
-    })
-    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
-      id: "m_new",
-      hostname: "box",
-      status: "offline",
-      lastSeenAt: null,
-    })
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce(
+      makeTransition("cmk_new", "m_new", ["old-do-1", "old-do-2"]),
+    )
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue(makeOfflineMachine("m_new"))
     q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
       { botUserId: "bot_1", statusEmoji: null, statusText: null },
     ])
@@ -223,14 +269,9 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
 
     const writeDataPoint = vi.fn()
-    const ok = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-        body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
-      }),
+    const ok = await postActivate(
+      { json: BOX_ACTIVATE },
       { ...env, ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
-      execCtx,
     )
     expect(ok.status).toBe(200)
     await expect(ok.json()).resolves.toEqual({
@@ -242,25 +283,23 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     })
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       indexes: ["operation:runtime.connect:daemon"],
-      blobs: expect.arrayContaining(["operation", "runtime.connect", "u_owner", "daemon", "macos", "ok"]),
+      blobs: expect.arrayContaining([
+        "operation",
+        "runtime.connect",
+        "u_owner",
+        "daemon",
+        "macos",
+        "ok",
+      ]),
     }))
     expect(waitUntil).toHaveBeenCalledTimes(2)
     // Cleanup already completed BEFORE HTTP 200 resolved (even before awaiting waitUntil)!
-    const preWaitCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
-      .map(([input, init]) => ({
-        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      }))
-    expect(preWaitCalls).toContainEqual({
+    expect(parseWsCalls(wsFetch)).toContainEqual({
       url: expect.stringContaining("/presence/owned-bot-runtime"),
       body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "m_new" } },
     })
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
-    const wsCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
-      .map(([input, init]) => ({
-        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      }))
+    const wsCalls = parseWsCalls(wsFetch)
     expect(wsCalls.filter((call) => call.url.includes("/force-close"))).toEqual([
       { url: expect.stringContaining("/community-machine/old-do-1/force-close"), body: null },
       { url: expect.stringContaining("/community-machine/old-do-2/force-close"), body: null },
@@ -332,37 +371,19 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     waitUntil.mockClear()
     q.communityMachine.clearBotActivityPresetsOnDisconnect.mockClear()
     wsFetch.mockImplementationOnce(async () => { throw new Error("do_0_down") })
-    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
-      credential: "cmk_fail0",
-      machineId: "m_fail0",
-      userId: "u_owner",
-      revokedDoNames: ["old-do-err", "old-do-ok"],
-    })
-    q.communityMachine.getMachineByIdForUser.mockResolvedValue({
-      id: "m_fail0",
-      hostname: "box",
-      status: "offline",
-      lastSeenAt: null,
-    })
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce(
+      makeTransition("cmk_fail0", "m_fail0", ["old-do-err", "old-do-ok"]),
+    )
+    q.communityMachine.getMachineByIdForUser.mockResolvedValue(makeOfflineMachine("m_fail0"))
     q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([])
     q.communityBot.listBotsForMachine.mockResolvedValueOnce([])
-    const fail0 = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-        body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
-      }),
-      env,
-      execCtx,
-    )
+    const fail0 = await postActivate({ json: BOX_ACTIVATE })
     expect(fail0.status).toBe(200)
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
-    const fail0Calls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
-      .map(([input, init]) => ({
-        url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-      }))
-    expect(fail0Calls.some((c) => c.url.includes("/community-machine/old-do-ok/force-close"))).toBe(true)
+    const fail0Calls = parseWsCalls(wsFetch)
+    expect(fail0Calls.some((c) => c.url.includes("/community-machine/old-do-ok/force-close"))).toBe(
+      true,
+    )
     expect(fail0Calls).toContainEqual({
       url: expect.stringContaining("/presence/owned-bot-runtime"),
       body: { ownerUserId: "u_owner", mutation: { op: "offline_machine", machineId: "m_fail0" } },
@@ -378,29 +399,13 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       wsFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => {
         releaseStalledClose = () => resolve(Response.json({ ok: true }))
       }))
-      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
-        credential: "cmk_stall",
-        machineId: "m_stall",
-        userId: "u_owner",
-        revokedDoNames: ["old-do-stall"],
-      })
-      q.communityMachine.getMachineByIdForUser.mockResolvedValue({
-        id: "m_stall",
-        hostname: "box",
-        status: "offline",
-        lastSeenAt: null,
-      })
+      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce(
+        makeTransition("cmk_stall", "m_stall", ["old-do-stall"]),
+      )
+      q.communityMachine.getMachineByIdForUser.mockResolvedValue(makeOfflineMachine("m_stall"))
       q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([])
       q.communityBot.listBotsForMachine.mockResolvedValueOnce([])
-      const stalledReq = app.fetch(
-        new Request("https://alook.ai/api/community/daemon/activate", {
-          method: "POST",
-          headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-          body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
-        }),
-        env,
-        execCtx,
-      )
+      const stalledReq = postActivate({ json: BOX_ACTIVATE })
       await vi.advanceTimersByTimeAsync(2_000)
       const stalledRes = await stalledReq
       expect(stalledRes.status).toBe(200)
@@ -420,12 +425,9 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       wsFetch.mockClear()
       waitUntil.mockClear()
       q.communityMachine.clearBotActivityPresetsOnDisconnect.mockClear()
-      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
-        credential: "cmk_race",
-        machineId: "m_race",
-        userId: "u_owner",
-        revokedDoNames: ["old-do-race"],
-      })
+      q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce(
+        makeTransition("cmk_race", "m_race", ["old-do-race"]),
+      )
       if (stage === "before-clear") {
         q.communityMachine.getMachineByIdForUser.mockResolvedValue({
           id: "m_race",
@@ -438,7 +440,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         q.communityMachine.getMachineByIdForUser.mockImplementation(async () => {
           checks += 1
           return checks <= 2
-            ? { id: "m_race", hostname: "box", status: "offline", lastSeenAt: null }
+            ? makeOfflineMachine("m_race")
             : { id: "m_race", hostname: "box", status: "online", lastSeenAt: "2026-12-28T11:00:01.000Z" }
         })
         q.communityMachine.clearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
@@ -446,22 +448,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         ])
         q.communityBot.listBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }])
       }
-      const raceRes = await app.fetch(
-        new Request("https://alook.ai/api/community/daemon/activate", {
-          method: "POST",
-          headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-          body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
-        }),
-        env,
-        execCtx,
-      )
+      const raceRes = await postActivate({ json: BOX_ACTIVATE })
       expect(raceRes.status).toBe(200)
       await Promise.all(waitUntil.mock.calls.map(([p]) => p))
-      const raceCalls = (wsFetch.mock.calls as unknown as [string | URL | Request, RequestInit | undefined][])
-        .map(([input, init]) => ({
-          url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
-          body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
-        }))
+      const raceCalls = parseWsCalls(wsFetch)
       expect(raceCalls.some((c) => c.url.includes("/presence/owned-bot-runtime"))).toBe(false)
       expect(raceCalls.some((c) => c.url.includes("/presence/room-change"))).toBe(false)
       expect(raceCalls.some((c) => c.body?.type === WS_EVENTS.MACHINE_STATUS)).toBe(false)
@@ -473,31 +463,15 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     // Fresh activation with revokedDoNames: [] skips /force-close completely.
     wsFetch.mockClear()
     waitUntil.mockClear()
-    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce({
-      credential: "cmk_fresh",
-      machineId: "m_fresh",
-      userId: "u_owner",
-      revokedDoNames: [],
-    })
-    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_fresh", hostname: "box2" })
-    const fresh = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_tok", "Content-Type": "application/json" },
-        body: JSON.stringify({ hostname: "box2", platform: "darwin", arch: "arm64" }),
-      }),
-      env,
-      execCtx,
+    q.communityMachineSession.transitionMachineSessionEpoch.mockResolvedValueOnce(
+      makeTransition("cmk_fresh", "m_fresh", []),
     )
+    q.communityMachine.getMachineByIdForUser.mockResolvedValueOnce({ id: "m_fresh", hostname: "box2" })
+    const fresh = await postActivate({ json: { ...BOX_ACTIVATE, hostname: "box2" } })
     expect(fresh.status).toBe(200)
     await Promise.all(waitUntil.mock.calls.map(([p]) => p))
-    expect(
-      (wsFetch.mock.calls as unknown as [string | URL | Request][]).some(([input]) =>
-        (typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
-          .includes("/force-close")),
-    ).toBe(false)
+    expect(parseWsCalls(wsFetch).some((c) => c.url.includes("/force-close"))).toBe(false)
 
-    const { queries } = await import("@alook/shared/db")
     const RotErr = queries.communityMachineSession.MachineSessionRotationError as unknown as new (
       kind: string,
       message: string,
@@ -506,15 +480,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(
       new RotErr("expired", "expired", "not_committed"),
     )
-    const expired = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/activate", {
-        method: "POST",
-        headers: { Authorization: "Bearer cmt_old", "Content-Type": "application/json" },
-        body: JSON.stringify({ hostname: "box", platform: "darwin", arch: "arm64" }),
-      }),
-      env,
-      execCtx,
-    )
+    const expired = await postActivate({ token: "cmt_old", json: BOX_ACTIVATE })
     expect(expired.status).toBe(410)
     await expect(expired.json()).resolves.toEqual({
       error: "expired",
@@ -524,23 +490,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
   it("handles GET /identity, GET /bots (read vs primary includeInactive), POST /enroll-agent, and GET/DELETE /follow", async () => {
     const env = makeEnv()
-    const authHeaders = { Authorization: "Bearer cmk_live" }
 
-    const idRes = await app.request(
-      "https://alook.ai/api/community/daemon/identity",
-      { headers: authHeaders },
-      env,
-    )
+    const idRes = await daemonReq("/identity", env)
     expect(idRes.status).toBe(200)
     await expect(idRes.json()).resolves.toEqual({ machineId: "m_1", ownerUserId: "u_owner" })
 
     q.communityBot.listBotsForMachine.mockResolvedValue([{ id: "bot_1", name: "Helper" }])
     q.communitySchedule.getEarliestNextRunMs.mockResolvedValueOnce(null)
-    const normalBots = await app.request(
-      "https://alook.ai/api/community/daemon/bots",
-      { headers: authHeaders },
-      env,
-    )
+    const normalBots = await daemonReq("/bots", env)
     expect(normalBots.status).toBe(200)
     await expect(normalBots.json()).resolves.toMatchObject({
       allowedRemoteBotIds: ["bot_remote_1"],
@@ -558,11 +515,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     )
 
     q.communitySchedule.getEarliestNextRunMs.mockResolvedValueOnce(Date.now() + 86_400_000 * 14)
-    const inactiveBots = await app.request(
-      "https://alook.ai/api/community/daemon/bots?includeInactive=true",
-      { headers: authHeaders },
-      env,
-    )
+    const inactiveBots = await daemonReq("/bots?includeInactive=true", env)
     expect(inactiveBots.status).toBe(200)
     await expect(inactiveBots.json()).resolves.toMatchObject({
       hasActiveSchedules: true,
@@ -581,15 +534,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     })
     q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m_1", isActive: true })
     q.communityMachine.mintAgentRunnerKey.mockResolvedValueOnce({ runnerKey: "crk_minted" })
-    const enrollOk = await app.request(
-      "https://alook.ai/api/community/daemon/enroll-agent",
-      {
-        method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ agentId: "bot_1" }),
-      },
-      env,
-    )
+    const enrollOk = await daemonReq("/enroll-agent", env, {
+      method: "POST",
+      json: { agentId: "bot_1" },
+    })
     expect(enrollOk.status).toBe(200)
     await expect(enrollOk.json()).resolves.toEqual({ runnerKey: "crk_minted", expiresAt: null })
 
@@ -600,23 +548,14 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       deletedAt: null,
     })
     q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m_other", isActive: true })
-    const enrollForeign = await app.request(
-      "https://alook.ai/api/community/daemon/enroll-agent",
-      {
-        method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ agentId: "bot_other" }),
-      },
-      env,
-    )
+    const enrollForeign = await daemonReq("/enroll-agent", env, {
+      method: "POST",
+      json: { agentId: "bot_other" },
+    })
     expect(enrollForeign.status).toBe(404)
 
     q.communityBotFollow.listBotChannelFollowsForMachine.mockResolvedValueOnce({ bot_1: [] })
-    const getFollow = await app.request(
-      "https://alook.ai/api/community/daemon/follow?botId=bot_1",
-      { headers: authHeaders },
-      env,
-    )
+    const getFollow = await daemonReq("/follow?botId=bot_1", env)
     expect(getFollow.status).toBe(200)
     expect(q.communityBotFollow.listBotChannelFollowsForMachine).toHaveBeenCalledWith(
       { kind: "primary-db" },
@@ -624,11 +563,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       { botId: "bot_1" },
     )
 
-    const badFollowQuery = await app.request(
-      "https://alook.ai/api/community/daemon/follow?botId=%20",
-      { headers: authHeaders },
-      env,
-    )
+    const badFollowQuery = await daemonReq("/follow?botId=%20", env)
     expect(badFollowQuery.status).toBe(400)
 
     q.communityBotFollow.clearBotChannelFollowsForMachine.mockResolvedValueOnce({
@@ -648,15 +583,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       }
       return Response.json({ ok: true, sent: 1 })
     })
-    const delFollow = await app.request(
-      "https://alook.ai/api/community/daemon/follow",
-      {
-        method: "DELETE",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ botId: "bot_1", channelIds: ["ch_1", "ch_1", "thr_retained"] }),
-      },
-      makeEnv({ wsFetch: followWsFetch }),
-    )
+    const delFollow = await daemonReq("/follow", makeEnv({ wsFetch: followWsFetch }), {
+      method: "DELETE",
+      json: { botId: "bot_1", channelIds: ["ch_1", "ch_1", "thr_retained"] },
+    })
     expect(delFollow.status).toBe(200)
     await expect(delFollow.json()).resolves.toEqual({ ok: true, cleared: ["ch_1", "thr_retained"] })
     await vi.waitFor(() => {
@@ -680,15 +610,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       clearedChannelIds: [],
       serverIdByChannelId: new Map(),
     })
-    const delDenied = await app.request(
-      "https://alook.ai/api/community/daemon/follow",
-      {
-        method: "DELETE",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ botId: "bot_2", channelIds: ["ch_1"] }),
-      },
-      env,
-    )
+    const delDenied = await daemonReq("/follow", env, {
+      method: "DELETE",
+      json: { botId: "bot_2", channelIds: ["ch_1"] },
+    })
     expect(delDenied.status).toBe(403)
   })
 
@@ -699,81 +624,50 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         : Response.json({ ok: true, sent: 1 }),
     )
     const env = makeEnv({ wsFetch })
-    const authHeaders = { Authorization: "Bearer cmk_live" }
 
-    q.communityDiagnosticReport.failPendingDiagnosticReport.mockResolvedValueOnce({
-      id: REPORT_ID,
-      ownerUserId: "u_owner",
-      machineId: "m_1",
-      status: "failed",
-      deadlineAt: Date.now() + 60_000,
-      failureCode: "collector_busy",
-      r2Key: null,
-      sha256: null,
-      sizeBytes: null,
-    })
-    const patchDiag = await app.request(
-      `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}`,
-      {
-        method: "PATCH",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "failed", failureCode: "collector_busy" }),
-      },
-      env,
+    q.communityDiagnosticReport.failPendingDiagnosticReport.mockResolvedValueOnce(
+      makeDiagReport({
+        status: "failed",
+        failureCode: "collector_busy",
+      }),
     )
+    const patchDiag = await daemonReq(`/diagnostics/${REPORT_ID}`, env, {
+      method: "PATCH",
+      json: { status: "failed", failureCode: "collector_busy" },
+    })
     expect(patchDiag.status).toBe(200)
     await expect(patchDiag.json()).resolves.toEqual({ kind: "terminal", status: "failed" })
 
     const payloadBytes = new TextEncoder().encode("gzip-bytes")
     const sha256 = createHash("sha256").update(payloadBytes).digest("hex")
-    q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce({
-      id: REPORT_ID,
-      ownerUserId: "u_owner",
-      machineId: "m_1",
-      status: "pending",
-      deadlineAt: Date.now() + 60_000,
-      failureCode: null,
-      r2Key: null,
-      sha256: null,
-      sizeBytes: null,
-    })
-    q.communityDiagnosticReport.finalizeDiagnosticReportUpload.mockResolvedValueOnce({
-      id: REPORT_ID,
-      ownerUserId: "u_owner",
-      machineId: "m_1",
-      status: "uploaded",
-      deadlineAt: Date.now() + 60_000,
-      failureCode: null,
-      r2Key: `bug-reports/u_owner/${REPORT_ID}.ndjson.gz`,
-      sha256,
-      sizeBytes: payloadBytes.byteLength,
-    })
-    const putBundle = await app.request(
-      `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}/bundle`,
-      {
-        method: "PUT",
-        headers: {
-          ...authHeaders,
-          "content-type": "application/x-ndjson",
-          "content-encoding": "gzip",
-          "content-length": String(payloadBytes.byteLength),
-          "x-alook-content-sha256": sha256,
-        },
-        body: payloadBytes,
-      },
-      env,
+    q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce(
+      makeDiagReport(),
     )
+    q.communityDiagnosticReport.finalizeDiagnosticReportUpload.mockResolvedValueOnce(
+      makeDiagReport({
+        status: "uploaded",
+        r2Key: `bug-reports/u_owner/${REPORT_ID}.ndjson.gz`,
+        sha256,
+        sizeBytes: payloadBytes.byteLength,
+      }),
+    )
+    const putBundle = await daemonReq(`/diagnostics/${REPORT_ID}/bundle`, env, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/x-ndjson",
+        "content-encoding": "gzip",
+        "content-length": String(payloadBytes.byteLength),
+        "x-alook-content-sha256": sha256,
+      },
+      rawBody: payloadBytes,
+    })
     expect(putBundle.status).toBe(200)
     await expect(putBundle.json()).resolves.toEqual({ kind: "terminal", status: "uploaded" })
 
     q.communityDiagnosticReport.listPendingDiagnosticReportsForMachine.mockResolvedValueOnce([
       { id: REPORT_ID, agentId: "bot_1", fromMs: 1000, deadlineAt: 2000 },
     ])
-    const resyncDiag = await app.request(
-      "https://alook.ai/api/community/daemon/resync-diagnostics",
-      { method: "POST", headers: authHeaders },
-      env,
-    )
+    const resyncDiag = await daemonReq("/resync-diagnostics", env, { method: "POST" })
     expect(resyncDiag.status).toBe(200)
     await expect(resyncDiag.json()).resolves.toEqual({ pending: 1, attempted: 1, ambiguous: 0 })
 
@@ -827,11 +721,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         instruction: null,
       },
     ])
-    const triggers = await app.request(
-      "https://alook.ai/api/community/daemon/im-triggers",
-      { headers: authHeaders },
-      env,
-    )
+    const triggers = await daemonReq("/im-triggers", env)
     expect(triggers.status).toBe(200)
     await expect(triggers.json()).resolves.toEqual({
       triggers: [
@@ -892,23 +782,18 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       id: "aud_1",
       createdAt: "2026-01-01T00:00:00.000Z",
     })
-    const deliveryRes = await app.request(
-      "https://alook.ai/api/community/daemon/im-deliveries",
-      {
-        method: "POST",
-        headers: { ...authHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          botId: "bot_1",
-          triggerId: "trg_1",
-          direction: "inbound",
-          eventType: "message",
-          summary: "Hello from WeChat",
-          status: "dispatched",
-          recordAuditWake: true,
-        }),
+    const deliveryRes = await daemonReq("/im-deliveries", env, {
+      method: "POST",
+      json: {
+        botId: "bot_1",
+        triggerId: "trg_1",
+        direction: "inbound",
+        eventType: "message",
+        summary: "Hello from WeChat",
+        status: "dispatched",
+        recordAuditWake: true,
       },
-      env,
-    )
+    })
     expect(deliveryRes.status).toBe(200)
     await expect(deliveryRes.json()).resolves.toEqual({
       ok: true,
@@ -937,11 +822,7 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       .mockResolvedValueOnce({ outcome: "attempted" })
     q.communityMessageMark.countMarksForUser.mockResolvedValueOnce(2)
 
-    const wakesRes = await app.request(
-      "https://alook.ai/api/community/daemon/resync-wakes",
-      { method: "POST", headers: authHeaders },
-      env,
-    )
+    const wakesRes = await daemonReq("/resync-wakes", env, { method: "POST" })
     expect(wakesRes.status).toBe(200)
     await expect(wakesRes.json()).resolves.toEqual({ attempted: 2, markedBotIds: ["bot_2"] })
     expect(WS_EVENTS.BOT_AUDIT_EVENT).toBe("community:bot.audit_event")
@@ -951,19 +832,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     const env = makeEnv()
     const contractHeader = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
 
-    const badActivateJson = await app.request(
-      "https://alook.ai/api/community/daemon/activate",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmt_token",
-          "Content-Type": "application/json",
-          ...contractHeader,
-        },
-        body: "{bad-json",
-      },
-      env,
-    )
+    const badActivateJson = await daemonReq("/activate", env, {
+      method: "POST",
+      token: "cmt_token",
+      headers: { "Content-Type": "application/json", ...contractHeader },
+      rawBody: "{bad-json",
+    })
     expect(badActivateJson.status).toBe(400)
     expect(badActivateJson.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
     expect(badActivateJson.headers.get("Cache-Control")).toBe("private, no-store")
@@ -972,19 +846,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       sessionOutcome: "not_committed",
     })
 
-    const badActivatePayload = await app.request(
-      "https://alook.ai/api/community/daemon/activate",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmt_token",
-          "Content-Type": "application/json",
-          ...contractHeader,
-        },
-        body: JSON.stringify({ hostname: "" }),
-      },
-      env,
-    )
+    const badActivatePayload = await daemonReq("/activate", env, {
+      method: "POST",
+      token: "cmt_token",
+      headers: contractHeader,
+      json: { hostname: "" },
+    })
     expect(badActivatePayload.status).toBe(400)
     await expect(badActivatePayload.json()).resolves.toMatchObject({
       error: "invalid payload",
@@ -1001,19 +868,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
         onlineCount: 1,
       }),
     )
-    const machineLimit = await app.request(
-      "https://alook.ai/api/community/daemon/activate",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmt_token",
-          "Content-Type": "application/json",
-          ...contractHeader,
-        },
-        body: JSON.stringify({ hostname: "mac", platform: "darwin", arch: "arm64" }),
-      },
-      env,
-    )
+    const machineLimit = await daemonReq("/activate", env, {
+      method: "POST",
+      token: "cmt_token",
+      headers: contractHeader,
+      json: { ...BOX_ACTIVATE, hostname: "mac" },
+    })
     expect(machineLimit.status).toBe(409)
     await expect(machineLimit.json()).resolves.toMatchObject({
       error: "MACHINE_LIMIT_REACHED",
@@ -1025,19 +885,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       },
     })
 
-    const badEnroll = await app.request(
-      "https://alook.ai/api/community/daemon/enroll-agent",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          "Content-Type": "application/json",
-          ...contractHeader,
-        },
-        body: JSON.stringify({ agentId: "" }),
-      },
-      env,
-    )
+    const badEnroll = await daemonReq("/enroll-agent", env, {
+      method: "POST",
+      token: "cmk_valid",
+      headers: contractHeader,
+      json: { agentId: "" },
+    })
     expect(badEnroll.status).toBe(400)
     await expect(badEnroll.json()).resolves.toMatchObject({
       error: "invalid payload",
@@ -1045,20 +898,16 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     })
 
     q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce(null)
-    q.communityDiagnosticReport.getDiagnosticReportForMachine.mockResolvedValueOnce({ id: REPORT_ID, status: "uploaded" })
-    const failConflict = await app.request(
-      `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}`,
-      {
-        method: "PATCH",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          "Content-Type": "application/json",
-          ...contractHeader,
-        },
-        body: JSON.stringify({ status: "failed", failureCode: "collection_failed" }),
-      },
-      env,
-    )
+    q.communityDiagnosticReport.getDiagnosticReportForMachine.mockResolvedValueOnce({
+      id: REPORT_ID,
+      status: "uploaded",
+    })
+    const failConflict = await daemonReq(`/diagnostics/${REPORT_ID}`, env, {
+      method: "PATCH",
+      token: "cmk_valid",
+      headers: contractHeader,
+      json: { status: "failed", failureCode: "collection_failed" },
+    })
     expect(failConflict.status).toBe(409)
     await expect(failConflict.json()).resolves.toEqual({ kind: "rejected", status: 409 })
 
@@ -1066,41 +915,29 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
     const gzHash = createHash("sha256").update(gzBytes).digest("hex")
     q.communityDiagnosticReport.getPendingDiagnosticReportForMachine.mockResolvedValueOnce(null)
     q.communityDiagnosticReport.getDiagnosticReportForMachine.mockResolvedValueOnce(null)
-    const uploadMissing = await app.request(
-      `https://alook.ai/api/community/daemon/diagnostics/${REPORT_ID}/bundle`,
-      {
-        method: "PUT",
-        headers: {
-          Authorization: "Bearer cmk_valid",
-          "content-type": "application/x-ndjson",
-          "content-encoding": "gzip",
-          "content-length": String(gzBytes.byteLength),
-          "x-alook-content-sha256": gzHash,
-          ...contractHeader,
-        },
-        body: gzBytes,
+    const uploadMissing = await daemonReq(`/diagnostics/${REPORT_ID}/bundle`, env, {
+      method: "PUT",
+      token: "cmk_valid",
+      headers: {
+        "content-type": "application/x-ndjson",
+        "content-encoding": "gzip",
+        "content-length": String(gzBytes.byteLength),
+        "x-alook-content-sha256": gzHash,
+        ...contractHeader,
       },
-      env,
-    )
+      rawBody: gzBytes,
+    })
     expect(uploadMissing.status).toBe(404)
     await expect(uploadMissing.json()).resolves.toEqual({ kind: "rejected", status: 404 })
   })
 
   it("handles JSON null in DELETE /follow and bounds concurrent DO fanout and wake resyncs", async () => {
-    const authHeaders = {
-      Authorization: "Bearer cmk_valid",
-      "Content-Type": "application/json",
-    }
-
-    const nullBodyRes = await app.request(
-      "https://alook.ai/api/community/daemon/follow",
-      {
-        method: "DELETE",
-        headers: authHeaders,
-        body: "null",
-      },
-      makeEnv(),
-    )
+    const nullBodyRes = await daemonReq("/follow", makeEnv(), {
+      method: "DELETE",
+      token: "cmk_valid",
+      headers: { "Content-Type": "application/json" },
+      rawBody: "null",
+    })
     expect(nullBodyRes.status).toBe(400)
     await expect(nullBodyRes.json()).resolves.toEqual({ error: "botId is required" })
 
@@ -1123,15 +960,12 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       serverIdByChannelId: new Map(channels.map((id) => [id, "s_1"])),
     })
 
-    const followDel = await app.fetch(
-      new Request("https://alook.ai/api/community/daemon/follow", {
-        method: "DELETE",
-        headers: authHeaders,
-        body: JSON.stringify({ botId: "bot_1", channelIds: channels }),
-      }),
-      env,
+    const followDel = await daemonReq("/follow", env, {
+      method: "DELETE",
+      token: "cmk_valid",
+      json: { botId: "bot_1", channelIds: channels },
       execCtx,
-    )
+    })
     expect(followDel.status).toBe(200)
     expect(waitUntil).toHaveBeenCalledTimes(1)
     await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
@@ -1167,11 +1001,10 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
       return { outcome: "attempted" }
     })
 
-    const resyncRes = await app.request(
-      "https://alook.ai/api/community/daemon/resync-wakes",
-      { method: "POST", headers: { Authorization: "Bearer cmk_valid" } },
-      env,
-    )
+    const resyncRes = await daemonReq("/resync-wakes", env, {
+      method: "POST",
+      token: "cmk_valid",
+    })
     expect(resyncRes.status).toBe(200)
     await expect(resyncRes.json()).resolves.toEqual({ attempted: 6, markedBotIds: [] })
     expect(maxActiveWakes).toBeLessThanOrEqual(3)
@@ -1179,17 +1012,15 @@ describe("community/daemon routes (11 routes, 12 handlers)", () => {
 
   it("hides internal error details on POST /api/community/daemon/activate and returns 503 on retryable D1 failures", async () => {
     const activateReq = () =>
-      app.request(
-        "https://alook.ai/api/community/daemon/activate",
-        {
-          method: "POST",
-          headers: { Authorization: "Bearer cmt_pairing_token_1234567890", "Content-Type": "application/json" },
-          body: JSON.stringify({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: "a".repeat(64) }),
-        },
-        makeEnv(),
-      )
+      daemonReq("/activate", makeEnv(), {
+        method: "POST",
+        token: "cmt_pairing_token_1234567890",
+        json: { ...BOX_ACTIVATE, hostname: "mac", deviceFingerprint: "a".repeat(64) },
+      })
 
-    q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(new Error("SQLITE_CONSTRAINT: secret table internal_tokens"))
+    q.communityMachineSession.transitionMachineSessionEpoch.mockRejectedValueOnce(
+      new Error("SQLITE_CONSTRAINT: secret table internal_tokens"),
+    )
     const res = await activateReq()
     expect(res.status).toBe(500)
     await expect(res.json()).resolves.toEqual({ error: "activate failed" })

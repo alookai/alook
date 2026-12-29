@@ -19,10 +19,11 @@ import { registerInactiveBotForDelivery, type DaemonBot } from "./daemon-types.j
 import type { DaemonLocalClonesRuntime } from "../clones/daemon-runtime.js";
 import type { createTimelineRecorder } from "../timeline/index.js";
 
-function makeBot(id: string, name = `Bot-${id}`): DaemonBot {
+function makeBot(id: string, nameOrOverrides?: string | Partial<DaemonBot>): DaemonBot {
+  const overrides = typeof nameOrOverrides === "string" ? { name: nameOrOverrides } : (nameOrOverrides ?? {});
   return {
     id,
-    name,
+    name: `Bot-${id}`,
     discriminator: "0001",
     ownerName: "Owner",
     ownerDiscriminator: "0001",
@@ -30,7 +31,38 @@ function makeBot(id: string, name = `Bot-${id}`): DaemonBot {
     modelName: "claude-sonnet-4-6",
     reasoningEffort: null,
     runtimeConfigRevision: 1,
+    ...overrides,
   };
+}
+
+function makeCodexBot(id: string, rev = 1, overrides: Partial<DaemonBot> = {}): DaemonBot {
+  return makeBot(id, { runtime: "codex", modelName: "gpt-5", runtimeConfigRevision: rev, ...overrides });
+}
+
+const jsonRes = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status });
+
+const botsRes = (bots: DaemonBot[], extra?: Record<string, unknown>, status = 200) =>
+  jsonRes({ bots, ...extra }, status);
+
+type BotSyncOpts = Parameters<typeof createDaemonBotSync>[0];
+
+function makeBotSync(overrides: Partial<BotSyncOpts> = {}) {
+  return createDaemonBotSync({
+    serverUrl: "http://daemon-bot-sync.test",
+    machineKey: "cmk_test",
+    stopSignal: new AbortController().signal,
+    log: taggedStubLogger(),
+    timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
+      typeof createTimelineRecorder
+    >,
+    isStopping: () => false,
+    getBroker: () => null,
+    getManager: () => null,
+    getChannel: () => null,
+    invalidateAgentUnreadBoundary: vi.fn(),
+    ...overrides,
+  });
 }
 
 function makeDeferred<T>() {
@@ -79,23 +111,9 @@ function makeBotSyncHarness(opts?: {
     },
   } as unknown as DaemonLocalClonesRuntime;
 
-  const timeline = {
-    pendingIdleResetEvents: () => [],
-  } as unknown as ReturnType<typeof createTimelineRecorder>;
-
-  const abort = new AbortController();
-  const botSync = createDaemonBotSync({
-    serverUrl: "http://daemon-bot-sync.test",
-    machineKey: "cmk_test",
-    stopSignal: abort.signal,
-    log: taggedStubLogger(),
-    timeline,
-    isStopping: () => false,
-    getBroker: () => null,
+  const botSync = makeBotSync({
     getLocalClones: () => localClones,
     getManager: () => manager,
-    getChannel: () => null,
-    invalidateAgentUnreadBoundary: vi.fn(),
     removeManagedBotDirectory: (botId) => removedDirs.push(botId),
     onBotCacheRemoved: (botId) => cacheRemovedCalls.push(botId),
     onBotRemovedTeardown: async (botId, deleted) => {
@@ -163,23 +181,87 @@ function makeRealHarness(
   });
   const removedDirs: string[] = [];
   const mgr = makeRealManager(tmpDir, broker, opts.sessionFactory, opts.mgrExtra);
-  const botSync = createDaemonBotSync({
-    serverUrl: "http://daemon-bot-sync.test",
-    machineKey: "cmk_test",
-    stopSignal: new AbortController().signal,
-    log: taggedStubLogger(),
-    timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
-      typeof createTimelineRecorder
-    >,
-    isStopping: () => false,
+  const botSync = makeBotSync({
     getBroker: () => broker,
     getManager: () => mgr,
-    getChannel: () => null,
-    invalidateAgentUnreadBoundary: vi.fn(),
     ...(opts.onBotCacheRemoved ? { onBotCacheRemoved: opts.onBotCacheRemoved } : {}),
     ...(opts.trackDirRemovals ? { removeManagedBotDirectory: (id) => removedDirs.push(id) } : {}),
   });
   return { broker, mgr, botSync, removedDirs };
+}
+
+type LocalCloneOpts = Parameters<typeof createDaemonLocalCloneRuntime>[0];
+
+function makeTestLocalClones(
+  tmpDir: string,
+  broker: CredentialBroker,
+  mgr: AgentProcessManager,
+  botSync: BotSyncHandle,
+  overrides: Partial<LocalCloneOpts> = {},
+) {
+  const localClones = createDaemonLocalCloneRuntime({
+    stateRootDir: tmpDir,
+    broker,
+    capabilities: ["read", "send"],
+    agentCliPath: undefined,
+    workdirFor: () => tmpDir,
+    daemonSessionFactory: async () =>
+      fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession,
+    getBot: (id) => botSync.getBot(id),
+    ensureBotRuntime: vi.fn(async () => {}),
+    getEnrolledKey: (id) => botSync.getEnrolledKey(id),
+    deliverLocalMessage: vi.fn(async () => true),
+    getManager: () => mgr,
+    log: taggedStubLogger(),
+    ...overrides,
+  });
+  localClones.setProxyUrl("http://127.0.0.1:1");
+  return localClones;
+}
+
+function makeSlowStopSession(
+  gate: ReturnType<typeof makeDeferred<void>>,
+  opts?: { establish?: boolean; emitOnImmediateStart?: boolean; fireExitOnStop?: boolean },
+) {
+  const s = fakeSession({
+    immediateStart: true,
+    establish: opts?.establish,
+    emitOnImmediateStart: opts?.emitOnImmediateStart,
+    closeOnStop: false,
+  });
+  const origStop = s.stop.bind(s);
+  s.stop = async (input) => {
+    await gate.promise;
+    if (opts?.fireExitOnStop) await s.fire("exit", { reason: "requested", code: 0 });
+    return origStop(input);
+  };
+  return s;
+}
+
+const fireRequestedExit = (session: ReturnType<typeof fakeSession>) =>
+  session.fire("exit", { reason: "requested", code: 0 });
+
+const waitLive = (mgr: AgentProcessManager, botId: string) =>
+  vi.waitFor(() => expect(mgr.hasLiveSession(botId)).toBe(true));
+
+async function expectDeleteOnExit(
+  botSync: BotSyncHandle,
+  removedDirs: string[],
+  botId: string,
+  session: ReturnType<typeof fakeSession>,
+  expectDeleted: boolean,
+) {
+  emitBotRemoved(botSync, botId, "deleted");
+  if (expectDeleted) {
+    await waitMs(15);
+    expect(removedDirs).not.toContain(botId);
+    await fireRequestedExit(session);
+    await vi.waitFor(() => expect(removedDirs).toContain(botId));
+    return;
+  }
+  await fireRequestedExit(session);
+  await waitMs(20);
+  expect(removedDirs).not.toContain(botId);
 }
 
 function makeImDeliverer(stateRootDir: string, mgr: AgentProcessManager, botSync: BotSyncHandle) {
@@ -261,7 +343,13 @@ function bootBot(
   mgr.deliver(botId, { id: opts?.msgId ?? `m_${botId}`, text: opts?.text ?? "work" });
 }
 
-function emitBotAdded(botSync: BotSyncHandle, botId: string, name = botId, discriminator = "0001") {
+function emitBotAdded(
+  botSync: BotSyncHandle,
+  botId: string,
+  name = botId,
+  discriminator = "0001",
+  extra?: { description?: string },
+) {
   botSync.handleBotFrame({
     type: "bot:added",
     botId,
@@ -269,15 +357,42 @@ function emitBotAdded(botSync: BotSyncHandle, botId: string, name = botId, discr
     discriminator,
     ownerName: "Owner",
     ownerDiscriminator: "0001",
+    ...extra,
+  });
+}
+
+function emitBotUpdated(
+  botSync: BotSyncHandle,
+  botId: string,
+  overrides: {
+    name: string;
+    discriminator: string;
+    description?: string;
+    ownerName?: string;
+    ownerDiscriminator?: string;
+  },
+) {
+  botSync.handleBotFrame({
+    type: "bot:updated",
+    botId,
+    ownerName: "Owner",
+    ownerDiscriminator: "0001",
+    ...overrides,
+  });
+}
+
+function emitBotRemoved(botSync: BotSyncHandle, botId: string, reason?: "deleted") {
+  botSync.handleBotFrame({
+    type: "bot:removed",
+    botId,
+    ...(reason ? { reason } : {}),
   });
 }
 
 function stubBotsFetch(bots: DaemonBot[], runnerKey = "crk_live") {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-    if (String(input).endsWith("/enroll-agent")) {
-      return new Response(JSON.stringify({ runnerKey }), { status: 200 });
-    }
-    return new Response(JSON.stringify({ bots }), { status: 200 });
+    if (String(input).endsWith("/enroll-agent")) return jsonRes({ runnerKey });
+    return botsRes(bots);
   }));
 }
 
@@ -354,13 +469,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
   it("preserves concurrent bot:added and never resurrects concurrent bot:removed during warmup fetch", async () => {
     const h = makeBotSyncHarness({ activeAgents: ["bot_stale_removed", "bot_keep"] });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(
-        JSON.stringify({ bots: [makeBot("bot_stale_removed"), makeBot("bot_keep")] }),
-        { status: 200 },
-      )),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_stale_removed"), makeBot("bot_keep")])));
     await h.botSync.refreshBotCache();
     h.stopCalls.length = 0;
     h.cacheRemovedCalls.length = 0;
@@ -374,25 +483,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
     // While HTTP snapshot is in flight:
     // 1. Live WS adds bot_new (absent from HTTP response) -> MUST survive.
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_new",
-      name: "NewBot",
-      discriminator: "1111",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_new", "NewBot", "1111");
     // 2. Live WS removes bot_stale_removed (still present in stale HTTP response) -> MUST NOT resurrect.
-    h.botSync.handleBotFrame({
-      type: "bot:removed",
-      botId: "bot_stale_removed",
-      reason: "deleted",
-    });
+    emitBotRemoved(h.botSync, "bot_stale_removed", "deleted");
 
-    gate.resolve(new Response(
-      JSON.stringify({ bots: [makeBot("bot_stale_removed"), makeBot("bot_keep")] }),
-      { status: 200 },
-    ));
+    gate.resolve(botsRes([makeBot("bot_stale_removed"), makeBot("bot_keep")]));
     expect(await warmupPromise).toBe(true);
 
     expect(h.botSync.hasBot("bot_new")).toBe(true);
@@ -406,21 +501,12 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
   it("ensureBotEnrolled deferred refresh also tears down bots missing from server snapshot", async () => {
     const h = makeBotSyncHarness({ activeAgents: ["bot_gone"] });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ bots: [makeBot("bot_gone")] }), { status: 200 })),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_gone")])));
     await h.botSync.refreshBotCache();
     h.stopCalls.length = 0;
     h.cacheRemovedCalls.length = 0;
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "crk_other" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [makeBot("bot_other")] }), { status: 200 });
-    }));
+    stubBotsFetch([makeBot("bot_other")], "crk_other");
 
     await h.botSync.ensureBotEnrolled("bot_other");
     expect(h.botSync.hasBot("bot_other")).toBe(true);
@@ -433,11 +519,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
   it("refreshBotCache guards concurrent WS mutations, coalesces calls, and propagates HTTP errors", async () => {
     const h = makeBotSyncHarness({ activeAgents: ["bot_stale", "bot_keep"] });
-    const seedFetch = vi.fn(async () => new Response(
-      JSON.stringify({ bots: [makeBot("bot_stale"), makeBot("bot_keep")] }),
-      { status: 200 },
-    ));
-    vi.stubGlobal("fetch", seedFetch);
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_stale"), makeBot("bot_keep")])));
     await h.botSync.refreshBotCache();
     h.stopCalls.length = 0;
     h.cacheRemovedCalls.length = 0;
@@ -451,20 +533,10 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await Promise.resolve();
     expect(gatedFetch).toHaveBeenCalledTimes(1);
 
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_live_add",
-      name: "LiveAdd",
-      discriminator: "3333",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
-    h.botSync.handleBotFrame({ type: "bot:removed", botId: "bot_stale" });
+    emitBotAdded(h.botSync, "bot_live_add", "LiveAdd", "3333");
+    emitBotRemoved(h.botSync, "bot_stale");
 
-    gate.resolve(new Response(
-      JSON.stringify({ bots: [makeBot("bot_stale"), makeBot("bot_keep")] }),
-      { status: 200 },
-    ));
+    gate.resolve(botsRes([makeBot("bot_stale"), makeBot("bot_keep")]));
     await Promise.all([p1, p2]);
     expect(h.botSync.hasBot("bot_live_add")).toBe(true);
     expect(h.botSync.hasBot("bot_stale")).toBe(false);
@@ -474,10 +546,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     vi.stubGlobal("fetch", vi.fn(async () => new Response("boom", { status: 503 })));
     await expect(h.botSync.refreshBotCache()).rejects.toThrow("listMyBots 503");
 
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(
-      JSON.stringify({ bots: [makeBot("bot_keep")] }),
-      { status: 200 },
-    )));
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_keep")])));
     await expect(h.botSync.refreshBotCache()).resolves.toBeUndefined();
     expect(h.botSync.hasBot("bot_keep")).toBe(true);
   });
@@ -492,31 +561,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       register,
       deliver,
     } as unknown as AgentProcessManager;
-    const imManager = createDaemonImConnectorManager({
-      stateRootDir: "/tmp/alook-im-refresh-test",
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
-      stopSignal: new AbortController().signal,
-      log: taggedStubLogger(),
-      isStopping: () => false,
-      getChannel: () => null,
-      getManager: () => manager,
-      getRouter: () => null,
-      getBotSync: () => h.botSync,
-    });
-    const deliverIm = (
-      imManager as unknown as {
-        opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
-      }
-    ).opts.onDeliverImEvent;
+    const deliverIm = makeImDeliverer("/tmp/alook-im-refresh-test", manager, h.botSync);
 
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "crk_im" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: [makeBot("bot_im")] }), { status: 200 });
-    }));
+    stubBotsFetch([makeBot("bot_im")], "crk_im");
 
     await deliverIm("bot_im", "[IM] hello");
     expect(h.botSync.hasBot("bot_im")).toBe(true);
@@ -531,29 +578,17 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       if (botId === "bot_err") throw new Error("stop failed");
       await stopGate.promise;
     });
-    const abort = new AbortController();
     const removedDirs: string[] = [];
-    const botSync = createDaemonBotSync({
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
-      stopSignal: abort.signal,
-      log: taggedStubLogger(),
-      timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
-        typeof createTimelineRecorder
-      >,
-      isStopping: () => false,
-      getBroker: () => null,
+    const botSync = makeBotSync({
       getManager: () => ({
         snapshot: () => ({ agents: {} }),
         stop: stopMock,
       }) as unknown as AgentProcessManager,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: vi.fn(),
       removeManagedBotDirectory: (botId) => removedDirs.push(botId),
     });
 
     // 1. Teardown rejection skips removeManagedBotDirectory and logs warning.
-    botSync.handleBotFrame({ type: "bot:removed", botId: "bot_err", reason: "deleted" });
+    emitBotRemoved(botSync, "bot_err", "deleted");
     await vi.waitFor(() => expect(stopMock).toHaveBeenCalledWith("bot_err", {
       awaitPendingSpawn: true,
       clearAgentConfig: true,
@@ -563,15 +598,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(removedDirs).toEqual([]);
 
     // 2. Concurrent bot:added while teardown awaits stop skips removeManagedBotDirectory.
-    botSync.handleBotFrame({ type: "bot:removed", botId: "bot_readd", reason: "deleted" });
-    botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_readd",
-      name: "ReAdded",
-      discriminator: "2222",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotRemoved(botSync, "bot_readd", "deleted");
+    emitBotAdded(botSync, "bot_readd", "ReAdded", "2222");
     stopGate.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -584,46 +612,28 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     async () => {
     const h = makeBotSyncHarness();
     let serverBots: DaemonBot[] = [
-      {
-        ...makeBot("bot_async"),
+      makeBot("bot_async", {
         runtime: "codex",
         modelName: "gpt-5",
         reasoningEffort: "high",
         runtimeConfigRevision: 3,
-      },
+      }),
     ];
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      if (url.endsWith("/enroll-agent")) {
-        return new Response(JSON.stringify({ runnerKey: "crk_hydrated" }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ bots: serverBots }), { status: 200 });
+      if (String(input).endsWith("/enroll-agent")) return jsonRes({ runnerKey: "crk_hydrated" });
+      return botsRes(serverBots);
     });
     vi.stubGlobal("fetch", fetchMock);
 
     // 1. bot:added triggers async hydration to fill runtime/model metadata without tearing down live bots.
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_async",
-      name: "AsyncBot",
-      discriminator: "4444",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_async", "AsyncBot", "4444");
     await vi.waitFor(() => expect(h.botSync.getBot("bot_async")?.runtime).toBe("codex"));
     expect(h.botSync.getBot("bot_async")?.modelName).toBe("gpt-5");
 
     // 2. When bot:added entry still lacks runtime (e.g. initial async fetch returned empty/failed),
     //    IM delivery refreshes bot cache because !getBot(botId)?.runtime and succeeds.
     serverBots = [];
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_im_late",
-      name: "LateImBot",
-      discriminator: "5555",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_im_late", "LateImBot", "5555");
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(h.botSync.hasBot("bot_im_late")).toBe(true);
     expect(h.botSync.getBot("bot_im_late")?.runtime).toBeUndefined();
@@ -631,28 +641,13 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     serverBots = [makeBot("bot_im_late")];
     const registerIm = vi.fn();
     const deliverImMock = vi.fn();
-    const imManager = createDaemonImConnectorManager({
-      stateRootDir: "/tmp/alook-im-missing-runtime-test",
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
-      stopSignal: new AbortController().signal,
-      log: taggedStubLogger(),
-      isStopping: () => false,
-      getChannel: () => null,
-      getManager: () => ({
-        snapshot: () => ({ agents: {} }),
-        hasLiveSession: () => false,
-        register: registerIm,
-        deliver: deliverImMock,
-      }) as unknown as AgentProcessManager,
-      getRouter: () => null,
-      getBotSync: () => h.botSync,
-    });
-    const deliverIm = (
-      imManager as unknown as {
-        opts: { onDeliverImEvent: (botId: string, promptLine: string) => Promise<void> };
-      }
-    ).opts.onDeliverImEvent;
+    const imMgrMock = {
+      snapshot: () => ({ agents: {} }),
+      hasLiveSession: () => false,
+      register: registerIm,
+      deliver: deliverImMock,
+    } as unknown as AgentProcessManager;
+    const deliverIm = makeImDeliverer("/tmp/alook-im-missing-runtime-test", imMgrMock, h.botSync);
     await deliverIm("bot_im_late", "[IM] late runtime");
     expect(registerIm).toHaveBeenCalledWith(
       "bot_im_late",
@@ -666,39 +661,20 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     // 3. Local recovery (deliverLocalMessage) refreshes missing runtime before register,
     //    and re-checks localMessageEpochs / isStopping after refreshBotCache().
     serverBots = [];
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_rec_ok",
-      name: "RecBot",
-      discriminator: "6666",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_rec_ok", "RecBot", "6666");
     await vi.waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(5));
     expect(h.botSync.getBot("bot_rec_ok")?.runtime).toBeUndefined();
 
     serverBots = [makeBot("bot_rec_ok")];
     const registerRec = vi.fn();
     const deliverRec = vi.fn(() => true);
-    const recovery = createDaemonRecovery({
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
-      stopSignal: new AbortController().signal,
-      log: taggedStubLogger(),
-      isStopping: () => false,
-      getManager: () => ({
-        snapshot: () => ({ agents: {} }),
-        hasLiveSession: () => false,
-        register: registerRec,
-        deliver: deliverRec,
-      }) as unknown as AgentProcessManager,
-      botSync: h.botSync,
-      cancelFollowHydrationRetry: vi.fn(),
-      getFollowMutationGeneration: () => 0,
-      fetchBotFollowsHttp: vi.fn(async () => ({ ok: true as const, follows: {} })),
-      applyFollowSnapshot: vi.fn(),
-      scheduleFollowHydrationRetry: vi.fn(),
-    });
+    const recMgrMock = {
+      snapshot: () => ({ agents: {} }),
+      hasLiveSession: () => false,
+      register: registerRec,
+      deliver: deliverRec,
+    } as unknown as AgentProcessManager;
+    const recovery = makeTestRecovery(h.botSync, recMgrMock);
     const delivered = await recovery.deliverLocalMessage("bot_rec_ok", {
       id: "rec_1",
       text: "[Trigger] wake",
@@ -712,20 +688,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
     // 4. Epoch invalidation mid-refreshBotCache aborts deliverLocalMessage without registering.
     serverBots = [];
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_rec_fenced",
-      name: "FencedBot",
-      discriminator: "7777",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_rec_fenced", "FencedBot", "7777");
     await Promise.resolve();
     const refreshGate = makeDeferred<Response>();
     vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {
-      if (String(input).endsWith("/enroll-agent")) {
-        return Promise.resolve(new Response(JSON.stringify({ runnerKey: "crk_fenced" }), { status: 200 }));
-      }
+      if (String(input).endsWith("/enroll-agent")) return Promise.resolve(jsonRes({ runnerKey: "crk_fenced" }));
       return refreshGate.promise;
     }));
     registerRec.mockClear();
@@ -736,9 +703,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await vi.waitFor(() => expect(h.botSync.hasBot("bot_rec_fenced")).toBe(true));
     // Bump localMessageEpochs while refreshBotCache is pending.
     recovery.bumpLocalMessageEpoch("bot_rec_fenced");
-    refreshGate.resolve(
-      new Response(JSON.stringify({ bots: [makeBot("bot_rec_fenced")] }), { status: 200 }),
-    );
+    refreshGate.resolve(botsRes([makeBot("bot_rec_fenced")]));
     expect(await fencedPromise).toBe(false);
     expect(registerRec).not.toHaveBeenCalled();
 
@@ -748,22 +713,12 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     vi.stubGlobal("fetch", vi.fn(async () => {
       fetchStep += 1;
       if (fetchStep === 1) return inFlightGate.promise;
-      return new Response(
-        JSON.stringify({ bots: [{ ...makeBot("bot_mid_add"), runtime: "claude" }] }),
-        { status: 200 },
-      );
+      return botsRes([makeBot("bot_mid_add", { runtime: "claude" })]);
     }));
     const refreshInFlight = h.botSync.refreshBotCache();
     await Promise.resolve();
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_mid_add",
-      name: "MidAdd",
-      discriminator: "8888",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
-    inFlightGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    emitBotAdded(h.botSync, "bot_mid_add", "MidAdd", "8888");
+    inFlightGate.resolve(botsRes([]));
     await refreshInFlight;
     await vi.waitFor(() => expect(h.botSync.getBot("bot_mid_add")?.runtime).toBe("claude"));
 
@@ -773,38 +728,23 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     vi.stubGlobal("fetch", vi.fn(async () => {
       ensureStep += 1;
       if (ensureStep === 1) return staleGate.promise;
-      return new Response(
-        JSON.stringify({ bots: [{ ...makeBot("bot_retry_rt"), runtime: "codex" }] }),
-        { status: 200 },
-      );
+      return botsRes([makeBot("bot_retry_rt", { runtime: "codex" })]);
     }));
     const staleRefresh = h.botSync.refreshBotCache();
     const ensurePromise = h.botSync.ensureBotRuntime("bot_retry_rt");
-    staleGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    staleGate.resolve(botsRes([]));
     await Promise.all([staleRefresh, ensurePromise]);
     expect(h.botSync.getBot("bot_retry_rt")?.runtime).toBe("codex");
 
     // 6b. R1 P2-2: ensureBotRuntime skips redundant retry when bot:removed fires mid-refresh.
-    h.botSync.handleBotFrame({
-      type: "bot:added",
-      botId: "bot_removed_mid_ensure",
-      name: "Doomed",
-      discriminator: "0009",
-      description: "",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
-    });
+    emitBotAdded(h.botSync, "bot_removed_mid_ensure", "Doomed", "0009", { description: "" });
     const rmGate = makeDeferred<Response>();
     const rmFetch = vi.fn(async () => rmGate.promise);
     vi.stubGlobal("fetch", rmFetch);
     const inFlightRm = h.botSync.refreshBotCache();
     const ensureRm = h.botSync.ensureBotRuntime("bot_removed_mid_ensure");
-    h.botSync.handleBotFrame({
-      type: "bot:removed",
-      botId: "bot_removed_mid_ensure",
-      reason: "deleted",
-    });
-    rmGate.resolve(new Response(JSON.stringify({ bots: [] }), { status: 200 }));
+    emitBotRemoved(h.botSync, "bot_removed_mid_ensure", "deleted");
+    rmGate.resolve(botsRes([]));
     await Promise.all([inFlightRm, ensureRm]);
     expect(rmFetch).toHaveBeenCalledTimes(1);
     expect(h.botSync.hasBot("bot_removed_mid_ensure")).toBe(false);
@@ -813,26 +753,19 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     const enrollGate = makeDeferred<Response>();
     vi.stubGlobal("fetch", vi.fn((input: string | URL | Request) => {
       if (String(input).endsWith("/enroll-agent")) return enrollGate.promise;
-      return Promise.resolve(
-        new Response(JSON.stringify({ bots: [makeBot("bot_removed_im")] }), { status: 200 }),
-      );
+      return Promise.resolve(botsRes([makeBot("bot_removed_im")]));
     }));
     await h.botSync.refreshBotCache();
     registerIm.mockClear();
     const imRace = deliverIm("bot_removed_im", "[IM] mid-removal");
     await Promise.resolve();
-    h.botSync.handleBotFrame({ type: "bot:removed", botId: "bot_removed_im", reason: "deleted" });
-    enrollGate.resolve(
-      new Response(JSON.stringify({ runnerKey: "crk_removed" }), { status: 200 }),
-    );
+    emitBotRemoved(h.botSync, "bot_removed_im", "deleted");
+    enrollGate.resolve(jsonRes({ runnerKey: "crk_removed" }));
     await expect(imRace).rejects.toThrow();
     expect(registerIm).not.toHaveBeenCalled();
 
     // 8. IM delivery rejects when bot is still unbound after ensureBotRuntime.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ bots: [] }), { status: 200 })),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([])));
     await expect(deliverIm("bot_never_bound", "[IM] ghost")).rejects.toThrow(
       "is not bound to this machine",
     );
@@ -843,19 +776,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     async () => {
     const abort = new AbortController();
     const scheduleStatuses: boolean[] = [];
-    const botSync = createDaemonBotSync({
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
+    const botSync = makeBotSync({
       stopSignal: abort.signal,
-      log: taggedStubLogger(),
-      timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
-        typeof createTimelineRecorder
-      >,
       isStopping: () => abort.signal.aborted,
-      getBroker: () => null,
-      getManager: () => null,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: vi.fn(),
       onSchedulesStatus: (active) => scheduleStatuses.push(active),
     });
 
@@ -878,17 +801,14 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     // Newer seq 2 resolves first with bot_new (and without bot_old) plus schedule status.
-    seq2Gate.resolve(new Response(
-      JSON.stringify({ bots: [makeBot("bot_new")], hasActiveSchedules: true }),
-      { status: 200 },
-    ));
+    seq2Gate.resolve(botsRes([makeBot("bot_new")], { hasActiveSchedules: true }));
     expect(await warmup2).toBe(true);
     await refreshCoalesced;
     expect(botSync.hasBot("bot_new")).toBe(true);
     expect(scheduleStatuses).toEqual([true]);
 
     // Older seq 1 resolves last with bot_old -> MUST be discarded, never resurrecting bot_old or wiping bot_new.
-    seq1Gate.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_old")] }), { status: 200 }));
+    seq1Gate.resolve(botsRes([makeBot("bot_old")]));
     await refresh1;
     expect(botSync.hasBot("bot_new")).toBe(true);
     expect(botSync.hasBot("bot_old")).toBe(false);
@@ -913,9 +833,9 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     // Stale warmup #1 rejects after #2/#3 already took over -> joinRefresh must NOT fail.
     wGate1.reject(new Error("stale network drop"));
     expect(await wFirst).toBe(false);
-    wGate2.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_superseded")] }), { status: 200 }));
+    wGate2.resolve(botsRes([makeBot("bot_superseded")]));
     expect(await wSecond).toBe(false);
-    wGate3.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_winner")] }), { status: 200 }));
+    wGate3.resolve(botsRes([makeBot("bot_winner")]));
     await Promise.all([wThird, joinRefresh]);
     expect(botSync.hasBot("bot_winner")).toBe(true);
     expect(botSync.hasBot("bot_superseded")).toBe(false);
@@ -928,7 +848,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       fIdx += 1;
       if (fIdx === 1) return wUnappliedGate.promise;
       if (fIdx === 2) return wStopGate.promise;
-      return Promise.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_fallthrough")] }), { status: 200 }));
+      return Promise.resolve(botsRes([makeBot("bot_fallthrough")]));
     }));
     const wU1 = botSync.coldStartWarmup();
     await Promise.resolve();
@@ -938,15 +858,13 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     wStopGate.reject(new Error("transient 503"));
     await Promise.resolve();
     await Promise.resolve();
-    wUnappliedGate.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_stale_u1")] }), { status: 200 }));
+    wUnappliedGate.resolve(botsRes([makeBot("bot_stale_u1")]));
     expect(await wU1).toBe(false);
     await refreshFallthrough;
     expect(botSync.hasBot("bot_fallthrough")).toBe(true);
     expect(botSync.hasBot("bot_stale_u1")).toBe(false);
     // Cancel wU2's backoff timer via a clean final warmup before next section.
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ bots: [makeBot("bot_fallthrough")] }), {
-      status: 200,
-    })));
+    vi.stubGlobal("fetch", vi.fn(async () => botsRes([makeBot("bot_fallthrough")])));
     expect(await botSync.coldStartWarmup()).toBe(true);
     expect(await wU2).toBe(false);
 
@@ -963,7 +881,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     await Promise.resolve();
     const w2 = botSync.coldStartWarmup();
     expect(await w1).toBe(false);
-    retryGate.resolve(new Response(JSON.stringify({ bots: [makeBot("bot_w2")] }), { status: 200 }));
+    retryGate.resolve(botsRes([makeBot("bot_w2")]));
     expect(await w2).toBe(true);
     expect(botSync.hasBot("bot_w2")).toBe(true);
 
@@ -984,15 +902,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         voucherDir: path.join(tmpDir, "vouchers"),
       });
       const stopGates = new Map<string, ReturnType<typeof makeDeferred<void>>>();
-      const botSync = createDaemonBotSync({
-        serverUrl: "http://daemon-bot-sync.test",
-        machineKey: "cmk_test",
-        stopSignal: new AbortController().signal,
-        log: taggedStubLogger(),
-        timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
-          typeof createTimelineRecorder
-        >,
-        isStopping: () => false,
+      const botSync = makeBotSync({
         getBroker: () => broker,
         getManager: () => ({
           snapshot: () => ({ agents: {} }),
@@ -1003,8 +913,6 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
             if (gate) await gate.promise;
           }),
         }) as unknown as AgentProcessManager,
-        getChannel: () => null,
-        invalidateAgentUnreadBoundary: vi.fn(),
         removeManagedBotDirectory: vi.fn(),
       });
 
@@ -1012,7 +920,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       const v1 = broker.mint("bot_rev", "l1", ["read"], "crk_1");
       const gate1 = makeDeferred<void>();
       stopGates.set("bot_rev", gate1);
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_rev" });
+      emitBotRemoved(botSync, "bot_rev");
       expect(broker.check(`Bearer ${v1.voucher}`).ok).toBe(false);
 
       // Simulate a racing spawn minting a late voucher before manager.stop resolves.
@@ -1024,7 +932,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       // 2. Post-stop re-revoke also runs if stopWork rejects while bot remains removed.
       const gateErr = makeDeferred<void>();
       stopGates.set("bot_err_rev", gateErr);
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_err_rev", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_err_rev", "deleted");
       const vErrLate = broker.mint("bot_err_rev", "l3", ["read"], "crk_2");
       gateErr.reject(new Error("stop failed"));
       await vi.waitFor(() => expect(broker.check(`Bearer ${vErrLate.voucher}`).ok).toBe(false));
@@ -1033,7 +941,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       const gateRebind = makeDeferred<void>();
       stopGates.set("bot_rebind", gateRebind);
       const vOld = broker.mint("bot_rebind", "l4", ["read"], "crk_old");
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_rebind" });
+      emitBotRemoved(botSync, "bot_rebind");
       expect(broker.check(`Bearer ${vOld.voucher}`).ok).toBe(false);
       emitBotAdded(botSync, "bot_rebind", "Rebound");
       const vFresh = broker.mint("bot_rebind", "l5", ["read"], "crk_new");
@@ -1054,7 +962,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         },
       });
       bootBot(realMgr, "bot_pending_vch", { launchId: "l_p", msgId: "m_p", text: "wake" });
-      syncPending.handleBotFrame({ type: "bot:removed", botId: "bot_pending_vch" });
+      emitBotRemoved(syncPending, "bot_pending_vch");
       factoryGate.resolve(fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession);
       await vi.waitFor(() => expect(lateVoucher).not.toBe(""));
       await vi.waitFor(() => expect(pBroker.check(`Bearer ${lateVoucher}`).ok).toBe(false));
@@ -1121,14 +1029,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       // 3a. clones/daemon-runtime openSession + resolveMainAgent reuse shouldKeepExistingRuntimeConfig
       //     (equal-rev custom provider, omitted-rev stale drop, and deliverLocalPromptToMain hasLiveSession).
       const openedConfigs: Array<{ runtime: string; hasCustomProvider: boolean }> = [];
-      const ensureCloneRt = vi.fn(async () => {});
       const deliverLocalSpy = vi.fn(async () => true);
-      const localClones = createDaemonLocalCloneRuntime({
-        stateRootDir: tmpDir,
-        broker,
-        capabilities: ["read", "send"],
-        agentCliPath: undefined,
-        workdirFor: () => tmpDir,
+      const localClones = makeTestLocalClones(tmpDir, broker, manager, botSync, {
         daemonSessionFactory: async ({ runtimeConfig }) => {
           openedConfigs.push({
             runtime: runtimeConfig.runtime,
@@ -1136,14 +1038,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           });
           return fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession;
         },
-        getBot: (id) => botSync.getBot(id),
-        ensureBotRuntime: ensureCloneRt,
-        getEnrolledKey: (id) => botSync.getEnrolledKey(id),
         deliverLocalMessage: deliverLocalSpy,
-        getManager: () => manager,
-        log: taggedStubLogger(),
       });
-      localClones.setProxyUrl("http://127.0.0.1:1");
       await localClones.runtime.createClone("bot_idle_stale", "Verify non-live manager bypass");
       expect(openedConfigs).toEqual([{ runtime: "codex", hasCustomProvider: false }]);
 
@@ -1156,12 +1052,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         }),
         launchId: "l_eq",
       });
-      const eqBot: DaemonBot = {
-        ...makeBot("bot_eq_custom"),
+      const eqBot = makeBot("bot_eq_custom", {
         runtime: "claude",
         modelName: null,
         runtimeConfigRevision: 1,
-      };
+      });
       // Omitted-rev stale manager config ("claude") vs omitted-rev fresh botMeta ("codex") uses "codex".
       manager.register("bot_omit_rev", {
         runtimeConfig: makeRuntimeConfig({ runtime: "claude" }),
@@ -1212,12 +1107,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         launchId: "l_rec_stale",
       });
       emitBotAdded(botSync, "bot_rec_stale", "RecStale");
-      const recBot: DaemonBot = {
-        ...makeBot("bot_rec_stale"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 2,
-      };
+      const recBot = makeCodexBot("bot_rec_stale", 2);
       stubBotsFetch([recBot], "crk_rec");
       const recovery = makeTestRecovery(botSync, manager);
       expect(await recovery.deliverLocalMessage("bot_rec_stale", { id: "rec_m1", text: "wake" })).toBe(true);
@@ -1235,12 +1125,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         }),
         launchId: "l_hib_custom",
       });
-      const hibBot: DaemonBot = {
-        ...makeBot("bot_hib_custom"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 2,
-      };
+      const hibBot = makeCodexBot("bot_hib_custom", 2);
       stubBotsFetch([hibBot], "crk_hib");
       await botSync.refreshBotCache();
       await expect(deliverIm("bot_hib_custom", "[IM] keep custom")).resolves.toBeUndefined();
@@ -1275,7 +1160,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         { mode: 0o600 },
       );
       const recWithDisk = makeTestRecovery(botSync, manager, { daemonDir: recDir });
-      await vi.waitFor(() => expect(manager.hasLiveSession("bot_hib_custom")).toBe(true));
+      await waitLive(manager, "bot_hib_custom");
       expect(
         await recWithDisk.deliverLocalMessage("bot_hib_custom", { id: "it_1", text: "rec" }, "interrupted_turn"),
       ).toBe(false);
@@ -1294,18 +1179,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         runtimeConfig: makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
         launchId: "l_same_rec",
       });
-      const sameRevImBot: DaemonBot = {
-        ...makeBot("bot_same_rev_im"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 1,
-      };
-      const sameRevRecBot: DaemonBot = {
-        ...makeBot("bot_same_rev_rec"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 1,
-      };
+      const sameRevImBot = makeCodexBot("bot_same_rev_im");
+      const sameRevRecBot = makeCodexBot("bot_same_rev_rec");
       stubBotsFetch([sameRevImBot, sameRevRecBot], "crk_same");
       await botSync.refreshBotCache();
       await expect(deliverIm("bot_same_rev_im", "[IM] same rev switch")).resolves.toBeUndefined();
@@ -1317,12 +1192,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       //     (a) zero zombie status:"running" or old sessionId, (b) updateRuntimeConfig returns "saved_for_start",
       //     (c) old stop settling never strips the re-added bot's unread wake.
       const slowStopGate = makeDeferred<void>();
-      const slowStopSession = fakeSession({ immediateStart: true, closeOnStop: false });
-      const origStop = slowStopSession.stop.bind(slowStopSession);
-      slowStopSession.stop = async (input) => {
-        await slowStopGate.promise;
-        return origStop(input);
-      };
+      const slowStopSession = makeSlowStopSession(slowStopGate);
       const newWakeGate = makeDeferred<DaemonAgentSession>();
       const droppedLaunchIds: string[] = [];
       let spawnTurn = 0;
@@ -1347,10 +1217,10 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         includeWakeFooter: true,
         unreadLaunchId: "old_unread_1",
       });
-      await vi.waitFor(() => expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(true));
+      await waitLive(readdMgr, "bot_readd_live");
 
       // Remove while live -> state.agents, activeSpawnState, and pre-removal config cleared synchronously.
-      readdSync.handleBotFrame({ type: "bot:removed", botId: "bot_readd_live" });
+      emitBotRemoved(readdSync, "bot_readd_live");
       expect(readdMgr.snapshot().agents.bot_readd_live).toBeUndefined();
       expect(readdMgr.agentRuntimeConfig("bot_readd_live")).toBeNull();
       expect(readdMgr.hasLiveSession("bot_readd_live")).toBe(false);
@@ -1375,7 +1245,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       // Settling old stop & exit must NOT drop new_unread_1 or clobber new config/state.
       slowStopGate.resolve();
-      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(slowStopSession);
       await Promise.resolve();
       await Promise.resolve();
       expect(readdMgr.agentRuntimeConfig("bot_readd_live")?.runtime).toBe("codex");
@@ -1390,13 +1260,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       expect(startMgr.snapshot().agents.bot_starting_im?.status).toBe("starting");
       expect(startMgr.hasLiveSession("bot_starting_im")).toBe(false);
 
-      const startBot: DaemonBot = {
-        ...makeBot("bot_starting_im"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 1,
-      };
-      stubBotsFetch([startBot], "crk_start");
+      stubBotsFetch([makeCodexBot("bot_starting_im")], "crk_start");
       await botSync.refreshBotCache();
 
       const deliverStartIm = makeImDeliverer(tmpDir, startMgr, botSync);
@@ -1428,17 +1292,10 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       //    fires onAgentActivity("idle") + onAgentLocallyStopped("stop") synchronously, clears handshakeTimer,
       //    and late exit after re-add does not clobber the new bot's active turn.
       const slowStopGate = makeDeferred<void>();
-      const slowStopSession = fakeSession({
-        immediateStart: true,
+      const slowStopSession = makeSlowStopSession(slowStopGate, {
         establish: true,
         emitOnImmediateStart: true,
-        closeOnStop: false,
       });
-      const origStop = slowStopSession.stop.bind(slowStopSession);
-      slowStopSession.stop = async (input) => {
-        await slowStopGate.promise;
-        return origStop(input);
-      };
       const nextSession = fakeSession({
         immediateStart: true,
         establish: true,
@@ -1481,7 +1338,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       const firstBegin = traces.find((t) => t.recordKind === "turn_span" && t.event === "turn_begin");
 
       // bot:removed triggers stopAgent(..., { clearAgentConfig: true }) — verify synchronous abort & cleanup.
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_sync_abort" });
+      emitBotRemoved(botSync, "bot_sync_abort");
       const syncAborts = traces.filter(
         (t) => t.recordKind === "turn_span" && t.event === "turn_abort" && t.agentId === "bot_sync_abort",
       );
@@ -1510,7 +1367,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         ).toHaveLength(2),
       );
       slowStopGate.resolve();
-      await slowStopSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(slowStopSession);
       await Promise.resolve();
       await Promise.resolve();
       expect(
@@ -1522,31 +1379,20 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       // Pre-handshake bot removed clears handshakeTimer synchronously (no handshake_timeout audit fires).
       bootBot(mgr, "bot_handshake", { launchId: "l_hs", msgId: "m_hs", text: "boot" });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_handshake")).toBe(true));
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_handshake" });
+      await waitLive(mgr, "bot_handshake");
+      emitBotRemoved(botSync, "bot_handshake");
       await waitMs(60);
       expect(auditScopes).not.toContain("handshake_timeout");
 
       // 2. P1-3: saved_for_start on unregistered bots is honored by clone openSession/resolveMainAgent,
       //    preserved by IM delivery when matching, and replaced cleanly via forgetAgent when differing.
-      const sfsKeepBot: DaemonBot = {
-        ...makeBot("bot_sfs_keep"),
+      const sfsKeepBot = makeBot("bot_sfs_keep", {
         runtime: "claude",
         modelName: null,
         runtimeConfigRevision: 1,
-      };
-      const sfsReplaceBot: DaemonBot = {
-        ...makeBot("bot_sfs_replace"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 1,
-      };
-      const sfsRecBot: DaemonBot = {
-        ...makeBot("bot_sfs_rec"),
-        runtime: "codex",
-        modelName: "gpt-5",
-        runtimeConfigRevision: 1,
-      };
+      });
+      const sfsReplaceBot = makeCodexBot("bot_sfs_replace");
+      const sfsRecBot = makeCodexBot("bot_sfs_rec");
       stubBotsFetch([sfsKeepBot, sfsReplaceBot, sfsRecBot], "crk_sfs");
       await botSync.refreshBotCache();
       await botSync.enrollAgent("bot_sfs_keep");
@@ -1562,29 +1408,17 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           }),
         ),
       ).toBe("saved_for_start");
-      expect(
-        await mgr.updateRuntimeConfig(
-          "bot_sfs_replace",
-          makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
-        ),
-      ).toBe("saved_for_start");
-      expect(
-        await mgr.updateRuntimeConfig(
-          "bot_sfs_rec",
-          makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 }),
-        ),
-      ).toBe("saved_for_start");
+      for (const id of ["bot_sfs_replace", "bot_sfs_rec"]) {
+        expect(
+          await mgr.updateRuntimeConfig(id, makeRuntimeConfig({ runtime: "claude", runtimeConfigRevision: 1 })),
+        ).toBe("saved_for_start");
+      }
       expect(mgr.snapshot().agents.bot_sfs_keep).toBeUndefined();
       expect(mgr.snapshot().agents.bot_sfs_replace).toBeUndefined();
       expect(mgr.snapshot().agents.bot_sfs_rec).toBeUndefined();
 
       const openedConfigs: Array<{ runtime: string; modeKind: string; revision?: number }> = [];
-      const localClones = createDaemonLocalCloneRuntime({
-        stateRootDir: tmpDir,
-        broker,
-        capabilities: ["read", "send"],
-        agentCliPath: undefined,
-        workdirFor: () => tmpDir,
+      const localClones = makeTestLocalClones(tmpDir, broker, mgr, botSync, {
         daemonSessionFactory: async ({ runtimeConfig }) => {
           openedConfigs.push({
             runtime: runtimeConfig.runtime,
@@ -1593,14 +1427,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           });
           return fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession;
         },
-        getBot: (id) => botSync.getBot(id),
-        ensureBotRuntime: vi.fn(async () => {}),
-        getEnrolledKey: (id) => botSync.getEnrolledKey(id),
-        deliverLocalMessage: vi.fn(async () => true),
-        getManager: () => mgr,
-        log: taggedStubLogger(),
       });
-      localClones.setProxyUrl("http://127.0.0.1:1");
       await localClones.runtime.createClone("bot_sfs_keep", "Honor saved_for_start before main wake");
       expect(openedConfigs).toEqual([{ runtime: "codex", modeKind: "fast", revision: 2 }]);
       await localClones.runtime.closeAll();
@@ -1632,37 +1459,35 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     vi.stubGlobal("fetch", vi.fn(() => {
       fetchCount += 1;
       if (fetchCount === 1) return snapGate.promise;
-      return Promise.resolve(new Response(JSON.stringify({
-        bots: [{
-          ...makeBot("bot_upd_new", "UpdatedWithoutPrev"),
+      return Promise.resolve(botsRes([
+        makeBot("bot_upd_new", {
+          name: "UpdatedWithoutPrev",
           runtime: "codex",
           modelName: "gpt-5",
           runtimeConfigRevision: 4,
-        }],
-      }), { status: 200 }));
+        }),
+      ]));
     }));
 
     // 1. In-flight snapshot has stale name/description while live bot:updated changes them.
     const refreshPromise = h.botSync.refreshBotCache();
     await Promise.resolve();
-    h.botSync.handleBotFrame({
-      type: "bot:updated",
-      botId: "bot_upd",
+    emitBotUpdated(h.botSync, "bot_upd", {
       name: "LiveFreshName",
       discriminator: "9999",
       description: "LiveFreshDesc",
       ownerName: "LiveOwner",
       ownerDiscriminator: "1234",
     });
-    snapGate.resolve(new Response(JSON.stringify({
-      bots: [{
-        ...makeBot("bot_upd", "StaleSnapshotName"),
+    snapGate.resolve(botsRes([
+      makeBot("bot_upd", {
+        name: "StaleSnapshotName",
         description: "StaleSnapshotDesc",
         runtime: "claude",
         modelName: "claude-opus-4-6",
         runtimeConfigRevision: 2,
-      }],
-    }), { status: 200 }));
+      }),
+    ]));
     await refreshPromise;
 
     const merged = h.botSync.getBot("bot_upd");
@@ -1673,25 +1498,17 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(merged?.runtime).toBe("claude");
 
     // 2. bot:updated when prev?.runtime is missing triggers hydrateAddedBot and populates runtime.
-    h.botSync.handleBotFrame({
-      type: "bot:updated",
-      botId: "bot_upd_new",
+    emitBotUpdated(h.botSync, "bot_upd_new", {
       name: "UpdatedWithoutPrev",
       discriminator: "0001",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
     });
     await vi.waitFor(() => expect(h.botSync.getBot("bot_upd_new")?.runtime).toBe("codex"));
     expect(h.botSync.getBot("bot_upd_new")?.modelName).toBe("gpt-5");
 
     // 3. Subsequent bot:updated preserves prev.runtimeConfigRevision when runtime is already present.
-    h.botSync.handleBotFrame({
-      type: "bot:updated",
-      botId: "bot_upd_new",
+    emitBotUpdated(h.botSync, "bot_upd_new", {
       name: "UpdatedAgain",
       discriminator: "0002",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
     });
     expect(h.botSync.getBot("bot_upd_new")?.runtimeConfigRevision).toBe(4);
     expect(h.botSync.getBot("bot_upd_new")?.name).toBe("UpdatedAgain");
@@ -1701,22 +1518,18 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     vi.stubGlobal("fetch", vi.fn(() => staleRevGate.promise));
     const staleRefresh = h.botSync.refreshBotCache();
     await Promise.resolve();
-    h.botSync.handleBotFrame({
-      type: "bot:updated",
-      botId: "bot_upd_new",
+    emitBotUpdated(h.botSync, "bot_upd_new", {
       name: "LiveRev4Name",
       discriminator: "0003",
-      ownerName: "Owner",
-      ownerDiscriminator: "0001",
     });
-    staleRevGate.resolve(new Response(JSON.stringify({
-      bots: [{
-        ...makeBot("bot_upd_new", "OldRev1Name"),
+    staleRevGate.resolve(botsRes([
+      makeBot("bot_upd_new", {
+        name: "OldRev1Name",
         runtime: "claude",
         modelName: "claude-sonnet-4-6",
         runtimeConfigRevision: 1,
-      }],
-    }), { status: 200 }));
+      }),
+    ]));
     await staleRefresh;
     expect(h.botSync.getBot("bot_upd_new")?.runtime).toBe("codex");
     expect(h.botSync.getBot("bot_upd_new")?.runtimeConfigRevision).toBe(4);
@@ -1728,14 +1541,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     let stopping = false;
     const updateRunnerKey = vi.fn();
     const drainPendingOwnerDmDeletes = vi.fn(async () => {});
-    const botSync = createDaemonBotSync({
-      serverUrl: "http://daemon-bot-sync.test",
-      machineKey: "cmk_test",
+    const botSync = makeBotSync({
       stopSignal: abort.signal,
-      log: taggedStubLogger(),
-      timeline: { pendingIdleResetEvents: () => [] } as unknown as ReturnType<
-        typeof createTimelineRecorder
-      >,
       isStopping: () => stopping,
       getBroker: () => ({ updateRunnerKey }) as unknown as CredentialBroker,
       getLocalClones: () => ({
@@ -1744,9 +1551,6 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
           drainPendingOwnerDmDeletes,
         },
       }) as unknown as DaemonLocalClonesRuntime,
-      getManager: () => null,
-      getChannel: () => null,
-      invalidateAgentUnreadBoundary: vi.fn(),
     });
 
     // 1. Mid-flight stopping flag prevents state writes even if HTTP response succeeds.
@@ -1761,7 +1565,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
     expect(observedSignal).toBeDefined();
     expect(observedSignal?.aborted).toBe(false);
     stopping = true;
-    enrollGate.resolve(new Response(JSON.stringify({ runnerKey: "crk_late" }), { status: 200 }));
+    enrollGate.resolve(jsonRes({ runnerKey: "crk_late" }));
     await expect(p1).rejects.toThrow("daemon is stopping");
     expect(botSync.getEnrolledKey("bot_stop_mid")).toBeUndefined();
     expect(updateRunnerKey).not.toHaveBeenCalled();
@@ -1788,13 +1592,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       const locallyStopped: Array<{ agentId: string; reason: string }> = [];
       const supersededSpawnGate = makeDeferred<DaemonAgentSession>();
       const lateStopGate = makeDeferred<void>();
-      const lateSession = fakeSession({ immediateStart: true, closeOnStop: false });
-      const origLateStop = lateSession.stop.bind(lateSession);
-      lateSession.stop = async (input) => {
-        await lateStopGate.promise;
-        await lateSession.fire("exit", { reason: "requested", code: 0 });
-        return origLateStop(input);
-      };
+      const lateSession = makeSlowStopSession(lateStopGate, { fireExitOnStop: true });
 
       const { mgr, botSync, removedDirs } = makeRealHarness(tmpDir, {
         trackDirRemovals: true,
@@ -1806,7 +1604,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       mgr.markResetting("bot_sup_spawn");
       expect(mgr.forgetAgent("bot_sup_spawn")).toBe(false);
 
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_sup_spawn", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_sup_spawn", "deleted");
       await waitMs(15);
       expect(removedDirs).not.toContain("bot_sup_spawn");
       expect(locallyStopped).toContainEqual({ agentId: "bot_sup_spawn", reason: "stop" });
@@ -1846,31 +1644,24 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       // 1. Delete waits for already_stopping session to finish closing before removing dir.
       bootBot(mgr, "bot_as_ok");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_as_ok")).toBe(true));
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_as_ok", reason: "deleted" });
-      await waitMs(15);
-      expect(removedDirs).not.toContain("bot_as_ok");
-      await alreadyStoppingOk.fire("exit", { reason: "requested", code: 0 });
-      await vi.waitFor(() => expect(removedDirs).toContain("bot_as_ok"));
+      await waitLive(mgr, "bot_as_ok");
+      await expectDeleteOnExit(botSync, removedDirs, "bot_as_ok", alreadyStoppingOk, true);
 
       // 2. Delete with throwOnStopFailure propagates cleanup failure and skips dir removal.
       bootBot(mgr, "bot_as_fail");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_as_fail")).toBe(true));
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_as_fail", reason: "deleted" });
-      await alreadyStoppingFail.fire("exit", { reason: "requested", code: 0 });
-      await waitMs(20);
-      expect(removedDirs).not.toContain("bot_as_fail");
+      await waitLive(mgr, "bot_as_fail");
+      await expectDeleteOnExit(botSync, removedDirs, "bot_as_fail", alreadyStoppingFail, false);
 
       // 3. Non-throwing clearAgentConfig awaits already_stopping done and swallows rejection.
       bootBot(mgr, "bot_as_catch");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_as_catch")).toBe(true));
+      await waitLive(mgr, "bot_as_catch");
       let catchSettled = false;
       const catchStop = mgr.stop("bot_as_catch", { clearAgentConfig: true }).then(() => {
         catchSettled = true;
       });
       await waitMs(15);
       expect(catchSettled).toBe(false);
-      await alreadyStoppingCatch.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(alreadyStoppingCatch);
       await expect(catchStop).resolves.toBeUndefined();
       expect(catchSettled).toBe(true);
       await mgr.stopAll();
@@ -1886,10 +1677,8 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       });
 
       vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-        if (String(input).endsWith("/enroll-agent")) {
-          return new Response(JSON.stringify({ runnerKey: "crk_sfs_norun" }), { status: 200 });
-        }
-        return new Response(JSON.stringify({ bots: [] }), { status: 503 });
+        if (String(input).endsWith("/enroll-agent")) return jsonRes({ runnerKey: "crk_sfs_norun" });
+        return botsRes([], undefined, 503);
       }));
       emitBotAdded(botSync, "bot_sfs_norun", "NoRuntimeYet");
       await botSync.enrollAgent("bot_sfs_norun");
@@ -1908,12 +1697,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       const openedConfigs: Array<{ runtime: string; modeKind: string; revision?: number }> = [];
       let hideBotMetaDuringOpen = false;
-      const localClones = createDaemonLocalCloneRuntime({
-        stateRootDir: tmpDir,
-        broker,
-        capabilities: ["read", "send"],
-        agentCliPath: undefined,
-        workdirFor: () => tmpDir,
+      const localClones = makeTestLocalClones(tmpDir, broker, mgr, botSync, {
         daemonSessionFactory: async ({ runtimeConfig }) => {
           openedConfigs.push({
             runtime: runtimeConfig.runtime,
@@ -1924,12 +1708,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         },
         getBot: (id) => (hideBotMetaDuringOpen ? undefined : botSync.getBot(id)),
         ensureBotRuntime: (id) => botSync.ensureBotRuntime(id),
-        getEnrolledKey: (id) => botSync.getEnrolledKey(id),
-        deliverLocalMessage: vi.fn(async () => true),
-        getManager: () => mgr,
-        log: taggedStubLogger(),
       });
-      localClones.setProxyUrl("http://127.0.0.1:1");
       await localClones.runtime.createClone("bot_sfs_norun", "Honor saved_for_start before runtime hydration");
       expect(openedConfigs).toEqual([{ runtime: "codex", modeKind: "fast", revision: 1 }]);
 
@@ -1941,22 +1720,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       ).rejects.toThrow(/503/);
 
       // If botMeta vanishes before openSession completes, pickManagerRuntimeConfig returns null (no stale reuse).
-      const localClonesMissing = createDaemonLocalCloneRuntime({
-        stateRootDir: path.join(tmpDir, "missing-meta"),
-        broker,
-        capabilities: ["read", "send"],
-        agentCliPath: undefined,
+      const localClonesMissing = makeTestLocalClones(path.join(tmpDir, "missing-meta"), broker, mgr, botSync, {
         workdirFor: () => tmpDir,
-        daemonSessionFactory: async () =>
-          fakeSession({ immediateStart: true, closeOnStop: true }) as unknown as DaemonAgentSession,
         getBot: (id) => (hideBotMetaDuringOpen ? undefined : botSync.getBot(id)),
         ensureBotRuntime: async () => { hideBotMetaDuringOpen = true; },
-        getEnrolledKey: (id) => botSync.getEnrolledKey(id),
-        deliverLocalMessage: vi.fn(async () => true),
-        getManager: () => mgr,
-        log: taggedStubLogger(),
       });
-      localClonesMissing.setProxyUrl("http://127.0.0.1:1");
       await expect(
         localClonesMissing.runtime.createClone("bot_sfs_norun", "Removed mid-hydration"),
       ).rejects.toThrow("runtime unavailable");
@@ -2030,36 +1798,29 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       // 1a. "accepted" receipt waits for lifecycle.done before removing managed bot directory.
       bootBot(mgr, "bot_acc_ok");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_acc_ok")).toBe(true));
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_acc_ok", reason: "deleted" });
-      await waitMs(15);
-      expect(removedDirs).not.toContain("bot_acc_ok");
-      await accOk.fire("exit", { reason: "requested", code: 0 });
-      await vi.waitFor(() => expect(removedDirs).toContain("bot_acc_ok"));
+      await waitLive(mgr, "bot_acc_ok");
+      await expectDeleteOnExit(botSync, removedDirs, "bot_acc_ok", accOk, true);
 
       // 1b. "accepted" receipt with cleanup failure rejects under throwOnStopFailure and skips dir delete.
       bootBot(mgr, "bot_acc_fail");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_acc_fail")).toBe(true));
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_acc_fail", reason: "deleted" });
-      await accFail.fire("exit", { reason: "requested", code: 0 });
-      await waitMs(20);
-      expect(removedDirs).not.toContain("bot_acc_fail");
+      await waitLive(mgr, "bot_acc_fail");
+      await expectDeleteOnExit(botSync, removedDirs, "bot_acc_fail", accFail, false);
 
       // 1c. "failed" receipt without throwOnStopFailure returns cleanly without throwing.
       bootBot(mgr, "bot_fail_nt");
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_fail_nt")).toBe(true));
+      await waitLive(mgr, "bot_fail_nt");
       await expect(mgr.stop("bot_fail_nt", { clearAgentConfig: true })).resolves.toBeUndefined();
-      await failNonThrow.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(failNonThrow);
 
       // 1d. Prior stop() already deleted host.sessions while capturedOwner.session is still closing:
       //     clearAgentConfig falls back to capturedOwner.session, aborts activeSpan, and awaits done.
       bootBot(mgr, "bot_prior_stop", { launchId: "l_prior", msgId: "m_prior" });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_prior_stop")).toBe(true));
+      await waitLive(mgr, "bot_prior_stop");
       await priorSession.fire("runtime_event", { kind: "turn_end" });
       await mgr.stop("bot_prior_stop");
       expect(mgr.hasLiveSession("bot_prior_stop")).toBe(false);
 
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_prior_stop", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_prior_stop", "deleted");
       await waitMs(15);
       expect(priorStopCalls).toBe(2);
       expect(removedDirs).not.toContain("bot_prior_stop");
@@ -2072,7 +1833,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
             && t.abortCause === "requested_stop",
         ),
       ).toBe(true);
-      await priorSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(priorSession);
       await vi.waitFor(() => expect(removedDirs).toContain("bot_prior_stop"));
 
       await mgr.stopAll();
@@ -2105,19 +1866,19 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
 
       // 2a. Delete waits for late-attaching superseded session's lifecycle.done, not just stop() receipt.
       bootBot(mgr, "bot_late_ok", { text: "boot" });
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_late_ok", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_late_ok", "deleted");
       gateOk.resolve(lateOk as unknown as DaemonAgentSession);
       await waitMs(15);
       expect(removedDirs).not.toContain("bot_late_ok");
-      await lateOk.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(lateOk);
       await vi.waitFor(() => expect(removedDirs).toContain("bot_late_ok"));
 
       // 2b. Late-attaching superseded session cleanup failure propagates under throwOnStopFailure:true.
       bootBot(mgr, "bot_late_fail", { text: "boot" });
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_late_fail", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_late_fail", "deleted");
       gateFail.resolve(lateFail as unknown as DaemonAgentSession);
       await waitMs(15);
-      await lateFail.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(lateFail);
       await waitMs(20);
       expect(removedDirs).not.toContain("bot_late_fail");
 
@@ -2126,7 +1887,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       const stopNonThrow = mgr.stop("bot_late_nt", { awaitPendingSpawn: true, clearAgentConfig: true });
       gateNonThrow.resolve(lateNonThrow as unknown as DaemonAgentSession);
       await expect(stopNonThrow).resolves.toBeUndefined();
-      await lateNonThrow.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(lateNonThrow);
 
       await mgr.stopAll();
     }),
@@ -2175,29 +1936,28 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       // Trace A1: prior stop() without awaitPendingSpawn, then bot:removed(deleted) awaits detached pending spawn.
       bootBot(mgr, "bot_det_ok", { text: "boot" });
       await mgr.stop("bot_det_ok");
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_det_ok", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_det_ok", "deleted");
       await waitMs(15);
       expect(removedDirs).not.toContain("bot_det_ok");
-
       gateDetOk.resolve(detOkSession as unknown as DaemonAgentSession);
       await waitMs(15);
       expect(removedDirs).not.toContain("bot_det_ok");
-      await detOkSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(detOkSession);
       await vi.waitFor(() => expect(removedDirs).toContain("bot_det_ok"));
 
       // Trace A2: detached pending spawn cleanup failure propagates under throwOnStopFailure and skips dir delete.
       bootBot(mgr, "bot_det_fail", { text: "boot" });
       await mgr.stop("bot_det_fail");
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_det_fail", reason: "deleted" });
+      emitBotRemoved(botSync, "bot_det_fail", "deleted");
       gateDetFail.resolve(detFailSession as unknown as DaemonAgentSession);
       await waitMs(15);
-      await detFailSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(detFailSession);
       await waitMs(20);
       expect(removedDirs).not.toContain("bot_det_fail");
 
       // Trace B1: superseded lifecycle still closing while replacement session runs -> delete waits for BOTH.
       bootBot(mgr, "bot_sup_lc_ok", { launchId: "l_sup_lc_1", msgId: "m_sup_lc_1", text: "old" });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_sup_lc_ok")).toBe(true));
+      await waitLive(mgr, "bot_sup_lc_ok");
       void mgr.stop("bot_sup_lc_ok", { clearAgentConfig: true });
       bootBot(mgr, "bot_sup_lc_ok", {
         runtime: "codex",
@@ -2206,17 +1966,12 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         msgId: "m_sup_lc_2",
         text: "new",
       });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_sup_lc_ok")).toBe(true));
-
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_sup_lc_ok", reason: "deleted" });
-      await waitMs(15);
-      expect(removedDirs).not.toContain("bot_sup_lc_ok");
-      await supOldOk.fire("exit", { reason: "requested", code: 0 });
-      await vi.waitFor(() => expect(removedDirs).toContain("bot_sup_lc_ok"));
+      await waitLive(mgr, "bot_sup_lc_ok");
+      await expectDeleteOnExit(botSync, removedDirs, "bot_sup_lc_ok", supOldOk, true);
 
       // Trace B2: superseded lifecycle cleanup failure propagates and skips dir delete even when new session exits ok.
       bootBot(mgr, "bot_sup_lc_fail", { launchId: "l_sup_f_1", msgId: "m_sup_f_1", text: "old" });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_sup_lc_fail")).toBe(true));
+      await waitLive(mgr, "bot_sup_lc_fail");
       void mgr.stop("bot_sup_lc_fail", { clearAgentConfig: true });
       bootBot(mgr, "bot_sup_lc_fail", {
         runtime: "codex",
@@ -2225,11 +1980,10 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         msgId: "m_sup_f_2",
         text: "new",
       });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_sup_lc_fail")).toBe(true));
-
-      botSync.handleBotFrame({ type: "bot:removed", botId: "bot_sup_lc_fail", reason: "deleted" });
+      await waitLive(mgr, "bot_sup_lc_fail");
+      emitBotRemoved(botSync, "bot_sup_lc_fail", "deleted");
       await waitMs(15);
-      await supOldFail.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(supOldFail);
       await waitMs(20);
       expect(removedDirs).not.toContain("bot_sup_lc_fail");
 
@@ -2258,9 +2012,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       });
       let myBotsFetches = 0;
       vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
-        if (String(input).endsWith("/enroll-agent")) {
-          return new Response(JSON.stringify({ runnerKey: "crk_r6p2" }), { status: 200 });
-        }
+        if (String(input).endsWith("/enroll-agent")) return jsonRes({ runnerKey: "crk_r6p2" });
         myBotsFetches += 1;
         return new Response("down", { status: 503 });
       }));
@@ -2271,7 +2023,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
       emitBotAdded(botSync, "bot_im_live_503", "Live503");
       await botSync.enrollAgent("bot_im_live_503");
       bootBot(mgr, "bot_im_live_503", { launchId: "l_live_503", msgId: "m_live_boot", text: "boot" });
-      await vi.waitFor(() => expect(mgr.hasLiveSession("bot_im_live_503")).toBe(true));
+      await waitLive(mgr, "bot_im_live_503");
       const fetchesBeforeLiveIm = myBotsFetches;
       await expect(deliverIm("bot_im_live_503", "[IM] live during 503")).resolves.toBeUndefined();
       expect(myBotsFetches).toBe(fetchesBeforeLiveIm);
@@ -2281,18 +2033,11 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         emitBotAdded(botSync, id, id, "0002");
         await botSync.enrollAgent(id);
       }
-      expect(
-        await mgr.updateRuntimeConfig(
-          "bot_im_sfs_503",
-          makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
-        ),
-      ).toBe("saved_for_start");
-      expect(
-        await mgr.updateRuntimeConfig(
-          "bot_rec_sfs_503",
-          makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 }),
-        ),
-      ).toBe("saved_for_start");
+      for (const id of ["bot_im_sfs_503", "bot_rec_sfs_503"]) {
+        expect(
+          await mgr.updateRuntimeConfig(id, makeRuntimeConfig({ runtime: "codex", runtimeConfigRevision: 1 })),
+        ).toBe("saved_for_start");
+      }
 
       await expect(deliverIm("bot_im_sfs_503", "[IM] sfs 503")).resolves.toBeUndefined();
       expect(mgr.agentRuntimeConfig("bot_im_sfs_503")?.runtime).toBe("codex");
@@ -2318,12 +2063,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         registerInactiveBotForDelivery(
           mgr,
           "bot_stopping_rev",
-          {
-            ...makeBot("bot_stopping_rev"),
-            runtime: "codex",
-            modelName: "gpt-5",
-            runtimeConfigRevision: 2,
-          },
+          makeCodexBot("bot_stopping_rev", 2),
           "l_stop_rev2",
           "missing",
         ),
@@ -2347,7 +2087,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         registerInactiveBotForDelivery(
           configlessMgr,
           "bot_cfgless",
-          { ...makeBot("bot_cfgless"), runtime: "codex", modelName: "gpt-5", runtimeConfigRevision: 1 },
+          makeCodexBot("bot_cfgless"),
           "l_cfgless",
           "missing",
         ),
@@ -2360,7 +2100,7 @@ describe("daemon-bot-sync offline removal teardown & concurrent WS races", () =>
         }),
       );
 
-      await stoppingSession.fire("exit", { reason: "requested", code: 0 });
+      await fireRequestedExit(stoppingSession);
       await mgr.stopAll();
     }),
   );

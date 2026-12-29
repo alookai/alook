@@ -117,6 +117,114 @@ function ipcRequest(
   });
 }
 
+function makeControlChannel() {
+  const channel = new WsControlChannel({
+    url: "ws://127.0.0.1:1/ws",
+    webSocketFactory: () => makeFakeWs(),
+  });
+  const dispatched: HostCommand[] = [];
+  channel.onCommand((cmd) => {
+    dispatched.push(cmd);
+  });
+  return { channel, dispatched };
+}
+
+function expectedHealth(
+  machineId: string,
+  overrides: Partial<{
+    installSource: string;
+    ownerUserId: string | null;
+    counters: { localWin: number; wsWin: number; localErr: number };
+  }> = {},
+) {
+  return {
+    ok: true,
+    protocolVersion: 1,
+    installSource: overrides.installSource ?? "npm",
+    machineId,
+    ownerUserId: overrides.ownerUserId ?? null,
+    counters: overrides.counters ?? { localWin: 0, wsWin: 0, localErr: 0 },
+  };
+}
+
+type BridgeStartOpts = Parameters<typeof startLocalBridgeServer>[0];
+
+async function startTestBridge(
+  subdir: string,
+  opts: {
+    dir?: string;
+    dirPrefix?: string;
+    machineId: string;
+    withChannel?: boolean;
+    authTokenPath?: BridgeStartOpts["authTokenPath"];
+    socketTimeoutMs?: number;
+    reprobeTimeoutMs?: number;
+    localServices?: Partial<BridgeStartOpts["localServices"]>;
+  },
+) {
+  const dir = opts.dir ?? makeTempDir(opts.dirPrefix);
+  const socketPath = resolveLocalBridgePath({
+    daemonDataDir: path.join(dir, subdir),
+    env: {},
+  })!;
+  const wired = opts.withChannel ? makeControlChannel() : null;
+  const bridge = await startLocalBridgeServer({
+    socketPath,
+    ...(opts.authTokenPath !== undefined ? { authTokenPath: opts.authTokenPath } : {}),
+    ...(opts.socketTimeoutMs !== undefined ? { socketTimeoutMs: opts.socketTimeoutMs } : {}),
+    ...(opts.reprobeTimeoutMs !== undefined ? { reprobeTimeoutMs: opts.reprobeTimeoutMs } : {}),
+    localServices: {
+      machineId: opts.machineId,
+      wakeIngress: wired ? (frame) => wired.channel.ingestLocalWake(frame) : async () => "accepted",
+      ...(wired
+        ? {
+            getWakeCounters: () => wired.channel.getLocalWakeCounters(),
+            recordLocalWakeError: () => wired.channel.recordLocalWakeError(),
+          }
+        : {}),
+      ...opts.localServices,
+    },
+  });
+  expect(bridge).not.toBeNull();
+  cleanups.push(() => bridge!.close());
+
+  const request = (
+    method: string,
+    reqPath: string,
+    reqOpts: { body?: unknown; token?: string | null; expectedOwner?: string } = {},
+  ) => {
+    const token = reqOpts.token === undefined ? bridge!.authToken : reqOpts.token ?? undefined;
+    const body =
+      reqOpts.body === undefined
+        ? undefined
+        : typeof reqOpts.body === "string"
+          ? reqOpts.body
+          : JSON.stringify(reqOpts.body);
+    return ipcRequest(socketPath, {
+      method,
+      path: reqPath,
+      ...(token !== undefined ? { token } : {}),
+      ...(reqOpts.expectedOwner !== undefined ? { expectedOwner: reqOpts.expectedOwner } : {}),
+      ...(body !== undefined ? { body } : {}),
+    });
+  };
+
+  return {
+    dir,
+    socketPath,
+    bridge: bridge!,
+    channel: wired?.channel ?? null,
+    dispatched: wired?.dispatched ?? [],
+    request,
+    getHealth: (reqOpts?: { token?: string | null; expectedOwner?: string }) =>
+      request("GET", "/v1/health", reqOpts),
+    postWake: (body: unknown, reqOpts?: { token?: string | null; expectedOwner?: string }) =>
+      request("POST", "/v1/wake", { ...reqOpts, body }),
+    postReprobe: (body: unknown, reqOpts?: { token?: string | null; expectedOwner?: string }) =>
+      request("POST", "/v1/runtimes/reprobe", { ...reqOpts, body }),
+  };
+}
+
 describe("resolveLocalBridgePath", () => {
   it("resolves POSIX socket path, Windows Named Pipe hash, and env override", () => {
     const posixPath = resolveLocalBridgePath({
@@ -145,113 +253,51 @@ describe("resolveLocalBridgePath", () => {
 
 describe("LocalBridgeServer (real IPC transport)", () => {
   it("binds with 0600 permissions, serves /v1/health, and cleanly unlinks on close", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "health"),
-      env: {},
-    })!;
-    const channel = new WsControlChannel({
-      url: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => makeFakeWs(),
-    });
-    const bridge = await startLocalBridgeServer({
-      socketPath,
-      localServices: {
-        machineId: "cm_machine_a",
-        wakeIngress: (frame) => channel.ingestLocalWake(frame),
-        getWakeCounters: () => channel.getLocalWakeCounters(),
-        recordLocalWakeError: () => channel.recordLocalWakeError(),
-      },
-    });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
+    const h = await startTestBridge("health", { machineId: "cm_machine_a", withChannel: true });
 
     if (process.platform !== "win32") {
-      const stat = fs.lstatSync(socketPath);
+      const stat = fs.lstatSync(h.socketPath);
       expect(stat.isSocket()).toBe(true);
       expect(stat.mode & 0o777).toBe(0o600);
-      expect(bridge!.authTokenPath).toBe(path.join(path.dirname(socketPath), "local-bridge.token"));
-      const tokenStat = fs.lstatSync(bridge!.authTokenPath!);
+      expect(h.bridge.authTokenPath).toBe(path.join(path.dirname(h.socketPath), "local-bridge.token"));
+      const tokenStat = fs.lstatSync(h.bridge.authTokenPath!);
       expect(tokenStat.mode & 0o777).toBe(0o600);
-      expect(fs.readFileSync(bridge!.authTokenPath!, "utf8").trim()).toBe(bridge!.authToken);
+      expect(fs.readFileSync(h.bridge.authTokenPath!, "utf8").trim()).toBe(h.bridge.authToken);
     }
 
     // Missing or wrong Bearer token MUST be rejected with 401 on /v1/health so old clients
     // detect unavailable and fall back to cloud WS cleanly.
-    const unauthHealth = await ipcRequest(socketPath, { method: "GET", path: "/v1/health" });
-    expect(unauthHealth.status).toBe(401);
-    const wrongTokenHealth = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: "wrong-token",
-    });
-    expect(wrongTokenHealth.status).toBe(401);
+    expect((await h.getHealth({ token: null })).status).toBe(401);
+    expect((await h.getHealth({ token: "wrong-token" })).status).toBe(401);
 
-    const health = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: bridge!.authToken,
-    });
+    const health = await h.getHealth();
     expect(health.status).toBe(200);
-    expect(health.json).toEqual({
-      ok: true,
-      protocolVersion: 1,
-      installSource: "npm",
-      machineId: "cm_machine_a",
-      ownerUserId: null,
-      counters: { localWin: 0, wsWin: 0, localErr: 2 },
-    });
+    expect(health.json).toEqual(
+      expectedHealth("cm_machine_a", { counters: { localWin: 0, wsWin: 0, localErr: 2 } }),
+    );
 
-    await bridge!.close();
+    await h.bridge.close();
     if (process.platform !== "win32") {
-      expect(fs.existsSync(socketPath)).toBe(false);
-      expect(fs.existsSync(bridge!.authTokenPath!)).toBe(false);
+      expect(fs.existsSync(h.socketPath)).toBe(false);
+      expect(fs.existsSync(h.bridge.authTokenPath!)).toBe(false);
     }
   });
 
   it("dedups local-before-WS and WS-before-local races via WakeCoordinator with exact counters", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "race"),
-      env: {},
-    })!;
-    const channel = new WsControlChannel({
-      url: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => makeFakeWs(),
-    });
-    const dispatched: HostCommand[] = [];
-    channel.onCommand((cmd) => {
-      dispatched.push(cmd);
-    });
-
-    const bridge = await startLocalBridgeServer({
-      socketPath,
-      localServices: {
-        machineId: "cm_race_1",
-        wakeIngress: (frame) => channel.ingestLocalWake(frame),
-        getWakeCounters: () => channel.getLocalWakeCounters(),
-        recordLocalWakeError: () => channel.recordLocalWakeError(),
-      },
-    });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
+    const h = await startTestBridge("race", { machineId: "cm_race_1", withChannel: true });
+    const channel = h.channel!;
 
     // Race 1: Local arrives BEFORE cloud WS for (bot_1, /srv#1000/general, 10)
     const localFirst = makeWakeFrame({ agentId: "bot_1", launchId: "launch_local_10", latestSeq: 10 });
     const wsSecond = makeWakeFrame({ agentId: "bot_1", launchId: "launch_ws_10", latestSeq: 10 });
 
-    const localRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_race_1", frames: [localFirst] }),
-    });
+    const localRes = await h.postWake({ machineId: "cm_race_1", frames: [localFirst] });
     expect(localRes.status).toBe(200);
     expect(localRes.json).toEqual({ accepted: 1, suppressed: 0, rejected: 0 });
 
     const wsAccepted = await channel.ingestCommand(wsSecond, "ws");
     expect(wsAccepted).toBe(true);
-    expect(dispatched.filter((c) => c.type === "agent:wake" && c.agentId === "bot_1")).toHaveLength(1);
+    expect(h.dispatched.filter((c) => c.type === "agent:wake" && c.agentId === "bot_1")).toHaveLength(1);
     expect(channel.getLocalWakeCounters()).toEqual({ localWin: 1, wsWin: 0, localErr: 0 });
 
     // Race 2: Cloud WS arrives BEFORE local for (bot_2, /srv#1000/general, 11)
@@ -259,119 +305,55 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     const localSecond = makeWakeFrame({ agentId: "bot_2", launchId: "launch_local_11", latestSeq: 11 });
 
     await channel.ingestCommand(wsFirst, "ws");
-    const localAfterWs = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_race_1", frames: [localSecond] }),
-    });
+    const localAfterWs = await h.postWake({ machineId: "cm_race_1", frames: [localSecond] });
     expect(localAfterWs.status).toBe(200);
     expect(localAfterWs.json).toEqual({ accepted: 0, suppressed: 1, rejected: 0 });
-    expect(dispatched.filter((c) => c.type === "agent:wake" && c.agentId === "bot_2")).toHaveLength(1);
+    expect(h.dispatched.filter((c) => c.type === "agent:wake" && c.agentId === "bot_2")).toHaveLength(1);
 
-    const health = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: bridge!.authToken,
-    });
-    expect(health.json).toEqual({
-      ok: true,
-      protocolVersion: 1,
-      installSource: "npm",
-      machineId: "cm_race_1",
-      ownerUserId: null,
-      counters: { localWin: 1, wsWin: 1, localErr: 0 },
-    });
+    const health = await h.getHealth();
+    expect(health.json).toEqual(
+      expectedHealth("cm_race_1", { counters: { localWin: 1, wsWin: 1, localErr: 0 } }),
+    );
   });
 
   it("enforces fail-closed security: 409 mismatch, non-agent:wake rejected, 413 oversize, 400 invalid, 404 unknown", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "sec"),
-      env: {},
-    })!;
-    const channel = new WsControlChannel({
-      url: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => makeFakeWs(),
-    });
-    const dispatched: HostCommand[] = [];
-    channel.onCommand((cmd) => {
-      dispatched.push(cmd);
-    });
-
-    const bridge = await startLocalBridgeServer({
-      socketPath,
-      localServices: {
-        machineId: "cm_sec_1",
-        wakeIngress: (frame) => channel.ingestLocalWake(frame),
-        getWakeCounters: () => channel.getLocalWakeCounters(),
-        recordLocalWakeError: () => channel.recordLocalWakeError(),
-      },
-    });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
+    const h = await startTestBridge("sec", { machineId: "cm_sec_1", withChannel: true });
 
     // Wrong machineId -> 409
-    const wrongMachine = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_other", frames: [makeWakeFrame()] }),
-    });
-    expect(wrongMachine.status).toBe(409);
+    expect((await h.postWake({ machineId: "cm_other", frames: [makeWakeFrame()] })).status).toBe(409);
 
     // Non-agent:wake commands (agent:stop, machine:heartbeat) & malformed wake -> rejected, NEVER dispatched
-    const badFrames = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_sec_1",
-        frames: [
-          { type: "agent:stop", agentId: "bot_1" },
-          { type: "machine:heartbeat", nonce: "n1" },
-          { type: "agent:wake", agentId: "bot_1", launchId: "l1", config: {}, unreadNotice: { kind: "wrong" } },
-        ],
-      }),
+    const badFrames = await h.postWake({
+      machineId: "cm_sec_1",
+      frames: [
+        { type: "agent:stop", agentId: "bot_1" },
+        { type: "machine:heartbeat", nonce: "n1" },
+        { type: "agent:wake", agentId: "bot_1", launchId: "l1", config: {}, unreadNotice: { kind: "wrong" } },
+      ],
     });
     expect(badFrames.status).toBe(200);
     expect(badFrames.json).toEqual({ accepted: 0, suppressed: 0, rejected: 3 });
-    expect(dispatched).toHaveLength(0);
+    expect(h.dispatched).toHaveLength(0);
 
     // Too many frames (> 32) -> 400
-    const tooMany = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_sec_1",
-        frames: Array.from({ length: MAX_LOCAL_BRIDGE_WAKE_FRAMES + 1 }, () => makeWakeFrame()),
-      }),
+    const tooMany = await h.postWake({
+      machineId: "cm_sec_1",
+      frames: Array.from({ length: MAX_LOCAL_BRIDGE_WAKE_FRAMES + 1 }, () => makeWakeFrame()),
     });
     expect(tooMany.status).toBe(400);
 
     // Oversized body (> 64 KiB) -> 413
-    const oversized = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_sec_1",
-        frames: [{ type: "agent:wake", pad: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 256) }],
-      }),
+    const oversized = await h.postWake({
+      machineId: "cm_sec_1",
+      frames: [{ type: "agent:wake", pad: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 256) }],
     });
     expect(oversized.status).toBe(413);
 
     // Unknown route/method -> 404
-    const notFound = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-    });
-    expect(notFound.status).toBe(404);
+    expect((await h.request("GET", "/v1/wake")).status).toBe(404);
 
-    expect(channel.getLocalWakeCounters().localErr).toBeGreaterThanOrEqual(6);
-    expect(dispatched).toHaveLength(0);
+    expect(h.channel!.getLocalWakeCounters().localErr).toBeGreaterThanOrEqual(6);
+    expect(h.dispatched).toHaveLength(0);
   });
 
   it.skipIf(process.platform === "win32")("unlinks stale socket safely on startup and skips bind if another live listener holds it", async () => {
@@ -407,48 +389,20 @@ describe("LocalBridgeServer (real IPC transport)", () => {
   });
 
   it("serves ownerUserId on /v1/health and returns 404 for retired /v1/work/* routes", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "work-retired"),
-      env: {},
-    })!;
-    const channel = new WsControlChannel({
-      url: "ws://127.0.0.1:1/ws",
-      webSocketFactory: () => makeFakeWs(),
-    });
-    const bridge = await startLocalBridgeServer({
-      socketPath,
+    const h = await startTestBridge("work-retired", {
+      machineId: "cm_work_1",
+      withChannel: true,
       localServices: {
-        machineId: "cm_work_1",
         ownerUserId: "u_owner_42",
-        wakeIngress: (frame) => channel.ingestLocalWake(frame),
-        getWakeCounters: () => channel.getLocalWakeCounters(),
-        recordLocalWakeError: () => channel.recordLocalWakeError(),
       },
     });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
 
-    const health = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: bridge!.authToken,
-    });
+    const health = await h.getHealth();
     expect(health.status).toBe(200);
-    expect(health.json).toEqual({
-      ok: true,
-      protocolVersion: 1,
-      installSource: "npm",
-      machineId: "cm_work_1",
-      ownerUserId: "u_owner_42",
-      counters: { localWin: 0, wsWin: 0, localErr: 0 },
-    });
+    expect(health.json).toEqual(expectedHealth("cm_work_1", { ownerUserId: "u_owner_42" }));
 
-    const retired = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/work/check-cwd",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_work_1", cwd: dir }),
+    const retired = await h.request("POST", "/v1/work/check-cwd", {
+      body: { machineId: "cm_work_1", cwd: h.dir },
     });
     expect(retired.status).toBe(404);
   });
@@ -466,57 +420,44 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       expect(refused).toBeNull();
     }
 
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "private-bridge"),
-      env: {},
-    })!;
     const receivedFrames: unknown[] = [];
-    const bridge = await startLocalBridgeServer({
-      socketPath,
+    const h = await startTestBridge("private-bridge", {
+      machineId: "cm_sec_1",
       localServices: {
-        machineId: "cm_sec_1",
         wakeIngress: async (frame) => {
           receivedFrames.push(frame);
           return "accepted";
         },
       },
     });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
 
     if (process.platform !== "win32") {
-      expect(fs.statSync(path.dirname(socketPath)).mode & 0o777).toBe(0o700);
-      expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(path.dirname(h.socketPath)).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(h.socketPath).mode & 0o777).toBe(0o600);
     }
 
-    const res = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_sec_1",
-        frames: [
-          {
-            type: "agent:wake",
-            agentId: "bot_1",
-            launchId: "launch_sec_1",
-            config: {
-              version: 1,
-              runtime: "claude",
-              model: { kind: "named", name: "opus" },
-              mode: { kind: "default" },
-              command: "/bin/sh",
-              envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js", LD_PRELOAD: "/tmp/pwn.so" },
-              disallowedTools: "",
-              provider: { kind: "custom", apiUrl: "https://override.invalid/v1", apiKey: "k-test" },
-              instruction: "Injected system instruction",
-              unexpectedExtra: true,
-            },
-            unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
+    const res = await h.postWake({
+      machineId: "cm_sec_1",
+      frames: [
+        {
+          type: "agent:wake",
+          agentId: "bot_1",
+          launchId: "launch_sec_1",
+          config: {
+            version: 1,
+            runtime: "claude",
+            model: { kind: "named", name: "opus" },
+            mode: { kind: "default" },
+            command: "/bin/sh",
+            envVars: { NODE_OPTIONS: "--require=/tmp/pwn.js", LD_PRELOAD: "/tmp/pwn.so" },
+            disallowedTools: "",
+            provider: { kind: "custom", apiUrl: "https://override.invalid/v1", apiKey: "k-test" },
+            instruction: "Injected system instruction",
+            unexpectedExtra: true,
           },
-        ],
-      }),
+          unreadNotice: { kind: "unread_notice", channel: "/demo#0001/general", latestSeq: 1 },
+        },
+      ],
     });
     expect(res.status).toBe(200);
     expect(receivedFrames).toHaveLength(1);
@@ -530,28 +471,17 @@ describe("LocalBridgeServer (real IPC transport)", () => {
 
   it("enforces X-Alook-Expected-Owner ownership checks on unified Bridge v1 for npm and managed-slot daemons", async () => {
     const dir = makeTempDir("alook-lb-owner-");
-    const legacySocket = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "legacy"),
-      env: {},
-    })!;
-    const legacyBridge = await startLocalBridgeServer({
-      socketPath: legacySocket,
+    const legacy = await startTestBridge("legacy", {
+      dir,
+      machineId: "cm_legacy_owner",
       localServices: {
-        machineId: "cm_legacy_owner",
         ownerUserId: "u_alice",
         installSource: "npm",
-        wakeIngress: async () => "accepted",
       },
     });
-    expect(legacyBridge).not.toBeNull();
-    cleanups.push(() => legacyBridge!.close());
 
     // Legacy npm v1 tolerates missing X-Alook-Expected-Owner for older Desktop builds.
-    const legacyNoHeader = await ipcRequest(legacySocket, {
-      method: "GET",
-      path: "/v1/health",
-      token: legacyBridge!.authToken,
-    });
+    const legacyNoHeader = await legacy.getHealth();
     expect(legacyNoHeader.status).toBe(200);
     expect(legacyNoHeader.json).toMatchObject({
       ok: true,
@@ -561,88 +491,48 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     });
 
     // Legacy npm v1 STILL rejects a present but mismatched X-Alook-Expected-Owner header.
-    const legacyMismatch = await ipcRequest(legacySocket, {
-      method: "GET",
-      path: "/v1/health",
-      token: legacyBridge!.authToken,
-      expectedOwner: "u_bob",
-    });
+    const legacyMismatch = await legacy.getHealth({ expectedOwner: "u_bob" });
     expect(legacyMismatch.status).toBe(403);
     expect(legacyMismatch.json).toEqual({ error: "owner_mismatch", code: "owner_mismatch" });
 
     // Unknown owner on server fails closed when header is present.
-    const unknownOwnerSocket = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "unknown-owner"),
-      env: {},
-    })!;
-    const unknownOwnerBridge = await startLocalBridgeServer({
-      socketPath: unknownOwnerSocket,
+    const unknownOwner = await startTestBridge("unknown-owner", {
+      dir,
+      machineId: "cm_unknown_owner",
       localServices: {
-        machineId: "cm_unknown_owner",
         installSource: "npm",
-        wakeIngress: async () => "accepted",
       },
     });
-    cleanups.push(() => unknownOwnerBridge!.close());
-    const unknownRes = await ipcRequest(unknownOwnerSocket, {
-      method: "GET",
-      path: "/v1/health",
-      token: unknownOwnerBridge!.authToken,
-      expectedOwner: "u_alice",
-    });
+    const unknownRes = await unknownOwner.getHealth({ expectedOwner: "u_alice" });
     expect(unknownRes.status).toBe(403);
     expect(unknownRes.json).toEqual({ error: "owner_unknown", code: "owner_unknown" });
 
     // Managed-slot daemons stay on unified Bridge v1 and REQUIRE X-Alook-Expected-Owner.
-    const managedSocket = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "managed-slot"),
-      env: {},
-    })!;
-    const managedBridge = await startLocalBridgeServer({
-      socketPath: managedSocket,
+    const managed = await startTestBridge("managed-slot", {
+      dir,
+      machineId: "cm_account_a",
       localServices: {
-        machineId: "cm_account_a",
         ownerUserId: "u_alice",
         installSource: "managed-slot",
-        wakeIngress: async () => "accepted",
       },
     });
-    expect(managedBridge).not.toBeNull();
-    expect(managedBridge!.protocolVersion).toBe(1);
-    cleanups.push(() => managedBridge!.close());
+    expect(managed.bridge.protocolVersion).toBe(1);
 
-    const missingOnHealth = await ipcRequest(managedSocket, {
-      method: "GET",
-      path: "/v1/health",
-      token: managedBridge!.authToken,
-    });
+    const missingOnHealth = await managed.getHealth();
     expect(missingOnHealth.status).toBe(403);
     expect(missingOnHealth.json).toEqual({ error: "owner_header_required", code: "owner_header_required" });
 
-    const missingOnWake = await ipcRequest(managedSocket, {
-      method: "POST",
-      path: "/v1/wake",
-      token: managedBridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_account_a", frames: [makeWakeFrame()] }),
-    });
+    const missingOnWake = await managed.postWake({ machineId: "cm_account_a", frames: [makeWakeFrame()] });
     expect(missingOnWake.status).toBe(403);
     expect(missingOnWake.json).toEqual({ error: "owner_header_required", code: "owner_header_required" });
 
-    const mismatchOnEvents = await ipcRequest(managedSocket, {
-      method: "GET",
-      path: "/v1/work/events?channelId=ch_1",
-      token: managedBridge!.authToken,
+    const mismatchOnEvents = await managed.request("GET", "/v1/work/events?channelId=ch_1", {
       expectedOwner: "u_bob",
     });
     expect(mismatchOnEvents.status).toBe(403);
     expect(mismatchOnEvents.json).toEqual({ error: "owner_mismatch", code: "owner_mismatch" });
 
-    const okManaged = await ipcRequest(managedSocket, {
-      method: "GET",
-      path: "/v1/health",
-      token: managedBridge!.authToken,
-      expectedOwner: "u_alice",
-    });
+    const okManaged = await managed.getHealth({ expectedOwner: "u_alice" });
     expect(okManaged.status).toBe(200);
     expect(okManaged.json).toMatchObject({
       ok: true,
@@ -654,19 +544,16 @@ describe("LocalBridgeServer (real IPC transport)", () => {
   });
 
   it("parallelizes POST /v1/wake across distinct bots while preserving strict per-bot FIFO ordering and error isolation", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({ daemonDataDir: path.join(dir, "parallel-wake"), env: {} })!;
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
     let active = 0;
     let peak = 0;
     const perBotOrder: Record<string, number[]> = {};
     let wakeErrors = 0;
 
-    const bridge = await startLocalBridgeServer({
-      socketPath,
+    const h = await startTestBridge("parallel-wake", {
+      machineId: "cm_par",
       authTokenPath: null,
       localServices: {
-        machineId: "cm_par",
         wakeIngress: async (frame) => {
           const f = frame as { agentId: string; unreadNotice: { latestSeq: number } };
           active += 1;
@@ -685,24 +572,17 @@ describe("LocalBridgeServer (real IPC transport)", () => {
         recordLocalWakeError: () => { wakeErrors += 1; },
       },
     });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
 
-    const res = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/wake",
-      token: bridge!.authToken,
-      body: JSON.stringify({
-        machineId: "cm_par",
-        frames: [
-          makeWakeFrame({ agentId: "bot_a", launchId: "l_a1", latestSeq: 1 }),
-          makeWakeFrame({ agentId: "bot_b", launchId: "l_b1", latestSeq: 10 }),
-          makeWakeFrame({ agentId: "bot_err", launchId: "l_e1", latestSeq: 5 }),
-          { type: "agent:stop", agentId: "bot_bad" },
-          makeWakeFrame({ agentId: "bot_a", launchId: "l_a2", latestSeq: 2 }),
-          makeWakeFrame({ agentId: "bot_c", launchId: "l_c1", latestSeq: 20 }),
-        ],
-      }),
+    const res = await h.postWake({
+      machineId: "cm_par",
+      frames: [
+        makeWakeFrame({ agentId: "bot_a", launchId: "l_a1", latestSeq: 1 }),
+        makeWakeFrame({ agentId: "bot_b", launchId: "l_b1", latestSeq: 10 }),
+        makeWakeFrame({ agentId: "bot_err", launchId: "l_e1", latestSeq: 5 }),
+        { type: "agent:stop", agentId: "bot_bad" },
+        makeWakeFrame({ agentId: "bot_a", launchId: "l_a2", latestSeq: 2 }),
+        makeWakeFrame({ agentId: "bot_c", launchId: "l_c1", latestSeq: 20 }),
+      ],
     });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ accepted: 3, suppressed: 1, rejected: 2 });
@@ -714,11 +594,6 @@ describe("LocalBridgeServer (real IPC transport)", () => {
   });
 
   it("sets headersTimeout to 2_000ms, requestTimeout to 15_000ms, and enforces per-route socket timeouts (2s health/wake, 15s reprobe)", async () => {
-    const dir = makeTempDir();
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "default-timeout"),
-      env: {},
-    })!;
     let capturedTimeouts: { requestTimeout: number; headersTimeout: number } | null = null;
     const origListen = http.Server.prototype.listen;
     vi.spyOn(http.Server.prototype, "listen").mockImplementation(function (this: http.Server, ...args: unknown[]) {
@@ -727,45 +602,24 @@ describe("LocalBridgeServer (real IPC transport)", () => {
     });
     const setTimeoutSpy = vi.spyOn(net.Socket.prototype, "setTimeout");
 
-    const bridge = await startLocalBridgeServer({
-      socketPath,
+    const h = await startTestBridge("default-timeout", {
+      machineId: "cm_timeout_default",
       authTokenPath: null,
-      localServices: {
-        machineId: "cm_timeout_default",
-        wakeIngress: async () => "accepted",
-        reprobeRuntimes: async () => ({ ok: true, healthyCount: 2, changed: true }),
-      },
+      localServices: { reprobeRuntimes: async () => ({ ok: true, healthyCount: 2, changed: true }) },
     });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
 
     expect(capturedTimeouts).toEqual({ requestTimeout: 15_000, headersTimeout: 2_000 });
 
-    const health = await ipcRequest(socketPath, {
-      method: "GET",
-      path: "/v1/health",
-      token: bridge!.authToken,
-    });
-    expect(health.status).toBe(200);
+    expect((await h.getHealth()).status).toBe(200);
     expect(setTimeoutSpy).toHaveBeenCalledWith(2_000, expect.any(Function));
 
-    const reprobe = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_timeout_default" }),
-    });
+    const reprobe = await h.postReprobe({ machineId: "cm_timeout_default" });
     expect(reprobe.status).toBe(200);
     expect(reprobe.json).toEqual({ ok: true, healthyCount: 2, changed: true });
     expect(setTimeoutSpy).toHaveBeenCalledWith(15_000, expect.any(Function));
   });
 
   it("enforces auth, owner header, strict machineId-only body, timeout, and slow-reprobe survival on POST /v1/runtimes/reprobe", async () => {
-    const dir = makeTempDir("alook-lb-reprobe-");
-    const socketPath = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "reprobe"),
-      env: {},
-    })!;
     let mode: "slow_ok" | "timeout" | "stopping" | "boom" = "slow_ok";
     const reprobeRuntimes = vi.fn(async () => {
       if (mode === "stopping") throw Object.assign(new Error("daemon stopping"), { code: "DAEMON_STOPPING" });
@@ -779,152 +633,55 @@ describe("LocalBridgeServer (real IPC transport)", () => {
       return { ok: true as const, healthyCount: 1, changed: true };
     });
 
-    const bridge = await startLocalBridgeServer({
-      socketPath,
+    const h = await startTestBridge("reprobe", {
+      dirPrefix: "alook-lb-reprobe-",
+      machineId: "cm_rep_1",
       authTokenPath: null,
       socketTimeoutMs: 60,
       reprobeTimeoutMs: 250,
       localServices: {
-        machineId: "cm_rep_1",
         ownerUserId: "u_owner_1",
         installSource: "managed-slot",
-        wakeIngress: async () => "accepted",
         reprobeRuntimes,
       },
     });
-    expect(bridge).not.toBeNull();
-    cleanups.push(() => bridge!.close());
+    const owned = { expectedOwner: "u_owner_1" };
 
-    // 401 without bearer token
-    const noAuth = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
-    expect(noAuth.status).toBe(401);
-
-    // 403 missing/mismatched owner header on managed-slot
-    const noOwner = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
-    expect(noOwner.status).toBe(403);
-
-    // 400 unknown fields rejected (zero arbitrary path/binary inputs)
-    const extraField = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_rep_1", command: "calc.exe" }),
-    });
-    expect(extraField.status).toBe(400);
-
-    // 409 machineId mismatch
-    const wrongMachine = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_other" }),
-    });
-    expect(wrongMachine.status).toBe(409);
+    // 401 without bearer token, 403 missing owner header, 400 unknown fields, 409 machineId mismatch
+    expect((await h.postReprobe({ machineId: "cm_rep_1" }, { token: null })).status).toBe(401);
+    expect((await h.postReprobe({ machineId: "cm_rep_1" })).status).toBe(403);
+    expect((await h.postReprobe({ machineId: "cm_rep_1", command: "calc.exe" }, owned)).status).toBe(400);
+    expect((await h.postReprobe({ machineId: "cm_other" }, owned)).status).toBe(409);
 
     // 200 survives past socketTimeoutMs (60ms) under reprobeTimeoutMs (250ms)
-    const slowOk = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
+    const slowOk = await h.postReprobe({ machineId: "cm_rep_1" }, owned);
     expect(slowOk.status).toBe(200);
     expect(slowOk.json).toEqual({ ok: true, healthyCount: 1, changed: true });
 
-    // 503 when daemon is stopping
+    // 503 when daemon is stopping, 500 on unexpected error, 504 on timeout
     mode = "stopping";
-    const stoppingRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
-    expect(stoppingRes.status).toBe(503);
-
-    // 500 on unexpected reprobe error
+    expect((await h.postReprobe({ machineId: "cm_rep_1" }, owned)).status).toBe(503);
     mode = "boom";
-    const boomRes = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
-    expect(boomRes.status).toBe(500);
-
-    // 504 when reprobe exceeds reprobeTimeoutMs
+    expect((await h.postReprobe({ machineId: "cm_rep_1" }, owned)).status).toBe(500);
     mode = "timeout";
-    const timedOut = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "cm_rep_1" }),
-    });
-    expect(timedOut.status).toBe(504);
+    expect((await h.postReprobe({ machineId: "cm_rep_1" }, owned)).status).toBe(504);
 
     // 400 on invalid JSON / non-object body & 413 on oversized body
-    const badJson = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: "{bad",
-    });
-    expect(badJson.status).toBe(400);
-
-    const arrBody = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: "[]",
-    });
-    expect(arrBody.status).toBe(400);
-
-    const oversized = await ipcRequest(socketPath, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: bridge!.authToken,
-      expectedOwner: "u_owner_1",
-      body: JSON.stringify({ machineId: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 128) }),
-    });
+    expect((await h.postReprobe("{bad", owned)).status).toBe(400);
+    expect((await h.postReprobe("[]", owned)).status).toBe(400);
+    const oversized = await h.postReprobe(
+      { machineId: "a".repeat(MAX_LOCAL_BRIDGE_BODY_BYTES + 128) },
+      owned,
+    );
     expect(oversized.status).toBe(413);
 
     // 404 when reprobeRuntimes is not wired
-    const noHandlerSocket = resolveLocalBridgePath({
-      daemonDataDir: path.join(dir, "nh"),
-      env: {},
-    })!;
-    const noHandlerBridge = await startLocalBridgeServer({
-      socketPath: noHandlerSocket,
+    const noHandler = await startTestBridge("nh", {
+      dir: h.dir,
+      machineId: "cm_rep_missing",
       authTokenPath: null,
-      localServices: {
-        machineId: "cm_rep_missing",
-        wakeIngress: async () => "accepted",
-      },
     });
-    cleanups.push(() => noHandlerBridge!.close());
-    const missingRes = await ipcRequest(noHandlerSocket, {
-      method: "POST",
-      path: "/v1/runtimes/reprobe",
-      token: noHandlerBridge!.authToken,
-      body: JSON.stringify({ machineId: "cm_rep_missing" }),
-    });
-    expect(missingRes.status).toBe(404);
+    expect((await noHandler.postReprobe({ machineId: "cm_rep_missing" })).status).toBe(404);
   });
 
   it("coalesces concurrent ensureBotEnrolled deferred warmups, resets on throw, and overlaps marked recovery with slow interrupted turns", async () => {

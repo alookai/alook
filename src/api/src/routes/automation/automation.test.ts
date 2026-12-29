@@ -93,15 +93,63 @@ import { app } from "../../app"
 
 const SECRET = "automation-routes-secret"
 const ACCESS_CODE = "aac_" + "b".repeat(64)
+const AUTO_BASE = "https://alook.ai/api/community/automation"
+const CONTRACT_HEADER = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
 
 const HUMAN_HEADERS = {
   Cookie: makeSignedSessionCookie(SECRET, "tok_auto"),
-  [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+  ...CONTRACT_HEADER,
 }
 
-const AUTO_HEADERS = {
-  Authorization: `Bearer ${ACCESS_CODE}`,
-  "Content-Type": "application/json",
+const DEMO_SERVER = { id: "s1", name: "demo", discriminator: "0001" }
+const OWNER_MEMBER = {
+  id: "mem_owner",
+  userId: "u_owner",
+  userName: "Owner",
+  userDiscriminator: "0001",
+  userImage: null,
+  userAvatarVersion: 0,
+  joinedAt: "2026-01-01T00:00:00.000Z",
+}
+const TEXT_CHANNEL = {
+  id: "ch_1",
+  serverId: "s1",
+  parentChannelId: null,
+  type: "text",
+  archived: false,
+  postingPolicy: "everyone",
+  botDefaultPermission: "write",
+}
+
+function autoReq(
+  path: string,
+  env: ApiEnv,
+  opts: {
+    method?: string
+    auth?: "human" | "bearer" | "none"
+    headers?: Record<string, string>
+    json?: unknown
+    rawBody?: string
+  } = {},
+) {
+  const headers: Record<string, string> = {}
+  if (opts.auth === "human") Object.assign(headers, HUMAN_HEADERS)
+  else if (opts.auth !== "none") headers.Authorization = `Bearer ${ACCESS_CODE}`
+  if (opts.json !== undefined) headers["Content-Type"] = "application/json"
+  Object.assign(headers, opts.headers)
+  return app.request(
+    `${AUTO_BASE}${path}`,
+    {
+      method: opts.method ?? "GET",
+      headers,
+      ...(opts.rawBody !== undefined
+        ? { body: opts.rawBody }
+        : opts.json !== undefined
+          ? { body: JSON.stringify(opts.json) }
+          : {}),
+    },
+    env,
+  )
 }
 
 function makeEnv(wsFetch?: ReturnType<typeof vi.fn>): ApiEnv {
@@ -172,64 +220,36 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     q.automation.updateAccessCode.mockResolvedValueOnce({ ...code, name: "Renamed" })
     q.automation.deleteAccessCode.mockResolvedValueOnce(true)
 
-    const bearerCreate = await app.request(
-      "https://alook.ai/api/community/automation/access-codes",
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${ACCESS_CODE}` },
-        body: "{bad-json",
-      },
-      env,
-    )
+    const bearerCreate = await autoReq("/access-codes", env, { method: "POST", rawBody: "{bad-json" })
     expect(bearerCreate.status).toBe(401)
     expect(q.automation.createAccessCode).not.toHaveBeenCalled()
 
-    const listRes = await app.request(
-      "https://alook.ai/api/community/automation/access-codes",
-      { headers: HUMAN_HEADERS },
-      env,
-    )
+    const listRes = await autoReq("/access-codes", env, { auth: "human" })
     expect(listRes.status).toBe(200)
     await expect(listRes.json()).resolves.toEqual({ accessCodes: [code] })
 
-    const createRes = await app.request(
-      "https://alook.ai/api/community/automation/access-codes",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "CLI", permissions: code.permissions }),
-      },
-      env,
-    )
+    const createRes = await autoReq("/access-codes", env, {
+      method: "POST",
+      auth: "human",
+      json: { name: "CLI", permissions: code.permissions },
+    })
     expect(createRes.status).toBe(201)
     const created = (await createRes.json()) as { secret: string }
     expect(created.secret).toMatch(/^aac_[a-f0-9]{64}$/)
 
-    const patchRes = await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      {
-        method: "PATCH",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Renamed", expiresIn: "7d" }),
-      },
-      env,
-    )
+    const patchRes = await autoReq("/access-codes/code_1", env, {
+      method: "PATCH",
+      auth: "human",
+      json: { name: "Renamed", expiresIn: "7d" },
+    })
     expect(patchRes.status).toBe(200)
 
-    const delRes = await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      { method: "DELETE", headers: HUMAN_HEADERS },
-      env,
-    )
+    const delRes = await autoReq("/access-codes/code_1", env, { method: "DELETE", auth: "human" })
     expect(delRes.status).toBe(200)
     await expect(delRes.json()).resolves.toEqual({ deleted: true })
 
     q.automation.expireAccessCode.mockResolvedValueOnce({ id: "code_1", ownerId: "u_owner" })
-    const expireRes = await app.request(
-      "https://alook.ai/api/community/automation/expire",
-      { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-      env,
-    )
+    const expireRes = await autoReq("/expire", env, { method: "POST" })
     expect(expireRes.status).toBe(200)
     await expect(expireRes.json()).resolves.toEqual({ expired: true })
   })
@@ -247,33 +267,21 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     q.automation.expireAccessCode.mockResolvedValueOnce({ id: "code_1", ownerId: "u_owner" })
 
     expect(
-      (await app.request(
-        "https://alook.ai/api/community/automation/access-codes/code_1",
-        {
-          method: "PATCH",
-          headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-          body: JSON.stringify({ expiresIn: "1h" }),
-        },
-        env,
-      )).status,
+      (await autoReq("/access-codes/code_1", env, {
+        method: "PATCH",
+        auth: "human",
+        json: { expiresIn: "1h" },
+      })).status,
     ).toBe(200)
     expect(
-      (await app.request(
-        "https://alook.ai/api/community/automation/access-codes/code_1",
-        { method: "DELETE", headers: HUMAN_HEADERS },
-        env,
-      )).status,
+      (await autoReq("/access-codes/code_1", env, { method: "DELETE", auth: "human" })).status,
     ).toBe(200)
-    expect(
-      (await app.request(
-        "https://alook.ai/api/community/automation/expire",
-        { method: "POST", headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-        env,
-      )).status,
-    ).toBe(200)
+    expect((await autoReq("/expire", env, { method: "POST" })).status).toBe(200)
 
     const wsFetchMock = env.WS_DO_WORKER.fetch as ReturnType<typeof vi.fn>
-    const revokeCalls = wsFetchMock.mock.calls.filter(([url]) => String(url).includes("/user/u_owner/revoke-session"))
+    const revokeCalls = wsFetchMock.mock.calls.filter(([url]) =>
+      String(url).includes("/user/u_owner/revoke-session"),
+    )
     expect(revokeCalls).toHaveLength(3)
     for (const [, init] of revokeCalls) {
       expect(JSON.parse(String((init as RequestInit)?.body))).toEqual({ sessionId: "aac:code_1" })
@@ -283,27 +291,19 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
   it("maps OnboardingSdkPermissionError on PATCH /access-codes/:codeId to 400 and rethrows unexpected errors", async () => {
     const env = makeEnv()
     q.automation.updateAccessCode.mockRejectedValueOnce(new OnboardingSdkPermissionError())
-    const onboardingSdkPatch = await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      {
-        method: "PATCH",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }] }),
-      },
-      env,
-    )
+    const onboardingSdkPatch = await autoReq("/access-codes/code_1", env, {
+      method: "PATCH",
+      auth: "human",
+      json: { permissions: [{ permission: "sdk.read", limit: 64, period: "hour" }] },
+    })
     expect(onboardingSdkPatch.status).toBe(400)
 
     q.automation.updateAccessCode.mockRejectedValueOnce(new Error("d1 blip"))
-    const unexpectedErr = await app.request(
-      "https://alook.ai/api/community/automation/access-codes/code_1",
-      {
-        method: "PATCH",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "X" }),
-      },
-      env,
-    )
+    const unexpectedErr = await autoReq("/access-codes/code_1", env, {
+      method: "PATCH",
+      auth: "human",
+      json: { name: "X" },
+    })
     expect(unexpectedErr.status).toBe(500)
   })
 
@@ -316,27 +316,16 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       { id: "f1", name: "Alice", discriminator: "0001", isBot: false, ownerUserId: null },
     ])
     q.communityChannel.listChannelRefDirectoryForUser.mockResolvedValueOnce([
-      {
-        id: "s1",
-        name: "demo",
-        discriminator: "0001",
-        channels: [{ name: "general", type: "text" }],
-      },
+      { ...DEMO_SERVER, channels: [{ name: "general", type: "text" }] },
     ])
-    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
-      { id: "s1", name: "demo", discriminator: "0001" },
-    ])
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([DEMO_SERVER])
     q.communityMember.listMembersPaginated.mockResolvedValueOnce({
       members: [{ userName: "Alice", discriminator: "0001", role: "owner" }],
       hasMore: false,
       cursor: null,
     })
 
-    const mRes = await app.request(
-      "https://alook.ai/api/community/automation/machines",
-      { headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-      env,
-    )
+    const mRes = await autoReq("/machines", env)
     expect(mRes.status).toBe(200)
     await expect(mRes.json()).resolves.toEqual({
       machines: [
@@ -349,21 +338,13 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       ],
     })
 
-    const fRes = await app.request(
-      "https://alook.ai/api/community/automation/friends",
-      { headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-      env,
-    )
+    const fRes = await autoReq("/friends", env)
     expect(fRes.status).toBe(200)
     await expect(fRes.json()).resolves.toEqual({
       friends: [{ name: "Alice", handle: "Alice#0001", is_my_bot: false }],
     })
 
-    const sRes = await app.request(
-      "https://alook.ai/api/community/automation/servers",
-      { headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-      env,
-    )
+    const sRes = await autoReq("/servers", env)
     expect(sRes.status).toBe(200)
     await expect(sRes.json()).resolves.toEqual({
       servers: [
@@ -375,11 +356,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       ],
     })
 
-    const memRes = await app.request(
-      "https://alook.ai/api/community/automation/servers/demo%230001/members",
-      { headers: { Authorization: `Bearer ${ACCESS_CODE}` } },
-      env,
-    )
+    const memRes = await autoReq("/servers/demo%230001/members", env)
     expect(memRes.status).toBe(200)
     await expect(memRes.json()).resolves.toEqual({
       server: "demo#0001",
@@ -393,15 +370,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       status: "online",
       availableRuntimes: [{ id: "codex", status: "healthy" }],
     })
-    const discRes = await app.request(
-      "https://alook.ai/api/community/automation/machines/m1/discover-models",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({ requestId: "r1", runtimeId: "codex" }),
-      },
-      env,
-    )
+    const discRes = await autoReq("/machines/m1/discover-models", env, {
+      method: "POST",
+      json: { requestId: "r1", runtimeId: "codex" },
+    })
     expect(discRes.status).toBe(200)
     await expect(discRes.json()).resolves.toMatchObject({
       machineId: "m1",
@@ -415,22 +387,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     const env = makeEnv()
 
     q.communityServer.createServer.mockResolvedValue({
-      server: { id: "s1", name: "demo", discriminator: "0001" },
-      ownerMember: {
-        id: "mem_owner",
-        userId: "u_owner",
-        userName: "Owner",
-        userDiscriminator: "0001",
-        userImage: null,
-        userAvatarVersion: 0,
-        joinedAt: "2026-01-01T00:00:00.000Z",
-      },
+      server: DEMO_SERVER,
+      ownerMember: OWNER_MEMBER,
     })
-    const srvRes = await app.request(
-      "https://alook.ai/api/community/automation/servers",
-      { method: "POST", headers: AUTO_HEADERS, body: JSON.stringify({ name: "demo" }) },
-      env,
-    )
+    const srvRes = await autoReq("/servers", env, { method: "POST", json: { name: "demo" } })
     expect(srvRes.status).toBe(201)
     await expect(srvRes.json()).resolves.toEqual({
       server: { handle: "demo#0001", url: "https://alook.ai/c/channels/s1" },
@@ -456,21 +416,14 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
     q.user.getUserPublic.mockResolvedValueOnce({ name: "Owner", discriminator: "0001" })
     q.communityBot.getBotWakeContext.mockResolvedValueOnce({ state: "offline" })
-    const botRes = await app.request(
-      "https://alook.ai/api/community/automation/bots",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({ name: "Helper", machineId: "m1", runtime: "claude", greet: false }),
-      },
-      env,
-    )
+    const botRes = await autoReq("/bots", env, {
+      method: "POST",
+      json: { name: "Helper", machineId: "m1", runtime: "claude", greet: false },
+    })
     expect(botRes.status).toBe(201)
     await expect(botRes.json()).resolves.toEqual({ bot: { handle: "Helper#0042" } })
 
-    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
-      { id: "s1", name: "demo", discriminator: "0001" },
-    ])
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([DEMO_SERVER])
     q.automation.getFriendByHandle.mockResolvedValueOnce({
       id: "b1",
       name: "Helper",
@@ -492,44 +445,21 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       role: "member",
       joinedAt: "2026-01-01T00:00:00.000Z",
     })
-    const inviteBotRes = await app.request(
-      "https://alook.ai/api/community/automation/servers/demo%230001/invites",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({ friend: "Helper#0042" }),
-      },
-      env,
-    )
+    const inviteBotRes = await autoReq("/servers/demo%230001/invites", env, {
+      method: "POST",
+      json: { friend: "Helper#0042" },
+    })
     expect(inviteBotRes.status).toBe(201)
     await expect(inviteBotRes.json()).resolves.toEqual({
       invitation: { server: "demo#0001", friend: "Helper#0042", sent: true, joined: true },
     })
 
-    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([
-      { id: "s1", name: "demo", discriminator: "0001" },
-    ])
+    q.communityServer.resolveServerByNameForMember.mockResolvedValueOnce([DEMO_SERVER])
     q.communityChannel.resolveChannelByNameForMember.mockResolvedValueOnce([
       { id: "ch_1", serverId: "s1", parentChannelId: null, type: "text" },
     ])
-    q.communityChannel.getChannel.mockResolvedValueOnce({
-      id: "ch_1",
-      serverId: "s1",
-      parentChannelId: null,
-      type: "text",
-      archived: false,
-      postingPolicy: "everyone",
-      botDefaultPermission: "write",
-    })
-    q.communityChannel.getChannelForMember.mockResolvedValueOnce({
-      id: "ch_1",
-      serverId: "s1",
-      parentChannelId: null,
-      type: "text",
-      archived: false,
-      postingPolicy: "everyone",
-      botDefaultPermission: "write",
-    })
+    q.communityChannel.getChannel.mockResolvedValueOnce(TEXT_CHANNEL)
+    q.communityChannel.getChannelForMember.mockResolvedValueOnce(TEXT_CHANNEL)
     q.communityMessage.createMessage.mockResolvedValueOnce({
       id: "msg_1",
       authorId: "u_owner",
@@ -559,39 +489,32 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
         },
       },
     })
-    const msgRes = await app.request(
-      "https://alook.ai/api/community/automation/messages",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({
-          target: "/demo#0001/general",
-          as: "me",
-          content: "Hello",
-          nonce: "n1",
-        }),
+    const msgRes = await autoReq("/messages", env, {
+      method: "POST",
+      json: {
+        target: "/demo#0001/general",
+        as: "me",
+        content: "Hello",
+        nonce: "n1",
       },
-      env,
-    )
+    })
     expect(msgRes.status).toBe(201)
     await expect(msgRes.json()).resolves.toEqual({ state: "sent", seq: "#7", deduped: false })
 
     q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
-    q.communityDeleteMedia.deleteServerWithMedia.mockResolvedValueOnce({ deleted: true, readStateRevisions: [] })
-    const rollbackRes = await app.request(
-      "https://alook.ai/api/community/automation/onboard-setup",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({
-          server: { name: "demo" },
-          bots: ["Helper#0042"],
-          firstTask: "Say hello",
-        }),
+    q.communityDeleteMedia.deleteServerWithMedia.mockResolvedValueOnce({
+      deleted: true,
+      readStateRevisions: [],
+    })
+    const rollbackRes = await autoReq("/onboard-setup", env, {
+      method: "POST",
+      json: {
+        server: { name: "demo" },
+        bots: ["Helper#0042"],
+        firstTask: "Say hello",
       },
-      env,
-    )
+    })
     expect(rollbackRes.status).toBe(404)
     await expect(rollbackRes.json()).resolves.toMatchObject({
       error: "Owned bot not found",
@@ -602,21 +525,17 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
 
   it("bypasses community contract wrapping on bearer automation routes, preserves structured fields, and sets Cache-Control: no-store", async () => {
     const env = makeEnv()
-    const contractHeader = { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) }
-    const bearerContractHeaders = {
-      ...AUTO_HEADERS,
-      ...contractHeader,
+    const onboardBody = {
+      server: { name: "demo" },
+      bots: ["Helper#0042"],
+      firstTask: "Say hello",
     }
 
-    const authRejectedAccessCodes = await app.request(
-      "https://alook.ai/api/community/automation/access-codes",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: "{bad-json",
-      },
-      env,
-    )
+    const authRejectedAccessCodes = await autoReq("/access-codes", env, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...CONTRACT_HEADER },
+      rawBody: "{bad-json",
+    })
     expect(authRejectedAccessCodes.status).toBe(401)
     expect(authRejectedAccessCodes.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
     expect(authRejectedAccessCodes.headers.get("Cache-Control")).toBeNull()
@@ -624,15 +543,11 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       error: "Sign in to manage access codes",
     })
 
-    const cookieAccessCodesValidation = await app.request(
-      "https://alook.ai/api/community/automation/access-codes",
-      {
-        method: "POST",
-        headers: { ...HUMAN_HEADERS, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "" }),
-      },
-      env,
-    )
+    const cookieAccessCodesValidation = await autoReq("/access-codes", env, {
+      method: "POST",
+      auth: "human",
+      json: { name: "" },
+    })
     expect(cookieAccessCodesValidation.status).toBe(400)
     expect(cookieAccessCodesValidation.headers.get(COMMUNITY_CONTRACT_HEADER)).toBe(
       String(BUSINESS_SCHEMA_VERSION),
@@ -645,11 +560,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       error: { code: "invalid_input" },
     })
 
-    const unauthenticatedMachines = await app.request(
-      "https://alook.ai/api/community/automation/machines",
-      { headers: contractHeader },
-      env,
-    )
+    const unauthenticatedMachines = await autoReq("/machines", env, {
+      auth: "none",
+      headers: CONTRACT_HEADER,
+    })
     expect(unauthenticatedMachines.status).toBe(401)
     expect(unauthenticatedMachines.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
     expect(unauthenticatedMachines.headers.get("Cache-Control")).toBeNull()
@@ -658,11 +572,7 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
 
     q.automation.listMachines.mockResolvedValueOnce([])
-    const okMachines = await app.request(
-      "https://alook.ai/api/community/automation/machines",
-      { headers: { Authorization: `Bearer ${ACCESS_CODE}`, ...contractHeader } },
-      env,
-    )
+    const okMachines = await autoReq("/machines", env, { headers: CONTRACT_HEADER })
     expect(okMachines.status).toBe(200)
     expect(okMachines.headers.get("Cache-Control")).toBe("no-store")
     expect(okMachines.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
@@ -672,15 +582,11 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       status: "offline",
       availableRuntimes: [],
     })
-    const offlineDiscover = await app.request(
-      "https://alook.ai/api/community/automation/machines/m_offline/discover-models",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: JSON.stringify({ runtimeId: "codex-cli", requestId: "req_off" }),
-      },
-      env,
-    )
+    const offlineDiscover = await autoReq("/machines/m_offline/discover-models", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+      json: { runtimeId: "codex-cli", requestId: "req_off" },
+    })
     expect(offlineDiscover.status).toBe(409)
     expect(offlineDiscover.headers.get("Cache-Control")).toBe("no-store")
     await expect(offlineDiscover.json()).resolves.toMatchObject({
@@ -696,19 +602,15 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       ownedCount: 2,
       activeCount: 2,
     })
-    const botLimitRes = await app.request(
-      "https://alook.ai/api/community/automation/bots",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: JSON.stringify({
-          name: "Helper",
-          machineId: "m1",
-          runtime: "codex-cli",
-        }),
+    const botLimitRes = await autoReq("/bots", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+      json: {
+        name: "Helper",
+        machineId: "m1",
+        runtime: "codex-cli",
       },
-      env,
-    )
+    })
     expect(botLimitRes.status).toBe(409)
     expect(botLimitRes.headers.get("Cache-Control")).toBe("no-store")
     await expect(botLimitRes.json()).resolves.toMatchObject({
@@ -728,20 +630,16 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
       deletedAt: null,
     })
     q.communityBot.getBotBinding.mockResolvedValueOnce({ machineId: "m1", isActive: true })
-    const messageHintRes = await app.request(
-      "https://alook.ai/api/community/automation/messages",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: JSON.stringify({
-          target: "general",
-          as: "@Helper#0042",
-          content: "Hello",
-          nonce: "n_hint",
-        }),
+    const messageHintRes = await autoReq("/messages", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+      json: {
+        target: "general",
+        as: "@Helper#0042",
+        content: "Hello",
+        nonce: "n_hint",
       },
-      env,
-    )
+    })
     expect(messageHintRes.status).toBe(400)
     expect(messageHintRes.headers.get("Cache-Control")).toBe("no-store")
     expect(messageHintRes.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
@@ -753,32 +651,16 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
     q.communityServer.createServer.mockResolvedValueOnce({
       server: { id: "s_rollback", name: "demo", discriminator: "0001" },
-      ownerMember: {
-        id: "mem_owner",
-        userId: "u_owner",
-        userName: "Owner",
-        userDiscriminator: "0001",
-        userImage: null,
-        userAvatarVersion: 0,
-        joinedAt: "2026-01-01T00:00:00.000Z",
-      },
+      ownerMember: OWNER_MEMBER,
       defaultChannel: { id: "ch_all", name: "all" },
     })
     q.communityBot.getBotOwnedBy.mockResolvedValueOnce(null)
     q.communityDeleteMedia.deleteServerWithMedia.mockRejectedValueOnce(new Error("cleanup failed"))
-    const incompleteRollback = await app.request(
-      "https://alook.ai/api/community/automation/onboard-setup",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: JSON.stringify({
-          server: { name: "demo" },
-          bots: ["Helper#0042"],
-          firstTask: "Say hello",
-        }),
-      },
-      env,
-    )
+    const incompleteRollback = await autoReq("/onboard-setup", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+      json: onboardBody,
+    })
     expect(incompleteRollback.status).toBe(404)
     expect(incompleteRollback.headers.get("Cache-Control")).toBe("no-store")
     await expect(incompleteRollback.json()).resolves.toMatchObject({
@@ -790,19 +672,11 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
 
     q.automation.getOwnedBotByHandle.mockResolvedValueOnce({ id: "b1" })
     q.communityServer.createServer.mockRejectedValueOnce(new Error("transient d1 error"))
-    const unknownOutcome = await app.request(
-      "https://alook.ai/api/community/automation/onboard-setup",
-      {
-        method: "POST",
-        headers: bearerContractHeaders,
-        body: JSON.stringify({
-          server: { name: "demo" },
-          bots: ["Helper#0042"],
-          firstTask: "Say hello",
-        }),
-      },
-      env,
-    )
+    const unknownOutcome = await autoReq("/onboard-setup", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+      json: onboardBody,
+    })
     expect(unknownOutcome.status).toBe(503)
     expect(unknownOutcome.headers.get("Cache-Control")).toBe("no-store")
     await expect(unknownOutcome.json()).resolves.toMatchObject({
@@ -812,14 +686,10 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     })
 
     q.automation.expireAccessCode.mockResolvedValueOnce(null)
-    const expireUnauthorized = await app.request(
-      "https://alook.ai/api/community/automation/expire",
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${ACCESS_CODE}`, ...contractHeader },
-      },
-      env,
-    )
+    const expireUnauthorized = await autoReq("/expire", env, {
+      method: "POST",
+      headers: CONTRACT_HEADER,
+    })
     expect(expireUnauthorized.status).toBe(401)
     expect(expireUnauthorized.headers.get("Cache-Control")).toBe("no-store")
     expect(expireUnauthorized.headers.get(COMMUNITY_CONTRACT_HEADER)).toBeNull()
@@ -832,37 +702,27 @@ describe("community/automation routes (12 routes, 15 handlers)", () => {
     const env = makeEnv()
 
     for (const badNonce of ["srv:work-turn:wt_1", "  SRV:work-turn:wt_1"]) {
-      const res = await app.request(
-        "https://alook.ai/api/community/automation/messages",
-        {
-          method: "POST",
-          headers: AUTO_HEADERS,
-          body: JSON.stringify({
-            target: "/demo#0001/general",
-            as: "me",
-            content: "Hello",
-            nonce: badNonce,
-          }),
+      const res = await autoReq("/messages", env, {
+        method: "POST",
+        json: {
+          target: "/demo#0001/general",
+          as: "me",
+          content: "Hello",
+          nonce: badNonce,
         },
-        env,
-      )
+      })
       expect(res.status).toBe(400)
     }
 
-    const wtRes = await app.request(
-      "https://alook.ai/api/community/automation/messages",
-      {
-        method: "POST",
-        headers: AUTO_HEADERS,
-        body: JSON.stringify({
-          target: "/.work/wt_abcd1",
-          as: "me",
-          content: "Injected into work thread",
-          nonce: "auto_ok_1",
-        }),
+    const wtRes = await autoReq("/messages", env, {
+      method: "POST",
+      json: {
+        target: "/.work/wt_abcd1",
+        as: "me",
+        content: "Injected into work thread",
+        nonce: "auto_ok_1",
       },
-      env,
-    )
+    })
     expect(wtRes.status).toBe(400)
     expect(q.communityMessage.createMessage).not.toHaveBeenCalled()
   })
