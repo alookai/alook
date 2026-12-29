@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { isPresenceOnline, requiresExplicitModel } from "@alook/shared"
+import { isPresenceOnline, requiresExplicitModel, RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { useCreateBot } from "@/hooks/community/use-bots"
 import { useDesktopMachinePair } from "@/hooks/community/use-desktop-machine-pair"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
@@ -45,6 +45,36 @@ import { useAcceptedMachinePairing, useUiHandlers } from "@/stores/community"
 
 export const DESKTOP_ONBOARDING_DIALOG_MARKER = "desktop-onboarding-dialog"
 const DESKTOP_DIALOG_MARKERS = [DESKTOP_ONBOARDING_DIALOG_MARKER] as const
+const EXPLICIT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
+const EXPLICIT_MODEL_DISCOVERY_ERROR = "Couldn't load a model for this agent. Try again."
+
+async function discoverExplicitDefaultModel(
+  machineId: string,
+  runtimeId: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  try {
+    const requestId = crypto.randomUUID()
+    const timeout = AbortSignal.timeout(EXPLICIT_MODEL_DISCOVERY_TIMEOUT_MS)
+    const res = await webSdk.machines.discoverModels(
+      machineId,
+      { requestId, runtimeId, refresh: false, wait: true },
+      { signal: AbortSignal.any([signal, timeout]) },
+    )
+    if (
+      signal.aborted
+      || res?.requestId !== requestId
+      || res.machineId !== machineId
+      || res.backendId !== runtimeId
+    ) return null
+    const parsed = RuntimeModelDiscoveryResultSchema.safeParse(res.result)
+    if (!parsed.success || parsed.data.status !== "complete") return null
+    const { catalog } = parsed.data
+    return catalog?.defaultModelId?.trim() || catalog?.models[0]?.id?.trim() || null
+  } catch {
+    return null
+  }
+}
 
 export function useDesktopOnboarding({
   accountId,
@@ -452,12 +482,32 @@ export function useDesktopOnboarding({
       setLaunchAgentError(null)
       const startedAtMs = Date.now()
       const currentSignal = source.signal
-      const model = requiresExplicitModel(agent.id) ? (agent.defaultModelId ?? null) : null
+      let model = requiresExplicitModel(agent.id) ? (agent.defaultModelId?.trim() || null) : null
       const checkpointKey = `${accountId}:${connectedMachine.id}:${agent.id}`
       const initialCheckpoint =
         butlerCheckpointRef.current?.key === checkpointKey
           ? butlerCheckpointRef.current.checkpoint
           : {}
+
+      if (requiresExplicitModel(agent.id) && !model && !initialCheckpoint.botId) {
+        model = await discoverExplicitDefaultModel(connectedMachine.id, agent.id, currentSignal)
+        if (currentSignal.aborted) {
+          setStartingAgentId(null)
+          return
+        }
+        if (!model) {
+          trackDesktopOnboardingEvent({
+            stage: "setup_prompt",
+            target: agent.id,
+            outcome: "error",
+            errorCode: "model_discovery_failed",
+            durationMs: Math.max(0, Date.now() - startedAtMs),
+          })
+          setStartingAgentId(null)
+          setLaunchAgentError(EXPLICIT_MODEL_DISCOVERY_ERROR)
+          return
+        }
+      }
 
       try {
         const result = await initializeDesktopOnboardingButler({

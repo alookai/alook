@@ -1103,4 +1103,102 @@ describe("DesktopOnboardingPrompt", () => {
     ).toBeVisible()
     pluralView.unmount()
   })
+
+  it("discovers explicit-model default on demand when missing and skips discovery otherwise", async () => {
+    mocks.pair.connect.mockResolvedValue(null)
+    const discoverUrl = "/api/community/machines/machine-local/discover-models?wait=1"
+    const discoverCalls = () => mocks.apiFetch.mock.calls.filter(([path]) => path === discoverUrl)
+    mocks.apiFetch.mockImplementation(async (path: string, opts?: { body?: string }) => {
+      if (path !== discoverUrl) return { message: { id: "msg_wake_1" } }
+      const { requestId, runtimeId } = JSON.parse(opts?.body ?? "{}") as { requestId?: string; runtimeId?: string }
+      const catalog = runtimeId === "opencode"
+        ? { updateMode: "unsupported", defaultModelId: "openai/gpt-5", models: [] }
+        : { updateMode: "unsupported", models: [{ id: "cursor-model", supportedReasoningEfforts: [] }] }
+      return { requestId, machineId: "machine-local", backendId: runtimeId, result: { status: "complete", catalog } }
+    })
+
+    const cachedModel = "anthropic/claude-sonnet-4-6"
+    const cachedRuntime = {
+      id: "opencode",
+      status: "healthy" as const,
+      reasoning: { updateMode: "unsupported" as const, defaultModelId: cachedModel, models: [] },
+    }
+    const scenarios: Array<[string, MachineFixtureInput["availableRuntimes"], string, string | undefined, number]> = [
+      ["acct-discover-default", [{ id: "opencode", status: "healthy" }], "opencode", "openai/gpt-5", 1],
+      ["acct-discover-first", [{ id: "cursor-sdk", status: "healthy" }], "cursor-sdk", "cursor-model", 1],
+      ["acct-discover-cached", [cachedRuntime], "opencode", cachedModel, 0],
+      ["acct-non-explicit", [{ id: "claude", status: "healthy" }], "claude", undefined, 0],
+    ]
+
+    for (const [accountId, runtimes, agentId, expectedModel, expectedDiscoverCount] of scenarios) {
+      mocks.machines.machines = []
+      mocks.apiFetch.mockClear()
+      mocks.createBotMutateAsync.mockClear()
+      const mounted = renderPrompt({ accountId })
+      await act(async () => { await Promise.resolve() })
+      setOnlineMachine(runtimes)
+      mounted.rerender({ accountId })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption(agentId)))
+      await waitFor(() => { expect(mocks.createBotMutateAsync).toHaveBeenCalledTimes(1) })
+      expect((mocks.createBotMutateAsync.mock.calls[0]![0] as Record<string, unknown>).model).toBe(expectedModel)
+      expect(discoverCalls()).toHaveLength(expectedDiscoverCount)
+      if (expectedDiscoverCount > 0) {
+        expect(JSON.parse(discoverCalls()[0]![1].body as string)).not.toHaveProperty("refresh")
+      }
+      mounted.view.unmount()
+    }
+  })
+
+  it("blocks createBot with plain-English error on failed discovery and resets silently on abort", async () => {
+    mocks.pair.connect.mockResolvedValue(null)
+    const trackSpy = vi.spyOn(analyticsFoundation, "trackAnalyticsEvent").mockImplementation(() => {})
+    const parseReqId = (opts?: { body?: string }) =>
+      (JSON.parse(opts?.body ?? "{}") as { requestId?: string }).requestId
+    const replyFor = (opts: { body?: string } | undefined, result: unknown, requestId = parseReqId(opts)) => ({
+      requestId, machineId: "machine-local", backendId: "opencode", result,
+    })
+    try {
+      const { rerender, view } = renderPrompt({ accountId: "acct-discover-fail" })
+      await act(async () => { await Promise.resolve() })
+      setOnlineMachine([{ id: "opencode", status: "healthy" }])
+      rerender({ accountId: "acct-discover-fail" })
+
+      const failures: Array<(path: string, opts?: { body?: string }) => Promise<unknown>> = [
+        async (_p, opts) => replyFor(opts, {}, "mismatch"),
+        async (_p, opts) => replyFor(opts, { status: "error", code: "DISCOVERY_FAILED", message: "raw daemon stderr" }),
+        async (_p, opts) => replyFor(opts, { status: "complete", catalog: { updateMode: "unsupported", models: [] } }),
+        async () => { throw new Error("MACHINE_OFFLINE") },
+      ]
+      for (const reply of failures) {
+        mocks.apiFetch.mockImplementationOnce(reply)
+        fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
+        expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load a model for this agent. Try again.")
+        expect(screen.queryByText(/MACHINE_OFFLINE|daemon/i)).toBeNull()
+        expect(mocks.createBotMutateAsync).not.toHaveBeenCalled()
+      }
+      expectLifecycleEvent(trackSpy, {
+        surface: "setup_prompt", target: "opencode", outcome: "error", errorCode: "model_discovery_failed",
+      })
+
+      trackSpy.mockClear()
+      let capturedSignal: AbortSignal | undefined
+      let resolvePending!: (value: unknown) => void
+      mocks.apiFetch.mockImplementationOnce((_p: string, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal
+        return new Promise((resolve) => { resolvePending = resolve })
+      })
+      fireEvent.click(screen.getByTestId(tid.desktopOnboardingAgentOption("opencode")))
+      await waitFor(() => { expect(capturedSignal).toBeDefined() })
+      view.unmount()
+      expect(capturedSignal?.aborted).toBe(true)
+      await act(async () => {
+        resolvePending(replyFor(undefined, {}, "late"))
+        await Promise.resolve()
+      })
+      expect(mocks.createBotMutateAsync).not.toHaveBeenCalled()
+      expect(trackSpy).not.toHaveBeenCalled()
+    } finally {
+      trackSpy.mockRestore()
+    }
+  })
 })
