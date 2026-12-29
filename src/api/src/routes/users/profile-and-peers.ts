@@ -516,11 +516,25 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const auth = c.get("humanAuth")!
 
     const db = getDb(c.env.DB)
-    const profile = await queries.communityUserProfile.getPublicProfileForViewer(
-      db,
-      id,
-      auth.userId,
-    )
+    const canBatch =
+      typeof db.batch === "function"
+      && typeof queries.communityUserProfile?.getPublicProfileCardInputs === "function"
+    let profile: Awaited<ReturnType<typeof queries.communityUserProfile.getPublicProfileForViewer>>
+    let preloadedServerIds: { viewerServerIds: string[]; targetServerIds: string[] } | undefined
+    if (canBatch) {
+      const batched = await queries.communityUserProfile.getPublicProfileCardInputs(
+        db,
+        id,
+        auth.userId,
+      )
+      profile = batched.profile
+      preloadedServerIds = {
+        viewerServerIds: batched.viewerServerIds,
+        targetServerIds: batched.targetServerIds,
+      }
+    } else {
+      profile = await queries.communityUserProfile.getPublicProfileForViewer(db, id, auth.userId)
+    }
     if (!profile) return c.json({ error: "user not found" }, 404)
 
     const serverId = c.req.query("serverId")?.trim() || null
@@ -528,6 +542,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     const card = await getActorEgress(c, db, auth.userId).projectUserCard(profile, {
       serverId,
       includeRuntime,
+      preloadedServerIds,
     })
     return c.json(card, 200)
   })

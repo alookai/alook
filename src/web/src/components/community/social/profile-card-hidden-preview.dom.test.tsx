@@ -293,4 +293,45 @@ describe("ProfileCard hidden-server owner preview toggle", () => {
     })
     view.unmount()
   })
+
+  it("renders own bot chrome on frame 0 while keeping non-owner pending card masked", () => {
+    const ownView = renderCard({
+      hiddenScope: "server",
+      maskedStatus: { emoji: "🦥", text: "Chillin'" },
+      data: { ...OWNER_BOT_PROFILE, scoped: true },
+    })
+    expect(ownView.container.querySelector(`[data-testid="${tid.profileBotBadge}"]`)).not.toBeNull()
+    expect(ownView.container.querySelector(`[data-testid="${tid.profileOwnerLink}"]`)).not.toBeNull()
+    expect(ownView.container.querySelector('[data-testid="community-bot-mark-sticker"]')).not.toBeNull()
+    expect(ownView.container.querySelector(`[data-testid="${tid.profileHiddenPreviewToggle}"]`)).not.toBeNull()
+    expect(ownView.container.textContent).toContain("THE DESIGNER")
+    ownView.unmount()
+
+    const peerPendingView = renderCard({
+      hiddenScope: null,
+      data: {
+        userId: "bot_alli",
+        name: "Alli",
+        discriminator: "6011",
+        avatar: "A",
+        about: "",
+        scoped: true,
+        contextLabel: "Member",
+        mutual: 0,
+        statusEmoji: "🦥",
+        statusText: "Chillin'",
+        identity: undefined,
+      },
+    })
+    expect(peerPendingView.container.querySelector(`[data-testid="${tid.profileBotBadge}"]`)).toBeNull()
+    expect(peerPendingView.container.querySelector(`[data-testid="${tid.profileOwnerLink}"]`)).toBeNull()
+    expect(peerPendingView.container.querySelector('[data-testid="community-bot-mark-sticker"]')).toBeNull()
+    expect(peerPendingView.container.querySelector(`[data-testid="${tid.profileHiddenPreviewToggle}"]`)).toBeNull()
+    expect(
+      peerPendingView.container.querySelector(`[data-testid="${tid.statusPill}"]`)?.textContent,
+    ).toContain("Chillin'")
+    expect(peerPendingView.container.textContent).toContain("No bio yet.")
+    expect(peerPendingView.container.textContent).not.toContain("THE DESIGNER")
+    peerPendingView.unmount()
+  })
 })

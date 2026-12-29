@@ -995,4 +995,47 @@ describe("hide my bots D1 queries & security invariants", () => {
       }
     },
   )
+
+  it("batches getPublicProfileCardInputs with aliased owner columns for owner, non-owner, self, and missing targets", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    seedFixture(sqlite)
+
+    const ownerView = await userProfile.getPublicProfileCardInputs(db, "bot_a1", "owner_a")
+    expect(ownerView.profile).toMatchObject({
+      id: "bot_a1",
+      name: "Stealth",
+      discriminator: "6011",
+      aboutMe: "Secret CLI agent description",
+      identity: {
+        kind: "bot",
+        ownerProfile: { id: "owner_a", handle: "Alice#1001" },
+        ownedByViewer: true,
+      },
+    })
+    expect(ownerView.viewerServerIds.sort()).toEqual(["srv_hidden", "srv_open"])
+    expect(ownerView.targetServerIds.sort()).toEqual(["srv_hidden", "srv_open"])
+
+    const strangerView = await userProfile.getPublicProfileCardInputs(db, "bot_a1", "stranger_u")
+    expect(strangerView.profile?.identity).toMatchObject({
+      kind: "bot",
+      ownerProfile: { id: "owner_a", handle: "Alice#1001" },
+      ownedByViewer: false,
+    })
+    expect(strangerView.viewerServerIds.sort()).toEqual(["srv_hidden", "srv_open"])
+    expect(strangerView.targetServerIds.sort()).toEqual(["srv_hidden", "srv_open"])
+
+    const selfView = await userProfile.getPublicProfileCardInputs(db, "owner_a", "owner_a")
+    expect(selfView.profile).toMatchObject({
+      id: "owner_a",
+      name: "Alice",
+      identity: { kind: "human" },
+    })
+    expect(selfView.viewerServerIds.sort()).toEqual(["srv_hidden", "srv_open"])
+    expect(selfView.targetServerIds).toEqual(selfView.viewerServerIds)
+
+    const missingView = await userProfile.getPublicProfileCardInputs(db, "u_missing", "owner_a")
+    expect(missingView.profile).toBeNull()
+
+    sqlite.close()
+  })
 })

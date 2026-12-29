@@ -6,6 +6,7 @@ import {
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { createServerBotVisibilityJoinPlan } from "./channel-readable-sql";
+import { buildListMemberServerIdsQuery } from "./member";
 import { runBatch } from "../../batch";
 import { aliasedTable, sql, and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -562,14 +563,13 @@ export type PublicProfileForViewer = {
   identity: PublicProfileIdentity;
 };
 
-export async function getPublicProfileForViewer(
+function buildPublicProfileForViewerQuery(
   db: Database,
   targetUserId: string,
-  viewerUserId: string,
-): Promise<PublicProfileForViewer | null> {
+) {
   const target = alias(user, "profile_target");
   const owner = alias(user, "profile_owner");
-  const [row] = await db
+  return db
     .select({
       id: target.id,
       name: target.name,
@@ -582,25 +582,41 @@ export async function getPublicProfileForViewer(
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
       runtime: communityBotBinding.runtime,
-      ownerId: owner.id,
-      ownerName: owner.name,
-      ownerDiscriminator: owner.discriminator,
-      ownedByViewer: eq(owner.id, viewerUserId).mapWith(Boolean),
+      ownerId: sql<string | null>`${owner.id}`.as("owner_id"),
+      ownerName: sql<string | null>`${owner.name}`.as("owner_name"),
+      ownerDiscriminator: sql<string | null>`${owner.discriminator}`.as("owner_discriminator"),
     })
     .from(target)
     .leftJoin(communityUserProfile, eq(communityUserProfile.userId, target.id))
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, target.id))
     .leftJoin(owner, and(eq(owner.id, target.ownerUserId), isNull(owner.deletedAt)))
-    .where(and(eq(target.id, targetUserId), isNull(target.deletedAt), or(eq(target.isBot, false), isNotNull(owner.id))))
+    .where(
+      and(
+        eq(target.id, targetUserId),
+        isNull(target.deletedAt),
+        or(eq(target.isBot, false), isNotNull(owner.id)),
+      ),
+    )
     .limit(1);
+}
+
+type PublicProfileForViewerRow = Awaited<ReturnType<typeof buildPublicProfileForViewerQuery>>[number];
+
+function mapPublicProfileForViewerRow(
+  row: PublicProfileForViewerRow | undefined,
+  viewerUserId: string,
+): PublicProfileForViewer | null {
   if (!row) return null;
 
   const identity: PublicProfileIdentity = row.isBot
     ? {
         kind: "bot",
         runtime: row.runtime ?? null,
-        ownerProfile: { id: row.ownerId!, handle: formatHandle(row.ownerName!, row.ownerDiscriminator!) },
-        ownedByViewer: row.ownedByViewer,
+        ownerProfile: {
+          id: row.ownerId!,
+          handle: formatHandle(row.ownerName!, row.ownerDiscriminator!),
+        },
+        ownedByViewer: row.ownerId === viewerUserId,
       }
     : { kind: "human" };
 
@@ -615,6 +631,48 @@ export async function getPublicProfileForViewer(
     statusEmoji: row.statusEmoji ?? null,
     statusText: row.statusText,
     identity,
+  };
+}
+
+export async function getPublicProfileForViewer(
+  db: Database,
+  targetUserId: string,
+  viewerUserId: string,
+): Promise<PublicProfileForViewer | null> {
+  const [row] = await buildPublicProfileForViewerQuery(db, targetUserId);
+  return mapPublicProfileForViewerRow(row, viewerUserId);
+}
+
+export async function getPublicProfileCardInputs(
+  db: Database,
+  targetUserId: string,
+  viewerUserId: string,
+): Promise<{
+  profile: PublicProfileForViewer | null;
+  viewerServerIds: string[];
+  targetServerIds: string[];
+}> {
+  if (targetUserId === viewerUserId) {
+    const [profileRows, viewerServerRows] = await runBatch(db, [
+      buildPublicProfileForViewerQuery(db, targetUserId),
+      buildListMemberServerIdsQuery(db, viewerUserId),
+    ]);
+    const viewerServerIds = viewerServerRows.map((r) => r.serverId);
+    return {
+      profile: mapPublicProfileForViewerRow(profileRows[0], viewerUserId),
+      viewerServerIds,
+      targetServerIds: viewerServerIds,
+    };
+  }
+  const [profileRows, viewerServerRows, targetServerRows] = await runBatch(db, [
+    buildPublicProfileForViewerQuery(db, targetUserId),
+    buildListMemberServerIdsQuery(db, viewerUserId),
+    buildListMemberServerIdsQuery(db, targetUserId),
+  ]);
+  return {
+    profile: mapPublicProfileForViewerRow(profileRows[0], viewerUserId),
+    viewerServerIds: viewerServerRows.map((r) => r.serverId),
+    targetServerIds: targetServerRows.map((r) => r.serverId),
   };
 }
 

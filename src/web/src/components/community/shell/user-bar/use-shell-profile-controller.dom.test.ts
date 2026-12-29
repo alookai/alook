@@ -1501,4 +1501,189 @@ describe("useShellProfileController", () => {
       srvHook.renderer.unmount()
     },
   )
+
+  it(
+    "reveals own hidden bot on frame 0 in a server, fetches /my-preferences in parallel, and honors scopedCard",
+    async () => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.pathname = "/c/channels/s1/c1"
+      mocks.serverMembers = [{
+        id: "m_bot_own_fast",
+        userId: "bot_own_fast",
+        name: "FastBot",
+        discriminator: "6011",
+        avatar: "F",
+        sub: "",
+        statusEmoji: "🦥",
+        statusText: "Chillin'",
+      }]
+      let resolveProfile!: (value: unknown) => void
+      const pendingProfile = new Promise((resolve) => { resolveProfile = resolve })
+      mocks.query.mockImplementation((path: string) => {
+        if (path.includes("/my-preferences")) {
+          return {
+            serverId: "s1",
+            allowBotInPrivateWithoutOwner: false,
+            hideMyBots: true,
+            unattendedPrivateChannels: [],
+            memberOwnedBotIds: ["bot_own_fast"],
+          }
+        }
+        if (path.includes("/bot_own_fast/profile")) return pendingProfile
+        return {}
+      })
+
+      const hook = await renderController({ view: "server", activeServerId: "s1" })
+      try {
+        await act(async () => {
+          writeCommunityProfilePatches([{
+            id: "bot_own_fast",
+            avatar: { avatar: null, avatarVersion: 0 },
+            identityAbout: {
+              name: "FastBot",
+              discriminator: "6011",
+              aboutMe: "Own bot bio",
+              kind: "bot",
+              ownerUserId: "self",
+            },
+            status: { statusEmoji: "🔥", statusText: "Working" },
+            card: { mutualServers: 2, botRuntime: "claude" },
+          }], hook.registry)
+        })
+
+        await act(async () =>
+          hook.current.openProfile("FastBot", { clientX: 5, clientY: 6 } as never, "6011", "bot_own_fast"),
+        )
+
+        // Frame 0 while /profile is still unresolved: real bot identity & metadata (no masked status flash).
+        expect(hook.current.profile?.data).toMatchObject({
+          userId: "bot_own_fast",
+          scoped: true,
+          mutual: 2,
+          about: "Own bot bio",
+          statusEmoji: "🔥",
+          statusText: "Working",
+          identity: {
+            kind: "bot",
+            runtime: "claude",
+            ownerProfile: { id: "self", handle: "Self#0001" },
+            ownedByViewer: true,
+          },
+        })
+
+        // /my-preferences runs in parallel with pending /profile (no serial waterfall).
+        await waitFor(() => expect(hook.current.profileHiddenScope).toBe("server"))
+        expect(hook.current.profileMaskedStatus).toEqual({ emoji: "🦥", text: "Chillin'" })
+        expect(
+          mocks.query.mock.calls.some(([p]) => String(p).includes("/servers/s1/my-preferences")),
+        ).toBe(true)
+
+        // When server later resolves with human (e.g. bot deleted/revoked), scopedCard takes precedence.
+        await act(async () => {
+          resolveProfile({
+            id: "bot_own_fast",
+            name: "FastBot",
+            discriminator: "6011",
+            image: null,
+            avatarVersion: 0,
+            bannerColor: null,
+            aboutMe: "",
+            mutualServers: 0,
+            statusEmoji: null,
+            statusText: null,
+            kind: "human",
+          })
+          await pendingProfile
+        })
+        await waitFor(() => expect(hook.current.profile?.data.identity?.kind).toBe("human"))
+        expect(hook.current.profile?.data).toMatchObject({
+          userId: "bot_own_fast",
+          scoped: true,
+          about: "",
+          mutual: 0,
+          statusEmoji: null,
+          statusText: null,
+          identity: { kind: "human" },
+        })
+        expect(hook.current.profileHiddenScope).toBeNull()
+      } finally {
+        hook.renderer.unmount()
+      }
+    },
+  )
+
+  it(
+    "keeps non-owner hidden bots fail-closed on frame 0 in a server while /profile is pending",
+    async () => {
+      const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
+      mocks.pathname = "/c/channels/s1/c1"
+      mocks.friendsLoaded = true
+      mocks.friendsList = [{
+        id: "rel_peer_bot",
+        userId: "bot_peer_hidden",
+        name: "PeerBot",
+        discriminator: "7777",
+        avatar: "P",
+        sub: "",
+      }]
+      mocks.serverMembers = [{
+        id: "m_bot_peer_hidden",
+        userId: "bot_peer_hidden",
+        name: "PeerBot",
+        discriminator: "7777",
+        avatar: "P",
+        sub: "",
+        statusEmoji: "🦥",
+        statusText: "Chillin'",
+      }]
+      mocks.query.mockImplementation((path: string) => {
+        if (path.includes("/bot_peer_hidden/profile")) return new Promise(() => {})
+        return {}
+      })
+
+      const hook = await renderController({ view: "server", activeServerId: "s1" })
+      try {
+        await act(async () => {
+          writeCommunityProfilePatches([{
+            id: "bot_peer_hidden",
+            avatar: { avatar: null, avatarVersion: 0 },
+            identityAbout: {
+              name: "PeerBot",
+              discriminator: "7777",
+              aboutMe: "SECRET PEER BIO",
+              kind: "bot",
+              ownerUserId: "u_alice",
+            },
+            status: { statusEmoji: "⚡", statusText: "Working" },
+            card: {
+              mutualServers: 3,
+              ownerHandle: "Alice#0001",
+              ownedByViewer: false,
+              botRuntime: "claude",
+            },
+          }], hook.registry)
+        })
+
+        await act(async () =>
+          hook.current.openProfile("PeerBot", { clientX: 5, clientY: 6 } as never, "7777", "bot_peer_hidden"),
+        )
+
+        expect(hook.current.profile?.data).toMatchObject({
+          userId: "bot_peer_hidden",
+          scoped: true,
+          mutual: 0,
+          about: "",
+          statusEmoji: "🦥",
+          statusText: "Chillin'",
+          identity: undefined,
+        })
+        expect(hook.current.profileHiddenScope).toBeNull()
+        expect(
+          mocks.query.mock.calls.some(([p]) => String(p).includes("/my-preferences")),
+        ).toBe(false)
+      } finally {
+        hook.renderer.unmount()
+      }
+    },
+  )
 })

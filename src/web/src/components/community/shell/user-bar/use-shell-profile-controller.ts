@@ -256,12 +256,17 @@ export function useShellProfileController({
         }
   const canonicalProfile = useCanonicalCommunityProfile(profileUserId)
   const isBlockedProfile = Boolean(profileUserId && blocked.some((user) => user.userId === profileUserId))
+  const isKnownOwnedBot = Boolean(
+    profileUserId
+    && profileUserId !== currentUser.id
+    && isViewerOwnedBotProfile(canonicalProfile, currentUser.id),
+  )
   const hideNonServerProfile = Boolean(
     !profileServerId
     && profileUserId
     && profileUserId !== currentUser.id
     && !isFriend
-    && !isViewerOwnedBotProfile(canonicalProfile, currentUser.id),
+    && !isKnownOwnedBot,
   )
   const profileQuery = useQuery({
     queryKey: communityKeys.profile(profileUserId ?? "__none__", profileServerId),
@@ -290,6 +295,30 @@ export function useShellProfileController({
     }
     if (profileServerId && profileUserId !== currentUser.id) {
       const scopedCard = profileQuery.data
+      if (!scopedCard && isKnownOwnedBot) {
+        const ownerHandle = canonicalProfile?.ownerHandle
+          ?? (currentUser.discriminator
+            ? formatHandle(currentUser.name, currentUser.discriminator)
+            : currentUser.name)
+        return {
+          ...profileTarget,
+          data: {
+            userId: profileUserId,
+            contextLabel,
+            scoped: true,
+            mutual: canonicalProfile?.mutualServers ?? 0,
+            about: canonicalProfile?.aboutMe ?? "",
+            statusEmoji: canonicalProfile?.statusEmoji ?? null,
+            statusText: canonicalProfile?.statusText ?? null,
+            identity: {
+              kind: "bot",
+              runtime: canonicalProfile?.botRuntime ?? null,
+              ownerProfile: { id: currentUser.id, handle: ownerHandle },
+              ownedByViewer: true,
+            },
+          },
+        }
+      }
       return {
         ...profileTarget,
         data: {
@@ -332,6 +361,9 @@ export function useShellProfileController({
     profileQuery.data,
     canonicalProfile,
     currentUser.id,
+    currentUser.name,
+    currentUser.discriminator,
+    isKnownOwnedBot,
     hideNonServerProfile,
     relationshipKnown,
     isBlockedProfile,

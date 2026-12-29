@@ -41,6 +41,7 @@ const q = vi.hoisted(() => ({
   communityUserProfile: {
     getProfile: vi.fn(),
     getPublicProfileForViewer: vi.fn(),
+    getPublicProfileCardInputs: vi.fn(),
     updateProfile: vi.fn(),
     updateBotProfileAboutMe: vi.fn(),
     getResourceProfiles: vi.fn(async () => []),
@@ -607,5 +608,62 @@ describe("community/users profile, avatar, peers, search, rail & directory route
     const noopRes = await req.human("POST", "/api/community/users/u_target/unblock", { env })
     expect(noopRes.status).toBe(200)
     expect(wsPayloads).toEqual([])
+  })
+
+  it("batches GET /:userId/profile in one D1 wave when db.batch is available", async () => {
+    const dbServices = await import("../../services/db")
+    const batchDb = { batch: vi.fn() }
+    vi.mocked(dbServices.getDb)
+      .mockReturnValueOnce(batchDb as never)
+      .mockReturnValueOnce(batchDb as never)
+    const env = makeEnv()
+
+    q.communityMember.listMemberServerIds.mockClear()
+    q.communityUserProfile.getPublicProfileForViewer.mockClear()
+    q.communityUserProfile.getPublicProfileCardInputs.mockResolvedValueOnce({
+      profile: {
+        id: "b_own",
+        name: "Helper",
+        discriminator: "6011",
+        image: null,
+        avatarVersion: 1,
+        aboutMe: "Own bot bio",
+        bannerColor: null,
+        statusEmoji: "🔥",
+        statusText: "Working",
+        identity: {
+          kind: "bot",
+          runtime: "claude",
+          ownerProfile: { id: "u_alice", handle: "Alice#1234" },
+          ownedByViewer: true,
+        },
+      },
+      viewerServerIds: ["s1", "s2"],
+      targetServerIds: ["s2", "s3"],
+    })
+    const cardRes = await req.human("GET", "/api/community/users/b_own/profile?serverId=s2", {
+      headers: { "x-alook-profile-runtime": "1" },
+      env,
+    })
+    expect(cardRes.status).toBe(200)
+    await expect(cardRes.json()).resolves.toMatchObject({
+      id: "b_own",
+      kind: "bot",
+      runtime: "claude",
+      ownedByViewer: true,
+      aboutMe: "Own bot bio",
+      mutualServers: 1,
+    })
+    expect(q.communityUserProfile.getPublicProfileCardInputs).toHaveBeenCalledWith(batchDb, "b_own", "u_alice")
+    expect(q.communityUserProfile.getPublicProfileForViewer).not.toHaveBeenCalled()
+    expect(q.communityMember.listMemberServerIds).not.toHaveBeenCalled()
+
+    q.communityUserProfile.getPublicProfileCardInputs.mockResolvedValueOnce({
+      profile: null,
+      viewerServerIds: ["s1"],
+      targetServerIds: [],
+    })
+    const missingRes = await req.human("GET", "/api/community/users/u_missing/profile", { env })
+    expect(missingRes.status).toBe(404)
   })
 })
