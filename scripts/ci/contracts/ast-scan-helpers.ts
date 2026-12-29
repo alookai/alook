@@ -124,6 +124,12 @@ export function propName(name: ts.PropertyName): string | undefined {
   return undefined
 }
 
+export function strLit(expr: ts.Expression | undefined): string | null {
+  if (!expr) return null
+  const u = unwrap(expr)
+  return ts.isStringLiteral(u) || ts.isNoSubstitutionTemplateLiteral(u) ? u.text : null
+}
+
 export function enclosingFn(node: ts.Node): string {
   for (let cur: ts.Node | undefined = node.parent; cur; cur = cur.parent) {
     if (ts.isFunctionDeclaration(cur) && cur.name) return cur.name.text

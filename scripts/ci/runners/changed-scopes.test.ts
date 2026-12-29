@@ -1893,6 +1893,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "src/api/src/routes/health.ts",
       ciContracts(
         "actor-egress-contract",
+        "bot-wake-contract",
         "canonical-ref-contract",
         "d1-deprecated-column-contract",
         "d1-mutation-primary-session-contract",
