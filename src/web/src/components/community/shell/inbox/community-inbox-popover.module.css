@@ -971,17 +971,21 @@
   pointer-events: none;
 }
 
-/* Smooth matte archival surface for >3 overflow tail card (zero dot-grid, zero SVG turbulence filter) */
+/* Tactile archival paper-grain surface for empty and >3 overflow tail cards (pre-baked static PNG, zero dot-grid) */
 .deckTailCard {
   position: relative;
   overflow: hidden;
   background-color: #ebe2d2;
-  background-color: color-mix(in oklab, var(--popover), #ccbba0 34%);
+  background-color: color-mix(in oklab, var(--popover), #ccbba0 44%);
+  background-image:
+    url("/inbox-grain-light.png"),
+    linear-gradient(180deg, rgb(255 252 246 / 0.45) 0%, rgb(214 198 172 / 0.22) 100%);
+  background-size: 140px 140px, 100% 100%;
   box-shadow:
     0 18px 36px -14px rgb(46 34 20 / 0.2),
     0 4px 12px -4px rgb(46 34 20 / 0.1),
-    0 0 0 1px rgb(92 75 56 / 0.16),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.72);
+    0 0 0 1px rgb(92 75 56 / 0.18),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.68);
 }
 
 .deckTailCard {
@@ -1004,12 +1008,15 @@
 :global(.dark) .deckTailCard,
 :global([data-theme-mode="dark"]) .deckTailCard {
   background-color: #191816;
-  background-color: color-mix(in oklab, var(--popover), white 1%);
+  background-image:
+    url("/inbox-grain-dark.png"),
+    linear-gradient(180deg, rgb(255 255 255 / 0.06) 0%, rgb(0 0 0 / 0.28) 100%);
+  background-size: 140px 140px, 100% 100%;
   box-shadow:
     0 20px 42px -12px rgb(0 0 0 / 0.92),
     0 6px 16px -6px rgb(0 0 0 / 0.68),
-    0 0 0 1px rgb(255 255 255 / 0.12),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.14);
+    0 0 0 1px rgb(255 255 255 / 0.14),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.18);
 }
 
 :global(.dark) .deckTailCard,

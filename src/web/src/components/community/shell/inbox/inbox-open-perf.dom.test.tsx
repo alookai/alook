@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement, useRef, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -730,5 +732,32 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     })
     view.unmount()
     client.clear()
+  })
+
+  it("keeps static PNG grain + sheen on .deckTailCard with zero feTurbulence filters and zero dot-grid", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "community-inbox-popover.module.css"), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+    expect(css).not.toMatch(/feTurbulence/i)
+
+    const lightBlock = css.match(/\.deckTailCard\s*\{[^}]*background-image:[^}]*\}/)?.[0] ?? ""
+    expect(lightBlock).toContain('url("/inbox-grain-light.png")')
+    expect(lightBlock).toContain("linear-gradient(")
+    expect(lightBlock).not.toContain("radial-gradient(")
+    expect(lightBlock).toContain("background-size: 140px 140px, 100% 100%")
+
+    const darkBlock =
+      css.match(
+        /:global\(\.dark\)\s+\.deckTailCard,\s*:global\(\[data-theme-mode="dark"\]\)\s+\.deckTailCard\s*\{[^}]*\}/,
+      )?.[0] ?? ""
+    expect(darkBlock).toContain('url("/inbox-grain-dark.png")')
+    expect(darkBlock).toContain("linear-gradient(")
+    expect(darkBlock).not.toContain("radial-gradient(")
+    expect(darkBlock).toContain("background-size: 140px 140px, 100% 100%")
+
+    const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    for (const file of ["inbox-grain-light.png", "inbox-grain-dark.png"]) {
+      const buf = readFileSync(resolve(import.meta.dirname, "../../../../../public", file))
+      expect(buf.subarray(0, 8).equals(pngSig)).toBe(true)
+    }
   })
 })
