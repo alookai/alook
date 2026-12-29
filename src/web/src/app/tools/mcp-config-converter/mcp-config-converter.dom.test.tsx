@@ -101,4 +101,30 @@ describe("McpConfigConverterPage", () => {
     const { container } = render(<McpConfigConverterPage />)
     expectEmbedModeHiddenChrome(container)
   })
+
+  it("handles syntax error preset hint, clearing to auto-detect, and Audit tab secret sanitization", async () => {
+    render(<McpConfigConverterPage />)
+
+    // Invalid JSON shows parse-error output comment and blocks preset addition with alert hint
+    const input = screen.getByLabelText(/JSON \(\.mcp\.json/i) as HTMLTextAreaElement
+    fireEvent.change(input, { target: { value: "{invalid json" } })
+    expect(screen.getByTestId("mcp-output-preview").textContent).toContain("// Fix input error")
+
+    fireEvent.click(screen.getByTestId("mcp-presets-trigger"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Sentry/i }))
+    expect(screen.getByRole("alert")).toHaveTextContent(/Fix the syntax error above/i)
+
+    // Clear resets textarea & detected format to Auto-detect; Audit tab has no sanitize CTA when clean
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(input.value).toBe("")
+    expect(screen.getByTestId("mcp-detected-format")).toHaveTextContent("Auto-detect")
+    fireEvent.click(screen.getByRole("tab", { name: "Audit & Sanitize" }))
+    expect(screen.queryByTestId("mcp-sanitize-btn")).toBeNull()
+
+    // Load risky config and sanitize from the Audit & Sanitize tab
+    fireEvent.click(screen.getByTestId("mcp-examples-trigger"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Risky config/i }))
+    fireEvent.click(screen.getByTestId("mcp-sanitize-btn"))
+    await waitFor(() => expect(screen.getByText("Secrets sanitized")).toBeInTheDocument())
+  })
 })

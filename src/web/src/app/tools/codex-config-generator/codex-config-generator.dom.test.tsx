@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   expectClosedAdvancedDetails,
   expectEmbedModeHiddenChrome,
@@ -8,6 +8,7 @@ import {
 } from "@/test/tool-dom-test-helpers"
 import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { CODEX_FAQS } from "@/lib/tools/codex-config-guide"
+import { DEFAULT_CODEX_CONFIG, encodeCodexConfigToHash } from "@/lib/tools/codex-config-builder"
 import CodexConfigGeneratorPage, { metadata } from "./page"
 
 afterEach(resetToolDomTestState)
@@ -99,5 +100,62 @@ describe("CodexConfigGeneratorPage", () => {
     const checkbox = screen.getByRole("checkbox", { name: /Custom/i })
     fireEvent.click(checkbox)
     expect(screen.getByLabelText("Provider ID")).toBeInTheDocument()
+  })
+
+  it("supports preset reset, provider inputs, validation controls, profile copy, and CLI override", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+
+    render(<CodexConfigGeneratorPage />)
+
+    // Project Repo without custom provider shows guard note with zero stripped keys
+    fireEvent.click(screen.getByRole("tab", { name: "Project Repo" }))
+    expect(screen.getByTestId("codex-project-guard-note")).not.toHaveTextContent("Auto-stripped")
+
+    // Preset reset & model/history/provider inputs
+    fireEvent.click(screen.getByRole("button", { name: /OpenRouter \/ Gateway/i }))
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }))
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5.3-codex" } })
+    fireEvent.click(screen.getByRole("checkbox", { name: /Save/i }))
+    fireEvent.click(screen.getByRole("checkbox", { name: /Custom/i }))
+    fireEvent.change(screen.getByLabelText("Provider ID"), { target: { value: "my-proxy" } })
+    fireEvent.change(screen.getByLabelText("env_key (no plaintext key)"), { target: { value: "MY_PROXY_KEY" } })
+    fireEvent.change(screen.getByLabelText("base_url (Responses API endpoint)"), {
+      target: { value: "https://proxy.example/v1" },
+    })
+    const preview = screen.getByTestId("codex-output-preview").textContent ?? ""
+    expect(preview).toContain("gpt-5.3-codex")
+    expect(preview).toContain("my-proxy")
+    expect(preview).toContain("MY_PROXY_KEY")
+
+    // Validate & Fix: load clean builder TOML first (no auto-fix needed), clear, then load & auto-fix sample
+    fireEvent.click(screen.getByRole("tab", { name: "Validate & Fix" }))
+    const tomlInput = screen.getByLabelText("Existing Codex config.toml") as HTMLTextAreaElement
+    fireEvent.click(screen.getByRole("button", { name: "Use builder TOML" }))
+    expect(tomlInput.value).toContain("gpt-5.3-codex")
+    expect(screen.queryByTestId("codex-autofix-btn")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }))
+    expect(tomlInput.value).toBe("")
+    fireEvent.click(screen.getByTestId("codex-validate-examples"))
+    const examples = await screen.findAllByRole("menuitem")
+    fireEvent.click(examples[0])
+    fireEvent.click(screen.getByTestId("codex-autofix-btn"))
+    fireEvent.click(screen.getByRole("button", { name: "Copy profile" }))
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole("tab", { name: "Project" }))
+    fireEvent.change(tomlInput, { target: { value: 'model = "o3"\n' } })
+    expect(tomlInput.value).toContain("o3")
+
+    // Precedence & -c: override model
+    fireEvent.click(screen.getByRole("tab", { name: "Precedence & -c" }))
+    fireEvent.change(screen.getByLabelText("Override model"), { target: { value: "codex-mini" } })
+    expect(screen.getByTestId("codex-cli-preview").textContent).toContain("codex-mini")
+  })
+
+  it("restores Windows OS path from #cfg= hash", () => {
+    const hash = encodeCodexConfigToHash({ ...DEFAULT_CODEX_CONFIG, os: "windows" })
+    window.history.replaceState({}, "", `/tools/codex-config-generator${hash}`)
+    render(<CodexConfigGeneratorPage />)
+    expect(screen.getByTestId("codex-output-path")).toHaveTextContent("%USERPROFILE%\\.codex\\config.toml")
   })
 })
