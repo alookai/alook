@@ -626,7 +626,7 @@ test.describe("account unread projection", () => {
       expect(pinResponse.status()).toBe(200)
 
       await page.getByTestId(tid.inboxTrigger).click()
-      const pinnedTab = page.getByTestId(tid.inboxTabList).getByRole("tab", { name: /^Pinned/ })
+      const pinnedTab = page.getByTestId(tid.inboxTabList).getByRole("tab", { name: /^Pinned$/ })
       await expect(pinnedTab).toBeVisible()
       await pinnedTab.click()
 

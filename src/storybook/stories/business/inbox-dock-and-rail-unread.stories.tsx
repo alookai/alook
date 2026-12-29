@@ -588,7 +588,7 @@ export const MobileDarkInboxPinned: Story = {
       const pinnedTab = Array.from(tabList!.querySelectorAll<HTMLElement>('[role="tab"]'))
         .find((el) => el.textContent?.trim().startsWith("Pinned"))
       await expect(pinnedTab).not.toBeNull()
-      await expect(pinnedTab!.textContent?.trim()).toBe("Pinned chats")
+      await expect(pinnedTab!.textContent?.trim()).toBe("Pinned")
       await expect(pinnedTab!.querySelector('[data-slot="tabs-count"]')).toBeNull()
       const row = canvasElement.querySelector<HTMLElement>(`[data-testid="${tid.inboxPinnedRow("dm-aria")}"]`)
       await expect(row).not.toBeNull()
