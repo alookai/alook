@@ -24,7 +24,6 @@ import {
   mockTimeoutPendingDiagnosticReportsForMachine,
   mockTouchMachineHeartbeat,
   mockUpsertMachineByMachineId,
-  mockWithD1Retry,
   readSentFrames,
   readStubFetchBodies,
   readStubFetchCalls,
@@ -33,30 +32,25 @@ import {
 } from "./test-harness"
 import { markIdentityOffline } from "./machine-lifecycle"
 import { createMachineRuntimeSyncState, type WsDurableContext } from "./internal"
-
-const HANDLE_KEY = "community-machine-handle"
-const IDENTITY_KEY = "community-machine-identity"
-
-function makeOfflineRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "cm_1",
-    userId: "u_1",
-    status: "offline",
-    lastSeenAt: "2026-07-06T00:00:00.000Z",
-    ...overrides,
-  }
-}
-
-function makeOnlineRow(lastSeenAt: string, overrides: Record<string, unknown> = {}) {
-  return {
-    id: "cm_1",
-    userId: "u_1",
-    status: "online",
-    lastSeenAt,
-    availableRuntimes: [],
-    ...overrides,
-  }
-}
+import type { MockWebSocket } from "../__mocks__/cf"
+import {
+  attachHeartbeat,
+  closeWs,
+  enableZeroDelayD1Retry,
+  flushMicrotasks,
+  HANDLE_KEY,
+  IDENTITY_KEY,
+  makeBotRecord,
+  makeCredentialRecord,
+  makeOfflineRow,
+  makeOnlineRow,
+  mockGate,
+  mockOnlineHeartbeat,
+  NULL_STATUS,
+  postInternalJson,
+  sendAgentActivity,
+  setupReadyRace,
+} from "../__mocks__/ws-durable-fixtures"
 
 function setupNoWsMachineDO(
   identityOverrides: Partial<{ userId: string; machineId: string; credentialHash: string }> = { credentialHash: "hash" },
@@ -67,16 +61,54 @@ function setupNoWsMachineDO(
   return result
 }
 
-function setupReadyRace(credentialHash: string, handle = true) {
-  const result = createMachineDO({ credentialHash }, { handle })
-  const ws = createMachineSocket()
-  let liveSockets: unknown[] = [ws]
-  result.getWebSockets.mockImplementation(() => liveSockets as any)
-  return {
-    ...result,
-    ws,
-    setLiveSockets: (next: unknown[]) => { liveSockets = next },
-  }
+function expectMachineKeys(store: Map<string, unknown>, present: boolean) {
+  expect(store.has(IDENTITY_KEY)).toBe(present)
+  expect(store.has(HANDLE_KEY)).toBe(present)
+}
+
+function createHeartbeatDO(lastHeartbeatAckAt: number, credentialHash = "hash", handle = false) {
+  return createConnectedMachineDO(
+    { credentialHash },
+    { controlHeartbeat: true, lastHeartbeatAckAt },
+    handle ? { handle: true } : {},
+  )
+}
+
+function mockReadyGate() {
+  const gate = mockGate<unknown>()
+  mockUpsertMachineByMachineId.mockImplementationOnce(gate.enter)
+  return gate
+}
+
+function closeSocketOnControlHeartbeat(
+  ws1: MockWebSocket,
+  ws2: MockWebSocket,
+  setLiveSockets: (next: MockWebSocket[]) => void,
+) {
+  const origAttach = ws1.serializeAttachment.bind(ws1)
+  ws1.serializeAttachment = vi.fn((next: unknown) => {
+    origAttach(next)
+    if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
+      queueMicrotask(() => {
+        ws2.readyState = WebSocket.CLOSED
+        setLiveSockets([ws1])
+      })
+    }
+  })
+}
+
+async function expectSurvivesGraceAlarm(
+  durable: ReturnType<typeof createMachineDO>["durable"],
+  ws: MockWebSocket,
+) {
+  vi.advanceTimersByTime(20_000)
+  mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
+  await durable.alarm()
+  expect(ws.close).not.toHaveBeenCalled()
+}
+
+async function readRuntimeOps() {
+  return (await readStubFetchCalls<{ op?: string }>("/owned-bot-runtime")).map((call) => call.body.op)
 }
 
 describe("WebSocketDurableObject", () => {
@@ -101,8 +133,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockStubFetch).toHaveBeenCalled()
       // Alarm was cleaned up and storage keys deleted.
       expect(ctx.storage.deleteAlarm).toHaveBeenCalled()
-      expect(store.has(IDENTITY_KEY)).toBe(false)
-      expect(store.has(HANDLE_KEY)).toBe(false)
+      expectMachineKeys(store, false)
     })
 
     it("revoked credential on normal close is terminal local cleanup without a broadcast", async () => {
@@ -113,15 +144,14 @@ describe("WebSocketDurableObject", () => {
       mockStubFetch.mockClear()
       storage.setAlarm.mockClear()
       storage.deleteAlarm.mockClear()
-      await durable.webSocketClose(ws as any, 1000, "test complete", true)
+      await closeWs(durable, ws, 1000, "test complete", true)
 
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
       // No broadcast fired — the guarded UPDATE returned zero rows.
       expect(mockStubFetch).not.toHaveBeenCalled()
       expect(storage.setAlarm).not.toHaveBeenCalled()
       expect(storage.deleteAlarm).not.toHaveBeenCalled()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
     })
 
     it("missing IDENTITY_KEY (never fully accepted) is a clean no-op — no markMachineOffline, no alarm", async () => {
@@ -197,11 +227,7 @@ describe("WebSocketDurableObject", () => {
   describe("community-machine — alarm presence + backfill", () => {
     it("capability-gated heartbeat requires the matching nonce and ignores duplicate/stale acks", async () => {
       vi.spyOn(Date, "now").mockReturnValue(10_000_000)
-      const { durable, ws } = createConnectedMachineDO(
-        { credentialHash: "hash" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: 9_940_000 },
-        { handle: true },
-      )
+      const { durable, ws } = createHeartbeatDO(9_940_000, "hash", true)
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
 
       await durable.alarm()
@@ -223,11 +249,7 @@ describe("WebSocketDurableObject", () => {
 
     it("expires a retained capability socket after the app-level lease and flips D1 once", async () => {
       vi.spyOn(Date, "now").mockReturnValue(20_000_000)
-      const { durable, store, ws } = createConnectedMachineDO(
-        { credentialHash: "hash" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: 19_800_000 },
-        { handle: true },
-      )
+      const { durable, store, ws } = createHeartbeatDO(19_800_000, "hash", true)
       mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "now" }))
 
       await durable.alarm()
@@ -235,17 +257,12 @@ describe("WebSocketDurableObject", () => {
       expect(ws.close).toHaveBeenCalledWith(1011, "Heartbeat lease expired")
       expect(mockTouchMachineHeartbeat).not.toHaveBeenCalled()
       expect(mockMarkMachineOffline).toHaveBeenCalledOnce()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
     })
 
     it("forgets an expired retained socket whose credential no longer owns the D1 row", async () => {
       vi.spyOn(Date, "now").mockReturnValue(20_000_000)
-      const { durable, store, ws } = createConnectedMachineDO(
-        { credentialHash: "revoked-credential" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: 19_800_000 },
-        { handle: true },
-      )
+      const { durable, store, ws } = createHeartbeatDO(19_800_000, "revoked-credential", true)
       mockMarkMachineOffline.mockResolvedValueOnce(null)
       mockStubFetch.mockClear()
 
@@ -254,8 +271,7 @@ describe("WebSocketDurableObject", () => {
       expect(ws.close).toHaveBeenCalledWith(1011, "Heartbeat lease expired")
       expect(mockMarkMachineOffline).toHaveBeenCalledOnce()
       expect(mockStubFetch).not.toHaveBeenCalled()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
     })
 
     it("fails closed when an authenticated socket lacks the heartbeat capability", async () => {
@@ -267,8 +283,7 @@ describe("WebSocketDurableObject", () => {
       expect(ws.close).toHaveBeenCalledWith(1008, "Daemon upgrade required")
       expect(mockTouchMachineHeartbeat).not.toHaveBeenCalled()
       expect(mockMarkMachineOffline).toHaveBeenCalledOnce()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
     })
 
     it("grants newly accepted sockets a 15s ready-frame grace window before failing closed", async () => {
@@ -300,11 +315,7 @@ describe("WebSocketDurableObject", () => {
     it("prunes expired reset-pending keys on alarm while keeping fresh ones and clears all on offline", async () => {
       const nowMs = 20_000_000
       vi.spyOn(Date, "now").mockReturnValue(nowMs)
-      const { durable, store, ws } = createConnectedMachineDO(
-        { credentialHash: "hash" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: nowMs },
-        { handle: true },
-      )
+      const { durable, store, ws } = createHeartbeatDO(nowMs, "hash", true)
       store.set("reset-pending:l_stale", { kind: "session_reset", trigger: "single", createdAt: nowMs - 11 * 60_000 })
       store.set("reset-pending:l_fresh", { kind: "session_reset", trigger: "single", createdAt: nowMs - 60_000 })
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
@@ -338,10 +349,7 @@ describe("WebSocketDurableObject", () => {
 
     it("current-epoch heartbeat projects an offline row online and broadcasts", async () => {
       // Attach a live authenticated community-machine WS.
-      const { durable, storage } = createConnectedMachineDO(
-        { credentialHash: "abc" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: Date.now() },
-      )
+      const { durable, storage } = createHeartbeatDO(Date.now(), "abc")
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({ priorStatus: "offline" }))
 
       mockStubFetch.mockClear()
@@ -357,10 +365,7 @@ describe("WebSocketDurableObject", () => {
     })
 
     it("live-WS + status=online row (steady state): no broadcast fires (double-broadcast regression guard)", async () => {
-      const { durable, storage } = createConnectedMachineDO(
-        { credentialHash: "abc" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: Date.now() },
-      )
+      const { durable, storage } = createHeartbeatDO(Date.now(), "abc")
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
 
       mockStubFetch.mockClear()
@@ -385,8 +390,7 @@ describe("WebSocketDurableObject", () => {
 
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
       expect(mockStubFetch).toHaveBeenCalled()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
       // Combined machine/diagnostics scheduling explicitly clears the alarm
       // after the terminal offline flip leaves no remaining work.
       expect(storage.deleteAlarm).toHaveBeenCalled()
@@ -427,8 +431,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockMarkMachineOffline).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
       // Storage keys retained; alarm rescheduled precisely to the stale moment.
-      expect(store.has(HANDLE_KEY)).toBe(true)
-      expect(store.has(IDENTITY_KEY)).toBe(true)
+      expectMachineKeys(store, true)
       expect(storage.setAlarm).toHaveBeenCalled()
     })
   })
@@ -440,7 +443,7 @@ describe("WebSocketDurableObject", () => {
       mockMarkMachineOffline.mockRejectedValueOnce(new Error("d1 unavailable"))
       const ws = createMachineSocket()
 
-      await expect(durable.webSocketClose(ws as any, 1006, "", false)).resolves.toBeUndefined()
+      await expect(closeWs(durable, ws, 1006, "")).resolves.toBeUndefined()
       expect(storage.setAlarm).toHaveBeenCalledWith(3_120_000)
     })
 
@@ -468,10 +471,7 @@ describe("WebSocketDurableObject", () => {
 
     it("reschedules the exact heartbeat when live heartbeat touch rejects", async () => {
       vi.spyOn(Date, "now").mockReturnValue(4_000_000)
-      const { durable, storage } = createConnectedMachineDO(
-        { credentialHash: "hash" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: 4_000_000 },
-      )
+      const { durable, storage } = createHeartbeatDO(4_000_000)
       mockTouchMachineHeartbeat.mockRejectedValueOnce(new Error("d1 unavailable"))
 
       await expect(durable.alarm()).resolves.toBeUndefined()
@@ -480,10 +480,7 @@ describe("WebSocketDurableObject", () => {
 
     it("reschedules without broadcasting when current-epoch heartbeat is a guarded no-op", async () => {
       vi.spyOn(Date, "now").mockReturnValue(5_000_000)
-      const { durable, storage } = createConnectedMachineDO(
-        { credentialHash: "hash" },
-        { controlHeartbeat: true, lastHeartbeatAckAt: 5_000_000 },
-      )
+      const { durable, storage } = createHeartbeatDO(5_000_000)
       mockTouchMachineHeartbeat.mockResolvedValueOnce(null)
 
       await expect(durable.alarm()).resolves.toBeUndefined()
@@ -499,8 +496,7 @@ describe("WebSocketDurableObject", () => {
 
       await expect(durable.alarm()).resolves.toBeUndefined()
       expect(storage.delete).not.toHaveBeenCalled()
-      expect(store.has(HANDLE_KEY)).toBe(true)
-      expect(store.has(IDENTITY_KEY)).toBe(true)
+      expectMachineKeys(store, true)
       expect(storage.setAlarm).toHaveBeenCalledWith(6_060_000)
     })
 
@@ -598,11 +594,11 @@ describe("WebSocketDurableObject", () => {
       ])
 
       // Past 30m (at t = 35m), a viewer focusing the server still receives bot_idle online in snapshot.
-      const focusRes = await serverRoom.durable.fetch(new Request("http://internal/room/focus", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: "viewer_1", active: true, includeSnapshot: true }),
-      }))
+      const focusRes = await postInternalJson(serverRoom.durable, "/room/focus", {
+        userId: "viewer_1",
+        active: true,
+        includeSnapshot: true,
+      })
       expect(focusRes.status).toBe(200)
       expect(await focusRes.json()).toEqual({ ok: true, onlineUserIds: ["bot_idle"] })
       expect(statusUpdateFrames).toEqual([])
@@ -679,13 +675,7 @@ describe("WebSocketDurableObject", () => {
       await storage.setAlarm(Date.now() + 60_000)
 
       let dbStatus: "online" | "offline" = "offline"
-      let resolveReady!: (value: unknown) => void
-      let readyEntered!: () => void
-      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
-        readyEntered()
-        return new Promise((resolve) => { resolveReady = resolve })
-      })
+      const readyGate = mockReadyGate()
       mockMarkMachineOffline.mockImplementation(async () => {
         if (dbStatus !== "online") return null
         dbStatus = "offline"
@@ -693,25 +683,23 @@ describe("WebSocketDurableObject", () => {
       })
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await readyStarted
+      await readyGate.waitUntilCalled()
 
       // Socket closes before D1 ready commits: close bumps latestOfflineSeq and queues
       // behind ready on frameQueue so D1 transitions stay strictly serialized.
       setLiveSockets([])
-      const closePromise = durable.webSocketClose(ws as never, 1001, "going away", true)
-      await Promise.resolve()
-      await Promise.resolve()
+      const closePromise = closeWs(durable, ws, 1001, "going away", true)
+      await flushMicrotasks()
 
       // Now D1 ready commits status='online' and handleReadyFrame resumes ->
       // abortIfOfflineSuperseded runs recoverClosedReady inline, then queued close sees stale_epoch.
       dbStatus = "online"
-      resolveReady(raceReadyResult())
+      readyGate.resolve(raceReadyResult())
       await Promise.all([readyPromise, closePromise])
 
       expect(dbStatus).toBe("offline")
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(2)
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
       expect(await storage.getAlarm()).toBeNull()
 
       const broadcasts = await readStubFetchBodies<{ type: string; status?: string }>()
@@ -726,13 +714,7 @@ describe("WebSocketDurableObject", () => {
 
       const { durable, store, storage, ws, setLiveSockets } = setupReadyRace("epoch-transient")
 
-      let resolveReady!: (value: unknown) => void
-      let readyEntered!: () => void
-      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
-        readyEntered()
-        return new Promise((resolve) => { resolveReady = resolve })
-      })
+      const readyGate = mockReadyGate()
       // Transient D1 outage fails both recovery close and queued close; alarm expire succeeds later.
       mockMarkMachineOffline
         .mockRejectedValueOnce(new Error("D1 unavailable"))
@@ -740,14 +722,13 @@ describe("WebSocketDurableObject", () => {
         .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: new Date(startMs + 120_000).toISOString() }))
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await readyStarted
+      await readyGate.waitUntilCalled()
 
       setLiveSockets([])
-      const closePromise = durable.webSocketClose(ws as never, 1006, "network drop", false)
-      await Promise.resolve()
-      await Promise.resolve()
+      const closePromise = closeWs(durable, ws, 1006, "network drop")
+      await flushMicrotasks()
 
-      resolveReady(raceReadyResult({
+      readyGate.resolve(raceReadyResult({
         machine: { lastSeenAt: new Date(startMs).toISOString() },
         priorDaemonVersion: "0.1.88",
       }))
@@ -764,8 +745,7 @@ describe("WebSocketDurableObject", () => {
       await durable.alarm()
 
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(3)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
-      expect(store.has(HANDLE_KEY)).toBe(false)
+      expectMachineKeys(store, false)
       expect(await storage.getAlarm()).toBeNull()
       expect(mockStubFetch).toHaveBeenCalled()
     })
@@ -774,30 +754,22 @@ describe("WebSocketDurableObject", () => {
       const { durable, store, storage, ws, setLiveSockets } = setupReadyRace("epoch-rotated")
       await storage.setAlarm(Date.now() + 60_000)
 
-      let resolveReady!: (value: unknown) => void
-      let readyEntered!: () => void
-      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
-        readyEntered()
-        return new Promise((resolve) => { resolveReady = resolve })
-      })
+      const readyGate = mockReadyGate()
       // Both close and recovery get stale_epoch (credential rotated to a newer DO).
       mockMarkMachineOffline.mockResolvedValue(null)
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await readyStarted
+      await readyGate.waitUntilCalled()
 
       setLiveSockets([])
-      const closePromise = durable.webSocketClose(ws as never, 1001, "rotated", true)
-      await Promise.resolve()
-      await Promise.resolve()
+      const closePromise = closeWs(durable, ws, 1001, "rotated", true)
+      await flushMicrotasks()
 
-      resolveReady(raceReadyResult({ priorDaemonVersion: "0.1.88" }))
+      readyGate.resolve(raceReadyResult({ priorDaemonVersion: "0.1.88" }))
       await Promise.all([readyPromise, closePromise])
 
       expect(mockStubFetch).not.toHaveBeenCalled()
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
       expect(await storage.getAlarm()).toBeNull()
     })
 
@@ -806,8 +778,8 @@ describe("WebSocketDurableObject", () => {
 
       let dbStatus: "online" | "offline" = "online"
       mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult())
-      let resolveReconcile!: (value: Array<{ botUserId: string; statusEmoji: string; statusText: string }>) => void
-      mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(() => new Promise((resolve) => { resolveReconcile = resolve }))
+      const reconcileGate = mockGate<Array<{ botUserId: string; statusEmoji: string; statusText: string }>>()
+      mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(reconcileGate.enter)
       mockMarkMachineOffline.mockImplementation(async () => {
         if (dbStatus !== "online") return null
         dbStatus = "offline"
@@ -815,22 +787,20 @@ describe("WebSocketDurableObject", () => {
       })
 
       const readyPromise = sendWsJson(durable, ws, readyPayload)
-      await vi.waitFor(() => expect(resolveReconcile).toBeTypeOf("function"))
+      await reconcileGate.waitUntilCalled()
 
       // Close fires during post-ready bot reconciliation: bumps latestOfflineSeq and queues behind ready.
       setLiveSockets([])
-      const closePromise = durable.webSocketClose(ws as never, 1000, "closed", true)
-      await Promise.resolve()
-      await Promise.resolve()
+      const closePromise = closeWs(durable, ws, 1000, "closed", true)
+      await flushMicrotasks()
 
-      resolveReconcile([])
+      reconcileGate.resolve([])
       await Promise.all([readyPromise, closePromise])
 
       // Ready recovers offline once; queued close sees stale_epoch -> no HANDLE_KEY, no online broadcast,
       // and exactly one offline status broadcast.
       expect(dbStatus).toBe("offline")
-      expect(store.has(HANDLE_KEY)).toBe(false)
-      expect(store.has(IDENTITY_KEY)).toBe(false)
+      expectMachineKeys(store, false)
       const broadcasts = await readStubFetchBodies<{ type: string; status?: string }>()
       expect(broadcasts.some((b) => b.type === "community:machine.updated")).toBe(false)
       expect(broadcasts.filter((b) => b.type === "community:machine.status" && b.status === "offline")).toHaveLength(1)
@@ -841,33 +811,25 @@ describe("WebSocketDurableObject", () => {
       const { durable, store, storage, ws: oldWs, setLiveSockets } = setupReadyRace("epoch-reconnect")
       const newWs = createMachineSocket()
 
-      let resolveReady!: (value: unknown) => void
-      let readyEntered!: () => void
-      const readyStarted = new Promise<void>((resolve) => { readyEntered = resolve })
-      mockUpsertMachineByMachineId.mockImplementationOnce(() => {
-        readyEntered()
-        return new Promise((resolve) => { resolveReady = resolve })
-      })
+      const readyGate = mockReadyGate()
       mockMarkMachineOffline.mockResolvedValueOnce(null)
 
       const readyPromise = sendWsJson(durable, oldWs, readyPayload)
-      await readyStarted
+      await readyGate.waitUntilCalled()
 
       // Old socket closes (queued behind ready), then same-credential replacement reconnects before ready finishes.
       setLiveSockets([])
-      const closePromise = durable.webSocketClose(oldWs as never, 1001, "replaced", true)
-      await Promise.resolve()
-      await Promise.resolve()
+      const closePromise = closeWs(durable, oldWs, 1001, "replaced", true)
+      await flushMicrotasks()
       setLiveSockets([newWs])
       store.set(IDENTITY_KEY, { userId: "u_1", machineId: "cm_1", credentialHash: "epoch-reconnect" })
       store.set(HANDLE_KEY, { userId: "u_1", machineId: "cm_1" })
 
-      resolveReady(raceReadyResult())
+      readyGate.resolve(raceReadyResult())
       await Promise.all([readyPromise, closePromise])
 
       expect(mockMarkMachineOffline).not.toHaveBeenCalled()
-      expect(store.has(IDENTITY_KEY)).toBe(true)
-      expect(store.has(HANDLE_KEY)).toBe(true)
+      expectMachineKeys(store, true)
       expect(await storage.getAlarm()).not.toBeNull()
     })
 
@@ -926,25 +888,16 @@ describe("WebSocketDurableObject", () => {
       // Case 1: replacement socket attaches while transitionMachineSessionEpoch is in flight -> D1 clear never called.
       {
         const { durable, ws: oldWs, setLiveSockets } = setupReadyRace("epoch-f403-before", false)
-        const newWs = createMachineSocket()
-        newWs.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-        })
-        let resolveOffline!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveOffline = () => resolve(makeOfflineRow({ lastSeenAt: "2026-12-11T13:00:00.000Z" }))
-        }))
+        const newWs = createMachineSocket({ controlHeartbeat: true })
+        const offlineGate = mockGate<unknown>()
+        mockMarkMachineOffline.mockImplementationOnce(offlineGate.enter)
         mockClearBotActivityPresetsOnDisconnect.mockClear()
         mockStubFetch.mockClear()
 
-        const closePromise = durable.webSocketClose(oldWs as never, 1006, "dropped", false)
-        await vi.waitFor(() => expect(resolveOffline).toBeTypeOf("function"))
+        const closePromise = closeWs(durable, oldWs, 1006, "dropped")
+        await offlineGate.waitUntilCalled()
         setLiveSockets([newWs])
-        resolveOffline()
+        offlineGate.resolve(makeOfflineRow({ lastSeenAt: "2026-12-11T13:00:00.000Z" }))
         await closePromise
 
         expect(mockClearBotActivityPresetsOnDisconnect).not.toHaveBeenCalled()
@@ -954,35 +907,26 @@ describe("WebSocketDurableObject", () => {
       // no STATUS_UPDATE(null, null) broadcast, and telemetryCache is invalidated so immediate reconnect resync writes D1 + broadcasts.
       {
         const { durable, ws: oldWs, setLiveSockets } = setupReadyRace("epoch-f403-during", false)
-        const newWs = createMachineSocket()
-        newWs.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-        })
+        const newWs = createMachineSocket({ controlHeartbeat: true })
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockListServerIdsForUser.mockResolvedValue(["srv_1"])
-        mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+        mockGetProfile.mockResolvedValueOnce(NULL_STATUS)
 
         // Prime telemetryCache with running status on oldWs.
         mockD1Batch.mockClear()
-        await sendWsJson(durable, oldWs, { type: "agent_activity", agentId: "bot_1", state: "running" })
+        await sendAgentActivity(durable, oldWs, "bot_1", "running")
         expect(mockD1Batch).toHaveBeenCalledTimes(1)
 
         mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-11T13:00:00.000Z" }))
-        let resolveClear!: () => void
-        mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveClear = () => resolve([{ botUserId: "bot_1", statusEmoji: null, statusText: null }])
-        }))
+        const clearGate = mockGate<Array<{ botUserId: string; statusEmoji: null; statusText: null }>>()
+        mockClearBotActivityPresetsOnDisconnect.mockImplementationOnce(clearGate.enter)
         mockD1Batch.mockClear()
         mockStubFetch.mockClear()
 
-        const closePromise = durable.webSocketClose(oldWs as never, 1006, "dropped", false)
-        await vi.waitFor(() => expect(resolveClear).toBeTypeOf("function"))
+        const closePromise = closeWs(durable, oldWs, 1006, "dropped")
+        await clearGate.waitUntilCalled()
         setLiveSockets([newWs])
-        resolveClear()
+        clearGate.resolve([{ botUserId: "bot_1", ...NULL_STATUS }])
         await closePromise
 
         const extractStatusEvents = async () => (await readStubFetchCalls<{ type?: string; event?: { type?: string } }>())
@@ -994,9 +938,9 @@ describe("WebSocketDurableObject", () => {
 
         // Reconnected socket immediately resyncs running -> must miss invalidated cache,
         // write D1 via prepareActivityProfileUpsert, and broadcast STATUS_UPDATE.
-        mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
+        mockGetProfile.mockResolvedValueOnce(NULL_STATUS)
         mockStubFetch.mockClear()
-        await sendWsJson(durable, newWs, { type: "agent_activity", agentId: "bot_1", state: "running" })
+        await sendAgentActivity(durable, newWs, "bot_1", "running")
         const stmts = mockD1Batch.mock.calls[0]?.[0] as Array<{ sql: string; values: unknown[] }>
         expect(stmts).toEqual([
           expect.objectContaining({
@@ -1016,14 +960,12 @@ describe("WebSocketDurableObject", () => {
     it("clears owned bot clones to [] on owner DO when machine transitions offline", async () => {
       const { durable } = createMachineDO()
       mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-13T10:00:00.000Z" }))
-      mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
-        { botUserId: "bot_1", statusEmoji: null, statusText: null },
-      ])
+      mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([{ botUserId: "bot_1", ...NULL_STATUS }])
       mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }] as any)
       mockListServerIdsForUser.mockResolvedValue(["srv_1"])
       const ws = createMachineSocket()
 
-      await durable.webSocketClose(ws as any, 1000, "daemon quit", true)
+      await closeWs(durable, ws, 1000, "daemon quit", true)
 
       const runtimeClears = (await readStubFetchCalls<{ op?: string; machineId?: string }>("/owned-bot-runtime"))
         .filter((call) => call.body.op === "offline_machine")
@@ -1037,13 +979,44 @@ describe("WebSocketDurableObject", () => {
       mockClearBotActivityPresetsOnDisconnect.mockRejectedValueOnce(new Error("preset_clear_boom"))
       mockListBotsForMachine.mockResolvedValueOnce([])
       mockStubFetch.mockClear()
-      await errDurable.webSocketClose(createMachineSocket() as never, 1000, "daemon quit", true)
-      const errClears = (await readStubFetchCalls<{ op?: string }>("/owned-bot-runtime"))
-        .filter((call) => call.body.op === "offline_machine")
-      expect(errClears).toHaveLength(1)
+      await closeWs(errDurable, createMachineSocket(), 1000, "daemon quit", true)
+      expect((await readRuntimeOps()).filter((op) => op === "offline_machine")).toHaveLength(1)
     })
 
     it("guards publishMachinePresence(offline) across socket-1 close while socket-2 sends ready", async () => {
+      const runCloseReadyClose = async (
+        credentialHash: string,
+        lastSeenAt: string,
+        credentialRecord: ReturnType<typeof makeCredentialRecord> | null,
+        extraSetup?: () => void,
+      ) => {
+        const race = setupReadyRace(credentialHash, true)
+        const ws2 = createMachineSocket()
+        const close1Gate = mockGate<unknown>()
+        mockMarkMachineOffline
+          .mockImplementationOnce(close1Gate.enter)
+          .mockResolvedValueOnce(null)
+        mockFindCredentialByHash.mockResolvedValueOnce(credentialRecord)
+        mockUpsertMachineByMachineId.mockClear()
+        mockClearBotActivityPresetsOnDisconnect.mockClear()
+        mockStubFetch.mockClear()
+        extraSetup?.()
+
+        const close1 = closeWs(race.durable, race.ws, 1006, "drop-1")
+        await close1Gate.waitUntilCalled()
+
+        race.setLiveSockets([ws2])
+        const ready2 = sendWsJson(race.durable, ws2, readyPayload)
+        await flushMicrotasks()
+        race.setLiveSockets([])
+        const close2 = closeWs(race.durable, ws2, 1006, "drop-2")
+        await flushMicrotasks()
+
+        close1Gate.resolve(makeOfflineRow({ lastSeenAt }))
+        await Promise.all([close1, ready2, close2])
+        return race
+      }
+
       // Case A: socket-1 close held during D1 transition while socket-2 connects and sends ready ->
       // frameQueue serializes ready behind close so close cannot clobber socket-2 offline in D1,
       // socket-1 skips offline cleanup, socket-2 flips D1 back online, and a later socket-2 close
@@ -1073,15 +1046,14 @@ describe("WebSocketDurableObject", () => {
         mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }] as never)
         mockStubFetch.mockClear()
 
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop", false)
+        const close1 = closeWs(durable, ws1)
         await vi.waitFor(() => expect(resolveCloseD1).toBeTypeOf("function"))
 
         // Same-credential socket-2 connects and sends ready while socket-1 close is awaiting D1.
         // Because close1 owns frameQueue, ready2 MUST wait until close1's D1 transition finishes.
         setLiveSockets([ws2])
         const ready2 = sendWsJson(durable, ws2, readyPayload)
-        await Promise.resolve()
-        await Promise.resolve()
+        await flushMicrotasks()
         expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
 
         resolveCloseD1()
@@ -1094,12 +1066,10 @@ describe("WebSocketDurableObject", () => {
           "ready2:commit_online",
         ])
         expect(dbStatus).toBe("online")
-        const runtimeOps = (await readStubFetchCalls<{ op?: string }>("/owned-bot-runtime"))
-          .map((call) => call.body.op)
+        const runtimeOps = await readRuntimeOps()
         expect(runtimeOps).toContain("replace_machine")
         expect(runtimeOps).not.toContain("offline_machine")
-        expect(store.has(IDENTITY_KEY)).toBe(true)
-        expect(store.has(HANDLE_KEY)).toBe(true)
+        expectMachineKeys(store, true)
 
         // Subsequent socket-2 close sees D1 online (not stale_epoch) and executes full offline cleanup.
         mockMarkMachineOffline.mockImplementationOnce(async () => {
@@ -1107,16 +1077,12 @@ describe("WebSocketDurableObject", () => {
           dbStatus = "offline"
           return makeOfflineRow({ lastSeenAt: "2026-12-28T10:00:05.000Z" })
         })
-        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
-          { botUserId: "bot_1", statusEmoji: null, statusText: null },
-        ])
+        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([{ botUserId: "bot_1", ...NULL_STATUS }])
         mockStubFetch.mockClear()
         setLiveSockets([])
-        await durable.webSocketClose(ws2 as never, 1006, "drop-2", false)
+        await closeWs(durable, ws2, 1006, "drop-2")
         expect(dbStatus).toBe("offline")
-        const close2Ops = (await readStubFetchCalls<{ op?: string }>("/owned-bot-runtime"))
-          .map((call) => call.body.op)
-        expect(close2Ops).toContain("offline_machine")
+        expect(await readRuntimeOps()).toContain("offline_machine")
         expect(store.has(IDENTITY_KEY)).toBe(false)
       }
 
@@ -1132,32 +1098,29 @@ describe("WebSocketDurableObject", () => {
         mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }] as never)
         mockStubFetch.mockClear()
 
-        let releaseOfflineStatus!: () => void
+        const statusGate = mockGate()
         let heldOfflineStatus = false
         mockStubFetch.mockImplementation(async (req: Request) => {
-          const cloned = req.clone()
-          const text = await cloned.text().catch(() => "")
+          const text = await req.clone().text().catch(() => "")
           if (!heldOfflineStatus && text.includes("community:machine.status") && text.includes('"offline"')) {
             heldOfflineStatus = true
-            await new Promise<void>((resolve) => { releaseOfflineStatus = resolve })
+            await statusGate.enter()
           }
           return new Response("ok")
         })
 
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop", false)
-        await vi.waitFor(() => expect(heldOfflineStatus).toBe(true))
+        const close1 = closeWs(durable, ws1)
+        await statusGate.waitUntilCalled()
 
         setLiveSockets([ws2])
         const ready2 = sendWsJson(durable, ws2, readyPayload)
-        releaseOfflineStatus()
+        statusGate.resolve()
         await Promise.all([close1, ready2])
 
-        const runtimeOps = (await readStubFetchCalls<{ op?: string }>("/owned-bot-runtime"))
-          .map((call) => call.body.op)
+        const runtimeOps = await readRuntimeOps()
         expect(runtimeOps).toContain("replace_machine")
         expect(runtimeOps).not.toContain("offline_machine")
-        expect(store.has(IDENTITY_KEY)).toBe(true)
-        expect(store.has(HANDLE_KEY)).toBe(true)
+        expectMachineKeys(store, true)
       }
 
       // Case C: socket-2 connects, sends ready (latestReadySeq > offlineSeq), AND closes before socket-1 resumes ->
@@ -1165,23 +1128,21 @@ describe("WebSocketDurableObject", () => {
       {
         const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-p01-c", false)
         const ws2 = createMachineSocket()
-        let resolveCloseD1!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveCloseD1 = () => resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T10:00:02.000Z" }))
-        }))
+        const closeD1Gate = mockGate<unknown>()
+        mockMarkMachineOffline.mockImplementationOnce(closeD1Gate.enter)
         mockUpsertMachineByMachineId.mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline" }))
         mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
         mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }] as never)
 
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop", false)
-        await vi.waitFor(() => expect(resolveCloseD1).toBeTypeOf("function"))
+        const close1 = closeWs(durable, ws1)
+        await closeD1Gate.waitUntilCalled()
 
         setLiveSockets([ws2])
         const ready2 = sendWsJson(durable, ws2, readyPayload)
         setLiveSockets([])
         mockStubFetch.mockClear()
 
-        resolveCloseD1()
+        closeD1Gate.resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T10:00:02.000Z" }))
         await close1
         // close1 aborted without touching User DO / presence; now let queued ready2 finish.
         expect(mockStubFetch).not.toHaveBeenCalled()
@@ -1195,41 +1156,35 @@ describe("WebSocketDurableObject", () => {
       {
         const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-p13-unready", true)
         const ws2 = createMachineSocket()
-        let resolveCloseD1!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveCloseD1 = () => resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T10:00:03.000Z" }))
-        }))
-        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
-          { botUserId: "bot_1", statusEmoji: null, statusText: null },
-        ])
+        const closeD1Gate = mockGate<unknown>()
+        mockMarkMachineOffline.mockImplementationOnce(closeD1Gate.enter)
+        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([{ botUserId: "bot_1", ...NULL_STATUS }])
         mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }] as never)
         mockStubFetch.mockClear()
 
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop", false)
-        await vi.waitFor(() => expect(resolveCloseD1).toBeTypeOf("function"))
+        const close1 = closeWs(durable, ws1)
+        await closeD1Gate.waitUntilCalled()
 
         // Same-credential ws2 connects (authenticated, NOT ready yet: controlHeartbeat undefined).
         setLiveSockets([ws2])
 
         // ws1 D1 offline write resolves: ws2 is un-ready so ws1 MUST run full offline cleanup
         // without wiping ws2's DO identity/handle keys.
-        resolveCloseD1()
+        closeD1Gate.resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T10:00:03.000Z" }))
         await close1
 
         expect(mockClearBotActivityPresetsOnDisconnect).toHaveBeenCalledWith(expect.anything(), "cm_1")
         const runtimeOps = (await readStubFetchCalls<{ op?: string; machineId?: string }>("/owned-bot-runtime"))
           .map((call) => call.body)
         expect(runtimeOps).toContainEqual({ op: "offline_machine", machineId: "cm_1" })
-        expect(store.has(IDENTITY_KEY)).toBe(true)
-        expect(store.has(HANDLE_KEY)).toBe(true)
+        expectMachineKeys(store, true)
 
         // Now ws2 disconnects BEFORE ever sending ready -> D1 already offline (stale_epoch) ->
         // local identity/handle keys are cleared cleanly with zero stranded online state.
         setLiveSockets([])
         mockMarkMachineOffline.mockResolvedValueOnce(null)
-        await durable.webSocketClose(ws2 as never, 1006, "drop-before-ready", false)
-        expect(store.has(IDENTITY_KEY)).toBe(false)
-        expect(store.has(HANDLE_KEY)).toBe(false)
+        await closeWs(durable, ws2, 1006, "drop-before-ready")
+        expectMachineKeys(store, false)
       }
 
       // Case E: socket connects mid-alarm while storage.get(IDENTITY_KEY) yields ->
@@ -1258,52 +1213,16 @@ describe("WebSocketDurableObject", () => {
       // credential and completes full offline cleanup (preset clear + STATUS_UPDATE +
       // MACHINE_STATUS(offline) + offline_machine + PRESENCE_UPDATE(false)).
       {
-        const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-close-ready-close", true)
-        const ws2 = createMachineSocket()
-        let dbStatus: "online" | "offline" = "online"
-        let resolveClose1D1!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveClose1D1 = () => {
-            dbStatus = "offline"
-            resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T13:55:00.000Z" }))
-          }
-        }))
-        mockMarkMachineOffline.mockImplementationOnce(async () => {
-          if (dbStatus !== "online") return null
-          dbStatus = "offline"
-          return makeOfflineRow({ lastSeenAt: "2026-12-28T13:55:01.000Z" })
-        })
-        mockFindCredentialByHash.mockResolvedValueOnce({
-          credentialId: "cred_1",
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "epoch-close-ready-close",
-          doName: "do_1",
-        })
-        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
-          { botUserId: "bot_1", statusEmoji: null, statusText: null },
-        ])
-        mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }] as never)
-        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
-        mockUpsertMachineByMachineId.mockClear()
-        mockStubFetch.mockClear()
-
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop-1", false)
-        await vi.waitFor(() => expect(resolveClose1D1).toBeTypeOf("function"))
-
-        // ws2 connects, sends ready (latestReadySeq = 2), and immediately closes (latestOfflineSeq = 3)
-        // before close1's D1 transition even resumes.
-        setLiveSockets([ws2])
-        const ready2 = sendWsJson(durable, ws2, readyPayload)
-        await Promise.resolve()
-        await Promise.resolve()
-        setLiveSockets([])
-        const close2 = durable.webSocketClose(ws2 as never, 1006, "drop-2", false)
-        await Promise.resolve()
-        await Promise.resolve()
-
-        resolveClose1D1()
-        await Promise.all([close1, ready2, close2])
+        const { store } = await runCloseReadyClose(
+          "epoch-close-ready-close",
+          "2026-12-28T13:55:00.000Z",
+          makeCredentialRecord("epoch-close-ready-close"),
+          () => {
+            mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([{ botUserId: "bot_1", ...NULL_STATUS }])
+            mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }] as never)
+            mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+          },
+        )
 
         expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
         expect(mockFindCredentialByHash).toHaveBeenCalledWith(expect.anything(), "epoch-close-ready-close")
@@ -1322,8 +1241,7 @@ describe("WebSocketDurableObject", () => {
         expect(bodies).toContainEqual(expect.objectContaining({
           type: "community:status.update",
           userId: "bot_1",
-          statusEmoji: null,
-          statusText: null,
+          ...NULL_STATUS,
         }))
         expect(bodies).toContainEqual(expect.objectContaining({
           type: "community:machine.status",
@@ -1333,43 +1251,21 @@ describe("WebSocketDurableObject", () => {
         }))
         expect(bodies).toContainEqual({ op: "offline_machine", machineId: "cm_1" })
         expect(bodies).toContainEqual({ userId: "bot_1", online: false })
-        expect(store.has(IDENTITY_KEY)).toBe(false)
-        expect(store.has(HANDLE_KEY)).toBe(false)
+        expectMachineKeys(store, false)
       }
 
       // Case G: same ws1 close -> ws2 ready -> ws2 close trace, but credential was revoked in D1 ->
       // findCredentialByHash returns null -> close2 clears pendingOfflineLastSeenAt and skips broadcast.
       {
-        const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-revoked-pending", true)
-        const ws2 = createMachineSocket()
-        let resolveClose1D1!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((resolve) => {
-          resolveClose1D1 = () => resolve(makeOfflineRow({ lastSeenAt: "2026-12-28T13:56:00.000Z" }))
-        }))
-        mockMarkMachineOffline.mockResolvedValueOnce(null)
-        mockFindCredentialByHash.mockResolvedValueOnce(null)
-        mockClearBotActivityPresetsOnDisconnect.mockClear()
-        mockStubFetch.mockClear()
-
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop-1", false)
-        await vi.waitFor(() => expect(resolveClose1D1).toBeTypeOf("function"))
-
-        setLiveSockets([ws2])
-        const ready2 = sendWsJson(durable, ws2, readyPayload)
-        await Promise.resolve()
-        await Promise.resolve()
-        setLiveSockets([])
-        const close2 = durable.webSocketClose(ws2 as never, 1006, "drop-2", false)
-        await Promise.resolve()
-        await Promise.resolve()
-
-        resolveClose1D1()
-        await Promise.all([close1, ready2, close2])
+        const { store } = await runCloseReadyClose(
+          "epoch-revoked-pending",
+          "2026-12-28T13:56:00.000Z",
+          null,
+        )
 
         expect(mockClearBotActivityPresetsOnDisconnect).not.toHaveBeenCalled()
         expect(mockStubFetch).not.toHaveBeenCalled()
-        expect(store.has(IDENTITY_KEY)).toBe(false)
-        expect(store.has(HANDLE_KEY)).toBe(false)
+        expectMachineKeys(store, false)
       }
 
       // Case H: offline machine -> ws1 ready1 flips D1 offline -> online and yields on
@@ -1381,16 +1277,14 @@ describe("WebSocketDurableObject", () => {
       {
         const { durable, store, ws: ws1, setLiveSockets } = setupReadyRace("epoch-ready-handoff", true)
         const ws2 = createMachineSocket()
-        let releaseReconcile!: () => void
+        const reconcileGate = mockGate<Array<{ botUserId: string; statusEmoji: string; statusText: string }>>()
         mockUpsertMachineByMachineId.mockReset()
         mockUpsertMachineByMachineId
           .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
           .mockResolvedValueOnce(raceReadyResult({ priorStatus: "online", priorDaemonVersion: "0.1.88" }))
         mockReconcileBotActivityFromRunningAgents.mockReset()
         mockReconcileBotActivityFromRunningAgents
-          .mockImplementationOnce(() => new Promise((resolve) => {
-            releaseReconcile = () => resolve([])
-          }))
+          .mockImplementationOnce(reconcileGate.enter)
           .mockResolvedValueOnce([])
         mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }] as never)
         mockListServerIdsForUser.mockResolvedValue(["srv_1"])
@@ -1398,19 +1292,17 @@ describe("WebSocketDurableObject", () => {
         mockStubFetch.mockClear()
 
         const ready1 = sendWsJson(durable, ws1, readyPayload)
-        await vi.waitFor(() => expect(releaseReconcile).toBeTypeOf("function"))
+        await reconcileGate.waitUntilCalled()
 
         // ws1 closes while ready1 is yielded, then ws2 connects and queues ready2.
         setLiveSockets([])
-        const close1 = durable.webSocketClose(ws1 as never, 1006, "drop-1", false)
-        await Promise.resolve()
-        await Promise.resolve()
+        const close1 = closeWs(durable, ws1, 1006, "drop-1")
+        await flushMicrotasks()
         setLiveSockets([ws2])
         const ready2 = sendWsJson(durable, ws2, readyPayload)
-        await Promise.resolve()
-        await Promise.resolve()
+        await flushMicrotasks()
 
-        releaseReconcile()
+        reconcileGate.resolve([])
         await Promise.all([ready1, close1, ready2])
 
         expect(mockMarkMachineOffline).not.toHaveBeenCalled()
@@ -1425,36 +1317,22 @@ describe("WebSocketDurableObject", () => {
           machine: expect.objectContaining({ id: "cm_1", status: "online" }),
         }))
         expect(bodies).toContainEqual({ userId: "bot_1", online: true })
-        expect(store.has(IDENTITY_KEY)).toBe(true)
-        expect(store.has(HANDLE_KEY)).toBe(true)
+        expectMachineKeys(store, true)
       }
     })
 
     it("emits replace_machine(online) to User DO on heartbeat recovery when priorStatus is offline", async () => {
       const { durable, ws, setLiveSockets } = setupReadyRace("epoch-hb-recover", true)
-      ws.serializeAttachment({
-        type: "community-machine",
-        machineId: "cm_1",
-        userId: "u_1",
-        authenticated: true,
-        controlHeartbeat: true,
-        lastHeartbeatAckAt: Date.now(),
-      })
+      attachHeartbeat(ws, Date.now())
       setLiveSockets([ws])
-      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
-        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T10:05:00.000Z" },
-        priorStatus: "offline",
-      }))
+      mockOnlineHeartbeat("2026-12-28T10:05:00.000Z", "offline")
       // First alarm (priorStatus: "offline") hits transient listBotsForMachine failure ->
       // latches pendingOnlinePresenceBroadcast = true so the next steady-state alarm retries!
       mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_ALARM_TEMP"))
       mockStubFetch.mockClear()
       await durable.alarm()
 
-      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition({
-        machine: { id: "cm_1", status: "online", lastSeenAt: "2026-12-28T14:25:30.000Z" },
-        priorStatus: "online",
-      }))
+      mockOnlineHeartbeat("2026-12-28T14:25:30.000Z", "online")
       mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }, { id: "bot_2" }] as never)
       mockStubFetch.mockClear()
 
@@ -1465,29 +1343,20 @@ describe("WebSocketDurableObject", () => {
         machineId?: string
         bots?: Array<Record<string, unknown>>
       }>("/owned-bot-runtime")
+      const preservedBot = (botId: string) => ({
+        botId,
+        online: true,
+        state: "idle",
+        preserveExistingClones: true,
+        preserveExistingContextUsage: true,
+        preserveOnlineState: true,
+      })
       expect(runtimeCalls).toContainEqual(expect.objectContaining({
         targetUserId: "u_1",
         body: {
           op: "replace_machine",
           machineId: "cm_1",
-          bots: [
-            {
-              botId: "bot_1",
-              online: true,
-              state: "idle",
-              preserveExistingClones: true,
-              preserveExistingContextUsage: true,
-              preserveOnlineState: true,
-            },
-            {
-              botId: "bot_2",
-              online: true,
-              state: "idle",
-              preserveExistingClones: true,
-              preserveExistingContextUsage: true,
-              preserveOnlineState: true,
-            },
-          ],
+          bots: [preservedBot("bot_1"), preservedBot("bot_2")],
         },
       }))
     })
@@ -1499,9 +1368,7 @@ describe("WebSocketDurableObject", () => {
         mockMarkMachineOffline
           .mockResolvedValueOnce(makeOfflineRow({ lastSeenAt: "2026-12-28T14:30:00.000Z" }))
           .mockResolvedValueOnce(null)
-        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([
-          { botUserId: "bot_1", statusEmoji: null, statusText: null },
-        ])
+        mockClearBotActivityPresetsOnDisconnect.mockResolvedValueOnce([{ botUserId: "bot_1", ...NULL_STATUS }])
         mockListBotsForMachine.mockResolvedValueOnce([{ id: "bot_1" }] as never)
         mockListServerIdsForUser.mockResolvedValue(["srv_1"])
         mockStubFetch.mockClear()
@@ -1518,12 +1385,11 @@ describe("WebSocketDurableObject", () => {
           status: "offline",
         }))
         expect(bodies).toContainEqual({ op: "offline_machine", machineId: "cm_1" })
-        expect(store.has(IDENTITY_KEY)).toBe(false)
-        expect(store.has(HANDLE_KEY)).toBe(false)
+        expectMachineKeys(store, false)
 
         // Redundant webSocketClose after webSocketError must not double-broadcast or touch D1.
         mockStubFetch.mockClear()
-        await durable.webSocketClose(ws as never, 1011, "Internal error", false)
+        await closeWs(durable, ws, 1011, "Internal error")
         expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
         expect(mockStubFetch).not.toHaveBeenCalled()
       }
@@ -1544,54 +1410,42 @@ describe("WebSocketDurableObject", () => {
       }
     })
 
-    it("stamps controlHeartbeat on live ws1 across cross-socket ready overlap and skips closed ws2 ready", async () => {
+    const runCrossSocketHandover = async (
+      credentialHash: string,
+      startMs: number,
+      setupListBots: () => void,
+    ) => {
       vi.useFakeTimers()
-      const startMs = Date.UTC(2026, 11, 28, 14, 40, 0)
       vi.setSystemTime(startMs)
-
-      const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-cross-ready", true)
-      ws1.serializeAttachment({
-        type: "community-machine",
-        machineId: "cm_1",
-        userId: "u_1",
-        authenticated: true,
+      const race = setupReadyRace(credentialHash, true)
+      race.ws.serializeAttachment({
+        ...(race.ws.deserializeAttachment() as Record<string, unknown>),
         connectedAt: startMs,
       })
       const ws2 = createMachineSocket()
-      let resolveReady1!: (value: unknown) => void
       mockUpsertMachineByMachineId.mockReset()
-      mockUpsertMachineByMachineId.mockImplementationOnce(
-        () => new Promise((resolve) => { resolveReady1 = resolve }),
-      )
+      const ready1Gate = mockReadyGate()
 
-      setLiveSockets([ws1])
-      const ready1 = sendWsJson(durable, ws1, readyPayload)
-      await vi.waitFor(() => expect(resolveReady1).toBeTypeOf("function"))
+      race.setLiveSockets([race.ws])
+      const ready1 = sendWsJson(race.durable, race.ws, readyPayload)
+      await ready1Gate.waitUntilCalled()
+      race.setLiveSockets([race.ws, ws2])
+      const ready2 = sendWsJson(race.durable, ws2, readyPayload)
+      await flushMicrotasks()
 
-      // Cross-socket ws2 sends ready (bumping latestReadySeq > ready1) and stays open while
-      // ready1 resolves -> ready1 stamps controlHeartbeat on ws1 and defers presence to ws2;
-      // then ws2 closes right after ws1 attachment is written (before ready2 enters frameQueue),
-      // so ready2 flushes 0ms online handover for live ws1 without a 2nd D1 ready call.
-      setLiveSockets([ws1, ws2])
-      const ready2 = sendWsJson(durable, ws2, readyPayload)
-      await Promise.resolve()
-      await Promise.resolve()
-
-      const origAttach = ws1.serializeAttachment.bind(ws1)
-      ws1.serializeAttachment = vi.fn((next: unknown) => {
-        origAttach(next)
-        if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
-          queueMicrotask(() => {
-            ws2.readyState = WebSocket.CLOSED
-            setLiveSockets([ws1])
-          })
-        }
-      })
-      mockListBotsForMachine.mockResolvedValue([
-        { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
-      ])
-      resolveReady1(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+      closeSocketOnControlHeartbeat(race.ws, ws2, race.setLiveSockets)
+      setupListBots()
+      ready1Gate.resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
       await Promise.all([ready1, ready2])
+      return race
+    }
+
+    it("stamps controlHeartbeat on live ws1 across cross-socket ready overlap and skips closed ws2 ready", async () => {
+      const { durable, ws: ws1 } = await runCrossSocketHandover(
+        "epoch-cross-ready",
+        Date.UTC(2026, 11, 28, 14, 40, 0),
+        () => mockListBotsForMachine.mockResolvedValue([makeBotRecord("bot_1")]),
+      )
 
       // ws1 MUST have controlHeartbeat: true so 15s grace alarm does NOT kill ws1 with 1008,
       // closed ws2's ready MUST NOT issue a 2nd D1 ready call, AND pending online presence +
@@ -1614,59 +1468,18 @@ describe("WebSocketDurableObject", () => {
         }),
       )
 
-      vi.advanceTimersByTime(20_000)
-      mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
-      await durable.alarm()
-      expect(ws1.close).not.toHaveBeenCalled()
+      await expectSurvivesGraceAlarm(durable, ws1)
     })
 
     it("recovers pendingOnlinePresenceBroadcast and listBotsForMachine error on alarm", async () => {
-      vi.useFakeTimers()
-      const startMs = Date.UTC(2026, 4, 20, 0, 0, 0)
-      vi.setSystemTime(startMs)
-      const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-alarm-recover", true)
-      ws1.serializeAttachment({
-        type: "community-machine",
-        machineId: "cm_1",
-        userId: "u_1",
-        authenticated: true,
-        connectedAt: startMs,
-      })
-      const ws2 = createMachineSocket()
-      let resolveReady1!: (value: unknown) => void
-      mockUpsertMachineByMachineId.mockReset()
-      mockUpsertMachineByMachineId.mockImplementationOnce(
-        () => new Promise((resolve) => { resolveReady1 = resolve }),
+      const { durable } = await runCrossSocketHandover(
+        "epoch-alarm-recover",
+        Date.UTC(2026, 4, 20, 0, 0, 0),
+        () => mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP_ERROR")),
       )
 
-      setLiveSockets([ws1])
-      const ready1 = sendWsJson(durable, ws1, readyPayload)
-      await vi.waitFor(() => expect(resolveReady1).toBeTypeOf("function"))
-      setLiveSockets([ws1, ws2])
-      const ready2 = sendWsJson(durable, ws2, readyPayload)
-      await Promise.resolve()
-      await Promise.resolve()
-
-      // Simulate transient D1 error on listBotsForMachine during ws2 handover flush:
-      // pendingOnlinePresenceBroadcast + pendingOwnedBotRuntimeSync MUST stay pending for alarm.
-      const origAttach = ws1.serializeAttachment.bind(ws1)
-      ws1.serializeAttachment = vi.fn((next: unknown) => {
-        origAttach(next)
-        if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
-          queueMicrotask(() => {
-            ws2.readyState = WebSocket.CLOSED
-            setLiveSockets([ws1])
-          })
-        }
-      })
-      mockListBotsForMachine.mockRejectedValueOnce(new Error("D1_TEMP_ERROR"))
-      resolveReady1(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
-      await Promise.all([ready1, ready2])
-
       mockStubFetch.mockClear()
-      mockListBotsForMachine.mockResolvedValue([
-        { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
-      ])
+      mockListBotsForMachine.mockResolvedValue([makeBotRecord("bot_1")])
       vi.advanceTimersByTime(20_000)
       mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
       await durable.alarm()
@@ -1692,7 +1505,7 @@ describe("WebSocketDurableObject", () => {
       mockMarkMachineOffline.mockReset()
       mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
       setLiveSockets([ws1])
-      await durable.webSocketClose(ws2 as unknown as WebSocket, 1000, "closed", true)
+      await closeWs(durable, ws2, 1000, "closed", true)
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
 
       // Concurrent webSocketError + webSocketClose on a fresh live socket runs offline once.
@@ -1701,7 +1514,7 @@ describe("WebSocketDurableObject", () => {
       mockMarkMachineOffline.mockReset()
       mockMarkMachineOffline.mockResolvedValueOnce(makeOfflineRow())
       const errP = d2.webSocketError(ws3 as unknown as WebSocket, new Error("reset"))
-      const closeP = d2.webSocketClose(ws3 as unknown as WebSocket, 1011, "reset", false)
+      const closeP = closeWs(d2, ws3, 1011, "reset")
       setLive2([])
       await Promise.all([errP, closeP])
       expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
@@ -1718,45 +1531,40 @@ describe("WebSocketDurableObject", () => {
       const startMs = Date.UTC(2026, 11, 28, 16, 0, 0)
       vi.setSystemTime(startMs)
 
+      const startPreD1Queue = async (credentialHash: string) => {
+        const race = setupReadyRace(credentialHash, true)
+        const ws1 = createMachineSocket({ connectedAt: startMs })
+        const ws2 = createMachineSocket()
+        const ready0Gate = mockGate<unknown>()
+        mockUpsertMachineByMachineId.mockReset()
+        mockUpsertMachineByMachineId
+          .mockImplementationOnce(ready0Gate.enter)
+          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
+        mockListBotsForMachine.mockResolvedValue([makeBotRecord("bot_1")])
+        mockStubFetch.mockClear()
+
+        race.setLiveSockets([race.ws, ws1])
+        const p0 = sendWsJson(race.durable, race.ws, readyPayload)
+        await ready0Gate.waitUntilCalled()
+        const p1 = sendWsJson(race.durable, ws1, readyPayload)
+        race.setLiveSockets([race.ws, ws1, ws2])
+        const p2 = sendWsJson(race.durable, ws2, readyPayload)
+        return { ...race, ws0: race.ws, ws1, ws2, ready0Gate, p0, p1, p2 }
+      }
+
       // 1. Pre-D1 queued on frameQueue: ws0 holds frameQueue while ws1 queues ready1, then ws2
       //    queues ready2 (bumping latestReadySeq) and disconnects (webSocketClose bumping latestOfflineSeq).
       {
-        const { durable, ws: ws0, setLiveSockets } = setupReadyRace("epoch-pred1-queue", true)
-        const ws1 = createMachineSocket()
-        ws1.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          connectedAt: startMs,
-        })
-        const ws2 = createMachineSocket()
-        let releaseGate!: () => void
-        const gateReady0 = new Promise<unknown>((resolve) => {
-          releaseGate = () => resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
-        })
-        mockUpsertMachineByMachineId.mockReset()
-        mockUpsertMachineByMachineId
-          .mockReturnValueOnce(gateReady0)
-          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
-        mockListBotsForMachine.mockResolvedValue([
-          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
-        ])
-
-        setLiveSockets([ws0, ws1])
-        const p0 = sendWsJson(durable, ws0, readyPayload)
-        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
-        const p1 = sendWsJson(durable, ws1, readyPayload)
-        setLiveSockets([ws0, ws1, ws2])
-        const p2 = sendWsJson(durable, ws2, readyPayload)
+        const { durable, ws0, ws1, ws2, setLiveSockets, ready0Gate, p0, p1, p2 } =
+          await startPreD1Queue("epoch-pred1-queue")
         ws2.readyState = WebSocket.CLOSED
         setLiveSockets([ws0, ws1])
-        const pClose2 = durable.webSocketClose(ws2 as unknown as WebSocket, 1006, "dropped", false)
+        const pClose2 = closeWs(durable, ws2, 1006, "dropped")
 
         // Release ws0 so ready1 enters handleReadyFrame AFTER ws2 bumped latestReadySeq & closed.
         ws0.readyState = WebSocket.CLOSED
         setLiveSockets([ws1])
-        releaseGate()
+        ready0Gate.resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
         await Promise.all([p0, p1, p2, pClose2])
 
         expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
@@ -1775,59 +1583,20 @@ describe("WebSocketDurableObject", () => {
         const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
         expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
 
-        vi.advanceTimersByTime(20_000)
-        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
-        await durable.alarm()
-        expect(ws1.close).not.toHaveBeenCalled()
+        await expectSurvivesGraceAlarm(durable, ws1)
       }
 
       // 1b. Pre-D1 queued while ws2 stays OPEN/live during ws1's ready1: ws1 MUST still commit D1
       //     and stamp controlHeartbeat: true so it survives the 20s alarm even if ws2 closes right after.
       {
-        const { durable, ws: ws0, setLiveSockets } = setupReadyRace("epoch-pred1-live-ws2", true)
-        const ws1 = createMachineSocket()
-        ws1.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          connectedAt: startMs,
-        })
-        const ws2 = createMachineSocket()
-        let releaseGate!: () => void
-        const gateReady0 = new Promise<unknown>((resolve) => {
-          releaseGate = () => resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
-        })
-        mockUpsertMachineByMachineId.mockReset()
-        mockUpsertMachineByMachineId
-          .mockReturnValueOnce(gateReady0)
-          .mockResolvedValueOnce(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
-        mockListBotsForMachine.mockResolvedValue([
-          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
-        ])
-        mockStubFetch.mockClear()
-
-        setLiveSockets([ws0, ws1])
-        const p0 = sendWsJson(durable, ws0, readyPayload)
-        await vi.waitFor(() => expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(1))
-        const p1 = sendWsJson(durable, ws1, readyPayload)
-        setLiveSockets([ws0, ws1, ws2])
-        const p2 = sendWsJson(durable, ws2, readyPayload)
+        const { durable, ws0, ws1, ws2, setLiveSockets, ready0Gate, p0, p1, p2 } =
+          await startPreD1Queue("epoch-pred1-live-ws2")
 
         // Close ws2 right after ws1 writes controlHeartbeat (while ws2 stayed OPEN through ws1 pre-D1).
-        const origAttach = ws1.serializeAttachment.bind(ws1)
-        ws1.serializeAttachment = vi.fn((next: unknown) => {
-          origAttach(next)
-          if ((next as { controlHeartbeat?: boolean } | null)?.controlHeartbeat === true) {
-            queueMicrotask(() => {
-              ws2.readyState = WebSocket.CLOSED
-              setLiveSockets([ws1])
-            })
-          }
-        })
+        closeSocketOnControlHeartbeat(ws1, ws2, setLiveSockets)
         ws0.readyState = WebSocket.CLOSED
         setLiveSockets([ws1, ws2])
-        releaseGate()
+        ready0Gate.resolve(raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" }))
         await Promise.all([p0, p1, p2])
 
         expect((ws1._attachment as { controlHeartbeat?: boolean } | null)?.controlHeartbeat).toBe(true)
@@ -1835,10 +1604,7 @@ describe("WebSocketDurableObject", () => {
         const runtime = await readStubFetchBodies<{ op?: string }>("/owned-bot-runtime")
         expect(runtime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
 
-        vi.advanceTimersByTime(20_000)
-        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
-        await durable.alarm()
-        expect(ws1.close).not.toHaveBeenCalled()
+        await expectSurvivesGraceAlarm(durable, ws1)
       }
 
       // 2. Retrying D1: ws1's initial ready fails attempt 1 transiently; ws2 sends ready2 and closes
@@ -1846,19 +1612,9 @@ describe("WebSocketDurableObject", () => {
       //    stamps controlHeartbeat: true cleanly.
       {
         vi.useRealTimers()
-        const { withD1Retry } = await vi.importActual<typeof import("@alook/shared/db")>("@alook/shared/db")
-        mockWithD1Retry.mockImplementation(
-          async <T>(fn: () => Promise<T>, opts?: { route?: string }): Promise<T> =>
-            withD1Retry(fn, { ...opts, baseDelayMs: 0 }),
-        )
+        await enableZeroDelayD1Retry()
         const { durable, ws: ws1, setLiveSockets } = setupReadyRace("epoch-pred1-retry", true)
-        ws1.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          connectedAt: startMs,
-        })
+        ws1.serializeAttachment({ ...(ws1.deserializeAttachment() as Record<string, unknown>), connectedAt: startMs })
         const ws2 = createMachineSocket()
         let attempt = 0
         let ws2ReadyPromise: Promise<void> | undefined
@@ -1874,9 +1630,7 @@ describe("WebSocketDurableObject", () => {
           }
           return raceReadyResult({ priorStatus: "offline", priorDaemonVersion: "0.1.88" })
         })
-        mockListBotsForMachine.mockResolvedValue([
-          { id: "bot_1", name: "Bot", discriminator: "0001", description: "" },
-        ])
+        mockListBotsForMachine.mockResolvedValue([makeBotRecord("bot_1")])
         mockStubFetch.mockClear()
 
         setLiveSockets([ws1])
@@ -1888,10 +1642,8 @@ describe("WebSocketDurableObject", () => {
         expect(retryRuntime).toContainEqual(expect.objectContaining({ op: "replace_machine" }))
         const nowAfterRetry = Date.now()
         vi.useFakeTimers()
-        vi.setSystemTime(nowAfterRetry + 20_000)
-        mockTouchMachineHeartbeat.mockResolvedValueOnce(makeMachineTransition())
-        await durable.alarm()
-        expect(ws1.close).not.toHaveBeenCalled()
+        vi.setSystemTime(nowAfterRetry)
+        await expectSurvivesGraceAlarm(durable, ws1)
       }
     })
 
@@ -1929,8 +1681,7 @@ describe("WebSocketDurableObject", () => {
       const keep = makeCtx()
       mockMarkMachineOffline.mockResolvedValueOnce(null)
       expect(await markIdentityOffline(keep.ctx, keep.identity, "close")).toBe(false)
-      expect(keep.store.has(IDENTITY_KEY)).toBe(true)
-      expect(keep.store.has(HANDLE_KEY)).toBe(true)
+      expectMachineKeys(keep.store, true)
 
       // 2. clearLocalOnStaleFlip=true clears local lifecycle on stale_epoch (no pending offline + invalid cred).
       const cleared = makeCtx()
@@ -1938,8 +1689,7 @@ describe("WebSocketDurableObject", () => {
       expect(await markIdentityOffline(cleared.ctx, cleared.identity, "close", undefined, {
         clearLocalOnStaleFlip: true,
       })).toBe(false)
-      expect(cleared.store.has(IDENTITY_KEY)).toBe(false)
-      expect(cleared.store.has(HANDLE_KEY)).toBe(false)
+      expectMachineKeys(cleared.store, false)
 
       const rotated = makeCtx()
       rotated.sync.pendingOfflineLastSeenAt = "2026-12-28T00:00:00.000Z"
@@ -1954,18 +1704,17 @@ describe("WebSocketDurableObject", () => {
       // 3. Replacement socket attaching mid-D1 or forceCloseGen bump suppresses stale-flip local clear.
       for (const mode of ["replacement", "forceClose"] as const) {
         const guarded = makeCtx()
-        let releaseD1!: () => void
-        mockMarkMachineOffline.mockImplementationOnce(() => new Promise((r) => { releaseD1 = () => r(null) }))
+        const d1Gate = mockGate<null>()
+        mockMarkMachineOffline.mockImplementationOnce(d1Gate.enter)
         const pending = markIdentityOffline(guarded.ctx, guarded.identity, "close", undefined, {
           clearLocalOnStaleFlip: true,
         })
-        await vi.waitFor(() => expect(releaseD1).toBeTypeOf("function"))
+        await d1Gate.waitUntilCalled()
         if (mode === "replacement") guarded.setSockets([createMachineSocket() as unknown as WebSocket])
         else guarded.sync.forceCloseGen += 1
-        releaseD1()
+        d1Gate.resolve(null)
         expect(await pending).toBe(false)
-        expect(guarded.store.has(IDENTITY_KEY)).toBe(true)
-        expect(guarded.store.has(HANDLE_KEY)).toBe(true)
+        expectMachineKeys(guarded.store, true)
       }
     })
   })

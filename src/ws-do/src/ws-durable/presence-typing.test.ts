@@ -65,6 +65,13 @@ import {
   sendPresenceSnapshot,
 } from "./presence-typing"
 import { createScopeRoomState } from "./scope-room"
+import {
+  makeBotRecord,
+  mockGate,
+  NULL_STATUS,
+  postInternalJson,
+  WORKING_STATUS,
+} from "../__mocks__/ws-durable-fixtures"
 
 type Durable = ReturnType<typeof createDO>["durable"]
 
@@ -115,6 +122,18 @@ function sendTyping(
   }, options)
 }
 
+async function sendTypingAndFlush(
+  durable: Durable,
+  ws: MockWebSocket,
+  channelId?: unknown,
+  kind: "start" | "stop" = "start",
+  extra: Record<string, unknown> = {},
+  options?: { allowInvalid?: boolean },
+) {
+  await sendTyping(durable, ws, channelId, kind, extra, options)
+  await flushAsyncWork()
+}
+
 function sendFocusSet(durable: Durable, ws: MockWebSocket, serverId: string, channelIds: string[]) {
   return sendWsJson(durable, ws, {
     type: "community:focus.set",
@@ -122,6 +141,46 @@ function sendFocusSet(durable: Durable, ws: MockWebSocket, serverId: string, cha
     channelIds,
     schemaVersion: BUSINESS_SCHEMA_VERSION,
   })
+}
+
+function expectSweptUnauthorized(ws: MockWebSocket, userId: string) {
+  expect(ws.deserializeAttachment()).toMatchObject({ type: "user", userId, authenticated: false })
+  expect(ws.close).toHaveBeenCalledWith(1008, "Unauthorized")
+}
+
+function mockWsDoRouter(env: Env, handler: (id: string, req: Request) => Promise<unknown>) {
+  ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
+  ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation((id: string) => ({
+    fetch: vi.fn((req: Request) => handler(id, req)),
+  }))
+}
+
+function expectNoTypingFanout(env?: Env) {
+  if (env) expect((env.WS_DO as any).get).not.toHaveBeenCalled()
+  expect(mockStubFetch).not.toHaveBeenCalled()
+}
+
+async function expectTypingEvent(type: "community:typing.start" | "community:typing.stop") {
+  const [body] = await readStubFetchBodies()
+  expect(body).toEqual({
+    senderUserId: "sender-1",
+    event: { type, channelId: "chan-1", userId: "sender-1" },
+  })
+}
+
+function setupDmTypingMocks(
+  channelId: string,
+  otherUserId: string,
+  opts: { isBlocked?: boolean; areFriends?: boolean; members?: string[] } = {},
+) {
+  mockGetChannelForMember.mockResolvedValue({ id: channelId, serverId: null, type: "dm" })
+  mockGetDMPeer.mockResolvedValue({ otherUserId })
+  if (opts.members) {
+    mockGetChannelType.mockResolvedValue("dm")
+    mockListChannelMemberUserIds.mockResolvedValue(opts.members)
+  }
+  if (opts.isBlocked !== undefined) mockIsBlocked.mockResolvedValue(opts.isBlocked)
+  if (opts.areFriends !== undefined) mockAreFriends.mockResolvedValue(opts.areFriends)
 }
 
 describe("WebSocketDurableObject", () => {
@@ -178,8 +237,7 @@ describe("WebSocketDurableObject", () => {
 
       expect(await res.json()).toEqual({ sent: 0 })
       expect(attacker.send).not.toHaveBeenCalled()
-      expect(attacker.deserializeAttachment()).toMatchObject({ type: "user", userId: "attacker", authenticated: false })
-      expect(attacker.close).toHaveBeenCalledWith(1008, "Unauthorized")
+      expectSweptUnauthorized(attacker, "attacker")
       expect(mockLogWarn).toHaveBeenCalledWith("historical user websocket target mismatch", {
         source: "broadcast",
         targetUserId: "victim",
@@ -253,8 +311,7 @@ describe("WebSocketDurableObject", () => {
       getWebSockets.mockReturnValue([wsAuth])
 
       expect(await checkUserOnline(durable)).toEqual({ online: false })
-      expect(wsAuth.deserializeAttachment()).toMatchObject({ type: "user", userId: "u1", authenticated: false })
-      expect(wsAuth.close).toHaveBeenCalledWith(1008, "Unauthorized")
+      expectSweptUnauthorized(wsAuth, "u1")
       expect(mockGetUserInternal).not.toHaveBeenCalled()
     })
 
@@ -264,8 +321,7 @@ describe("WebSocketDurableObject", () => {
       getWebSockets.mockReturnValue([attacker])
 
       expect(await checkUserOnline(durable, "victim")).toEqual({ online: false })
-      expect(attacker.deserializeAttachment()).toMatchObject({ type: "user", userId: "attacker", authenticated: false })
-      expect(attacker.close).toHaveBeenCalledWith(1008, "Unauthorized")
+      expectSweptUnauthorized(attacker, "attacker")
 
       await durable.webSocketClose(attacker as any, 1008, "Unauthorized", true)
       await flushAsyncWork()
@@ -416,19 +472,15 @@ describe("WebSocketDurableObject", () => {
       mockGetFriendUserIds.mockResolvedValue([])
       mockListGroupDmPeerUserIds.mockResolvedValue(["non-friend-group-peer"])
       const delivered: Array<{ target: string; body: Record<string, unknown> }> = []
-      ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
-      ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation((id: string) => ({
-        fetch: vi.fn(async (req: Request) => {
-          delivered.push({ target: id, body: await req.clone().json() as Record<string, unknown> })
-          return new CFResponse(JSON.stringify({ sent: 1 }))
-        }),
-      }))
+      mockWsDoRouter(env, async (id, req) => {
+        delivered.push({ target: id, body: await req.clone().json() as Record<string, unknown> })
+        return new CFResponse(JSON.stringify({ sent: 1 }))
+      })
 
       await broadcastToAudience(context, "bot-1", {
         type: "community:status.update",
         userId: "bot-1",
-        statusEmoji: "⚡",
-        statusText: "Working on it",
+        ...WORKING_STATUS,
       })
       await broadcastToAudience(context, "bot-1", {
         type: "community:status.update",
@@ -443,8 +495,7 @@ describe("WebSocketDurableObject", () => {
           body: expect.objectContaining({
             type: "community:status.update",
             userId: "bot-1",
-            statusEmoji: "⚡",
-            statusText: "Working on it",
+            ...WORKING_STATUS,
           }),
         },
         {
@@ -463,16 +514,13 @@ describe("WebSocketDurableObject", () => {
       const { durable, env } = createDO()
       mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-1", name: "User", discriminator: "0001" })
       mockGetFriendUserIds.mockResolvedValue(["online", "offline", "stale", "rejected"])
-      ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
-      ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation((id: string) => ({
-        fetch: vi.fn(async (request: Request) => {
-          if (request.method === "POST") return new CFResponse(JSON.stringify({ sent: 1 }))
-          if (id === "user:online") return new CFResponse(JSON.stringify({ online: true }))
-          if (id === "user:offline") return new CFResponse(JSON.stringify({ online: false }))
-          if (id === "user:stale") return new CFResponse(JSON.stringify({ online: false, stale: true }))
-          throw new Error("unreachable user DO")
-        }),
-      }))
+      mockWsDoRouter(env, async (id, request) => {
+        if (request.method === "POST") return new CFResponse(JSON.stringify({ sent: 1 }))
+        if (id === "user:online") return new CFResponse(JSON.stringify({ online: true }))
+        if (id === "user:offline") return new CFResponse(JSON.stringify({ online: false }))
+        if (id === "user:stale") return new CFResponse(JSON.stringify({ online: false, stale: true }))
+        throw new Error("unreachable user DO")
+      })
       const ws = createUserSocket({ userId: "", targetUserId: "user-1", authenticated: false })
 
       await sendWsJson(durable, ws, { type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION })
@@ -511,14 +559,17 @@ describe("WebSocketDurableObject", () => {
       status,
       lastSeenAt: "2026-01-01T00:00:00.000Z",
     })
-    const botOne = { id: "bot-1", name: "Bot One", discriminator: "0001", description: "" }
+    const botOne = makeBotRecord("bot-1", "Bot One", "0001")
+    const botTwo = makeBotRecord("bot-2", "Bot Two", "0002")
+    const botThree = makeBotRecord("bot-3", "Bot Three", "0003")
+    const okRes = (body: Record<string, unknown> = { ok: true }) =>
+      new CFResponse(JSON.stringify(body), { status: 200 })
+    const sentRes = () => okRes({ sent: 1 })
+    const errRes = (status: number, msg = "unavailable") => new CFResponse(msg, { status })
 
     it("fans out community:presence.update(online: true) to every bot bound to the machine, beyond the owner notify", async () => {
       const { context, env } = createPresenceDomain()
-      mockListBotsForMachine.mockResolvedValue([
-        botOne,
-        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
-      ])
+      mockListBotsForMachine.mockResolvedValue([botOne, botTwo])
       mockListServerIdsForUser.mockResolvedValue([])
       mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
       mockStubFetch.mockClear()
@@ -553,11 +604,7 @@ describe("WebSocketDurableObject", () => {
 
     it("coalesces per-peer multi-bot presence without cross-bot leakage and keeps single-bot on /community-broadcast", async () => {
       const { context } = createPresenceDomain()
-      mockListBotsForMachine.mockResolvedValue([
-        botOne,
-        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
-        { id: "bot-3", name: "Bot Three", discriminator: "0003", description: "" },
-      ])
+      mockListBotsForMachine.mockResolvedValue([botOne, botTwo, botThree])
       mockListServerIdsForUser.mockResolvedValue([])
       mockGetFriendUserIds.mockImplementation(async (_db, uid) => {
         if (uid === "bot-1") return ["owner-1", "friend-shared", "friend-only-1"]
@@ -693,19 +740,18 @@ describe("WebSocketDurableObject", () => {
 
     it("batches multi-bot server presence updates (online & offline) with 503 retry, 400 rolling-deploy fallback, and error logging", async () => {
       const { context } = createPresenceDomain()
-      mockListBotsForMachine.mockResolvedValue([
-        botOne,
-        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
-        { id: "bot-3", name: "Bot Three", discriminator: "0003", description: "" },
-      ])
+      mockListBotsForMachine.mockResolvedValue([botOne, botTwo, botThree])
       mockListServerIdsForUser.mockResolvedValue(["srv-1", "srv-2"])
       mockGetFriendUserIds.mockResolvedValue([])
       mockStubFetch.mockClear()
 
+      const readRoomPresence = async () =>
+        (await readStubFetchCalls<{ userId?: string; userIds?: string[]; online?: boolean }>())
+          .filter((call) => call.url === "http://internal/room/presence-change")
+
       // Online batch: 1 RPC per shared server
       await publishMachinePresence(context, "owner-1", machineStatus("online"))
-      let roomCalls = (await readStubFetchCalls<{ userId?: string; userIds?: string[]; online?: boolean }>())
-        .filter((call) => call.url === "http://internal/room/presence-change")
+      let roomCalls = await readRoomPresence()
       expect(roomCalls).toHaveLength(2)
       for (const call of roomCalls) {
         expect(call.body).toEqual({ userIds: ["bot-1", "bot-2", "bot-3"], online: true })
@@ -719,17 +765,16 @@ describe("WebSocketDurableObject", () => {
           const body = await req.clone().json() as { userId?: string; userIds?: string[] }
           if (body.userIds) {
             srv1Attempts += 1
-            if (srv1Attempts === 1) return new CFResponse("busy", { status: 503 })
-            if (srv1Attempts === 2) return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
-            return new CFResponse("legacy room rejects userIds", { status: 400 })
+            if (srv1Attempts === 1) return errRes(503, "busy")
+            if (srv1Attempts === 2) return okRes()
+            return errRes(400, "legacy room rejects userIds")
           }
         }
-        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+        return okRes()
       })
 
       await publishMachinePresence(context, "owner-1", machineStatus("offline"))
-      roomCalls = (await readStubFetchCalls<{ userId?: string; userIds?: string[]; online?: boolean }>())
-        .filter((call) => call.url === "http://internal/room/presence-change")
+      roomCalls = await readRoomPresence()
       const singleFallbacks = roomCalls.filter((call) => call.body.userId !== undefined)
       expect(singleFallbacks.map((c) => c.body)).toEqual([
         { userId: "bot-1", online: false },
@@ -747,92 +792,75 @@ describe("WebSocketDurableObject", () => {
       )
 
       // Room 503 failure (both single and batch chunks) and direct-peer D1 failure return false.
-      mockStubFetch.mockImplementation(async (req: Request) => {
-        if (req.url === "http://internal/room/presence-change") {
-          return new CFResponse("unavailable", { status: 503 })
-        }
-        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
-      })
+      mockStubFetch.mockImplementation(async (req: Request) => (
+        req.url === "http://internal/room/presence-change" ? errRes(503) : okRes()
+      ))
       mockListServerIdsForUser.mockResolvedValue(["srv-1"])
       mockListBotsForMachine.mockResolvedValue([botOne])
       await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
 
-      mockListBotsForMachine.mockResolvedValue([
-        botOne,
-        { id: "bot-2", name: "Bot Two", discriminator: "0002", description: "" },
-      ])
+      mockListBotsForMachine.mockResolvedValue([botOne, botTwo])
       await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
 
       // Batch 400 fallback with single-bot 503 also returns false.
       mockStubFetch.mockImplementation(async (req: Request) => {
         if (req.url === "http://internal/room/presence-change") {
           const body = await req.clone().json() as { userIds?: string[] }
-          if (body.userIds) return new CFResponse("bad", { status: 400 })
-          return new CFResponse("unavailable", { status: 503 })
+          return body.userIds ? errRes(400, "bad") : errRes(503)
         }
-        return new CFResponse(JSON.stringify({ ok: true }), { status: 200 })
+        return okRes()
       })
       await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
 
       // Direct peer D1 failure returns false.
-      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ ok: true }), { status: 200 }))
+      mockStubFetch.mockResolvedValue(okRes())
       mockGetFriendUserIds.mockRejectedValueOnce(new Error("D1 direct peer failed"))
       await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
     })
 
     it("returns false from broadcastBotStatusUpdates on room 503, 400-fallback, or friend lookup errors", async () => {
       const { context } = createPresenceDomain()
-      const status = { statusEmoji: null, statusText: null }
+      const entry = (botUserId: string, ownerUserId?: string) => ({
+        botUserId,
+        status: NULL_STATUS,
+        ...(ownerUserId ? { ownerUserId } : {}),
+      })
+      const oneBot = [entry("bot-1", "owner-1")]
+      const twoBots = [entry("bot-1", "owner-1"), entry("bot-2", "owner-1")]
       mockListVisibleServerIdsForBot.mockResolvedValue(["srv-1"])
       mockGetFriendUserIds.mockResolvedValue([])
 
       // Single-event room 503 -> false.
-      mockStubFetch.mockResolvedValueOnce(new CFResponse("busy", { status: 503 }))
-      await expect(
-        broadcastBotStatusUpdates(context, [{ botUserId: "bot-1", status, ownerUserId: "owner-1" }]),
-      ).resolves.toBe(false)
+      mockStubFetch.mockResolvedValueOnce(errRes(503, "busy"))
+      await expect(broadcastBotStatusUpdates(context, oneBot)).resolves.toBe(false)
 
       // Batch room 503 (2 bots in same server) -> false.
-      mockStubFetch.mockResolvedValueOnce(new CFResponse("busy", { status: 503 }))
-      await expect(
-        broadcastBotStatusUpdates(context, [
-          { botUserId: "bot-1", status, ownerUserId: "owner-1" },
-          { botUserId: "bot-2", status, ownerUserId: "owner-1" },
-        ]),
-      ).resolves.toBe(false)
+      mockStubFetch.mockResolvedValueOnce(errRes(503, "busy"))
+      await expect(broadcastBotStatusUpdates(context, twoBots)).resolves.toBe(false)
 
       // Batch room 400 fallback where a per-entry retry rejects -> false.
       let roomCall = 0
       mockStubFetch.mockImplementation(async (req: Request) => {
         if (new URL(req.url).pathname === "/room/server-broadcast") {
           roomCall += 1
-          if (roomCall === 1) return new CFResponse("bad", { status: 400 })
+          if (roomCall === 1) return errRes(400, "bad")
           if (roomCall === 2) throw new Error("network drop")
           return new CFResponse("ok", { status: 200 })
         }
-        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
+        return sentRes()
       })
-      await expect(
-        broadcastBotStatusUpdates(context, [
-          { botUserId: "bot-1", status, ownerUserId: "owner-1" },
-          { botUserId: "bot-2", status, ownerUserId: "owner-1" },
-        ]),
-      ).resolves.toBe(false)
+      await expect(broadcastBotStatusUpdates(context, twoBots)).resolves.toBe(false)
 
       // Direct-friend D1 failure -> false.
-      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 }))
+      mockStubFetch.mockResolvedValue(sentRes())
       mockGetFriendUserIds.mockRejectedValueOnce(new Error("D1 friends failed"))
-      await expect(
-        broadcastBotStatusUpdates(context, [{ botUserId: "bot-1", status, ownerUserId: "owner-1" }]),
-      ).resolves.toBe(false)
+      await expect(broadcastBotStatusUpdates(context, oneBot)).resolves.toBe(false)
 
       // P1-2: Owner / direct-peer UserDO 503 (e.g. hide_my_bots = 1 with 0 visible servers) -> false!
       mockListVisibleServerIdsForBot.mockResolvedValue([])
       mockGetFriendUserIds.mockResolvedValue([])
-      mockStubFetch.mockResolvedValueOnce(new CFResponse("unavailable", { status: 503 }))
-      await expect(
-        broadcastBotStatusUpdates(context, [{ botUserId: "bot-hidden", status, ownerUserId: "owner-1" }]),
-      ).resolves.toBe(false)
+      mockStubFetch.mockResolvedValueOnce(errRes(503))
+      await expect(broadcastBotStatusUpdates(context, [entry("bot-hidden", "owner-1")])).resolves.toBe(false)
 
       // P1-2: Direct-peer UserDO 503 in publishMachinePresence -> false!
       mockListBotsForMachine.mockResolvedValue([botOne])
@@ -843,32 +871,25 @@ describe("WebSocketDurableObject", () => {
           req.url === "http://internal/community-broadcast"
           && req.headers.get(INTERNAL_USER_TARGET_HEADER) === "peer-1"
         ) {
-          return new CFResponse("unavailable", { status: 503 })
+          return errRes(503)
         }
-        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
+        return sentRes()
       })
       await expect(publishMachinePresence(context, "owner-1", machineStatus("online"))).resolves.toBe(false)
 
       // P1-2: Relay-broadcast path (>399 direct peers) returning 503 also returns false!
       const manyPeers = Array.from({ length: 405 }, (_, idx) => `peer-${idx}`)
       mockGetFriendUserIds.mockResolvedValueOnce(manyPeers)
-      mockStubFetch.mockImplementation(async (req: Request) => {
-        if (new URL(req.url).pathname === "/room/relay-broadcast") {
-          return new CFResponse("unavailable", { status: 503 })
-        }
-        return new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 })
-      })
-      await expect(
-        broadcastBotStatusUpdates(context, [{ botUserId: "bot-relay", status }]),
-      ).resolves.toBe(false)
+      mockStubFetch.mockImplementation(async (req: Request) => (
+        new URL(req.url).pathname === "/room/relay-broadcast" ? errRes(503) : sentRes()
+      ))
+      await expect(broadcastBotStatusUpdates(context, [entry("bot-relay")])).resolves.toBe(false)
 
       // No direct peers (owner omitted + 0 friends) resolves cleanly when server broadcast succeeds.
       mockListVisibleServerIdsForBot.mockResolvedValue(["srv-1"])
       mockGetFriendUserIds.mockResolvedValue([])
-      mockStubFetch.mockResolvedValue(new CFResponse(JSON.stringify({ sent: 1 }), { status: 200 }))
-      await expect(
-        broadcastBotStatusUpdates(context, [{ botUserId: "bot-no-peers", status }]),
-      ).resolves.toBe(true)
+      mockStubFetch.mockResolvedValue(sentRes())
+      await expect(broadcastBotStatusUpdates(context, [entry("bot-no-peers")])).resolves.toBe(true)
 
       // flushPendingClearedStatuses supports fallbackBotIds when machineRuntimeSync is absent.
       await expect(
@@ -881,25 +902,25 @@ describe("WebSocketDurableObject", () => {
 
     it("single-flights cold pending-sync hydration, prevents clear races, and retries failed deletes", async () => {
       const { context } = createPresenceDomain()
-      const sync = createMachineRuntimeSyncState()
-      let releaseGet!: (val: unknown) => void
-      const getMock = vi.fn().mockImplementationOnce(
-        () => new Promise((resolve) => { releaseGet = resolve }),
-      )
+      const makeSyncCtx = (storage: { get: unknown; put: unknown; delete: unknown }) => {
+        const sync = createMachineRuntimeSyncState()
+        const syncCtx: WsDurableContext = {
+          ...context,
+          machineRuntimeSync: sync,
+          ctx: { ...context.ctx, storage } as unknown as DurableObjectState,
+        }
+        return { sync, syncCtx }
+      }
+
+      const getGate = mockGate<unknown>()
+      const getMock = vi.fn().mockImplementationOnce(getGate.enter)
       const putMock = vi.fn().mockResolvedValue(undefined)
       const deleteMock = vi.fn().mockResolvedValue(undefined)
-      const syncContext: WsDurableContext = {
-        ...context,
-        machineRuntimeSync: sync,
-        ctx: {
-          ...context.ctx,
-          storage: {
-            get: getMock,
-            put: putMock,
-            delete: deleteMock,
-          },
-        } as unknown as DurableObjectState,
-      }
+      const { sync, syncCtx: syncContext } = makeSyncCtx({
+        get: getMock,
+        put: putMock,
+        delete: deleteMock,
+      })
 
       // Two concurrent cold-wake callers single-flight into one storage.get().
       const h1 = hydrateMachinePendingSync(syncContext)
@@ -908,7 +929,7 @@ describe("WebSocketDurableObject", () => {
 
       // Clear races with the in-flight storage.get() -> stale storage MUST NOT resurrect flags.
       await clearMachinePendingSync(syncContext)
-      releaseGet({ onlinePresence: true, ownedBotRuntime: true, clearedStatusBotIds: ["bot-1"] })
+      getGate.resolve({ onlinePresence: true, ownedBotRuntime: true, clearedStatusBotIds: ["bot-1"] })
       await Promise.all([h1, h2])
 
       expect(sync.pendingOnlinePresenceBroadcast).toBe(false)
@@ -930,41 +951,35 @@ describe("WebSocketDurableObject", () => {
       expect(sync.pendingSyncPersisted).toBe(false)
 
       // Concurrent persist racing clearMachinePendingSync: storage.delete MUST run after in-flight put.
-      let releasePut!: () => void
       const ops: string[] = []
-      putMock.mockImplementationOnce(
-        () => new Promise<void>((resolve) => {
-          ops.push("put:start")
-          releasePut = () => {
-            ops.push("put:end")
-            resolve()
-          }
-        }),
-      )
-      deleteMock.mockImplementationOnce(async () => { ops.push("delete") })
+      const putGate = mockGate()
+      putMock.mockImplementationOnce(async () => {
+        ops.push("put:start")
+        await putGate.enter()
+        ops.push("put:end")
+      })
+      deleteMock.mockImplementationOnce(async () => {
+        ops.push("delete")
+      })
       sync.pendingOnlinePresenceBroadcast = true
       const persistPromise = persistMachinePendingSync(syncContext)
-      await vi.waitFor(() => expect(releasePut).toBeTypeOf("function"))
+      await putGate.waitUntilCalled()
       const clearPromise = clearMachinePendingSync(syncContext)
-      releasePut()
+      putGate.resolve()
       await Promise.all([persistPromise, clearPromise])
       expect(ops).toEqual(["put:start", "put:end", "delete"])
       expect(sync.pendingSyncPersisted).toBe(false)
 
       // Cold unhydrated clear whose storage.delete rejects transiently MUST keep pendingSyncPersisted=true
       // so a subsequent clearMachinePendingSync retry still deletes the disk key.
-      const coldSync = createMachineRuntimeSyncState()
       const coldDelete = vi.fn()
         .mockRejectedValueOnce(new Error("storage transient"))
         .mockResolvedValueOnce(undefined)
-      const coldContext: WsDurableContext = {
-        ...context,
-        machineRuntimeSync: coldSync,
-        ctx: {
-          ...context.ctx,
-          storage: { get: vi.fn(), put: vi.fn(), delete: coldDelete },
-        } as unknown as DurableObjectState,
-      }
+      const { sync: coldSync, syncCtx: coldContext } = makeSyncCtx({
+        get: vi.fn(),
+        put: vi.fn(),
+        delete: coldDelete,
+      })
       await expect(clearMachinePendingSync(coldContext)).rejects.toThrow("storage transient")
       expect(coldSync.pendingSyncPersisted).toBe(true)
       await clearMachinePendingSync(coldContext)
@@ -973,19 +988,15 @@ describe("WebSocketDurableObject", () => {
 
       // P1-3: Unhydrated persistMachinePendingSync hydrates-and-merges disk clearedStatusBotIds (never wiping),
       // and aborts without overwriting disk if storage.get fails.
-      const unhydratedSync = createMachineRuntimeSyncState()
       const unhydratedPut = vi.fn().mockResolvedValue(undefined)
       const unhydratedGet = vi.fn()
         .mockRejectedValueOnce(new Error("disk read down"))
         .mockResolvedValueOnce({ clearedStatusBotIds: ["bot-disk-1"] })
-      const unhydratedCtx: WsDurableContext = {
-        ...context,
-        machineRuntimeSync: unhydratedSync,
-        ctx: {
-          ...context.ctx,
-          storage: { get: unhydratedGet, put: unhydratedPut, delete: vi.fn() },
-        } as unknown as DurableObjectState,
-      }
+      const { sync: unhydratedSync, syncCtx: unhydratedCtx } = makeSyncCtx({
+        get: unhydratedGet,
+        put: unhydratedPut,
+        delete: vi.fn(),
+      })
       unhydratedSync.pendingOnlinePresenceBroadcast = true
       await expect(persistMachinePendingSync(unhydratedCtx)).rejects.toThrow("disk read down")
       expect(unhydratedPut).not.toHaveBeenCalled()
@@ -1012,8 +1023,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, undefined, "start", {}, { allowInvalid: true })
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, undefined, "start", {}, { allowInvalid: true })
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
@@ -1027,17 +1037,14 @@ describe("WebSocketDurableObject", () => {
       const now = vi.spyOn(Date, "now")
 
       now.mockReturnValue(10_000)
-      await sendTyping(durable, ws, "channel-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "channel-1")
 
       now.mockReturnValue(12_999)
-      await sendTyping(durable, ws, "channel-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "channel-1")
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
 
       now.mockReturnValue(13_000)
-      await sendTyping(durable, ws, "channel-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "channel-1")
       expect(mockStubFetch).toHaveBeenCalledTimes(2)
     })
 
@@ -1106,14 +1113,12 @@ describe("WebSocketDurableObject", () => {
       mockGetChannelForMember.mockResolvedValueOnce(null)
       const ws = createAuthUserSocket("attacker")
 
-      await sendTyping(durable, ws, "chan-private")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-private")
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-private", "attacker")
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
       expect(mockListMembers).not.toHaveBeenCalled()
-      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
+      expectNoTypingFanout(env)
     })
 
     it("routes server-channel typing via the channel room DO without querying full membership", async () => {
@@ -1121,8 +1126,7 @@ describe("WebSocketDurableObject", () => {
       mockGetChannelForMember.mockResolvedValueOnce({ id: "chan-1", serverId: "server-1" })
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, "chan-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1")
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-1", "sender-1")
       expect(mockResolveScopeMemberUserIds).not.toHaveBeenCalled()
@@ -1136,8 +1140,7 @@ describe("WebSocketDurableObject", () => {
       mockGetChannelForMember.mockResolvedValueOnce({ id: "chan-p", serverId: "server-1" })
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, "chan-p")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-p")
 
       expect(mockResolveScopeMemberUserIds).not.toHaveBeenCalled()
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
@@ -1153,8 +1156,7 @@ describe("WebSocketDurableObject", () => {
       mockGetChannelType.mockResolvedValueOnce("thread")
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, "t-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "t-1")
 
       expect(mockListThreadParticipantUserIds).not.toHaveBeenCalled()
       expect(mockIsThreadParticipant).toHaveBeenCalledWith(expect.anything(), "t-1", "sender-1")
@@ -1171,26 +1173,22 @@ describe("WebSocketDurableObject", () => {
       vi.spyOn(Date, "now").mockImplementation(() => clock)
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, "t-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "t-1")
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
 
       mockIsThreadParticipant.mockResolvedValue(false)
       clock += 10_000
-      await sendTyping(durable, ws, "t-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "t-1")
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
       expect(mockIsThreadParticipant).toHaveBeenCalledTimes(2)
 
-      await sendTyping(durable, ws, "t-1", "stop")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "t-1", "stop")
       expect(mockStubFetch).toHaveBeenCalledTimes(2)
 
       mockIsThreadParticipant.mockResolvedValue(true)
       clock += 10_000
-      await sendTyping(durable, ws, "t-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "t-1")
       expect(mockStubFetch).toHaveBeenCalledTimes(3)
       expect(mockIsThreadParticipant).toHaveBeenCalledTimes(3)
       expect(mockD1WithSession).toHaveBeenCalledWith("first-primary")
@@ -1210,12 +1208,10 @@ describe("WebSocketDurableObject", () => {
       mockGetChannelForMember.mockResolvedValueOnce(null)
       const ws = createAuthUserSocket("attacker")
 
-      await sendTyping(durable, ws, "dm-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-1")
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "dm-1", "attacker")
-      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
+      expectNoTypingFanout(env)
     })
 
     it("does not fan out typing start or stop when sender lacks channel write permission (read or none)", async () => {
@@ -1225,24 +1221,18 @@ describe("WebSocketDurableObject", () => {
       const ws = createAuthUserSocket("bot-readonly")
 
       await sendTyping(durable, ws, "ch-ro", "start")
-      await sendTyping(durable, ws, "ch-ro", "stop")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "ch-ro", "stop")
 
       expect(mockCanUserWriteChannel).toHaveBeenCalledWith(expect.anything(), "ch-ro", "bot-readonly")
-      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
+      expectNoTypingFanout(env)
     })
 
     it("fans out to the other participant when sender IS a DM participant", async () => {
       const { durable, env } = createDO()
-      mockGetChannelForMember.mockResolvedValueOnce({ id: "dm-1", serverId: null, type: "dm" })
-      mockGetChannelType.mockResolvedValueOnce("dm")
-      mockListChannelMemberUserIds.mockResolvedValueOnce(["alice", "bob"])
-      mockGetDMPeer.mockResolvedValueOnce({ otherUserId: "bob" })
+      setupDmTypingMocks("dm-1", "bob", { members: ["alice", "bob"] })
       const ws = createAuthUserSocket("alice")
 
-      await sendTyping(durable, ws, "dm-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-1")
 
       expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("room:channel:dm-1")
       expect((env.WS_DO as any).idFromName).not.toHaveBeenCalledWith("user:alice")
@@ -1251,33 +1241,24 @@ describe("WebSocketDurableObject", () => {
 
     it("does not fan out DM typing start or stop after unfriend", async () => {
       const { durable, env } = createDO()
-      mockGetChannelForMember.mockResolvedValue({ id: "dm-1", serverId: null, type: "dm" })
-      mockGetDMPeer.mockResolvedValue({ otherUserId: "bob" })
-      mockIsBlocked.mockResolvedValue(false)
-      mockAreFriends.mockResolvedValue(false)
+      setupDmTypingMocks("dm-1", "bob", { isBlocked: false, areFriends: false })
       const ws = createAuthUserSocket("alice")
 
       await sendTyping(durable, ws, "dm-1", "start")
-      await sendTyping(durable, ws, "dm-1", "stop")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-1", "stop")
 
       expect(mockD1WithSession).toHaveBeenCalledWith("first-primary")
       expect(mockAreFriends).toHaveBeenCalledWith(expect.anything(), "alice", "bob")
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
-      expect((env.WS_DO as any).get).not.toHaveBeenCalled()
-      expect(mockStubFetch).not.toHaveBeenCalled()
+      expectNoTypingFanout(env)
     })
 
     it("keeps block above accepted friendship for DM typing", async () => {
       const { durable } = createDO()
-      mockGetChannelForMember.mockResolvedValue({ id: "dm-1", serverId: null, type: "dm" })
-      mockGetDMPeer.mockResolvedValue({ otherUserId: "bob" })
-      mockIsBlocked.mockResolvedValue(true)
-      mockAreFriends.mockResolvedValue(true)
+      setupDmTypingMocks("dm-1", "bob", { isBlocked: true, areFriends: true })
       const ws = createAuthUserSocket("alice")
 
-      await sendTyping(durable, ws, "dm-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-1")
 
       expect(mockAreFriends).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
@@ -1294,16 +1275,11 @@ describe("WebSocketDurableObject", () => {
       })
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, "chan-1")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1")
 
       expect(mockGetChannelForMember).toHaveBeenCalledTimes(2)
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
-      const [body] = await readStubFetchBodies()
-      expect(body).toEqual({
-        senderUserId: "sender-1",
-        event: { type: "community:typing.start", channelId: "chan-1", userId: "sender-1" },
-      })
+      await expectTypingEvent("community:typing.start")
     })
 
     it("rejects non-string channelId on typing.start and typing.stop before touching D1 or typingDedup", async () => {
@@ -1323,11 +1299,7 @@ describe("WebSocketDurableObject", () => {
     it("keeps room typing delivery concurrency bounded by the class-owned batch size of forty", async () => {
       const { durable, env } = createDO()
       for (let index = 0; index < 81; index++) {
-        await durable.fetch(new Request("http://internal/room/focus", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: `recipient-${index}`, active: true }),
-        }))
+        await postInternalJson(durable, "/room/focus", { userId: `recipient-${index}`, active: true })
       }
       let active = 0
       let maximum = 0
@@ -1340,14 +1312,10 @@ describe("WebSocketDurableObject", () => {
       })
       ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockReturnValue({ fetch })
 
-      await durable.fetch(new Request("http://internal/room/typing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          senderUserId: "sender-1",
-          event: { type: "community:typing.start", channelId: "chan-1", userId: "sender-1" },
-        }),
-      }))
+      await postInternalJson(durable, "/room/typing", {
+        senderUserId: "sender-1",
+        event: { type: "community:typing.start", channelId: "chan-1", userId: "sender-1" },
+      })
 
       expect(fetch).toHaveBeenCalledTimes(81)
       expect(maximum).toBe(40)
@@ -1367,19 +1335,14 @@ describe("WebSocketDurableObject", () => {
         err: "Error: D1 unavailable",
       })
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
-      const [body] = await readStubFetchBodies()
-      expect(body).toEqual({
-        senderUserId: "sender-1",
-        event: { type: "community:typing.stop", channelId: "chan-1", userId: "sender-1" },
-      })
+      await expectTypingEvent("community:typing.stop")
     })
 
     it("rejects typing.stop before authentication", async () => {
       const { durable } = createDO()
       const ws = createUserSocket({ userId: "sender-1", authenticated: false })
 
-      await sendTyping(durable, ws, "chan-1", "stop")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1", "stop")
 
       expect(ws.close).toHaveBeenCalledWith(1008, "Not authenticated")
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
@@ -1390,8 +1353,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       const ws = createAuthUserSocket("sender-1")
 
-      await sendTyping(durable, ws, undefined, "stop", {}, { allowInvalid: true })
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, undefined, "stop", {}, { allowInvalid: true })
 
       expect(mockGetChannelForMember).not.toHaveBeenCalled()
       expect(mockStubFetch).not.toHaveBeenCalled()
@@ -1407,22 +1369,16 @@ describe("WebSocketDurableObject", () => {
       vi.spyOn(Date, "now").mockReturnValue(10_000)
       const ws = createAuthUserSocket("sender-1", { sessionValidUntil: 60_000 })
 
-      await sendTyping(durable, ws, "chan-1", "start")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1", "start")
       mockStubFetch.mockClear()
 
-      await sendTyping(durable, ws, "chan-1", "stop", { userId: "spoofed-user" }, { allowInvalid: true })
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1", "stop", { userId: "spoofed-user" }, { allowInvalid: true })
 
       expect(typingDedup.get("chan-1")).toEqual(new Map([["other-1", 11_000], ["sender-1", 10_000]]))
       expect(typingDedup.get("chan-2")).toEqual(new Map([["sender-1", 12_000]]))
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-1", "sender-1")
       expect((env.WS_DO as any).idFromName).toHaveBeenCalledWith("room:channel:chan-1")
-      const [body] = await readStubFetchBodies()
-      expect(body).toEqual({
-        senderUserId: "sender-1",
-        event: { type: "community:typing.stop", channelId: "chan-1", userId: "sender-1" },
-      })
+      await expectTypingEvent("community:typing.stop")
     })
 
     it("short-circuits typing.stop without prior active typing.start (zero D1 / zero room fan-out) while preserving start->stop", async () => {
@@ -1458,8 +1414,7 @@ describe("WebSocketDurableObject", () => {
       const ws = createAuthUserSocket("attacker")
 
       await sendTyping(durable, ws, "chan-private", "start")
-      await sendTyping(durable, ws, "chan-private", "stop")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-private", "stop")
 
       expect(mockGetChannelForMember).toHaveBeenCalledWith(expect.anything(), "chan-private", "attacker")
       expect(mockResolveChannelRecipientUserIds).not.toHaveBeenCalled()
@@ -1490,8 +1445,7 @@ describe("WebSocketDurableObject", () => {
       ])
 
       now.mockReturnValue(10_000 + TYPING_INDICATOR_THROTTLE_MS)
-      await sendTyping(durable, ws, "chan-1", "start")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "chan-1", "start")
       expect(mockStubFetch).toHaveBeenCalledTimes(3)
     })
 
@@ -1572,16 +1526,14 @@ describe("WebSocketDurableObject", () => {
       })
       mockCanUserWriteChannel.mockResolvedValueOnce(false)
       mockStubFetch.mockClear()
-      await sendTyping(durable, ws, "ch-warm", "start")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "ch-warm", "start")
       expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(2)
       expect(mockStubFetch).not.toHaveBeenCalled()
 
       // Re-warm cache, then server ownership transfer must also invalidate immediately
       mockCanUserWriteChannel.mockResolvedValue(true)
       clock += 4_000
-      await sendTyping(durable, ws, "ch-warm", "start")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "ch-warm", "start")
       expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(3)
 
       await postCommunityBroadcast(durable, "sender-warm", {
@@ -1592,37 +1544,33 @@ describe("WebSocketDurableObject", () => {
       mockCanUserWriteChannel.mockResolvedValueOnce(false)
       mockStubFetch.mockClear()
       clock += 4_000
-      await sendTyping(durable, ws, "ch-warm", "start")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "ch-warm", "start")
       expect(mockCanUserWriteChannel).toHaveBeenCalledTimes(4)
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
     it("keeps 1:1 DM typing uncached so self-unfriend blocks typing immediately even without a control event to the actor DO (P0-2)", async () => {
       const { durable } = createDO()
-      mockGetChannelForMember.mockResolvedValue({ id: "dm-self-unfriend", serverId: null, type: "dm" })
-      mockGetChannelType.mockResolvedValue("dm")
-      mockListChannelMemberUserIds.mockResolvedValue(["alice", "bob"])
+      setupDmTypingMocks("dm-self-unfriend", "bob", {
+        members: ["alice", "bob"],
+        isBlocked: false,
+        areFriends: true,
+      })
       mockCanUserWriteChannel.mockResolvedValue(true)
-      mockGetDMPeer.mockResolvedValue({ otherUserId: "bob" })
-      mockIsBlocked.mockResolvedValue(false)
-      mockAreFriends.mockResolvedValue(true)
 
       let clock = 50_000
       vi.spyOn(Date, "now").mockImplementation(() => clock)
       const ws = createAuthUserSocket("alice", { sessionValidUntil: clock + 600_000 })
 
       // Alice types while friends -> succeeds
-      await sendTyping(durable, ws, "dm-self-unfriend")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-self-unfriend")
       expect(mockStubFetch).toHaveBeenCalledTimes(1)
 
       // Alice unfriends Bob: no community:friend.remove is broadcast to Alice's DO
       mockAreFriends.mockResolvedValue(false)
       mockStubFetch.mockClear()
       clock += 4_000
-      await sendTyping(durable, ws, "dm-self-unfriend")
-      await flushAsyncWork()
+      await sendTypingAndFlush(durable, ws, "dm-self-unfriend")
       expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
@@ -1681,149 +1629,77 @@ describe("WebSocketDurableObject", () => {
 
     it("evicts focusedChannelIds on permission denial, child thread, D1 error, multi-tab; skips no-ops", async () => {
       type ReadableRow = { id: string; serverId: string | null; parentChannelId: string | null }
-      const evictScenarios: ReadonlyArray<{
+      const permEvent = (channelId: string, permission: string | null) => ({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        type: "community:channel.permission.change",
+        serverId: "srv-1",
+        channelId,
+        userId: "u-revoked",
+        permission,
+      })
+      const memberEvent = (changes: Record<string, unknown>, userId = "u-revoked") => ({
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        type: "community:member.update",
+        serverId: "srv-1",
+        userId,
+        changes,
+      })
+      const readUnsubs = async () =>
+        (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
+          .filter((body) => body.userId === "u-revoked" && body.active === false)
+      type EvictScenario = {
         label: string
-        focused: string[]
+        focused?: string[]
         event: Record<string, unknown>
         readableAfter?: ReadableRow[]
         d1Error?: Error
-        expectedRemaining: string[]
-        expectD1Call: boolean
-        expectedUnsubCount: number
-      }> = [
-        {
-          label: "permission=none evicts parent and denied child thread",
+        expectedRemaining?: string[]
+        expectD1Call?: boolean
+        expectedUnsubCount?: number
+      }
+      const noopScenario = (label: string, event: Record<string, unknown>): EvictScenario => ({ label, event })
+      const evictDenied = (
+        label: string,
+        event: Record<string, unknown>,
+        extra: Partial<EvictScenario> = {},
+      ): EvictScenario => ({
+        label,
+        event,
+        readableAfter: [],
+        expectedRemaining: [],
+        expectD1Call: true,
+        expectedUnsubCount: 1,
+        ...extra,
+      })
+
+      const evictScenarios: readonly EvictScenario[] = [
+        evictDenied("permission=none evicts parent and denied child thread", permEvent("ch-parent", "none"), {
           focused: ["ch-parent", "ch-child-thread"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:channel.permission.change",
-            serverId: "srv-1",
-            channelId: "ch-parent",
-            userId: "u-revoked",
-            permission: "none",
-          },
-          readableAfter: [],
-          expectedRemaining: [],
-          expectD1Call: true,
           expectedUnsubCount: 2,
-        },
-        {
-          label: "permission cleared -> D1 denies",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:channel.permission.change",
-            serverId: "srv-1",
-            channelId: "ch-denied",
-            userId: "u-revoked",
-            permission: null,
+        }),
+        evictDenied("permission cleared -> D1 denies", permEvent("ch-denied", null)),
+        evictDenied("member.update role demotion -> D1 denies", memberEvent({ role: "member" })),
+        evictDenied(
+          "D1 error during recheck fails closed and evicts focused channel",
+          memberEvent({ role: "member" }),
+          {
+            readableAfter: undefined,
+            d1Error: new Error("D1 unavailable"),
           },
-          readableAfter: [],
-          expectedRemaining: [],
-          expectD1Call: true,
-          expectedUnsubCount: 1,
-        },
-        {
-          label: "member.update role demotion -> D1 denies",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:member.update",
-            serverId: "srv-1",
-            userId: "u-revoked",
-            changes: { role: "member" },
-          },
-          readableAfter: [],
-          expectedRemaining: [],
-          expectD1Call: true,
-          expectedUnsubCount: 1,
-        },
-        {
-          label: "D1 error during recheck fails closed and evicts focused channel",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:member.update",
-            serverId: "srv-1",
-            userId: "u-revoked",
-            changes: { role: "member" },
-          },
-          d1Error: new Error("D1 unavailable"),
-          expectedRemaining: [],
-          expectD1Call: true,
-          expectedUnsubCount: 1,
-        },
-        {
-          label: "permission grant read -> no-op (0 D1 calls)",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:channel.permission.change",
-            serverId: "srv-1",
-            channelId: "ch-denied",
-            userId: "u-revoked",
-            permission: "read",
-          },
-          expectedRemaining: ["ch-denied"],
-          expectD1Call: false,
-          expectedUnsubCount: 0,
-        },
-        {
-          label: "permission grant write -> no-op (0 D1 calls)",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:channel.permission.change",
-            serverId: "srv-1",
-            channelId: "ch-denied",
-            userId: "u-revoked",
-            permission: "write",
-          },
-          expectedRemaining: ["ch-denied"],
-          expectD1Call: false,
-          expectedUnsubCount: 0,
-        },
-        {
-          label: "other-user member.update -> no-op (0 D1 calls)",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:member.update",
-            serverId: "srv-1",
-            userId: "u-someone-else",
-            changes: { role: "member" },
-          },
-          expectedRemaining: ["ch-denied"],
-          expectD1Call: false,
-          expectedUnsubCount: 0,
-        },
-        {
-          label: "nickname-only member.update -> no-op (0 D1 calls)",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:member.update",
-            serverId: "srv-1",
-            userId: "u-revoked",
-            changes: { nickname: "Renamed" },
-          },
-          expectedRemaining: ["ch-denied"],
-          expectD1Call: false,
-          expectedUnsubCount: 0,
-        },
-        {
-          label: "server.update ownerId -> no-op (0 D1 calls, handled by targeted MEMBER_UPDATE)",
-          focused: ["ch-denied"],
-          event: {
-            schemaVersion: BUSINESS_SCHEMA_VERSION,
-            type: "community:server.update",
-            serverId: "srv-1",
-            changes: { ownerId: "u-new-owner" },
-          },
-          expectedRemaining: ["ch-denied"],
-          expectD1Call: false,
-          expectedUnsubCount: 0,
-        },
+        ),
+        noopScenario("permission grant read -> no-op (0 D1 calls)", permEvent("ch-denied", "read")),
+        noopScenario("permission grant write -> no-op (0 D1 calls)", permEvent("ch-denied", "write")),
+        noopScenario(
+          "other-user member.update -> no-op (0 D1 calls)",
+          memberEvent({ role: "member" }, "u-someone-else"),
+        ),
+        noopScenario("nickname-only member.update -> no-op (0 D1 calls)", memberEvent({ nickname: "Renamed" })),
+        noopScenario("server.update ownerId -> no-op (0 D1 calls, handled by targeted MEMBER_UPDATE)", {
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+          type: "community:server.update",
+          serverId: "srv-1",
+          changes: { ownerId: "u-new-owner" },
+        }),
       ]
 
       for (const scenario of evictScenarios) {
@@ -1833,7 +1709,7 @@ describe("WebSocketDurableObject", () => {
         const ws = createAuthUserSocket("u-revoked", {
           sessionId: "sess-rev",
           focusedServerId: "srv-1",
-          focusedChannelIds: [...scenario.focused],
+          focusedChannelIds: [...(scenario.focused ?? ["ch-denied"])],
         })
         ;(context.ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
         if (scenario.d1Error) {
@@ -1845,10 +1721,8 @@ describe("WebSocketDurableObject", () => {
         await evictRevokedFocusForControlEvents(context, "u-revoked", [scenario.event as any])
 
         const attachment = ws.deserializeAttachment() as { focusedChannelIds?: string[] }
-        const unsubBodies = (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
-          .filter((body) => body.userId === "u-revoked" && body.active === false)
-        expect(attachment.focusedChannelIds, scenario.label).toEqual(scenario.expectedRemaining)
-        expect(unsubBodies, scenario.label).toHaveLength(scenario.expectedUnsubCount)
+        expect(attachment.focusedChannelIds, scenario.label).toEqual(scenario.expectedRemaining ?? ["ch-denied"])
+        expect(await readUnsubs(), scenario.label).toHaveLength(scenario.expectedUnsubCount ?? 0)
         if (scenario.expectD1Call) {
           expect(mockListReadableChannelsForUser, scenario.label).toHaveBeenCalledTimes(1)
         } else {
@@ -1875,22 +1749,13 @@ describe("WebSocketDurableObject", () => {
         { id: "ch-kept", serverId: "srv-1", parentChannelId: null },
       ])
 
-      await evictRevokedFocusForControlEvents(context, "u-revoked", [{
-        schemaVersion: BUSINESS_SCHEMA_VERSION,
-        type: "community:channel.permission.change",
-        serverId: "srv-1",
-        channelId: "ch-denied",
-        userId: "u-revoked",
-        permission: "none",
-      } as any])
+      await evictRevokedFocusForControlEvents(context, "u-revoked", [permEvent("ch-denied", "none") as any])
 
       expect((tab1.deserializeAttachment() as { focusedChannelIds?: string[] }).focusedChannelIds)
         .toEqual(["ch-kept"])
       expect((tab2.deserializeAttachment() as { focusedChannelIds?: string[] }).focusedChannelIds)
         .toEqual([])
-      const multiTabUnsubs = (await readStubFetchBodies<{ userId?: string; active?: boolean }>("/room/focus"))
-        .filter((body) => body.userId === "u-revoked" && body.active === false)
-      expect(multiTabUnsubs).toHaveLength(1)
+      expect(await readUnsubs()).toHaveLength(1)
     })
   })
 })

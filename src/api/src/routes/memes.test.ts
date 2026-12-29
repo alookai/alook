@@ -16,7 +16,6 @@ const mockR2Put = vi.fn()
 const mockR2Delete = vi.fn()
 
 vi.mock("../services/db", () => makeMockDbServices())
-
 vi.mock("../services/rate-limit", () => ({
   checkRateLimit: (...args: unknown[]) => mockCheckRateLimit(...args),
 }))
@@ -54,7 +53,7 @@ import { app } from "../app"
 import { createCommunityMessage } from "../services/message-create"
 
 const SECRET = "memes-route-test-secret"
-
+const MEMES_URL = "https://alook.ai/api/community/memes"
 const humanCookie = (token = "human_tok") => makeSignedSessionCookie(SECRET, token)
 
 function makeAnimatedWebp(width = 160, height = 120): Uint8Array {
@@ -88,7 +87,7 @@ function makePng(width = 64, height = 64, colorType = 6): Uint8Array {
   bytes[21] = (height >>> 16) & 0xff
   bytes[22] = (height >>> 8) & 0xff
   bytes[23] = height & 0xff
-  bytes[24] = 8 // bit depth
+  bytes[24] = 8
   bytes[25] = colorType
   return bytes
 }
@@ -106,7 +105,7 @@ function makeJpeg(width = 64, height = 64): Uint8Array {
   ])
 }
 
-function makeEnv(): ApiEnv {
+function makeEnv(extra?: Record<string, unknown>): ApiEnv {
   return {
     DB: {} as D1Database,
     COMMUNITY_MEDIA: {
@@ -115,10 +114,9 @@ function makeEnv(): ApiEnv {
       delete: (...args: unknown[]) => mockR2Delete(...args),
     } as unknown as R2Bucket,
     BETTER_AUTH_SECRET: SECRET,
+    ...extra,
   } as ApiEnv
 }
-
-const makeCtx = makeExecutionCtx
 
 function baseHeaders(extra: Record<string, string> = {}) {
   return {
@@ -126,6 +124,80 @@ function baseHeaders(extra: Record<string, string> = {}) {
     [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
     ...extra,
   }
+}
+
+function makeR2Body(bytes: Uint8Array, extra: Record<string, unknown> = {}) {
+  return {
+    size: bytes.byteLength,
+    body: new Response(bytes).body,
+    arrayBuffer: async () => bytes.slice().buffer,
+    ...extra,
+  }
+}
+
+function makeCreatedMemeRow(
+  id: string,
+  attachmentId: string,
+  input: Record<string, unknown>,
+  createdAt = 5_000,
+) {
+  return {
+    kind: "created" as const,
+    row: {
+      id,
+      ownerUserId: input.ownerUserId,
+      attachmentId,
+      sourceHash: input.sourceHash,
+      tag: input.tag ?? "",
+      lastUsedAt: null,
+      createdAt,
+      r2Key: input.r2Key,
+      thumbnailR2Key: input.thumbnailR2Key,
+      filename: input.filename,
+      contentType: input.contentType,
+      size: input.size,
+      width: input.width,
+      height: input.height,
+      displayMode: "sticker",
+    },
+  }
+}
+
+function makeForm(file: [Uint8Array, string, string], thumb?: [Uint8Array, string, string]) {
+  const form = new FormData()
+  form.append("file", new File([new Uint8Array(file[0])], file[1], { type: file[2] }))
+  if (thumb) {
+    form.append("thumbnail", new File([new Uint8Array(thumb[0])], thumb[1], { type: thumb[2] }))
+  }
+  return form
+}
+
+function memeReq(
+  path = "",
+  opts: {
+    method?: string
+    headers?: Record<string, string>
+    json?: unknown
+    body?: BodyInit
+    env?: ApiEnv
+    ctx?: ExecutionContext
+    auth?: boolean
+  } = {},
+) {
+  const headers = opts.auth === false
+    ? { ...opts.headers }
+    : baseHeaders({
+        ...(opts.json !== undefined ? { "content-type": "application/json" } : {}),
+        ...opts.headers,
+      })
+  const init: RequestInit = {
+    method: opts.method ?? "GET",
+    headers,
+    ...(opts.json !== undefined ? { body: JSON.stringify(opts.json) } : opts.body ? { body: opts.body } : {}),
+  }
+  const url = `${MEMES_URL}${path}`
+  const env = opts.env ?? makeEnv()
+  return opts.ctx ? app.fetch(new Request(url, init), env, opts.ctx) : app.request(url, init, env)
 }
 
 describe("community/memes routes", () => {
@@ -172,12 +244,8 @@ describe("community/memes routes", () => {
       },
     ])
 
-    const { ctx } = makeCtx()
-    const res = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", { headers: baseHeaders() }),
-      makeEnv(),
-      ctx,
-    )
+    const { ctx } = makeExecutionCtx()
+    const res = await memeReq("", { ctx })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({
       memes: [
@@ -215,50 +283,22 @@ describe("community/memes routes", () => {
       displayMode: null,
     })
     mockR2Get
-      .mockResolvedValueOnce({
-        size: webp.byteLength,
-        body: new Response(webp).body,
-        arrayBuffer: async () => webp.slice().buffer,
-      })
-      .mockResolvedValueOnce({
-        size: pngThumb.byteLength,
-        body: new Response(pngThumb).body,
-        arrayBuffer: async () => pngThumb.slice().buffer,
-      })
+      .mockResolvedValueOnce(makeR2Body(webp))
+      .mockResolvedValueOnce(makeR2Body(pngThumb))
     q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValue(null)
     q.communityMeme.countUserMemes.mockResolvedValueOnce(5)
-    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
-      kind: "created",
-      row: {
-        id: "meme_new",
-        ownerUserId: input.ownerUserId,
-        attachmentId: "att_copy_1",
-        sourceHash: input.sourceHash,
-        tag: input.tag,
-        lastUsedAt: null,
-        createdAt: 5_000,
-        r2Key: input.r2Key,
-        thumbnailR2Key: input.thumbnailR2Key,
-        filename: input.filename,
-        contentType: input.contentType,
-        size: input.size,
-        width: input.width,
-        height: input.height,
-        displayMode: "sticker",
-      },
-    }))
-
-    const { ctx } = makeCtx()
-    const writeDataPoint = vi.fn()
-    const res = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders({ "content-type": "application/json" }),
-        body: JSON.stringify({ sourceAttachmentId: "src_att_1" }),
-      }),
-      { ...makeEnv(), ANALYTICS: { writeDataPoint } } as unknown as ApiEnv,
-      ctx,
+    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) =>
+      makeCreatedMemeRow("meme_new", "att_copy_1", input),
     )
+
+    const { ctx } = makeExecutionCtx()
+    const writeDataPoint = vi.fn()
+    const res = await memeReq("", {
+      method: "POST",
+      json: { sourceAttachmentId: "src_att_1" },
+      env: makeEnv({ ANALYTICS: { writeDataPoint } }),
+      ctx,
+    })
     expect(res.status).toBe(201)
     expect(writeDataPoint).toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["feature", "feature.use", "u1", "meme_library", "sticker_meme"]),
@@ -267,26 +307,41 @@ describe("community/memes routes", () => {
     // Opted-out user must not emit feature.use WAE event
     const deniedWrite = vi.fn()
     q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
-      id: "src_att_1", uploaderId: "other_user", r2Key: "attachments/source/src_att_1.webp", thumbnailR2Key: null,
-      filename: "wave.webp", contentType: "image/webp", size: webp.byteLength, width: 160, height: 120, displayMode: null,
+      id: "src_att_1",
+      uploaderId: "other_user",
+      r2Key: "attachments/source/src_att_1.webp",
+      thumbnailR2Key: null,
+      filename: "wave.webp",
+      contentType: "image/webp",
+      size: webp.byteLength,
+      width: 160,
+      height: 120,
+      displayMode: null,
     })
-    mockR2Get.mockResolvedValueOnce({ size: webp.byteLength, body: new Response(webp).body })
+    mockR2Get.mockResolvedValueOnce(makeR2Body(webp))
     q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce({
-      id: "meme_new", ownerUserId: "u1", attachmentId: "att_copy_1", contentHash: "h1", lastUsedAt: null, createdAt: 5_000,
-      r2Key: "attachments/sha256/h1", thumbnailR2Key: null, filename: "wave.webp", contentType: "image/webp",
-      size: webp.byteLength, width: 160, height: 120, displayMode: "sticker",
+      id: "meme_new",
+      ownerUserId: "u1",
+      attachmentId: "att_copy_1",
+      contentHash: "h1",
+      lastUsedAt: null,
+      createdAt: 5_000,
+      r2Key: "attachments/sha256/h1",
+      thumbnailR2Key: null,
+      filename: "wave.webp",
+      contentType: "image/webp",
+      size: webp.byteLength,
+      width: 160,
+      height: 120,
+      displayMode: "sticker",
     })
-    const deniedHeaders = baseHeaders({ "content-type": "application/json" })
-    deniedHeaders.Cookie = `${deniedHeaders.Cookie}; alook_analytics_consent=v1.denied`
-    const deniedRes = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: deniedHeaders,
-        body: JSON.stringify({ sourceAttachmentId: "src_att_1" }),
-      }),
-      { ...makeEnv(), ANALYTICS: { writeDataPoint: deniedWrite } } as unknown as ApiEnv,
+    const deniedRes = await memeReq("", {
+      method: "POST",
+      headers: { Cookie: `${humanCookie()}; alook_analytics_consent=v1.denied` },
+      json: { sourceAttachmentId: "src_att_1" },
+      env: makeEnv({ ANALYTICS: { writeDataPoint: deniedWrite } }),
       ctx,
-    )
+    })
     expect(deniedRes.status).toBe(200)
     expect(deniedWrite).not.toHaveBeenCalledWith(expect.objectContaining({
       blobs: expect.arrayContaining(["feature", "feature.use"]),
@@ -311,7 +366,13 @@ describe("community/memes routes", () => {
   it("drops JPEG thumbnail when collecting any PNG while preserving JPEG thumbnail for JPEG and non-JPEG thumbnails for PNG", async () => {
     const jpegThumb = makeJpeg(64, 64)
     const pngThumb = makePng(64, 64, 6)
-    const runCollect = async (id: string, bytes: Uint8Array, filename: string, contentType: string, thumbBytes = jpegThumb) => {
+    const runCollect = async (
+      id: string,
+      bytes: Uint8Array,
+      filename: string,
+      contentType: string,
+      thumbBytes = jpegThumb,
+    ) => {
       q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
         id,
         uploaderId: "other_user",
@@ -325,116 +386,65 @@ describe("community/memes routes", () => {
         displayMode: null,
       })
       mockR2Get
-        .mockResolvedValueOnce({ size: bytes.byteLength, body: new Response(bytes).body })
-        .mockResolvedValueOnce({ size: thumbBytes.byteLength, body: new Response(thumbBytes).body })
+        .mockResolvedValueOnce(makeR2Body(bytes))
+        .mockResolvedValueOnce(makeR2Body(thumbBytes))
       q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
       q.communityMeme.countUserMemes.mockResolvedValueOnce(1)
-      q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
-        kind: "created",
-        row: {
-          id: `meme_${id}`,
-          ownerUserId: input.ownerUserId,
-          attachmentId: `att_${id}`,
-          sourceHash: input.sourceHash,
-          tag: "",
-          lastUsedAt: null,
-          createdAt: 5_000,
-          r2Key: input.r2Key,
-          thumbnailR2Key: input.thumbnailR2Key,
-          filename: input.filename,
-          contentType: input.contentType,
-          size: input.size,
-          width: input.width,
-          height: input.height,
-          displayMode: "sticker",
-        },
-      }))
-      const { ctx } = makeCtx()
-      const res = await app.fetch(
-        new Request("https://alook.ai/api/community/memes", {
-          method: "POST",
-          headers: baseHeaders({ "content-type": "application/json" }),
-          body: JSON.stringify({ sourceAttachmentId: id }),
-        }),
-        makeEnv(),
-        ctx,
+      q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) =>
+        makeCreatedMemeRow(`meme_${id}`, `att_${id}`, { ...input, tag: "" }),
       )
+      const { ctx } = makeExecutionCtx()
+      const res = await memeReq("", { method: "POST", json: { sourceAttachmentId: id }, ctx })
       expect(res.status).toBe(201)
       return (await res.json()) as { meme: { thumbnailUrl: string | null } }
     }
 
-    // Any PNG (RGBA colorType=6 or RGB colorType=2 with possible tRNS) drops JPEG thumbnails (avoid dead writes & black boxes).
     const rgbaRes = await runCollect("rgba_png", makePng(512, 512, 6), "cutout.png", "image/png")
     expect(rgbaRes.meme.thumbnailUrl).toBeNull()
 
     const rgbRes = await runCollect("rgb_png", makePng(512, 512, 2), "rgb.png", "image/png")
     expect(rgbRes.meme.thumbnailUrl).toBeNull()
 
-    // Alpha-preserving non-JPEG thumbnail on PNG is preserved.
-    const pngWithPngThumb = await runCollect("png_thumb", makePng(512, 512, 6), "alpha.png", "image/png", pngThumb)
-    expect(pngWithPngThumb.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_png_thumb/thumbnail")
+    const pngWithPngThumb = await runCollect(
+      "png_thumb",
+      makePng(512, 512, 6),
+      "alpha.png",
+      "image/png",
+      pngThumb,
+    )
+    expect(pngWithPngThumb.meme.thumbnailUrl).toBe(
+      "/api/community/channels/memes/attachments/att_png_thumb/thumbnail",
+    )
 
-    // Static JPEG keeps its JPEG thumbnail.
     const jpgRes = await runCollect("static_jpg", makeJpeg(512, 512), "photo.jpg", "image/jpeg")
-    expect(jpgRes.meme.thumbnailUrl).toBe("/api/community/channels/memes/attachments/att_static_jpg/thumbnail")
+    expect(jpgRes.meme.thumbnailUrl).toBe(
+      "/api/community/channels/memes/attachments/att_static_jpg/thumbnail",
+    )
   })
 
   it("uploads a meme via multipart/form-data and rejects spoofed SVG or >2MiB payloads", async () => {
-    const svgForm = new FormData()
-    svgForm.append(
-      "file",
-      new File([new TextEncoder().encode("<svg/>")], "bad.webp", { type: "image/webp" }),
-    )
-    const { ctx } = makeCtx()
-    const badRes = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders(),
-        body: svgForm,
-      }),
-      makeEnv(),
+    const { ctx } = makeExecutionCtx()
+    const badRes = await memeReq("", {
+      method: "POST",
+      body: makeForm([new TextEncoder().encode("<svg/>"), "bad.webp", "image/webp"]),
       ctx,
-    )
+    })
     expect(badRes.status).toBe(400)
-
-    const validForm = new FormData()
-    const webp = makeAnimatedWebp(128, 96)
-    const thumb = makePng(64, 48)
-    validForm.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
-    validForm.append("thumbnail", new File([new Uint8Array(thumb)], "thumb.png", { type: "image/png" }))
 
     q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
-    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) => ({
-      kind: "created",
-      row: {
-        id: "meme_up",
-        ownerUserId: input.ownerUserId,
-        attachmentId: "att_up",
-        sourceHash: input.sourceHash,
-        tag: "",
-        lastUsedAt: null,
-        createdAt: 6_000,
-        r2Key: input.r2Key,
-        thumbnailR2Key: input.thumbnailR2Key,
-        filename: input.filename,
-        contentType: input.contentType,
-        size: input.size,
-        width: input.width,
-        height: input.height,
-        displayMode: "sticker",
-      },
-    }))
-
-    const okRes = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders(),
-        body: validForm,
-      }),
-      makeEnv(),
-      ctx,
+    q.communityMeme.createUserMemeWithAttachment.mockImplementationOnce(async (_db, input) =>
+      makeCreatedMemeRow("meme_up", "att_up", { ...input, tag: "" }, 6_000),
     )
+
+    const okRes = await memeReq("", {
+      method: "POST",
+      body: makeForm(
+        [makeAnimatedWebp(128, 96), "ok.webp", "image/webp"],
+        [makePng(64, 48), "thumb.png", "image/png"],
+      ),
+      ctx,
+    })
     expect(okRes.status).toBe(201)
     const body = (await okRes.json()) as { meme: Record<string, unknown>; deduped: boolean }
     expect(body.deduped).toBe(false)
@@ -448,20 +458,13 @@ describe("community/memes routes", () => {
   })
 
   it("deletes meme and schedules R2 cleanup via DELETE", async () => {
-    const { ctx, flush } = makeCtx()
+    const { ctx, flush } = makeExecutionCtx()
     q.communityMeme.deleteUserMeme.mockResolvedValueOnce({
       deleted: true,
       attachmentId: "att_m1",
       orphanedR2Keys: ["memes/u1/k1", "meme-thumbnails/u1/k1"],
     })
-    const delRes = await app.fetch(
-      new Request("https://alook.ai/api/community/memes/m1", {
-        method: "DELETE",
-        headers: baseHeaders(),
-      }),
-      makeEnv(),
-      ctx,
-    )
+    const delRes = await memeReq("/m1", { method: "DELETE", ctx })
     expect(delRes.status).toBe(200)
     await expect(delRes.json()).resolves.toEqual({ deleted: true, id: "m1" })
     await flush()
@@ -472,23 +475,17 @@ describe("community/memes routes", () => {
     const webp = makeAnimatedWebp(128, 128)
     const png = makePng(64, 64)
 
-    // Case 1: D1 throws ambiguously AFTER commit -> content-addressed key is NEVER deleted out from under a committed or concurrent write
+    // Case 1: D1 throws ambiguously AFTER commit -> content-addressed key is NEVER deleted
     q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
     q.communityMeme.createUserMemeWithAttachment.mockRejectedValueOnce(new Error("D1_TRANSPORT_TIMEOUT"))
 
-    const form1 = new FormData()
-    form1.append("file", new File([new Uint8Array(webp)], "ok.webp", { type: "image/webp" }))
-    const ctx1 = makeCtx()
-    const res1 = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders(),
-        body: form1,
-      }),
-      makeEnv(),
-      ctx1.ctx,
-    )
+    const ctx1 = makeExecutionCtx()
+    const res1 = await memeReq("", {
+      method: "POST",
+      body: makeForm([webp, "ok.webp", "image/webp"]),
+      ctx: ctx1.ctx,
+    })
     expect(res1.status).toBe(500)
     await ctx1.flush()
     expect(mockR2Delete).not.toHaveBeenCalled()
@@ -498,7 +495,7 @@ describe("community/memes routes", () => {
       expect.objectContaining({ onlyIf: { etagDoesNotMatch: "*" } }),
     )
 
-    // Case 2: Pre-write partial R2 failure (main put succeeds, thumb put fails) -> returns 500 without deleting shared content-addressed main key
+    // Case 2: Pre-write partial R2 failure -> returns 500 without deleting shared main key
     q.communityMeme.getUserMemeByOwnerAndHash.mockResolvedValueOnce(null)
     q.communityMeme.countUserMemes.mockResolvedValueOnce(0)
     mockR2Put
@@ -508,43 +505,32 @@ describe("community/memes routes", () => {
       }))
       .mockRejectedValueOnce(new Error("R2_THUMB_PUT_FAILED"))
 
-    const form2 = new FormData()
-    form2.append("file", new File([new Uint8Array(webp)], "ok2.webp", { type: "image/webp" }))
-    form2.append("thumbnail", new File([new Uint8Array(png)], "thumb.png", { type: "image/png" }))
-    const ctx2 = makeCtx()
-    const res2 = await app.fetch(
-      new Request("https://alook.ai/api/community/memes", {
-        method: "POST",
-        headers: baseHeaders(),
-        body: form2,
-      }),
-      makeEnv(),
-      ctx2.ctx,
-    )
+    const ctx2 = makeExecutionCtx()
+    const res2 = await memeReq("", {
+      method: "POST",
+      body: makeForm([webp, "ok2.webp", "image/webp"], [png, "thumb.png", "image/png"]),
+      ctx: ctx2.ctx,
+    })
     expect(res2.status).toBe(500)
     await ctx2.flush()
     expect(mockR2Delete).not.toHaveBeenCalled()
 
     // Case 3: Retryable D1 failure surfaces 503 + Retry-After via apiErrorHandler
     q.communityMeme.listUserMemes.mockRejectedValueOnce(makeD1Error("internal_error"))
-    const res3 = await app.request("https://alook.ai/api/community/memes", { headers: baseHeaders() }, makeEnv())
+    const res3 = await memeReq()
     expect(res3.status).toBe(503)
     expect(res3.headers.get("Retry-After")).toBe("1")
   })
 
   it("rejects oversized meme multipart requests before buffering 25MiB and works via app.request without ExecutionContext", async () => {
-    const oversized = await app.request(
-      "https://alook.ai/api/community/memes",
-      {
-        method: "POST",
-        headers: baseHeaders({
-          "content-type": "multipart/form-data; boundary=---test",
-          "content-length": String(4 * 1024 * 1024),
-        }),
-        body: "-----test--",
+    const oversized = await memeReq("", {
+      method: "POST",
+      headers: {
+        "content-type": "multipart/form-data; boundary=---test",
+        "content-length": String(4 * 1024 * 1024),
       },
-      makeEnv(),
-    )
+      body: "-----test--",
+    })
     expect(oversized.status).toBe(413)
 
     q.communityMeme.deleteUserMeme.mockResolvedValueOnce({
@@ -552,33 +538,13 @@ describe("community/memes routes", () => {
       attachmentId: "att_m2",
       orphanedR2Keys: ["memes/u1/k2"],
     })
-    const delNoCtx = await app.request(
-      "https://alook.ai/api/community/memes/m2",
-      {
-        method: "DELETE",
-        headers: baseHeaders(),
-      },
-      makeEnv(),
-    )
+    const delNoCtx = await memeReq("/m2", { method: "DELETE" })
     expect(delNoCtx.status).toBe(200)
     await Promise.resolve()
     expect(mockR2Delete).toHaveBeenCalledWith(["memes/u1/k2"])
   })
 
   it("touches meme last_used_at in waitUntil only for human sticker sends and skips for bot sends", async () => {
-    const authorProfile = {
-      name: "Actor",
-      email: "actor@test.local",
-      image: null,
-      avatarVersion: 0,
-      resourceProfile: {
-        id: "actor_1",
-        name: "Actor",
-        discriminator: "0001",
-        avatar: null,
-        avatarVersion: 0,
-      },
-    }
     q.communityMessage.createMessage.mockResolvedValue({
       id: "msg_sticker_1",
       authorId: "bot_1",
@@ -593,7 +559,19 @@ describe("community/memes routes", () => {
       seq: 1,
       friendshipId: null,
       clientNonce: null,
-      authorProfile,
+      authorProfile: {
+        name: "Actor",
+        email: "actor@test.local",
+        image: null,
+        avatarVersion: 0,
+        resourceProfile: {
+          id: "actor_1",
+          name: "Actor",
+          discriminator: "0001",
+          avatar: null,
+          avatarVersion: 0,
+        },
+      },
     })
     q.communityAttachment.listByMessageIds.mockResolvedValue([
       {
@@ -611,36 +589,27 @@ describe("community/memes routes", () => {
     ])
     q.communityMeme.touchUserMemesLastUsed.mockResolvedValue(1)
 
-    const botCtx = makeCtx()
-    const botRes = await createCommunityMessage(
-      { db: {} as never, env: makeEnv() as never, executionCtx: botCtx.ctx },
-      {
-        authorId: "bot_1",
-        authorKind: "bot",
-        target: { kind: "dm", channelId: "ch_1", otherUserId: "u_other" },
-        body: { content: "" },
-        attachmentIds: ["att_st_1"],
-        deferBroadcast: true,
-      },
-    )
-    expect(botRes.ok).toBe(true)
-    await botCtx.flush()
+    const sendSticker = async (authorId: string, authorKind: "bot" | "human") => {
+      const exec = makeExecutionCtx()
+      const res = await createCommunityMessage(
+        { db: {} as never, env: makeEnv() as never, executionCtx: exec.ctx },
+        {
+          authorId,
+          authorKind,
+          target: { kind: "dm", channelId: "ch_1", otherUserId: "u_other" },
+          body: { content: "" },
+          attachmentIds: ["att_st_1"],
+          deferBroadcast: true,
+        },
+      )
+      expect(res.ok).toBe(true)
+      await exec.flush()
+    }
+
+    await sendSticker("bot_1", "bot")
     expect(q.communityMeme.touchUserMemesLastUsed).not.toHaveBeenCalled()
 
-    const humanCtx = makeCtx()
-    const humanRes = await createCommunityMessage(
-      { db: {} as never, env: makeEnv() as never, executionCtx: humanCtx.ctx },
-      {
-        authorId: "u1",
-        authorKind: "human",
-        target: { kind: "dm", channelId: "ch_1", otherUserId: "u_other" },
-        body: { content: "" },
-        attachmentIds: ["att_st_1"],
-        deferBroadcast: true,
-      },
-    )
-    expect(humanRes.ok).toBe(true)
-    await humanCtx.flush()
+    await sendSticker("u1", "human")
     expect(q.communityMeme.touchUserMemesLastUsed).toHaveBeenCalledWith(
       expect.anything(),
       "u1",
@@ -650,25 +619,17 @@ describe("community/memes routes", () => {
   })
 
   it("serves allowlisted builtin Alook WebP with immutable public cache, 304 ETag, falls back to legacy GIF with short cache, and rejects unknown slugs", async () => {
-    const unknown = await app.request(
-      "https://alook.ai/api/community/memes/builtin/not-real",
-      { method: "GET" },
-      makeEnv(),
-    )
+    const unknown = await memeReq("/builtin/not-real", { auth: false })
     expect(unknown.status).toBe(404)
     expect(mockR2Get).not.toHaveBeenCalled()
 
     const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x16, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])
-    mockR2Get.mockResolvedValueOnce({
-      body: new Response(webp).body,
+    const webpObj = () => makeR2Body(webp, {
       httpEtag: '"etag-cooking-webp"',
       httpMetadata: { contentType: "image/webp" },
     })
-    const okRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET" },
-      makeEnv(),
-    )
+    mockR2Get.mockResolvedValueOnce(webpObj())
+    const okRes = await memeReq("/builtin/alook-cooking?v=2", { auth: false })
     expect(okRes.status).toBe(200)
     expect(okRes.headers.get("content-type")).toBe("image/webp")
     expect(okRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
@@ -679,95 +640,62 @@ describe("community/memes routes", () => {
     expect(mockR2Get).toHaveBeenCalledWith("builtin-memes/alook-cooking.webp")
 
     mockR2Get.mockResolvedValueOnce({ httpEtag: '"etag-cooking-webp"' })
-    const notMod = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET", headers: { "if-none-match": '"etag-cooking-webp"' } },
-      makeEnv(),
-    )
+    const notMod = await memeReq("/builtin/alook-cooking?v=2", {
+      auth: false,
+      headers: { "if-none-match": '"etag-cooking-webp"' },
+    })
     expect(notMod.status).toBe(304)
     expect(notMod.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(notMod.headers.get("vary")).toBeNull()
 
-    // Revalidating with an old legacy .gif ETag once .webp exists in R2 returns 200 image/webp (not 304).
-    mockR2Get.mockResolvedValueOnce({
-      body: new Response(webp).body,
-      httpEtag: '"etag-cooking-webp"',
-      httpMetadata: { contentType: "image/webp" },
+    // Revalidating with an old legacy .gif ETag once .webp exists returns 200 image/webp.
+    mockR2Get.mockResolvedValueOnce(webpObj())
+    const upgradedRes = await memeReq("/builtin/alook-cooking?v=2", {
+      auth: false,
+      headers: { "if-none-match": '"etag-cooking-gif"' },
     })
-    const upgradedRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET", headers: { "if-none-match": '"etag-cooking-gif"' } },
-      makeEnv(),
-    )
     expect(upgradedRes.status).toBe(200)
     expect(upgradedRes.headers.get("content-type")).toBe("image/webp")
     expect(upgradedRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable")
     expect(upgradedRes.headers.get("etag")).toBe('"etag-cooking-webp"')
 
-    // Fallback: when .webp is not yet uploaded to R2, serve legacy .gif with short 60s cache (never immutable)
+    // Fallback: when .webp is absent, serve legacy .gif with short 60s cache
     const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
-    mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce({
-      body: new Response(gif).body,
-      httpEtag: '"etag-cooking-gif"',
-      httpMetadata: { contentType: "image/gif" },
-    })
-    const fallbackRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET" },
-      makeEnv(),
+    mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce(
+      makeR2Body(gif, { httpEtag: '"etag-cooking-gif"', httpMetadata: { contentType: "image/gif" } }),
     )
+    const fallbackRes = await memeReq("/builtin/alook-cooking?v=2", { auth: false })
     expect(fallbackRes.status).toBe(200)
     expect(fallbackRes.headers.get("content-type")).toBe("image/gif")
     expect(fallbackRes.headers.get("cache-control")).toBe("public, max-age=60")
     expect(fallbackRes.headers.get("etag")).toBe('"etag-cooking-gif"')
     expect(mockR2Get).toHaveBeenLastCalledWith("builtin-memes/alook-cooking.gif")
 
-    // Fallback conditional 304: when .webp is absent and If-None-Match matches .gif ETag, return 304 with max-age=60 (never immutable).
+    // Fallback conditional 304 matches .gif ETag with max-age=60
     mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce({ httpEtag: '"etag-cooking-gif"' })
-    const fallbackNotMod = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET", headers: { "if-none-match": '"etag-cooking-gif"' } },
-      makeEnv(),
-    )
+    const fallbackNotMod = await memeReq("/builtin/alook-cooking?v=2", {
+      auth: false,
+      headers: { "if-none-match": '"etag-cooking-gif"' },
+    })
     expect(fallbackNotMod.status).toBe(304)
     expect(fallbackNotMod.headers.get("cache-control")).toBe("public, max-age=60")
     expect(fallbackNotMod.headers.get("etag")).toBe('"etag-cooking-gif"')
 
-    // Missing or mismatched ?v= on builtin meme WebP serves short non-immutable cache (never immutable)
-    mockR2Get.mockResolvedValueOnce({
-      body: new Response(webp).body,
-      httpEtag: '"etag-cooking-webp"',
-      httpMetadata: { contentType: "image/webp" },
-    })
-    const unversionedRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking",
-      { method: "GET" },
-      makeEnv(),
-    )
+    // Missing or mismatched ?v= serves short non-immutable cache
+    mockR2Get.mockResolvedValueOnce(webpObj())
+    const unversionedRes = await memeReq("/builtin/alook-cooking", { auth: false })
     expect(unversionedRes.status).toBe(200)
     expect(unversionedRes.headers.get("content-type")).toBe("image/webp")
     expect(unversionedRes.headers.get("cache-control")).toBe("public, max-age=60")
 
-    mockR2Get.mockResolvedValueOnce({
-      body: new Response(webp).body,
-      httpEtag: '"etag-cooking-webp"',
-      httpMetadata: { contentType: "image/webp" },
-    })
-    const staleVersionRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=1",
-      { method: "GET" },
-      makeEnv(),
-    )
+    mockR2Get.mockResolvedValueOnce(webpObj())
+    const staleVersionRes = await memeReq("/builtin/alook-cooking?v=1", { auth: false })
     expect(staleVersionRes.status).toBe(200)
     expect(staleVersionRes.headers.get("cache-control")).toBe("public, max-age=60")
 
     // Missing both .webp and .gif returns 404
     mockR2Get.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    const missingRes = await app.request(
-      "https://alook.ai/api/community/memes/builtin/alook-cooking?v=2",
-      { method: "GET" },
-      makeEnv(),
-    )
+    const missingRes = await memeReq("/builtin/alook-cooking?v=2", { auth: false })
     expect(missingRes.status).toBe(404)
   })
 
@@ -777,7 +705,6 @@ describe("community/memes routes", () => {
     const shared = await import("@alook/shared")
     const spy = vi.spyOn(shared, "findBuiltinMemeByHash").mockReturnValue(builtin)
     try {
-      // 1. JSON collect from a sent built-in sticker attachment returns idempotent builtin dedupe with 0 DB/R2 writes
       q.communityAttachment.getReadableAttachmentById.mockResolvedValueOnce({
         id: "att_sent_builtin",
         r2Key: `attachments/sha256/${builtin.sourceHash}`,
@@ -789,56 +716,35 @@ describe("community/memes routes", () => {
         height: 320,
         displayMode: "sticker",
       })
-      mockR2Get.mockResolvedValueOnce({
-        size: gifBytes.byteLength,
-        body: new Response(gifBytes).body,
-      })
+      mockR2Get.mockResolvedValueOnce(makeR2Body(gifBytes))
 
-      const collectRes = await app.request(
-        "https://alook.ai/api/community/memes",
-        {
-          method: "POST",
-          headers: baseHeaders({ "Content-Type": "application/json" }),
-          body: JSON.stringify({ sourceAttachmentId: "att_sent_builtin" }),
-        },
-        makeEnv(),
-      )
-      expect(collectRes.status).toBe(200)
-      await expect(collectRes.json()).resolves.toEqual({
+      const expectedDedupe = {
         meme: null,
         deduped: true,
         builtin: true,
         builtinSlug: builtin.slug,
+      }
+      const collectRes = await memeReq("", {
+        method: "POST",
+        json: { sourceAttachmentId: "att_sent_builtin" },
       })
+      expect(collectRes.status).toBe(200)
+      await expect(collectRes.json()).resolves.toEqual(expectedDedupe)
       expect(q.communityMeme.createUserMemeWithAttachment).not.toHaveBeenCalled()
       expect(mockR2Put).not.toHaveBeenCalled()
 
-      // 2. Multipart upload of a built-in GIF file also returns idempotent builtin dedupe with 0 DB/R2 writes
-      const form = new FormData()
-      form.append("file", new File([gifBytes], `${builtin.slug}.gif`, { type: "image/gif" }))
-      const uploadRes = await app.request(
-        "https://alook.ai/api/community/memes",
-        {
-          method: "POST",
-          headers: baseHeaders(),
-          body: form,
-        },
-        makeEnv(),
-      )
-      expect(uploadRes.status).toBe(200)
-      await expect(uploadRes.json()).resolves.toEqual({
-        meme: null,
-        deduped: true,
-        builtin: true,
-        builtinSlug: builtin.slug,
+      const uploadRes = await memeReq("", {
+        method: "POST",
+        body: makeForm([gifBytes, `${builtin.slug}.gif`, "image/gif"]),
       })
+      expect(uploadRes.status).toBe(200)
+      await expect(uploadRes.json()).resolves.toEqual(expectedDedupe)
       expect(q.communityMeme.createUserMemeWithAttachment).not.toHaveBeenCalled()
       expect(mockR2Put).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()
     }
 
-    // 3. groupAttachments rewrites built-in sticker r2Key to canonical /api/community/memes/builtin/:slug URL
     const grouped = groupAttachments([
       {
         id: "att_builtin_chat",
@@ -903,7 +809,7 @@ describe("community/memes routes", () => {
         new Response("<!doctype html><p>ok</p>", {
           headers: {
             "Cache-Control": "private, no-store",
-            "Vary": "Sec-Fetch-Dest, Cookie, Authorization",
+            Vary: "Sec-Fetch-Dest, Cookie, Authorization",
             "Set-Cookie": "sid=leak-no-store",
           },
         }),

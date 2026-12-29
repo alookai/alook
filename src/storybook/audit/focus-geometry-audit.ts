@@ -6,6 +6,7 @@ import {
   getClippingChainAncestors,
   hasVisibleOpenPopupOverlay,
   isClosingOrHiddenOverlay,
+  isCompletelyClippedByAnyOverflowAncestor,
   isElementVisible,
   MODAL_OVERLAY_SELECTORS,
   NON_MODAL_POPUP_SELECTORS,
@@ -75,31 +76,11 @@ const ROUNDED_CARD_SLOTS = new Set([
 ])
 
 function isCompletelyClippedByOverflowAncestor(el: HTMLElement, rect: DOMRect): boolean {
-  let visibleLeft = rect.left
-  let visibleRight = rect.right
-  let visibleTop = rect.top
-  let visibleBottom = rect.bottom
-  for (const anc of getClippingChainAncestors(el)) {
-    const style = window.getComputedStyle(anc)
-    const clipsX = style.overflowX === "hidden" || style.overflowX === "clip"
-    const clipsY = style.overflowY === "hidden" || style.overflowY === "clip"
-    if (!clipsX && !clipsY) continue
-    const ancRect = anc.getBoundingClientRect()
-    if (clipsX) {
-      const borderL = Number.parseFloat(style.borderLeftWidth) || 0
-      const borderR = Number.parseFloat(style.borderRightWidth) || 0
-      visibleLeft = Math.max(visibleLeft, ancRect.left + borderL)
-      visibleRight = Math.min(visibleRight, ancRect.right - borderR)
-    }
-    if (clipsY) {
-      const borderT = Number.parseFloat(style.borderTopWidth) || 0
-      const borderB = Number.parseFloat(style.borderBottomWidth) || 0
-      visibleTop = Math.max(visibleTop, ancRect.top + borderT)
-      visibleBottom = Math.min(visibleBottom, ancRect.bottom - borderB)
-    }
-    if (visibleRight - visibleLeft <= 1 || visibleBottom - visibleTop <= 1) return true
-  }
-  return false
+  return isCompletelyClippedByAnyOverflowAncestor(
+    el,
+    rect,
+    (overflow) => overflow === "hidden" || overflow === "clip",
+  )
 }
 
 export async function checkKeyboardFocusGeometry(

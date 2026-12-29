@@ -1,7 +1,7 @@
 import { BANNER_COLOR_REGEX, canonicalCommunityUserImage, communityBotAvatarUrl, CommunitySelfProfileReadSchema, communityUserAvatarUrl, CommunityUserSearchReadSchema, createLogger, DEFAULT_USER_SEARCH_LIMIT, MAX_EMOJI_BYTES, MAX_PROFILE_ABOUT_LENGTH, MAX_SEARCH_LENGTH, MAX_SERVER_RAIL_REQUEST_BYTES, MAX_STATUS_TEXT_LENGTH, MIN_SEARCH_LENGTH, parseCommunitySelfProfileRead, parseNameAndTag, projectServerRailCommit, readBoundedJsonRequest, sanitizeCommunityName, serverRailCommitRequestSchema, validateCommunityName, WS_EVENTS } from "@alook/shared"
 import { isTransientD1Error, queries, withD1Retry } from "@alook/shared/db"
 import { Hono } from "hono"
-import { requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
+import { appendCookiesToResponse, requireCommunityActor, requireHumanAuth } from "../../middleware/auth"
 import { getActorEgress } from "../../services/actor-egress"
 import { readCommunityResourceBundle } from "../../services/attention-resources"
 import {
@@ -35,15 +35,6 @@ import { makeFanoutDeps, parseJsonBody, rateLimitExceededResponse, tryGetExecuti
 
 const avatarReadLog = createLogger({ service: "api-community-user-avatar" })
 const selfAvatarLog = createLogger({ service: "api-community-self-avatar" })
-
-function withExtraSetCookies(response: Response, cookies: readonly string[]): Response {
-  if (cookies.length === 0) return response
-  const next = new Response(response.body, response)
-  for (const cookie of cookies) {
-    next.headers.append("Set-Cookie", cookie)
-  }
-  return next
-}
 
 export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
   .get("/search", requireHumanAuth(), async (c) => {
@@ -344,7 +335,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     )
     const response = Response.json(payload, { status: 200 })
     if (renamed) {
-      return withExtraSetCookies(response, buildClearSessionDataCookies(c.req.raw))
+      return appendCookiesToResponse(response, buildClearSessionDataCookies(c.req.raw))
     }
     return response
   })
@@ -435,7 +426,7 @@ export const usersProfileAndPeersRoutes = new Hono<AppEnv>()
     })
     void fanOutIdentityUpdate(fanoutDeps, userId, url, avatarVersion)
 
-    return withExtraSetCookies(
+    return appendCookiesToResponse(
       Response.json({ url, avatarVersion }, { status: 200 }),
       buildClearSessionDataCookies(c.req.raw),
     )

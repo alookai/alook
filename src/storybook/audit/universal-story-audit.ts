@@ -1,3 +1,4 @@
+import { isElementVisible } from "./rounded-corner-clip-audit"
 import {
   checkKeyboardFocusGeometry,
   checkRoundedChildCornerClipping,
@@ -234,16 +235,6 @@ export function waitAnimationFrames(count = 2): Promise<void> {
     }
     requestAnimationFrame(step)
   })
-}
-
-function isElementVisible(el: Element): boolean {
-  if (!el.isConnected) return false
-  const style = window.getComputedStyle(el)
-  if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) {
-    return false
-  }
-  const rect = el.getBoundingClientRect()
-  return rect.width > 0.5 && rect.height > 0.5
 }
 
 export type AuditQueryRoot = {

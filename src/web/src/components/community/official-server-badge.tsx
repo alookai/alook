@@ -1,5 +1,5 @@
 import Image from "next/image"
-import type { ServerBadge } from "@alook/shared/community-resources"
+import { resolveServerBadge, type ServerBadge } from "@alook/shared/community-resources"
 import * as m from "#paraglide/messages"
 import { cn } from "@/lib/utils"
 
@@ -8,19 +8,11 @@ const BADGE_ASSET_BY_KIND: Record<ServerBadge, string> = {
   partner: "/partner-server-badge-flat.svg",
 }
 
-function resolveBadgeKind(input: {
-  badge?: ServerBadge | null
-  official?: boolean
-}): ServerBadge | null {
-  if (input.badge !== undefined) return input.badge
-  return input.official ? "official" : null
-}
-
 export function getServerBadgeLabel(input: {
   badge?: ServerBadge | null
   official?: boolean
 }): string | null {
-  const kind = resolveBadgeKind(input)
+  const kind = resolveServerBadge(input)
   if (!kind) return null
   return kind === "partner"
     ? m.community_shell_server_badge_partner()
@@ -36,7 +28,7 @@ export function OfficialServerBadge({
   official?: boolean
   className?: string
 }) {
-  const kind = resolveBadgeKind({ badge, official })
+  const kind = resolveServerBadge({ badge, official })
   if (!kind) return null
   const label = getServerBadgeLabel({ badge: kind })!
   return (

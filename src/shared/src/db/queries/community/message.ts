@@ -38,12 +38,16 @@ const DEFAULT_LIMIT = 50;
 
 const log = createLogger({ service: "community-queries" });
 
-function safeParseEmbeds(raw: string | null, messageId: string): unknown | undefined {
+export function safeParseEmbeds(
+  raw: string | null,
+  messageId: string,
+  logger: Pick<typeof log, "warn"> = log,
+): unknown | undefined {
   if (!raw) return undefined;
   try {
     return JSON.parse(raw);
   } catch (err) {
-    log.warn("embeds_parse_failed", { messageId, err });
+    logger.warn("embeds_parse_failed", { messageId, err });
     return undefined;
   }
 }

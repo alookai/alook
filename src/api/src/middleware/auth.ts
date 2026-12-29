@@ -162,7 +162,7 @@ function cookieHumanAuthError(error: string, status: number): Response {
   )
 }
 
-function appendCookiesToResponse(response: Response, cookies: readonly string[]): Response {
+export function appendCookiesToResponse(response: Response, cookies: readonly string[]): Response {
   if (cookies.length === 0) return response
   const next = new Response(response.body, response)
   for (const cookie of cookies) {

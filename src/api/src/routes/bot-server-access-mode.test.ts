@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto"
 import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_CONTRACT_HEADER,
@@ -9,6 +8,7 @@ import { type Database, queries } from "@alook/shared/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMigratedDb } from "../../../shared/test/helpers/migrated-db"
 import type { ApiEnv } from "../types"
+import { makeHumanHeaders } from "./route-test-helpers"
 
 let currentDb: Database | null = null
 
@@ -37,25 +37,26 @@ const SECRET = "bot-server-access-mode-test-secret"
 const STAMP = "2026-12-28T00:00:00.000Z"
 const MSG_STAMP = "2026-12-28T00:01:00.000Z"
 
-function makeCookie(token: string): string {
-  const sig = createHmac("sha256", SECRET).update(token).digest("base64")
-  return `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${sig}`)}`
-}
+const humanHeaders = (token: string, extra: Record<string, string> = {}) =>
+  makeHumanHeaders(SECRET, token, extra)
 
-function humanHeaders(token: string, extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    Cookie: makeCookie(token),
-    [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
-    ...extra,
-  }
-}
+const botHeaders = (token: string, extra: Record<string, string> = {}) => ({
+  Authorization: `Bearer ${token}`,
+  ...extra,
+})
 
-function botHeaders(token: string, extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    Authorization: `Bearer ${token}`,
-    ...extra,
-  }
-}
+const propBody = (channel: string, property: Record<string, unknown>, seq = 1) => ({
+  channel,
+  seq,
+  property,
+})
+
+const schedBody = (sourceMessageRef: string, title = "Blocked") => ({
+  title,
+  startAt: "2030-01-01T10:00:00.000Z",
+  timeZone: "UTC",
+  sourceMessageRef,
+})
 
 function makeEnv(): { env: ApiEnv; wsRequests: Array<{ url: string; body: unknown }> } {
   const wsRequests: Array<{ url: string; body: unknown }> = []
@@ -277,6 +278,50 @@ async function seedEndToEndFixture(store: TestStore) {
   return { roToken, rwToken }
 }
 
+function makeCallers(env: ApiEnv, tokens: { roToken: string; rwToken: string }) {
+  const callBot = (token: string, method: string, path: string, body?: unknown) =>
+    app.request(
+      `https://alook.ai${path}`,
+      {
+        method,
+        headers: botHeaders(token, body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    )
+  const callRo = (method: string, path: string, body?: unknown) =>
+    callBot(tokens.roToken, method, path, body)
+  const callRw = (method: string, path: string, body?: unknown) =>
+    callBot(tokens.rwToken, method, path, body)
+  const callHuman = (
+    token: string,
+    method: string,
+    path: string,
+    body?: unknown,
+    extra: Record<string, string> = {},
+  ) =>
+    app.request(
+      `https://alook.ai${path}`,
+      {
+        method,
+        headers: humanHeaders(token, {
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+          ...extra,
+        }),
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    )
+  const expectRoBlocked = async (method: string, path: string, body?: unknown) => {
+    const res = await callRo(method, path, body)
+    expect(res.status).toBe(403)
+    expect(await res.json()).toMatchObject({
+      error: "This bot is set to read-only in this server",
+    })
+  }
+  return { callBot, callRo, callRw, callHuman, expectRoBlocked }
+}
+
 /**
  * Explicit Read vs Write API Classification Matrix (2-state `read_write` | `read_only`):
  * - Read (200 under `read_only`): server/channel list, member, channel history, inbox pull & ack,
@@ -303,46 +348,33 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
 
   it("allows every Read API (200) and blocks every Write API (403) under read_only", async () => {
     const { env, wsRequests } = makeEnv()
-    const callBot = (token: string, method: string, path: string, body?: unknown) =>
-      app.request(
-        `https://alook.ai${path}`,
-        {
-          method,
-          headers: botHeaders(token, body ? { "Content-Type": "application/json" } : {}),
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        },
-        env,
-      )
-    const callRo = (method: string, path: string, body?: unknown) =>
-      callBot(tokens.roToken, method, path, body)
+    const { callRo, callHuman, expectRoBlocked } = makeCallers(env, tokens)
+    const patchPrefs = (body: Record<string, unknown>) =>
+      callHuman("tok-owner", "PATCH", "/api/community/servers/srv/my-preferences", body)
 
     // --- READ APIs (ALL MUST SUCCEED 200 under read_only) ---
-    expect((await callRo("GET", "/api/community/servers")).status).toBe(200)
-    expect(
-      (await callRo("GET", "/api/community/servers/resolve/channels?server=Lab%231001")).status,
-    ).toBe(200)
-    expect(
-      (await callRo("GET", "/api/community/channels/resolve/members?ref=%2FLab%231001%2Fgeneral"))
-        .status,
-    ).toBe(200)
+    for (const path of [
+      "/api/community/servers",
+      "/api/community/servers/resolve/channels?server=Lab%231001",
+      "/api/community/channels/resolve/members?ref=%2FLab%231001%2Fgeneral",
+      "/api/community/messages/resolve?ref=%2FLab%231001%2Fgeneral&seq=1",
+      "/api/community/messages/resolve/properties?ref=%2FLab%231001%2Fgeneral&seq=1",
+      "/api/community/channels/resolve/messages?ref=%2FLab%231001%2Fgeneral&q=alpha",
+      "/api/community/channels/resolve/attachments/att_open",
+      "/api/community/pages",
+      "/api/community/pages/pg_doc/doc",
+      "/api/community/pages/pg_app/state",
+      "/api/community/schedule/events",
+    ]) {
+      expect((await callRo("GET", path)).status).toBe(200)
+    }
+
     const hist = await callRo(
       "GET",
       "/api/community/channels/resolve/messages?ref=%2FLab%231001%2Fgeneral",
     )
     expect(hist.status).toBe(200)
     expect(((await hist.json()) as { items: unknown[] }).items).toHaveLength(2)
-    expect(
-      (await callRo("GET", "/api/community/messages/resolve?ref=%2FLab%231001%2Fgeneral&seq=1"))
-        .status,
-    ).toBe(200)
-    expect(
-      (
-        await callRo(
-          "GET",
-          "/api/community/messages/resolve/properties?ref=%2FLab%231001%2Fgeneral&seq=1",
-        )
-      ).status,
-    ).toBe(200)
 
     const pull = await callRo("POST", "/api/community/users/me/inbox/pull", { limit: 10 })
     expect(pull.status).toBe(200)
@@ -356,18 +388,6 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     expect(ack.status).toBe(200)
     expect(await ack.json()).toMatchObject({ ok: true })
 
-    // Search, attachment download, page read/list/state get, schedule list, forward source read
-    expect(
-      (await callRo("GET", "/api/community/channels/resolve/messages?ref=%2FLab%231001%2Fgeneral&q=alpha"))
-        .status,
-    ).toBe(200)
-    expect((await callRo("GET", "/api/community/channels/resolve/attachments/att_open")).status).toBe(
-      200,
-    )
-    expect((await callRo("GET", "/api/community/pages")).status).toBe(200)
-    expect((await callRo("GET", "/api/community/pages/pg_doc/doc")).status).toBe(200)
-    expect((await callRo("GET", "/api/community/pages/pg_app/state")).status).toBe(200)
-    expect((await callRo("GET", "/api/community/schedule/events")).status).toBe(200)
     const fwdOut = await callRo("POST", "/api/community/messages/forward", {
       messageRefs: ["/Lab#1001/general#1"],
       target: "/Other#2002/general",
@@ -376,62 +396,39 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     expect(await fwdOut.json()).toMatchObject({ state: "sent" })
 
     // --- WRITE APIs (ALL MUST RETURN 403 "This bot is set to read-only in this server") ---
-    const expectRoBlocked = async (res: Response) => {
-      expect(res.status).toBe(403)
-      expect(await res.json()).toMatchObject({
-        error: "This bot is set to read-only in this server",
-      })
-    }
-
     // Message send (text, forum post, thread), forward target (top-level & non-existent thread)
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/channels/resolve/messages", {
-        channel: "/Lab#1001/general",
-        content: { text: "blocked" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/channels/resolve/messages", {
-        channel: "/Lab#1001/ideas",
-        content: { text: "blocked forum post" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/channels/resolve/messages", {
-        channel: "/Lab#1001/general/#1",
-        content: { text: "blocked thread reply" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/messages/forward", {
-        messageRefs: ["/Other#2002/general#1"],
-        target: "/Lab#1001/general",
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/messages/forward", {
-        messageRefs: ["/Other#2002/general#1"],
-        target: "/Lab#1001/general/#2",
-      }),
-    )
-    expect(
+    await expectRoBlocked("POST", "/api/community/channels/resolve/messages", {
+      channel: "/Lab#1001/general",
+      content: { text: "blocked" },
+    })
+    await expectRoBlocked("POST", "/api/community/channels/resolve/messages", {
+      channel: "/Lab#1001/ideas",
+      content: { text: "blocked forum post" },
+    })
+    await expectRoBlocked("POST", "/api/community/channels/resolve/messages", {
+      channel: "/Lab#1001/general/#1",
+      content: { text: "blocked thread reply" },
+    })
+    await expectRoBlocked("POST", "/api/community/messages/forward", {
+      messageRefs: ["/Other#2002/general#1"],
+      target: "/Lab#1001/general",
+    })
+    await expectRoBlocked("POST", "/api/community/messages/forward", {
+      messageRefs: ["/Other#2002/general#1"],
+      target: "/Lab#1001/general/#2",
+    })
+    const queryMsgOpen2Threads = () =>
       store.sqlite
         .prepare("SELECT id FROM community_channel WHERE parent_message_id = 'msg_open_2'")
-        .all(),
-    ).toEqual([])
+        .all()
+    expect(queryMsgOpen2Threads()).toEqual([])
 
     // Thread create (via #2 without thread), channel create/rename/delete, message delete, upload
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/channels/resolve/messages", {
-        channel: "/Lab#1001/general/#2",
-        content: { text: "blocked new thread" },
-      }),
-    )
-    expect(
-      store.sqlite
-        .prepare("SELECT id FROM community_channel WHERE parent_message_id = 'msg_open_2'")
-        .all(),
-    ).toEqual([])
+    await expectRoBlocked("POST", "/api/community/channels/resolve/messages", {
+      channel: "/Lab#1001/general/#2",
+      content: { text: "blocked new thread" },
+    })
+    expect(queryMsgOpen2Threads()).toEqual([])
     expect(
       (
         await callRo("POST", "/api/community/channels", {
@@ -440,92 +437,38 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         })
       ).status,
     ).toBe(403)
-    await expectRoBlocked(
-      await callRo("PATCH", "/api/community/channels/resolve?ref=%2FLab%231001%2Fgeneral%2F%231", {
-        name: "renamed",
-      }),
-    )
+    await expectRoBlocked("PATCH", "/api/community/channels/resolve?ref=%2FLab%231001%2Fgeneral%2F%231", {
+      name: "renamed",
+    })
     expect((await callRo("DELETE", "/api/community/channels/ch_open")).status).toBe(403)
     expect((await callRo("DELETE", "/api/community/messages/msg_open_1")).status).toBe(401)
     await expectRoBlocked(
-      await callRo(
-        "POST",
-        "/api/community/channels/resolve/attachments?target=%2FLab%231001%2Fgeneral",
-      ),
+      "POST",
+      "/api/community/channels/resolve/attachments?target=%2FLab%231001%2Fgeneral",
     )
 
     // Emoji, tag, mark (set & remove) — both on open & admins_only channels
+    const propsPath = "/api/community/messages/resolve/properties"
+    await expectRoBlocked("PUT", propsPath, propBody("/Lab#1001/general", { type: "emoji", value: "🔥" }))
+    await expectRoBlocked("DELETE", propsPath, propBody("/Lab#1001/general", { type: "emoji", value: "🔥" }))
+    await expectRoBlocked("PUT", propsPath, propBody("/Lab#1001/notices", { type: "emoji", value: "👍" }))
+    await expectRoBlocked("PUT", propsPath, propBody("/Lab#1001/ideas", { type: "tag", value: ["triage"] }))
     await expectRoBlocked(
-      await callRo("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/general",
-        seq: 1,
-        property: { type: "emoji", value: "🔥" },
-      }),
+      "PUT",
+      propsPath,
+      propBody("/Lab#1001/general", { type: "mark", value: true, note: "blocked" }),
     )
-    await expectRoBlocked(
-      await callRo("DELETE", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/general",
-        seq: 1,
-        property: { type: "emoji", value: "🔥" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/notices",
-        seq: 1,
-        property: { type: "emoji", value: "👍" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/ideas",
-        seq: 1,
-        property: { type: "tag", value: ["triage"] },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/general",
-        seq: 1,
-        property: { type: "mark", value: true, note: "blocked" },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("DELETE", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/general",
-        seq: 1,
-        property: { type: "mark", value: true },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/notices",
-        seq: 1,
-        property: { type: "mark", value: true },
-      }),
-    )
+    await expectRoBlocked("DELETE", propsPath, propBody("/Lab#1001/general", { type: "mark", value: true }))
+    await expectRoBlocked("PUT", propsPath, propBody("/Lab#1001/notices", { type: "mark", value: true }))
 
     // Schedule POST, PATCH (title, ack, re-anchor), DELETE (plus orphan DELETE=204 / PATCH=403)
-    await expectRoBlocked(
-      await callRo("POST", "/api/community/schedule/events", {
-        title: "Blocked",
-        startAt: "2030-01-01T10:00:00.000Z",
-        timeZone: "UTC",
-        sourceMessageRef: "/Lab#1001/general#1",
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PATCH", "/api/community/schedule/events/ev_ro", { title: "Blocked" }),
-    )
-    await expectRoBlocked(
-      await callRo("PATCH", "/api/community/schedule/events/ev_ro", { ack: true }),
-    )
-    await expectRoBlocked(
-      await callRo("PATCH", "/api/community/schedule/events/ev_ro_other", {
-        sourceMessageRef: "/Lab#1001/notices#1",
-      }),
-    )
-    await expectRoBlocked(await callRo("DELETE", "/api/community/schedule/events/ev_ro"))
+    await expectRoBlocked("POST", "/api/community/schedule/events", schedBody("/Lab#1001/general#1"))
+    await expectRoBlocked("PATCH", "/api/community/schedule/events/ev_ro", { title: "Blocked" })
+    await expectRoBlocked("PATCH", "/api/community/schedule/events/ev_ro", { ack: true })
+    await expectRoBlocked("PATCH", "/api/community/schedule/events/ev_ro_other", {
+      sourceMessageRef: "/Lab#1001/notices#1",
+    })
+    await expectRoBlocked("DELETE", "/api/community/schedule/events/ev_ro")
     expect(
       (await callRo("PATCH", "/api/community/schedule/events/missing_ev", { title: "X" })).status,
     ).toBe(404)
@@ -535,35 +478,27 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     expect((await callRo("DELETE", "/api/community/schedule/events/ev_ro_orphan")).status).toBe(204)
 
     // Household Page/Doc/Slides/Dashboard/State/Cover/Asset/Archive mutations blocked
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_doc/doc", {
-        title: "Blocked",
-        markdown: "# nope",
-        ifMatch: "v1",
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_dash/doc", {
-        title: "Blocked Dash",
-        markdown: "# nope",
-        ifMatch: "v1",
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_app/state", {
-        baseVersion: 0,
-        patch: { count: 1 },
-      }),
-    )
-    await expectRoBlocked(await callRo("POST", "/api/community/pages/pg_slides/assets"))
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_app", {
-        archiveAttachmentId: "att_open",
-        title: "Overwrite",
-      }),
-    )
-    await expectRoBlocked(await callRo("DELETE", "/api/community/pages/pg_doc"))
-    await expectRoBlocked(await callRo("PUT", "/api/community/pages/pg_app/cover"))
+    await expectRoBlocked("PUT", "/api/community/pages/pg_doc/doc", {
+      title: "Blocked",
+      markdown: "# nope",
+      ifMatch: "v1",
+    })
+    await expectRoBlocked("PUT", "/api/community/pages/pg_dash/doc", {
+      title: "Blocked Dash",
+      markdown: "# nope",
+      ifMatch: "v1",
+    })
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state", {
+      baseVersion: 0,
+      patch: { count: 1 },
+    })
+    await expectRoBlocked("POST", "/api/community/pages/pg_slides/assets")
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app", {
+      archiveAttachmentId: "att_open",
+      title: "Overwrite",
+    })
+    await expectRoBlocked("DELETE", "/api/community/pages/pg_doc")
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app/cover")
 
     // P0-2: Dual-linked DM + read_only server Page, self-publish into DM, and ?sourceMessageId=<dm>
     // MUST ALL stay 403 (no 1-call self-escalation bypass!)
@@ -590,20 +525,16 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         ('msg_open_1', 'page_selfpub');
     `)
     // (a) Dual-linked DM + read_only Server S1: state, archive, cover, delete all 403
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_app/state", {
-        baseVersion: 0,
-        patch: { escalated: true },
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/pg_app/state?sourceMessageId=msg_dm_dual", {
-        baseVersion: 0,
-        patch: { escalated: true },
-      }),
-    )
-    await expectRoBlocked(await callRo("PUT", "/api/community/pages/pg_app/cover"))
-    await expectRoBlocked(await callRo("DELETE", "/api/community/pages/pg_app"))
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state", {
+      baseVersion: 0,
+      patch: { escalated: true },
+    })
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app/state?sourceMessageId=msg_dm_dual", {
+      baseVersion: 0,
+      patch: { escalated: true },
+    })
+    await expectRoBlocked("PUT", "/api/community/pages/pg_app/cover")
+    await expectRoBlocked("DELETE", "/api/community/pages/pg_app")
 
     // (b) Bot self-publishes S1 Page page_selfpub into its own DM, then retries doc edit / delete + ?sourceMessageId
     const selfPubDm = await callRo("POST", "/api/community/channels/resolve/messages", {
@@ -617,81 +548,30 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     const dmPubMsg = store.sqlite
       .prepare("SELECT id FROM community_message WHERE channel_id = 'dm_owner_ro' ORDER BY seq DESC LIMIT 1")
       .get() as { id: string }
-    await expectRoBlocked(
-      await callRo("PUT", "/api/community/pages/page_selfpub/doc", {
-        title: "Self-escalated",
-        markdown: "# pwned",
-        ifMatch: "v1",
-      }),
-    )
-    await expectRoBlocked(
-      await callRo("PUT", `/api/community/pages/page_selfpub/doc?sourceMessageId=${dmPubMsg.id}`, {
-        title: "Self-escalated via sourceMessageId",
-        markdown: "# pwned",
-        ifMatch: "v1",
-      }),
-    )
-    await expectRoBlocked(await callRo("DELETE", "/api/community/pages/page_selfpub"))
+    await expectRoBlocked("PUT", "/api/community/pages/page_selfpub/doc", {
+      title: "Self-escalated",
+      markdown: "# pwned",
+      ifMatch: "v1",
+    })
+    await expectRoBlocked("PUT", `/api/community/pages/page_selfpub/doc?sourceMessageId=${dmPubMsg.id}`, {
+      title: "Self-escalated via sourceMessageId",
+      markdown: "# pwned",
+      ifMatch: "v1",
+    })
+    await expectRoBlocked("DELETE", "/api/community/pages/page_selfpub")
 
     // Human in admins_only keeps emoji reactions; preferences PATCH notifies only changed bot
-    const humanReact = await app.request(
-      "https://alook.ai/api/community/messages/msg_admin_1/reactions/%F0%9F%91%8D",
-      { method: "PUT", headers: humanHeaders("tok-member") },
-      env,
-    )
-    expect(humanReact.status).toBe(200)
-    const humanUnreact = await app.request(
-      "https://alook.ai/api/community/messages/msg_admin_1/reactions/%F0%9F%91%8D",
-      { method: "DELETE", headers: humanHeaders("tok-member") },
-      env,
-    )
-    expect(humanUnreact.status).toBe(204)
+    const reactPath = "/api/community/messages/msg_admin_1/reactions/%F0%9F%91%8D"
+    expect((await callHuman("tok-member", "PUT", reactPath)).status).toBe(200)
+    expect((await callHuman("tok-member", "DELETE", reactPath)).status).toBe(204)
 
     wsRequests.length = 0
-    expect(
-      (
-        await app.request(
-          "https://alook.ai/api/community/servers/srv/my-preferences",
-          {
-            method: "PATCH",
-            headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-            body: JSON.stringify({}),
-          },
-          env,
-        )
-      ).status,
-    ).toBe(400)
-    const badPref = await app.request(
-      "https://alook.ai/api/community/servers/srv/my-preferences",
-      {
-        method: "PATCH",
-        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-        body: JSON.stringify({ botId: "bot_ro", botAccessMode: "write_only" }),
-      },
-      env,
-    )
-    expect(badPref.status).toBe(400)
+    expect((await patchPrefs({})).status).toBe(400)
+    expect((await patchPrefs({ botId: "bot_ro", botAccessMode: "write_only" })).status).toBe(400)
     wsRequests.length = 0
-    const ownerDefaultPatch = await app.request(
-      "https://alook.ai/api/community/servers/srv/my-preferences",
-      {
-        method: "PATCH",
-        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-        body: JSON.stringify({ botAccessMode: "read_only" }),
-      },
-      env,
-    )
-    expect(ownerDefaultPatch.status).toBe(200)
+    expect((await patchPrefs({ botAccessMode: "read_only" })).status).toBe(200)
 
-    const prefPatch = await app.request(
-      "https://alook.ai/api/community/servers/srv/my-preferences",
-      {
-        method: "PATCH",
-        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-        body: JSON.stringify({ botId: "bot_ro", botAccessMode: "read_write" }),
-      },
-      env,
-    )
+    const prefPatch = await patchPrefs({ botId: "bot_ro", botAccessMode: "read_write" })
     expect(prefPatch.status).toBe(200)
     expect(await prefPatch.json()).toMatchObject({
       serverId: "srv",
@@ -700,18 +580,11 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         expect.objectContaining({ botId: "bot_ro", botAccessMode: "read_write" }),
       ]),
     })
-    const hidePatch = await app.request(
-      "https://alook.ai/api/community/servers/srv/my-preferences",
-      {
-        method: "PATCH",
-        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-        body: JSON.stringify({ hideMyBots: false }),
-      },
-      env,
-    )
-    expect(hidePatch.status).toBe(200)
+    expect((await patchPrefs({ hideMyBots: false })).status).toBe(200)
 
-    const memberUpdateCalls = wsRequests.filter((r) => JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE))
+    const memberUpdateCalls = wsRequests.filter((r) =>
+      JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE),
+    )
     const ownerSegment = `/broadcast/community/user/${encodeCommunityUserTargetPathSegment("owner")}`
     const ownerTargets = memberUpdateCalls.filter((r) => r.url.endsWith(ownerSegment))
     expect(ownerTargets).toHaveLength(3)
@@ -730,16 +603,7 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
 
     // No-op preference patch emits no redundant owner sync event
     wsRequests.length = 0
-    const noopPatch = await app.request(
-      "https://alook.ai/api/community/servers/srv/my-preferences",
-      {
-        method: "PATCH",
-        headers: humanHeaders("tok-owner", { "Content-Type": "application/json" }),
-        body: JSON.stringify({ hideMyBots: false }),
-      },
-      env,
-    )
-    expect(noopPatch.status).toBe(200)
+    expect((await patchPrefs({ hideMyBots: false })).status).toBe(200)
     expect(wsRequests.some((r) => JSON.stringify(r.body).includes(WS_EVENTS.MEMBER_UPDATE))).toBe(false)
 
     // self_state (ALLOWED under read_only): bot can self-leave a read_only server & thread
@@ -766,16 +630,8 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     "preserves read_write identity on admins_only, bot_default_permission=read, and perm_read channels",
     async () => {
       const { env } = makeEnv()
-      const callRw = (method: string, path: string, body?: unknown) =>
-        app.request(
-          `https://alook.ai${path}`,
-          {
-            method,
-            headers: botHeaders(tokens.rwToken, body ? { "Content-Type": "application/json" } : {}),
-            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          },
-          env,
-        )
+      const { callRw } = makeCallers(env, tokens)
+      const propsPath = "/api/community/messages/resolve/properties"
 
       const restrictedRefs = [
         { channel: "/Lab#1001/notices", msgId: "msg_admin_1" },
@@ -783,59 +639,24 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         { channel: "/Lab#1001/perm-read", msgId: "msg_pr_1" },
       ]
       for (const { channel, msgId } of restrictedRefs) {
+        expect((await callRw("PUT", propsPath, propBody(channel, { type: "emoji", value: "👍" }))).status).toBe(200)
+        expect((await callRw("DELETE", propsPath, propBody(channel, { type: "emoji", value: "👍" }))).status).toBe(200)
         expect(
-          (
-            await callRw("PUT", "/api/community/messages/resolve/properties", {
-              channel,
-              seq: 1,
-              property: { type: "emoji", value: "👍" },
-            })
-          ).status,
+          (await callRw("PUT", propsPath, propBody(channel, { type: "mark", value: true, note: "track" }))).status,
         ).toBe(200)
+        expect((await callRw("DELETE", propsPath, propBody(channel, { type: "mark", value: true }))).status).toBe(200)
         expect(
-          (
-            await callRw("DELETE", "/api/community/messages/resolve/properties", {
-              channel,
-              seq: 1,
-              property: { type: "emoji", value: "👍" },
-            })
-          ).status,
-        ).toBe(200)
-        expect(
-          (
-            await callRw("PUT", "/api/community/messages/resolve/properties", {
-              channel,
-              seq: 1,
-              property: { type: "mark", value: true, note: "track" },
-            })
-          ).status,
-        ).toBe(200)
-        expect(
-          (
-            await callRw("DELETE", "/api/community/messages/resolve/properties", {
-              channel,
-              seq: 1,
-              property: { type: "mark", value: true },
-            })
-          ).status,
-        ).toBe(200)
-
-        const createSched = await callRw("POST", "/api/community/schedule/events", {
-          title: `Reminder ${msgId}`,
-          startAt: "2030-01-01T10:00:00.000Z",
-          timeZone: "UTC",
-          sourceMessageRef: `${channel}#1`,
-        })
-        expect(createSched.status).toBe(403)
+          (await callRw("POST", "/api/community/schedule/events", schedBody(`${channel}#1`, `Reminder ${msgId}`)))
+            .status,
+        ).toBe(403)
       }
 
       // Writable channel schedule CRUD still succeeds for read_write bot
-      const createOpenSched = await callRw("POST", "/api/community/schedule/events", {
-        title: "Writable reminder",
-        startAt: "2030-01-01T10:00:00.000Z",
-        timeZone: "UTC",
-        sourceMessageRef: "/Lab#1001/general#1",
-      })
+      const createOpenSched = await callRw(
+        "POST",
+        "/api/community/schedule/events",
+        schedBody("/Lab#1001/general#1", "Writable reminder"),
+      )
       expect(createOpenSched.status).toBe(201)
       const openSchedId = ((await createOpenSched.json()) as { event: { id: string } }).event.id
       expect(
@@ -846,9 +667,9 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
           })
         ).status,
       ).toBe(200)
-      expect((await callRw("DELETE", `/api/community/schedule/events/${openSchedId}`)).status).toBe(
-        204,
-      )
+      expect(
+        (await callRw("DELETE", `/api/community/schedule/events/${openSchedId}`)).status,
+      ).toBe(204)
 
       // Household read_write bot retains Doc/State/Delete on Pages linked to read-restricted channels
       expect(
@@ -871,11 +692,11 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       expect((await callRw("DELETE", "/api/community/pages/pg_adm_doc")).status).toBe(200)
 
       // Channel-level write guards remain 403 for read_write bots
-      const tagRoForum = await callRw("PUT", "/api/community/messages/resolve/properties", {
-        channel: "/Lab#1001/ro-forum",
-        seq: 1,
-        property: { type: "tag", value: ["pinned"] },
-      })
+      const tagRoForum = await callRw(
+        "PUT",
+        propsPath,
+        propBody("/Lab#1001/ro-forum", { type: "tag", value: ["pinned"] }),
+      )
       expect(tagRoForum.status).toBe(403)
       expect(await tagRoForum.json()).toMatchObject({ error: "This channel is read-only" })
 
@@ -905,29 +726,9 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
     "blocks remote page wakes, archived edits, restricted schedule anchors, and allows owner delete under read_only",
     async () => {
       const { env, wsRequests } = makeEnv()
-      const callBot = (token: string, method: string, path: string, body?: unknown) =>
-        app.request(
-          `https://alook.ai${path}`,
-          {
-            method,
-            headers: botHeaders(token, body ? { "Content-Type": "application/json" } : {}),
-            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          },
-          env,
-        )
+      const { callRo, callRw, callHuman: baseCallHuman } = makeCallers(env, tokens)
       const callHuman = (token: string, method: string, path: string, body?: unknown) =>
-        app.request(
-          `https://alook.ai${path}`,
-          {
-            method,
-            headers: humanHeaders(token, {
-              Origin: "https://alook.ai",
-              ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-            }),
-            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          },
-          env,
-        )
+        baseCallHuman(token, method, path, body, { Origin: "https://alook.ai" })
 
       // Ensure bot_ro is visible (hide_my_bots=0) so tests strictly prove server_read_only, not hide_my_bots
       store.sqlite.exec(`
@@ -1016,23 +817,30 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       // 2. Archived channel & archived parent thread block PUT /state, PUT /doc, and POST /send for external member
       for (const srcId of ["msg_arch_1", "msg_th_arch_1"]) {
         expect(
-          (await callHuman("tok-member", "PUT", `/api/community/pages/pg_rw_open/state?sourceMessageId=${srcId}`, {
-            baseVersion: 0,
-            patch: { hacked: true },
-          })).status,
+          (
+            await callHuman(
+              "tok-member",
+              "PUT",
+              `/api/community/pages/pg_rw_open/state?sourceMessageId=${srcId}`,
+              { baseVersion: 0, patch: { hacked: true } },
+            )
+          ).status,
         ).toBe(403)
-        expect(
-          (await callHuman("tok-member", "POST", `/api/community/pages/pg_rw_open/send?sourceMessageId=${srcId}`, {
-            text: "wake archived",
-          })).status,
-        ).toBe(403)
+        expect((await sendPage("pg_rw_open", srcId, "wake archived")).status).toBe(403)
       }
       expect(
-        (await callHuman("tok-member", "PUT", "/api/community/pages/pg_arch_doc/doc?sourceMessageId=msg_arch_1", {
-          title: "Archived Edit",
-          markdown: "# blocked",
-          ifMatch: "v1",
-        })).status,
+        (
+          await callHuman(
+            "tok-member",
+            "PUT",
+            "/api/community/pages/pg_arch_doc/doc?sourceMessageId=msg_arch_1",
+            {
+              title: "Archived Edit",
+              markdown: "# blocked",
+              ifMatch: "v1",
+            },
+          )
+        ).status,
       ).toBe(403)
 
       // 3. Schedule create & rebind blocked on archived, archived parent, archived forum post, and unfriended DM
@@ -1044,36 +852,34 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       ]
       for (const sourceMessageRef of blockedScheduleRefs) {
         expect(
-          (await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
-            title: "Blocked",
-            startAt: "2030-01-01T10:00:00.000Z",
-            timeZone: "UTC",
-            sourceMessageRef,
-          })).status,
+          (await callRw("POST", "/api/community/schedule/events", schedBody(sourceMessageRef))).status,
           `expected POST blocked for ${sourceMessageRef}`,
         ).toBe(403)
       }
-      const validSched = await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
-        title: "Valid",
-        startAt: "2030-01-01T10:00:00.000Z",
-        timeZone: "UTC",
-        sourceMessageRef: "/Lab#1001/general#1",
-      })
+      const validSched = await callRw(
+        "POST",
+        "/api/community/schedule/events",
+        schedBody("/Lab#1001/general#1", "Valid"),
+      )
       expect(validSched.status).toBe(201)
       expect(
-        (await callBot(tokens.rwToken, "POST", "/api/community/schedule/events", {
-          title: "Missing seq",
-          startAt: "2030-01-01T10:00:00.000Z",
-          timeZone: "UTC",
-          sourceMessageRef: "/Lab#1001/general#999",
-        })).status,
+        (
+          await callRw(
+            "POST",
+            "/api/community/schedule/events",
+            schedBody("/Lab#1001/general#999", "Missing seq"),
+          )
+        ).status,
       ).toBe(404)
       const validSchedId = ((await validSched.json()) as { event: { id: string } }).event.id
-      for (const sourceMessageRef of [...blockedScheduleRefs, "/Lab#1001/readonly-bots#1", "/Lab#1001/notices#1"]) {
+      for (const sourceMessageRef of [
+        ...blockedScheduleRefs,
+        "/Lab#1001/readonly-bots#1",
+        "/Lab#1001/notices#1",
+      ]) {
         expect(
-          (await callBot(tokens.rwToken, "PATCH", `/api/community/schedule/events/${validSchedId}`, {
-            sourceMessageRef,
-          })).status,
+          (await callRw("PATCH", `/api/community/schedule/events/${validSchedId}`, { sourceMessageRef }))
+            .status,
           `expected PATCH rebind blocked for ${sourceMessageRef}`,
         ).toBe(403)
       }
@@ -1098,21 +904,22 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
       for (const [evId, chId, msgId] of restrictedAnchors) {
         insEv.run(evId, msgId, chId)
         expect(
-          (await callBot(tokens.rwToken, "PATCH", `/api/community/schedule/events/${evId}`, {
-            title: "Keep Anchor Mutate",
-          })).status,
+          (await callRw("PATCH", `/api/community/schedule/events/${evId}`, { title: "Keep Anchor Mutate" }))
+            .status,
           `expected PATCH without sourceMessageRef blocked for ${evId} (${chId})`,
         ).toBe(403)
       }
       // Rebinding a restricted-anchor schedule to a writable channel still succeeds for read_write bot
       expect(
-        (await callBot(tokens.rwToken, "PATCH", "/api/community/schedule/events/ev_rw_arch", {
-          sourceMessageRef: "/Lab#1001/general#1",
-        })).status,
+        (
+          await callRw("PATCH", "/api/community/schedule/events/ev_rw_arch", {
+            sourceMessageRef: "/Lab#1001/general#1",
+          })
+        ).status,
       ).toBe(200)
 
       // 4. Catch-22 deletion lockout: bot_ro stays 403, SDK token 403, stranger human 404, human owner 204 + alarm sync
-      expect((await callBot(tokens.roToken, "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(403)
+      expect((await callRo("DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(403)
       const sdkDel = await app.request(
         "https://alook.ai/api/community/schedule/events/ev_ro",
         {
@@ -1125,12 +932,16 @@ describe("bot server 2-state access mode end-to-end Read vs Write API matrix", (
         env,
       )
       expect(sdkDel.status).toBe(403)
-      expect((await callHuman("tok-member", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(404)
+      expect((await callHuman("tok-member", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(
+        404,
+      )
       expect(
         store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
       ).toBeTruthy()
       wsRequests.length = 0
-      expect((await callHuman("tok-owner", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(204)
+      expect((await callHuman("tok-owner", "DELETE", "/api/community/schedule/events/ev_ro")).status).toBe(
+        204,
+      )
       expect(
         store.sqlite.prepare("SELECT id FROM community_schedule_event WHERE id = 'ev_ro'").get(),
       ).toBeUndefined()

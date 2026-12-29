@@ -99,14 +99,6 @@ export function createUserSocket(overrides: Record<string, unknown> = {}): MockW
   return ws
 }
 
-// --- WebSocketPair mock ---
-
-export function createMockWebSocketPair() {
-  const client = createMockWebSocket()
-  const server = createMockWebSocket()
-  return { client, server, pair: [client, server] }
-}
-
 // --- DurableObjectNamespace / Stub mock ---
 
 export function createMockDONamespace() {

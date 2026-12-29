@@ -204,17 +204,6 @@ export function applyJsonMergePatch(target: Record<string, unknown>, patch: Reco
   return result;
 }
 
-export const AlookPageViewerSchema = z.strictObject({
-  embedUrl: z.url(),
-  allowedOrigins: z.array(z.url()).min(1).max(2),
-  expiresAt: z.iso.datetime(),
-  canManageShare: z.boolean().optional(),
-  canWrite: z.boolean().optional(),
-  canSend: z.boolean().optional(),
-  botName: z.string().min(1).max(128).nullable().optional(),
-});
-
-
 export const PAGE_COVER_MAX_BYTES = 2 * 1024 * 1024;
 export function pageCoverContentType(bytes: Uint8Array): "image/png" | "image/jpeg" | "image/webp" | null {
   if (!bytes.length || bytes.length > PAGE_COVER_MAX_BYTES) return null;
