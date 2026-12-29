@@ -196,7 +196,7 @@ async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): P
   }
   if (valid.length === 0) return
 
-  if (valid.length > 1 && typeof queries.reliability.recordQueueDlqMessagesBatch === "function") {
+  if (valid.length > 1) {
     let batchPersisted = false
     try {
       await queries.reliability.recordQueueDlqMessagesBatch(

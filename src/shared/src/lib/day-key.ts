@@ -10,13 +10,17 @@
  * can pass whatever "now" they already hold.
  */
 const DAY_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-const FIXED_OFFSET_MS_BY_TZ: Readonly<Record<string, number>> = {
-  UTC: 0,
-  "Etc/UTC": 0,
-  "Etc/GMT": 0,
-  "Etc/GMT+12": -12 * 3_600_000,
-  "Pacific/Kiritimati": 14 * 3_600_000,
-}
+const ETERNAL_FIXED_OFFSET_MS_BY_TZ = new Map<string, number>([
+  ["UTC", 0],
+  ["Etc/UTC", 0],
+  ["Etc/GMT", 0],
+  ["Etc/GMT+12", -12 * 3_600_000],
+  ["Etc/GMT-14", 14 * 3_600_000],
+])
+// Pacific/Kiritimati shifted to fixed UTC+14 on 1995-01-01, and all IANA
+// timezone offsets since 1995 fall on whole-minute boundaries (excluding
+// historical sub-minute offsets such as Africa/Monrovia in 1970-1972).
+const MODERN_TZ_FAST_PATH_MIN_MS = Date.UTC(1995, 0, 1)
 
 export function utcDayKey(now: Date | string | number): string {
   const d = now instanceof Date ? now : new Date(now)
@@ -24,8 +28,7 @@ export function utcDayKey(now: Date | string | number): string {
 }
 
 export function utcDayKeyDaysAgo(now: Date | string | number, days: number): string {
-  const ms = now instanceof Date ? now.getTime() : new Date(now).getTime()
-  const d = new Date(ms)
+  const d = now instanceof Date ? new Date(now.getTime()) : new Date(now)
   d.setUTCDate(d.getUTCDate() - days)
   return d.toISOString().slice(0, 10)
 }
@@ -87,13 +90,19 @@ function getDayKeyFormatterEntry(timeZone: string): CachedDayKeyFormatter {
 export function dayKeyInTimeZone(now: Date | string | number, timeZone: string): string {
   const date = now instanceof Date ? now : new Date(now)
   const ms = date.getTime()
-  const fixedOffsetMs = FIXED_OFFSET_MS_BY_TZ[timeZone]
-  if (fixedOffsetMs !== undefined && Number.isFinite(ms)) {
-    return new Date(ms + fixedOffsetMs).toISOString().slice(0, 10)
+  if (Number.isFinite(ms)) {
+    const eternalOffsetMs = ETERNAL_FIXED_OFFSET_MS_BY_TZ.get(timeZone)
+    if (eternalOffsetMs !== undefined) {
+      return new Date(ms + eternalOffsetMs).toISOString().slice(0, 10)
+    }
+    if (timeZone === "Pacific/Kiritimati" && ms >= MODERN_TZ_FAST_PATH_MIN_MS) {
+      return new Date(ms + 14 * 3_600_000).toISOString().slice(0, 10)
+    }
   }
   const entry = getDayKeyFormatterEntry(timeZone)
-  // Modern IANA timezone offsets (since 1970) change only on minute boundaries.
-  const minuteBucket = Number.isFinite(ms) && ms >= 0 ? Math.floor(ms / 60_000) : Number.NaN
+  const minuteBucket = Number.isFinite(ms) && ms >= MODERN_TZ_FAST_PATH_MIN_MS
+    ? Math.floor(ms / 60_000)
+    : Number.NaN
   if (minuteBucket === entry.lastMinuteBucket) {
     return entry.lastDayKey
   }

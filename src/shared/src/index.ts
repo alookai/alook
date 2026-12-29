@@ -201,6 +201,7 @@ export {
   HostAgentCloneSnapshotSchema,
   BotContextUsageSchema,
   AgentActivityMessageSchema,
+  type AgentActivityMessage,
   MachineTelemetryMessageSchema,
   AgentSessionMessageSchema,
   MachineHeartbeatAckMessageSchema,

@@ -210,7 +210,7 @@ function flushQueuedMobilePushChunks(
   const promises: Promise<void>[] = []
   for (let offset = 0; offset < items.length; offset += MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT) {
     const chunk = items.slice(offset, offset + MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT)
-    const p = env.TASK_QUEUE.sendBatch(chunk).then(() => undefined)
+    const p = Promise.resolve().then(() => env.TASK_QUEUE.sendBatch(chunk)).then(() => undefined)
     p.catch(() => {})
     promises.push(p)
   }
@@ -328,28 +328,65 @@ export function createMobilePushBatchContext(
 
   const flushCoalescedRequeues = memoizeOnce(async (): Promise<Map<MobilePushQueueTaskV1, Promise<void>> | null> => {
     if (!canCoalesceQueueRequeues || !env?.TASK_QUEUE) return null
-    const groupResults = await Promise.all(
-      [...byMessage.entries()].map(async ([messageId, group]) => {
-        try {
-          const eligibilityMap = await loadEligibility(messageId)
-          const eligibleTasks = group.tasks.filter((task) => isEligiblePushState(eligibilityMap.get(task.userId)))
-          if (eligibleTasks.length === 0) return null
-          const devicesMap = await loadDevices(messageId)
-          const activeTasks = eligibleTasks.flatMap((task) => {
-            const devices = filterMatchingDevices(devicesMap.get(task.userId) ?? [], task.installationId)
-            return devices.length > 0 ? [{ task, devices }] : []
-          })
-          if (activeTasks.length === 0) return null
-          const desktopActive = await loadDesktopActive(messageId)
-          return { activeTasks, desktopActive }
-        } catch {
-          return null
+    type ResolvedGroup = {
+      activeTasks: Array<{
+        task: MobilePushQueueTaskV1
+        devices: Awaited<ReturnType<typeof queries.communityPushDevice.listActivePushDevices>>
+      }>
+      desktopActive: Set<string>
+    }
+    let groupResults: Array<ResolvedGroup | null>
+    if (canBatchAcrossMessages) {
+      const [batchedEligibility, batchedDevices, batchedDesktopActive] = await Promise.all([
+        loadAllEligibility(),
+        loadAllDevices(),
+        loadAllDesktopActive(),
+      ])
+      if (!batchedEligibility || !batchedDevices || !batchedDesktopActive) return null
+      const activeTasks: ResolvedGroup["activeTasks"] = []
+      for (const [messageId, group] of byMessage) {
+        const eligibilityMap = batchedEligibility.get(messageId)
+        if (!eligibilityMap) continue
+        for (const task of group.tasks) {
+          if (!isEligiblePushState(eligibilityMap.get(task.userId))) continue
+          const devices = filterMatchingDevices(batchedDevices.get(task.userId) ?? [], task.installationId)
+          if (devices.length > 0) activeTasks.push({ task, devices })
         }
-      }),
-    )
+      }
+      groupResults = [{ activeTasks, desktopActive: batchedDesktopActive }]
+    } else {
+      groupResults = await Promise.all(
+        [...byMessage.entries()].map(async ([messageId, group]) => {
+          try {
+            const eligibilityMap = await loadEligibility(messageId)
+            const eligibleTasks = group.tasks.filter((task) => isEligiblePushState(eligibilityMap.get(task.userId)))
+            if (eligibleTasks.length === 0) return null
+            const devicesMap = await loadDevices(messageId)
+            const activeTasks = eligibleTasks.flatMap((task) => {
+              const devices = filterMatchingDevices(devicesMap.get(task.userId) ?? [], task.installationId)
+              return devices.length > 0 ? [{ task, devices }] : []
+            })
+            if (activeTasks.length === 0) return null
+            const desktopActive = await loadDesktopActive(messageId)
+            return { activeTasks, desktopActive }
+          } catch {
+            return null
+          }
+        }),
+      )
+    }
 
     const queuedMessages: QueuedMobilePushDispatch[] = []
     const taskChunkIndices = new Map<MobilePushQueueTaskV1, number[]>()
+    const appendTaskChunkIndex = (task: MobilePushQueueTaskV1, chunkIndex: number): void => {
+      let indices = taskChunkIndices.get(task)
+      if (!indices) {
+        indices = [chunkIndex]
+        taskChunkIndices.set(task, indices)
+      } else if (indices[indices.length - 1] !== chunkIndex) {
+        indices.push(chunkIndex)
+      }
+    }
     for (const resolved of groupResults) {
       if (!resolved) continue
       const { activeTasks, desktopActive } = resolved
@@ -361,17 +398,15 @@ export function createMobilePushBatchContext(
             body: { ...task, deferredAfterDesktopActive: true },
             delaySeconds: MOBILE_PUSH_DESKTOP_DEFER_SECONDS,
           })
-          taskChunkIndices.set(task, [chunkIndex])
+          appendTaskChunkIndex(task, chunkIndex)
         } else if (!task.installationId && devices.length > 1) {
-          const indices: number[] = []
           for (const device of devices) {
             const chunkIndex = Math.floor(queuedMessages.length / MOBILE_PUSH_QUEUE_SEND_BATCH_LIMIT)
             queuedMessages.push({
               body: { ...task, installationId: device.installationId },
             })
-            if (indices[indices.length - 1] !== chunkIndex) indices.push(chunkIndex)
+            appendTaskChunkIndex(task, chunkIndex)
           }
-          taskChunkIndices.set(task, indices)
         }
       }
     }

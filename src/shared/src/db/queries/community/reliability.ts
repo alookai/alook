@@ -100,9 +100,7 @@ export async function recordQueueDlqMessagesBatch(
       .onConflictDoNothing({ target: communityQueueDlqRecord.id })
       .returning({ id: communityQueueDlqRecord.id }),
   )
-  const results = statements.length === 1
-    ? [await statements[0]!]
-    : await runBatch(db, statements as [typeof statements[0], ...typeof statements])
+  const results = await runBatch(db, statements as [typeof statements[0], ...typeof statements])
   let inserted = 0
   for (const rows of results) inserted += rows.length
   return { inserted }

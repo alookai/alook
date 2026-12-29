@@ -15,7 +15,9 @@ import {
   dayKeyInTimeZone,
   isBotActivityStatus,
   pickBotActivityPreset,
+  utcDayKey,
   utcDayKeyDaysAgo,
+  type AgentActivityMessage,
   type BotCloneSummary,
   type BotContextUsage,
   type HostAgentCloneSnapshot,
@@ -90,10 +92,10 @@ interface ValidUsageCalendar {
 
 const USAGE_DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/
 const MAX_CACHED_CALENDAR_DAY_ENTRIES = 16
-const allowedUsageDaysCache = new Map<string, Set<string>>()
+const allowedUsageDaysCache = new Map<string, ReadonlySet<string>>()
 const usagePruneOldestDayCache = new Map<string, string>()
 
-function getAllowedUsageDaysSet(anchorDay: string): Set<string> {
+function getAllowedUsageDaysSet(anchorDay: string): ReadonlySet<string> {
   const cached = allowedUsageDaysCache.get(anchorDay)
   if (cached) return cached
   const days = new Set<string>()
@@ -114,7 +116,7 @@ function getUsagePruneOldestDay(anchorDay: string): string {
 
 function isLegalServerCalendarDay(now: Date, day: string): boolean {
   return (
-    day === utcDayKeyDaysAgo(now, 0)
+    day === utcDayKey(now)
     || day === dayKeyInTimeZone(now, "Etc/GMT+12")
     || day === dayKeyInTimeZone(now, "Pacific/Kiritimati")
   )
@@ -126,7 +128,7 @@ function resolveUsageCalendar(
   rawUsageDay: unknown,
   allowCalendar: boolean,
   needAllowedDays: boolean,
-): { validUsageCalendar?: ValidUsageCalendar; allowedUsageDays: Set<string> | null } {
+): { validUsageCalendar?: ValidUsageCalendar; allowedUsageDays: ReadonlySet<string> | null } {
   const hasUsageCalendarMetadata = rawUsageTimeZone !== undefined || rawUsageDay !== undefined
   let validUsageCalendar: ValidUsageCalendar | undefined
   if (
@@ -155,7 +157,7 @@ function resolveUsageCalendar(
     ? getAllowedUsageDaysSet(validUsageCalendar.day)
     : hasUsageCalendarMetadata
       ? null
-      : getAllowedUsageDaysSet(utcDayKeyDaysAgo(now, 0))
+      : getAllowedUsageDaysSet(utcDayKey(now))
   return { validUsageCalendar, allowedUsageDays }
 }
 
@@ -188,7 +190,7 @@ const DailyUsageSnapshotListSchema = DailyUsageSnapshotSchema
   .array()
   .max(DAILY_TOKEN_USAGE_WINDOW_DAYS)
 
-type AgentActivityBaseState = "idle" | "starting" | "running" | "stopping"
+type AgentActivityBaseState = AgentActivityMessage["state"]
 
 function isAgentActivityState(value: unknown): value is AgentActivityBaseState {
   return value === "idle" || value === "starting" || value === "running" || value === "stopping"
@@ -227,7 +229,7 @@ export function notifyMachineQuotaUpdated(
 function validateUniqueBotDayEntries<T extends { botId: string; day: string }>(
   entries: readonly T[] | undefined,
   agentId: string,
-  allowedUsageDays: Set<string> | null,
+  allowedUsageDays: ReadonlySet<string> | null,
 ): readonly T[] | undefined {
   if (entries === undefined || allowedUsageDays === null) return undefined
   if (entries.length === 1) {

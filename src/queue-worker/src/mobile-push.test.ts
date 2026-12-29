@@ -1121,4 +1121,101 @@ describe("desktop-active mobile push deferral and suppression", () => {
       ids: ["u-deferred"],
     })
   })
+
+  it("does not fan out per-message D1 queries in flushCoalescedRequeues when cross-message batch fell back", async () => {
+    const distinctTasks = Array.from({ length: 5 }, (_, i) => ({
+      version: 1 as const,
+      kind: "mobile-push" as const,
+      messageId: `m-fb-coal-${i}`,
+      userId: `u-fb-coal-${i}`,
+    }))
+    const oneDevice = (uid: string) => [{ ...defaultDevices[0]!, userId: uid, installationId: `inst-${uid}` }]
+    const eligBatchSpy = vi
+      .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityBatch")
+      .mockRejectedValueOnce(new Error("D1 batch overload"))
+    const eligSingleSpy = vi
+      .spyOn(queries.communityNotificationEligibility, "resolveNotificationEligibilityForUsers")
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, eligible])))
+    const devicesSpy = vi
+      .spyOn(queries.communityPushDevice, "listActivePushDevicesForUsers")
+      .mockImplementation(async (_db, userIds) => new Map(userIds.map((u) => [u, oneDevice(u)])))
+    const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
+      .mockResolvedValue({} as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
+    const runtimeEnv = {
+      ...env,
+      TASK_QUEUE: { sendBatch },
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({ activeUserIds: ["u-fb-coal-0"] })),
+      },
+    } as unknown as Env
+    const deps = dependencies()
+    try {
+      const batchCtx = createMobilePushBatchContext({} as never, distinctTasks, undefined, runtimeEnv)
+      await expect(processMobilePush({} as never, runtimeEnv, distinctTasks[0]!, deps, batchCtx)).resolves.toEqual({
+        outcome: "deferred",
+        reason: "desktop_active",
+        delaySeconds: 120,
+      })
+      // Only task 0's messageId was queried; untouched messageIds 1..4 must not be queried unboundedly
+      expect(eligSingleSpy).toHaveBeenCalledTimes(1)
+      expect(eligSingleSpy).toHaveBeenCalledWith({} as never, ["u-fb-coal-0"], "m-fb-coal-0")
+      expect(sendBatch).toHaveBeenCalledTimes(1)
+    } finally {
+      eligBatchSpy.mockRestore()
+      eligSingleSpy.mockRestore()
+      devicesSpy.mockRestore()
+    }
+  })
+
+  it("isolates synchronous sendBatch throws per chunk and merges chunk indices for duplicate task refs", async () => {
+    const sharedTask = {
+      version: 1 as const,
+      kind: "mobile-push" as const,
+      messageId: "m-sync-throw",
+      userId: "u-0",
+    }
+    const otherTasks = Array.from({ length: 104 }, (_, i) => ({
+      version: 1 as const,
+      kind: "mobile-push" as const,
+      messageId: "m-sync-throw",
+      userId: `u-${i + 1}`,
+    }))
+    // 105 unique tasks + duplicate sharedTask ref at index 105 (chunk 1) -> 106 items: chunk 0 (100) + chunk 1 (6)
+    const tasks = [sharedTask, ...otherTasks, sharedTask]
+    const sendBatch = vi.fn<Env["TASK_QUEUE"]["sendBatch"]>()
+      .mockImplementationOnce(async () => ({}) as Awaited<ReturnType<Env["TASK_QUEUE"]["sendBatch"]>>)
+      .mockImplementationOnce(() => {
+        throw new Error("sync queue throw on chunk 2")
+      })
+    const runtimeEnv = {
+      TASK_QUEUE: { sendBatch },
+      WS_DO_WORKER: {
+        fetch: vi.fn(async () => Response.json({
+          activeUserIds: Array.from({ length: 105 }, (_, i) => `u-${i}`),
+        })),
+      },
+    } as unknown as Env
+    const deps = {
+      ...dependencies(),
+      resolveEligibility: vi.fn(async (_db: unknown, userIds: readonly string[]) =>
+        new Map(userIds.map((id) => [id, eligible])),
+      ),
+      listDevicesForUsers: vi.fn(async (_db: unknown, userIds: readonly string[]) =>
+        new Map(userIds.map((id) => [id, [{ ...defaultDevices[0]!, userId: id, installationId: `inst-${id}` }]])),
+      ),
+    }
+
+    const batchCtx = createMobilePushBatchContext({} as never, tasks, deps, runtimeEnv)
+    const settled = await Promise.allSettled(
+      [sharedTask, ...otherTasks].map((t) => processMobilePush({} as never, runtimeEnv, t, deps, batchCtx)),
+    )
+
+    expect(sendBatch).toHaveBeenCalledTimes(2)
+    // sharedTask spans chunk 0 and chunk 1 (merged indices [0, 1]) -> must reject when chunk 1 throws synchronously
+    expect(settled[0]!.status).toBe("rejected")
+    // u-1..u-99 land exclusively in chunk 0 -> must still succeed despite chunk 1 throwing synchronously
+    expect(settled.slice(1, 100).every((r) => r.status === "fulfilled")).toBe(true)
+    // u-100..u-104 land in chunk 1 -> must reject
+    expect(settled.slice(100).every((r) => r.status === "rejected")).toBe(true)
+  })
 })
