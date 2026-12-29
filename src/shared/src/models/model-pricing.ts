@@ -141,6 +141,8 @@ export const MODEL_PRICING = {
   "qwen3.7-flash": { inputPerM: 0.03, outputPerM: 0.13, cacheReadPerM: 0.003, cacheWritePerM: 0.0375 },
   "qwen3.6-plus": { inputPerM: 0.5, outputPerM: 3, cacheReadPerM: 0.05, cacheWritePerM: 0.625 },
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
+  "qwen3.6-27b": { inputPerM: 0.6, outputPerM: 3.6, cacheReadPerM: 0.6, cacheWritePerM: 0.6 },
+  "qwen3.6-35b-a3b": { inputPerM: 0.375, outputPerM: 2.25, cacheReadPerM: 0.375, cacheWritePerM: 0.375 },
   "kimi-k3.2-flash": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.006, cacheWritePerM: 0.3 },
   "kimi-k3.1-pro": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2 },
   "kimi-k3.1-pro-highspeed": { inputPerM: 4, outputPerM: 20, cacheReadPerM: 0.2, cacheWritePerM: 4 },
