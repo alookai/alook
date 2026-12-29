@@ -1,14 +1,30 @@
-import { canonicalCommunityUserImage, COMMUNITY_CONTRACT_VERSION, COMMUNITY_CONVERSATION_ANCHOR_MISSING, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, communityReadSchemas, DECISION_CARD_MESSAGE_TYPE, FORUM_ARCHIVE_TAG, scopeForChannel, type CommunityContract, type CommunityMessagePosition, type CommunityMessageRefs, type CommunityMessageResource, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import {
+  canonicalCommunityUserImage,
+  COMMUNITY_CONTRACT_VERSION,
+  COMMUNITY_CONVERSATION_ANCHOR_MISSING,
+  CommunityChannelResourceSchema,
+  CommunityMessageThreadParticipantSchema,
+  communityReadSchemas,
+  FORUM_ARCHIVE_TAG,
+  scopeForChannel,
+  type CommunityContract,
+  type CommunityMessagePosition,
+  type CommunityMessageRefs,
+  type CommunityMessageResource,
+  type CommunityResourceProfile,
+} from "@alook/shared"
 import { buildSinceResponse, parseCommunityMessageWindow } from "@alook/shared/community-resources"
 import { queries, withD1Retry, type Database } from "@alook/shared/db"
 import { mergeIncrementalMessagePageRefs, resolveMessagePageRefs } from "./channel-ref-target"
 import {
+  hydrateMessageCardSidecars,
   loadApiMessageContext,
   mapMessageForApi,
   readCommunityMessageProfiles,
   readCommunityResourceProfiles,
   type ApiMessageReplyRow,
   type ApiResourceProfileReader,
+  type HydratedMessageCardSidecars,
 } from "./message-payload"
 import type { ApiDoorTarget } from "./resolve-ref"
 
@@ -169,21 +185,6 @@ async function enrichMessages(
   const isDm = scope.isDm === true
   const hydrateApprovalCards = isDm || (scope.channelType === "thread" && !scope.serverId)
   const messageIds = items.map((m) => m.id)
-  const approvalMessageIds = isDm
-    ? items.filter((message) => Boolean(message.friendshipId)).map((message) => message.id)
-    : []
-  const creationMessageIds = items
-    .filter((message) => message.type === "bot_creation_request")
-    .map((message) => message.id)
-  const serverSetupMessageIds = items
-    .filter((message) => message.type === "server_setup_request")
-    .map((message) => message.id)
-  const botTriggerMessageIds = items
-    .filter((message) => message.type === "bot_trigger_request")
-    .map((message) => message.id)
-  const questionMessageIds = items
-    .filter((message) => message.type === DECISION_CARD_MESSAGE_TYPE)
-    .map((message) => message.id)
   const replyToIds = items.flatMap((row) => (row.replyToId ? [row.replyToId] : []))
 
   const canEntryBatch =
@@ -215,54 +216,18 @@ async function enrichMessages(
   let openerReplyRows: ApiMessageReplyRow[] | undefined
   let newBoundaryTarget: CommunityMessagePosition | null | undefined
   let hasBatchedNewBoundaryTarget = false
-  let approvalByMessageId: Awaited<
-    ReturnType<typeof queries.communityFriendship.hydrateApprovalsForDmMessages>
-  >
-  let botCreationByMessageId: Awaited<
-    ReturnType<typeof queries.communityBotCreation.hydrateCreationRequestsForDmMessages>
-  >
-  let serverSetupByMessageId: Awaited<
-    ReturnType<typeof queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages>
-  >
-  let botTriggerByMessageId: Awaited<
-    ReturnType<typeof queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages>
-  >
-  let respondedUserIdsByMessageId: Map<string, string[]>
-  let dismissedQuestionMessageIds:
-    | Awaited<ReturnType<typeof queries.communityInbox.listDismissedQuestionMessageIdsForUser>>
-    | undefined
+  let sidecars: HydratedMessageCardSidecars
 
   const forumTagsPromise =
     scope.isForum && messageIds.length > 0
       ? queries.communityMessageTag.listTagsForMessages(db, messageIds)
       : Promise.resolve([])
 
-  const sidecarPromise = Promise.all([
-    approvalMessageIds.length > 0
-      ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, approvalMessageIds, userId)
-      : Promise.resolve(new Map()),
-    hydrateApprovalCards && creationMessageIds.length > 0
-      ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, creationMessageIds, userId)
-      : Promise.resolve(new Map()),
-    hydrateApprovalCards && serverSetupMessageIds.length > 0
-      ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, serverSetupMessageIds, userId)
-      : Promise.resolve(new Map()),
-    hydrateApprovalCards && botTriggerMessageIds.length > 0
-      ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(db, botTriggerMessageIds, userId)
-      : Promise.resolve(new Map()),
-    questionMessageIds.length > 0
-      ? queries.communityMessage
-          .listReplierUserIdsByReplyTargets(db, scope.channelId, questionMessageIds)
-          .then((found) => {
-            const complete = new Map<string, string[]>()
-            for (const id of questionMessageIds) complete.set(id, found.get(id) ?? [])
-            return complete
-          })
-      : Promise.resolve(new Map<string, string[]>()),
-    questionMessageIds.length > 0
-      ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionMessageIds)
-      : Promise.resolve(undefined),
-  ])
+  const sidecarPromise = hydrateMessageCardSidecars(db, userId, items, {
+    includeApprovals: isDm,
+    includeApprovalCards: hydrateApprovalCards,
+    singleChannelId: scope.channelId,
+  })
 
   if (canEntryBatch || canBatch) {
     const baseBatchInput = {
@@ -277,7 +242,7 @@ async function enrichMessages(
       channelType: scope.channelType ?? null,
       ...(scope.prefetchedLatestSeq !== undefined ? { prefetchedLatestSeq: scope.prefetchedLatestSeq } : {}),
     }
-    const [batched, sidecars] = await Promise.all([
+    const [batched, hydratedSidecars] = await Promise.all([
       withD1Retry(
         () =>
           canEntryBatch
@@ -293,14 +258,7 @@ async function enrichMessages(
       ),
       sidecarPromise,
     ])
-    ;[
-      approvalByMessageId,
-      botCreationByMessageId,
-      serverSetupByMessageId,
-      botTriggerByMessageId,
-      respondedUserIdsByMessageId,
-      dismissedQuestionMessageIds,
-    ] = sidecars
+    sidecars = hydratedSidecars
     childChannels = batched.childChannels
     latestSeq = items.reduce(
       (max, item) => (typeof item.seq === "number" && item.seq > max ? item.seq : max),
@@ -336,7 +294,6 @@ async function enrichMessages(
       },
     )
   } else {
-    let sidecars: Awaited<typeof sidecarPromise>
     ;[contextForChannel, childChannels, latestSeq, sidecars] = await Promise.all([
       loadApiMessageContext(
         db,
@@ -362,14 +319,6 @@ async function enrichMessages(
       queries.communityMessage.getLatestMessageSeq(db, { channelId: scope.channelId }),
       sidecarPromise,
     ])
-    ;[
-      approvalByMessageId,
-      botCreationByMessageId,
-      serverSetupByMessageId,
-      botTriggerByMessageId,
-      respondedUserIdsByMessageId,
-      dismissedQuestionMessageIds,
-    ] = sidecars
   }
 
   const context = contextForChannel(scope.channelId)
@@ -448,51 +397,36 @@ async function enrichMessages(
   const messages = items.map((r) =>
     mapMessageForApi(
       r,
-      {
-        ...context,
-        threadByMessageId,
-        botCreationByMessageId,
-        serverSetupByMessageId,
-        botTriggerByMessageId,
-        respondedUserIdsByMessageId,
-        dismissedQuestionMessageIds,
-        approvalByMessageId: approvalByMessageId as Map<string, FriendApprovalPayload>,
-      },
+      { ...context, threadByMessageId, ...sidecars },
       scope.contract,
       scope.channelId,
     ),
   )
   const relatedMessages = context.relatedMessages ?? []
-  let profiles: CommunityResourceProfile[]
   const profileScope = scopeForChannel(userId, {
     serverId: scope.serverId ?? null,
     type: scope.channelType ?? null,
   })
-  if ((canEntryBatch || canBatch) && !readProfiles) {
-    const initialById = new Map(initialProfiles.map((profile) => [profile.id, profile]))
-    profiles = await readCommunityMessageProfiles(
-      db,
-      [...messages, ...relatedMessages],
-      async (requiredIds) => {
-        const missingIds = requiredIds.filter((id) => !initialById.has(id))
-        const extraProfiles =
-          missingIds.length > 0
-            ? await readCommunityResourceProfiles(db, missingIds, profileScope)
-            : []
-        const merged = new Map(initialById)
-        for (const profile of extraProfiles) merged.set(profile.id, profile)
-        return requiredIds
-          .map((id) => merged.get(id))
-          .filter((profile): profile is CommunityResourceProfile => profile !== undefined)
-      },
-    )
-  } else {
-    profiles = await readCommunityMessageProfiles(
-      db,
-      [...messages, ...relatedMessages],
-      readProfiles ?? profileScope,
-    )
-  }
+  const profileSource =
+    (canEntryBatch || canBatch) && !readProfiles
+      ? async (requiredIds: readonly string[]) => {
+          const byId = new Map(initialProfiles.map((profile) => [profile.id, profile]))
+          const missingIds = requiredIds.filter((id) => !byId.has(id))
+          if (missingIds.length > 0) {
+            for (const profile of await readCommunityResourceProfiles(db, missingIds, profileScope)) {
+              byId.set(profile.id, profile)
+            }
+          }
+          return requiredIds
+            .map((id) => byId.get(id))
+            .filter((profile): profile is CommunityResourceProfile => profile !== undefined)
+        }
+      : (readProfiles ?? profileScope)
+  const profiles = await readCommunityMessageProfiles(
+    db,
+    [...messages, ...relatedMessages],
+    profileSource,
+  )
   return {
     messages,
     relatedMessages,

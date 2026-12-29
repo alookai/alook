@@ -1,6 +1,14 @@
-import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { mapMessageForApi, mapMessageForWs, type ApiMessagePayloadRow } from "./message-payload"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  DECISION_CARD_MESSAGE_TYPE,
+  type BotCreationPayload,
+  type BotTriggerRequestPayload,
+  type FriendApprovalPayload,
+  type ServerSetupPayload,
+} from "@alook/shared"
+import { queries, type Database } from "@alook/shared/db"
+import { loadApiMessageContext, mapMessageForApi, mapMessageForWs, type ApiMessagePayloadRow } from "./message-payload"
 
 function baseRow(overrides: Partial<ApiMessagePayloadRow> = {}): ApiMessagePayloadRow {
   return {
@@ -80,5 +88,75 @@ describe("mapMessageForWs clientNonce handling", () => {
     )
     expect(ownView.clientNonce).toBe("human-opt-nonce-1")
     expect(peerView.clientNonce).toBeNull()
+  })
+})
+
+describe("loadApiMessageContext card sidecar hydration", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("hydrates all four card sidecars and merges prefetched and missing decision card responders/dismissals", async () => {
+    const fakeDb = {} as Database
+    const approvalPayload = { friendshipId: "fr-1", status: "pending" } as unknown as FriendApprovalPayload
+    const botCreationPayload = { requestId: "bc-1", status: "pending" } as unknown as BotCreationPayload
+    const serverSetupPayload = { requestId: "ss-1", status: "pending" } as unknown as ServerSetupPayload
+    const botTriggerPayload = { requestId: "bt-1", category: "webhook" } as unknown as BotTriggerRequestPayload
+
+    const approvalSpy = vi
+      .spyOn(queries.communityFriendship, "hydrateApprovalsForDmMessages")
+      .mockResolvedValue(new Map([["m_app", approvalPayload]]) as never)
+    const creationSpy = vi
+      .spyOn(queries.communityBotCreation, "hydrateCreationRequestsForDmMessages")
+      .mockResolvedValue(new Map([["m_bc", botCreationPayload]]))
+    const setupSpy = vi
+      .spyOn(queries.communityServerSetup, "hydrateServerSetupRequestsForDmMessages")
+      .mockResolvedValue(new Map([["m_ss", serverSetupPayload]]))
+    const triggerSpy = vi
+      .spyOn(queries.communityBotTriggerRequest, "hydrateBotTriggerRequestsForDmMessages")
+      .mockResolvedValue(new Map([["m_bt", botTriggerPayload]]))
+    const replierSpy = vi
+      .spyOn(queries.communityMessage, "listReplierUserIdsByReplyTargets")
+      .mockResolvedValue(new Map([["m_q2", ["u_r2"]]]))
+    const dismissedSpy = vi
+      .spyOn(queries.communityInbox, "listDismissedQuestionMessageIdsForUser")
+      .mockResolvedValue(new Set(["m_q2"]))
+
+    const roots = [
+      { id: "m_app", channelId: "dm_1", type: "chat", friendshipId: "fr-1" },
+      { id: "m_bc", channelId: "dm_1", type: "bot_creation_request", friendshipId: null },
+      { id: "m_ss", channelId: "dm_1", type: "server_setup_request", friendshipId: null },
+      { id: "m_bt", channelId: "dm_1", type: "bot_trigger_request", friendshipId: null },
+      { id: "m_q1", channelId: "dm_1", type: DECISION_CARD_MESSAGE_TYPE, friendshipId: null },
+      { id: "m_q2", channelId: "dm_1", type: DECISION_CARD_MESSAGE_TYPE, friendshipId: null },
+    ]
+
+    const context = await loadApiMessageContext(fakeDb, "u_viewer", roots.map((r) => r.id), async () => [], {
+      skipEmpty: true,
+      rootMessages: roots,
+      prefetchedContext: {
+        attachments: [],
+        reactionsByMessage: {},
+        replyRows: [],
+        respondedUserIdsByMessageId: new Map([["m_q1", ["u_r1"]]]),
+        dismissedQuestionMessageIds: new Set(["m_q1"]),
+      },
+    })
+
+    expect(approvalSpy).toHaveBeenCalledWith(fakeDb, ["m_app"], "u_viewer")
+    expect(creationSpy).toHaveBeenCalledWith(fakeDb, ["m_bc"], "u_viewer")
+    expect(setupSpy).toHaveBeenCalledWith(fakeDb, ["m_ss"], "u_viewer")
+    expect(triggerSpy).toHaveBeenCalledWith(fakeDb, ["m_bt"], "u_viewer")
+    expect(replierSpy).toHaveBeenCalledWith(fakeDb, new Map([["dm_1", ["m_q2"]]]))
+    expect(dismissedSpy).toHaveBeenCalledWith(fakeDb, "u_viewer", ["m_q2"])
+
+    const ctx = context("dm_1")
+    expect(ctx.approvalByMessageId?.get("m_app")).toBe(approvalPayload)
+    expect(ctx.botCreationByMessageId?.get("m_bc")).toBe(botCreationPayload)
+    expect(ctx.serverSetupByMessageId?.get("m_ss")).toBe(serverSetupPayload)
+    expect(ctx.botTriggerByMessageId?.get("m_bt")).toBe(botTriggerPayload)
+    expect(ctx.respondedUserIdsByMessageId?.get("m_q1")).toEqual(["u_r1"])
+    expect(ctx.respondedUserIdsByMessageId?.get("m_q2")).toEqual(["u_r2"])
+    expect(ctx.dismissedQuestionMessageIds).toEqual(new Set(["m_q1", "m_q2"]))
   })
 })
