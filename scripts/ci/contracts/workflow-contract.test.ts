@@ -1832,6 +1832,13 @@ describe("Turbo CI execution", () => {
     expect(linuxUnit).toContain("node scripts/ci/runners/run-unit-tests.mjs")
     expect(linuxUnit).toContain('--shard "${{ matrix.shard }}/${{ matrix.total }}"')
     expect(linuxUnit).toContain('--receipt ".ci/unit-execution-shard-${{ matrix.shard }}.json"')
+    const tagFetchIdx = linuxUnit.indexOf("- name: Fetch latest live release tag for migration contracts")
+    expect(tagFetchIdx).toBeGreaterThan(-1)
+    expect(tagFetchIdx).toBeLessThan(linuxUnit.indexOf("- name: Run selected unit files"))
+    expect(linuxUnit).toContain("git ls-remote --tags --refs origin 'refs/tags/v[0-9]*.[0-9]*.*'")
+    expect(linuxUnit).toContain(
+      'git fetch --no-tags --depth=1 origin "refs/tags/${latest_tag}:refs/tags/${latest_tag}"',
+    )
     const linux = ciJob("test-linux")
     expect(linux).toContain("node scripts/ci/runners/merge-unit-coverage.mjs")
     const windowsDaemon = ciJob("test-windows-daemon")

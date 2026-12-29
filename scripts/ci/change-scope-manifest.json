@@ -848,6 +848,19 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/d1-destructive-migration-contract.test.ts",
+      "prefixes": [
+        "src/web/migrations/",
+        "src/shared/src/",
+        "src/web/src/",
+        "src/api/src/",
+        "src/daemon/src/",
+        "src/ws-do/src/",
+        "src/queue-worker/src/",
+        "src/email-worker/src/"
+      ]
+    },
+    {
       "file": "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
       "prefixes": [
         "src/shared/src/db/queries/"
@@ -1273,6 +1286,16 @@
         "src/api/src/",
         "src/page-host/src/",
         "src/shared/src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/contracts/write-fence-contract.test.ts",
+      "prefixes": [
+        "src/daemon/src/credentials/",
+        "src/daemon/src/im/",
+        "src/daemon/src/daemon/",
+        "src/daemon/src/clones/",
+        "src/ws-do/src/ws-durable/"
       ]
     },
     {
