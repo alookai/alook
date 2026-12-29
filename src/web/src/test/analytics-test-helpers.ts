@@ -1,6 +1,33 @@
 import { vi } from "vitest"
 import { flushAnalyticsEvents, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 
+export function stubFakeRafQueue() {
+  const rafQueue = new Map<number, () => void>()
+  let nextRafId = 1
+  const rafMock = vi.fn((cb: () => void) => {
+    const id = nextRafId++
+    rafQueue.set(id, cb)
+    return id
+  })
+  const cancelRafMock = vi.fn((id: number) => {
+    rafQueue.delete(id)
+  })
+  vi.stubGlobal("requestAnimationFrame", rafMock)
+  vi.stubGlobal("cancelAnimationFrame", cancelRafMock)
+
+  return {
+    rafQueue,
+    rafMock,
+    cancelRafMock,
+    flushNext(advanceMs: number) {
+      vi.advanceTimersByTime(advanceMs)
+      const entries = [...rafQueue.entries()]
+      rafQueue.clear()
+      for (const [, cb] of entries) cb()
+    },
+  }
+}
+
 export function captureAnalyticsBeaconEvents() {
   resetAnalyticsFoundationForTests()
   document.cookie = "alook_analytics_consent=; Max-Age=0; Path=/"

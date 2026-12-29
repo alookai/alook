@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SkeletonGroup } from "@/components/ui/skeleton-group"
 import { useActiveSessions, useActiveSessionsMeterInteraction, type ActiveSessionsDigitTransition } from "@/hooks/community/use-active-sessions"
 import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useIsMobile } from "@/hooks/use-mobile"
@@ -257,15 +258,24 @@ export function RailMeterPopover({
     total, enableHover: hoverCapable && !isMobile, persistWhenPinned: !isMobile, initialOpen, closeSignal, onOpen,
   })
   const effectiveOpen = open && !popoverSuppressed
-  useAnalyticsOpenTimer(openTimer?.key ?? "", effectiveOpen, openTimer, Boolean(openTimer))
+  useAnalyticsOpenTimer(openTimer?.key ?? "", effectiveOpen, Boolean(openTimer))
+
+  const startOpenTimer = useCallback(() => {
+    if (!openTimer || effectiveOpen) return
+    startAnalyticsTimer(openTimer.key, openTimer.key, {
+      surface: openTimer.surface,
+      target: openTimer.target,
+    })
+  }, [effectiveOpen, openTimer])
 
   const handlePopoverOpenChange = useCallback((nextOpen: boolean, details?: { reason?: string; cancel?: () => void }) => {
     if (popoverSuppressed && nextOpen) {
       details?.cancel?.()
       return
     }
+    if (nextOpen) startOpenTimer()
     handleOpenChange(nextOpen, details)
-  }, [handleOpenChange, popoverSuppressed])
+  }, [handleOpenChange, popoverSuppressed, startOpenTimer])
 
   const state: RailMeterRenderState = {
     open: effectiveOpen,
@@ -280,7 +290,13 @@ export function RailMeterPopover({
     <Popover open={effectiveOpen} onOpenChange={handlePopoverOpenChange} modal={false} dismissOutside={isMobile}>
       <div
         className="relative flex w-full justify-center"
-        onPointerEnter={(e) => { if (!popoverSuppressed && e.pointerType !== "touch") { onPreload(); handlePointerEnter(e) } }}
+        onPointerEnter={(e) => {
+          if (!popoverSuppressed && e.pointerType !== "touch") {
+            onPreload()
+            if (hoverCapable && !isMobile) startOpenTimer()
+            handlePointerEnter(e)
+          }
+        }}
         onPointerLeave={handlePointerLeave}
       >
         <PopoverTrigger render={renderTrigger(state)} />

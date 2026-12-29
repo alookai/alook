@@ -3,6 +3,7 @@
 import { LoadingOverlay } from "@/lib/overlay-load"
 import { useCallback, useRef, useState } from "react"
 import { useAnalyticsOpenTimer } from "@/hooks/community/use-analytics-timer"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { useQuickSwitcherShortcut, type QuickSwitcherOpenOptions } from "@/hooks/community/use-quick-switcher-shortcut"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
@@ -45,13 +46,16 @@ function QuickSwitcherDialogLive({
       : null
   }, [])
 
-  useAnalyticsOpenTimer("quick_switcher.open", open, {
-    surface: openInNewTab ? "new_tab" : "palette",
-    target: quickSwitcherContentLazy.isLoaded() ? "warm" : "cold",
-  })
+  useAnalyticsOpenTimer("quick_switcher.open", open)
 
-  const applyOpenChange = useCallback((nextOpen: boolean) => {
+  const applyOpenChange = useCallback((nextOpen: boolean, nextOpenInNewTab = false) => {
     if (nextOpen) {
+      if (!open) {
+        startAnalyticsTimer("quick_switcher.open", "quick_switcher.open", {
+          surface: nextOpenInNewTab ? "new_tab" : "palette",
+          target: quickSwitcherContentLazy.isLoaded() ? "warm" : "cold",
+        })
+      }
       captureFocusOrigin()
       setRendered(true)
     } else {
@@ -60,16 +64,17 @@ function QuickSwitcherDialogLive({
     }
     if (!isControlled) setUncontrolledOpen(nextOpen)
     onOpenChange?.(nextOpen)
-  }, [captureFocusOrigin, isControlled, onOpenChange])
+  }, [captureFocusOrigin, isControlled, onOpenChange, open])
 
   const toggleOpen = useCallback(() => {
     setOpenInNewTab(false)
-    applyOpenChange(!open)
+    applyOpenChange(!open, false)
   }, [applyOpenChange, open])
 
   const openPalette = useCallback((options?: QuickSwitcherOpenOptions) => {
-    setOpenInNewTab(Boolean(options?.openInNewTab))
-    applyOpenChange(true)
+    const inNewTab = Boolean(options?.openInNewTab)
+    setOpenInNewTab(inNewTab)
+    applyOpenChange(true, inNewTab)
   }, [applyOpenChange])
 
   useQuickSwitcherShortcut(true, toggleOpen, openPalette)

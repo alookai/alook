@@ -80,7 +80,11 @@ function ForumSurfaceContent({
   ))
   const presented = useConversationPresentation()
   useReportSkeletonVisibility(!initialLoadError && feed.posts.length === 0 && (!feed.selectionReady || feed.isPending))
-  useFinishAnalyticsTimerOnPaint("nav", presented && (feed.displayReady || (feed.selectionReady && !feed.isPending)), forumChannelId, { matchId: forumChannelId })
+  const forumPaintReady = feed.displayReady || (feed.selectionReady && !feed.isPending)
+  useFinishAnalyticsTimerOnPaint("nav", presented && forumPaintReady, forumChannelId, {
+    matchId: forumChannelId,
+    waiting: presented && !forumPaintReady,
+  })
   const readMessages = useMemo(
     () =>
       feed.posts.flatMap((post) => (

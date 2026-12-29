@@ -2,45 +2,68 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react"
 import {
+  analyticsNowMs,
   cancelAnalyticsTimer,
   finishAnalyticsTimer,
-  startAnalyticsTimer,
+  markAnalyticsTimerPhase,
+  peekAnalyticsTimerToken,
   trackAnalyticsEvent,
-  type AnalyticsTimerMeta,
 } from "@/lib/analytics-foundation"
 
-export function useAnalyticsOpenTimer(
-  key: string,
-  open: boolean,
-  meta?: AnalyticsTimerMeta,
-  enabled = true,
-): void {
+export function useAnalyticsOpenTimer(key: string, open: boolean, enabled = true): void {
   const prev = useRef(false)
-  const surface = meta?.surface
-  const target = meta?.target
   useLayoutEffect(() => {
     if (!enabled) {
       if (prev.current) cancelAnalyticsTimer(key)
       prev.current = false
       return
     }
-    if (open && !prev.current) startAnalyticsTimer(key, key, { surface, target })
-    else if (!open && prev.current) cancelAnalyticsTimer(key)
+    if (!open && prev.current) cancelAnalyticsTimer(key)
     prev.current = open
-  }, [enabled, key, open, surface, target])
-  useLayoutEffect(() => () => { if (enabled) cancelAnalyticsTimer(key) }, [enabled, key])
+  }, [enabled, key, open])
+  useLayoutEffect(() => () => {
+    if (enabled) cancelAnalyticsTimer(key)
+  }, [enabled, key])
 }
 
-export function useFinishAnalyticsTimerOnPaint(key: string, ready: boolean, depKey?: string, options?: { outcome?: "ok" | "error"; errorCode?: string; matchId?: string }): void {
-  const outcome = options?.outcome, errorCode = options?.errorCode, matchId = options?.matchId
-  useEffect(() => {
+export function useFinishAnalyticsTimerOnPaint(
+  key: string,
+  ready: boolean,
+  depKey?: string,
+  options?: {
+    outcome?: "ok" | "error"
+    errorCode?: string
+    matchId?: string
+    waiting?: boolean
+    chunkReady?: boolean
+  },
+): void {
+  const outcome = options?.outcome
+  const errorCode = options?.errorCode
+  const matchId = options?.matchId
+  const waiting = options?.waiting ?? false
+  const chunkReady = options?.chunkReady ?? false
+
+  // Stamp phase readiness at render entry (before subtree render & DOM commit)
+  // so React render/commit cost is attributed to ui_paint rather than chunk/fetch.
+  if (chunkReady) markAnalyticsTimerPhase(key, "chunk_ready", matchId)
+  if (waiting) markAnalyticsTimerPhase(key, "fetch_start", matchId)
+  if (ready) markAnalyticsTimerPhase(key, "fetch_ready", matchId)
+
+  useLayoutEffect(() => {
     if (!ready) return
-    const finish = () => { finishAnalyticsTimer(key, outcome || errorCode || matchId ? { outcome, errorCode, matchId } : undefined) }
-    try {
-      if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") { finish(); return }
-      const id = window.requestAnimationFrame(finish)
-      return () => { try { window.cancelAnimationFrame(id) } catch {} }
-    } catch { finish() }
+    const token = peekAnalyticsTimerToken(key, matchId)
+    if (!token) return
+    const paintStartAt = analyticsNowMs()
+    const claimed = finishAnalyticsTimer(key, {
+      ...(outcome ? { outcome } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      ...(matchId ? { matchId } : {}),
+      afterPaint: true,
+      paintStartAt,
+    })
+    if (!claimed) return
+    return () => cancelAnalyticsTimer(key, token)
   }, [key, ready, depKey, outcome, errorCode, matchId])
 }
 export function useTrackPaywallHit(open: boolean, surface: "bot_limit" | "machine_limit"): void {

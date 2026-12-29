@@ -319,11 +319,25 @@ export function AnalyticsConsent() {
   const allowed = googleAllowed && (isTauri() ? decision === "granted" : decision !== "denied")
   useEffect(() => {
     if (!isTauri() && allowed) startGoogleAds()
-  }, [allowed, pathname])
+    if (!embedded && isTauri() && decision === "granted") {
+      googleCommand("set", "page_referrer", publicAnalyticsReferrer(document.referrer, window.location.origin))
+    }
+  }, [allowed, decision, embedded, pathname])
+
   useEffect(() => {
-    if (embedded || !isTauri() || decision !== "granted") return
-    googleCommand("set", "page_referrer", publicAnalyticsReferrer(document.referrer, window.location.origin))
-  }, [decision, embedded])
+    if (embedded || !afterWindowLoad || decision === "denied") return
+    let active = true
+    let detach: (() => void) | null = null
+    void import("@/lib/perf/slow-interaction-telemetry")
+      .then((mod) => {
+        if (active) detach = mod.attachSlowInteractionTelemetry()
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+      detach?.()
+    }
+  }, [afterWindowLoad, decision, embedded])
 
   return (
     <>

@@ -9,6 +9,7 @@ import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { communityKeys } from "@/lib/query-keys"
 import { pickMaskedBotStatus } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { peekAnalyticsTimerToken, resetAnalyticsFoundationForTests } from "@/lib/analytics-foundation"
 import { useShellProfileController } from "./use-shell-profile-controller"
 
 const mocks = vi.hoisted(() => ({
@@ -1701,4 +1702,30 @@ describe("useShellProfileController", () => {
       }
     },
   )
+
+  it("starts page.open timer synchronously in openPage across page types without resetting an active matching timer", async () => {
+    resetAnalyticsFoundationForTests()
+    const hook = await renderController({ view: "server", activeServerId: "s1" })
+    try {
+      for (const [id, type] of [
+        ["pg_doc", "docs"],
+        ["pg_slides", "slides"],
+        ["pg_dash", "dashboard"],
+        ["pg_html", "page"],
+      ] as const) {
+        await act(async () => {
+          hook.current.openPage({ kind: "alook_page", id, type, title: id })
+        })
+        const token = peekAnalyticsTimerToken("page.open", id)
+        expect(token).toBeGreaterThan(0)
+        await act(async () => {
+          hook.current.openPage({ kind: "alook_page", id, type, title: id })
+        })
+        expect(peekAnalyticsTimerToken("page.open", id)).toBe(token)
+      }
+    } finally {
+      hook.renderer.unmount()
+      resetAnalyticsFoundationForTests()
+    }
+  })
 })

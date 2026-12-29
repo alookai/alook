@@ -11,3 +11,4 @@ const alookDashboardSheetSurfaceLazy = createPreloadableLazy(
 
 export const LazyAlookDashboardSheetSurface = alookDashboardSheetSurfaceLazy.Component
 export const preloadAlookDashboardSheetSurface = alookDashboardSheetSurfaceLazy.preload
+export const isAlookDashboardSheetSurfaceLoaded = alookDashboardSheetSurfaceLazy.isLoaded

@@ -2885,6 +2885,41 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     }
   })
 
+  it("starts tasks_overview.open synchronously on desktop hover without duplicating when clicked to pin", async () => {
+    resetAnalyticsFoundationForTests()
+    const sendBeacon = vi.fn<(url: string, data?: BodyInit | null) => boolean>(() => true)
+    Object.defineProperty(navigator, "sendBeacon", { configurable: true, writable: true, value: sendBeacon })
+
+    const view = render(
+      <TasksRailTriggerView tasks={[MULTI_BOT_TASKS[0]!]} onSelectTask={vi.fn()} />,
+    )
+    try {
+      const trigger = view.getByTestId("community-server-rail-tasks")
+      fireEvent.pointerEnter(trigger, { pointerType: "mouse" })
+      await waitFor(() => expect(view.getByTestId("bot-tasks-overview")).toBeTruthy())
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      flushAnalyticsEvents()
+      const hoverEvents = (await readBeaconEvents(sendBeacon)).filter((e) => e.name === "tasks_overview.open")
+      expect(hoverEvents).toHaveLength(1)
+      expect(hoverEvents[0]).toMatchObject({
+        kind: "operation",
+        name: "tasks_overview.open",
+        surface: "tasks_card",
+        outcome: "ok",
+      })
+
+      // Clicking to pin an already-hovered popover must not emit a duplicate open event.
+      sendBeacon.mockClear()
+      fireEvent.click(trigger)
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      flushAnalyticsEvents()
+      expect(sendBeacon).not.toHaveBeenCalled()
+    } finally {
+      view.unmount()
+      resetAnalyticsFoundationForTests()
+    }
+  })
+
   it("auto-focuses TaskDetailView composer, inherits activity context, and shows read-only notice", async () => {
     const onAcceptSend = vi.fn(() => true)
     const paneItem = { active: true, close: vi.fn(), guard: vi.fn(() => () => {}) }

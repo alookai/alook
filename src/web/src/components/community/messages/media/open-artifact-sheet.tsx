@@ -46,7 +46,7 @@ import {
   fetchPageViewerToken,
   type AlookPageOpenTarget,
 } from "@/lib/community/media/open-artifact"
-import { finishAnalyticsTimer } from "@/lib/analytics-foundation"
+import { finishAnalyticsTimer, markAnalyticsTimerPhase } from "@/lib/analytics-foundation"
 import { useFinishAnalyticsTimerOnPaint } from "@/hooks/community/use-analytics-timer"
 import { usePageFrameReveal } from "@/hooks/community/use-page-frame-reveal"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
@@ -301,7 +301,11 @@ export function OpenArtifactSheet({
     setOpenSession({ key: activeKey, nonce: openSession.nonce + 1 })
   }
   const activePageKey = activeKey ? `${activeKey}:${openSession.nonce}` : null
-  useTrackPagePreview(open && activeKey === openSession.key ? activePageKey : null, page?.type)
+  useTrackPagePreview(
+    open && activeKey === openSession.key ? activePageKey : null,
+    page?.type,
+    currentPageId,
+  )
   if (open && page && activePageKey && (
     retainedTarget?.page !== page
     || retainedTarget?.sourceMessageId !== resolvedSourceMessageId
@@ -502,13 +506,31 @@ function OpenArtifactSheetSurface({
     ? classifyPageViewerError(tokenQuery.error)
     : null
   const frameResetKey = verifiedEmbed?.ok ? `${verifiedEmbed.url}#${retryNonce}` : null
-  useFinishAnalyticsTimerOnPaint("page.open", open && (Boolean(errorInfo) || Boolean(verifiedEmbed && !verifiedEmbed.ok)), `${page?.id ?? ""}:${retryNonce}`, { outcome: "error", errorCode: "token_load_failed" })
+  const pageId = page?.id
   const { visible: contentVisible, markLoaded: handleFrameLoad, reset: resetFrameReveal } = usePageFrameReveal(
     open,
     frameResetKey,
     useCallback((outcome: "ok" | "timeout") => {
-      finishAnalyticsTimer("page.open", { outcome, errorCode: outcome === "timeout" ? "frame_reveal_timeout" : undefined, afterPaint: outcome === "ok" })
-    }, []),
+      if (outcome === "ok") markAnalyticsTimerPhase("page.open", "fetch_ready", pageId)
+      finishAnalyticsTimer("page.open", {
+        outcome,
+        errorCode: outcome === "timeout" ? "frame_reveal_timeout" : undefined,
+        matchId: pageId,
+        afterPaint: outcome === "ok",
+      })
+    }, [pageId]),
+  )
+  useFinishAnalyticsTimerOnPaint(
+    "page.open",
+    open && (Boolean(errorInfo) || Boolean(verifiedEmbed && !verifiedEmbed.ok)),
+    `${pageId ?? ""}:${retryNonce}`,
+    {
+      outcome: "error",
+      errorCode: "token_load_failed",
+      matchId: pageId,
+      waiting: open && !contentVisible && !errorInfo,
+      chunkReady: open,
+    },
   )
 
   const handleRetry = useCallback(() => {

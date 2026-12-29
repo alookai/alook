@@ -50,6 +50,7 @@ vi.mock("../social/profile-card", () => ({
 vi.mock("@/components/community/pages/alook-doc-sheet-lazy", () => ({
   LazyAlookDocSheetSurface: () => <div data-testid="mock-doc-surface">Doc content</div>,
   preloadAlookDocSheetSurface: vi.fn(async () => undefined),
+  isAlookDocSheetSurfaceLoaded: () => true,
 }))
 
 const DOC_PAGE: AlookPageOpenTarget = {

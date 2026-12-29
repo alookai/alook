@@ -633,6 +633,36 @@ describe("AnalyticsConsent", () => {
     route.pathname = "/tools/codex-config-generator"
     expect(renderToStaticMarkup(<AnalyticsConsent />)).toBe("")
   })
+
+  it("lazily attaches slow-interaction telemetry after load and skips when consent is denied", async () => {
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    class FakeObserver {
+      static supportedEntryTypes = ["event"]
+      observe = observe
+      disconnect = disconnect
+    }
+    vi.stubGlobal("PerformanceObserver", FakeObserver)
+    try {
+      document.cookie = "alook_analytics_consent=v1.granted; Path=/"
+      const view = render(<AnalyticsConsent />)
+      await waitFor(() => expect(observe).toHaveBeenCalledTimes(1))
+      view.unmount()
+      expect(disconnect).toHaveBeenCalledTimes(1)
+
+      observe.mockClear()
+      disconnect.mockClear()
+      document.cookie = "alook_analytics_consent=v1.denied; Path=/"
+      const deniedView = render(<AnalyticsConsent />)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(observe).not.toHaveBeenCalled()
+      deniedView.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not load the production GTM container on %s", origin => {

@@ -1,6 +1,12 @@
 "use client"
 
-import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
+import {
+  isAlookDocSheetSurfaceLoaded,
+  preloadAlookDocSheetSurface,
+} from "@/components/community/pages/alook-doc-sheet-lazy"
+import { isAlookSlidesSheetSurfaceLoaded } from "@/components/community/pages/alook-slides-sheet-lazy"
+import { isAlookDashboardSheetSurfaceLoaded } from "@/components/community/pages/alook-dashboard-sheet-lazy"
+import { startAnalyticsTimer } from "@/lib/analytics-foundation"
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 
 const openArtifactSheetLazy = createPreloadableLazy(
@@ -12,3 +18,18 @@ const openArtifactSheetLazy = createPreloadableLazy(
 
 export const LazyOpenArtifactSheet = openArtifactSheetLazy.Component
 export const preloadOpenArtifactSheet = openArtifactSheetLazy.preload
+
+export function startPageOpenTimer(page: { id: string; type: string }): void {
+  const surfaceLoaded = page.type === "docs"
+    ? isAlookDocSheetSurfaceLoaded()
+    : page.type === "slides"
+      ? isAlookSlidesSheetSurfaceLoaded()
+      : page.type === "dashboard"
+        ? isAlookDashboardSheetSurfaceLoaded()
+        : true
+  startAnalyticsTimer("page.open", "page.open", {
+    surface: page.type,
+    target: openArtifactSheetLazy.isLoaded() && surfaceLoaded ? "warm" : "cold",
+    matchId: page.id,
+  })
+}

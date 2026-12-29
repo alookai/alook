@@ -859,7 +859,12 @@ export function QuickSwitcherDialogContent({
   openInNewTab?: boolean
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
-  useFinishAnalyticsTimerOnPaint("quick_switcher.open", open && rendered, openInNewTab ? "new_tab" : "palette")
+  useFinishAnalyticsTimerOnPaint(
+    "quick_switcher.open",
+    open && rendered,
+    openInNewTab ? "new_tab" : "palette",
+    { chunkReady: open && rendered },
+  )
   const existingQueryClient = useContext(QueryClientContext)
   const [fallbackQueryClient] = useState(() => (existingQueryClient ? null : new QueryClient({ defaultOptions: { queries: { retry: false } } })))
   const body = (
