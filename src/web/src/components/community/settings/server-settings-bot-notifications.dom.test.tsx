@@ -87,7 +87,7 @@ describe("Bot notification display and actual mutation admission", () => {
     expect(view.getByText("Choose which messages in Acme notify you.")).toBeTruthy()
     await user.click(await view.findByRole("tab", { name: "Bot A" }))
     expect(view.getByText("Choose which messages in Acme wake Bot A up.")).toBeTruthy()
-    await waitFor(() => expect(view.getByText("Could not refresh bot notifications.")).toBeTruthy())
+    await waitFor(() => expect(view.getByText("Couldn't refresh bot notifications.")).toBeTruthy())
     expect(view.queryByText("This bot cannot access this server.")).toBeNull()
     const mentions = view.getByRole("radio", { name: /Only when @mentioned/ })
     expect(mentions).toHaveAttribute("aria-checked", "true")
@@ -182,14 +182,28 @@ describe("Bot notification display and actual mutation admission", () => {
         attempts += 1
         return attempts === 1
           ? Promise.reject(new ApiError("Something went wrong.", 503))
-          : Promise.resolve(myPreferencesResponse(["bot-a"]))
+          : attempts === 2
+            ? Promise.reject(new Error("raw prefs error"))
+            : Promise.resolve(myPreferencesResponse(["bot-a"]))
       }
       return Promise.resolve({ level: "mentions" })
     })
-    const view = render(<SettingsNotifications serverId="server" serverName="Acme" level="All Messages" onSetLevel={onSetLevel} />, { wrapper })
+    const view = render(
+      <SettingsNotifications
+        serverId="server"
+        serverName="Acme"
+        level="All Messages"
+        onSetLevel={onSetLevel}
+      />,
+      { wrapper },
+    )
     expect(await view.findByRole("alert")).toHaveTextContent("Something went wrong.")
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
+    await user.click(view.getByRole("button", { name: "Retry" }))
+    await waitFor(() =>
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't load your bots for this server."),
+    )
     await user.click(view.getByRole("button", { name: "Retry" }))
     expect(await view.findByRole("tab", { name: "Bot A" })).toBeInTheDocument()
     expect(view.queryByRole("tab", { name: "Bot B" })).toBeNull()
@@ -305,6 +319,28 @@ describe("SettingsMembers removal confirmation", () => {
         />,
       )
       expect(view.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
+
+      view.rerender(
+        <SettingsMembers
+          known
+          failed
+          error={new Error("raw refresh error")}
+          members={[]}
+          onRetry={vi.fn()}
+        />,
+      )
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't refresh members.")
+
+      view.rerender(
+        <SettingsMembers
+          known={false}
+          failed
+          error={new Error("raw load error")}
+          members={[]}
+          onRetry={vi.fn()}
+        />,
+      )
+      expect(view.getByRole("alert")).toHaveTextContent("Couldn't load members.")
     } finally {
       globalThis.ResizeObserver = origRO
       if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight)

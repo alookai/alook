@@ -124,7 +124,7 @@ it("shows failed invite reads with retry instead of an empty list", async () => 
   const { client, wrapper } = setup()
   invitesState.isError = true
   const rendered = render(createElement(Settings, { ...props, isAdmin: true, section: "invites" }), { wrapper })
-  expect(screen.getByRole("alert")).toHaveTextContent("Could not load invites.")
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load invites.")
   expect(screen.queryByText(/No active invites/)).not.toBeInTheDocument()
   await setupUser().click(screen.getByRole("button", { name: "Retry" }))
   expect(invitesState.refetch).toHaveBeenCalledOnce()
@@ -156,6 +156,11 @@ it("shows failed invite reads with retry instead of an empty list", async () => 
   expect(screen.getByRole("alert")).toHaveTextContent("Couldn't connect. Try another network.")
   await setupUser().click(screen.getByRole("button", { name: "Retry" }))
   expect(invitesState.refetch).toHaveBeenCalledTimes(2)
+
+  invitesState.error = new Error("raw invite refresh failure")
+  rendered.rerender(createElement(Settings, { ...props, isAdmin: true, section: "invites" }))
+  expect(screen.getByRole("alert")).toHaveTextContent("Couldn't refresh invites.")
+
   invitesState.invites = []
   invitesState.refreshFailed = false
   invitesState.error = undefined

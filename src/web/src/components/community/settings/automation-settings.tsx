@@ -130,7 +130,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       })
       if (!parsed.success) { if (parsed.error.issues.some((issue) => issue.path.includes("limit"))) setAdvanced(true); setError(`Enter a name, select at least one permission, and use a whole-number limit from 1–${AUTOMATION_PERMISSION_LIMITS.hour} per hour or 1–${AUTOMATION_PERMISSION_LIMITS.day.toLocaleString("en-US")} per day.`); return }
       try { await onSave(parsed.data, expiry !== "keep") } catch (cause) {
-        if (!isAbortError(cause)) setError(getErrorMessage(cause, "Could not save this access code. Try again."))
+        if (!isAbortError(cause)) setError(getErrorMessage(cause, "Couldn't save this access code. Try again."))
       }
     }}>
       <h2 className="text-base font-medium">{code ? "Edit access code" : "Create access code"}</h2>
@@ -287,7 +287,12 @@ export function AutomationSettings({ userId }: { userId: string }) {
         </div>
         <Button variant="outline" className={`${control} shrink-0`} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
       </div>
-      {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." source="automation_codes" error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
+      {list.isError ? (
+        <ConversationResolutionErrorFrame
+          as="div" title="Couldn't load access codes." source="automation_codes"
+          error={list.error} retrying={list.isFetching} onRetry={() => { void list.refetch() }}
+        />
+      ) : null}
       {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
         : !list.data ? null : !list.data.accessCodes.length ? (
           <EmptyState
@@ -319,7 +324,10 @@ export function AutomationSettings({ userId }: { userId: string }) {
       if (!deleting || pending) return
       setError(null)
       try { await execute({ kind: "delete", id: deleting.id }); setDeleting(null) } catch (cause) {
-        if (!isAbortError(cause)) { setDeleting(null); setError(getErrorMessage(cause, "Could not delete this access code. Try again.")) }
+        if (!isAbortError(cause)) {
+          setDeleting(null)
+          setError(getErrorMessage(cause, "Couldn't delete this access code. Try again."))
+        }
       }
     }} />
   </div>

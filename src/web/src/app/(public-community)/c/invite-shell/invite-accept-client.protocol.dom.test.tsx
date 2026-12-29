@@ -197,6 +197,7 @@ describe("actual public invite join caller", () => {
     )
     render(<InviteAcceptClient token="dead-invite" />)
     await waitFor(() => expect(screen.getByText("This invite has expired")).toBeInTheDocument())
+    expect(screen.getByRole("alert")).toHaveTextContent("Ask the sender for a new link.")
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
     expect(screen.queryByText(/Ref:/)).toBeNull()
     fireEvent.click(screen.getByRole("button", { name: "Back to Alook" }))

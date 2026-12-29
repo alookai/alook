@@ -260,7 +260,7 @@ describe("Automation settings", () => {
     expect(screen.getByRole("status", { name: "Loading access codes" })).toBeInTheDocument()
     state.isPending = false; state.isError = true
     view.rerender(<AutomationSettings userId="owner" />)
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not load access codes")
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load access codes.")
     expect(screen.queryByText(/No access codes yet/)).not.toBeInTheDocument()
     await setupUser().click(screen.getByRole("button", { name: "Retry" }))
     expect(state.refetch).toHaveBeenCalledOnce()
@@ -269,7 +269,7 @@ describe("Automation settings", () => {
     state.isError = true
     const view = render(<AutomationSettings userId="owner" />)
     expect(screen.getByText("No access codes yet")).toBeInTheDocument()
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not load access codes")
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load access codes.")
     state.data = { accessCodes: [fixture] }
     view.rerender(<AutomationSettings userId="owner" />)
     expect(screen.getByText(fixture.name)).toBeInTheDocument()
@@ -339,5 +339,21 @@ describe("Automation settings", () => {
     await waitFor(() => expect(state.execute).toHaveBeenCalledWith({ kind: "delete", id: fixture.id }))
     expect(await screen.findByRole("alert")).toHaveTextContent("Deletion unavailable")
     expect(screen.getByText("Build script")).toBeInTheDocument()
+  })
+  it("shows contracted fallback copy when saving or deleting an access code throws a non-API error", async () => {
+    state.data = { accessCodes: [fixture] }
+    state.execute.mockRejectedValue(new Error("raw internal error"))
+    const user = setupUser()
+    render(<AutomationSettings userId="owner" />)
+
+    await user.click(screen.getByRole("button", { name: "Delete Build script" }))
+    await user.click(screen.getByRole("button", { name: "Delete code" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't delete this access code. Try again.")
+
+    await user.click(screen.getByRole("button", { name: "Create access code" }))
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "Fallback test")
+    await user.click(screen.getByRole("switch", { name: "Create bots" }))
+    await user.click(screen.getByRole("button", { name: "Create access code" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this access code. Try again.")
   })
 })
