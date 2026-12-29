@@ -69,7 +69,10 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "components/icons/lucide.ts", reason: "Animated-icon barrel pulls motion/react; use static `lucide-react` in root shell & landing." },
   { prefix: "lib/community/notifications/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
   { prefix: "lib/community/notifications/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
-  { prefix: "lib/community/messages/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
+  {
+    prefix: "lib/community/messages/",
+    reason: "Community message pipeline and draft utilities must stay isolated from `/`.",
+  },
   { prefix: "components/community/schedule/", reason: "Schedule UI must stay behind the lazy feature scene boundary." },
   { prefix: "components/community/bots/", reason: "Bot Triggers & management UI must stay behind lazy boundaries." },
   {
@@ -94,42 +97,51 @@ function toPosix(path: string): string {
   return path.split(sep).join("/")
 }
 
-function extractStaticRuntimeSpecifiers(filePath: string, sourceText: string): string[] {
+function analyzeModule(filePath: string, sourceText: string): { isClient: boolean; specifiers: string[] } {
   const sourceFile = ts.createSourceFile(filePath, sourceText, ts.ScriptTarget.Latest, true)
+  let isClient = false
+  for (const stmt of sourceFile.statements) {
+    if (ts.isExpressionStatement(stmt) && ts.isStringLiteral(stmt.expression)) {
+      if (stmt.expression.text === "use client") {
+        isClient = true
+        break
+      }
+    } else {
+      break
+    }
+  }
   const specifiers: string[] = []
-
   function visit(node: ts.Node): void {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       const clause = node.importClause
       const isTypeOnly = Boolean(
-        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
-          (clause &&
-            !clause.name &&
-            clause.namedBindings &&
-            ts.isNamedImports(clause.namedBindings) &&
-            clause.namedBindings.elements.length > 0 &&
-            clause.namedBindings.elements.every((el) => el.isTypeOnly)),
+        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword
+        || (clause
+          && !clause.name
+          && clause.namedBindings
+          && ts.isNamedImports(clause.namedBindings)
+          && clause.namedBindings.elements.length > 0
+          && clause.namedBindings.elements.every((el) => el.isTypeOnly)),
       )
       if (!isTypeOnly) specifiers.push(node.moduleSpecifier.text)
     } else if (
-      ts.isExportDeclaration(node) &&
-      node.moduleSpecifier &&
-      ts.isStringLiteral(node.moduleSpecifier)
+      ts.isExportDeclaration(node)
+      && node.moduleSpecifier
+      && ts.isStringLiteral(node.moduleSpecifier)
     ) {
       const isTypeOnly = Boolean(
-        node.isTypeOnly ||
-          (node.exportClause &&
-            ts.isNamedExports(node.exportClause) &&
-            node.exportClause.elements.length > 0 &&
-            node.exportClause.elements.every((el) => el.isTypeOnly)),
+        node.isTypeOnly
+        || (node.exportClause
+          && ts.isNamedExports(node.exportClause)
+          && node.exportClause.elements.length > 0
+          && node.exportClause.elements.every((el) => el.isTypeOnly)),
       )
       if (!isTypeOnly) specifiers.push(node.moduleSpecifier.text)
     }
     ts.forEachChild(node, visit)
   }
-
   visit(sourceFile)
-  return specifiers
+  return { isClient, specifiers }
 }
 
 function resolveInternalFile(webSrcRoot: string, fromFile: string, specifier: string): string | null {
@@ -148,6 +160,7 @@ function resolveInternalFile(webSrcRoot: string, fromFile: string, specifier: st
     `${base}.tsx`,
     `${base}.js`,
     `${base}.mjs`,
+    `${base}.json`,
     resolve(base, "index.ts"),
     resolve(base, "index.tsx"),
   ]
@@ -159,22 +172,60 @@ function resolveInternalFile(webSrcRoot: string, fromFile: string, specifier: st
   return null
 }
 
-function scanStaticGraph(webSrcRoot: string, entryFiles: readonly string[]) {
+const moduleAnalysisCache = new Map<string, { isClient: boolean; specifiers: string[] }>()
+let cachedDefaultGraph: ReturnType<typeof scanStaticGraph> | null = null
+
+function scanStaticGraph(
+  webSrcRoot: string,
+  entryFiles: readonly string[],
+  sourceOverrides?: ReadonlyMap<string, string>,
+) {
+  const inspect = (file: string) => {
+    const override = sourceOverrides?.get(file)
+    if (override !== undefined) return analyzeModule(file, override)
+    const cached = moduleAnalysisCache.get(file)
+    if (cached) return cached
+    const parsed = analyzeModule(file, readFileSync(file, "utf8"))
+    moduleAnalysisCache.set(file, parsed)
+    return parsed
+  }
   const visited = new Set<string>(entryFiles)
+  const clientVisited = new Set<string>()
   const parent = new Map<string, string>()
-  const queue = [...entryFiles]
+  const clientParent = new Map<string, string>()
+  const queue: Array<{ file: string; inClient: boolean }> = entryFiles.map((file) => {
+    const { isClient } = inspect(file)
+    if (isClient) clientVisited.add(file)
+    return { file, inClient: isClient }
+  })
   const externalHits = new Map<string, string>()
+  const clientJsonHits = new Map<string, string>()
 
   while (queue.length > 0) {
-    const current = queue.shift()!
-    const specifiers = extractStaticRuntimeSpecifiers(current, readFileSync(current, "utf8"))
+    const { file: current, inClient } = queue.shift()!
+    if (current.endsWith(".json")) continue
+    const { isClient, specifiers } = inspect(current)
+    const effectiveClient = inClient || isClient
     for (const specifier of specifiers) {
       const resolved = resolveInternalFile(webSrcRoot, current, specifier)
       if (resolved) {
+        if (resolved.endsWith(".json")) {
+          if (effectiveClient && !clientJsonHits.has(resolved)) clientJsonHits.set(resolved, current)
+          continue
+        }
+        const childClient = effectiveClient || inspect(resolved).isClient
         if (!visited.has(resolved)) {
           visited.add(resolved)
           parent.set(resolved, current)
-          queue.push(resolved)
+          if (childClient) {
+            clientVisited.add(resolved)
+            if (effectiveClient) clientParent.set(resolved, current)
+          }
+          queue.push({ file: resolved, inClient: childClient })
+        } else if (childClient && !clientVisited.has(resolved)) {
+          clientVisited.add(resolved)
+          if (effectiveClient) clientParent.set(resolved, current)
+          queue.push({ file: resolved, inClient: true })
         }
       } else if (!specifier.startsWith(".") && !specifier.startsWith("@/")) {
         if (!externalHits.has(specifier)) {
@@ -184,17 +235,24 @@ function scanStaticGraph(webSrcRoot: string, entryFiles: readonly string[]) {
     }
   }
 
-  function traceChain(node: string, leaf?: string): string {
+  function traceChain(node: string, leaf?: string, useClientChain = false): string {
     const chain = leaf ? [leaf] : []
+    const visitedChain = new Set<string>()
     let cursor: string | undefined = node
-    while (cursor) {
+    while (cursor && !visitedChain.has(cursor)) {
+      visitedChain.add(cursor)
       chain.push(toPosix(relative(webSrcRoot, cursor)))
-      cursor = parent.get(cursor)
+      cursor = useClientChain ? (clientParent.get(cursor) ?? parent.get(cursor)) : parent.get(cursor)
     }
     return chain.reverse().join(" -> ")
   }
 
-  return { visited, externalHits, traceChain }
+  return { visited, externalHits, clientJsonHits, traceChain }
+}
+
+function getDefaultLandingGraph() {
+  cachedDefaultGraph ??= scanStaticGraph(WEB_SRC_ROOT, LANDING_ENTRY_FILES)
+  return cachedDefaultGraph
 }
 
 function matchForbiddenPackage(specifier: string) {
@@ -217,11 +275,11 @@ describe("landing page static bundle isolation contract", () => {
         return import("gsap")
       }
     `
-    expect(extractStaticRuntimeSpecifiers("sample.tsx", sample)).toEqual(["react", "./helper"])
+    expect(analyzeModule("sample.tsx", sample).specifiers).toEqual(["react", "./helper"])
   })
 
   it("blocks heavy app/editor/animation packages from entering the static graph of `/`", () => {
-    const { externalHits, traceChain } = scanStaticGraph(WEB_SRC_ROOT, LANDING_ENTRY_FILES)
+    const { externalHits, traceChain } = getDefaultLandingGraph()
     const violations: string[] = []
 
     for (const [specifier, importer] of externalHits) {
@@ -235,7 +293,7 @@ describe("landing page static bundle isolation contract", () => {
   })
 
   it("blocks community runtime, animated-icon barrel, and sign-out cleanup modules from `/`", () => {
-    const { visited, traceChain } = scanStaticGraph(WEB_SRC_ROOT, LANDING_ENTRY_FILES)
+    const { visited, traceChain } = getDefaultLandingGraph()
     const violations: string[] = []
 
     for (const file of visited) {
@@ -252,10 +310,68 @@ describe("landing page static bundle isolation contract", () => {
   })
 
   it(`keeps static internal module count for '/' within ${MAX_STATIC_INTERNAL_MODULES} modules`, () => {
-    const { visited } = scanStaticGraph(WEB_SRC_ROOT, LANDING_ENTRY_FILES)
+    const { visited } = getDefaultLandingGraph()
     expect(
       visited.size,
       `Static reachable internal modules for '/' grew to ${visited.size} (limit: ${MAX_STATIC_INTERNAL_MODULES}). Check new eager imports in app/layout.tsx or components/home/.`,
     ).toBeLessThanOrEqual(MAX_STATIC_INTERNAL_MODULES)
+  })
+
+  it("forbids static JSON imports inside 'use client' modules reachable from `/` (PR #2963)", () => {
+    const { clientJsonHits, traceChain } = getDefaultLandingGraph()
+    const violations = [...clientJsonHits.entries()].map(
+      ([jsonFile, importer]) =>
+        `${traceChain(importer, toPosix(relative(WEB_SRC_ROOT, jsonFile)), true)}\n`
+        + "  Reason: Growing JSON data must stay server-only or behind dynamic import() so `/` initial JS stays small.",
+    )
+    expect(violations, `Client-bundled static JSON import(s) on '/':\n${violations.join("\n")}`).toEqual([])
+
+    // Fault-red proof: injecting static changelog-summary or lib/community/messages/ into 'use client' landing-page.tsx
+    // AND verifying clientParent traces through the 'use client' importer even if a Server entry visited first.
+    const landingPagePath = resolve(WEB_SRC_ROOT, "components/home/landing-page.tsx")
+    const leakedSource =
+      '"use client"\n'
+      + 'import { LANDING_RELEASE_ENTRIES } from "@/lib/changelog-summary"\n'
+      + 'import { readComposerDraft } from "@/lib/community/messages/composer-draft"\n'
+      + "export const leaked = [LANDING_RELEASE_ENTRIES, readComposerDraft]\n"
+    const leakedGraph = scanStaticGraph(
+      WEB_SRC_ROOT,
+      LANDING_ENTRY_FILES,
+      new Map([[landingPagePath, leakedSource]]),
+    )
+    const changelogJson = resolve(WEB_SRC_ROOT, "lib/changelog-summary.json")
+    expect([...leakedGraph.clientJsonHits.keys()].map((f) => toPosix(relative(WEB_SRC_ROOT, f)))).toEqual([
+      "lib/changelog-summary.json",
+    ])
+    const jsonImporter = leakedGraph.clientJsonHits.get(changelogJson)!
+    expect(leakedGraph.traceChain(jsonImporter, "lib/changelog-summary.json", true)).toContain(
+      "components/home/landing-page.tsx -> lib/changelog-summary.ts -> lib/changelog-summary.json",
+    )
+    const leakedMsgModules = [...leakedGraph.visited]
+      .map((f) => toPosix(relative(WEB_SRC_ROOT, f)))
+      .filter((rel) => rel.startsWith("lib/community/messages/"))
+    expect(leakedMsgModules).toContain("lib/community/messages/composer-draft.ts")
+
+    // Verify Server <-> Client import cycles terminate cleanly in traceChain and extensionless .json imports resolve.
+    const cycleServer = resolve(WEB_SRC_ROOT, "app/(home)/page.tsx")
+    const cycleClient = resolve(WEB_SRC_ROOT, "components/home/landing-page.tsx")
+    const cycleGraph = scanStaticGraph(
+      WEB_SRC_ROOT,
+      [cycleServer],
+      new Map([
+        [cycleServer, 'import { C } from "@/components/home/landing-page"\nexport default C\n'],
+        [
+          cycleClient,
+          '"use client"\nimport S from "@/app/(home)/page"\n'
+            + 'import data from "@/lib/changelog-summary.json"\nexport const C = [S, data]\n',
+        ],
+      ]),
+    )
+    expect(cycleGraph.traceChain(cycleClient, "lib/changelog-summary.json", true)).toBe(
+      "app/(home)/page.tsx -> components/home/landing-page.tsx -> lib/changelog-summary.json",
+    )
+    expect(resolveInternalFile(WEB_SRC_ROOT, cycleClient, "@/lib/changelog-summary.json")).toBe(changelogJson)
+    const extlessJson = resolveInternalFile(WEB_SRC_ROOT, cycleClient, "@/lib/changelog-summary")
+    expect(extlessJson).toBe(resolve(WEB_SRC_ROOT, "lib/changelog-summary.ts"))
   })
 })

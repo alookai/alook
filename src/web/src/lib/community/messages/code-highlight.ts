@@ -113,7 +113,10 @@ async function createRuntime(): Promise<Runtime> {
 }
 
 async function getRuntime(): Promise<Runtime> {
-  runtimePromise ??= createRuntime()
+  runtimePromise ??= createRuntime().catch((error: unknown) => {
+    runtimePromise = null
+    throw error
+  })
   return runtimePromise
 }
 
