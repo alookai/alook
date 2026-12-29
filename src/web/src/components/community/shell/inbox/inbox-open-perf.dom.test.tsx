@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { createElement, useRef, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -734,30 +734,46 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     client.clear()
   })
 
-  it("keeps static PNG grain + sheen on .deckTailCard with zero feTurbulence filters and zero dot-grid", () => {
+  it("inlines <=10 KiB PNG grain via --deck-tail-grain on .deckTailCard with zero external image fetches", () => {
     const css = readFileSync(resolve(import.meta.dirname, "community-inbox-popover.module.css"), "utf8")
       .replace(/\/\*[\s\S]*?\*\//g, "")
     expect(css).not.toMatch(/feTurbulence/i)
+    expect(css).not.toMatch(/inbox-grain-/i)
 
     const lightBlock = css.match(/\.deckTailCard\s*\{[^}]*background-image:[^}]*\}/)?.[0] ?? ""
-    expect(lightBlock).toContain('url("/inbox-grain-light.png")')
+    const grainMatch = lightBlock.match(/--deck-tail-grain:\s*url\("(data:image\/png;base64,([A-Za-z0-9+/=]+))"\)/)
+    expect(grainMatch).not.toBeNull()
+    expect(lightBlock).toContain("var(--deck-tail-grain)")
     expect(lightBlock).toContain("linear-gradient(")
     expect(lightBlock).not.toContain("radial-gradient(")
-    expect(lightBlock).toContain("background-size: 140px 140px, 100% 100%")
+    expect(lightBlock).not.toMatch(/url\(\s*["']?\//)
+    expect(lightBlock).toContain("background-size: 84px 84px, 100% 100%")
 
     const darkBlock =
       css.match(
         /:global\(\.dark\)\s+\.deckTailCard,\s*:global\(\[data-theme-mode="dark"\]\)\s+\.deckTailCard\s*\{[^}]*\}/,
       )?.[0] ?? ""
-    expect(darkBlock).toContain('url("/inbox-grain-dark.png")')
+    expect(darkBlock).toContain("var(--deck-tail-grain)")
     expect(darkBlock).toContain("linear-gradient(")
     expect(darkBlock).not.toContain("radial-gradient(")
-    expect(darkBlock).toContain("background-size: 140px 140px, 100% 100%")
+    expect(darkBlock).not.toMatch(/url\(\s*["']?\//)
+    expect(darkBlock).toContain("background-size: 84px 84px, 100% 100%")
 
+    const maxInlineBytes = 10 * 1024
+    const dataUri = grainMatch![1]!
+    const b64 = grainMatch![2]!
+    const decoded = Buffer.from(b64, "base64")
     const pngSig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    expect(decoded.toString("base64")).toBe(b64)
+    expect(decoded.subarray(0, 8).equals(pngSig)).toBe(true)
+    expect(decoded.subarray(12, 16).toString("ascii")).toBe("IHDR")
+    expect(decoded.readUInt32BE(16)).toBeGreaterThan(0)
+    expect(decoded.readUInt32BE(20)).toBeGreaterThan(0)
+    expect(decoded.byteLength).toBeLessThanOrEqual(maxInlineBytes)
+    expect(Buffer.byteLength(dataUri, "utf8")).toBeLessThanOrEqual(maxInlineBytes)
+
     for (const file of ["inbox-grain-light.png", "inbox-grain-dark.png"]) {
-      const buf = readFileSync(resolve(import.meta.dirname, "../../../../../public", file))
-      expect(buf.subarray(0, 8).equals(pngSig)).toBe(true)
+      expect(existsSync(resolve(import.meta.dirname, "../../../../../public", file))).toBe(false)
     }
   })
 })
