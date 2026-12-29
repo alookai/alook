@@ -33,6 +33,7 @@ import {
   type CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { hasVisibleBotServerCache, isViewerOwnedBotId } from "@/lib/community/bots/bot-cache-lifecycle"
 import {
   cleanupDeletedLocalMachine,
   findOwnedLocalMachine,
@@ -114,8 +115,30 @@ export function handlePresenceSnapshot(
   }
   if (presencePatches.length > 0) runtime.ws.actions.setPresenceBatch(presencePatches)
   if (event.botStatuses !== undefined) {
-    const covered = offlineBotIds.length > 0
-      ? new Set([...(event.scopeUserIds ?? []), ...offlineBotIds])
+    const extraCleared: string[] = [...offlineBotIds]
+    if (event.scope === "server" && event.serverId && registry) {
+      const presentStatusIds = new Set(event.botStatuses.map((s) => s.userId))
+      const friendships = [...registry.collections.friendships.values()]
+      const blockedIds = new Set(friendships.filter((r) => r.kind === "blocked").map((r) => r.userId))
+      const acceptedIds = new Set(
+        friendships.filter((r) => r.kind === "accepted" && !blockedIds.has(r.userId)).map((r) => r.userId),
+      )
+      for (const id of presenceCoveredUserIds) {
+        if (
+          id === viewerId
+          || presentStatusIds.has(id)
+          || acceptedIds.has(id)
+          || isViewerOwnedBotId(registry, id, viewerId)
+        ) continue
+        const isBotOrActive = botActivityById.has(id)
+          || registry.collections.profiles.get(id)?.kind === "bot"
+        if (isBotOrActive && !hasVisibleBotServerCache(registry, id, event.serverId)) {
+          extraCleared.push(id)
+        }
+      }
+    }
+    const covered = extraCleared.length > 0
+      ? new Set([...(event.scopeUserIds ?? []), ...extraCleared])
       : (event.scopeUserIds ?? [])
     runtime.ws.actions.applyBotActivitySnapshot(covered, event.botStatuses)
   } else if (offlineBotIds.length > 0) {

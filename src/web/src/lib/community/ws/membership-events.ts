@@ -14,7 +14,7 @@ import type {
   CommunityMemberLeave,
   CommunityMemberUpdate,
 } from "@alook/shared"
-import { communityKeys } from "@/lib/query-keys"
+import { communityKeys, isChannelScopedKey } from "@/lib/query-keys"
 
 import { patchMemberWindows } from "@/hooks/community/use-server-members"
 import {
@@ -255,6 +255,16 @@ export function handleMemberUpdate(
   if (event.memberId === "" && !event.userId && Object.keys(event.changes).length === 0) {
     invalidateServerMyPreferences(projection, event.serverId)
     invalidateChannelAddableMembersForServer(queryClient, event.serverId)
+    const channelIds = collectChannelScopeIds(queryClient, event.serverId)
+    for (const query of queryClient.getQueryCache().getAll()) {
+      const key = query.queryKey
+      if (
+        (isChannelScopedKey(key, "permissions") || isChannelScopedKey(key, "posters"))
+        && channelIds.has(key[2])
+      ) {
+        void queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false })
+      }
+    }
     return
   }
   patchMemberWindows(queryClient, event)

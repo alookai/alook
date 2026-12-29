@@ -214,6 +214,84 @@ export const maskNonServerBotsOutsideAccepted = (
   return candidates.size > 0 ? maskNonServerBotsForUsers(s, candidates) : s
 }
 
+export const maskPreservedServerBotSurfaces = (s: AlookStateSnapshot): AlookStateSnapshot => {
+  const nextMembersByServer = mapDictEntries(s.membersByServer, (list) => {
+    let changed = false
+    const next = list.map((m) => {
+      if (isOwnBotMember(s, m) || !isMemberBotLike(m)) return m
+      changed = true
+      return maskMemberToHuman(m)
+    })
+    return changed ? next : null
+  })
+  const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
+    if (resolveChannelServerId(s, chId) === null) return null
+    const profiles = mapDictEntries(ch.profiles, (p) => (
+      isOwnBotProfile(s, p) || !isProfileBotLike(p) ? null : maskResourceProfileToHuman(p)
+    ))
+    return profiles ? { ...ch, profiles } : null
+  })
+  if (!nextMembersByServer && !nextMessagesByChannel) return s
+  return {
+    ...s,
+    ...(nextMembersByServer ? { membersByServer: nextMembersByServer } : {}),
+    ...(nextMessagesByChannel ? { messagesByChannel: nextMessagesByChannel } : {}),
+  }
+}
+
+export const collectDirectBotProfilesFromDms = (
+  dms: AlookStateSnapshot["dms"],
+): Map<string, CommunityResourceProfile> => {
+  const bots = new Map<string, CommunityResourceProfile>()
+  const add = (p: CommunityResourceProfile) => {
+    if (isProfileBotLike(p)) bots.set(p.id, p)
+  }
+  for (const dm of dms) {
+    if ("kind" in dm) dm.memberPreviews.forEach(add)
+    else add(dm.profile)
+  }
+  return bots
+}
+
+export const unmaskDirectBotsFromProfiles = (
+  s: AlookStateSnapshot,
+  botProfiles: ReadonlyMap<string, CommunityResourceProfile>,
+): AlookStateSnapshot => {
+  if (botProfiles.size === 0) return s
+  let dmsChanged = false
+  const nextDms = s.dms.map((dm) => {
+    if ("kind" in dm) {
+      let previewChanged = false
+      const previews = dm.memberPreviews.map((p) => {
+        const bot = !isProfileBotLike(p) ? botProfiles.get(p.id) : undefined
+        if (!bot) return p
+        previewChanged = true
+        return bot
+      })
+      if (!previewChanged) return dm
+      dmsChanged = true
+      return { ...dm, memberPreviews: previews }
+    }
+    const bot = !isProfileBotLike(dm.profile) ? botProfiles.get(dm.profile.id) : undefined
+    if (!bot) return dm
+    dmsChanged = true
+    return { ...dm, profile: bot }
+  })
+  const nextMessagesByChannel = mapDictEntries(s.messagesByChannel, (ch, chId) => {
+    if (resolveChannelServerId(s, chId) !== null) return null
+    const profiles = mapDictEntries(ch.profiles, (p, uid) => (
+      !isProfileBotLike(p) ? (botProfiles.get(uid) ?? null) : null
+    ))
+    return profiles ? { ...ch, profiles } : null
+  })
+  if (!dmsChanged && !nextMessagesByChannel) return s
+  return {
+    ...s,
+    ...(dmsChanged ? { dms: nextDms } : {}),
+    ...(nextMessagesByChannel ? { messagesByChannel: nextMessagesByChannel } : {}),
+  }
+}
+
 export const syncUserOnlineAndActivity = (
   s: AlookStateSnapshot,
   userId: string,
