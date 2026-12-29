@@ -20,6 +20,7 @@ import type {
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
 } from "../contract.js";
+import { combineAbortSignals } from "../internal/cli-transport.js";
 import { killProcessTree, SESSION_STOP_GRACE_MS } from "../internal/kill-tree.js";
 
 const DEFAULT_PROMPT_ADMISSION_TIMEOUT_MS = 60_000;
@@ -112,9 +113,7 @@ export class ProcessLane<Id extends string = BuiltinBackendId, Config = BackendC
       ...this.ctx,
       prompt: input.text,
       config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
-      abortSignal: this.ctx.abortSignal
-        ? AbortSignal.any([this.ctx.abortSignal, this.spawnAbort.signal])
-        : this.spawnAbort.signal,
+      abortSignal: combineAbortSignals(this.ctx.abortSignal, this.spawnAbort.signal),
     };
     const pendingAuthority = !input.terminalOwner && this.requiresAuthoritativeOwner()
       ? this.admitPrompt(undefined, `${this.driver.id}:process:${this.ctx.launchId}`)

@@ -327,6 +327,8 @@ describe("daemon WS local_triggers:manage handler", () => {
 
     const listeners: Array<(cmd: HostCommand) => unknown> = [];
     const reported: LocalTriggerResultFrame[] = [];
+    const piiReported: Array<{ requestId: string; result: { status: string; code?: string } }> = [];
+    const piiManage = vi.fn(async () => ({ status: "complete" as const, snapshot: { revision: 0, plugins: [] } }));
     let active = true;
     let epoch = 0;
     let deletedEpoch = 0;
@@ -346,7 +348,9 @@ describe("daemon WS local_triggers:manage handler", () => {
         onOpen: noop,
         onClose: noop,
         reportLocalTriggersResult: (frame: LocalTriggerResultFrame) => { reported.push(frame); },
-        reportPiiResult: noop,
+        reportPiiResult: (frame: { requestId: string; result: { status: string; code?: string } }) => {
+          piiReported.push(frame);
+        },
         reportAccountsResult: noop,
         reportImStatus: noop,
         reportEmailConnectResult: noop,
@@ -357,7 +361,7 @@ describe("daemon WS local_triggers:manage handler", () => {
         invalidateAgentWakeCoverage: noop,
       },
       imConnectorManager: { applyConfigSync: noop, startQrLogin: noop, connectEmail: noop, approveEmailSend: noop },
-      localPiiStore: { manage: noop },
+      localPiiStore: { manage: piiManage },
       localTriggers: manager,
       inboxAckBeacons: { clearAgent: noop },
       selfSleepScheduler: null,
@@ -480,6 +484,49 @@ describe("daemon WS local_triggers:manage handler", () => {
       releaseHttp([{ id: "bot-1", isActive: true }]);
       await vi.waitFor(() => expect(reported).toHaveLength(beforeStop + 1));
       expect(reported[beforeStop]?.result).toEqual({ status: "error", code: "TRIGGER_UNAVAILABLE" });
+
+      // 6. P1-2: pii:manage fenced against mid-await bot:removed (PII_BOT_NOT_FOUND) and stopping (PII_UNAVAILABLE).
+      stopping = false;
+      active = true;
+      piiManage.mockClear();
+      dispatch({
+        type: "pii:manage",
+        requestId: "pii-ok",
+        botId: "bot-1",
+        operation: { action: "list" },
+      });
+      await Promise.resolve();
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(piiReported).toHaveLength(1));
+      expect(piiReported[0]?.result.status).toBe("complete");
+      expect(piiManage).toHaveBeenCalledTimes(1);
+
+      dispatch({
+        type: "pii:manage",
+        requestId: "pii-removed",
+        botId: "bot-1",
+        operation: { action: "remove", pluginId: "p1", expectedRevision: 0 },
+      });
+      await Promise.resolve();
+      dispatch({ type: "bot:removed", botId: "bot-1", reason: "deleted" });
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(piiReported).toHaveLength(2));
+      expect(piiReported[1]?.result).toEqual({ status: "error", code: "PII_BOT_NOT_FOUND" });
+      expect(piiManage).toHaveBeenCalledTimes(1);
+
+      active = true;
+      dispatch({
+        type: "pii:manage",
+        requestId: "pii-stopping",
+        botId: "bot-1",
+        operation: { action: "setEnabled", pluginId: "p1", enabled: false, expectedRevision: 0 },
+      });
+      await Promise.resolve();
+      stopping = true;
+      releaseHttp([{ id: "bot-1", isActive: true }]);
+      await vi.waitFor(() => expect(piiReported).toHaveLength(3));
+      expect(piiReported[2]?.result).toEqual({ status: "error", code: "PII_UNAVAILABLE" });
+      expect(piiManage).toHaveBeenCalledTimes(1);
     } finally {
       await manager.stopAll();
       rmSync(rootDir, { recursive: true, force: true });

@@ -469,15 +469,22 @@ export function registerDaemonWsHandlers(deps: RegisterDaemonWsHandlersDeps): vo
     if (command.type !== "pii:manage") return;
     void (async () => {
       try {
+        const fence = botSync.writeFence?.capture(command.botId);
         const bots = await botSync.listMyBotsHttp(true);
         const bound = bots.some((bot) => bot.id === command.botId);
+        const fenceStatus = fence
+          ? botSync.writeFence.check(fence, { requireCached: false })
+          : "ok";
+        const result = !bound || fenceStatus === "removed"
+          ? { status: "error" as const, code: "PII_BOT_NOT_FOUND" as const }
+          : deps.isStopping() || fenceStatus === "stopped"
+            ? { status: "error" as const, code: "PII_UNAVAILABLE" as const }
+            : await localPiiStore.manage(command.botId, command.operation);
         channel.reportPiiResult({
           type: "pii_result",
           botId: command.botId,
           requestId: command.requestId,
-          result: bound
-            ? await localPiiStore.manage(command.botId, command.operation)
-            : { status: "error", code: "PII_BOT_NOT_FOUND" },
+          result,
         });
       } catch {
         channel.reportPiiResult({

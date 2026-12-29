@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-import { prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
+import { combineAbortSignals, prepareCliTransport, type CliTransportConfig } from "./cli-transport.js";
 import { appendFallbackPathDir } from "./spawn-env.js";
 import type { ClaudeConfig } from "../contract.js";
 import type { AdapterLaunchContext } from "./adapter.js";
@@ -535,5 +535,25 @@ describe("prepareCliTransport", () => {
     } finally {
       mkdirSpy.mockRestore();
     }
+  });
+
+  it("combineAbortSignals handles missing signals and propagates aborts from either signal", () => {
+    const a = new AbortController();
+    const b = new AbortController();
+    expect(combineAbortSignals(undefined, undefined)).toBeUndefined();
+    expect(combineAbortSignals(undefined, b.signal)).toBe(b.signal);
+    expect(combineAbortSignals(a.signal, undefined)).toBe(a.signal);
+
+    const both1 = combineAbortSignals(a.signal, b.signal)!;
+    expect(both1.aborted).toBe(false);
+    a.abort();
+    expect(both1.aborted).toBe(true);
+
+    const c = new AbortController();
+    const d = new AbortController();
+    const both2 = combineAbortSignals(c.signal, d.signal)!;
+    expect(both2.aborted).toBe(false);
+    d.abort();
+    expect(both2.aborted).toBe(true);
   });
 });

@@ -17,6 +17,7 @@ import type {
   SpawnedProcessHandle,
 } from "./adapter.js";
 import { buildAcpInteractivePermissionRequest, type AcpToolCallTracker } from "./acp-lane-helpers.js";
+import { combineAbortSignals } from "./cli-transport.js";
 import {
   killProcessTree,
   SESSION_STOP_GRACE_MS,
@@ -169,9 +170,7 @@ export abstract class AcpLaneBase<
       ...this.ctx,
       prompt: input.text,
       config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
-      abortSignal: this.ctx.abortSignal
-        ? AbortSignal.any([this.ctx.abortSignal, this.spawnAbort.signal])
-        : this.spawnAbort.signal,
+      abortSignal: combineAbortSignals(this.ctx.abortSignal, this.spawnAbort.signal),
     };
     try {
       this.spawnPromise = this.factory.spawn(launchCtx).then((spawned) => {

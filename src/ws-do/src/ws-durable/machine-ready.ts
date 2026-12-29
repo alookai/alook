@@ -34,6 +34,7 @@ import {
   hydrateMachinePendingSync,
   IDENTITY_KEY,
   isWebSocketOpen,
+  MAX_OWNED_BOT_RUNTIME_ENTRIES,
   persistMachinePendingSync,
   RUNTIME_ERROR_KEY,
   safeCloseWebSocket,
@@ -522,6 +523,8 @@ export async function handleReadyFrame(
     const stillSupersededByNewerReady = hasLiveNewerReady()
     if (!stillSupersededByNewerReady) {
       context.telemetryCache?.clearBotRuntimeForMachine(machine.id)
+      const activeBotIds: string[] = []
+      const staleBotIds: string[] = []
       if (boundBots !== undefined) {
         const liveBoundBots = filterBotsAtLifecycleSeq(context, boundBots, botsLifecycleSeq)
         const runningAgentSet = new Set(ready.runningAgents)
@@ -535,11 +538,16 @@ export async function handleReadyFrame(
             const latestActivitySeq = sync?.latestActivitySeqByBotId.get(bot.id) ?? 0
             const hasNewerActivity = readySeq > 0 && latestActivitySeq > readySeq
             const isRunningAny = runningAgentSet.has(bot.id)
+            if (isRunningAny || hasNewerActivity) activeBotIds.push(bot.id)
+            else staleBotIds.push(bot.id)
             const isWorking = runningMainAgentSet !== null
               ? runningMainAgentSet.has(bot.id)
               : isRunningAny
             const preserveActive = (priorStatus === "online" && isRunningAny) || hasNewerActivity
-            const preserveIdleSteady = priorStatus === "online" && isSteadyStateReady
+            const preserveIdleSteady =
+              priorStatus === "online"
+              && isSteadyStateReady
+              && !sync?.pendingClearStaleBotIds.has(bot.id)
             return {
               botId: bot.id,
               online: true,
@@ -565,9 +573,18 @@ export async function handleReadyFrame(
       }
       if (sync && !isForceClosed()) {
         sync.pendingOwnedBotRuntimeSync = !ownedRuntimeSynced
-        sync.pendingOwnedBotRuntimeClearStale = ownedRuntimeSynced
-          ? false
-          : sync.pendingOwnedBotRuntimeClearStale || !isSteadyStateReady
+        if (ownedRuntimeSynced) {
+          sync.pendingClearStaleBotIds.clear()
+        } else if (boundBots !== undefined) {
+          for (const botId of activeBotIds) sync.pendingClearStaleBotIds.delete(botId)
+          if (!isSteadyStateReady) {
+            for (const botId of staleBotIds) {
+              if (sync.pendingClearStaleBotIds.size < MAX_OWNED_BOT_RUNTIME_ENTRIES) {
+                sync.pendingClearStaleBotIds.add(botId)
+              }
+            }
+          }
+        }
         await persistMachinePendingSync(context)
       }
     }

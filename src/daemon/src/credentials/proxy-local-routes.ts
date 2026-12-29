@@ -199,9 +199,15 @@ export async function handleLocalOnlyRoute(ctx: LocalOnlyRouteContext): Promise<
   const writeFenceToken = botWriteFence?.capture(localVerdict.reg.agentId);
   const assertWriteAlive = () =>
     assertLocalWriteAlive(res, broker, authHeader, botWriteFence, writeFenceToken);
+  if (method !== "GET" && method !== "HEAD" && !assertWriteAlive()) {
+    req.resume();
+    return;
+  }
   switch (matched.spec.locality.handler) {
     case "memoryCommit":
-      await handleLocalMemoryCommit(req, res, localVerdict.reg, memoryCommit, memoryCommitResetError);
+      await handleLocalMemoryCommit(
+        req, res, localVerdict.reg, memoryCommit, memoryCommitResetError, assertWriteAlive,
+      );
       return;
     case "piiLocal":
       await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy, log, assertWriteAlive);

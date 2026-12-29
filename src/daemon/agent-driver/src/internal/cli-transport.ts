@@ -76,6 +76,12 @@ const DEFAULT_CLI_CONFIG: CliTransportConfig = {
   stateDirName: ".alook",
 };
 
+export function combineAbortSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return AbortSignal.any([a, b]);
+}
+
 /**
  * Prepare the launch transport for a runtime child process.
  *

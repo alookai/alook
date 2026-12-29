@@ -11,6 +11,7 @@ import {
   LOCAL_CLONES_PATH,
   LOCAL_COMPUTER_PATH,
   LOCAL_MAIL_PATH,
+  LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
   LOCAL_TRIGGERS_PATH,
 } from "./local-paths.js";
@@ -336,8 +337,12 @@ describe("CredentialProxy local triggers routes", () => {
         broker: { check: ReturnType<typeof vi.fn>; upstreamBaseUrl?: string };
         botWriteFence?: {
           capture: (botId: string) => { botId: string; lifecycleEpoch: number };
-          check: (token: { botId: string; lifecycleEpoch: number }) => "ok" | "stopped" | "removed";
+          check: (
+            token: { botId: string; lifecycleEpoch: number },
+            opts?: { requireNotStopped?: boolean },
+          ) => "ok" | "stopped" | "removed";
         };
+        memoryCommit?: unknown;
         piiProxy?: unknown;
         clonesService?: unknown;
         imConnectorManager?: unknown;
@@ -353,7 +358,7 @@ describe("CredentialProxy local triggers routes", () => {
           requestUrl: new URL(`http://127.0.0.1${opts.pathname}`),
           matched,
           broker: opts.broker as unknown as CredentialBroker,
-          memoryCommit: undefined,
+          memoryCommit: opts.memoryCommit as never,
           memoryCommitResetError: undefined,
           piiProxy: opts.piiProxy as never,
           clonesService: opts.clonesService as never,
@@ -640,6 +645,77 @@ describe("CredentialProxy local triggers routes", () => {
       expect(extCap2.getStatus()).toBe(403);
       expect(extCap2.getBody().code).toBe("bot_inactive");
       expect(sendDirectSpy).not.toHaveBeenCalled();
+
+      // 5. P1-2: Pre-switch write fence blocks ALL non-GET local_only routes (incl. body-less recover/delete/stop
+      //    and memoryCommit) while stopped, without blocking read-only GET routes.
+      const recoverSpy = vi.fn();
+      const deleteSpy = vi.fn();
+      const commitSpy = vi.fn(() => ({ no: 1, reset: false }));
+      const addedForFence = localTriggers.add("bot_fenced", {
+        name: "Stop/Delete fence",
+        intervalSec: 60,
+        source: "export default () => ({ fire: false });",
+        start: false,
+      });
+      const stoppedFence = {
+        capture: (botId: string) => ({ botId, lifecycleEpoch: epoch }),
+        check: (_t: { botId: string; lifecycleEpoch: number }, opts?: { requireNotStopped?: boolean }) =>
+          (opts?.requireNotStopped ? ("stopped" as const) : ("ok" as const)),
+      };
+      for (const [method, pathname] of [
+        ["POST", "/__alook/local/clones/Bot%230001%231111/recover"],
+        ["DELETE", "/__alook/local/clones/Bot%230001%231111"],
+        ["POST", `/__alook/local/triggers/${addedForFence.id}/stop`],
+        ["DELETE", `/__alook/local/triggers/${addedForFence.id}`],
+        ["POST", LOCAL_MEMORY_COMMIT_PATH],
+      ] as const) {
+        const blocked = runRoute({
+          method,
+          pathname,
+          payload: "",
+          agentId: "bot_fenced",
+          broker: liveBroker,
+          botWriteFence: stoppedFence,
+          memoryCommit: commitSpy,
+          clonesService: { recover: recoverSpy, delete: deleteSpy },
+        });
+        await blocked.done;
+        expect(blocked.cap.getStatus()).toBe(403);
+        expect(blocked.cap.getBody().code).toBe("bot_inactive");
+      }
+      expect(recoverSpy).not.toHaveBeenCalled();
+      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      // Mid-body memoryCommit fence: bot stopped while streaming commit JSON -> 403, memoryCommit not called.
+      const commitMidBody = runRoute({
+        method: "POST",
+        pathname: LOCAL_MEMORY_COMMIT_PATH,
+        payload: JSON.stringify({ log: "hello", reset: false }),
+        agentId: "bot_fenced",
+        broker: liveBroker,
+        botWriteFence: fence,
+        memoryCommit: commitSpy,
+      });
+      await Promise.resolve();
+      epoch += 1;
+      commitMidBody.releaseBody();
+      await commitMidBody.done;
+      expect(commitMidBody.cap.getStatus()).toBe(403);
+      expect(commitMidBody.cap.getBody().code).toBe("bot_inactive");
+      expect(commitSpy).not.toHaveBeenCalled();
+
+      // GET local_only route remains allowed even when stoppedFence returns "stopped".
+      const getAllowed = runRoute({
+        method: "GET",
+        pathname: "/__alook/local/triggers",
+        payload: "",
+        agentId: "bot_fenced",
+        broker: liveBroker,
+        botWriteFence: stoppedFence,
+      });
+      await getAllowed.done;
+      expect(getAllowed.cap.getStatus()).toBe(200);
     } finally {
       await localTriggers.stopAll();
       rmSync(dir, { recursive: true, force: true });

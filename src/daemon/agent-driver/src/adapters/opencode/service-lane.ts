@@ -5,6 +5,7 @@ import type {
   AdapterEvent, AdapterLaunchContext, LaneAdmission, LaneInterruptInput, LaneSendInput,
   LaneStartInput, LaneStopInput, RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "../../internal/adapter.js";
+import { combineAbortSignals } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { supervisedProcessTimeoutMs } from "../../internal/kill-tree.js";
 import { createDurableEventState, fetchHistoryPages, processDurableEvent, type DurableEventHost } from "./service-durable-events.js";
@@ -328,9 +329,7 @@ export class OpenCodeServiceLane implements RuntimeLane {
       factory: this.factory,
       ctx: {
         ...this.ctx,
-        abortSignal: this.ctx.abortSignal
-          ? AbortSignal.any([this.ctx.abortSignal, this.spawnAbort.signal])
-          : this.spawnAbort.signal,
+        abortSignal: combineAbortSignals(this.ctx.abortSignal, this.spawnAbort.signal),
       },
       options: this.options,
       processState: this.processState,

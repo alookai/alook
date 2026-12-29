@@ -2253,9 +2253,9 @@ describe("WebSocketDurableObject", () => {
           return ev?.type === WS_EVENTS.TYPING_STOP && ev.channelId === "ch_live_post"
         })).toBe(false)
 
-        // 6. WS-DO P1-1 & P2-C: <60s fresh-socket replace_machine 503 persists pendingOwnedBotRuntimeClearStale,
-        //    so subsequent flushPendingMachineOnlineSync clears stale working state/clones/context for bots
-        //    without newer activity while preserving a bot that sent post-ready agent_activity.
+        // 6. WS-DO P1-1 & P2-C: <60s fresh-socket replace_machine 503 persists per-bot pendingClearStaleBotIds
+        //    (only non-running bots), handleActivityFrame clears a bot from pendingClearStaleBotIds even on
+        //    hibernation cold-wake, and alarm retry clears ONLY stale bots while preserving running & active bots.
         await userDo.durable.fetch(new Request("http://internal/owned-bot-runtime", {
           method: "POST",
           headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_1" },
@@ -2267,6 +2267,24 @@ describe("WebSocketDurableObject", () => {
             state: "working",
             clones: [workingClone],
             contextUsage: { used: 42_000, limit: 200_000 },
+          }),
+        }))
+        await userDo.durable.fetch(new Request("http://internal/owned-bot-runtime", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", [INTERNAL_USER_TARGET_HEADER]: "u_1" },
+          body: JSON.stringify({
+            op: "upsert_bot",
+            botId: "bot-running",
+            machineId: "cm_1",
+            online: true,
+            state: "working",
+            clones: [{
+              handle: "Running#0002#3333",
+              purpose: "Active running clone",
+              status: "working",
+              createdAt: "2026-12-29T10:00:30.000Z",
+            }],
+            contextUsage: { used: 11_000, limit: 200_000 },
           }),
         }))
         browserWs.send.mockClear()
@@ -2295,35 +2313,58 @@ describe("WebSocketDurableObject", () => {
         mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
         mockListBotsForMachine.mockResolvedValue([
           { id: "bot-ghost", name: "Ghost", discriminator: "0001", description: "" },
-          { id: "bot-live", name: "Live", discriminator: "0002", description: "" },
+          { id: "bot-running", name: "Running", discriminator: "0002", description: "" },
+          { id: "bot-live", name: "Live", discriminator: "0003", description: "" },
         ])
         await sendWsJson(machineDo.durable, retryWs, makeReadyFrame({
-          runningAgents: [],
-          runningMainAgents: [],
+          runningAgents: ["bot-running"],
+          runningMainAgents: ["bot-running"],
           daemonVersion: "0.2.0",
         }))
-        // Post-ready agent_activity arrives for bot-live before the alarm retry fires.
+        expect(machineDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingClearStaleBotIds: ["bot-ghost", "bot-live"],
+        })
+        // Simulate DO hibernation cold-wake (fresh DO instance -> empty in-memory latestActivitySeqByBotId).
+        const coldDo = createConnectedMachineDO()
+        coldDo.ws.serializeAttachment({
+          ...(coldDo.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        coldDo.store.set("machine_pending_sync", structuredClone(machineDo.store.get("machine_pending_sync")))
+        // Post-hibernation agent_activity for bot-live hydrates pending sync and clears bot-live from disk set.
         mockGetBotBinding.mockResolvedValueOnce({ machineId: "cm_1", runtime: "claude", isActive: true })
         mockGetProfile.mockResolvedValueOnce({ statusEmoji: null, statusText: null })
-        await sendWsJson(machineDo.durable, retryWs, {
+        await sendWsJson(coldDo.durable, coldDo.ws, {
           type: "agent_activity",
           agentId: "bot-live",
           state: "running",
           mainState: "running",
           clones: [{
-            handle: "Live#0002#2222",
+            handle: "Live#0003#2222",
             purpose: "Live post-ready clone",
             status: "working",
             createdAt: "2026-12-29T10:01:30.000Z",
           }],
         })
+        expect(coldDo.store.get("machine_pending_sync")).toEqual({
+          ownedBotRuntime: true,
+          pendingClearStaleBotIds: ["bot-ghost"],
+        })
+        // Second cold-wake (empty in-memory maps again) + alarm retry -> ONLY bot-ghost gets preserve=false;
+        // bot-running (was running in ready) and bot-live (cleared by agent_activity) both get preserve=true!
+        const coldAlarmDo = createConnectedMachineDO()
+        coldAlarmDo.ws.serializeAttachment({
+          ...(coldAlarmDo.ws.deserializeAttachment() as Record<string, unknown>),
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: Date.now(),
+        })
+        coldAlarmDo.store.set("machine_pending_sync", structuredClone(coldDo.store.get("machine_pending_sync")))
         retryPayloads.length = 0
         browserWs.send.mockClear()
-        // Trigger alarm -> flushPendingMachineOnlineSync retries replace_machine:
-        // bot-ghost gets preserve=false (clearing stale working/clones/context),
-        // bot-live gets preserve=true (hasNewerActivity).
         mockOnlineHeartbeat("2026-12-29T10:02:00.000Z")
-        await machineDo.durable.alarm()
+        await coldAlarmDo.durable.alarm()
         expect(retryPayloads).toContainEqual({
           op: "replace_machine",
           machineId: "cm_1",
@@ -2335,6 +2376,14 @@ describe("WebSocketDurableObject", () => {
               preserveExistingClones: false,
               preserveExistingContextUsage: false,
               preserveOnlineState: false,
+            },
+            {
+              botId: "bot-running",
+              online: true,
+              state: "idle",
+              preserveExistingClones: true,
+              preserveExistingContextUsage: true,
+              preserveOnlineState: true,
             },
             {
               botId: "bot-live",
@@ -2354,29 +2403,53 @@ describe("WebSocketDurableObject", () => {
           type: WS_EVENTS.BOT_CONTEXT_USAGE,
           bots: [{ botId: "bot-ghost", contextUsage: null }],
         }))
+        expect(coldAlarmDo.store.has("machine_pending_sync")).toBe(false)
 
-        // Also verify persisted ownedBotRuntimeClearStale hydrates across DO restart (cold storage load).
-        await seedBotRuntime([workingClone])
-        browserWs.send.mockClear()
-        mockListBotsForMachine.mockResolvedValue([
-          { id: "bot-ghost", name: "Ghost", discriminator: "0001", description: "" },
-        ])
-        const coldDo = createConnectedMachineDO()
-        coldDo.ws.serializeAttachment({
-          ...(coldDo.ws.deserializeAttachment() as Record<string, unknown>),
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: Date.now(),
-        })
-        coldDo.store.set("machine_pending_sync", {
-          ownedBotRuntime: true,
-          ownedBotRuntimeClearStale: true,
-        })
-        mockOnlineHeartbeat("2026-12-29T10:03:00.000Z")
-        await coldDo.durable.alarm()
-        expect(readSentFrames(browserWs)).toContainEqual(expect.objectContaining({
-          type: WS_EVENTS.BOT_RUNTIME_UPDATE,
-          bots: [expect.objectContaining({ botId: "bot-ghost", online: true, state: "idle", clones: [] })],
+        // Same-socket steady-state Ready #2 arriving before alarm must ALSO clear pendingClearStaleBotIds
+        // bots (preserve=false) instead of treating them as preserveIdleSteady.
+        retryPayloads.length = 0
+        mockUpsertMachineByMachineId.mockResolvedValueOnce(makeMachineTransition({
+          machine: { id: "cm_1", status: "online", daemonVersion: "0.2.0" },
+          priorStatus: "online",
+          priorDaemonVersion: "0.2.0",
         }))
+        mockReconcileBotActivityFromRunningAgents.mockResolvedValueOnce([])
+        await sendWsJson(machineDo.durable, retryWs, makeReadyFrame({
+          runningAgents: ["bot-running"],
+          runningMainAgents: ["bot-running"],
+          daemonVersion: "0.2.0",
+        }))
+        expect(retryPayloads).toContainEqual({
+          op: "replace_machine",
+          machineId: "cm_1",
+          bots: [
+            {
+              botId: "bot-ghost",
+              online: true,
+              state: "idle",
+              preserveExistingClones: false,
+              preserveExistingContextUsage: false,
+              preserveOnlineState: false,
+            },
+            {
+              botId: "bot-running",
+              online: true,
+              state: "working",
+              preserveExistingClones: true,
+              preserveExistingContextUsage: true,
+              preserveOnlineState: false,
+            },
+            {
+              botId: "bot-live",
+              online: true,
+              state: "idle",
+              preserveExistingClones: false,
+              preserveExistingContextUsage: false,
+              preserveOnlineState: false,
+            },
+          ],
+        })
+        expect(machineDo.store.has("machine_pending_sync")).toBe(false)
       } finally {
         mockStubFetch.mockReset().mockResolvedValue(new Response("ok"))
       }

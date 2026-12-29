@@ -281,6 +281,7 @@ async function runMarkIdentityOffline(
       sync.pendingOfflineLastSeenAt = lastSeenAt
       sync.pendingOnlinePresenceBroadcast = false
       sync.pendingOwnedBotRuntimeSync = false
+      sync.pendingClearStaleBotIds.clear()
       await persistMachinePendingSync(context)
     }
   }
