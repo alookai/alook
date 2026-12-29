@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
     error: unknown
   }>(() => ({ data: null, isPending: false, error: null })),
   otpOnChange: undefined as undefined | ((value: string) => void),
+  externalLinkClick: vi.fn(),
+}))
+
+vi.mock("@/components/community/messages/markdown/message-external-link", () => ({
+  handleMessageExternalLinkClick: mocks.externalLinkClick,
 }))
 
 vi.mock("@/lib/auth-client", () => ({
@@ -110,11 +115,25 @@ describe("MobileSignInClient (/sign-in/mobile)", () => {
     expect(screen.getByRole("button", { name: "Open Alook" }).getAttribute("href")).toBe(
       `ai.alook://sign-in/mobile#t=${VALID_TOKEN}`,
     )
-    expect(screen.getByRole("link", { name: "App Store" }).getAttribute("href")).toContain(
-      "apps.apple.com",
+    const iosLink = screen.getByRole("link", { name: "App Store" })
+    const androidLink = screen.getByRole("link", { name: "Google Play" })
+    expect(iosLink.getAttribute("href")).toContain("apps.apple.com")
+    expect(androidLink.getAttribute("href")).toContain("ai.alook.android")
+
+    iosLink.addEventListener("click", (event) => { event.preventDefault() })
+    androidLink.addEventListener("click", (event) => { event.preventDefault() })
+    fireEvent.click(iosLink)
+    fireEvent.click(androidLink)
+    expect(mocks.externalLinkClick).toHaveBeenCalledTimes(2)
+    expect(mocks.externalLinkClick).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Object),
+      expect.stringContaining("apps.apple.com"),
     )
-    expect(screen.getByRole("link", { name: "Google Play" }).getAttribute("href")).toContain(
-      "ai.alook.android",
+    expect(mocks.externalLinkClick).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Object),
+      expect.stringContaining("ai.alook.android"),
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Continue in browser" }))

@@ -5,6 +5,7 @@ import type { ReactNode } from "react"
 import { CircleAlert, ExternalLink, LoaderCircle, ShieldCheck, Smartphone } from "lucide-react"
 import { GradientBackground } from "@/components/brand/gradient-background"
 import { Logo } from "@/components/brand/logo"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -38,9 +39,11 @@ function NoticeBox({ icon, heading, desc }: { icon: ReactNode; heading: string; 
 
 function StoreLink({ href, label }: { href: string; label: string }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={STORE_LINK}>
-      <span>{label}</span>
-      <ExternalLink className="size-3" aria-hidden />
+    <a
+      href={href} target="_blank" rel="noopener noreferrer" className={STORE_LINK}
+      onClick={(e) => { void handleMessageExternalLinkClick(e, e.currentTarget.href) }}
+    >
+      <span>{label}</span><ExternalLink className="size-3" aria-hidden />
     </a>
   )
 }
