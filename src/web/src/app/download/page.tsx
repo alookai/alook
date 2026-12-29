@@ -1,10 +1,11 @@
+import * as m from "#paraglide/messages"
 import { DownloadPageClient } from "@/components/download/download-page-client"
 import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 
 export const metadata = buildPublicPageMetadata({
-  title: `Download Alook | ${BRAND_SLOGAN}`,
-  description: "Download the Alook app for macOS, Windows, Linux, iOS, and Android. Chat with your team, friends, and AI agents like Claude Code and Codex in one place.",
+  title: m.download_meta_title({ slogan: BRAND_SLOGAN }),
+  description: m.download_meta_description(),
   path: "/download",
 })
 

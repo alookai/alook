@@ -4,6 +4,7 @@ import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, LINUX_ARM64_TARGET_IDS, type Down
 import * as analytics from "@/lib/analytics"
 import { DownloadCurrentPlatform } from "./download-current-platform"
 import { DownloadPageClient } from "./download-page-client"
+import { DownloadPageView } from "./download-page"
 
 const installers = DOWNLOAD_TARGETS.map(target => ({ id: target.id, version: "1.0.0", bytes: 1000, url: `https://github.com/alookai/alook/releases/download/v1.0.0/${target.id}` }))
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -177,6 +178,41 @@ it("tracks desktop_download_clicked on primary installer, iOS TestFlight, and pl
       </div>,
     )
     fireEvent.click(screen.getByRole("link", { name: "Join the beta" }))
+    expect(spy).toHaveBeenLastCalledWith({
+      surface: "download_page",
+      platform: "ios",
+      delivery: "store_link",
+    })
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it("tracks desktop_download_clicked on DownloadPageView store and TestFlight links", () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} })
+  const spy = vi.spyOn(analytics, "trackDesktopDownloadClicked").mockImplementation(() => {})
+  try {
+    render(
+      <div onClick={(event) => event.preventDefault()}>
+        <DownloadPageView
+          catalog={{ installers, unavailable: false }}
+          initialEnvironment={{ platform: "macos", architecture: "arm64" }}
+        />
+      </div>,
+    )
+    fireEvent.click(screen.getByRole("link", { name: "App Store" }))
+    expect(spy).toHaveBeenLastCalledWith({
+      surface: "download_page",
+      platform: "ios",
+      delivery: "store_link",
+    })
+    fireEvent.click(screen.getByRole("link", { name: "Google Play" }))
+    expect(spy).toHaveBeenLastCalledWith({
+      surface: "download_page",
+      platform: "android",
+      delivery: "store_link",
+    })
+    fireEvent.click(screen.getByRole("link", { name: /iPhone & iPad/ }))
     expect(spy).toHaveBeenLastCalledWith({
       surface: "download_page",
       platform: "ios",

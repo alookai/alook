@@ -54,6 +54,41 @@ const USER_FACING_TS_TARGETS = [
   "src/web/src/lib/agents.ts",
 ] as const
 
+const USER_FACING_JSON_TARGETS = [
+  { rel: "src/web/messages/en.json", required: true },
+  { rel: "src/web/messages/seo-guides.json", required: false },
+] as const
+
+export function findJsonUserConceptViolations(relativeFile: string, rawJson: string): string[] {
+  const parsed: unknown = JSON.parse(rawJson)
+  const violations: string[] = []
+  const visit = (value: unknown, keyPath: string): void => {
+    if (typeof value === "string") {
+      if (keyPath === "$schema") return
+      const normalized = value.replace(/\s+/g, " ").trim()
+      if (!normalized) return
+      for (const rule of GLOBAL_USER_FACING_BANNED_PHRASES) {
+        if (rule.scopePrefix && !relativeFile.startsWith(rule.scopePrefix)) continue
+        if (rule.pattern.test(normalized)) {
+          violations.push(`${relativeFile}::${keyPath} [${rule.label}] "${normalized.slice(0, 120)}"`)
+        }
+      }
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, idx) => visit(item, `${keyPath}[${idx}]`))
+      return
+    }
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        visit(v, keyPath ? `${keyPath}.${k}` : k)
+      }
+    }
+  }
+  visit(parsed, "")
+  return violations
+}
+
 export function collectUserFacingTsFiles(): string[] {
   const files: string[] = []
   for (const target of USER_FACING_TS_TARGETS) {
@@ -289,12 +324,39 @@ describe("user-concept copy anti-regression contract", () => {
     ])
   })
 
-  it("keeps internal daemon, clone, turn, CLI, and connector jargon out of Web UI, shared community, and public pages", () => {
+  it("flags leaked internal terms in messages JSON catalogs while passing clean user-facing copy", () => {
+    const badJson = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      bad_connector: "Connector update available for bots and clones",
+      bad_scrub: "Local privacy filters scrub passwords",
+    })
+    const hits = findJsonUserConceptViolations("src/web/messages/en.json", badJson)
+    expect(hits).toHaveLength(3)
+    expect(hits.some((h) => h.includes("clones in usage copy"))).toBe(true)
+    expect(hits.some((h) => h.includes("connector in machine UI"))).toBe(true)
+    expect(hits.some((h) => h.includes("inaccurate local privacy filter scrub wording"))).toBe(true)
+
+    const cleanJson = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      good_copy: "Local privacy filters block passwords before replies leave your computer.",
+    })
+    expect(findJsonUserConceptViolations("src/web/messages/en.json", cleanJson)).toEqual([])
+  })
+
+  it("keeps internal daemon, clone, turn, CLI, and connector jargon out of Web UI, shared community, public pages, and messages JSON", () => {
     const violations: string[] = []
     for (const rel of collectUserFacingTsFiles()) {
       const full = path.join(REPO_ROOT, rel)
       const sf = parseTsFixture(readFileSync(full, "utf8"), full)
       violations.push(...findWebUserConceptViolations(rel, sf))
+    }
+    for (const target of USER_FACING_JSON_TARGETS) {
+      const full = path.join(REPO_ROOT, target.rel)
+      if (!existsSync(full)) {
+        if (target.required) throw new Error(`Missing required user-concept JSON catalog: ${target.rel}`)
+        continue
+      }
+      violations.push(...findJsonUserConceptViolations(target.rel, readFileSync(full, "utf8")))
     }
     expect(violations).toEqual([])
   })

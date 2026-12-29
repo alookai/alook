@@ -1,3 +1,4 @@
+import * as m from "#paraglide/messages"
 import {
   buildBreadcrumbSchema,
   buildFaqSchema,
@@ -8,9 +9,8 @@ import PricingClient from "./pricing-client"
 import { PRICING_FAQS } from "./pricing-faqs"
 
 export const metadata = buildPublicPageMetadata({
-  title: "Pricing — Free, Studio & House Plans — Alook",
-  description:
-    "Compare Alook Free, Studio, and House plans for your bots and machines. No model markup — bring your existing Claude Code, Codex, or Cursor subscriptions.",
+  title: m.pricing_meta_title(),
+  description: m.pricing_meta_description(),
   path: "/pricing",
   alternateTypes: { "text/markdown": "/pricing.md" },
 });
@@ -20,14 +20,13 @@ const pricingSchemaJson = serializeJsonLd({
   "@graph": [
     {
       "@type": "WebPage",
-      name: "Pricing — Free, Studio & House Plans — Alook",
+      name: m.pricing_meta_title(),
       url: "https://alook.ai/pricing",
-      description:
-        "Compare Alook Free, Studio, and House plans for your bots and machines. No model markup — bring your existing Claude Code, Codex, or Cursor subscriptions.",
+      description: m.pricing_meta_description(),
     },
     buildBreadcrumbSchema([
-      { name: "Home", item: "https://alook.ai/" },
-      { name: "Pricing", item: "https://alook.ai/pricing" },
+      { name: m.seo_home_breadcrumb(), item: "https://alook.ai/" },
+      { name: m.pricing_eyebrow(), item: "https://alook.ai/pricing" },
     ]),
     buildFaqSchema(PRICING_FAQS),
   ],

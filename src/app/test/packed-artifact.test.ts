@@ -151,6 +151,9 @@ describe("packed artifact verifier", () => {
     scratchRoots.push(bundleTempDir);
     const execSync = vi.fn();
     const execFileSync = vi.fn((_cmd: string, args: string[]) => {
+      if (args[0]?.endsWith("ensure-paraglide.mjs")) {
+        return Buffer.from("");
+      }
       const outdir = args[args.indexOf("--outdir") + 1]!;
       mkdirSync(outdir, { recursive: true });
       writeFileSync(join(outdir, "custom-worker.js"), "export default {};\n");
@@ -194,8 +197,16 @@ describe("packed artifact verifier", () => {
     }
 
     const appRoot = join(import.meta.dirname, "..");
+    const webSrc = join(appRoot, "..", "web");
     const webDest = join(appRoot, "bundled", "web");
-    expect(execFileSync).toHaveBeenCalledWith(
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      1,
+      process.execPath,
+      [join(webSrc, "scripts", "ensure-paraglide.mjs")],
+      { cwd: webSrc, stdio: "inherit" },
+    );
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      2,
       process.execPath,
       expect.arrayContaining(["deploy", "--dry-run", "--outdir", bundleTempDir]),
       expect.objectContaining({ env: expect.objectContaining({ CI: "true", BROWSER: "false" }) }),
@@ -210,6 +221,72 @@ describe("packed artifact verifier", () => {
     expect(copiedDestinations.some((dest) => dest.includes("worker-runtime.ts"))).toBe(false);
     expect(copiedDestinations.some((dest) => dest.endsWith("custom-worker.ts"))).toBe(false);
     expect(writeFileSyncMock.mock.calls.some(([path]) => String(path).endsWith("tsconfig.json"))).toBe(false);
+  });
+
+  it("ensures Paraglide messages before Wrangler dry-run when ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT=1 skips web build", async () => {
+    const bundleTempDir = join(tmpdir(), `alook-web-worker-reuse-test-${process.pid}`);
+    scratchRoots.push(bundleTempDir);
+    const execSync = vi.fn();
+    const execFileSync = vi.fn((_cmd: string, args: string[]) => {
+      if (args[0]?.endsWith("ensure-paraglide.mjs")) {
+        return Buffer.from("");
+      }
+      const outdir = args[args.indexOf("--outdir") + 1]!;
+      mkdirSync(outdir, { recursive: true });
+      writeFileSync(join(outdir, "custom-worker.js"), "export default {};\n");
+      return Buffer.from("");
+    });
+    const bundleFs = {
+      cpSync: vi.fn(),
+      existsSync: vi.fn((path: string) => path.endsWith("index.html") || path.endsWith("custom-worker.js")),
+      mkdirSync: vi.fn(),
+      mkdtempSync: vi.fn(() => bundleTempDir),
+      readFileSync: vi.fn((path: string) =>
+        path.endsWith(join("web", "wrangler.toml"))
+          ? 'main = "custom-worker.ts"\n'
+          : 'main = "src/index.ts"\n',
+      ),
+      readdirSync: vi.fn((path: string) =>
+        path === bundleTempDir ? ["custom-worker.js"] : [],
+      ),
+      rmSync: vi.fn(),
+      writeFileSync: vi.fn(),
+    };
+
+    vi.stubEnv("ALOOK_BUNDLE_REUSE_WEB_OPEN_NEXT", "1");
+    vi.doMock("fs", () => bundleFs);
+    vi.doMock("node:fs", () => bundleFs);
+    vi.doMock("child_process", () => ({ execFileSync, execSync }));
+    vi.doMock("node:child_process", () => ({ execFileSync, execSync }));
+    vi.resetModules();
+
+    try {
+      const { runBundle } = await import("../scripts/bundle.ts");
+      runBundle();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock("fs");
+      vi.doUnmock("node:fs");
+      vi.doUnmock("child_process");
+      vi.doUnmock("node:child_process");
+    }
+
+    const appRoot = join(import.meta.dirname, "..");
+    const webSrc = join(appRoot, "..", "web");
+    expect(execSync).toHaveBeenCalledTimes(1);
+    expect(String(execSync.mock.calls[0]?.[0])).not.toContain("@alook/web#build");
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      1,
+      process.execPath,
+      [join(webSrc, "scripts", "ensure-paraglide.mjs")],
+      { cwd: webSrc, stdio: "inherit" },
+    );
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      2,
+      process.execPath,
+      expect.arrayContaining(["deploy", "--dry-run", "--outdir", bundleTempDir]),
+      expect.objectContaining({ env: expect.objectContaining({ CI: "true", BROWSER: "false" }) }),
+    );
   });
 
   it("verifies missing-entry negative control, all 5 workers, local D1 migrations, and embedded daemon --version", () => {

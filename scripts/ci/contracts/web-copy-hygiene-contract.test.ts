@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { describe, expect, it } from "vitest"
+import {
+  countHardcodedCopyInSource,
+  scanParaglideUsageAndIsolationInSource,
+  validateHardcodedCopyRatchet,
+  validateMessagesCatalog,
+  validateWebCopyHygiene,
+  type HardcodedCopyRatchet,
+} from "./web-copy-hygiene-contract"
+
+const root = resolve(import.meta.dirname, "../../..")
+const ratchet = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, "../fixtures/web-hardcoded-copy-ratchet.json"), "utf8"),
+) as HardcodedCopyRatchet
+
+describe("web copy hygiene, Paraglide tree-shaking, seo-guides isolation, and hardcoded-copy ratchet contract", () => {
+  it("passes across the live repository with zero violations and pilot files locked at 0", { timeout: 60_000 }, () => {
+    const report = validateWebCopyHygiene(root, ratchet)
+    expect(report.scannedTsxCount).toBeGreaterThan(500)
+    expect(report.scannedMessageKeyCount).toBeGreaterThan(50)
+    expect(report.usedMessageKeyCount).toBe(report.scannedMessageKeyCount)
+    expect(report.violations).toEqual([])
+    for (const pilotFile of [
+      "src/web/src/app/download/page.tsx",
+      "src/web/src/components/download/download-page.tsx",
+      "src/web/src/components/download/download-current-platform.tsx",
+      "src/web/src/app/pricing/page.tsx",
+      "src/web/src/app/pricing/pricing-client.tsx",
+      "src/web/src/app/pricing/pricing-view.tsx",
+    ]) {
+      expect(report.hardcodedCountsByFile[pilotFile]).toBe(0)
+      expect(ratchet.maxHardcodedByFile[pilotFile]).toBeUndefined()
+    }
+  })
+
+  it("validates messages/en.json schema, sorting, placeholders, CJK, jargon, duplicates, and action-label caps", () => {
+    const badJson = JSON.stringify({
+      z_unknown_prefix: "Hello",
+      brand_empty: "   ",
+      brand_cjk: "\u4f60\u597d Alook",
+      brand_bad_brace: "Hello {name",
+      brand_bad_placeholder: "Hello {123bad}",
+      common_action_too_long: "Click here right now to save all your changes immediately",
+      common_dup_a: "Save changes",
+      common_dup_b: "Save changes",
+      errors_ref_leak: "Something failed. Ref: abc-123",
+      errors_internal_jargon: "Durable Object workerd traceId failed",
+    })
+    const result = validateMessagesCatalog(badJson)
+    expect(result.violations.some((v) => v.includes('$schema'))).toBe(true)
+    expect(result.violations.some((v) => v.includes("sorted lexicographically"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("z_unknown_prefix"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("must not be empty"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("CJK/Han"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("unbalanced opening brace"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("invalid placeholder"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("common_action_too_long"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("duplicate value"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("user-facing Ref:"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("internal trace/request ID"))).toBe(true)
+    expect(result.violations.some((v) => v.includes("internal Cloudflare/runtime"))).toBe(true)
+
+    const goodJson = JSON.stringify({
+      $schema: "https://inlang.com/schema/inlang-message-format",
+      common_action_save: "Save",
+      common_greeting: "Hello, {name}!",
+      tools_storage_note: "Stores local SQLite or JSON-RPC fixtures in browser.",
+    })
+    expect(validateMessagesCatalog(goodJson).violations).toEqual([])
+  })
+
+  it("bans `import { m }` and dynamic `m[expr]` while allowing `import * as m` and named imports", () => {
+    const bad = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/bad.tsx",
+      [
+        'import { m } from "#paraglide/messages"',
+        'import * as msg from "#paraglide/messages"',
+        "export const a = m.common_save()",
+        'export const b = msg["common_save"]()',
+      ].join("\n"),
+    )
+    expect(bad.violations.some((v) => v.includes("import { m }"))).toBe(true)
+    expect(bad.violations.some((v) => v.includes("dynamic message lookup"))).toBe(true)
+
+    const good = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/good.tsx",
+      [
+        'import * as m from "#paraglide/messages"',
+        'import { common_open_alook } from "#paraglide/messages"',
+        "export const a = m.common_action_try_again()",
+        "export const b = common_open_alook()",
+      ].join("\n"),
+    )
+    expect(good.violations).toEqual([])
+    expect([...good.usedKeys].sort()).toEqual(["common_action_try_again", "common_open_alook"])
+  })
+
+  it("blocks seo-guides imports in client components and outside approved server SEO modules", () => {
+    const clientHit = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/compare/bad-client.tsx",
+      ['"use client"', 'import guides from "@/lib/seo/seo-guides"', "export const x = guides"].join("\n"),
+    )
+    expect(clientHit.violations.some((v) => v.includes('"use client"'))).toBe(true)
+
+    const coreHit = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/components/home/hero-section.tsx",
+      ['import { COMPARE_PAGES } from "@/lib/compare"', "export const x = COMPARE_PAGES"].join("\n"),
+    )
+    expect(coreHit.violations.some((v) => v.includes("outside approved"))).toBe(true)
+
+    const serverOk = scanParaglideUsageAndIsolationInSource(
+      "src/web/src/app/compare/page.tsx",
+      ['import { COMPARE_PAGES } from "@/lib/compare"', "export const x = COMPARE_PAGES"].join("\n"),
+    )
+    expect(serverOk.violations).toEqual([])
+  })
+
+  it("catches unused and missing message keys", () => {
+    const report = validateWebCopyHygiene(
+      root,
+      { schemaVersion: 1, policy: "test", maxHardcodedByFile: {} },
+      {
+        messagesJsonOverride: JSON.stringify({
+          $schema: "https://inlang.com/schema/inlang-message-format",
+          common_unused: "Unused",
+          common_used: "Used",
+        }),
+        seoGuidesJsonOverride: null,
+        usageFilesOverride: [
+          {
+            file: "src/web/src/sample.tsx",
+            source: 'import * as m from "#paraglide/messages"\nexport const x = [m.common_used(), m.common_missing()]',
+          },
+        ],
+        ratchetFilesOverride: [],
+      },
+    )
+    expect(report.violations).toEqual([
+      'Unused message key in src/web/messages/en.json: "common_unused". Remove it or wire a production caller.',
+      'Missing message key referenced from #paraglide/messages: "common_missing" does not exist in src/web/messages/en.json.',
+    ])
+  })
+
+  it("enforces monotonic hardcoded-copy ratchet (rejects new files, growth, and untightened shrinkage)", () => {
+    expect(
+      countHardcodedCopyInSource(
+        "src/web/src/sample.tsx",
+        `export function Demo() {
+          return (
+            <div>
+              <h1>Welcome to workspace</h1>
+              <input placeholder="Enter your email" />
+              <code>raw code skipped</code>
+              <span translate="no">untranslated skipped</span>
+              <span>Alook</span>
+            </div>
+          )
+        }`,
+      ),
+    ).toBe(2)
+
+    const violations = validateHardcodedCopyRatchet(
+      {
+        "src/web/src/components/cleaned.tsx": 0,
+        "src/web/src/components/grew.tsx": 5,
+        "src/web/src/components/new-hardcoded.tsx": 1,
+        "src/web/src/components/shrunk.tsx": 2,
+      },
+      {
+        schemaVersion: 1,
+        policy: "test",
+        maxHardcodedByFile: {
+          "src/web/src/components/cleaned.tsx": 3,
+          "src/web/src/components/grew.tsx": 4,
+          "src/web/src/components/missing.tsx": 2,
+          "src/web/src/components/shrunk.tsx": 5,
+        },
+      },
+    )
+    expect(violations).toEqual([
+      'Stale hardcoded-copy ratchet entry "src/web/src/components/cleaned.tsx": file now has 0 hardcoded strings; remove it from web-hardcoded-copy-ratchet.json.',
+      'Hardcoded copy grew in "src/web/src/components/grew.tsx": actual=5, allowed=4. Move new copy into src/web/messages/en.json.',
+      'Stale hardcoded-copy ratchet entry "src/web/src/components/missing.tsx": file no longer exists in guarded roots.',
+      'Hardcoded-copy ratchet for "src/web/src/components/shrunk.tsx" can be tightened: actual=2, allowed=5; lower its cap in web-hardcoded-copy-ratchet.json.',
+      'Unratcheted file "src/web/src/components/new-hardcoded.tsx" has 1 hardcoded UI string(s). Move copy into src/web/messages/en.json instead of adding to web-hardcoded-copy-ratchet.json.',
+    ])
+  })
+})

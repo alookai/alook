@@ -74,12 +74,33 @@
       "cache": false,
       "persistent": true
     },
+    "@alook/web#messages:compile": {
+      "inputs": [
+        "messages/en.json",
+        "project.inlang/**",
+        "scripts/ensure-paraglide.mjs",
+        "package.json"
+      ],
+      "outputs": [
+        ".cache/paraglide/**"
+      ]
+    },
+    "@alook/web#knip": {
+      "dependsOn": [
+        "^source",
+        "messages:compile"
+      ]
+    },
     "@alook/web#typecheck": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "messages/seo-guides.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -114,10 +135,14 @@
     },
     "@alook/web#lint": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "messages/seo-guides.json",
+        "project.inlang/**",
         "tsconfig*.json",
         ".oxlintrc.json",
         "eslint.config.mjs",
@@ -154,10 +179,14 @@
     },
     "@alook/web#test": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "messages/seo-guides.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -196,10 +225,13 @@
     },
     "@alook/web#typecheck:blog": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -244,10 +276,13 @@
     },
     "@alook/web#lint:blog": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "project.inlang/**",
         "tsconfig*.json",
         ".oxlintrc.json",
         "eslint.config.mjs",
@@ -294,10 +329,13 @@
     },
     "@alook/web#test:blog": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -424,10 +462,14 @@
     },
     "@alook/web#test:runtime": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "messages/seo-guides.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -463,10 +505,13 @@
     },
     "@alook/web#test:blog:runtime": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -522,10 +567,14 @@
     },
     "@alook/web#build": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "messages/seo-guides.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -585,10 +634,13 @@
     },
     "@alook/web#build:blog": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "package.json",
+        "messages/en.json",
+        "project.inlang/**",
         "tsconfig*.json",
         "eslint.config.mjs",
         "vitest*.{ts,mts}",
@@ -854,6 +906,7 @@
     "@alook/web#test:contracts": {
       "dependsOn": [
         "^source",
+        "messages:compile",
         "@alook/agent-driver#build"
       ],
       "inputs": [
@@ -880,7 +933,8 @@
     },
     "@alook/web#test:tooling": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "messages:compile"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -982,9 +1036,16 @@
       ],
       "outputs": []
     },
+    "@alook/storybook#typecheck": {
+      "dependsOn": [
+        "^source",
+        "@alook/web#messages:compile"
+      ]
+    },
     "@alook/storybook#lint": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "@alook/web#messages:compile"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -995,7 +1056,8 @@
     },
     "@alook/storybook#build": {
       "dependsOn": [
-        "^source"
+        "^source",
+        "@alook/web#messages:compile"
       ],
       "outputs": [
         "storybook-static/**"

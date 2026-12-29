@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isMainEntry, withLocalCheckSlot } from "./local-resource-guard.mjs"
+import { ensureParaglide } from "../../../src/web/scripts/ensure-paraglide.mjs"
 
 const ROOT = realpathSync(fileURLToPath(new URL("../../..", import.meta.url)))
 const WEB_DIR = join(ROOT, "src/web")
@@ -70,6 +71,7 @@ export function runWebTypecheckShard(
     tscBin = DEFAULT_TSC_BIN,
     env = process.env,
     heapMb = DEFAULT_HEAP_MB,
+    prepareMessages = webDir === WEB_DIR && execute === spawnSync ? () => ensureParaglide(webDir) : null,
   } = {},
 ) {
   const validShard = parseShardName(shard)
@@ -77,6 +79,7 @@ export function runWebTypecheckShard(
   if (!existsSync(tscBin)) {
     throw new Error(`Missing TypeScript compiler binary: ${tscBin}`)
   }
+  if (prepareMessages) prepareMessages()
   const result = execute(
     process.execPath,
     [tscBin, "--noEmit", "-p", configFile],

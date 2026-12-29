@@ -6,9 +6,11 @@ import { runValidateBlogAssetsCli } from "../src/lib/blog/validate-assets";
 import { stageBlogStaticOutput } from "./stage-blog-output";
 import { stageSharedBlogAssets } from "./stage-shared-assets";
 import { validateBlogBuild } from "./validate-rendered";
+import { ensureParaglide } from "../../scripts/ensure-paraglide.mjs";
 
 const blogDir = fileURLToPath(new URL("../", import.meta.url));
 const webRoot = resolve(blogDir, "..");
+ensureParaglide(webRoot);
 
 let validationExitCode = 0;
 runValidateBlogAssetsCli(

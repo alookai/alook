@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import * as m from "#paraglide/messages";
 import { BRAND_DESCRIPTION, BRAND_SLOGAN, BRAND_TITLE } from "@/lib/brand-copy";
 import { ALOOK_ORGANIZATION } from "@/lib/seo/entities";
 
@@ -28,7 +29,7 @@ export const siteMetadata: Metadata = {
 	metadataBase: new URL(SITE_URL),
 	title: {
 		default: BRAND_TITLE,
-		template: "%s — Alook",
+		template: m.seo_site_title_template(),
 	},
 	description: BRAND_DESCRIPTION,
 	icons: {
@@ -37,7 +38,7 @@ export const siteMetadata: Metadata = {
 	},
 	openGraph: {
 		type: "website",
-		siteName: "Alook",
+		siteName: m.brand_name(),
 		title: BRAND_TITLE,
 		description: BRAND_DESCRIPTION,
 		url: SITE_URL,
@@ -62,7 +63,7 @@ export const siteStructuredData = [
 	{
 		"@context": "https://schema.org",
 		"@type": "WebApplication",
-		name: "Alook",
+		name: m.brand_name(),
 		url: SITE_URL,
 		description: BRAND_DESCRIPTION,
 		applicationCategory: "DeveloperApplication",

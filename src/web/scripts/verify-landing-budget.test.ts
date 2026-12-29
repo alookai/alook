@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
   LANDING_BUILD_BUDGET,
+  PRICING_PARAGLIDE_CANARY,
   assertLandingBuildBudget,
   measureLandingBuildOutput,
   verifyLandingBudget,
@@ -123,11 +124,14 @@ describe("verify-landing-budget", () => {
     const toolsHtml = `<!doctype html><html><head>
       <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
     </head><body><main>Tools</main><script src="/_next/static/chunks/tools.js"></script></body></html>`
+    const pricingHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><main>${PRICING_PARAGLIDE_CANARY}</main><script src="/_next/static/chunks/main.js"></script></body></html>`
     writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/agents.html"), agentsHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/agents/claude-code.html"), agentsHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), downloadHtml, "utf8")
-    writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/pricing.html"), pricingHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/tools.html"), toolsHtml, "utf8")
     writeFileSync(
@@ -204,7 +208,10 @@ describe("verify-landing-budget", () => {
     writeFileSync(join(nextDir, "server/app/agents.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/agents/claude-code.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/download.html"), homeHtml, "utf8")
-    writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
+    const pricingHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><main>${PRICING_PARAGLIDE_CANARY}</main><script src="/_next/static/chunks/main.js"></script></body></html>`
+    writeFileSync(join(nextDir, "server/app/pricing.html"), pricingHtml, "utf8")
     writeFileSync(join(nextDir, "server/app/tools.html"), homeHtml, "utf8")
     writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
     writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
@@ -229,5 +236,47 @@ describe("verify-landing-budget", () => {
 
     writeFileSync(manifestPath, `(() => { globalThis.__RSC_MANIFEST = { "/(auth)/sign-in/page": {} }; })();`, "utf8")
     expect(() => verifyLandingBudget(webRoot)).toThrow(/client-reference manifest yielded 0 JS chunks/)
+  })
+
+  it("proves /pricing Paraglide canary renders on /pricing and fails if it leaks into / or /sign-in JS chunks", () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "paraglide-canary-budget-"))
+    tempDirs.push(webRoot)
+    const nextDir = join(webRoot, ".next")
+    mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
+    mkdirSync(join(nextDir, "server/app/agents"), { recursive: true })
+    mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
+    const homeHtml = `<!doctype html><html><head><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body>${CLEAN_LCP_PICTURE}<script src="/_next/static/chunks/home.js"></script></body></html>`
+    const pricingHtml = `<!doctype html><html><head><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body><main>${PRICING_PARAGLIDE_CANARY}</main><script src="/_next/static/chunks/pricing.js"></script></body></html>`
+    const plainHtml = `<!doctype html><html><head><link rel="stylesheet" href="/_next/static/chunks/app.css"/></head><body><main>Page</main><script src="/_next/static/chunks/other.js"></script></body></html>`
+    writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents.html"), plainHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/agents/claude-code.html"), plainHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/download.html"), plainHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/pricing.html"), pricingHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/tools.html"), plainHtml, "utf8")
+    writeFileSync(
+      join(nextDir, "server/app/(auth)/sign-in/page_client-reference-manifest.js"),
+      `globalThis.__RSC_MANIFEST={"/sign-in":["static/chunks/sign-in.js","static/chunks/app.css"]}`,
+      "utf8",
+    )
+    writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/home.js"), "console.log('home')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/pricing.js"), "console.log('pricing')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/other.js"), "console.log('other')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+
+    expect(() => verifyLandingBudget(webRoot)).not.toThrow()
+
+    const canaryJs = `console.log(${JSON.stringify(PRICING_PARAGLIDE_CANARY)})`
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), canaryJs, "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/sign-in\] Forbidden vendor marker "Zero per-seat fees\. Zero token markup\."/)
+
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/home.js"), canaryJs, "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/\] Forbidden vendor marker "Zero per-seat fees\. Zero token markup\."/)
+
+    writeFileSync(join(nextDir, "static/chunks/home.js"), "console.log('home')", "utf8")
+    writeFileSync(join(nextDir, "server/app/pricing.html"), plainHtml, "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/pricing\] Paraglide tree-shaking canary/)
   })
 })

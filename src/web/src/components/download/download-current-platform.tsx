@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { ArrowUpRight } from "lucide-react"
 import { DOWNLOAD_TARGETS, IOS_TESTFLIGHT_URL, currentDownloadTargets, type DownloadEnvironment, type DownloadInstaller } from "@/lib/download-platforms"
 import { buttonVariants } from "@/components/ui/button"
@@ -11,24 +12,24 @@ import { DesktopPlatformIcon, formatInstallerSizeLabel, InstallerSizeBadge } fro
 const PRIMARY = buttonVariants({ size: "lg" }) + " h-12 px-5 text-sm"
 
 const LABELS = {
-  "mac-arm": "Download for Mac",
-  "mac-intel": "Download for Mac",
-  "windows-exe": "Download for Windows",
-  "windows-msi": "Download for Windows",
-  "linux-appimage": "Download for Linux",
-  "linux-deb": "Download for Linux",
-  "linux-rpm": "Download for Linux",
-  "linux-arm64-appimage": "Download for Linux",
-  "linux-arm64-deb": "Download for Linux",
-  "linux-arm64-rpm": "Download for Linux",
-  "android-apk": "Download for Android",
+  "mac-arm": m.download_for_mac(),
+  "mac-intel": m.download_for_mac(),
+  "windows-exe": m.download_for_windows(),
+  "windows-msi": m.download_for_windows(),
+  "linux-appimage": m.download_for_linux(),
+  "linux-deb": m.download_for_linux(),
+  "linux-rpm": m.download_for_linux(),
+  "linux-arm64-appimage": m.download_for_linux(),
+  "linux-arm64-deb": m.download_for_linux(),
+  "linux-arm64-rpm": m.download_for_linux(),
+  "android-apk": m.download_for_android(),
 } as const
 
 const CHIP_CHOICE_LABELS: Partial<Record<DownloadInstaller["id"], string>> = {
-  "mac-arm": "Mac · Apple Silicon",
-  "mac-intel": "Mac · Intel",
-  "linux-appimage": "Linux · x64",
-  "linux-arm64-appimage": "Linux · ARM64",
+  "mac-arm": m.download_chip_mac_arm(),
+  "mac-intel": m.download_chip_mac_intel(),
+  "linux-appimage": m.download_chip_linux_x64(),
+  "linux-arm64-appimage": m.download_chip_linux_arm64(),
 }
 
 const TARGET_PLATFORM_BY_ID = Object.fromEntries(DOWNLOAD_TARGETS.map(target => [target.id, target.platform])) as Record<DownloadInstaller["id"], "macos" | "windows" | "linux" | "android">
@@ -65,6 +66,30 @@ export function DownloadCurrentPlatform({ installers, initialEnvironment }: { in
       </>
     )
   }
-  if (environment.platform === "ios") return <a data-variant="default" className={PRIMARY} href={IOS_TESTFLIGHT_URL} onClick={() => trackDesktopDownloadClicked({ surface: "download_page", platform: "ios", delivery: "store_link" })}><DesktopPlatformIcon platform="ios" className="size-4" />Join the beta<ArrowUpRight size={18} aria-hidden="true" /></a>
-  return <a data-variant="default" className={PRIMARY} href="#desktop"><DesktopPlatformIcon platform="unknown" className="size-4" />Choose your platform</a>
+  if (environment.platform === "ios") {
+    return (
+      <a
+        data-variant="default"
+        className={PRIMARY}
+        href={IOS_TESTFLIGHT_URL}
+        onClick={() =>
+          trackDesktopDownloadClicked({
+            surface: "download_page",
+            platform: "ios",
+            delivery: "store_link",
+          })
+        }
+      >
+        <DesktopPlatformIcon platform="ios" className="size-4" />
+        {m.download_ios_join_beta()}
+        <ArrowUpRight size={18} aria-hidden="true" />
+      </a>
+    )
+  }
+  return (
+    <a data-variant="default" className={PRIMARY} href="#desktop">
+      <DesktopPlatformIcon platform="unknown" className="size-4" />
+      {m.download_choose_platform()}
+    </a>
+  )
 }

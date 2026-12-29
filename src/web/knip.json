@@ -51,6 +51,8 @@
     "!app-store-capture/next-env.d.ts"
   ],
   "ignoreDependencies": [
+    "@inlang/paraglide-js",
+    "@inlang/plugin-message-format",
     "cloudflare",
     "rehype-autolink-headings",
     "rehype-external-links",
@@ -64,7 +66,9 @@
   "paths": {
     "#blog-build-id": ["./blog/blog-build-id.d.ts"],
     "#blog-discovery-manifest": ["./blog/blog-discovery-manifest.d.ts"],
-    "#blog-og-routes": ["./blog/blog-og-routes.d.ts"]
+    "#blog-og-routes": ["./blog/blog-og-routes.d.ts"],
+    "#paraglide/messages": ["./.cache/paraglide/messages.d.ts"],
+    "#paraglide/runtime": ["./.cache/paraglide/runtime.d.ts"]
   },
   "vitest": {
     "entry": [

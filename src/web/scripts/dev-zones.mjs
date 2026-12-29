@@ -2,7 +2,9 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdirSync } from "node:fs"
 import net from "node:net"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { ensureParaglide } from "./ensure-paraglide.mjs"
 import { createPhaseGate, createZoneIngress, DEV_ZONE_HEADER, parsePortOffset, resolveZoneBackends } from "./dev-zone-ingress.mjs"
 import {
   createDevZoneRouterConfig,
@@ -25,6 +27,7 @@ import {
 } from "./dev-zone-processes.mjs"
 
 const packageManagerCli = process.env.npm_execpath
+ensureParaglide(resolve(dirname(fileURLToPath(import.meta.url)), ".."))
 const workerMode = process.argv.includes("--worker")
 const withWsDo = process.argv.includes("--with-ws-do")
 const withApi = process.argv.includes("--with-api")

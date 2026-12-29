@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import {
   buildUnitVitestOptions,
+  ensureParaglideForScope,
   formatReceiptOutput,
   isNoCoverageCiContractSpec,
   NO_COVERAGE_CI_CONTRACT_SPECS,
@@ -393,5 +394,17 @@ describe("native unit selection boundary", () => {
     expect(blobOnly.reporters).toEqual(["minimal", "blob"])
     expect(blobOnly.outputFile).toEqual({ blob: resolve(".vitest-reports/unit-shard-1.blob") })
     expect(blobOnly.passWithNoTests).toBe(true)
+  })
+
+  it("ensures Paraglide messages only when web, blog, storybook, or full projects are in scope", () => {
+    const ensure = vi.fn()
+    ensureParaglideForScope({ projects: ["daemon-node", "api-node"] }, { ensure })
+    expect(ensure).not.toHaveBeenCalled()
+
+    for (const projects of [["web-node"], ["blog-dom"], ["storybook"], undefined]) {
+      ensure.mockClear()
+      ensureParaglideForScope({ projects }, { ensure })
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(resolve("src/web"))
+    }
   })
 })

@@ -5,6 +5,8 @@
 @source not "../test";
 @source not "../**/*.test.*";
 @source not "../**/*.json";
+@source not "../../messages";
+@source not "../../.cache";
 @source not "../../blog";
 @source not "../../app-store-capture";
 @source not "../../readme-capture";

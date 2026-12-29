@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
+import { ensureParaglide } from "./ensure-paraglide.mjs"
 
 const webRoot = fileURLToPath(new URL("../", import.meta.url))
+ensureParaglide(webRoot)
 const result = spawnSync(process.execPath, [createRequire(import.meta.url).resolve("next/dist/bin/next"), "build"], {
   cwd: webRoot,
   stdio: "inherit",
