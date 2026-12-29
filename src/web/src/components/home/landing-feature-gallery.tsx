@@ -234,6 +234,13 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
     onMouseEnter={() => { setNearViewport(true); setHovered(true) }} onMouseLeave={() => setHovered(false)}
     onFocusCapture={() => { setNearViewport(true); setFocused(true) }} onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
     <div className={styles.container} data-testid={publicTid.landingMainContainer}>
+      <div className={styles.intro}>
+        <p className={styles.eyebrow}>{m.home_features_eyebrow()}</p>
+        <h2 id="features-heading" className={styles.sectionHeading}>
+          {m.home_features_heading_prefix()}
+          <HandAccent>{m.home_features_heading_accent()}</HandAccent>
+        </h2>
+      </div>
       <div className={styles.controls} data-left={edges.left} data-right={edges.right}>
         {/* The shared Tabs component (Gus #2354); the panel below is the step slide. */}
         <Tabs value={current.id} onValueChange={value => { const index = features.findIndex(feature => feature.id === value); if (index >= 0) select(index) }}>
@@ -300,7 +307,11 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
       >
       <div id="feature-panel" role="tabpanel" aria-labelledby={`feature-tab-${current.id}`} className={styles.panel}>
         <div className={styles.copy}>
-          <h2>{current.title.slice(0, current.title.lastIndexOf(current.accent))}<HandAccent>{current.accent}</HandAccent>{current.title.slice(current.title.lastIndexOf(current.accent) + current.accent.length)}</h2>
+          <h3>
+            {current.title.slice(0, current.title.lastIndexOf(current.accent))}
+            <HandAccent>{current.accent}</HandAccent>
+            {current.title.slice(current.title.lastIndexOf(current.accent) + current.accent.length)}
+          </h3>
           <p>{current.description}</p>
           <div className={styles.copyActions}>
             <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default" className={buttonVariants({ size: "lg" })}

@@ -97,6 +97,7 @@
 .backButton { color: var(--landing-accent-dim, var(--landing-accent)); font-size: 0.8125rem; }
 :is(:global(.dark), :global([data-tn-mode="dark"])) .backButton { color: var(--landing-accent); }
 .ctaWrap { width: 100%; max-width: 376px; }
+.introBody { display: block; }
 
 @media (max-width: 639px) {
   .heatmap, .ctaWrap { max-width: 100%; }
@@ -110,7 +111,32 @@
   .ctaWrap > a { height: 40px; }
 }
 
+@media (min-width: 640px) and (max-width: 1023px) {
+  .introBody {
+    display: grid;
+    grid-template-columns: minmax(0, 376px) minmax(208px, 1fr);
+    align-items: center;
+    column-gap: clamp(24px, 4vw, 48px);
+    margin-top: 20px;
+    margin-bottom: 8px;
+  }
+  .introBody .heatmap {
+    margin-top: 0;
+    margin-bottom: 0;
+  }
+  .introBody .ctaWrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-self: end;
+    max-width: 34ch;
+    padding-top: 0;
+    text-align: right;
+  }
+}
+
 @media (min-width: 1024px) {
+  .introBody { display: contents; }
   .ctaWrap { margin-top: auto; }
   .sectionGrid > :last-child { display: flex; flex-direction: column; gap: 24px; }
   .sectionGrid > :last-child > a { margin-top: auto; height: 40px; min-height: 40px; }

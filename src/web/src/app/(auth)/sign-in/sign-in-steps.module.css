@@ -1,0 +1,41 @@
+.root {
+  container-type: inline-size;
+  width: 100%;
+}
+
+.list {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 2px;
+}
+
+.arrow {
+  display: none;
+  flex-shrink: 0;
+}
+
+.step {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+@container (min-width: 340px) {
+  .list {
+    flex-wrap: nowrap;
+    column-gap: 4px;
+  }
+
+  .arrow {
+    display: inline-flex;
+  }
+
+  .step {
+    gap: 6px;
+  }
+}
