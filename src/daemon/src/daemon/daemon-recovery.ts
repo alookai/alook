@@ -135,7 +135,10 @@ export function createDaemonRecovery(deps: DaemonRecoveryDeps): DaemonRecoveryCo
       }
       const existing = manager.snapshot().agents[agentId];
       if (kind === "interrupted_turn") {
-        if (isActiveSession || isEffectivelyBusy(agentId, existing)) { clearInterruptedTurn(agentId); return false; }
+        if (isActiveSession || isEffectivelyBusy(agentId, existing)) {
+          clearInterruptedTurn(agentId);
+          return false;
+        }
         const record = interruptedTurns.find((item) => item.agentId === agentId);
         if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) {
           clearInterruptedTurn(agentId);
