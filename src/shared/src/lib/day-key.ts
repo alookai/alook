@@ -9,6 +9,19 @@
  * UTC `YYYY-MM-DD`. Accepts a `Date` or an ISO string (or ms epoch) so callers
  * can pass whatever "now" they already hold.
  */
+const DAY_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const ETERNAL_FIXED_OFFSET_MS_BY_TZ = new Map<string, number>([
+  ["UTC", 0],
+  ["Etc/UTC", 0],
+  ["Etc/GMT", 0],
+  ["Etc/GMT+12", -12 * 3_600_000],
+  ["Etc/GMT-14", 14 * 3_600_000],
+])
+// Pacific/Kiritimati shifted to fixed UTC+14 on 1995-01-01, and all IANA
+// timezone offsets since 1995 fall on whole-minute boundaries (excluding
+// historical sub-minute offsets such as Africa/Monrovia in 1970-1972).
+const MODERN_TZ_FAST_PATH_MIN_MS = Date.UTC(1995, 0, 1)
+
 export function utcDayKey(now: Date | string | number): string {
   const d = now instanceof Date ? now : new Date(now)
   return d.toISOString().slice(0, 10)
@@ -17,11 +30,11 @@ export function utcDayKey(now: Date | string | number): string {
 export function utcDayKeyDaysAgo(now: Date | string | number, days: number): string {
   const d = now instanceof Date ? new Date(now.getTime()) : new Date(now)
   d.setUTCDate(d.getUTCDate() - days)
-  return utcDayKey(d)
+  return d.toISOString().slice(0, 10)
 }
 
 export function calendarDayKeyDaysAgo(day: string, days: number): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  const match = DAY_KEY_RE.exec(day)
   if (!match) throw new RangeError("invalid calendar day key")
   const year = Number(match[1])
   const month = Number(match[2])
@@ -35,13 +48,20 @@ export function calendarDayKeyDaysAgo(day: string, days: number): string {
     throw new RangeError("invalid calendar day key")
   }
   parsed.setUTCDate(parsed.getUTCDate() - days)
-  return utcDayKey(parsed)
+  return parsed.toISOString().slice(0, 10)
 }
 
 const MAX_CACHED_DAY_KEY_FORMATTERS = 64
-const dayKeyFormatters = new Map<string, Intl.DateTimeFormat>()
 
-function getDayKeyFormatter(timeZone: string): Intl.DateTimeFormat {
+interface CachedDayKeyFormatter {
+  formatter: Intl.DateTimeFormat
+  lastMinuteBucket: number
+  lastDayKey: string
+}
+
+const dayKeyFormatters = new Map<string, CachedDayKeyFormatter>()
+
+function getDayKeyFormatterEntry(timeZone: string): CachedDayKeyFormatter {
   const cached = dayKeyFormatters.get(timeZone)
   if (cached) {
     dayKeyFormatters.delete(timeZone)
@@ -58,13 +78,44 @@ function getDayKeyFormatter(timeZone: string): Intl.DateTimeFormat {
     const oldest = dayKeyFormatters.keys().next().value
     if (oldest !== undefined) dayKeyFormatters.delete(oldest)
   }
-  dayKeyFormatters.set(timeZone, formatter)
-  return formatter
+  const entry: CachedDayKeyFormatter = {
+    formatter,
+    lastMinuteBucket: Number.NaN,
+    lastDayKey: "",
+  }
+  dayKeyFormatters.set(timeZone, entry)
+  return entry
 }
 
 export function dayKeyInTimeZone(now: Date | string | number, timeZone: string): string {
   const date = now instanceof Date ? now : new Date(now)
-  const parts = getDayKeyFormatter(timeZone).formatToParts(date)
+  const ms = date.getTime()
+  if (Number.isFinite(ms)) {
+    const eternalOffsetMs = ETERNAL_FIXED_OFFSET_MS_BY_TZ.get(timeZone)
+    if (eternalOffsetMs !== undefined) {
+      return new Date(ms + eternalOffsetMs).toISOString().slice(0, 10)
+    }
+    if (timeZone === "Pacific/Kiritimati" && ms >= MODERN_TZ_FAST_PATH_MIN_MS) {
+      return new Date(ms + 14 * 3_600_000).toISOString().slice(0, 10)
+    }
+  }
+  const entry = getDayKeyFormatterEntry(timeZone)
+  const minuteBucket = Number.isFinite(ms) && ms >= MODERN_TZ_FAST_PATH_MIN_MS
+    ? Math.floor(ms / 60_000)
+    : Number.NaN
+  if (minuteBucket === entry.lastMinuteBucket) {
+    return entry.lastDayKey
+  }
+  const formatted = formatDayKeyWithFormatter(entry.formatter, date)
+  if (!Number.isNaN(minuteBucket)) {
+    entry.lastMinuteBucket = minuteBucket
+    entry.lastDayKey = formatted
+  }
+  return formatted
+}
+
+function formatDayKeyWithFormatter(formatter: Intl.DateTimeFormat, date: Date): string {
+  const parts = formatter.formatToParts(date)
   let year = ""
   let month = ""
   let day = ""

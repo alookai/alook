@@ -502,36 +502,96 @@ function parsePdfStreamDict(dictBuf: Buffer): {
   return { filters: filters ?? [], declaredLength, decodeParms };
 }
 
-function decodePdfStringBytes(raw: Uint8Array): string {
-  if (raw.byteLength === 0) return "";
-  if (raw.byteLength >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+const PDF_HEX_NIBBLE = (() => {
+  const table = new Int8Array(256).fill(-1);
+  for (let c = 0x30; c <= 0x39; c += 1) table[c] = c - 0x30;
+  for (let c = 0x41; c <= 0x46; c += 1) table[c] = c - 0x41 + 10;
+  for (let c = 0x61; c <= 0x66; c += 1) table[c] = c - 0x61 + 10;
+  return table;
+})();
+
+class PdfScratchBuffer {
+  buf: Buffer;
+  constructor(initialSize = 256) {
+    this.buf = Buffer.allocUnsafe(initialSize);
+  }
+  ensure(minLen: number, preserveLen = 0): Buffer {
+    if (this.buf.length < minLen) {
+      let next = this.buf.length;
+      while (next < minLen) next *= 2;
+      const grown = Buffer.allocUnsafe(next);
+      if (preserveLen > 0) this.buf.copy(grown, 0, 0, preserveLen);
+      this.buf = grown;
+    }
+    return this.buf;
+  }
+}
+
+function decodePdfStringBytes(raw: Buffer, len: number, hasHighOrZero: boolean): string {
+  if (len === 0) return "";
+  if (!hasHighOrZero) {
+    return len === 1 ? String.fromCharCode(raw[0]!) : raw.toString("latin1", 0, len);
+  }
+  if (len >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
     let out = "";
-    for (let i = 2; i + 1 < raw.byteLength; i += 2) {
+    for (let i = 2; i + 1 < len; i += 2) {
       const code = (raw[i]! << 8) | raw[i + 1]!;
       if (code !== 0) out += String.fromCharCode(code);
     }
     return out;
   }
+  const view = raw.subarray(0, len);
   let text: string;
   try {
-    text = UTF8_FATAL_DECODER.decode(raw);
+    text = UTF8_FATAL_DECODER.decode(view);
   } catch {
-    text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString("latin1");
+    text = raw.toString("latin1", 0, len);
   }
   return text.includes("\0") ? text.replaceAll("\0", "") : text;
 }
 
-function decodePdfHexString(content: Uint8Array, start: number, end: number): string {
-  const hex = Buffer.from(content.subarray(start, end)).toString("latin1").replace(/[^0-9a-fA-F]/g, "");
-  if (!hex) return "";
-  return decodePdfStringBytes(Buffer.from(hex.length % 2 === 1 ? `${hex}0` : hex, "hex"));
+function decodePdfHexBytes(
+  content: Uint8Array,
+  start: number,
+  end: number,
+  scratch: PdfScratchBuffer,
+): { out: Buffer; outLen: number; hasHighOrZero: boolean } {
+  const maxBytes = ((end - start) >> 1) + 1;
+  if (maxBytes <= 0) return { out: scratch.buf, outLen: 0, hasHighOrZero: false };
+  const out = scratch.ensure(maxBytes);
+  let outLen = 0;
+  let highNibble = -1;
+  let hasHighOrZero = false;
+  for (let i = start; i < end; i += 1) {
+    const nibble = PDF_HEX_NIBBLE[content[i]!]!;
+    if (nibble < 0) continue;
+    if (highNibble < 0) highNibble = nibble;
+    else {
+      const byte = (highNibble << 4) | nibble;
+      out[outLen++] = byte;
+      if (byte === 0 || byte >= 0x80) hasHighOrZero = true;
+      highNibble = -1;
+    }
+  }
+  if (highNibble >= 0) {
+    const byte = highNibble << 4;
+    out[outLen++] = byte;
+    if (byte === 0 || byte >= 0x80) hasHighOrZero = true;
+  }
+  return { out, outLen, hasHighOrZero };
 }
 
-function decodePdfLiteralBody(content: Uint8Array, start: number, end: number): string {
+function decodePdfLiteralBytes(
+  content: Uint8Array,
+  start: number,
+  end: number,
+  scratch: PdfScratchBuffer,
+): { out: Buffer; outLen: number; hasHighOrZero: boolean } {
   const len = end - start;
-  if (len <= 0) return "";
-  const out = Buffer.allocUnsafe(len);
+  if (len <= 0) return { out: scratch.buf, outLen: 0, hasHighOrZero: false };
+  const out = scratch.ensure(len);
   let outLen = 0;
+  let hasHighOrZero = false;
   for (let i = start; i < end; ) {
     const c = content[i]!;
     if (c === 0x5c) {
@@ -548,24 +608,55 @@ function decodePdfLiteralBody(content: Uint8Array, start: number, end: number): 
           oct = (oct << 3) | (next - 0x30);
           i += 1;
         }
-        out[outLen++] = oct & 0xff;
+        const byte = oct & 0xff;
+        out[outLen++] = byte;
+        if (byte === 0 || byte >= 0x80) hasHighOrZero = true;
       } else if (esc !== 0x0a) {
-        out[outLen++] = PDF_ESCAPE_BYTE[esc] ?? esc;
+        const byte = PDF_ESCAPE_BYTE[esc] ?? esc;
+        out[outLen++] = byte;
+        if (byte === 0 || byte >= 0x80) hasHighOrZero = true;
       }
     } else if (c === 0x0d) {
       if (i + 1 < end && content[i + 1] === 0x0a) i += 1;
       out[outLen++] = 0x0a;
     } else {
       out[outLen++] = c;
+      if (c === 0 || c >= 0x80) hasHighOrZero = true;
     }
     i += 1;
   }
-  return decodePdfStringBytes(out.subarray(0, outLen));
+  return { out, outLen, hasHighOrZero };
 }
 
-function extractPdfTextStrings(content: Uint8Array): string {
+function extractPdfTextStrings(
+  content: Uint8Array,
+  scratch: PdfScratchBuffer,
+  asciiOut: PdfScratchBuffer,
+): string {
   const parts: string[] = [];
+  let asciiLen = 0;
   let hasClosingGt = true;
+
+  const pushDecoded = (out: Buffer, outLen: number, hasHighOrZero: boolean) => {
+    if (outLen === 0) return;
+    if (!hasHighOrZero) {
+      const dst = asciiOut.ensure(asciiLen + outLen, asciiLen);
+      if (outLen === 1) dst[asciiLen++] = out[0]!;
+      else {
+        out.copy(dst, asciiLen, 0, outLen);
+        asciiLen += outLen;
+      }
+      return;
+    }
+    const decoded = decodePdfStringBytes(out, outLen, true);
+    if (!decoded) return;
+    if (asciiLen > 0) {
+      parts.push(asciiOut.buf.toString("latin1", 0, asciiLen));
+      asciiLen = 0;
+    }
+    parts.push(decoded);
+  };
+
   for (let i = 0; i < content.byteLength; ) {
     const b = content[i]!;
     if (b === 0x25) {
@@ -576,8 +667,8 @@ function extractPdfTextStrings(content: Uint8Array): string {
       } else if (hasClosingGt) {
         const end = content.indexOf(0x3e, i + 1);
         if (end >= 0) {
-          const decoded = decodePdfHexString(content, i + 1, end);
-          if (decoded) parts.push(decoded);
+          const decoded = decodePdfHexBytes(content, i + 1, end, scratch);
+          pushDecoded(decoded.out, decoded.outLen, decoded.hasHighOrZero);
           i = end + 1;
         } else {
           hasClosingGt = false;
@@ -600,12 +691,14 @@ function extractPdfTextStrings(content: Uint8Array): string {
         else if (c === 0x29) depth -= 1;
         i += 1;
       }
-      const decoded = decodePdfLiteralBody(content, bodyStart, depth === 0 ? i - 1 : content.byteLength);
-      if (decoded) parts.push(decoded);
+      const decoded = decodePdfLiteralBytes(content, bodyStart, depth === 0 ? i - 1 : content.byteLength, scratch);
+      pushDecoded(decoded.out, decoded.outLen, decoded.hasHighOrZero);
     } else {
       i += 1;
     }
   }
+  if (parts.length === 0) return asciiLen === 0 ? "" : asciiOut.buf.toString("latin1", 0, asciiLen);
+  if (asciiLen > 0) parts.push(asciiOut.buf.toString("latin1", 0, asciiLen));
   return parts.join("");
 }
 
@@ -725,6 +818,8 @@ export async function scanPdfDocument(
   const headerStart = findPdfHeaderOffset(buf, 1024);
   const nonStreamParts: string[] = [];
   let nonStreamChars = 0;
+  const scratch = new PdfScratchBuffer();
+  const asciiOut = new PdfScratchBuffer(1024);
   const flushNonStreamText = async () => {
     if (nonStreamParts.length === 0) return;
     callbacks.assertBudget();
@@ -733,15 +828,15 @@ export async function scanPdfDocument(
     nonStreamChars = 0;
     await callbacks.scanText(text);
   };
-  const pushNonStreamText = async (decoded: string) => {
-    if (decoded.length === 0) return;
+  const pushNonStreamText = (decoded: string): Promise<void> | undefined => {
+    if (decoded.length === 0) return undefined;
     state.totalBytes += decoded.length;
     if (state.totalBytes > ARCHIVE_MAX_TOTAL_BYTES) {
       throw unscannableArchiveError("PDF total decoded text size limit exceeded");
     }
     nonStreamParts.push(decoded);
     nonStreamChars += decoded.length;
-    if (nonStreamChars >= PDF_NON_STREAM_FLUSH_CHARS) await flushNonStreamText();
+    return nonStreamChars >= PDF_NON_STREAM_FLUSH_CHARS ? flushNonStreamText() : undefined;
   };
 
   for (let i = headerStart > 0 ? headerStart : 0; i < buf.length; ) {
@@ -762,12 +857,17 @@ export async function scanPdfDocument(
     if (b === 0x28) {
       const end = skipPdfLiteralStrict(buf, i);
       if (end - i > PDF_MAX_DICT_BYTES) throw unscannableArchiveError("oversized PDF literal string");
-      const litBody = buf.subarray(i + 1, end - 1).toString("latin1");
+      const litSlice = buf.subarray(i + 1, end - 1);
+      const hasDictOpen = litSlice.includes("<<");
       const smuggled = dictDepth === 0
-        ? litBody.includes("<<") || litBody.includes("stream")
-        : litBody.includes("<<") && (litBody.includes("/") || litBody.includes("stream"));
+        ? hasDictOpen || litSlice.includes("stream")
+        : hasDictOpen && (litSlice.includes(0x2f) || litSlice.includes("stream"));
       if (smuggled) throw unscannableArchiveError("suspicious PDF literal string");
-      await pushNonStreamText(decodePdfLiteralBody(buf, i + 1, end - 1));
+      const litDecoded = decodePdfLiteralBytes(buf, i + 1, end - 1, scratch);
+      const flush = pushNonStreamText(
+        decodePdfStringBytes(litDecoded.out, litDecoded.outLen, litDecoded.hasHighOrZero),
+      );
+      if (flush) await flush;
       if (dictDepth === 0) lastDict = null;
       i = end;
       continue;
@@ -786,7 +886,11 @@ export async function scanPdfDocument(
       if (hexEnd < 0 || hexEnd - i > PDF_MAX_DICT_BYTES || !isPdfHexBody(buf, i + 1, hexEnd)) {
         throw unscannableArchiveError("unterminated or invalid PDF hex string");
       }
-      await pushNonStreamText(decodePdfHexString(buf, i + 1, hexEnd));
+      const hexDecoded = decodePdfHexBytes(buf, i + 1, hexEnd, scratch);
+      const flush = pushNonStreamText(
+        decodePdfStringBytes(hexDecoded.out, hexDecoded.outLen, hexDecoded.hasHighOrZero),
+      );
+      if (flush) await flush;
       if (dictDepth === 0) lastDict = null;
       i = hexEnd + 1;
       continue;
@@ -840,7 +944,7 @@ export async function scanPdfDocument(
         if (dataEnd > dataStart) {
           const rawStream = buf.subarray(dataStart, dataEnd);
           if (filters.length === 0) {
-            const extracted = extractPdfTextStrings(rawStream);
+            const extracted = extractPdfTextStrings(rawStream, scratch, asciiOut);
             if (extracted.length > 0) await callbacks.scanText(extracted);
             await callbacks.scanBytes(rawStream, undefined, depth + 1, state);
           } else if (filters.length === 1 && PDF_FLATE_FILTERS.has(filters[0]!)) {
@@ -862,7 +966,7 @@ export async function scanPdfDocument(
             const decoded = flateParms ? unfilterPdfPredictor(inflated, flateParms, maxOut) : inflated;
             state.totalBytes += decoded.byteLength;
             await callbacks.scanBytes(decoded, undefined, depth + 1, state);
-            const extracted = extractPdfTextStrings(decoded);
+            const extracted = extractPdfTextStrings(decoded, scratch, asciiOut);
             if (extracted.length > 0) await callbacks.scanText(extracted);
           } else if (!filters.every((f) => PDF_IMAGE_ONLY_FILTERS.has(f)) || !isSafePdfImageStream(filters, rawStream)) {
             if (filters.some((f) => PDF_UNSUPPORTED_IMAGE_FILTERS.has(f))) {

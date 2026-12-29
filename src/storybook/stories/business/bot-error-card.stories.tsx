@@ -192,6 +192,14 @@ type Story = StoryObj<typeof meta>
 
 export const WithModelAndScope: Story = {}
 
+export const OwnerCanEdit: Story = {
+  args: {
+    card: withModelCard,
+    canEdit: true,
+    onEditBot: () => {},
+  },
+}
+
 export const ShortWithoutModel: Story = {
   args: {
     card: shortExitCard,

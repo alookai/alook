@@ -288,6 +288,15 @@ describe("buildCliSystemPrompt", () => {
     expect(mainRendered).toContain("GitHub/Sentry/Stripe/CI");
     expect(mainRendered).toContain("<conv_ref>/#N");
     expect(mainRendered).toContain("<conv_ref>#N");
+    const refsLine = mainRendered.split("\n").find((l) => l.startsWith("- **Refs & replying**:")) ?? "";
+    expect(refsLine).toContain(
+      "In chat text, write full channel/message refs and @mentions as plain text "
+        + "(never in backticks, never bare `#N`) so Alook renders clickable pills",
+    );
+    expect(refsLine).toContain("channel /demo#1234/general,");
+    expect(refsLine).toContain("(e.g. /demo#1234/general/#42)");
+    expect(refsLine).toContain("(e.g. /demo#1234/general#42)");
+    expect(refsLine).not.toContain("`/demo#1234/general");
 
     const privacySection = mainRendered.slice(
       mainRendered.indexOf("### Privacy and safety boundaries"),

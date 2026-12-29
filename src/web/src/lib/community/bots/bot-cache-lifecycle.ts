@@ -39,11 +39,12 @@ type ResourceRetirementScope = { kind: "server-resource" | "channel-resource"; i
 type VisibilityTransitionOptions = {
   userId: string; nextKind: "human" | "bot"; serverId?: string | null
   prevKind?: "human" | "bot"; preserveOwnGlobalBot?: boolean
+  skipExactProfileKey?: readonly unknown[]
 }
 export type BotCacheRetirementTarget =
   | readonly AuxiliaryWindowScope[] | { kind: "server"; serverId: string } | { kind: "channel"; channelId: string }
 
-const resolveChannelServerId = (registry: CommunityDbRegistry, channelId: string) => {
+export const resolveChannelServerId = (registry: CommunityDbRegistry, channelId: string) => {
   const channel = registry.collections.channels.get(channelId)
   return channel ? channel.serverId : registry.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId
 }
@@ -185,15 +186,24 @@ export function maskNonOwnedBotProfileCard(qc: QueryClient, query: Query): boole
 }
 
 export function scrubProfileCards(
-  qc: QueryClient, queryKey: readonly unknown[], exact: boolean, maskActive = true,
+  qc: QueryClient,
+  queryKey: readonly unknown[],
+  exact: boolean,
+  maskActive = true,
+  skipExactKey?: readonly unknown[],
 ): void {
-  qc.removeQueries({ queryKey, exact, type: "inactive" })
+  const skipJson = skipExactKey ? JSON.stringify(skipExactKey) : null
+  const predicate = skipJson ? (q: Query) => JSON.stringify(q.queryKey) !== skipJson : undefined
+  qc.removeQueries({ queryKey, exact, type: "inactive", ...(predicate ? { predicate } : {}) })
   if (maskActive) {
-    for (const query of qc.getQueryCache().findAll({ queryKey, exact })) {
+    for (const query of qc.getQueryCache().findAll({ queryKey, exact, ...(predicate ? { predicate } : {}) })) {
       maskNonOwnedBotProfileCard(qc, query)
     }
   }
-  void qc.invalidateQueries({ queryKey, exact, refetchType: "active" }, { cancelRefetch: true })
+  void qc.invalidateQueries(
+    { queryKey, exact, refetchType: "active", ...(predicate ? { predicate } : {}) },
+    { cancelRefetch: true },
+  )
 }
 
 function pruneBotMarksQuery(qc: QueryClient, query: Query, shouldRemove: (mark: BotMarkEntry) => boolean): void {
@@ -448,7 +458,9 @@ const scrubSurfaceData = (kind: SurfaceKind, data: unknown, userId: string): unk
 
 export function applyBotVisibilityTransition(
   registry: CommunityDbRegistry,
-  { userId, nextKind, serverId, prevKind, preserveOwnGlobalBot = false }: VisibilityTransitionOptions,
+  {
+    userId, nextKind, serverId, prevKind, preserveOwnGlobalBot = false, skipExactProfileKey,
+  }: VisibilityTransitionOptions,
 ): void {
   const qc = registry.queryClient
   const isDirectOnly = serverId === null
@@ -538,7 +550,7 @@ export function applyBotVisibilityTransition(
   }
   const profileKey = scopedServerId !== undefined
     ? communityKeys.profile(userId, scopedServerId) : communityKeys.profile(userId)
-  scrubProfileCards(qc, profileKey, scopedServerId !== undefined)
+  scrubProfileCards(qc, profileKey, scopedServerId !== undefined, true, skipExactProfileKey)
 }
 
 export function hasVisibleBotServerCache(

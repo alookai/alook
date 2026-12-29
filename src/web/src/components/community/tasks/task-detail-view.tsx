@@ -46,16 +46,30 @@ import type { FileAttachment, ImagePreview } from "@/lib/community/models/messag
 import type { Member } from "@/lib/community/models/people"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { TaskStatusBadge, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
+import { TASK_STATUS_META, TaskStatusBadge, TaskStatusGlyph, TaskWaitingOn } from "./task-status-indicator"
 
 const EMPTY_MEMBERS: Member[] = []
-const EVENT_GLYPH: Partial<Record<BotTaskEvent["kind"], BotTaskStatus>> = {
+const EVENT_GLYPH: Record<BotTaskEvent["kind"], BotTaskStatus> = {
   blocked: "blocked",
   hold: "hold",
   marked: "running",
   progress: "running",
   resumed: "running",
   done: "done",
+}
+
+function resolveEventStatusGlyph(
+  kind: BotTaskEvent["kind"],
+  isLatestForBot: boolean,
+  currentBotStatus: BotTaskStatus | undefined,
+  taskStatus: BotTaskStatus,
+): BotTaskStatus {
+  const raw = EVENT_GLYPH[kind]
+  if (raw === "running") {
+    const stillRunning = currentBotStatus ? currentBotStatus === "running" : taskStatus === "running"
+    return isLatestForBot && stillRunning ? "running" : "done"
+  }
+  return raw
 }
 const VALID_CHANNEL_TYPES = new Set<CommunityChannelResource["type"]>([
   "text",
@@ -144,7 +158,7 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
     <div
       data-slot={isSource ? "task-source-message" : "task-reply-message"}
       data-task-message-id={message.id}
-      className="min-w-0 px-4 py-1"
+      className="min-w-0 px-4 py-1.5"
     >
       <Message
         m={renderMsg}
@@ -169,7 +183,7 @@ const TaskDetailMessageItem = memo(function TaskDetailMessageItem({
 type TaskDetailEventItemProps = {
   event: BotTaskEvent
   actionLabel: string
-  glyph?: BotTaskStatus
+  glyph: BotTaskStatus
   viewerUserId?: string
   onOpenProfile?: OpenProfile
 }
@@ -184,77 +198,86 @@ const TaskDetailEventItem = memo(function TaskDetailEventItem({
   const rawEventNote = event.note?.trim() || null
   const hasEventBlockers = event.kind === "blocked" && Boolean(event.blockedBy?.length)
   const hasEventHolders = event.kind === "hold" && Boolean(event.holdBy?.length)
+  const isBlocked = glyph === "blocked"
   return (
     <div
       data-slot="task-progress-event"
       data-testid={`task-event-${event.id}`}
-      className="flex min-w-0 flex-col px-4 py-2"
+      data-event-glyph={glyph}
+      className="flex min-w-0 items-start gap-2 px-4 py-2"
     >
-      <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center">
-          {glyph ? (
-            <TaskStatusGlyph status={glyph} size="sm" />
-          ) : (
+      <span
+        data-slot="task-event-status"
+        className="inline-flex h-5 w-8 shrink-0 items-center justify-center"
+      >
+        <TaskStatusGlyph status={glyph} size="md" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div
+          data-slot="task-event-header"
+          className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-5 text-muted-foreground"
+        >
+          <span data-slot="task-event-bot-avatar" className="inline-flex shrink-0">
             <Avatar
               label={event.botAvatar || avatarInitial(event.botName)}
               seed={event.botId}
               size={18}
             />
-          )}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
-          <span className="font-medium text-foreground/85">{event.botName}</span>
-          <span>{actionLabel}</span>
+          </span>
+          <span className="font-semibold text-foreground">{event.botName}</span>
+          <span className={isBlocked ? cn("font-medium", TASK_STATUS_META.blocked.toneClass) : undefined}>
+            {actionLabel}
+          </span>
           {hasEventBlockers && (
             <>
-              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <span aria-hidden="true" className="text-muted-foreground/65">·</span>
               <TaskWaitingOn
                 blockers={event.blockedBy}
                 dataSlot="task-event-waiting-on"
                 prefix="waiting on"
                 avatarSize={14}
                 className="gap-1"
-                nameClassName="text-foreground/85"
+                nameClassName="text-foreground"
               />
             </>
           )}
           {hasEventHolders && (
             <>
-              <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+              <span aria-hidden="true" className="text-muted-foreground/65">·</span>
               <TaskWaitingOn
                 blockers={event.holdBy}
                 dataSlot="task-event-held-by"
                 prefix="held by"
                 avatarSize={14}
                 className="gap-1"
-                nameClassName="text-foreground/85"
+                nameClassName="text-foreground"
               />
             </>
           )}
-          <span aria-hidden="true" className="text-muted-foreground/50">·</span>
+          <span aria-hidden="true" className="text-muted-foreground/65">·</span>
           <time
             dateTime={event.createdAt}
-            className="font-mono text-xs tabular-nums text-muted-foreground/80"
+            className="shrink-0 whitespace-nowrap font-sans text-xs tabular-nums text-muted-foreground/75"
             suppressHydrationWarning
           >
             {formatRelativeTime(event.createdAt)}
           </time>
         </div>
+        {rawEventNote && (
+          <div data-slot="task-event-note" className="min-w-0">
+            <MessageBody
+              text={rawEventNote}
+              authorId={event.botId}
+              viewerUserId={viewerUserId}
+              onOpenProfile={onOpenProfile}
+              className={cn(
+                "text-sm leading-relaxed",
+                isBlocked ? "text-foreground/92" : "text-foreground/78",
+              )}
+            />
+          </div>
+        )}
       </div>
-      {rawEventNote && (
-        <div
-          data-slot="task-event-note"
-          className="ml-10 mt-1 rounded-lg bg-muted/45 px-3 py-2"
-        >
-          <MessageBody
-            text={rawEventNote}
-            authorId={event.botId}
-            viewerUserId={viewerUserId}
-            onOpenProfile={onOpenProfile}
-            className="text-xs leading-relaxed text-foreground/85"
-          />
-        </div>
-      )}
     </div>
   )
 })
@@ -265,6 +288,7 @@ type TaskDetailViewProps = {
   replies?: readonly TaskDetailMsg[]
   events?: readonly BotTaskEvent[]
   canReply?: boolean
+  reserveHeaderClose?: boolean
   viewerUserId?: string | null
   replyChannelId?: string | null
   threadChannelId?: string | null
@@ -292,6 +316,7 @@ export function TaskDetailView({
   replies = [],
   events = [],
   canReply = true,
+  reserveHeaderClose = false,
   viewerUserId = null,
   replyChannelId,
   threadChannelId = null,
@@ -509,6 +534,11 @@ export function TaskDetailView({
       : task.channelType,
   )
 
+  const showHeaderTitle = hasMoreOlder || !sourceMessage
+  const hasHeaderBlockers = task.status === "blocked" && Boolean(task.blockedBy?.length)
+  const hasHeaderHolders = task.status === "hold" && Boolean(task.holdBy?.length)
+  const hasHeaderActors = task.participants.length > 0 || hasHeaderBlockers || hasHeaderHolders
+
   return (
     <div
       data-slot="task-detail-view"
@@ -520,10 +550,10 @@ export function TaskDetailView({
     >
       <header
         data-slot="task-detail-header"
-        className="flex shrink-0 flex-col gap-3 border-b border-border/50 px-4 py-4"
+        className="flex shrink-0 flex-col gap-1.5 px-4 pt-3 pb-2.5"
       >
         <div data-slot="task-detail-source" className="flex min-w-0 flex-col gap-1">
-          <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className={cn("flex min-h-7 min-w-0 items-center gap-2", reserveHeaderClose && "pr-9")}>
             <ChannelPill
               state="ready"
               showIcon={pill.showIcon}
@@ -535,55 +565,25 @@ export function TaskDetailView({
             >
               {pill.label}
             </ChannelPill>
-            <time
-              dateTime={task.updatedAt}
-              className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-muted-foreground"
-              suppressHydrationWarning
-            >
-              {formatRelativeTime(task.updatedAt)}
-            </time>
+            <TaskStatusBadge status={task.status} />
           </div>
 
-          <h2 className="wrap-anywhere text-base font-semibold leading-snug tracking-tight text-foreground">
-            <InlineMarkdown text={cleanTitle} />
-          </h2>
+          {showHeaderTitle && (
+            <h2 className="wrap-anywhere text-sm font-semibold leading-snug tracking-tight text-foreground">
+              <InlineMarkdown text={cleanTitle} />
+            </h2>
+          )}
         </div>
 
         <div
           data-slot="task-detail-execution"
-          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5"
+          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
         >
-          <TaskStatusBadge status={task.status} />
-          {task.status === "blocked" && (
-            <TaskWaitingOn
-              blockers={task.blockedBy}
-              dataSlot="task-detail-waiting-on"
-              avatarSize={16}
-              className="text-xs text-muted-foreground"
-              nameClassName="text-foreground"
-            />
-          )}
-          {task.status === "hold" && (
-            <TaskWaitingOn
-              blockers={task.holdBy}
-              prefix="Held by"
-              dataSlot="task-detail-held-by"
-              avatarSize={16}
-              className="text-xs text-muted-foreground"
-              nameClassName="text-foreground"
-            />
-          )}
           {task.participants.length > 0 && (
-            <div data-slot="task-detail-participants" className="flex flex-wrap items-center gap-1.5">
+            <div data-slot="task-detail-participants" className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {task.participants.map((p) => (
-                <span
-                  key={p.botId}
-                  className={
-                    "inline-flex items-center gap-1.5 rounded-full" +
-                    " bg-muted/60 px-2 py-0.5 text-xs text-foreground/85"
-                  }
-                >
-                  <Avatar label={p.botAvatar || avatarInitial(p.botName)} seed={p.botId} size={18} />
+                <span key={p.botId} className="inline-flex items-center gap-1.5 text-foreground/85">
+                  <Avatar label={p.botAvatar || avatarInitial(p.botName)} seed={p.botId} size={16} />
                   <span className="font-medium">{p.botName}</span>
                   {(task.participants.length > 1 || p.status !== task.status) && (
                     <TaskStatusGlyph status={p.status} size="sm" />
@@ -592,6 +592,45 @@ export function TaskDetailView({
               ))}
             </div>
           )}
+          {hasHeaderBlockers && (
+            <>
+              {task.participants.length > 0 && (
+                <span aria-hidden="true" className="text-muted-foreground/65">·</span>
+              )}
+              <TaskWaitingOn
+                blockers={task.blockedBy}
+                dataSlot="task-detail-waiting-on"
+                avatarSize={14}
+                className="text-xs text-muted-foreground"
+                nameClassName="text-foreground"
+              />
+            </>
+          )}
+          {hasHeaderHolders && (
+            <>
+              {task.participants.length > 0 && (
+                <span aria-hidden="true" className="text-muted-foreground/65">·</span>
+              )}
+              <TaskWaitingOn
+                blockers={task.holdBy}
+                prefix="Held by"
+                dataSlot="task-detail-held-by"
+                avatarSize={14}
+                className="text-xs text-muted-foreground"
+                nameClassName="text-foreground"
+              />
+            </>
+          )}
+          {hasHeaderActors && (
+            <span aria-hidden="true" className="text-muted-foreground/65">·</span>
+          )}
+          <time
+            dateTime={task.updatedAt}
+            className="shrink-0 whitespace-nowrap font-sans text-xs tabular-nums text-muted-foreground/80"
+            suppressHydrationWarning
+          >
+            {formatRelativeTime(task.updatedAt)}
+          </time>
         </div>
       </header>
 
@@ -655,10 +694,12 @@ export function TaskDetailView({
                   }
                   const isLatestForBot = latestEventIdByBot.get(item.event.botId) === item.event.id
                   const currentBotStatus = participantStatusByBot.get(item.event.botId)
-                  const rawGlyph = EVENT_GLYPH[item.event.kind]
-                  const suppressStaleRunning = rawGlyph === "running"
-                    && (currentBotStatus ? currentBotStatus !== "running" : task.status !== "running")
-                  const glyph = isLatestForBot && rawGlyph && !suppressStaleRunning ? rawGlyph : undefined
+                  const glyph = resolveEventStatusGlyph(
+                    item.event.kind,
+                    isLatestForBot,
+                    currentBotStatus,
+                    task.status,
+                  )
                   return (
                     <TaskDetailEventItem
                       event={item.event}

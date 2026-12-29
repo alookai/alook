@@ -31,13 +31,12 @@ export function scrubReconnectProfileCards(
   }
 }
 
-export function scrubInactiveReconnectServerBotCaches(
+export function scrubReconnectServerBotCaches(
   queryClient: QueryClient,
   viewerUserId?: string | null,
 ): void {
   const shouldMask = nonOwnedBotPredicate(queryClient, viewerUserId)
   for (const query of queryClient.getQueryCache().getAll()) {
-    if (query.isActive()) continue
     const key = query.queryKey
     if (isServerScopedKey(key, "members", { allowExtra: true })) {
       scrubBotMembersByPredicate(queryClient, key, true, shouldMask)
@@ -48,13 +47,12 @@ export function scrubInactiveReconnectServerBotCaches(
   }
 }
 
-export function scrubInactiveReconnectChannelBotCaches(
+export function scrubReconnectChannelBotCaches(
   queryClient: QueryClient,
   viewerUserId?: string | null,
 ): void {
   const shouldMask = nonOwnedBotPredicate(queryClient, viewerUserId)
   for (const query of queryClient.getQueryCache().getAll()) {
-    if (query.isActive()) continue
     const key = query.queryKey
     if (isChannelScopedKey(key, "members", true) || isChannelScopedKey(key, "addable-members", true)) {
       scrubBotMembersByPredicate(queryClient, key, false, shouldMask)

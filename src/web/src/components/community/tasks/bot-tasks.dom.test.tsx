@@ -665,7 +665,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(pillBtn.querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       holdPill.unmount()
 
-      // TaskDetailView renders On hold badge + Held by header + latest 'hold' event glyph & held by (earlier events show avatar)
+      // TaskDetailView renders On hold badge + Held by header + green ✓ for finished past steps & pause for hold
       const holdEvents: BotTaskEvent[] = [
         { id: "ev_h1", botId: "b3", botName: "Alex", kind: "marked", note: "Started", createdAt: "2026-12-24T10:00:00.000Z" },
         { id: "ev_h2", botId: "b3", botName: "Alex", kind: "progress", note: "Drafted", createdAt: "2026-12-24T10:02:00.000Z" },
@@ -689,8 +689,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       const headerHeldBy = detailView.container.querySelector('[data-slot="task-detail-held-by"]')!
       expect(headerHeldBy.textContent).toContain("Held by")
       expect(headerHeldBy.textContent).toContain("Lin")
-      expect(detailView.getByTestId("task-event-ev_h1").querySelector('[data-task-status-glyph]')).toBeNull()
-      expect(detailView.getByTestId("task-event-ev_h2").querySelector('[data-task-status-glyph]')).toBeNull()
+      expect(detailView.getByTestId("task-event-ev_h1").querySelector('[data-task-status-glyph="done"]')).not.toBeNull()
+      expect(detailView.getByTestId("task-event-ev_h2").querySelector('[data-task-status-glyph="done"]')).not.toBeNull()
       expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-task-status-glyph="hold"]')).not.toBeNull()
       expect(detailView.getByTestId("task-event-ev_h3").textContent).toContain("put on hold")
       expect(detailView.getByTestId("task-event-ev_h3").querySelector('[data-slot="task-event-held-by"]')?.textContent).toContain("held by")
@@ -2063,7 +2063,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     anonView.unmount()
   })
 
-  it("renders TaskStatusGlyph only on each bot's latest note event and never spins historical or stale running notes", () => {
+  it("renders status icon in left lane (done check for past/stale running steps, never bot avatar) and inline bot avatar before name on every event", () => {
     const task = makeTask({
       id: "m_latest_glyph",
       status: "blocked",
@@ -2087,22 +2087,41 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     const view = render(<TaskDetailView task={task} events={events} />)
 
     const glyphFor = (id: string) =>
-      view.getByTestId(`task-event-${id}`).querySelector("[data-task-status-glyph]")?.getAttribute("data-task-status-glyph") ?? null
+      view.getByTestId(`task-event-${id}`).querySelector('[data-slot="task-event-status"] [data-task-status-glyph]')
+        ?.getAttribute("data-task-status-glyph") ?? null
 
-    // Historical marked/progress/resumed events render zero status glyphs (zero spinners)
-    expect(glyphFor("ev_m1")).toBeNull()
-    expect(glyphFor("ev_m2")).toBeNull()
-    expect(glyphFor("ev_m3")).toBeNull()
-    expect(glyphFor("ev_s1")).toBeNull()
-    expect(glyphFor("ev_a1")).toBeNull()
+    // Completed/superseded running/marked/progress/resumed steps render green done check (never spinner, never bot avatar in status slot)
+    expect(glyphFor("ev_m1")).toBe("done")
+    expect(glyphFor("ev_m2")).toBe("done")
+    expect(glyphFor("ev_m3")).toBe("done")
+    expect(glyphFor("ev_s1")).toBe("done")
+    expect(glyphFor("ev_a1")).toBe("done")
 
-    // Only each bot's latest event shows its current status glyph
+    // Live / terminal events render their exact status glyph
     expect(glyphFor("ev_s2")).toBe("done")
     expect(glyphFor("ev_a2")).toBe("running")
     expect(glyphFor("ev_m4")).toBe("blocked")
+
+    // Every event keeps status slot free of bot avatar AND renders bot avatar inline right before botName
+    for (const ev of events) {
+      const row = view.getByTestId(`task-event-${ev.id}`)
+      const statusSlot = row.querySelector('[data-slot="task-event-status"]')!
+      const headerRow = row.querySelector('[data-slot="task-event-header"]')!
+      const botAvatar = headerRow.querySelector('[data-slot="task-event-bot-avatar"]')!
+      const botNameEl = headerRow.querySelector("span.font-semibold")!
+      expect(statusSlot.querySelector('[data-slot="task-event-bot-avatar"]')).toBeNull()
+      expect(botAvatar).not.toBeNull()
+      expect(botAvatar.compareDocumentPosition(botNameEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      const noteEl = row.querySelector('[data-slot="task-event-note"]')!
+      expect(noteEl.className).not.toContain("ml-10")
+      expect(noteEl.className).not.toContain("bg-muted")
+      const timeEl = headerRow.querySelector("time")!
+      expect(timeEl.className).not.toContain("font-mono")
+      expect(timeEl.className).toContain("tabular-nums")
+    }
     view.unmount()
 
-    // Stale latest progress event for a bot whose participant status is already blocked must NOT spin
+    // Stale latest progress event for a bot whose participant status is already blocked renders done check (never spins)
     const staleTask = makeTask({
       id: "m_stale_running",
       status: "blocked",
@@ -2114,7 +2133,8 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         events={[{ id: "ev_stale", botId: "b_mira", botName: "Mira", kind: "progress", note: "Old progress", createdAt: "2026-12-22T01:05:00.000Z" }]}
       />,
     )
-    expect(staleView.getByTestId("task-event-ev_stale").querySelector("[data-task-status-glyph]")).toBeNull()
+    expect(staleView.getByTestId("task-event-ev_stale").querySelector('[data-task-status-glyph="done"]')).not.toBeNull()
+    expect(staleView.getByTestId("task-event-ev_stale").querySelector('[data-task-status-glyph="running"]')).toBeNull()
     staleView.unmount()
   })
 
@@ -2509,12 +2529,13 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
       expect(refPill.textContent).toContain("design-review")
       expect(refPill.textContent).toContain("#41")
 
-      // Plain-text mark notes use MessageBody plain mode with compact text-xs styling
+      // Plain-text mark notes use MessageBody plain mode with compact text-sm styling
       const plainNoteBody = detail
         .getByTestId("task-event-ev_plain_1")
         .querySelector("[data-community-message-body]")!
       expect(plainNoteBody.getAttribute("data-message-body-mode")).toBe("plain")
-      expect(plainNoteBody.className).toContain("text-xs")
+      expect(plainNoteBody.className).toContain("text-sm")
+      expect(plainNoteBody.className).not.toContain("text-base")
       detail.unmount()
 
       // Registry uiHandlers.openProfile fallback works when onOpenProfile prop is omitted
@@ -2611,7 +2632,7 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
     },
   )
 
-  it("groups TaskDetailView header into source chunk before unified execution chunk", () => {
+  it("renders borderless Option B TaskDetailView header with zero font-mono timestamps and omits duplicate h2 when sourceMessage is visible at top", () => {
     const blockedTask = makeTask({
       id: "task-header-chunks",
       title: "Refine card spacing",
@@ -2628,25 +2649,38 @@ describe("Bot Tasks redesigned UI, pagination, forum routing, outbox isolation &
         },
       ],
     })
-    const view = render(<TaskDetailView task={blockedTask} />)
+    const sourceMsg = makeChatMsg("task-header-chunks", "Refine card spacing")
+
+    // Without sourceMessage -> keeps h2 title for context, zero border-b, zero font-mono
+    const view = render(<TaskDetailView task={blockedTask} reserveHeaderClose />)
     const header = view.container.querySelector('[data-slot="task-detail-header"]')!
     const source = header.querySelector('[data-slot="task-detail-source"]')!
     const execution = header.querySelector('[data-slot="task-detail-execution"]')!
+    expect(header.className).not.toContain("border-b")
     expect(source).not.toBeNull()
     expect(execution).not.toBeNull()
     expect(source.compareDocumentPosition(execution) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-
-    const title = source.querySelector("h2")!
-    const time = source.querySelector("time")!
-    expect(title).toHaveTextContent("Refine card spacing")
-    expect(time.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(source.querySelector("h2")).toHaveTextContent("Refine card spacing")
     expect(source.textContent).toContain("design-review")
+    expect(source.textContent).toContain("Blocked")
+    expect(source.querySelector(".pr-9")).not.toBeNull()
 
-    expect(execution).toHaveTextContent("Blocked")
+    const headerTime = execution.querySelector("time")!
+    expect(headerTime.className).not.toContain("font-mono")
+    expect(headerTime.className).toContain("tabular-nums")
     expect(execution.querySelector('[data-slot="task-detail-waiting-on"]')).not.toBeNull()
     expect(execution.querySelector('[data-slot="task-detail-participants"]')).toHaveTextContent("Planner")
     expect(source.querySelector('[data-slot="task-detail-participants"]')).toBeNull()
 
+    // With sourceMessage visible at top (!hasMoreOlder) -> omits duplicate h2 title
+    view.rerender(<TaskDetailView task={blockedTask} sourceMessage={sourceMsg} hasMoreOlder={false} />)
+    expect(view.container.querySelector('[data-slot="task-detail-header"] h2')).toBeNull()
+
+    // With hasMoreOlder=true (sourceMessage not at top yet) -> preserves h2 title
+    view.rerender(<TaskDetailView task={blockedTask} sourceMessage={sourceMsg} hasMoreOlder />)
+    expect(view.container.querySelector('[data-slot="task-detail-header"] h2')).toHaveTextContent("Refine card spacing")
+
+    // Hold task with zero participants omits participant container cleanly and keeps Held by + time
     const heldNoParticipants = makeTask({
       id: "task-header-hold",
       title: "Paused release",

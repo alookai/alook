@@ -226,4 +226,35 @@ describe("runtimeSuppressesBotActivity", () => {
       botId: "b", machineId: "m", online: true, state: "working", clones: [],
     })).toBe(false)
   })
+
+  it(
+    "R9 B-P1-3: applyLiveBotRuntimeToProfile never overlays stale botActivityById onto kind='human' profiles",
+    async () => {
+    const { applyLiveBotRuntimeToProfile } = await import("./bot-activity-status")
+    const humanProfile = {
+      id: "bot_demoted",
+      name: "Demoted",
+      discriminator: "0001",
+      avatar: null,
+      avatarVersion: 0,
+      aboutMe: "",
+      bannerColor: null,
+      statusEmoji: null,
+      statusText: null,
+      kind: "human" as const,
+      ownerUserId: null,
+    }
+    const result = applyLiveBotRuntimeToProfile(
+      humanProfile,
+      "bot_demoted",
+      "online",
+      { statusEmoji: "⚡", statusText: "Working on it" },
+    )
+    expect(result).toMatchObject({
+      kind: "human",
+      presence: "online",
+      statusEmoji: null,
+      statusText: null,
+    })
+  })
 })

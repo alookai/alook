@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   agyStateHome,
+  createSqliteLoader,
   hasNativeSessionDatabase,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
@@ -153,6 +154,20 @@ describe("agy persisted execution outcome", () => {
     } finally { db.close(); }
     await expect(new NativeExecutionReader(root, "missing").checkpoint()).rejects.toThrow();
     await expect(queryExecutionRows(path, -2)).rejects.toThrow();
+  });
+
+  it("caches sqlite loader resolution and clears cached rejection so retries recover", async () => {
+    let attempts = 0;
+    const fakeSqlite = { DatabaseSync: class {} as never };
+    const load = createSqliteLoader(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("transient sqlite import failure");
+      return fakeSqlite;
+    });
+    await expect(load()).rejects.toThrow("transient sqlite import failure");
+    await expect(load()).resolves.toBe(fakeSqlite);
+    await expect(load()).resolves.toBe(fakeSqlite);
+    expect(attempts).toBe(2);
   });
 });
 
