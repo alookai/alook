@@ -41,6 +41,7 @@ const development = JSON.parse(readTauri("tauri.dev.conf.json")) as {
 const ios = JSON.parse(readTauri("tauri.ios.conf.json")) as {
   identifier: string
   bundle: { iOS: { developmentTeam: string } }
+  plugins: { "deep-link": { mobile: Array<{ scheme: string[]; host?: string; path?: string[]; appLink?: boolean }> } }
 }
 const android = JSON.parse(readTauri("tauri.android.conf.json")) as { identifier: string }
 const mobileCapability = JSON.parse(
@@ -288,7 +289,31 @@ describe("native OAuth mobile activation", () => {
       $schema: "./gen/schemas/ios-schema.json",
       identifier: "ai.alook.ios",
       bundle: { iOS: { developmentTeam: "5RF24VHDQB" } },
+      plugins: {
+        "deep-link": {
+          mobile: [
+            {
+              scheme: ["https"],
+              host: "auth.alook.ai",
+              path: ["/auth/native/return"],
+            },
+            {
+              scheme: ["https"],
+              host: "alook.ai",
+              path: ["/sign-in/mobile"],
+            },
+            {
+              scheme: ["ai.alook"],
+              appLink: false,
+            },
+          ],
+        },
+      },
     })
+    const iosCustomSchemeEntries = ios.plugins["deep-link"].mobile.filter(entry =>
+      entry.scheme.some(scheme => scheme !== "https" && scheme !== "http"),
+    )
+    expect(iosCustomSchemeEntries).toHaveLength(1)
     expect(iosProject).toContain("PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios")
     expect(iosProject).toContain("DEVELOPMENT_TEAM: 5RF24VHDQB")
     expect(iosProject).toContain("CFBundleURLTypes:")
