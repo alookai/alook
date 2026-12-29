@@ -14,9 +14,36 @@ export type MobilePushQueueTaskV1 = {
   deferredAfterDesktopActive?: true
 }
 
-export type AlookQueueTask = BotWakeQueueTaskV1 | MobilePushQueueTaskV1
+export type MobilePushDismissScope = "dm" | "server" | "all"
+
+export type MobilePushDismissQueueTaskV1 = {
+  version: 1
+  kind: "mobile-push-dismiss"
+  viewerUserId: string
+  targetId?: string
+  scope?: MobilePushDismissScope
+  readThroughSeq?: number
+  issuedAtMs: number
+  excludeInstallationId?: string
+}
+
+export type AlookQueueTask =
+  | BotWakeQueueTaskV1
+  | MobilePushQueueTaskV1
+  | MobilePushDismissQueueTaskV1
 
 export function queueTaskIdentity(task: AlookQueueTask): string {
+  if (task.kind === "mobile-push-dismiss") {
+    return JSON.stringify([
+      task.kind,
+      task.viewerUserId,
+      task.targetId ?? null,
+      task.scope ?? null,
+      task.readThroughSeq ?? null,
+      task.issuedAtMs,
+      task.excludeInstallationId ?? null,
+    ])
+  }
   return JSON.stringify([
     task.kind,
     task.messageId,
@@ -53,6 +80,14 @@ function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): 
 
 function isNonEmptyId(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+}
+
+function isDismissScope(value: unknown): value is MobilePushDismissScope {
+  return value === "dm" || value === "server" || value === "all"
 }
 
 export function parseQueueTask(value: unknown): QueueTaskParseResult {
@@ -115,6 +150,49 @@ export function parseQueueTask(value: unknown): QueueTaskParseResult {
         userId: value.userId,
         ...(typeof value.installationId === "string" ? { installationId: value.installationId } : {}),
         ...(value.deferredAfterDesktopActive === true ? { deferredAfterDesktopActive: true as const } : {}),
+      },
+    }
+  }
+
+  if (value.kind === "mobile-push-dismiss") {
+    const hasTarget = hasOwn(value, "targetId")
+    const hasScope = hasOwn(value, "scope")
+    const hasSeq = hasOwn(value, "readThroughSeq")
+    const hasExclude = hasOwn(value, "excludeInstallationId")
+    const expectedKeys = [
+      "version",
+      "kind",
+      "viewerUserId",
+      "issuedAtMs",
+      ...(hasTarget ? ["targetId"] : []),
+      ...(hasScope ? ["scope"] : []),
+      ...(hasSeq ? ["readThroughSeq"] : []),
+      ...(hasExclude ? ["excludeInstallationId"] : []),
+    ]
+    if (
+      !hasExactKeys(value, expectedKeys)
+      || !isNonEmptyId(value.viewerUserId)
+      || !isPositiveSafeInt(value.issuedAtMs)
+      || (!hasTarget && !hasScope)
+      || (hasTarget && !isNonEmptyId(value.targetId))
+      || (hasScope && !isDismissScope(value.scope))
+      || (hasSeq && (!hasTarget || !isPositiveSafeInt(value.readThroughSeq)))
+      || (hasExclude && !isNonEmptyId(value.excludeInstallationId))
+    ) {
+      return { ok: false, reason: "malformed" }
+    }
+    return {
+      ok: true,
+      source: "v1",
+      task: {
+        version: 1,
+        kind: "mobile-push-dismiss",
+        viewerUserId: value.viewerUserId,
+        issuedAtMs: value.issuedAtMs,
+        ...(hasTarget ? { targetId: value.targetId as string } : {}),
+        ...(hasScope ? { scope: value.scope as MobilePushDismissScope } : {}),
+        ...(hasSeq ? { readThroughSeq: value.readThroughSeq as number } : {}),
+        ...(hasExclude ? { excludeInstallationId: value.excludeInstallationId as string } : {}),
       },
     }
   }

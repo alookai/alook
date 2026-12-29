@@ -46,6 +46,7 @@ import {
 } from "../../services/fanout"
 import { parseGroupDmName, postGroupDmSystemMessage } from "../../services/group-dm"
 import { cleanupOrEnqueueCommunityMedia } from "../../services/media-cleanup"
+import { enqueueMobilePushDismissBestEffort } from "../../services/mobile-push-dismiss"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseForumCreatedAtCursor } from "../../services/message-window"
 import {
@@ -677,6 +678,11 @@ export const channelItemRoutes = new Hono<AppEnv>()
         type: WS_EVENTS.READ_STATE_ADVANCED,
         revision,
         inboxChanged: true,
+      })
+      enqueueMobilePushDismissBestEffort(c, {
+        viewerUserId: userId,
+        targetId: channelId,
+        readThroughSeq: target.seq,
       })
     }
 

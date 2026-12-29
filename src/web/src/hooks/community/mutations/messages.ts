@@ -49,6 +49,7 @@ import {
   type RequestNativeConversationDismissal,
 } from "@/hooks/community/use-native-system-notifications"
 import { dismissInboxConversationIfCleared } from "@/lib/community/notifications/native-system-notification-dismissal"
+import { withMobilePushInstallationHeader } from "@/lib/community/notifications/mobile-system-notification"
 
 import {
   clearAttentionOptimistically,
@@ -748,7 +749,9 @@ export function useMarkAllInboxRead() {
     mutationFn: async (original) => {
       const domains = ["mentions", "channels", "dms"] as const
       const settled = await Promise.allSettled(domains.map((domain) => (
-        origin.runWith(original, (options) => webSdk.me.markAllInboxRead(domain, options))
+        origin.runWith(original, (options) => (
+          webSdk.me.markAllInboxRead(domain, withMobilePushInstallationHeader(options))
+        ))
       )))
       const results = domains.map((domain, index) => ({
         domain,

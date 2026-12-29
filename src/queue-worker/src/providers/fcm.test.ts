@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   createFcmAccessToken,
   createFcmAccessTokenProvider,
+  sendFcmDismissNotification,
   sendFcmNotification,
 } from "./fcm"
 
@@ -528,7 +529,7 @@ describe("FCM HTTP v1 adapter", () => {
       accessToken: "access-token",
       payload: {
         ...payload,
-        route: { ...payload.route, seq: 42 },
+        route: { ...payload.route, targetKind: "server", seq: 42 },
       },
       config: { projectId: "test-project" },
     }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
@@ -537,7 +538,63 @@ describe("FCM HTTP v1 adapter", () => {
     const body = JSON.parse(String(init?.body)) as { message: { data: Record<string, unknown> } }
     expect(body.message.data).toEqual({
       ...payload.route,
+      targetKind: "server",
       seq: "42",
+    })
+  })
+
+  it("sends data-only normal-priority FCM silent dismiss payloads with collapse_key", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ name: "projects/test-project/messages/2" })
+    ))
+    await expect(sendFcmDismissNotification({
+      providerToken: "provider-token",
+      accessToken: "access-token",
+      collapseId: "dismiss-0123456789abcdef0123456789abcdef",
+      payload: {
+        viewerUserId: "user-1",
+        targetId: "channel-1",
+        readThroughSeq: 42,
+        issuedAtMs: 1_700_000_000_000,
+      },
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    const body = JSON.parse(String(init?.body)) as { message: Record<string, unknown> }
+    expect(body.message.notification).toBeUndefined()
+    expect(body.message).toEqual({
+      token: "provider-token",
+      data: {
+        kind: "dismiss",
+        viewerUserId: "user-1",
+        targetId: "channel-1",
+        readThroughSeq: "42",
+        issuedAtMs: "1700000000000",
+      },
+      android: {
+        priority: "normal",
+        collapse_key: "dismiss-0123456789abcdef0123456789abcdef",
+      },
+    })
+
+    const invalidFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(
+      { error: { status: "NOT_FOUND", details: [{ errorCode: "UNREGISTERED" }] } },
+      { status: 404 },
+    ))
+    await expect(sendFcmDismissNotification({
+      providerToken: "stale-token",
+      accessToken: "access-token",
+      collapseId: "dismiss-0123456789abcdef0123456789abcdef",
+      payload: { viewerUserId: "user-1", scope: "server", issuedAtMs: 1_700_000_000_002 },
+      config: { projectId: "test-project" },
+    }, invalidFetch as typeof fetch)).resolves.toEqual({ outcome: "invalid-token" })
+    const [, scopeInit] = invalidFetch.mock.calls[0]!
+    expect((JSON.parse(String(scopeInit?.body)) as { message: { data: unknown } }).message.data).toEqual({
+      kind: "dismiss",
+      viewerUserId: "user-1",
+      scope: "server",
+      issuedAtMs: "1700000000002",
     })
   })
 })

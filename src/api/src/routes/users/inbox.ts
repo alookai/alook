@@ -24,6 +24,7 @@ import { getDb, getPrimaryDb } from "../../services/db"
 import { broadcastToUserSafe } from "../../services/fanout"
 import { parseBoundedInt } from "../../services/member-dto"
 import { parseSinceRevision } from "../../services/read-state"
+import { enqueueMobilePushDismissBestEffort } from "../../services/mobile-push-dismiss"
 import type { AppEnv } from "../../types"
 import {
   buildPrefetchedBundleMessages,
@@ -605,6 +606,9 @@ export const usersInboxRoutes = new Hono<AppEnv>()
     const db = getPrimaryDb(c.env.DB)
     const result = await queries.communityReadState.markAllDmsRead(db, auth.userId)
     await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
+    if (result.changed) {
+      enqueueMobilePushDismissBestEffort(c, { viewerUserId: auth.userId, scope: "dm" })
+    }
     return c.json({ ok: true, ...result }, 200)
   })
   .post("/me/inbox/mentions/read-all", requireHumanAuth(), async (c) => {
@@ -676,5 +680,8 @@ export const usersInboxRoutes = new Hono<AppEnv>()
       visibleChannelIds,
     )
     await broadcastInboxChangedIfNeeded(c, db, auth.userId, result.changed, result.revision, "read_all")
+    if (result.changed) {
+      enqueueMobilePushDismissBestEffort(c, { viewerUserId: auth.userId, scope: "server" })
+    }
     return c.json({ ok: true, ...result }, 200)
   })

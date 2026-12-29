@@ -93,4 +93,58 @@ describe("queue task handler", () => {
       errorName: "Error",
     })
   })
+
+  it("dispatches mobile-push-dismiss tasks and propagates transient errors", async () => {
+    const processMobilePushDismiss = vi.fn(async () => ({
+      outcome: "processed" as const,
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    }))
+    const task = {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      targetId: "ch-1",
+      readThroughSeq: 9,
+      issuedAtMs: 1_700_000_000_000,
+    }
+
+    await executeQueueTask({} as never, {} as Env, task, {
+      dispatchWake: vi.fn(),
+      processMobilePush: vi.fn(),
+      processMobilePushDismiss,
+    })
+    expect(processMobilePushDismiss).toHaveBeenCalledTimes(1)
+    expect(mockLogInfo).toHaveBeenCalledWith("mobile_push_dismiss_task_complete", {
+      kind: "mobile-push-dismiss",
+      viewerUserId: "user-1",
+      targetId: "ch-1",
+      scope: null,
+      outcome: "processed",
+      attempted: 1,
+      sent: 1,
+      invalidated: 0,
+    })
+
+    processMobilePushDismiss.mockRejectedValueOnce(new Error("apns unavailable"))
+    await expect(executeQueueTask({} as never, {} as Env, {
+      version: 1 as const,
+      kind: "mobile-push-dismiss" as const,
+      viewerUserId: "user-1",
+      scope: "dm" as const,
+      issuedAtMs: 1_700_000_000_001,
+    }, {
+      dispatchWake: vi.fn(),
+      processMobilePush: vi.fn(),
+      processMobilePushDismiss,
+    })).rejects.toThrow("apns unavailable")
+    expect(mockLogWarn).toHaveBeenCalledWith("mobile_push_dismiss_task_failed", {
+      kind: "mobile-push-dismiss",
+      viewerUserId: "user-1",
+      targetId: null,
+      scope: "dm",
+      errorName: "Error",
+    })
+  })
 })

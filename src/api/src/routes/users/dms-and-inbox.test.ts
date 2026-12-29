@@ -630,4 +630,45 @@ describe("community/users DMs, pins, attention, marks & inbox routes", () => {
     expect(resUnblocked.status).toBe(200)
     expect(m.getUsersByIdsInternal).not.toHaveBeenCalled()
   })
+
+  it("enqueues scoped mobile-push-dismiss tasks for dms/read-all and unreads/read-all when changed", async () => {
+    const sendBatch = vi.fn(async (_batch: Array<{ body: Record<string, unknown> }>) => undefined)
+    const env = { ...makeEnv(), TASK_QUEUE: { send: vi.fn(), sendBatch } as unknown as Queue }
+    const installationId = "123e4567-e89b-42d3-a456-426614174000"
+
+    m.markAllDmsRead.mockResolvedValueOnce({ count: 2, changed: true, revision: 20 })
+    const dmRes = await req.human("POST", "/api/community/users/me/inbox/dms/read-all", {
+      env,
+      headers: { "X-Alook-Push-Installation-Id": installationId },
+    })
+    expect(dmRes.status).toBe(200)
+
+    m.listVisibleChannelIdsForUser.mockResolvedValueOnce(["ch_1"])
+    m.markAllServerChannelsRead.mockResolvedValueOnce({ count: 1, changed: true, revision: 21 })
+    const srvRes = await req.human("POST", "/api/community/users/me/inbox/unreads/read-all", {
+      env,
+      headers: { "X-Alook-Installation-Id": installationId },
+    })
+    expect(srvRes.status).toBe(200)
+
+    m.markAllDmsRead.mockResolvedValueOnce({ count: 0, changed: false, revision: 21 })
+    expect((await req.human("POST", "/api/community/users/me/inbox/dms/read-all", { env })).status).toBe(200)
+
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sendBatch).toHaveBeenCalledTimes(2)
+    expect(sendBatch.mock.calls[0]?.[0]?.[0]?.body).toMatchObject({
+      version: 1,
+      kind: "mobile-push-dismiss",
+      viewerUserId: "u_alice",
+      scope: "dm",
+      excludeInstallationId: installationId,
+    })
+    expect(sendBatch.mock.calls[1]?.[0]?.[0]?.body).toMatchObject({
+      version: 1,
+      kind: "mobile-push-dismiss",
+      viewerUserId: "u_alice",
+      scope: "server",
+      excludeInstallationId: installationId,
+    })
+  })
 })

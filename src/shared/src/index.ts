@@ -373,6 +373,8 @@ export type {
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";
 export type {
   AlookQueueTask,
+  MobilePushDismissQueueTaskV1,
+  MobilePushDismissScope,
   MobilePushQueueTaskV1,
 } from "./community/queue-task";
 

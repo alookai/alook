@@ -1,4 +1,4 @@
-import type { PushNotificationPayload } from "../notification-payload"
+import type { PushDismissPayload, PushNotificationPayload } from "../notification-payload"
 import { base64Url, pemToBytes, type PushProviderResult } from "./token-encoding"
 import {
   PushProviderError,
@@ -204,56 +204,8 @@ function isInvalidRegistrationTokenArgument(error: FcmErrorPayload | undefined):
     || /\bmessage\.token\b/i.test(error.message)
 }
 
-export async function sendFcmNotification(
-  input: {
-    providerToken: string
-    accessToken: string
-    payload: PushNotificationPayload
-    config: Pick<FcmConfig, "projectId">
-  },
-  fetchImpl: typeof fetch = fetch,
-): Promise<PushProviderResult> {
-  const response = await runPushProviderStage("fcm", "provider_send", async () => fetchImpl(
-    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(input.config.projectId)}/messages:send`,
-    {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${input.accessToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        message: {
-          token: input.providerToken,
-          notification: {
-            title: input.payload.title,
-            body: input.payload.body,
-          },
-          data: {
-            notificationId: input.payload.route.notificationId,
-            messageId: input.payload.route.messageId,
-            targetId: input.payload.route.targetId,
-            viewerUserId: input.payload.route.viewerUserId,
-            ...(input.payload.route.serverId ? { serverId: input.payload.route.serverId } : {}),
-            ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
-          },
-          android: {
-            priority: "high",
-            collapse_key: input.payload.notificationId,
-            notification: {
-              tag: mobilePushNotificationTag(
-                input.payload.route.viewerUserId,
-                input.payload.route.targetId,
-                input.payload.notificationId,
-              ),
-              sound: "default",
-            },
-          },
-        },
-      }),
-    },
-  ))
+async function classifyFcmResponse(response: Response): Promise<PushProviderResult> {
   if (response.ok) return { outcome: "sent" }
-
   const body = await response.json().catch(() => null) as {
     error?: FcmErrorPayload
   } | null
@@ -264,7 +216,7 @@ export async function sendFcmNotification(
     ? fcmErrorCode
     : typeof body?.error?.status === "string"
       ? body.error.status
-    : "unknown"
+      : "unknown"
   if (response.status === 404 && reason === "UNREGISTERED") {
     return { outcome: "invalid-token" }
   }
@@ -274,4 +226,96 @@ export async function sendFcmNotification(
       : { outcome: "invalid-payload" }
   }
   throw new PushProviderError("fcm", "provider_send", response.status, reason)
+}
+
+async function sendFcmMessage(
+  input: {
+    accessToken: string
+    config: Pick<FcmConfig, "projectId">
+    message: Record<string, unknown>
+  },
+  fetchImpl: typeof fetch,
+): Promise<PushProviderResult> {
+  const response = await runPushProviderStage("fcm", "provider_send", async () => fetchImpl(
+    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(input.config.projectId)}/messages:send`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${input.accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ message: input.message }),
+    },
+  ))
+  return classifyFcmResponse(response)
+}
+
+export async function sendFcmNotification(
+  input: {
+    providerToken: string
+    accessToken: string
+    payload: PushNotificationPayload
+    config: Pick<FcmConfig, "projectId">
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<PushProviderResult> {
+  return sendFcmMessage({
+    accessToken: input.accessToken,
+    config: input.config,
+    message: {
+      token: input.providerToken,
+      notification: { title: input.payload.title, body: input.payload.body },
+      data: {
+        notificationId: input.payload.route.notificationId,
+        messageId: input.payload.route.messageId,
+        targetId: input.payload.route.targetId,
+        viewerUserId: input.payload.route.viewerUserId,
+        ...(input.payload.route.targetKind ? { targetKind: input.payload.route.targetKind } : {}),
+        ...(input.payload.route.serverId ? { serverId: input.payload.route.serverId } : {}),
+        ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
+      },
+      android: {
+        priority: "high",
+        collapse_key: input.payload.notificationId,
+        notification: {
+          tag: mobilePushNotificationTag(
+            input.payload.route.viewerUserId,
+            input.payload.route.targetId,
+            input.payload.notificationId,
+          ),
+          sound: "default",
+        },
+      },
+    },
+  }, fetchImpl)
+}
+
+export async function sendFcmDismissNotification(
+  input: {
+    providerToken: string
+    accessToken: string
+    collapseId: string
+    payload: PushDismissPayload
+    config: Pick<FcmConfig, "projectId">
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<PushProviderResult> {
+  return sendFcmMessage({
+    accessToken: input.accessToken,
+    config: input.config,
+    message: {
+      token: input.providerToken,
+      data: {
+        kind: "dismiss",
+        viewerUserId: input.payload.viewerUserId,
+        ...(input.payload.targetId ? { targetId: input.payload.targetId } : {}),
+        ...(input.payload.scope ? { scope: input.payload.scope } : {}),
+        ...(input.payload.readThroughSeq !== undefined
+          ? { readThroughSeq: String(input.payload.readThroughSeq) }
+          : {}),
+        issuedAtMs: String(input.payload.issuedAtMs),
+      },
+      android: { priority: "normal", collapse_key: input.collapseId },
+    },
+  }, fetchImpl)
 }
