@@ -36,9 +36,19 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 
 	return [
 		{ url: SITE_URL, changeFrequency: "weekly", priority: 1 },
-		{ url: `${SITE_URL}/discord-alternative`, lastModified: GEO_BATCH1_PILLAR_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{
+			url: `${SITE_URL}/discord-alternative`,
+			lastModified: GEO_BATCH1_PILLAR_LASTMOD,
+			changeFrequency: "weekly",
+			priority: 0.9,
+		},
 		{ url: `${SITE_URL}/multiplayer-ai`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
-		{ url: `${SITE_URL}/chatgpt-group-chat`, lastModified: GEO_BATCH1_PILLAR_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
+		{
+			url: `${SITE_URL}/chatgpt-group-chat`,
+			lastModified: GEO_BATCH1_PILLAR_LASTMOD,
+			changeFrequency: "weekly",
+			priority: 0.9,
+		},
 		{ url: `${SITE_URL}/claude-group-chat`, lastModified: PILLAR_PAGE_LASTMOD, changeFrequency: "weekly", priority: 0.9 },
 		{ url: `${SITE_URL}/download`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/pricing`, changeFrequency: "monthly", priority: 0.8 },
