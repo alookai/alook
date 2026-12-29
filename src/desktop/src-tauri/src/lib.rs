@@ -45,6 +45,8 @@ mod mobile_handoff_link;
 #[cfg(mobile)]
 mod mobile_handoff_link_runtime;
 #[cfg(any(mobile, test))]
+mod mobile_haptics;
+#[cfg(any(mobile, test))]
 mod mobile_share_image;
 #[cfg(mobile)]
 mod mobile_share_image_runtime;
@@ -71,6 +73,8 @@ mod system_notifications;
 mod unread_badge;
 mod webview_recovery;
 mod window_lifecycle;
+#[cfg(desktop)]
+mod window_state;
 #[cfg(windows)]
 mod windows_chrome;
 #[cfg(any(windows, test))]
@@ -203,6 +207,7 @@ fn run_mobile(mut builder: tauri::Builder<tauri::Wry>) {
         mobile_system_notification_runtime::mobile_system_notification_listen,
         mobile_system_notification_runtime::mobile_system_notification_unlisten,
         unread_badge::set_unread_badge,
+        mobile_haptics::trigger_mobile_haptic,
         window_lifecycle::window_lifecycle_listen,
         window_lifecycle::window_lifecycle_unlisten,
         native_oauth_runtime::native_oauth_snapshot,
@@ -336,6 +341,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
     builder = builder.setup(|app| {
         startup_log::mark(startup_log::Phase::SetupEnter);
         startup_log::install(app.handle());
+        window_state::init(app.handle());
         window_lifecycle::register_app_handle(app.handle());
         desktop_network_monitor::start();
         #[cfg(windows)]
@@ -408,8 +414,13 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
             serde_json::json!({ "window": if main.is_some() { "present" } else { "absent" } }),
         );
         if let Some(window) = main {
+            let restored = window_state::restore_main_window(&window);
             #[cfg(windows)]
-            windows_startup::clamp_main_window_to_work_area(&window);
+            if !restored {
+                windows_startup::clamp_main_window_to_work_area(&window);
+            }
+            #[cfg(not(windows))]
+            let _ = restored;
             webview_recovery::finish_native_creation(&window);
         }
 
@@ -474,10 +485,17 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
                         window_lifecycle::record_transition(window.app_handle(), true);
                     }
                 }
+                tauri::WindowEvent::Moved(_) => {
+                    window_state::observe_window(window);
+                }
                 tauri::WindowEvent::Resized(_) => {
                     if window.is_minimized().unwrap_or(false) {
                         window_lifecycle::record_transition(window.app_handle(), true);
                     }
+                    window_state::observe_window(window);
+                }
+                tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    window_state::observe_window(window);
                 }
                 _ => {}
             }
@@ -510,6 +528,7 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         }
         if commands::should_hide_on_close(window.label()) {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                window_state::flush_window(window);
                 api.prevent_close();
                 let _ = window.hide();
                 window_lifecycle::record_transition(window.app_handle(), true);
@@ -567,6 +586,8 @@ fn run_app(builder: tauri::Builder<tauri::Wry>) {
             windows_startup::cancel();
         }
         if matches!(event, tauri::RunEvent::Exit) {
+            #[cfg(desktop)]
+            window_state::flush_on_exit();
             #[cfg(desktop)]
             unread_badge::clear_on_exit(app);
             #[cfg(desktop)]
@@ -628,7 +649,9 @@ pub(crate) fn finish_windows_main_creation(window: &tauri::WebviewWindow) -> tau
     webview_recovery::set_foreground(window.is_focused().unwrap_or(false));
     webview_recovery::watch_bootstrap(window);
     zoom::apply_restored(window)?;
-    windows_startup::clamp_main_window_to_work_area(window);
+    if !window_state::restore_main_window(window) {
+        windows_startup::clamp_main_window_to_work_area(window);
+    }
     let dark = window
         .theme()
         .map(|theme| theme == tauri::Theme::Dark)
@@ -650,6 +673,7 @@ pub(crate) fn attach_recreated_windows_main(window: &tauri::WebviewWindow) -> ta
         .unwrap_or(false);
     windows_chrome::install_chrome(window, dark);
     commands::apply_window_theme(window, dark, None, true);
+    window_state::observe_window(&window.as_ref().window());
     Ok(())
 }
 

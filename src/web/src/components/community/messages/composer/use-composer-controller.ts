@@ -52,6 +52,7 @@ import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
 import type { ComposerViewProps } from "./composer-view"
 import { useComposerSuggestions } from "./use-composer-suggestions"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { useComposerReplyMention } from "./use-composer-reply-mention"
 import { createComposerFilePickerKeyboard } from "./composer-file-picker-keyboard"
 
@@ -633,6 +634,7 @@ export function useComposerController(
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
+        triggerMobileHaptic("light")
         const markdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
         const nonQuoteMarkdown = sendable ? serializeComposerTextWithoutQuotes(targetEditor) : ""
         const mentionType = detectMentionType(nonQuoteMarkdown)

@@ -11,18 +11,33 @@ import { ApiError } from "@/lib/errors"
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
 
 const load = vi.hoisted(() => vi.fn())
+const copyTextMock = vi.hoisted(() => vi.fn())
+const triggerHapticMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args), toastApiError: vi.fn() }))
+vi.mock("@/lib/clipboard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/clipboard")>(),
+  copyTextWithFeedback: (...args: unknown[]) => copyTextMock(...args),
+}))
+vi.mock("@/lib/mobile-haptics", () => ({
+  triggerMobileHaptic: (...args: unknown[]) => triggerHapticMock(...args),
+}))
 vi.mock("@/components/community/shell/community-sheet", () => ({ CommunitySheet: ({ children, title }: { children: React.ReactNode; title: React.ReactNode }) => <aside role="dialog">{title}{children}</aside> }))
 vi.mock("./message-row", () => ({
   MessageRow: ({
-    m, onJumpToId, onOpenProfile,
+    m, onJumpToId, onOpenProfile, onCopyId,
   }: {
     m: { id: string; content?: string; replyTo?: { id: string }; authorId?: string; authorName?: string }
     onJumpToId?: (id: string) => void
     onOpenProfile?: (name: string, e: React.MouseEvent, disc?: string, uid?: string) => void
+    onCopyId?: (id: string, selectedText?: string) => void
   }) => (
     <article data-message-id={m.id}>
       {m.content}
+      {onCopyId && (
+        <button type="button" onClick={() => onCopyId(m.id)}>
+          Copy {m.id}
+        </button>
+      )}
       {onOpenProfile && (
         <button type="button" onClick={(e) => onOpenProfile(m.authorName ?? "Peer", e, "0001", m.authorId)}>
           Open author {m.id}
@@ -242,4 +257,21 @@ describe("native context Query ownership", () => {
       dmView.unmount()
     },
   )
+
+  it("triggers success haptic after copying message content from context sheet", async () => {
+    copyTextMock.mockReset().mockImplementation(async (_text: string, opts?: { onSuccess?: () => void }) => {
+      opts?.onSuccess?.()
+    })
+    triggerHapticMock.mockReset()
+    const target = message("copy_msg")
+    load.mockResolvedValueOnce(messageReadPageFixture({ messages: [target] }))
+    const view = mount("copy_msg")
+    await waitFor(() => expect(view.getByRole("button", { name: "Copy copy_msg" })).toBeInTheDocument())
+    await act(async () => {
+      view.getByRole("button", { name: "Copy copy_msg" }).click()
+    })
+    expect(copyTextMock).toHaveBeenCalledTimes(1)
+    expect(triggerHapticMock).toHaveBeenCalledWith("success")
+    view.unmount()
+  })
 })

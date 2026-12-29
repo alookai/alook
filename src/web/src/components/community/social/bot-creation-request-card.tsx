@@ -8,6 +8,7 @@ import {
   type BotCreationPayload,
 } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { Badge } from "@/components/ui/badge"
 import { RubberStamp } from "@/components/ui/rubber-stamp"
 import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
@@ -34,7 +35,14 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
   const error = actionable && !isAbortError(decide.error) ? decide.error : null
   const submit = (decision: "approve" | "decline") => {
     if (decide.isPending) return
-    decide.mutate({ requestId: request.requestId, messageId, decision })
+    decide.mutate(
+      { requestId: request.requestId, messageId, decision },
+      {
+        onSuccess: () => {
+          triggerMobileHaptic(decision === "approve" ? "success" : "warning")
+        },
+      },
+    )
   }
 
   return (

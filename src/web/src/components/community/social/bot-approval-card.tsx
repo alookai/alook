@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { ProfileAvatar } from "@/components/avatar"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 
 /**
  * Inline friend-approval card, rendered in a bot owner's DM with their bot when
@@ -34,6 +35,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
   const onDecide = async (decision: "approve" | "deny") => {
     try {
       await decide.mutateAsync({ friendshipId: approval.friendshipId, decision })
+      triggerMobileHaptic(decision === "approve" ? "success" : "warning")
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Couldn't record your decision — try again"
       toast(msg)

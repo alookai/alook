@@ -663,4 +663,16 @@ final class MobilePushPluginTests: XCTestCase {
     XCTAssertEqual(applied, [0, 5])
     XCTAssertEqual(resolved, [clearSeq, staleSeq, nextSeq])
   }
+
+  func testIosHapticStyleMapsAllowlistedValuesAndRejectsUnknown() {
+    XCTAssertEqual(mobilePushIosHapticKind(style: "light"), .impactLight)
+    XCTAssertEqual(mobilePushIosHapticKind(style: "medium"), .impactMedium)
+    XCTAssertEqual(mobilePushIosHapticKind(style: "selection"), .selection)
+    XCTAssertEqual(mobilePushIosHapticKind(style: "success"), .notificationSuccess)
+    XCTAssertEqual(mobilePushIosHapticKind(style: "warning"), .notificationWarning)
+    XCTAssertEqual(mobilePushIosHapticKind(style: "error"), .notificationError)
+    XCTAssertNil(mobilePushIosHapticKind(style: ""))
+    XCTAssertNil(mobilePushIosHapticKind(style: "heavy"))
+    XCTAssertNil(mobilePushIosHapticKind(style: "LIGHT"))
+  }
 }

@@ -561,4 +561,31 @@ class MobilePushRouteTest {
             ),
         )
     }
+
+    @Test
+    fun androidHapticsGateApi30ConstantsAndRejectUnknownStyles() {
+        // API 24 and 29 fall back to API 24-safe constants for success/warning/error.
+        for (sdk in listOf(24, 29)) {
+            assertEquals(3, mobilePushAndroidHapticConstant("light", sdk))
+            assertEquals(0, mobilePushAndroidHapticConstant("medium", sdk))
+            assertEquals(4, mobilePushAndroidHapticConstant("selection", sdk))
+            assertEquals(6, mobilePushAndroidHapticConstant("success", sdk))
+            assertEquals(0, mobilePushAndroidHapticConstant("warning", sdk))
+            assertEquals(0, mobilePushAndroidHapticConstant("error", sdk))
+        }
+
+        // API 30+ uses CONFIRM (16) and REJECT (17).
+        for (sdk in listOf(30, 35)) {
+            assertEquals(3, mobilePushAndroidHapticConstant("light", sdk))
+            assertEquals(0, mobilePushAndroidHapticConstant("medium", sdk))
+            assertEquals(4, mobilePushAndroidHapticConstant("selection", sdk))
+            assertEquals(16, mobilePushAndroidHapticConstant("success", sdk))
+            assertEquals(17, mobilePushAndroidHapticConstant("warning", sdk))
+            assertEquals(17, mobilePushAndroidHapticConstant("error", sdk))
+        }
+
+        assertNull(mobilePushAndroidHapticConstant("", 30))
+        assertNull(mobilePushAndroidHapticConstant("heavy", 30))
+        assertNull(mobilePushAndroidHapticConstant("LIGHT", 30))
+    }
 }

@@ -1,6 +1,7 @@
 "use client"
 
 import { useId, useState } from "react"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
@@ -252,6 +253,7 @@ export function BotTriggerRequestCard({
         messageId,
         decision: "decline",
       })
+      triggerMobileHaptic("warning")
       setLocalDecision(res)
     } catch {
       // Displayed via decide.error
@@ -368,6 +370,7 @@ export function BotTriggerRequestCard({
         messageId,
         ...parsedBody.data,
       })
+      triggerMobileHaptic("success")
       setLocalDecision(res)
       if (res.webhook?.hasSigningSecret) {
         setPostExternalSecretSaved(true)

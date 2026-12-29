@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react"
 import { isImeConfirming } from "@/lib/ime"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   DECISION_CARD_OTHER_TEXT_MAX_LENGTH,
   formatDecisionCardAnswerMessage,
@@ -382,6 +383,7 @@ export function DecisionCard({
         trackAnalyticsEvent({ kind: "feature", name: "feature.use", surface: "channel", target: "decision_card" })
       }
       setPendingNonce(null)
+      triggerMobileHaptic("success")
       if (draftKey) clearDecisionCardDraft(draftKey)
       if (!receipt.queued) {
         setSubmittedNotice(true)

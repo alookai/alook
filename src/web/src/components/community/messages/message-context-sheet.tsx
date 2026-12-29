@@ -8,6 +8,7 @@ import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getQualifiedConversationScope } from "@/lib/community/navigation/conversation-entry"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import { isChannelMetadataTokenCurrent, conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useCommunityRouter } from "@/contexts/community/module-route"
@@ -347,7 +348,10 @@ function MessageContextSheetContent({
     const content = m ? (selectedText ?? m.content ?? "") : ""
     if (content) {
       void copyTextWithFeedback(content, {
-        onSuccess: () => toast("Copied to clipboard"),
+        onSuccess: () => {
+          triggerMobileHaptic("success")
+          toast("Copied to clipboard")
+        },
         onError: () => toast.error("Couldn't copy to clipboard"),
       })
     }

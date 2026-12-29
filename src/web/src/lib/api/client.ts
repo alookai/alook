@@ -7,6 +7,7 @@ import {
 } from "@alook/sdk/transport"
 import { discoverDocumentUpdate, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { reportClientError } from "@/lib/client-errors"
+import { triggerMobileHaptic } from "@/lib/mobile-haptics"
 import {
   ApiError, formatApiError, getErrorMessage, isAbortError, UnauthorizedError, type FormattedApiError,
 } from "@/lib/errors"
@@ -259,6 +260,7 @@ export { formatApiError, getErrorMessage, type FormattedApiError }
 
 export function toastApiError(err: unknown, fallback: string, assertActive?: () => void): void {
   if (isAbortError(err)) return
+  triggerMobileHaptic("error")
   void import("sonner")
     .then(({ toast }) => {
       assertActive?.()

@@ -5,6 +5,7 @@ import { useRef } from "react"
 import type React from "react"
 import { isKeyboardContextMenu, isSecondaryContextPointer } from "@/components/ui/context-menu"
 import { usePageSwipeStart } from "@/components/ui/swipe-container"
+import { triggerMobileHaptic, triggerMobileHapticOrVibrate } from "@/lib/mobile-haptics"
 import { isAttachmentContextMenuTarget } from "./media/attachment-context-menu"
 import type { MessageExternalLinkTarget } from "./markdown/message-external-link"
 import type { MessageMenuHandlers } from "./message-menu"
@@ -321,7 +322,7 @@ export function useMessageInteractions({
           }
           event.preventDefault()
         }
-        if (next.fireHaptic) navigator.vibrate?.(10)
+        if (next.fireHaptic) triggerMobileHapticOrVibrate("light", 10)
         setSwipeVisual({
           offset: next.gesture.offset,
           active: next.gesture.intent !== "rejected",
@@ -435,6 +436,7 @@ export function useMessageInteractions({
           })
           suppressLongPressClick.current = false
           if (!suppress) {
+            triggerMobileHaptic("medium")
             const anchor = createMessageMenuPointAnchor(event.clientX, event.clientY)
             if (overlayHost) {
               overlayHost.openMenu({
@@ -491,6 +493,7 @@ export function useMessageInteractions({
 
         event.preventDefault()
         event.stopPropagation()
+        triggerMobileHaptic("medium")
         const anchor = createMessageMenuPointAnchor(event.clientX, event.clientY)
         if (overlayHost) {
           overlayHost.openMenu({
