@@ -10,7 +10,7 @@ import {
   NOTIF_LEVELS,
   USE_SERVER_DEFAULT,
   type NotifLevel,
-} from "@alook/shared/constants/community"
+} from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"

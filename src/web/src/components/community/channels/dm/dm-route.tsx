@@ -1,6 +1,8 @@
 "use client"
 
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
+} from "react"
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import type { ChannelNotifLevel } from "../channel-header"
@@ -28,10 +30,8 @@ import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import { consumeVoluntaryGroupDmExit } from "@/hooks/community/use-group-dm-mutations"
 import { closeDesktopSlotTab, resolveSidechatDisplayTitle } from "@/lib/community/channels/dm-cache"
 import {
-  useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection,
-  useOptionalCommunityDbRegistry, useRouteChannelProjection,
+  useCanonicalCommunityProfile, useChannelRosterRows, useDmProjection, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
-import { useCommunityWsSelector } from "@/stores/community/ws-store"
 import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import type { DM } from "@/lib/community/models/people"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -105,22 +105,31 @@ function GroupDmThreadPane({
   })
   useChannelPresence(parentGroupDmId, true)
 
-  const registry = useOptionalCommunityDbRegistry()
-  const liveClonePurpose = useCommunityWsSelector(
-    registry?.runtime.ws,
-    (state) => {
-      if (!isDmSidechat) return null
-      if (rosterPeerId) {
-        const direct = state.botRuntimeById.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose
-        if (direct) return direct
-      }
-      for (const entry of state.botRuntimeById.values()) {
-        const match = entry.clones.find((c) => c.id === threadId)
-        if (match) return match.purpose
-      }
-      return null
-    },
-    { enabled: isDmSidechat },
+  const runtime = useCommunityRuntime()
+  const readLiveClonePurpose = () => {
+    if (!isDmSidechat) return null
+    const byId = runtime.ws.get().botRuntimeById
+    if (rosterPeerId) {
+      const direct = byId.get(rosterPeerId)?.clones.find((c) => c.id === threadId)?.purpose
+      if (direct) return direct
+    }
+    for (const entry of byId.values()) {
+      const match = entry.clones.find((c) => c.id === threadId)
+      if (match) return match.purpose
+    }
+    return null
+  }
+  const liveClonePurpose = useSyncExternalStore(
+    useCallback(
+      (onStoreChange) => {
+        if (!isDmSidechat) return () => {}
+        const sub = runtime.ws.subscribe(onStoreChange)
+        return () => sub.unsubscribe()
+      },
+      [isDmSidechat, runtime.ws],
+    ),
+    readLiveClonePurpose,
+    readLiveClonePurpose,
   )
 
   const rawName = routeChannel?.name ?? channelName
