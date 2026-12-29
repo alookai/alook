@@ -99,6 +99,17 @@ export const INBOX_TOGGLE_FLOOR_BUDGET = {
   maxSkeletonFlashes: 0,
   maxAttentionRequestsOnCachedReopen: 0,
   forbidMessagesWaterfall: true,
+  maxFirstVisibleMotionMs: 80,
+  maxMessagesPaintedMs: 150,
+}
+
+export const INBOX_COLD_OPEN_FLOOR_BUDGET = {
+  maxLoadErrors: 0,
+  maxSkeletonFlashes: 0,
+  maxAttentionRequestsOnCachedReopen: 0,
+  forbidMessagesWaterfall: false,
+  maxFirstVisibleMotionMs: 500,
+  maxMessagesPaintedMs: 800,
 }
 
 export const RICH_PREVIEW_REVISIT_FLOOR_BUDGET = {
@@ -446,6 +457,21 @@ export const alookConfig = defineUiPerfCheckConfig({
             `${themeSwitchFloor.expectedTransitions}**, mismatches=**${themeSwitchFloor.modeMismatches.length}**`,
           '',
         )
+      }
+      const inboxFloors = (report.runtime?.scenarioTraces ?? [])
+        .map(trace => trace?.inboxFloor)
+        .filter(floor => floor && (floor.firstVisibleMotionMs != null || floor.messagesPaintedMs != null))
+      if (inboxFloors.length > 0) {
+        sections.push('### Desktop Inbox Open Wall-Clock Timing')
+        for (const f of inboxFloors) {
+          sections.push(
+            `- \`${f.scenario}\`: pointerdown->first-visible-motion=**${f.firstVisibleMotionMs ?? 'n/a'}ms**` +
+              ` (budget: <= ${f.budget?.maxFirstVisibleMotionMs ?? 'n/a'}ms), ` +
+              `pointerdown->messages-painted=**${f.messagesPaintedMs ?? 'n/a'}ms**` +
+              ` (budget: <= ${f.budget?.maxMessagesPaintedMs ?? 'n/a'}ms)`,
+          )
+        }
+        sections.push('')
       }
       return sections
     },

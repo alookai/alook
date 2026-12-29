@@ -1,3 +1,4 @@
+import { INBOX_COLD_OPEN_FLOOR_BUDGET, INBOX_TOGGLE_FLOOR_BUDGET } from '../config.mjs'
 import {
   analyzeInboxToggleFloor,
   INBOX_ERROR_SELECTOR,
@@ -5,6 +6,104 @@ import {
   startDomSelectorObserver,
   stopDomSelectorObserver,
 } from './journey-floor-analyzers.mjs'
+
+async function triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch = false } = {}) {
+  if (typeof page.evaluate !== 'function') {
+    await inboxBtn.click()
+    return { firstVisibleMotionMs: null, messagesPaintedMs: null }
+  }
+  const hasRealDomTrigger = await page.evaluate(() => {
+    const trigger = document.querySelector('[data-testid="community-inbox-trigger"]')
+    return Boolean(trigger && typeof trigger.dispatchEvent === 'function')
+  }).catch(() => false)
+  if (!hasRealDomTrigger) {
+    await inboxBtn.click()
+    return { firstVisibleMotionMs: null, messagesPaintedMs: null }
+  }
+
+  return page.evaluate(({ skipHover }) => {
+    return new Promise((resolve) => {
+      const trigger = document.querySelector('[data-testid="community-inbox-trigger"]')
+      if (!trigger) {
+        resolve({ firstVisibleMotionMs: null, messagesPaintedMs: null })
+        return
+      }
+      const startMs = performance.now()
+      let firstVisibleMotionMs = null
+      let messagesPaintedMs = null
+      let settled = false
+      const deadlineMs = startMs + 4000
+
+      const finish = () => {
+        if (settled) return
+        settled = true
+        resolve({ firstVisibleMotionMs, messagesPaintedMs })
+      }
+
+      const sample = () => {
+        if (settled) return
+        const now = performance.now()
+        const elapsed = Math.max(0, now - startMs)
+        const card = document.querySelector('[data-alook-userbar-card]')
+        const positioner = card?.closest('[data-slot="popover-positioner"]')
+        const positionerVisible = !positioner || getComputedStyle(positioner).opacity !== '0'
+        if (firstVisibleMotionMs === null && card && positionerVisible) {
+          const anims = typeof card.getAnimations === 'function' ? card.getAnimations() : []
+          const cardOpacity = Number.parseFloat(getComputedStyle(card).opacity || '1')
+          if (anims.length > 0 || cardOpacity > 0) {
+            firstVisibleMotionMs = elapsed
+          }
+        }
+        if (messagesPaintedMs === null) {
+          const hasMessages = Boolean(
+            document.querySelector('[data-slot="inbox-card-messages"] [data-inbox-message-key]'),
+          )
+          const hasEmptyOrTodo = Boolean(
+            document.querySelector('[data-testid="community-inbox-tab-list"]')
+            && !document.querySelector('[role="dialog"][aria-label="Inbox"] [data-slot="skeleton"]')
+            && (
+              document.querySelector('[data-slot="decision-card"]')
+              || document.querySelector('[data-slot="inbox-empty-card"]')
+            ),
+          )
+          if (hasMessages || hasEmptyOrTodo) {
+            messagesPaintedMs = elapsed
+          }
+        }
+        if ((firstVisibleMotionMs !== null && messagesPaintedMs !== null) || now >= deadlineMs) {
+          finish()
+          return
+        }
+        requestAnimationFrame(sample)
+      }
+
+      requestAnimationFrame(sample)
+      if (!skipHover) {
+        trigger.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse' }))
+      }
+      trigger.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        pointerType: 'mouse',
+      }))
+      trigger.dispatchEvent(new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 0,
+        pointerType: 'mouse',
+      }))
+      trigger.dispatchEvent(new MouseEvent('click', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        detail: 1,
+      }))
+    })
+  }, { skipHover: skipHoverPrefetch })
+}
 
 export async function runInboxPopoverProbes({
   page,
@@ -57,8 +156,9 @@ export async function runInboxPopoverProbes({
       page.on('requestfinished', onWarmInboxDone)
       page.on('requestfailed', onWarmInboxDone)
       let coldLoadErrorCount = 0
+      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
       try {
-        await inboxBtn.click()
+        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch: true })
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFramesFn(page, 2)
         await page.locator(INBOX_SKELETON_SELECTOR).first()
@@ -84,6 +184,9 @@ export async function runInboxPopoverProbes({
         skeletonCount: 0,
         attentionRequests: [],
         messageRequests: [],
+        firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
+        messagesPaintedMs: wallClock.messagesPaintedMs,
+        budget: INBOX_COLD_OPEN_FLOOR_BUDGET,
       })
     },
     { confirmTimingBreach: false, beforeRetry: ensureInboxClosed },
@@ -119,8 +222,9 @@ export async function runInboxPopoverProbes({
       page.on('request', onInboxReq)
       let loadErrorCount = 0
       let skeletonCount = 0
+      let wallClock = { firstVisibleMotionMs: null, messagesPaintedMs: null }
       try {
-        await inboxBtn.click()
+        wallClock = await triggerInboxAndMeasureWallClock(page, inboxBtn, { skipHoverPrefetch: true })
         await tabList.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
         await settleFramesFn(page, 2)
         await page.keyboard.press('Escape')
@@ -136,6 +240,9 @@ export async function runInboxPopoverProbes({
         skeletonCount,
         attentionRequests,
         messageRequests,
+        firstVisibleMotionMs: wallClock.firstVisibleMotionMs,
+        messagesPaintedMs: wallClock.messagesPaintedMs,
+        budget: INBOX_TOGGLE_FLOOR_BUDGET,
       })
       attemptInboxFloors.push(inboxFloor)
       return inboxFloor

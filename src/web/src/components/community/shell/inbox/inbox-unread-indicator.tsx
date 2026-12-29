@@ -131,6 +131,14 @@ export function InboxIdentityBadge({
   )
 }
 
+const REAR_PREVIEW_SILHOUETTES = [
+  { avatarTone: "warm", nameWidth: "34%", lines: ["94%", "78%"] },
+  { avatarTone: "cool", nameWidth: "28%", lines: ["90%", "96%", "66%"] },
+  { avatarTone: "sage", nameWidth: "38%", lines: ["92%", "82%"] },
+  { avatarTone: "warm", nameWidth: "30%", lines: ["88%", "72%"] },
+  { avatarTone: "cool", nameWidth: "36%", lines: ["94%", "60%"] },
+] as const
+
 export function InboxDeckCardScrollPreview({
   isActive,
   isPreviewOnly,
@@ -152,8 +160,22 @@ export function InboxDeckCardScrollPreview({
         data-slot="inbox-card-preview"
         data-preview-frosted="true"
         aria-hidden="true"
-        className={cn("min-h-0 flex-1 overflow-hidden", popoverStyles.deckCardFrostedBody)}
-      />
+        className={cn("min-h-0 flex-1 overflow-hidden px-3.5 pt-2.5", popoverStyles.deckCardFrostedBody)}
+      >
+        <div className={popoverStyles.rearSilhouetteList}>
+          {REAR_PREVIEW_SILHOUETTES.map((row, index) => (
+            <div key={index} className={popoverStyles.rearSilhouetteRow} data-row-index={index}>
+              <span className={popoverStyles.rearSilhouetteAvatar} data-tone={row.avatarTone} />
+              <span className={popoverStyles.rearSilhouetteText}>
+                <span className={popoverStyles.rearSilhouetteAuthor} style={{ width: row.nameWidth }} />
+                {row.lines.map((width, lineIndex) => (
+                  <span key={lineIndex} className={popoverStyles.rearSilhouetteLine} style={{ width }} />
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
     )
   }
   return (

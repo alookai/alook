@@ -201,6 +201,38 @@ test('catches non-composited CSS transition and transition-property declarations
   )
 })
 
+test('catches masked backdrop-filter blur across same-rule and @media rules, allows gradients', () => {
+  const css = `
+.same-rule-cliff {
+  backdrop-filter: blur(18px) saturate(92%);
+  mask-image: radial-gradient(50% 48% at 50% 50%, black 48%, transparent 100%);
+}
+.split-cliff {
+  -webkit-backdrop-filter: blur(12px);
+}
+@media (min-width: 640px) {
+  .split-cliff {
+    -webkit-mask-image: radial-gradient(49% 48% at 49% 50%, black 46%, transparent 100%);
+  }
+}
+.safe-gradient {
+  background: radial-gradient(49% 48% at 50% 50%, rgb(4 4 6 / 0.9) 0%, transparent 100%);
+}
+.safe-unmasked-blur {
+  backdrop-filter: blur(8px);
+  mask-image: none;
+}
+`
+  const res = analyzeCssContent('ui/components/popover.module.css', css)
+  assert.deepEqual(
+    res.hazards.map(h => [h.ruleId, h.selector, h.line]),
+    [
+      ['css-masked-backdrop-blur', '.same-rule-cliff', 3],
+      ['css-masked-backdrop-blur', '.split-cliff', 7],
+    ],
+  )
+})
+
 test('enforces shrinking multiset legacyNonCompositedTransitions allowlist and rejects stale or extra entries in analyzeCssTree', () => {
   const files = {
     'ui/a.css': `

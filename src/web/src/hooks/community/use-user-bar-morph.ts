@@ -10,7 +10,7 @@ const INBOX_OPEN_DURATION_MS = 280
 const OPEN_OPACITY_DURATION_MS = 140
 const SWITCH_DURATION_MS = 260
 const REDUCED_FADE_MS = 150
-const MAX_POSITIONER_WAIT_FRAMES = 2
+const MAX_POSITIONER_WAIT_FRAMES = 1
 
 type TrackedMorph = {
   animations: Animation[]
@@ -19,9 +19,8 @@ type TrackedMorph = {
 
 function isPositionerHidden(element: HTMLElement): boolean {
   const positioner = element.closest<HTMLElement>('[data-slot="popover-positioner"]')
-  if (!positioner || typeof getComputedStyle !== "function") return false
-  const opacity = getComputedStyle(positioner).opacity
-  return opacity === "0"
+  if (!positioner) return false
+  return positioner.style.opacity === "0"
 }
 
 function resolveInboxTransformOrigin(
@@ -68,8 +67,14 @@ export function useUserBarMorph({
   const activeMorphRef = useRef<TrackedMorph | null>(null)
   const resizeObserverRef = useRef<ResizeObserver | null>(null)
   const pendingWaitRafRef = useRef<number | null>(null)
+  const pendingWaitTokenRef = useRef(0)
+  const pendingWaitTargetRef = useRef<HTMLDivElement | null>(null)
+  const pendingWaitModeRef = useRef<string | null>(null)
 
   const clearWaitRaf = useCallback(() => {
+    pendingWaitTokenRef.current += 1
+    pendingWaitTargetRef.current = null
+    pendingWaitModeRef.current = null
     if (pendingWaitRafRef.current !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(pendingWaitRafRef.current)
     }
@@ -102,8 +107,8 @@ export function useUserBarMorph({
   }, [detachResizeObserver])
 
   const triggerMorph = useCallback((target: HTMLDivElement | null) => {
-    clearWaitRaf()
     if (!openRef.current) {
+      clearWaitRaf()
       stopActiveMorph()
       animatedOpenRef.current = false
       prevRectRef.current = null
@@ -112,6 +117,13 @@ export function useUserBarMorph({
     if (!target || typeof target.animate !== "function") return
 
     const currentMode = modeKeyRef.current
+    if (animatedOpenRef.current && prevModeRef.current === currentMode) {
+      return
+    }
+    if (pendingWaitTargetRef.current === target && pendingWaitModeRef.current === currentMode) {
+      return
+    }
+    clearWaitRaf()
     const startMorph = () => {
       if (!openRef.current || cardRef.current !== target) return
       const panelRect = captureFlightRect(target)
@@ -245,19 +257,30 @@ export function useUserBarMorph({
       transformAnim.addEventListener?.("cancel", onDone, { once: true })
     }
 
-    if (!animatedOpenRef.current && typeof requestAnimationFrame === "function" && isPositionerHidden(target)) {
+    if (!animatedOpenRef.current && isPositionerHidden(target)) {
+      const waitToken = ++pendingWaitTokenRef.current
+      pendingWaitTargetRef.current = target
+      pendingWaitModeRef.current = currentMode
       let remaining = MAX_POSITIONER_WAIT_FRAMES
-      const waitForPositioner = () => {
+      const step = () => {
         pendingWaitRafRef.current = null
-        if (!openRef.current || cardRef.current !== target) return
-        if (remaining > 0 && isPositionerHidden(target)) {
+        if (pendingWaitTokenRef.current !== waitToken || !openRef.current || cardRef.current !== target) return
+        if (remaining > 0 && isPositionerHidden(target) && typeof requestAnimationFrame === "function") {
           remaining -= 1
-          pendingWaitRafRef.current = requestAnimationFrame(waitForPositioner)
+          pendingWaitRafRef.current = requestAnimationFrame(step)
           return
         }
+        pendingWaitTargetRef.current = null
+        pendingWaitModeRef.current = null
         startMorph()
       }
-      pendingWaitRafRef.current = requestAnimationFrame(waitForPositioner)
+      if (typeof queueMicrotask === "function") {
+        queueMicrotask(step)
+      } else if (typeof requestAnimationFrame === "function") {
+        pendingWaitRafRef.current = requestAnimationFrame(step)
+      } else {
+        step()
+      }
     } else {
       startMorph()
     }

@@ -5,6 +5,7 @@ import { FORUM_ARCHIVE_TAG, messagePreview, messagePreviewText } from "@alook/sh
 import { useInboxMessagesOpenTelemetry } from "@/lib/community/inbox/inbox-open-telemetry"
 import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
+import { useInboxProgressiveTail } from "@/hooks/community/use-inbox-progressive-tail"
 import { createRememberedFoldStore, useRememberedFoldGroups } from "@/hooks/community/use-remembered-fold-groups"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/channels/forum-feed-window"
@@ -147,6 +148,11 @@ export function InboxUnreadMessages({
   const effectiveAvatarSize = continuation ? 0 : 32
   const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
+  const { visibleCount, hasHiddenEarlier } = useInboxProgressiveTail(channelId, flattened.length, messagesContainerRef)
+  const visibleFlattened = useMemo(
+    () => (hasHiddenEarlier ? flattened.slice(flattened.length - visibleCount) : flattened),
+    [flattened, hasHiddenEarlier, visibleCount],
+  )
   useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
   useInboxMessagesOpenTelemetry({
     accessAllowed: query.accessAllowed,
@@ -226,7 +232,7 @@ export function InboxUnreadMessages({
         </Button>
       </div>
     )}
-    {query.hasEarlierUnread && (
+    {query.hasEarlierUnread && !hasHiddenEarlier && (
       <div
         data-slot="inbox-earlier-unread-banner"
         className="cursor-pointer rounded-lg bg-muted/60 px-2.5 py-1.5 text-center text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
@@ -234,10 +240,10 @@ export function InboxUnreadMessages({
         Open this chat for earlier unread messages
       </div>
     )}
-    {flattened.length > 0 && (
+    {visibleFlattened.length > 0 && (
         <MessageOverlayHostProvider>
           <div ref={messagesContainerRef} data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
-            {flattened.map((item, index) => {
+            {visibleFlattened.map((item, index) => {
               if (item.kind === "message_chain_fold") {
                 return (
                   <div

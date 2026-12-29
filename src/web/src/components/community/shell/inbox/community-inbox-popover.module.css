@@ -72,44 +72,85 @@
 }
 
 .cardHalo {
+  --card-halo-tint: color-mix(in oklab, var(--background) 84%, rgb(198 182 154));
   position: absolute;
-  inset: -34px -34px -26px -34px;
+  inset: -44px -40px -32px -40px;
   z-index: -1;
   pointer-events: none;
-  transform: translateZ(0);
-  will-change: opacity;
-  background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
-  backdrop-filter: blur(12px) saturate(92%);
-  mask-image: radial-gradient(
-    50% 48% at 50% 50%,
-    black 48%,
-    rgb(0 0 0 / 0.52) 70%,
-    rgb(0 0 0 / 0.14) 87%,
-    transparent 100%
-  );
+  background:
+    radial-gradient(
+      42% 40% at 48% 50%,
+      rgb(46 34 20 / 0.06) 0%,
+      rgb(46 34 20 / 0.025) 56%,
+      transparent 86%
+    ),
+    radial-gradient(
+      49% 48% at 50% 51%,
+      color-mix(in oklab, var(--card-halo-tint) 86%, transparent) 0%,
+      color-mix(in oklab, var(--card-halo-tint) 82%, transparent) 52%,
+      color-mix(in oklab, var(--card-halo-tint) 58%, transparent) 66%,
+      color-mix(in oklab, var(--card-halo-tint) 30%, transparent) 78%,
+      color-mix(in oklab, var(--card-halo-tint) 10%, transparent) 89%,
+      color-mix(in oklab, var(--card-halo-tint) 2%, transparent) 95%,
+      transparent 100%
+    );
 }
 
 :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo {
-  animation: alook-fade-in 140ms ease-out 140ms backwards;
+  animation: alook-fade-in 160ms ease-out 40ms backwards;
 }
 
 @media (min-width: 640px) {
   .cardHalo {
-    inset: -38px -42px -28px -46px;
-    backdrop-filter: blur(18px) saturate(92%);
-    mask-image: radial-gradient(
-      49% 48% at 49% 50%,
-      black 46%,
-      rgb(0 0 0 / 0.5) 68%,
-      rgb(0 0 0 / 0.14) 86%,
-      transparent 100%
-    );
+    inset: -64px -76px -44px -64px;
+    background:
+      radial-gradient(
+        42% 40% at 47% 50%,
+        rgb(46 34 20 / 0.065) 0%,
+        rgb(46 34 20 / 0.028) 58%,
+        transparent 86%
+      ),
+      radial-gradient(
+        49% 48% at 49% 51%,
+        color-mix(in oklab, var(--card-halo-tint) 86%, transparent) 0%,
+        color-mix(in oklab, var(--card-halo-tint) 82%, transparent) 52%,
+        color-mix(in oklab, var(--card-halo-tint) 58%, transparent) 66%,
+        color-mix(in oklab, var(--card-halo-tint) 30%, transparent) 78%,
+        color-mix(in oklab, var(--card-halo-tint) 10%, transparent) 89%,
+        color-mix(in oklab, var(--card-halo-tint) 2%, transparent) 95%,
+        transparent 100%
+      );
   }
 }
 
 :global(.dark) .cardHalo,
 :global([data-theme-mode="dark"]) .cardHalo {
-  background: rgb(0 0 0 / 0.52);
+  background: radial-gradient(
+    49% 48% at 50% 51%,
+    rgb(4 4 6 / 0.9) 0%,
+    rgb(4 4 6 / 0.86) 52%,
+    rgb(4 4 6 / 0.66) 66%,
+    rgb(4 4 6 / 0.36) 78%,
+    rgb(4 4 6 / 0.13) 89%,
+    rgb(4 4 6 / 0.03) 95%,
+    transparent 100%
+  );
+}
+
+@media (min-width: 640px) {
+  :global(.dark) .cardHalo,
+  :global([data-theme-mode="dark"]) .cardHalo {
+    background: radial-gradient(
+      49% 48% at 49% 51%,
+      rgb(4 4 6 / 0.92) 0%,
+      rgb(4 4 6 / 0.88) 52%,
+      rgb(4 4 6 / 0.68) 66%,
+      rgb(4 4 6 / 0.38) 78%,
+      rgb(4 4 6 / 0.14) 89%,
+      rgb(4 4 6 / 0.03) 95%,
+      transparent 100%
+    );
+  }
 }
 
 .mobileInboxSlot {
@@ -850,7 +891,6 @@
   pointer-events: none;
   opacity: 0;
   transform: translate3d(-44%, 0, 0);
-  will-change: transform, opacity;
   background-image: linear-gradient(
     108deg,
     transparent 24%,
@@ -897,11 +937,13 @@
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  will-change: transform, opacity;
   opacity: clamp(0, min(var(--deck-next-p) * 2.4, (1 - var(--deck-next-p)) * 2.4), 0.92);
   transform: translate3d(calc(-42% + var(--deck-next-p) * 90%), 0, 0);
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  will-change: transform, opacity;
   opacity: clamp(0, min(var(--deck-prev-p) * 2.4, (1 - var(--deck-prev-p)) * 2.4), 0.92);
   transform: translate3d(calc(42% - var(--deck-prev-p) * 90%), 0, 0);
 }
@@ -936,16 +978,19 @@
 
 .deckViewport[data-deck-commit="next"]:not([data-deck-commit-source="drag"])
   .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  will-change: transform, opacity;
   animation: deckCardSheenNext 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .deckViewport[data-deck-commit="prev"]:not([data-deck-commit-source="drag"])
   .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  will-change: transform, opacity;
   animation: deckCardSheenPrev 290ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .deckViewport[data-deck-phase="settling"][data-deck-commit="next"][data-deck-commit-source="drag"]
   .deckSlot[data-deck-slot="1"] .deckCardRear::after {
+  will-change: transform, opacity;
   opacity: 0;
   transform: translate3d(48%, 0, 0);
   transition:
@@ -955,6 +1000,7 @@
 
 .deckViewport[data-deck-phase="settling"][data-deck-commit="prev"][data-deck-commit-source="drag"]
   .deckSlot[data-deck-slot="-1"] .deckCardRear::after {
+  will-change: transform, opacity;
   opacity: 0;
   transform: translate3d(-48%, 0, 0);
   transition:
@@ -962,9 +1008,117 @@
     opacity 220ms ease-out;
 }
 
-/* Seamless matte body placeholder (continuous with parent .deckCardRear surface, 0 divider seams) */
+/* Matte rear body with pure-CSS soft message silhouettes (0 blur, 0 animation, 0 dividers) */
 .deckCardFrostedBody {
   pointer-events: none;
+  --rear-ink: rgb(72 60 44 / 0.16);
+  --rear-ink-soft: rgb(72 60 44 / 0.11);
+  --rear-avatar-warm: rgb(198 134 86 / 0.34);
+  --rear-avatar-cool: rgb(88 128 182 / 0.32);
+  --rear-avatar-sage: rgb(92 152 124 / 0.32);
+}
+
+:global(.dark) .deckCardFrostedBody,
+:global([data-theme-mode="dark"]) .deckCardFrostedBody {
+  --rear-ink: rgb(235 230 222 / 0.16);
+  --rear-ink-soft: rgb(235 230 222 / 0.1);
+  --rear-avatar-warm: rgb(224 148 102 / 0.32);
+  --rear-avatar-cool: rgb(118 156 232 / 0.32);
+  --rear-avatar-sage: rgb(104 188 150 / 0.3);
+}
+
+.rearSilhouetteList {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.rearSilhouetteRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.rearSilhouetteRow[data-row-index="0"] {
+  opacity: 0.94;
+}
+
+.rearSilhouetteRow[data-row-index="1"] {
+  opacity: 0.8;
+}
+
+.rearSilhouetteRow[data-row-index="2"] {
+  opacity: 0.64;
+}
+
+.rearSilhouetteRow[data-row-index="3"] {
+  opacity: 0.44;
+}
+
+.rearSilhouetteRow[data-row-index="4"] {
+  opacity: 0.24;
+}
+
+.rearSilhouetteAvatar {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    var(--rear-avatar-tone, var(--rear-avatar-warm)) 0%,
+    var(--rear-avatar-tone, var(--rear-avatar-warm)) 44%,
+    color-mix(in oklab, var(--rear-avatar-tone, var(--rear-avatar-warm)) 42%, transparent) 72%,
+    transparent 100%
+  );
+}
+
+.rearSilhouetteAvatar[data-tone="warm"] {
+  --rear-avatar-tone: var(--rear-avatar-warm);
+}
+
+.rearSilhouetteAvatar[data-tone="cool"] {
+  --rear-avatar-tone: var(--rear-avatar-cool);
+}
+
+.rearSilhouetteAvatar[data-tone="sage"] {
+  --rear-avatar-tone: var(--rear-avatar-sage);
+}
+
+.rearSilhouetteText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 1px;
+}
+
+.rearSilhouetteAuthor {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--rear-ink) 34%,
+    var(--rear-ink) 66%,
+    transparent 100%
+  );
+}
+
+.rearSilhouetteLine {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--rear-ink-soft) 32%,
+    var(--rear-ink-soft) 68%,
+    transparent 100%
+  );
 }
 
 .deckCardRearFooter {

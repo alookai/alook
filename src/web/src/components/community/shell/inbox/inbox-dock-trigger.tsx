@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useId, type Ref } from "react"
+import { memo, useCallback, useId, useRef, type MouseEvent, type PointerEvent, type Ref } from "react"
 import { Inbox } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { NumberTicker } from "@/components/ui/number-ticker"
@@ -59,7 +59,56 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
   onOpenChange?: (open: boolean) => void
 }) {
   const descriptionId = useId()
+  const suppressNextClickRef = useRef(false)
+  const clearPointerListenersRef = useRef<(() => void) | null>(null)
   const mobile = breakpoint === "mobile"
+  const toggleInbox = useCallback(() => {
+    onRequestFocus?.()
+    onOpenChange?.(!open && !opening)
+  }, [onOpenChange, onRequestFocus, open, opening])
+  const handlePointerDown = useCallback((event: PointerEvent<HTMLButtonElement>) => {
+    onPrefetch?.()
+    if (
+      mobile
+      || event.button !== 0
+      || event.pointerType === "touch"
+      || event.metaKey
+      || event.ctrlKey
+      || event.altKey
+      || event.shiftKey
+    ) {
+      return
+    }
+    suppressNextClickRef.current = true
+    clearPointerListenersRef.current?.()
+    if (typeof window !== "undefined") {
+      const cleanup = () => {
+        window.removeEventListener("pointerup", onRelease)
+        window.removeEventListener("pointercancel", onRelease)
+        if (clearPointerListenersRef.current === cleanup) {
+          clearPointerListenersRef.current = null
+        }
+      }
+      const onRelease = () => {
+        cleanup()
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false
+        }, 0)
+      }
+      clearPointerListenersRef.current = cleanup
+      window.addEventListener("pointerup", onRelease)
+      window.addEventListener("pointercancel", onRelease)
+    }
+    toggleInbox()
+  }, [mobile, onPrefetch, toggleInbox])
+  const handleClick = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    clearPointerListenersRef.current?.()
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false
+      if (event.detail > 0 || event.isTrusted === false) return
+    }
+    toggleInbox()
+  }, [toggleInbox])
   const effectiveUnreadCount = Math.max(0, unreadCount ?? (hasUnread ? 1 : 0))
   const effectivePartial = unreadCountPartial || (unreadCount === undefined && hasUnread)
   const effectiveTodoCount = Math.max(0, todoCount)
@@ -105,13 +154,10 @@ export const InboxDockTrigger = memo(function InboxDockTrigger({
       aria-expanded={open}
       aria-pressed={mobile ? open : undefined}
       onPointerEnter={onPrefetch}
-      onPointerDown={onPrefetch}
+      onPointerDown={handlePointerDown}
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
-      onClick={() => {
-        onRequestFocus?.()
-        onOpenChange?.(!open && !opening)
-      }}
+      onClick={handleClick}
       className={cn(
         styles.trigger,
         "w-auto gap-0 rounded-full border-0 bg-transparent p-0 hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:hover:bg-transparent",

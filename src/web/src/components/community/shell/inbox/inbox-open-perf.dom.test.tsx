@@ -572,7 +572,7 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     immediate.unmount()
   })
 
-  it("runs useUserBarMorph without extra re-render and preserves prevRect across same-commit mode remount", () => {
+  it("runs useUserBarMorph with 0 extra re-renders and keeps prevRect on same-commit mode remount", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
       media: "",
@@ -694,15 +694,14 @@ describe("Inbox open perf & rear card lazy-mount contracts", () => {
     const firstSwitchKeyframe = animateSpy.mock.calls[0]?.[0]?.[0] as { transform?: string } | undefined
     expect(firstSwitchKeyframe?.transform).toContain("scale(1.2500, 1.6667)")
 
-    // 3. Hidden positioner waits on rAF and cancels cleanly on early close
+    // 3. Hidden positioner checks inline opacity via microtask, falls back to rAF, and cancels cleanly on early close
     view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
     view.rerender(<MorphHarness open={true} mountPortal={true} positionerOpacity="0" />)
+    await Promise.resolve()
     expect(rafQueue.length).toBeGreaterThan(0)
     const pendingId = rafQueue[0]!.id
-    rafQueue.shift()?.cb(16)
-    expect(rafQueue.length).toBeGreaterThan(0)
     view.rerender(<MorphHarness open={false} mountPortal={false} positionerOpacity="0" />)
-    expect(cancelRafSpy).toHaveBeenCalledWith(expect.any(Number))
+    expect(cancelRafSpy).toHaveBeenCalledWith(pendingId)
     expect(pendingId).toBeGreaterThan(0)
     view.unmount()
   })

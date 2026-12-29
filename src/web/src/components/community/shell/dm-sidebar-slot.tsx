@@ -2,7 +2,7 @@
 
 import { createPreloadableLazy } from "@/lib/preloadable-lazy"
 import { ViewRecovery } from "@/lib/view-recovery"
-import { Activity, useState } from "react"
+import { Activity, memo, useState } from "react"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar-skeleton"
 import { CommunityChunkErrorBoundary } from "./community-chunk-error-boundary"
@@ -14,7 +14,11 @@ const MeSidebar = createPreloadableLazy(
   { view: ViewRecovery, compact: true },
 ).Component
 
-export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
+export const DmSidebarSlot = memo(function DmSidebarSlot({
+  visible = true,
+  href,
+  routeCommitted = true,
+}: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
   const { frame } = useCommunityRouteFrame()
   const target = normalizeCommunityHref(href ?? frame.href)
   const inMe = target.scope.kind === "me"
@@ -32,4 +36,4 @@ export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: {
       </CommunityChunkErrorBoundary>
     </Activity>
   )
-}
+})

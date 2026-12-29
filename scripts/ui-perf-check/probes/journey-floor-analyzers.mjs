@@ -259,6 +259,8 @@ export function analyzeInboxToggleFloor({
   skeletonCount = 0,
   attentionRequests = [],
   messageRequests = [],
+  firstVisibleMotionMs = null,
+  messagesPaintedMs = null,
   budget = INBOX_TOGGLE_FLOOR_BUDGET,
 }) {
   const hazards = []
@@ -302,12 +304,58 @@ export function analyzeInboxToggleFloor({
       reason: `Cached Inbox reopen "${scenario}" triggered ${messageRequests.length} /messages waterfall request(s) (budget: 0): ${messageRequests.join(', ')}.`,
     })
   }
+  const roundedMotionMs = firstVisibleMotionMs != null && Number.isFinite(Number(firstVisibleMotionMs))
+    ? Math.round(Number(firstVisibleMotionMs) * 100) / 100
+    : null
+  const roundedMessagesMs = messagesPaintedMs != null && Number.isFinite(Number(messagesPaintedMs))
+    ? Math.round(Number(messagesPaintedMs) * 100) / 100
+    : null
+  if (
+    roundedMotionMs !== null
+    && Number.isFinite(budget.maxFirstVisibleMotionMs)
+    && roundedMotionMs > budget.maxFirstVisibleMotionMs
+  ) {
+    hazards.push({
+      ruleId: 'runtime-inbox-first-visible-motion-budget',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      firstVisibleMotionMs: roundedMotionMs,
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs,
+      reason:
+        `Inbox open "${scenario}" took ${roundedMotionMs}ms from pointerdown to first visible card motion ` +
+        `(budget: <= ${budget.maxFirstVisibleMotionMs}ms).`,
+    })
+  }
+  if (
+    roundedMessagesMs !== null
+    && Number.isFinite(budget.maxMessagesPaintedMs)
+    && roundedMessagesMs > budget.maxMessagesPaintedMs
+  ) {
+    hazards.push({
+      ruleId: 'runtime-inbox-messages-painted-budget',
+      category: 'inbox-floor',
+      severity: 'error',
+      scenario,
+      messagesPaintedMs: roundedMessagesMs,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs,
+      reason:
+        `Inbox open "${scenario}" took ${roundedMessagesMs}ms from pointerdown to first messages paint ` +
+        `(budget: <= ${budget.maxMessagesPaintedMs}ms).`,
+    })
+  }
   return {
     scenario,
     loadErrorCount,
     skeletonCount,
     attentionRequests,
     messageRequests,
+    firstVisibleMotionMs: roundedMotionMs,
+    messagesPaintedMs: roundedMessagesMs,
+    budget: {
+      maxFirstVisibleMotionMs: budget.maxFirstVisibleMotionMs ?? null,
+      maxMessagesPaintedMs: budget.maxMessagesPaintedMs ?? null,
+    },
     hazards,
   }
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { overlayLoad } from "@/lib/overlay-load"
-import { useCallback, useId, useState, type ReactNode } from "react"
+import { memo, useCallback, useId, useState, type ReactNode } from "react"
 import { isDesktop, isTauri } from "@alook/shared/mode"
 import { toast } from "sonner"
 import { discoverDocumentUpdate } from "@/lib/business-schema-lifecycle"
@@ -75,19 +75,52 @@ function LazyDesktopOnboardingGate({
 
 type ProfileController = ReturnType<typeof useShellProfileController>
 
-export function ShellFrameOverlays({
-  controller,
-  breakpoint,
-  extraDialogs,
-  suppressProfileCard = false,
-  serverThemeScope = null,
-}: {
+type ShellFrameOverlaysProps = {
   controller: ProfileController
   breakpoint: Breakpoint
   extraDialogs?: ReactNode
   suppressProfileCard?: boolean
   serverThemeScope?: ResolvedThemeScope | null
-}) {
+}
+
+function areOverlaysPropsEqual(prev: ShellFrameOverlaysProps, next: ShellFrameOverlaysProps): boolean {
+  if (
+    prev.breakpoint !== next.breakpoint
+    || prev.extraDialogs !== next.extraDialogs
+    || prev.suppressProfileCard !== next.suppressProfileCard
+    || prev.serverThemeScope !== next.serverThemeScope
+  ) {
+    return false
+  }
+  const a = prev.controller
+  const b = next.controller
+  if (a === b) return true
+  return (
+    a.currentUser === b.currentUser
+    && a.profile === b.profile
+    && a.preview === b.preview
+    && a.attachmentPreview === b.attachmentPreview
+    && a.forwardedPreview === b.forwardedPreview
+    && a.activePage === b.activePage
+    && a.editingProfile === b.editingProfile
+    && a.pendingAvatarCrop?.src === b.pendingAvatarCrop?.src
+    && a.userSettingsDiscardDialog?.open === b.userSettingsDiscardDialog?.open
+    && a.userSettingsProps.initialTab === b.userSettingsProps.initialTab
+    && a.canMessage === b.canMessage
+    && a.friendAction?.status === b.friendAction?.status
+    && a.friendAction?.pending === b.friendAction?.pending
+    && a.profileHiddenScope === b.profileHiddenScope
+    && a.profileMaskedStatus === b.profileMaskedStatus
+  )
+}
+
+export const ShellFrameOverlays = memo(function ShellFrameOverlays({
+  controller,
+  breakpoint,
+  extraDialogs,
+  suppressProfileCard = false,
+  serverThemeScope = null,
+}: ShellFrameOverlaysProps) {
   const settingsTitleId = useId()
   const { profile, currentUser } = controller
   const pendingAvatarCrop = controller.pendingAvatarCrop
@@ -241,4 +274,4 @@ export function ShellFrameOverlays({
       />
     </>
   )
-}
+}, areOverlaysPropsEqual)

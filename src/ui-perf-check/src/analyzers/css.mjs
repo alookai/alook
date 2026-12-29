@@ -642,6 +642,8 @@ export function analyzeCssContent(filePath, content, options = {}) {
       : buildAllowlistBudget(options.legacyNonCompositedTransitions)
   const hazards = []
   const hasSelectors = []
+  const selectorBackdropBlur = new Map()
+  const selectorMaskImage = new Map()
 
   for (const kf of parsed.keyframes) {
     if (legacyKeyframes.has(`${filePath}::${kf.name}`)) continue
@@ -722,7 +724,21 @@ export function analyzeCssContent(filePath, content, options = {}) {
 
     if (!inReducedMotion) {
       const ruleSelector = rule.selectors.map(s => s.selector).join(', ')
+      let ruleBlurDecl = null
+      let ruleMaskDecl = null
       for (const decl of rule.declarations) {
+        if (
+          (decl.property === 'backdrop-filter' || decl.property === '-webkit-backdrop-filter')
+          && /\bblur\(/i.test(decl.value)
+        ) {
+          ruleBlurDecl = decl
+        }
+        if (
+          (decl.property === 'mask-image' || decl.property === '-webkit-mask-image' || decl.property === 'mask')
+          && !/^(?:none|initial|unset|inherit|revert|revert-layer)(?:\s*!important)?$/i.test(decl.value.trim())
+        ) {
+          ruleMaskDecl = decl
+        }
         if (decl.property === 'transition' || decl.property === 'transition-property') {
           const props = extractTransitionProperties(decl.property, decl.value)
           const offendingAll = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))
@@ -762,7 +778,34 @@ export function analyzeCssContent(filePath, content, options = {}) {
           }
         }
       }
+      if (ruleBlurDecl || ruleMaskDecl) {
+        for (const sel of rule.selectors) {
+          if (ruleBlurDecl && !selectorBackdropBlur.has(sel.selector)) {
+            selectorBackdropBlur.set(sel.selector, ruleBlurDecl)
+          }
+          if (ruleMaskDecl && !selectorMaskImage.has(sel.selector)) {
+            selectorMaskImage.set(sel.selector, ruleMaskDecl)
+          }
+        }
+      }
     }
+  }
+
+  for (const [selector, blurDecl] of selectorBackdropBlur.entries()) {
+    const maskDecl = selectorMaskImage.get(selector)
+    if (!maskDecl) continue
+    hazards.push({
+      ruleId: 'css-masked-backdrop-blur',
+      category: 'compositor-pipeline',
+      severity: 'error',
+      file: filePath,
+      line: Math.min(blurDecl.line, maskDecl.line),
+      selector,
+      declaration: `${blurDecl.property}: ${blurDecl.value}; ${maskDecl.property}: ${maskDecl.value}`,
+      reason:
+        'Combining backdrop-filter: blur(...) with mask-image triggers offscreen masked backdrop '
+        + 'rasterization on WebKit/Retina compositors; use a pure radial-gradient veil instead.',
+    })
   }
 
   return {

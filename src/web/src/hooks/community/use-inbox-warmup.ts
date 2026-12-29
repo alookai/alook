@@ -14,7 +14,7 @@ import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 
-const INBOX_IDLE_WARMUP_DELAY_MS = 4_000
+const INBOX_IDLE_WARMUP_DELAY_MS = 1_000
 const INBOX_IDLE_WARMUP_TIMEOUT_MS = 1_500
 
 type InboxWarmupTarget = { channelId: string; throughSeq: number; serverId?: string }

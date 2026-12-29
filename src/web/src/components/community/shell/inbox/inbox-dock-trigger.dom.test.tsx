@@ -275,4 +275,58 @@ describe("selectInboxPinnedDms", () => {
     fireEvent.focus(trigger)
     expect(onPrefetch).toHaveBeenCalledTimes(4)
   })
+
+  it("opens on desktop primary pointerDown without click double-toggle, preserving keyboard/mobile", async () => {
+    const onOpenChange = vi.fn()
+    const onRequestFocus = vi.fn()
+    const view = render(
+      <InboxDockTrigger
+        breakpoint="desktop"
+        hasUnread
+        unreadCount={3}
+        onRequestFocus={onRequestFocus}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    const trigger = view.getByTestId(tid.inboxTrigger)
+
+    // Primary mouse pointerdown opens immediately; trailing click is suppressed (no double-toggle)
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(onRequestFocus).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(trigger, { detail: 1 })
+    expect(onOpenChange).toHaveBeenCalledTimes(1)
+
+    // Keyboard activation (click with detail: 0 without prior pointerDown) works cleanly
+    fireEvent.click(trigger, { detail: 0 })
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+    // Secondary button, modifier key, and touch pointerDown do not toggle early
+    fireEvent.pointerDown(trigger, { button: 2, pointerType: "mouse" })
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse", ctrlKey: true })
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "touch" })
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+
+    // Drag-away pointerup clears suppression cleanly on the next tick so subsequent clicks work
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+    expect(onOpenChange).toHaveBeenCalledTimes(3)
+    fireEvent.pointerUp(window)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // Mobile breakpoint defers to click rather than pointerDown
+    view.rerender(
+      <InboxDockTrigger
+        breakpoint="mobile"
+        hasUnread
+        unreadCount={3}
+        onOpenChange={onOpenChange}
+      />,
+    )
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" })
+    expect(onOpenChange).toHaveBeenCalledTimes(3)
+    fireEvent.click(trigger)
+    expect(onOpenChange).toHaveBeenCalledTimes(4)
+  })
 })

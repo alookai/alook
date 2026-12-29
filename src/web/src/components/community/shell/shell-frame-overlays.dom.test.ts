@@ -415,4 +415,33 @@ describe("ShellFrameOverlays", () => {
     expect(hostProps.get("dialog-root")?.modal).toBe(true)
     view.unmount()
   })
+
+  it("skips re-rendering when controller object identity churns with unchanged overlay fields", () => {
+    const view = render(createElement(ShellFrameOverlays, {
+      controller: { ...controller },
+      breakpoint: "desktop",
+    }))
+    hostProps.delete("dialog-root")
+    // Fresh controller wrapper with identical overlay state bails out cleanly.
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: { ...controller },
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.has("dialog-root")).toBe(false)
+
+    // Same controller reference also bails out.
+    const sameRef = { ...controller, editingProfile: false }
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: sameRef,
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.get("dialog-root")?.open).toBe(false)
+    hostProps.delete("dialog-root")
+    view.rerender(createElement(ShellFrameOverlays, {
+      controller: sameRef,
+      breakpoint: "desktop",
+    }))
+    expect(hostProps.has("dialog-root")).toBe(false)
+    view.unmount()
+  })
 })
