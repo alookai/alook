@@ -32,10 +32,10 @@ export function formatDateLabel(iso: string): string {
   return DATE_FMT.format(d)
 }
 
-export function formatRelativeTime(iso: string): string {
+export function formatRelativeTime(iso: string, nowMs = Date.now()): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const diffMs = Date.now() - d.getTime()
+  const diffMs = nowMs - d.getTime()
   const mins = Math.floor(diffMs / 60_000)
   if (mins < 1) return "now"
   if (mins < 60) return `${mins}m\u00A0ago`

@@ -1225,4 +1225,21 @@ describe("WsControlChannel — logging", () => {
     expect(sentCallback).toHaveBeenCalledWith({ agentId: "bot-ok", state: "running" });
     ch.close();
   });
+
+  it("sends local_triggers_result frames via reportLocalTriggersResult", () => {
+    const { ch, ws } = openChannel();
+    ch.reportLocalTriggersResult({
+      type: "local_triggers_result",
+      botId: "bot-1",
+      requestId: "lt_req_1",
+      result: { status: "complete", triggers: [] },
+    });
+    expect(ws.frames().at(-1)).toEqual({
+      type: "local_triggers_result",
+      botId: "bot-1",
+      requestId: "lt_req_1",
+      result: { status: "complete", triggers: [] },
+    });
+    ch.close();
+  });
 });

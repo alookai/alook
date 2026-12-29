@@ -5,6 +5,7 @@ import {
   type EmailApproveSendResultFrame,
   type EmailConnectResultFrame,
   type HostMachineTelemetry,
+  type LocalTriggerResultFrame,
   type PiiResultFrame,
 } from "@alook/shared";
 import { clampTimeoutMs } from "../util/security.js";
@@ -129,6 +130,7 @@ export type AgentCommandAckError = { code: string; message: string };
 type OutboundFrame =
   | EmailConnectResultFrame
   | EmailApproveSendResultFrame
+  | LocalTriggerResultFrame
   | MachineAccountsResultFrame
   | ({ type: "ready" } & HostReady)
   | { type: "agent_session"; agentId: AgentId; sessionId: string; launchId: string }
@@ -468,6 +470,8 @@ export class WsControlChannel implements HostControlChannel {
   }
 
   reportPiiResult(frame: PiiResultFrame): void { this.sendFrame(frame); }
+
+  reportLocalTriggersResult(frame: LocalTriggerResultFrame): void { this.sendFrame(frame); }
 
   reportAccountsResult(frame: MachineAccountsResultFrame): void { this.sendFrame(frame); }
 

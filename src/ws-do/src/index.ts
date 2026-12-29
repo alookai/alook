@@ -1,5 +1,6 @@
 import { guardInternalWorkerHttpRequest } from "@alook/shared"
 import { handleMachinePii } from "./routes/community-machine-pii"
+import { handleMachineLocalTriggers } from "./routes/community-machine-local-triggers"
 import { handleMachineAccounts } from "./routes/community-machine-accounts"
 import { handleMachineIm } from "./routes/community-machine-im"
 import { handleMachineModels } from "./routes/community-machine-models"
@@ -112,6 +113,8 @@ export default {
     response = await handleBatchPresence(context)
     if (response) return response
     response = await handleMachinePii(context)
+    if (response) return response
+    response = await handleMachineLocalTriggers(context)
     if (response) return response
     response = await handleMachineAccounts(context)
     if (response) return response

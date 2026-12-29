@@ -7,6 +7,7 @@ import {
 import {
   EMAIL_CONNECTOR_CAPABILITY,
   IM_CONNECTOR_CAPABILITY,
+  LOCAL_TRIGGERS_CAPABILITY,
   MACHINE_ACCOUNTS_CAPABILITY,
   MACHINE_ACCOUNTS_REACTIVE_CAPABILITY,
   PII_CAPABILITY,
@@ -253,6 +254,7 @@ export async function handleReadyFrame(
     patchAttachment((current) => ({
       controlHeartbeat: heartbeatEnabled,
       pii: ready.capabilities.includes(PII_CAPABILITY),
+      localTriggers: ready.capabilities.includes(LOCAL_TRIGGERS_CAPABILITY),
       accounts: ready.capabilities.includes(MACHINE_ACCOUNTS_CAPABILITY),
       accountsReactive: ready.capabilities.includes(MACHINE_ACCOUNTS_REACTIVE_CAPABILITY),
       imConnector: ready.capabilities.includes(IM_CONNECTOR_CAPABILITY),

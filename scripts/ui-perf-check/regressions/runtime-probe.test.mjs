@@ -273,8 +273,10 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   })
 
   assert.equal(coveredSurfaces.has('home_module_routes'), true)
-  assert.equal(scenarioTraces.length, 1)
+  assert.equal(coveredSurfaces.has('local_triggers_info_popover'), true)
+  assert.equal(scenarioTraces.length, 2)
   assert.equal(scenarioTraces[0].scenario, 'home_module_routes')
+  assert.equal(scenarioTraces[1].scenario, 'local_triggers_info_popover')
   const startIdx = events.indexOf('trace:start:home_module_routes')
   assert.ok(startIdx > 0)
   const traced = events.slice(startIdx + 1, events.indexOf('trace:end:home_module_routes'))
@@ -286,6 +288,15 @@ test('runHomeModuleRoutesProbe warms all five /c/me/* module routes and exercise
   assert.ok(traced.includes('click:[data-testid="machine-help-gallery"] button:has-text("Next")'))
   assert.ok(traced.includes('press:Escape'))
   assert.ok(traced.includes('waitFor:[data-testid="machine-help-gallery"]:hidden'))
+  const popoverStartIdx = events.indexOf('trace:start:local_triggers_info_popover')
+  assert.ok(popoverStartIdx > 0)
+  const popoverTraced = events.slice(
+    popoverStartIdx + 1,
+    events.indexOf('trace:end:local_triggers_info_popover'),
+  )
+  assert.ok(popoverTraced.includes('click:[data-testid="local-triggers-info-trigger"]:visible'))
+  assert.ok(popoverTraced.includes('waitFor:[data-testid="local-triggers-info-popover"]:visible'))
+  assert.ok(popoverTraced.includes('waitFor:[data-testid="local-triggers-info-popover"]:hidden'))
 })
 
 test('runDocsSheetProbe opens 50KB Doc card, verifies 0 cover/iframe/Tiptap/micromark leaks, and returns to largeCh', async () => {

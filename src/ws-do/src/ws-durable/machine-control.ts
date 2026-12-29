@@ -5,6 +5,8 @@ import {
   waitForEmailConnect,
   waitForImQrStart,
 } from "./machine-im"
+import { waitForLocalTriggers } from "./machine-local-triggers"
+import { failAllMachineRpcWaiters } from "./machine-rpc-waiter"
 import {
   parseAgentEventBatchBody,
   parseAgentWakeBatchBody,
@@ -24,6 +26,8 @@ import {
   MachineUpdateRuntimeCommandSchema,
   PII_REQUEST_MAX_BYTES,
   PiiCommandSchema,
+  LOCAL_TRIGGERS_REQUEST_MAX_BYTES,
+  LocalTriggerCommandSchema,
   DiagnosticCollectCommandSchema,
   REMOTE_TUNNEL_INTERNAL_MAX_BYTES,
   REMOTE_TUNNEL_MAX_BYTES,
@@ -165,6 +169,17 @@ export async function handleMachineControlFetch(
     return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
   }
 
+  if (url.pathname === "/local-triggers" && request.method === "POST") {
+    const input = await readBoundedJsonRequest(request, LOCAL_TRIGGERS_REQUEST_MAX_BYTES)
+    const command = LocalTriggerCommandSchema.safeParse(input.ok ? input.value : null)
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(
+      await waitForLocalTriggers(context, command.data, () =>
+        forwardToCommunityMachine(context, JSON.stringify(command.data), "localTriggers", true),
+      ),
+    )
+  }
+
   if (url.pathname === "/accounts" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, MACHINE_ACCOUNTS_REQUEST_MAX_BYTES)
     const command = MachineAccountsManageCommandSchema.safeParse(input.ok ? input.value : null)
@@ -199,10 +214,10 @@ export async function handleMachineControlFetch(
       return Response.json(await waitForImQrStart(context, command.data, dispatch))
     }
     if (url.searchParams.get("wait") === "1" && command.data.type === "email:connect") {
-      return Response.json(await waitForEmailConnect(command.data, dispatch))
+      return Response.json(await waitForEmailConnect(context, command.data, dispatch))
     }
     if (url.searchParams.get("wait") === "1" && command.data.type === "email:approve_send") {
-      return Response.json(await waitForEmailApproveSend(command.data, dispatch))
+      return Response.json(await waitForEmailApproveSend(context, command.data, dispatch))
     }
     return Response.json(dispatch())
   }
@@ -568,6 +583,7 @@ type MachineForwardCapability =
   | "machineStop"
   | "machineRefresh"
   | "pii"
+  | "localTriggers"
   | "accounts"
   | "accountsReactive"
   | "imConnector"
@@ -673,6 +689,7 @@ function recordTunnelAnalytics(
 }
 
 export function clearPendingTunnels(context: WsDurableContext): void {
+  failAllMachineRpcWaiters(context, "machine_offline")
   const pending = context.pendingTunnels
   if (!pending) return
   for (const [id, entry] of pending) {

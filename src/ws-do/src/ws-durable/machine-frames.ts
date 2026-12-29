@@ -1,4 +1,5 @@
 import { handlePiiResultFrame } from "./machine-pii"
+import { handleLocalTriggersResultFrame } from "./machine-local-triggers"
 import { handleAccountsResultFrame } from "./machine-accounts"
 import { handleEmailApproveSendResultFrame, handleEmailConnectResultFrame, handleImStatusFrame } from "./machine-im"
 import { handleRuntimeModelsFrame } from "./machine-models"
@@ -113,6 +114,9 @@ export async function handleCommunityMachineMessage(
       return
     case "pii_result":
       await handlePiiResultFrame(context, parsed, identity)
+      return
+    case "local_triggers_result":
+      await handleLocalTriggersResultFrame(context, parsed, identity)
       return
     case "accounts_result":
       await handleAccountsResultFrame(context, parsed, identity)

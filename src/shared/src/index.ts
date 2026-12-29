@@ -734,6 +734,7 @@ export { channelReorderRequestSchema, type ChannelCategoryMove } from "./communi
 export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./community/platform";
 
 export * from "./contracts/pii-contract";
+export * from "./contracts/local-trigger-contract";
 export * from "./contracts/machine-accounts-contract";
 export * from "./contracts/im-contract";
 export * from "./contracts/email-trigger-contract";

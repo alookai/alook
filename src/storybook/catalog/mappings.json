@@ -1118,6 +1118,44 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-local-triggers-list.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--local-triggers-desktop-light",
+        "region": "Zero-divider local trigger cards showing Running, Checking now, Paused after errors, and Paused states"
+      },
+      {
+        "story": "web-business-bot-privacy--local-triggers-empty-light",
+        "region": "Empty starter presets for local triggers when a bot has zero local triggers"
+      }
+    ],
+    "reason": "Mounted inside BotLocalTriggersWorkspace in the Privacy Local Triggers tab stories."
+  },
+  "src/web/src/components/community/bots/bot-local-triggers-view.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--local-triggers-desktop-light",
+        "region": "Local Triggers tab workspace, info popover, and bot-scoped container"
+      }
+    ],
+    "reason": "Container view wired into MePrivacyPage for the Local Triggers tab; visual states are covered in Bot Privacy Local Triggers stories."
+  },
+  "src/web/src/components/community/bots/bot-privacy-panel-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-bot-privacy--local-triggers-desktop-light",
+        "region": "Shared bot-scoped privacy panel shell wrapping Local Triggers"
+      },
+      {
+        "story": "web-business-bot-privacy--desktop-light-blocked",
+        "region": "Shared BotPrivacyPanelShell wrapping Local Filters"
+      }
+    ],
+    "reason": "Shared bot-scoped privacy panel shell reused by both Local Filters and Local Triggers."
+  },
   "src/web/src/components/community/bots/bot-pii-chat-action.tsx": {
     "kind": "composition",
     "examples": [

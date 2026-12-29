@@ -174,3 +174,37 @@ export async function fanOutStrictGatedMachineCommand(
   }
   return { sent, unsupported }
 }
+
+export async function fanOutSyncMachineRpc(
+  env: RouterContext["env"],
+  doNames: readonly string[],
+  destination: string,
+  payload: unknown,
+): Promise<Response> {
+  let sawUnsupported = false
+  let sawUnavailable = false
+  const body = JSON.stringify(payload)
+  for (const name of doNames) {
+    try {
+      const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
+      const response = await stub.fetch(new Request(`http://internal${destination}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }))
+      if (!response.ok) {
+        sawUnavailable = true
+        continue
+      }
+      const result = (await response.json()) as { ok?: boolean; code?: string; frame?: unknown }
+      if (result.ok) return Response.json(result)
+      if (result.code === "unsupported") sawUnsupported = true
+      if (result.code === "timeout") return Response.json(result, { status: 504 })
+    } catch {
+      sawUnavailable = true
+    }
+  }
+  if (sawUnsupported) return Response.json({ ok: false, code: "unsupported" }, { status: 409 })
+  if (sawUnavailable) return Response.json({ ok: false, code: "unavailable" }, { status: 503 })
+  return Response.json({ ok: false, code: "machine_offline" }, { status: 409 })
+}

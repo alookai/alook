@@ -1,12 +1,17 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import type { PiiPlugin } from "@alook/shared"
+import type { LocalTriggerSummary, PiiPlugin } from "@alook/shared"
 import { Plus, RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { HomeMobileHeader } from "@/components/community/home-mobile-header"
+import { BotLocalTriggersList } from "@/components/community/bots/bot-local-triggers-list"
 import { BotPiiList } from "@/components/community/bots/bot-pii-list"
-import { BotPiiPanel, BotPiiWorkspace } from "@/components/community/bots/bot-pii-panel"
+import {
+  BotPiiPanel,
+  BotPiiWorkspace,
+  BotPrivacyPanelShell,
+} from "@/components/community/bots/bot-pii-panel"
 import { BotPiiPlayground } from "@/components/community/bots/bot-pii-playground"
 import {
   BotVisibilityPanel,
@@ -258,12 +263,14 @@ function BotVisibilityShowcase({
   initialTab = "visibility",
   initialServerId = "srv-alook",
   empty = false,
+  triggersProps,
 }: {
   mode?: "light" | "dark"
   mobile?: boolean
   initialTab?: PrivacyTab
   initialServerId?: string
   empty?: boolean
+  triggersProps?: { initialTriggers?: LocalTriggerSummary[]; offline?: boolean }
 }) {
   const [tab, setTab] = useState<PrivacyTab>(initialTab)
   const [serverId, setServerId] = useState<string>(initialServerId)
@@ -281,6 +288,7 @@ function BotVisibilityShowcase({
         onBack={fn()}
         showMobileHeader={mobile}
         filtersContent={<DemoLocalFiltersContent embedded />}
+        triggersContent={<DemoLocalTriggersContent {...triggersProps} />}
         visibilityContent={(
           <BotVisibilityPanel
             servers={servers}
@@ -380,6 +388,138 @@ export const BotVisibilityServerDark: Story = {
 export const BotVisibilityServerMobile390: Story = {
   render: () => <BotVisibilityShowcase mode="light" mobile initialTab="visibility" initialServerId="srv-alook" />,
 }
+function makeDemoTrigger(
+  overrides: Partial<LocalTriggerSummary> & Pick<LocalTriggerSummary, "id" | "name" | "description">,
+): LocalTriggerSummary {
+  const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString()
+  return {
+    intervalSec: 300,
+    timeoutSec: 30,
+    enabled: true,
+    nextDueAt: null,
+    createdAt: ago(10_080),
+    updatedAt: ago(2),
+    running: true,
+    inFlight: false,
+    nextRunAt: null,
+    lastRunAt: ago(2),
+    lastFiredAt: null,
+    lastStatus: "silent",
+    lastDurationMs: 240,
+    lastError: null,
+    lastSummary: null,
+    runCount: 14,
+    fireCount: 2,
+    consecutiveFailures: 0,
+    skippedOverlaps: 0,
+    ...overrides,
+  }
+}
+
+function makeDemoLocalTriggers(): LocalTriggerSummary[] {
+  const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString()
+  const due = new Date(Date.now() + 3 * 60_000).toISOString()
+  return [
+    makeDemoTrigger({
+      id: "lt_build_watch",
+      name: "Build output watcher",
+      description: "Checks the local build log for failed compiles and wakes Evan with the first error.",
+      nextDueAt: due,
+      nextRunAt: due,
+      lastFiredAt: ago(18),
+      lastStatus: "fired",
+    }),
+    makeDemoTrigger({
+      id: "lt_release_folder",
+      name: "Release notes folder",
+      description: "Watches /workspace/alook/releases for new markdown drafts ready to summarize.",
+      intervalSec: 600,
+      inFlight: true,
+    }),
+    makeDemoTrigger({
+      id: "lt_local_db",
+      name: "Local database health",
+      description: "Checks local Postgres queue backlog and alerts when jobs stall.",
+      intervalSec: 900,
+      enabled: false,
+      running: false,
+      lastStatus: "paused_failures",
+      consecutiveFailures: 5,
+      lastError: "Could not reach localhost:5432 after 5 tries. Fix the connection, then turn it back on.",
+    }),
+  ]
+}
+
+function DemoLocalTriggersContent({
+  initialTriggers,
+  offline = false,
+}: {
+  initialTriggers?: LocalTriggerSummary[]
+  offline?: boolean
+}) {
+  const selected = DEMO_BOTS[0]!
+  const triggers = initialTriggers ?? makeDemoLocalTriggers()
+  const unavailable = offline ? "This computer is offline. Reconnect to view local triggers." : undefined
+
+  const reconnect = offline ? (
+    <Button type="button" variant="outline" size="sm" onClick={fn()}>Reconnect machine</Button>
+  ) : undefined
+  return (
+    <BotPrivacyPanelShell
+      intro="Runs completely on your computer. Watches local files or tools and wakes this bot on matches."
+      emptyDescription="Triggers belong to a bot. Create one in My Bots, then view and manage its local triggers here."
+      headingId="local-triggers-heading"
+      botLabelId="local-triggers-bot-label"
+      selectTestId="local-triggers-bot-select"
+      embedded
+      bots={DEMO_BOTS}
+      selectedId={selected.id}
+      onSelect={fn()}
+    >
+      <section className="flex min-w-0 w-full max-w-2xl flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-medium">Local triggers</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" className="gap-2 px-4" onClick={fn()}>
+              <Plus aria-hidden="true" className="size-4" />
+              Add trigger with bot
+            </Button>
+            <Button type="button" variant="outline" className="gap-2" disabled={offline} onClick={fn()}>
+              <RefreshCw aria-hidden="true" className="size-4" />
+              Reload
+            </Button>
+          </div>
+        </div>
+        <BotLocalTriggersList
+          botName={selected.name}
+          triggers={offline ? [] : triggers}
+          pending={false}
+          unavailable={unavailable}
+          machineOffline={offline}
+          reconnectAction={reconnect}
+          onStartPreset={fn()}
+          onSetEnabled={fn()}
+          onRunNow={fn()}
+          onDelete={async () => true}
+        />
+      </section>
+    </BotPrivacyPanelShell>
+  )
+}
+
 export const BotVisibilityEmptyLight: Story = {
   render: () => <BotVisibilityShowcase mode="light" initialTab="visibility" empty />,
+}
+export const LocalTriggersDesktopLight: Story = {
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" />,
+}
+export const LocalTriggersDesktopDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <BotVisibilityShowcase mode="dark" initialTab="triggers" />,
+}
+export const LocalTriggersEmptyLight: Story = {
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" triggersProps={{ initialTriggers: [] }} />,
+}
+export const LocalTriggersOfflineLight: Story = {
+  render: () => <BotVisibilityShowcase mode="light" initialTab="triggers" triggersProps={{ offline: true }} />,
 }

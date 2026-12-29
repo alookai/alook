@@ -17,7 +17,7 @@ describe("Community scrollable list edge fade contract", () => {
     ["Friends skeleton", friendsSkeletonSource],
     ["My Bots list", botListViewSource],
     ["Machines list", machineListSource],
-    ["Privacy panel", botPiiPanelSource],
+    ["PII panel", botPiiPanelSource],
     ["Channel sidebar", channelSidebarSource],
     ["Member list", memberListSource],
   ])("applies vertical scroll fade to %s", (_label, source) => {

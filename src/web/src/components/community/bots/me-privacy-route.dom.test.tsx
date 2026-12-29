@@ -27,6 +27,18 @@ const mocks = vi.hoisted(() => ({
   ] as Array<{ id: string; name: string; machineId: string }>,
   botsPending: false,
   botsError: false,
+  localTriggersState: {
+    triggers: [] as unknown[] | undefined,
+    loading: false,
+    pending: false,
+    unavailable: undefined as string | undefined,
+    error: undefined as string | undefined,
+    machineOffline: false,
+    reload: vi.fn(),
+    setEnabled: vi.fn(),
+    runNow: vi.fn(),
+    remove: vi.fn(),
+  },
   prefsData: {
     preferences: [
       {
@@ -151,6 +163,15 @@ vi.mock("./bot-pii-chat-action", () => ({
   BotPiiChatAction: () => <button type="button">Add filter with bot</button>,
   useBotPiiChatStarter: () => ({ startPrompt: vi.fn(), pending: false }),
 }))
+vi.mock("@/hooks/community/use-bot-local-triggers", () => ({
+  useBotLocalTriggers: () => mocks.localTriggersState,
+}))
+vi.mock("@/hooks/community/use-community-view-source", () => ({
+  useCommunityViewSource: () => ({}),
+}))
+vi.mock("@/hooks/community/use-start-bot-chat", () => ({
+  useStartBotChat: () => ({ start: vi.fn(), pending: false }),
+}))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => <span />, SeededBackdrop: () => <span /> }))
 
 function renderAt(href: string) {
@@ -179,6 +200,18 @@ describe("MePrivacyPage", () => {
     mocks.serversError = false
     mocks.botsPending = false
     mocks.botsError = false
+    mocks.localTriggersState = {
+      triggers: [],
+      loading: false,
+      pending: false,
+      unavailable: undefined,
+      error: undefined,
+      machineOffline: false,
+      reload: vi.fn(),
+      setEnabled: vi.fn(),
+      runNow: vi.fn(),
+      remove: vi.fn(),
+    }
     mocks.bots = [
       { id: "bot-alli", name: "Alli", machineId: "m1" },
       { id: "bot-moose", name: "Moose", machineId: "m1" },
@@ -209,6 +242,39 @@ describe("MePrivacyPage", () => {
         },
       ],
     }
+  })
+
+  it("switches to the Local Triggers tab while preserving ?bot= and renders live local triggers view", async () => {
+    const user = setupUser()
+    const view = render(renderAt("/c/me/privacy?bot=bot-moose"))
+
+    await user.click(screen.getByTestId(tid.privacyTab("triggers")))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot-moose")
+    expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+      kind: "interaction",
+      name: "privacy.tab_switch",
+      surface: "privacy",
+      target: "triggers",
+    })
+
+    view.rerender(renderAt("/c/me/privacy?tab=triggers&bot=bot-moose"))
+    expect(screen.getByTestId("local-triggers-bot-select")).toHaveTextContent("Moose")
+    expect(screen.getByRole("heading", { name: "Local triggers", level: 3 })).toBeVisible()
+
+    await user.click(screen.getByTestId("local-triggers-bot-select"))
+    await user.click(await screen.findByRole("option", { name: "Alli" }))
+    expect(mocks.replace).toHaveBeenCalledWith("/c/me/privacy?tab=triggers&bot=bot-alli")
+
+    mocks.localTriggersState = {
+      ...mocks.localTriggersState,
+      triggers: undefined,
+      machineOffline: true,
+      unavailable: "Machine is offline.",
+    }
+    view.rerender(renderAt("/c/me/privacy?tab=triggers&bot=bot-alli"))
+    await user.click(screen.getByRole("button", { name: "Reconnect machine" }))
+    expect(mocks.push).toHaveBeenCalledWith("/c/me/machines?reconnect=m1")
+    view.unmount()
   })
 
   it("deep-links via ?bot=, syncs URL on dropdown switch, and honors revisiting the original ?bot= without stale override", async () => {

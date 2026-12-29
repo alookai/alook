@@ -1,7 +1,8 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { EyeOff, Shield } from "@/components/icons/lucide"
+import * as m from "#paraglide/messages"
+import { Activity, EyeOff, Shield } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
@@ -11,6 +12,7 @@ import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
+import { BotLocalTriggersView } from "./bot-local-triggers-view"
 import { BotPiiView } from "./bot-pii-view"
 import { BotVisibilityView } from "./bot-visibility-panel"
 
@@ -18,6 +20,7 @@ export function PrivacyPageShell({
   activeTab,
   onTabChange,
   filtersContent,
+  triggersContent,
   visibilityContent,
   onBack,
   showMobileHeader = true,
@@ -25,6 +28,7 @@ export function PrivacyPageShell({
   activeTab: PrivacyTab
   onTabChange: (tab: PrivacyTab) => void
   filtersContent: ReactNode
+  triggersContent?: ReactNode
   visibilityContent: ReactNode
   onBack?: () => void
   showMobileHeader?: boolean
@@ -53,7 +57,7 @@ export function PrivacyPageShell({
           <Tabs
             value={activeTab}
             onValueChange={(value) => {
-              if (value === "filters" || value === "visibility") onTabChange(value)
+              if (value === "filters" || value === "triggers" || value === "visibility") onTabChange(value)
             }}
             className="flex flex-1 flex-col gap-6"
           >
@@ -61,15 +65,23 @@ export function PrivacyPageShell({
               <TabsTrigger
                 value="filters"
                 data-testid={tid.privacyTab("filters")}
-                className="px-4"
+                className="px-3 sm:px-4"
               >
                 <Shield aria-hidden="true" className="size-4" />
                 Local Filters
               </TabsTrigger>
               <TabsTrigger
+                value="triggers"
+                data-testid={tid.privacyTab("triggers")}
+                className="px-3 sm:px-4"
+              >
+                <Activity aria-hidden="true" className="size-4" />
+                {m.community_bots_local_triggers_tab()}
+              </TabsTrigger>
+              <TabsTrigger
                 value="visibility"
                 data-testid={tid.privacyTab("visibility")}
-                className="px-4"
+                className="px-3 sm:px-4"
               >
                 <EyeOff aria-hidden="true" className="size-4" />
                 Bot Visibility
@@ -78,6 +90,9 @@ export function PrivacyPageShell({
 
             <TabsContent value="filters" className="flex flex-1 flex-col">
               {filtersContent}
+            </TabsContent>
+            <TabsContent value="triggers" className="flex flex-1 flex-col">
+              {triggersContent}
             </TabsContent>
             <TabsContent value="visibility" className="flex flex-1 flex-col">
               {visibilityContent}
@@ -93,7 +108,12 @@ export default function MePrivacyPage() {
   const handlers = useUiHandlers()
   const { router, searchParams } = useCommunityModuleLocation()
   const requestedTab = searchParams.get("tab")?.trim()
-  const activeTab: PrivacyTab = requestedTab === "visibility" ? "visibility" : "filters"
+  const activeTab: PrivacyTab =
+    requestedTab === "visibility"
+      ? "visibility"
+      : requestedTab === "triggers"
+        ? "triggers"
+        : "filters"
   const requestedBotId = searchParams.get("bot")?.trim() || undefined
   const requestedFilterId = searchParams.get("filter")?.trim() || undefined
   const requestedServerId = searchParams.get("server")?.trim() || undefined
@@ -112,6 +132,8 @@ export default function MePrivacyPage() {
         })
         if (nextTab === "visibility") {
           router.replace(privacyHref(undefined, undefined, { tab: "visibility", serverId: requestedServerId }))
+        } else if (nextTab === "triggers") {
+          router.replace(privacyHref(requestedBotId, undefined, { tab: "triggers" }))
         } else {
           router.replace(privacyHref(requestedBotId))
         }
@@ -129,6 +151,21 @@ export default function MePrivacyPage() {
           onDismissFilterHighlight={(botId) => {
             if (requestedFilterId) {
               router.replace(privacyHref(botId ?? requestedBotId))
+            }
+          }}
+          onReconnectMachine={(machineId) => {
+            handlers.cancelPendingNavigation?.()
+            router.push(`/c/me/machines?reconnect=${encodeURIComponent(machineId)}`)
+          }}
+        />
+      )}
+      triggersContent={(
+        <BotLocalTriggersView
+          embedded
+          requestedBotId={requestedBotId}
+          onSelectBot={(botId) => {
+            if (botId !== requestedBotId) {
+              router.replace(privacyHref(botId, undefined, { tab: "triggers" }))
             }
           }}
           onReconnectMachine={(machineId) => {
