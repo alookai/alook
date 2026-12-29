@@ -565,4 +565,102 @@ final class MobilePushPluginTests: XCTestCase {
     nowMs += mobilePushDismissalLedgerTtlMs + 1
     XCTAssertFalse(store.shouldSuppressAlert(stale))
   }
+
+  func testIosBadgeCountIsNumericOnlyAndClamped() {
+    XCTAssertEqual(mobilePushIosBadgeCount(count: 0, hasUnread: false), 0)
+    XCTAssertEqual(mobilePushIosBadgeCount(count: 0, hasUnread: true), 0)
+    XCTAssertEqual(mobilePushIosBadgeCount(count: -4, hasUnread: true), 0)
+    XCTAssertEqual(mobilePushIosBadgeCount(count: 7, hasUnread: true), 7)
+    XCTAssertEqual(mobilePushIosBadgeCount(count: 25_000, hasUnread: true), 9999)
+  }
+
+  func testIosBadgeAuthorizationUpgradeRunsOnceWhenAuthorizedWithoutBadge() {
+    XCTAssertTrue(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .authorized,
+        badgeSetting: .disabled,
+        alreadyAttempted: false
+      )
+    )
+    XCTAssertTrue(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .provisional,
+        badgeSetting: .notSupported,
+        alreadyAttempted: false
+      )
+    )
+    XCTAssertFalse(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .authorized,
+        badgeSetting: .disabled,
+        alreadyAttempted: true
+      )
+    )
+    XCTAssertFalse(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .authorized,
+        badgeSetting: .enabled,
+        alreadyAttempted: false
+      )
+    )
+    XCTAssertFalse(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .denied,
+        badgeSetting: .disabled,
+        alreadyAttempted: false
+      )
+    )
+    XCTAssertFalse(
+      mobilePushShouldUpgradeBadgeAuthorization(
+        status: .notDetermined,
+        badgeSetting: .disabled,
+        alreadyAttempted: false
+      )
+    )
+  }
+
+  func testIosBadgeSequenceSuppressesStaleAsyncCompletionWithoutDroppingResolution() {
+    let sequence = MobilePushBadgeSequence()
+    var applied: [Int] = []
+    var resolved: [UInt64] = []
+
+    // Older count=3 enters slow async auth check while newer count=0 applies immediately.
+    let staleSeq = sequence.next()
+    let clearSeq = sequence.next()
+
+    sequence.runIfCurrent(
+      clearSeq,
+      apply: { done in
+        applied.append(0)
+        done()
+      },
+      resolve: { resolved.append(clearSeq) }
+    )
+    XCTAssertEqual(applied, [0])
+    XCTAssertEqual(resolved, [clearSeq])
+
+    // Late completion of stale count=3 must not overwrite 0, yet must still resolve.
+    sequence.runIfCurrent(
+      staleSeq,
+      apply: { done in
+        applied.append(3)
+        done()
+      },
+      resolve: { resolved.append(staleSeq) }
+    )
+    XCTAssertEqual(applied, [0])
+    XCTAssertEqual(resolved, [clearSeq, staleSeq])
+
+    let nextSeq = sequence.next()
+    sequence.runIfCurrent(
+      nextSeq,
+      apply: { done in
+        applied.append(5)
+        done()
+      },
+      resolve: { resolved.append(nextSeq) }
+    )
+    XCTAssertEqual(applied, [0, 5])
+    XCTAssertEqual(resolved, [clearSeq, staleSeq, nextSeq])
+  }
 }

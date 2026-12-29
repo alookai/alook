@@ -19,6 +19,7 @@ commands.allow = [
   "local_preview_open",
   "local_preview_close",
   "set_window_theme",
+  "set_unread_badge",
   "close_splashscreen",
   "desktop_clipboard_write_image",
   "desktop_system_idle_snapshot",

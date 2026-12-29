@@ -105,6 +105,25 @@ export function projectHomeRailAttention(attention: readonly AttentionScopeRow[]
   return { unread: count > 0, count }
 }
 
+export type NativeUnreadBadge = {
+  count: number
+  hasUnread: boolean
+}
+
+export function projectNativeUnreadBadge(attention: readonly AttentionScopeRow[]): NativeUnreadBadge {
+  let count = projectHomeRailAttention(attention).count
+  let hasServerOrdinaryUnread = false
+  for (const scope of attention) {
+    if (!scope.serverId) continue
+    if (scope.attentionCount > 0) count += scope.attentionCount
+    if (scope.ordinaryUnread) hasServerOrdinaryUnread = true
+  }
+  return {
+    count,
+    hasUnread: count > 0 || hasServerOrdinaryUnread,
+  }
+}
+
 export function viewerNotifyChannelIds(memberships: readonly ChannelMembershipRow[], viewerId: string | null) {
   return new Set(memberships.filter((row) => row.relation === "notify" && row.userId === viewerId).map((row) => row.channelId))
 }

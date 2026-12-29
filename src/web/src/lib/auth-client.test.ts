@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   clearDesktop: vi.fn(),
   clearMobile: vi.fn(),
   clearWeb: vi.fn(),
+  clearUnreadBadge: vi.fn(),
   discardAllShareIn: vi.fn(),
   sessionViewer: vi.fn<() => string | null>(() => null),
 }))
@@ -39,6 +40,10 @@ vi.mock("@/lib/community/notifications/web-system-notification", () => ({
   clearWebSystemNotificationsForViewer: mocks.clearWeb,
 }))
 
+vi.mock("@/lib/community/notifications/native-unread-badge", () => ({
+  clearNativeUnreadBadge: mocks.clearUnreadBadge,
+}))
+
 vi.mock("@/lib/community/share-in/mobile-share-in", () => ({
   discardAllMobileShareIn: mocks.discardAllShareIn,
 }))
@@ -64,6 +69,7 @@ beforeEach(() => {
   mocks.clearDesktop.mockResolvedValue(undefined)
   mocks.clearMobile.mockResolvedValue(undefined)
   mocks.clearWeb.mockResolvedValue(undefined)
+  mocks.clearUnreadBadge.mockResolvedValue(undefined)
   mocks.discardAllShareIn.mockResolvedValue(undefined)
   mocks.sessionViewer.mockReturnValue(null)
   mocks.readPending.mockReturnValue(null)
@@ -83,6 +89,7 @@ describe("auth client sign out", () => {
     expect(calls).toEqual(["delete", "sign-out"])
     expect(mocks.suspend).toHaveBeenCalledOnce()
     expect(mocks.resume).not.toHaveBeenCalled()
+    expect(mocks.clearUnreadBadge).toHaveBeenCalledOnce()
     expect(mocks.discardAllShareIn).toHaveBeenCalledOnce()
   })
 

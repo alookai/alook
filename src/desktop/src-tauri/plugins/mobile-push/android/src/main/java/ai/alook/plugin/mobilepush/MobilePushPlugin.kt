@@ -64,6 +64,28 @@ class MobilePushUnlistenArgs {
     var registrationId: Long = 0
 }
 
+@InvokeArg
+class SetBadgeCountArgs {
+    var count: Int = 0
+    var hasUnread: Boolean = false
+}
+
+internal fun mobilePushShouldClearAndroidNotificationsForBadge(
+    count: Int,
+    hasUnread: Boolean,
+): Boolean = count <= 0 && !hasUnread
+
+internal fun mobilePushNotificationMatchesMessageBadgeClear(
+    sdkInt: Int,
+    channelId: String?,
+    targetChannelId: String,
+    hasAlookTargetExtra: Boolean,
+): Boolean = if (sdkInt >= Build.VERSION_CODES.O) {
+    channelId == targetChannelId
+} else {
+    hasAlookTargetExtra
+}
+
 internal fun mobilePushPermissionState(
     notificationsEnabled: Boolean,
     declaredState: String?,
@@ -321,6 +343,40 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    @Command
+    fun setBadgeCount(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(SetBadgeCountArgs::class.java)
+        } catch (_: Exception) {
+            invoke.reject("Unread badge update is invalid", "invalid_request")
+            return
+        }
+        if (mobilePushShouldClearAndroidNotificationsForBadge(args.count, args.hasUnread)) {
+            val manager = activity.getSystemService(NotificationManager::class.java)
+            if (manager != null) {
+                manager.activeNotifications
+                    .filter {
+                        val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            it.notification.channelId
+                        } else {
+                            null
+                        }
+                        val hasAlookTargetExtra = !it.notification.extras
+                            ?.getString(EXTRA_NOTIFICATION_TARGET_ID)
+                            .isNullOrEmpty()
+                        mobilePushNotificationMatchesMessageBadgeClear(
+                            sdkInt = Build.VERSION.SDK_INT,
+                            channelId = channelId,
+                            targetChannelId = AlookFirebaseMessagingService.CHANNEL_ID,
+                            hasAlookTargetExtra = hasAlookTargetExtra,
+                        )
+                    }
+                    .forEach { manager.cancel(it.tag, it.id) }
+            }
+        }
+        invoke.resolve()
+    }
+
     private fun resolvePermission(invoke: Invoke) {
         val response = JSObject()
         response.put("permissionState", permissionState())
@@ -466,7 +522,9 @@ class MobilePushPlugin(private val activity: Activity) : Plugin(activity) {
                     AlookFirebaseMessagingService.CHANNEL_ID,
                     "Messages",
                     NotificationManager.IMPORTANCE_DEFAULT,
-                ),
+                ).apply {
+                    setShowBadge(true)
+                },
             )
         }
     }

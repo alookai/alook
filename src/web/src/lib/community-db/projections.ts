@@ -886,9 +886,16 @@ export function useCanonicalCommunityProfile(userId: string | null | undefined) 
   }, [userId, preview, profile, live, viewerId])
 }
 
-export function useAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
+export function useOptionalAttentionScopes(enabled = true): readonly AttentionScopeRow[] | undefined {
   const { data } = useCollectionQuery("attentionScopes", undefined, enabled)
-  return useMemo(() => (data?.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES), [data])
+  return useMemo(() => {
+    if (data === undefined) return undefined
+    return data.length ? data.filter(r => (r as { kind?: string }).kind !== "work_thread") : EMPTY_ATTENTION_SCOPES
+  }, [data])
+}
+
+export function useAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
+  return useOptionalAttentionScopes(enabled) ?? EMPTY_ATTENTION_SCOPES
 }
 
 function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {

@@ -20,7 +20,7 @@ pub use mobile::install_early_delegate;
 pub use models::{
     AckActivationRequest, AcknowledgeRequest, Activation, ClearViewerRequest,
     DismissConversationRequest, DismissRequest, ListenRequest, PermissionResponse,
-    RegistrationSnapshot, UnlistenRequest,
+    RegistrationSnapshot, SetBadgeRequest, UnlistenRequest,
 };
 
 pub trait MobilePushExt<R: Runtime> {
