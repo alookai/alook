@@ -72,9 +72,17 @@ const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
 function toOwnerGuard(assertOwner: () => void, signal: AbortSignal): ActiveViewGuard {
   return Object.assign(() => assertOwner(), { signal })
 }
-function nativeCommand<T>(client: QueryClient, key: readonly unknown[], original: ActiveViewGuard, load: () => Promise<T>, retry = false) {
+async function nativeCommand<T>(
+  client: QueryClient,
+  key: readonly unknown[],
+  original: ActiveViewGuard,
+  load: () => Promise<T>,
+  retry = false,
+): Promise<T> {
   original()
-  return client.getMutationCache().build<T, Error, void, unknown>(client, { mutationKey: key, gcTime: 0,
+  return await client.getMutationCache().build<T, Error, void, unknown>(client, {
+    mutationKey: key,
+    gcTime: 0,
     scope: { id: JSON.stringify(key) },
     retry: (count, error) => retry && !isAbortError(error) && !original.signal.aborted && count < nativeRetryDelays.length,
     retryDelay: (count) => nativeRetryDelays[Math.min(count, nativeRetryDelays.length - 1)]!,
