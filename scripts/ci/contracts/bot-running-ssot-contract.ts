@@ -112,19 +112,146 @@ function selectorReturns(call: ts.CallExpression): ts.Expression[] {
   return out
 }
 
-function tupleElementsAt(decl: ts.VariableDeclaration, name: string): ts.Expression[] {
-  if (!ts.isArrayBindingPattern(decl.name) || !decl.initializer) return []
-  const idx = decl.name.elements.findIndex(
-    (el) => !ts.isOmittedExpression(el) && ts.isIdentifier(el.name) && el.name.text === name,
-  )
-  if (idx < 0) return []
-  const init = unwrap(decl.initializer)
-  const sources = ts.isCallExpression(init) ? selectorReturns(init) : [init]
-  return sources.flatMap(expandBranches).flatMap((b) => {
-    if (!ts.isArrayLiteralExpression(b) || idx >= b.elements.length) return []
-    const el = b.elements[idx]!
+function objectPropExprs(expr: ts.Expression, prop: string, seen: Set<string>): ts.Expression[] {
+  const out: ts.Expression[] = []
+  for (const u of expandBranches(expr)) {
+    if (ts.isCallExpression(u)) {
+      for (const r of selectorReturns(u)) out.push(...objectPropExprs(r, prop, seen))
+    } else if (ts.isObjectLiteralExpression(u)) {
+      for (const p of u.properties) {
+        if (ts.isPropertyAssignment(p) && propName(p.name) === prop) out.push(unwrap(p.initializer))
+        else if (ts.isShorthandPropertyAssignment(p) && p.name.text === prop) out.push(p.name)
+        else if (ts.isSpreadAssignment(p)) out.push(...objectPropExprs(p.expression, prop, seen))
+      }
+    } else if (ts.isIdentifier(u)) {
+      for (const e of assignedVarExprs(u, `obj:${prop}`, seen)) out.push(...objectPropExprs(e, prop, seen))
+    }
+  }
+  return out
+}
+
+function walkObjectPath(expr: ts.Expression, path: readonly string[], seen: Set<string>): ts.Expression[] {
+  let cur: ts.Expression[] = [expr]
+  for (const prop of path) cur = cur.flatMap((e) => objectPropExprs(e, prop, seen))
+  return cur
+}
+
+function arrayBindingAt(node: ts.BindingName, target: string): { idx: number; propPath: string[] } | null {
+  if (!ts.isArrayBindingPattern(node)) return null
+  for (let idx = 0; idx < node.elements.length; idx += 1) {
+    const el = node.elements[idx]!
+    if (ts.isOmittedExpression(el) || el.dotDotDotToken) continue
+    if (ts.isIdentifier(el.name) && el.name.text === target) return { idx, propPath: [] }
+    const propPath = findBindingPath(el.name, target)
+    if (propPath) return { idx, propPath }
+  }
+  return null
+}
+
+function tupleBindingExprs(
+  decl: ts.VariableDeclaration,
+  name: string,
+  seen: Set<string>,
+): { exprs: ts.Expression[]; propPath: string[] } | null {
+  if (!decl.initializer) return null
+  const hit = arrayBindingAt(decl.name, name)
+  if (!hit) return null
+  const expandInit = (e: ts.Expression): ts.Expression[] =>
+    expandBranches(e).flatMap((u) => {
+      if (ts.isCallExpression(u)) return selectorReturns(u).flatMap(expandBranches)
+      if (ts.isIdentifier(u)) return assignedVarExprs(u, `tup:${hit.idx}`, seen).flatMap(expandInit)
+      return [u]
+    })
+  const exprs = expandInit(decl.initializer).flatMap((b) => {
+    if (!ts.isArrayLiteralExpression(b) || hit.idx >= b.elements.length) return []
+    const el = b.elements[hit.idx]!
     return ts.isSpreadElement(el) ? [] : [unwrap(el)]
   })
+  return { exprs, propPath: hit.propPath }
+}
+
+const TYPE_WRAPPERS = new Set(["Readonly", "Partial", "Required"])
+
+const propSigTypes = (members: ts.NodeArray<ts.TypeElement>, prop: string): ts.TypeNode[] =>
+  members.flatMap((m) => (ts.isPropertySignature(m) && propName(m.name) === prop && m.type ? [m.type] : []))
+
+function typePropertyNodes(
+  node: ts.TypeNode | undefined, prop: string, sf: ts.SourceFile, seen = new Set<string>(),
+): ts.TypeNode[] {
+  if (!node) return []
+  if (ts.isParenthesizedTypeNode(node)) return typePropertyNodes(node.type, prop, sf, seen)
+  if (ts.isIntersectionTypeNode(node) || ts.isUnionTypeNode(node)) {
+    return node.types.flatMap((t) => typePropertyNodes(t, prop, sf, seen))
+  }
+  if (ts.isTypeLiteralNode(node)) return propSigTypes(node.members, prop)
+  if (!ts.isTypeReferenceNode(node) || !ts.isIdentifier(node.typeName)) return []
+  const name = node.typeName.text
+  if (TYPE_WRAPPERS.has(name) && node.typeArguments?.[0]) {
+    return typePropertyNodes(node.typeArguments[0], prop, sf, seen)
+  }
+  if (seen.has(name)) return []
+  seen.add(name)
+  return sf.statements.flatMap((stmt) =>
+    ts.isTypeAliasDeclaration(stmt) && stmt.name.text === name
+      ? typePropertyNodes(stmt.type, prop, sf, seen)
+      : ts.isInterfaceDeclaration(stmt) && stmt.name.text === name
+        ? propSigTypes(stmt.members, prop)
+        : [],
+  )
+}
+
+const hasTypeAtPath = (
+  typeNode: ts.TypeNode | undefined, path: readonly string[], sf: ts.SourceFile, target: string, insideMap = false,
+): boolean => {
+  let types: ts.TypeNode[] = typeNode ? [typeNode] : []
+  for (const key of path) types = types.flatMap((t) => typePropertyNodes(t, key, sf))
+  return types.some((t) => typeReferences(t, target, insideMap))
+}
+
+const bindingPathOf = (name: ts.BindingName, target: string): string[] | null =>
+  ts.isIdentifier(name) ? (name.text === target ? [] : null) : findBindingPath(name, target)
+
+function hasDeclType(
+  decl: LexicalDecl, name: string, sf: ts.SourceFile, target: string, insideMap = false, extraProp?: string,
+): boolean {
+  const step = (binding: ts.BindingName, type: ts.TypeNode | undefined) => {
+    const path = bindingPathOf(binding, name)
+    return Boolean(path && hasTypeAtPath(type, extraProp ? [...path, extraProp] : path, sf, target, insideMap))
+  }
+  if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
+    return decl.node.parameters.some((p) => step(p.name, p.type))
+  }
+  return decl.kind === "var" && step(decl.decl.name, decl.decl.type)
+}
+
+function hasIdentMemberType(id: ts.Identifier, prop: string, target: string, insideMap = false): boolean {
+  const decl = resolveLexicalDecl(id, id.text)
+  return Boolean(decl && hasDeclType(decl, id.text, id.getSourceFile(), target, insideMap, prop))
+}
+
+function isRuntimeBinding(
+  binding: ts.BindingName, name: string, isValues: () => boolean, isEntries: () => boolean,
+): boolean {
+  if (ts.isIdentifier(binding) && binding.text === name) return isValues()
+  const arr = arrayBindingAt(binding, name)
+  return Boolean(arr && arr.idx === 1 && arr.propPath.length === 0 && isEntries())
+}
+
+function classifyBindingState(
+  binding: ts.BindingName, name: string,
+  isValues: () => boolean, isEntries: () => boolean,
+  parentTypeOwned?: (parentPath: readonly string[]) => boolean,
+): StateKind {
+  const path = findBindingPath(binding, name)
+  if (path?.at(-1) === "state") {
+    const owned = Boolean(parentTypeOwned?.(path.slice(0, -1))) || (path.length === 1 && isValues())
+    return owned ? "owned" : "generic"
+  }
+  const arr = arrayBindingAt(binding, name)
+  if (arr && arr.propPath.at(-1) === "state") {
+    return arr.idx === 1 && arr.propPath.length === 1 && isEntries() ? "owned" : "generic"
+  }
+  return null
 }
 
 function withLexicalDecl<T>(
@@ -151,50 +278,73 @@ function isOwnedContainerExpr(expr: ts.Expression, seen: Set<string>): boolean {
   )
 }
 
+const tupleMatches = (
+  decl: ts.VariableDeclaration, name: string, seen: Set<string>, check: (e: ts.Expression) => boolean,
+): boolean => {
+  const tup = tupleBindingExprs(decl, name, seen)
+  return Boolean(tup?.exprs.some((e) => walkObjectPath(e, tup.propPath, seen).some(check)))
+}
+
 function isOwnedMapExpr(expr: ts.Expression, seen: Set<string>): boolean {
   return expandBranches(expr).some((u) => {
-    if (memberAccess(u)?.prop === "botRuntimeById") return true
+    const m = memberAccess(u)
+    if (m && (
+      m.prop === "botRuntimeById"
+      || objectPropExprs(m.obj, m.prop, seen).some((e) => isOwnedMapExpr(e, seen))
+      || (ts.isIdentifier(m.obj) && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry", true))
+    )) return true
     if (ts.isCallExpression(u) && selectorReturns(u).some((r) => isOwnedMapExpr(r, seen))) return true
     if (!ts.isIdentifier(u)) return false
     if (u.text === "botRuntimeById") return true
     return withLexicalDecl(u, "map", seen, false, (decl) => {
-      if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
-        const p = decl.node.parameters.find((x) => ts.isIdentifier(x.name) && x.name.text === u.text)
-        if (p && typeReferences(p.type, "OwnedBotRuntimeEntry", true)) return true
-      } else if (decl.kind === "var" && (
-        typeReferences(decl.decl.type, "OwnedBotRuntimeEntry", true)
-        || tupleElementsAt(decl.decl, u.text).some((e) => isOwnedMapExpr(e, seen))
-      )) return true
-      return collectAssignedExprs(u, u.text).some((a) => !a.propPath && isOwnedMapExpr(a.expr, seen))
+      if (hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry", true)) return true
+      if (decl.kind === "var" && tupleMatches(decl.decl, u.text, seen, (x) => isOwnedMapExpr(x, seen))) return true
+      return collectAssignedExprs(u, u.text).some((a) =>
+        a.propPath
+          ? walkObjectPath(a.expr, a.propPath, seen).some((e) => isOwnedMapExpr(e, seen))
+          : isOwnedMapExpr(a.expr, seen),
+      )
     })
   })
 }
 
-function isOwnedIterableExpr(expr: ts.Expression, seen: Set<string>): boolean {
+function isOwnedIterExpr(expr: ts.Expression, mode: "values" | "entries", seen: Set<string>): boolean {
   return expandBranches(expr).some((u) => {
+    if (mode === "entries" && isOwnedMapExpr(u, seen)) return true
     if (ts.isCallExpression(u)) {
       const m = memberAccess(u.expression)
-      if (m?.prop === "values" && isOwnedMapExpr(m.obj, seen)) return true
+      if (m?.prop === mode && isOwnedMapExpr(m.obj, seen)) return true
       if (isMemberExpr(u.expression, "Array", "from") && u.arguments[0]) {
-        return isOwnedIterableExpr(u.arguments[0], seen)
+        return isOwnedIterExpr(u.arguments[0], mode, seen)
       }
     }
     if (ts.isArrayLiteralExpression(u)) {
-      return u.elements.some((el) => ts.isSpreadElement(el) && isOwnedIterableExpr(el.expression, seen))
+      return u.elements.some((el) => ts.isSpreadElement(el) && isOwnedIterExpr(el.expression, mode, seen))
     }
-    return ts.isIdentifier(u) && assignedVarExprs(u, "iter", seen).some((e) => isOwnedIterableExpr(e, seen))
+    const m = memberAccess(u)
+    if (mode === "values" && m && ts.isIdentifier(m.obj)
+      && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry")) return true
+    if (!ts.isIdentifier(u)) return false
+    return withLexicalDecl(u, `iter:${mode}`, seen, false, (decl) =>
+      (mode === "values" && hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry"))
+      || (decl.kind === "var" && collectAssignedExprs(u, u.text).some((a) =>
+        !a.propPath && isOwnedIterExpr(a.expr, mode, seen),
+      )),
+    )
   })
 }
 
-function isOwnedCallbackParam(fnNode: ts.Node, paramIndex: number, seen: Set<string>): boolean {
+function isOwnedCallbackParam(
+  fnNode: ts.Node, paramIndex: number, mode: "values" | "entries", seen: Set<string>,
+): boolean {
   if (paramIndex !== 0) return false
   let cur: ts.Node = fnNode
   while (cur.parent && (ts.isParenthesizedExpression(cur.parent) || ts.isAsExpression(cur.parent))) cur = cur.parent
   if (!cur.parent || !ts.isCallExpression(cur.parent) || cur.parent.arguments[0] !== cur) return false
   const m = memberAccess(cur.parent.expression)
   return Boolean(m && (
-    (m.prop === "forEach" && isOwnedMapExpr(m.obj, seen))
-    || (ITER_METHODS.has(m.prop) && isOwnedIterableExpr(m.obj, seen))
+    (mode === "values" && m.prop === "forEach" && isOwnedMapExpr(m.obj, seen))
+    || (ITER_METHODS.has(m.prop) && isOwnedIterExpr(m.obj, mode, seen))
   ))
 }
 
@@ -206,76 +356,114 @@ function isOwnedRuntimeExpr(expr: ts.Expression, seen: Set<string>): boolean {
       if (selectorReturns(u).some((r) => isOwnedRuntimeExpr(r, seen))) return true
     }
     const m = memberAccess(u)
-    if (m?.prop === "entry" && isOwnedContainerExpr(m.obj, seen)) return true
+    if (m && (
+      (m.prop === "entry" && isOwnedContainerExpr(m.obj, seen))
+      || objectPropExprs(m.obj, m.prop, seen).some((e) => isOwnedRuntimeExpr(e, seen))
+      || (ts.isIdentifier(m.obj) && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeEntry"))
+    )) return true
     if (!ts.isIdentifier(u)) return false
     return withLexicalDecl(u, "rt", seen, false, (decl) => {
+      if (hasDeclType(decl, u.text, u.getSourceFile(), "OwnedBotRuntimeEntry")) return true
       if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
-        const idx = decl.node.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === u.text)
-        if (idx >= 0 && (
-          typeReferences(decl.node.parameters[idx]!.type, "OwnedBotRuntimeEntry")
-          || isOwnedCallbackParam(decl.node, idx, seen)
-        )) return true
-      } else if (decl.kind === "var" && (
-        typeReferences(decl.decl.type, "OwnedBotRuntimeEntry")
-        || (ts.isForOfStatement(decl.scope)
-          && decl.decl.parent === decl.scope.initializer
-          && isOwnedIterableExpr(decl.scope.expression, seen))
-        || tupleElementsAt(decl.decl, u.text).some((e) => isOwnedRuntimeExpr(e, seen))
-      )) return true
+        const fnNode = decl.node
+        if (fnNode.parameters.some((p, idx) => isRuntimeBinding(
+          p.name, u.text,
+          () => isOwnedCallbackParam(fnNode, idx, "values", seen),
+          () => isOwnedCallbackParam(fnNode, idx, "entries", seen),
+        ))) return true
+      } else if (decl.kind === "var") {
+        if (ts.isForOfStatement(decl.scope) && decl.decl.parent === decl.scope.initializer) {
+          const iterExpr = decl.scope.expression
+          if (isRuntimeBinding(
+            decl.decl.name, u.text,
+            () => isOwnedIterExpr(iterExpr, "values", seen),
+            () => isOwnedIterExpr(iterExpr, "entries", seen),
+          )) return true
+        }
+        if (tupleMatches(decl.decl, u.text, seen, (x) => isOwnedRuntimeExpr(x, seen))) return true
+      }
       return collectAssignedExprs(u, u.text).some((a) =>
         a.propPath
-          ? a.propPath.length === 1 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen)
+          ? (a.propPath.length === 1 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen))
+            || walkObjectPath(a.expr, a.propPath, seen).some((e) => isOwnedRuntimeExpr(e, seen))
           : isOwnedRuntimeExpr(a.expr, seen),
       )
     })
   })
 }
 
+function classifyPropPathOnExpr(
+  expr: ts.Expression, propPath: readonly string[], seen: Set<string>,
+): StateKind {
+  let kind: StateKind = null
+  for (const resolved of walkObjectPath(expr, propPath, seen)) {
+    kind = mergeKind(kind, classifyStateExpr(resolved, seen))
+  }
+  if (propPath.at(-1) === "state") {
+    const parentPath = propPath.slice(0, -1)
+    const owned = parentPath.length === 0
+      ? isOwnedRuntimeExpr(expr, seen)
+      : (parentPath.length === 1 && parentPath[0] === "entry" && isOwnedContainerExpr(expr, seen))
+        || walkObjectPath(expr, parentPath, seen).some((e) => isOwnedRuntimeExpr(e, seen))
+    kind = mergeKind(kind, owned ? "owned" : "generic")
+  }
+  return kind
+}
+
 function classifyStateExpr(expr: ts.Expression, seen: Set<string>): StateKind {
   let result: StateKind = null
   for (const u of expandBranches(expr)) {
+    if (ts.isCallExpression(u)) {
+      for (const r of selectorReturns(u)) result = mergeKind(result, classifyStateExpr(r, seen))
+    }
     const m = memberAccess(u)
-    if (m?.prop === "state") {
-      result = mergeKind(result, isOwnedRuntimeExpr(m.obj, seen) ? "owned" : "generic")
+    if (m) {
+      if (m.prop === "state") result = mergeKind(result, isOwnedRuntimeExpr(m.obj, seen) ? "owned" : "generic")
+      for (const e of objectPropExprs(m.obj, m.prop, seen)) result = mergeKind(result, classifyStateExpr(e, seen))
+      if (ts.isIdentifier(m.obj) && hasIdentMemberType(m.obj, m.prop, "OwnedBotRuntimeState")) {
+        result = mergeKind(result, "owned")
+      }
       continue
     }
     if (!ts.isIdentifier(u)) continue
     result = mergeKind(result, withLexicalDecl<StateKind>(u, "st", seen, null, (decl) => {
-      let kind: StateKind = null
+      const sf = u.getSourceFile()
+      let kind: StateKind = hasDeclType(decl, u.text, sf, "OwnedBotRuntimeState") ? "owned" : null
       if (decl.kind === "header" && ts.isFunctionLike(decl.node)) {
         const fnNode = decl.node
         fnNode.parameters.forEach((p, idx) => {
-          if (ts.isIdentifier(p.name) && p.name.text === u.text) {
-            if (typeReferences(p.type, "OwnedBotRuntimeState")) kind = mergeKind(kind, "owned")
-            return
-          }
-          const path = findBindingPath(p.name, u.text)
-          if (path?.at(-1) !== "state") return
-          const owned = path.length === 1
-            && (typeReferences(p.type, "OwnedBotRuntimeEntry") || isOwnedCallbackParam(fnNode, idx, seen))
-          kind = mergeKind(kind, owned ? "owned" : "generic")
+          kind = mergeKind(kind, classifyBindingState(
+            p.name, u.text,
+            () => isOwnedCallbackParam(fnNode, idx, "values", seen),
+            () => isOwnedCallbackParam(fnNode, idx, "entries", seen),
+            (parentPath) => hasTypeAtPath(p.type, parentPath, sf, "OwnedBotRuntimeEntry"),
+          ))
         })
       } else if (decl.kind === "var") {
-        if (ts.isIdentifier(decl.decl.name) && typeReferences(decl.decl.type, "OwnedBotRuntimeState")) {
-          kind = mergeKind(kind, "owned")
-        }
         if (ts.isForOfStatement(decl.scope) && decl.decl.parent === decl.scope.initializer) {
-          const path = findBindingPath(decl.decl.name, u.text)
-          if (path?.at(-1) === "state") {
-            const owned = path.length === 1 && isOwnedIterableExpr(decl.scope.expression, seen)
-            kind = mergeKind(kind, owned ? "owned" : "generic")
+          const iterExpr = decl.scope.expression
+          kind = mergeKind(kind, classifyBindingState(
+            decl.decl.name, u.text,
+            () => isOwnedIterExpr(iterExpr, "values", seen),
+            () => isOwnedIterExpr(iterExpr, "entries", seen),
+          ))
+        }
+        const tup = tupleBindingExprs(decl.decl, u.text, seen)
+        if (tup) {
+          if (tup.exprs.length === 0 && tup.propPath.at(-1) === "state") kind = mergeKind(kind, "generic")
+          for (const e of tup.exprs) {
+            kind = mergeKind(
+              kind,
+              tup.propPath.length > 0 ? classifyPropPathOnExpr(e, tup.propPath, seen) : classifyStateExpr(e, seen),
+            )
           }
         }
       }
       for (const a of collectAssignedExprs(u, u.text)) {
-        if (!a.propPath) {
-          kind = mergeKind(kind, classifyStateExpr(a.expr, seen))
-          continue
-        }
-        if (a.propPath.at(-1) !== "state") continue
-        const owned = (a.propPath.length === 1 && isOwnedRuntimeExpr(a.expr, seen))
-          || (a.propPath.length === 2 && a.propPath[0] === "entry" && isOwnedContainerExpr(a.expr, seen))
-        kind = mergeKind(kind, owned ? "owned" : "generic")
+        kind = mergeKind(
+          kind,
+          a.propPath ? classifyPropPathOnExpr(a.expr, a.propPath, seen) : classifyStateExpr(a.expr, seen),
+        )
       }
       return kind
     }))
@@ -288,16 +476,7 @@ function resolveStrings(expr: ts.Expression, seen: Set<string>): string[] {
     const lit = strLit(u)
     if (lit !== null) return [lit]
     const m = memberAccess(u)
-    if (m && ts.isIdentifier(m.obj)) {
-      return assignedVarExprs(m.obj, `obj:${m.prop}`, seen).flatMap((val) => {
-        const obj = unwrap(val)
-        return ts.isObjectLiteralExpression(obj)
-          ? obj.properties.flatMap((p) =>
-              ts.isPropertyAssignment(p) && propName(p.name) === m.prop ? resolveStrings(p.initializer, seen) : [],
-            )
-          : []
-      })
-    }
+    if (m) return objectPropExprs(m.obj, m.prop, seen).flatMap((e) => resolveStrings(e, seen))
     return ts.isIdentifier(u) ? assignedVarExprs(u, "str", seen).flatMap((e) => resolveStrings(e, seen)) : []
   })
 }
@@ -305,7 +484,9 @@ function resolveStrings(expr: ts.Expression, seen: Set<string>): string[] {
 function resolveSetStrings(expr: ts.Expression, seen: Set<string>): string[] {
   return expandBranches(expr).flatMap((u) => {
     if (ts.isArrayLiteralExpression(u)) {
-      return u.elements.flatMap((el) => (ts.isSpreadElement(el) ? [] : resolveStrings(el, seen)))
+      return u.elements.flatMap((el) =>
+        ts.isSpreadElement(el) ? resolveSetStrings(el.expression, seen) : resolveStrings(el, seen),
+      )
     }
     if (ts.isNewExpression(u) && isIdent(u.expression, "Set") && u.arguments?.[0]) {
       return resolveSetStrings(u.arguments[0], seen)
@@ -327,13 +508,17 @@ function resolveRegexes(expr: ts.Expression, seen: Set<string>): RegExp[] {
       const slash = u.text.lastIndexOf("/")
       return slash > 0 ? compile(u.text.slice(1, slash), u.text.slice(slash + 1)) : []
     }
-    if (ts.isNewExpression(u) && isIdent(u.expression, "RegExp") && u.arguments?.[0]) {
+    if ((ts.isNewExpression(u) || ts.isCallExpression(u)) && isIdent(u.expression, "RegExp") && u.arguments?.[0]) {
       const flags = (u.arguments[1] ? resolveStrings(u.arguments[1], seen)[0] : "") ?? ""
       return resolveStrings(u.arguments[0], seen).flatMap((p) => compile(p, flags))
     }
     return ts.isIdentifier(u) ? assignedVarExprs(u, "re", seen).flatMap((e) => resolveRegexes(e, seen)) : []
   })
 }
+
+const matchesForbiddenRegex = (r: RegExp, kind: Exclude<StateKind, null>): boolean =>
+  (r.test("working") && !r.test("unrelated"))
+  || (kind === "owned" && ((r.test("idle") && !r.test("unrelated")) || r.test("working") !== r.test("idle")))
 
 export function scanFileDirectBotRuntimeStateChecks(file: string, source: string): BotRunningSsotSite[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindFor(file))
@@ -349,8 +534,10 @@ export function scanFileDirectBotRuntimeStateChecks(file: string, source: string
     })
   }
   const checkPair = (stateExpr: ts.Expression, litExpr: ts.Expression, site: ts.Node) => {
+    const lits = resolveStrings(litExpr, new Set())
+    if (!lits.some((v) => v === "working" || v === "idle")) return
     const kind = classifyStateExpr(stateExpr, new Set())
-    if (kind && resolveStrings(litExpr, new Set()).some((v) => isForbiddenLiteral(v, kind))) record(site)
+    if (kind && lits.some((v) => isForbiddenLiteral(v, kind))) record(site)
   }
 
   const visit = (node: ts.Node) => {
@@ -358,12 +545,16 @@ export function scanFileDirectBotRuntimeStateChecks(file: string, source: string
       checkPair(node.left, node.right, node)
       checkPair(node.right, node.left, node)
     } else if (ts.isSwitchStatement(node)) {
-      const kind = classifyStateExpr(node.expression, new Set())
-      if (kind) {
-        for (const clause of node.caseBlock.clauses) {
-          if (ts.isCaseClause(clause)
-            && resolveStrings(clause.expression, new Set()).some((v) => isForbiddenLiteral(v, kind))) {
-            record(clause)
+      const candidates = node.caseBlock.clauses.flatMap((clause) => {
+        if (!ts.isCaseClause(clause)) return []
+        const lits = resolveStrings(clause.expression, new Set())
+        return lits.some((v) => v === "working" || v === "idle") ? [{ clause, lits }] : []
+      })
+      if (candidates.length > 0) {
+        const kind = classifyStateExpr(node.expression, new Set())
+        if (kind) {
+          for (const { clause, lits } of candidates) {
+            if (lits.some((v) => isForbiddenLiteral(v, kind))) record(clause)
           }
         }
       }
@@ -373,13 +564,18 @@ export function scanFileDirectBotRuntimeStateChecks(file: string, source: string
         checkPair(node.arguments[1]!, node.arguments[0]!, node)
       } else if (node.arguments.length === 1) {
         const m = memberAccess(node.expression)
-        const kind = m ? classifyStateExpr(node.arguments[0]!, new Set()) : null
-        if (m && kind) {
-          const hitCollection = (m.prop === "includes" || m.prop === "has")
-            && resolveSetStrings(m.obj, new Set()).some((v) => isForbiddenLiteral(v, kind))
-          const hitRegex = m.prop === "test"
-            && resolveRegexes(m.obj, new Set()).some((r) => r.test("working") || (kind === "owned" && r.test("idle")))
-          if (hitCollection || hitRegex) record(node)
+        if (m && (m.prop === "includes" || m.prop === "has")) {
+          const lits = resolveSetStrings(m.obj, new Set())
+          if (lits.some((v) => v === "working" || v === "idle")) {
+            const kind = classifyStateExpr(node.arguments[0]!, new Set())
+            if (kind && lits.some((v) => isForbiddenLiteral(v, kind))) record(node)
+          }
+        } else if (m?.prop === "test") {
+          const regexes = resolveRegexes(m.obj, new Set())
+          if (regexes.some((r) => matchesForbiddenRegex(r, "owned"))) {
+            const kind = classifyStateExpr(node.arguments[0]!, new Set())
+            if (kind && regexes.some((r) => matchesForbiddenRegex(r, kind))) record(node)
+          }
         }
       }
     }

@@ -129,9 +129,29 @@ describe("bot-running-ssot-contract", () => {
       ].join("\n"),
       "src/web/src/hooks/community/b-regex-lit.ts":
         "export const f = (rt: { state: string }) => /^working$/.test(rt.state)",
+      "src/web/src/hooks/community/b-regex-alt.ts":
+        "export const f = (rt: { state: string }) => /working|running/.test(rt.state)",
+      "src/web/src/hooks/community/b-regex-partial.ts":
+        "export const f = (rt: { state: string }) => /work/i.test(rt.state)",
       "src/web/src/hooks/community/b-regex-const.ts": [
         'const RE = new RegExp("^working$")',
         "export const f = (rt: { state: string }) => RE.test(rt.state)",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-regex-call.ts":
+        'export const f = (rt: { state: string }) => RegExp("^working$").test(rt.state)',
+      "src/web/src/hooks/community/b-regex-owned-neg.ts": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
+        "export const f = (entry: OwnedBotRuntimeEntry) => /^(?!idle$)/.test(entry.state)",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-shorthand-const.ts": [
+        'const WORKING = "working"',
+        "const STATES = { WORKING }",
+        "export const f = (rt: { state: string }) => rt.state === STATES.WORKING",
+      ].join("\n"),
+      "src/web/src/hooks/community/b-spread-arr.ts": [
+        'const BASE = ["working"] as const',
+        "const ACTIVE = [...BASE]",
+        "export const f = (rt: { state: string }) => ACTIVE.includes(rt.state)",
       ].join("\n"),
       "src/web/src/hooks/community/b-object-is.ts":
         'export const f = (rt: { state: string }) => Object.is(rt.state, "working")',
@@ -149,7 +169,13 @@ describe("bot-running-ssot-contract", () => {
       "b-hoisted-arr.ts",
       "b-hoisted-str.ts",
       "b-regex-lit.ts",
+      "b-regex-alt.ts",
+      "b-regex-partial.ts",
       "b-regex-const.ts",
+      "b-regex-call.ts",
+      "b-regex-owned-neg.ts",
+      "b-shorthand-const.ts",
+      "b-spread-arr.ts",
       "b-object-is.ts",
       "b-switch.ts",
     ]) {
@@ -157,7 +183,77 @@ describe("bot-running-ssot-contract", () => {
     }
   })
 
-  it("tracks OwnedBotRuntimeEntry/State provenance across selectors, hooks, and Map iteration for idle checks", () => {
+  it("tracks direct and tuple .state selector returns and array-destructured state checks", () => {
+    const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
+      "src/web/src/hooks/community/s-direct-work.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const botState = useCommunityWsSelector(ws, (s) => s.botRuntimeById.get(id)?.state)",
+        '  return botState === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-direct-idle.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const botState = useCommunityWsSelector(ws, (s) => s.botRuntimeById.get(id)?.state)",
+        '  return botState !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-tuple-work.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const [hydrated, botState] = useCommunityWsSelector(",
+        "    ws, (s) => [s.botRuntimeHydrated, s.botRuntimeById.get(id)?.state] as const,",
+        "  )",
+        '  return hydrated && botState === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-tuple-idle.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const [hydrated, botState] = useCommunityWsSelector(",
+        "    ws, (s) => [s.botRuntimeHydrated, s.botRuntimeById.get(id)?.state] as const,",
+        "  )",
+        '  return hydrated && botState !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-nullish-sel.ts": [
+        "export function f(ws: unknown, id: string) {",
+        '  const botState = useCommunityWsSelector(ws, (s) => s.botRuntimeById.get(id)?.state ?? "offline")',
+        '  return botState === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-inline-sel.ts": [
+        "export function f(ws: unknown, id: string) {",
+        '  return useCommunityWsSelector(ws, (s) => s.botRuntimeById.get(id)?.state) === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-arr-destruct.ts": [
+        "export function f(entry: { state: string }) {",
+        "  const [s] = [entry.state]",
+        '  return s === "working"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/s-tuple-obj-destr.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const [hydrated, { state }] = useCommunityWsSelector(",
+        "    ws, (s) => [s.botRuntimeHydrated, s.botRuntimeById.get(id)] as const,",
+        "  )",
+        '  return hydrated && state !== "idle"',
+        "}",
+      ].join("\n"),
+    })
+    for (const file of [
+      "s-direct-work.ts",
+      "s-direct-idle.ts",
+      "s-tuple-work.ts",
+      "s-tuple-idle.ts",
+      "s-nullish-sel.ts",
+      "s-inline-sel.ts",
+      "s-arr-destruct.ts",
+      "s-tuple-obj-destr.ts",
+    ]) {
+      expect(has(violations, file), file).toBe(true)
+    }
+  })
+
+  it("tracks OwnedBotRuntimeEntry/State provenance across selectors, props, hooks, and Map iteration", () => {
     const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
       "src/web/src/hooks/community/p-single-sel.ts": [
         "export function f(ws: unknown, id: string) {",
@@ -171,6 +267,33 @@ describe("bot-running-ssot-contract", () => {
         "    ws, (s) => [s.botRuntimeHydrated, s.botRuntimeById.get(id)] as const,",
         "  )",
         '  return hydrated && rt?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-obj-sel-destr.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const { runtime } = useCommunityWsSelector(ws, (s) => ({ runtime: s.botRuntimeById.get(id) }))",
+        '  return runtime?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-obj-sel-member.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const sel = useCommunityWsSelector(ws, (s) => ({ runtime: s.botRuntimeById.get(id) }))",
+        '  return sel.runtime?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-obj-sel-shorthand.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const { entry } = useCommunityWsSelector(ws, (s) => {",
+        "    const entry = s.botRuntimeById.get(id)",
+        "    return { entry }",
+        "  })",
+        '  return entry?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-obj-sel-state.ts": [
+        "export function f(ws: unknown, id: string) {",
+        "  const { botState } = useCommunityWsSelector(ws, (s) => ({ botState: s.botRuntimeById.get(id)?.state }))",
+        '  return botState !== "idle"',
         "}",
       ].join("\n"),
       "src/web/src/hooks/community/p-hook-container.ts": [
@@ -187,6 +310,35 @@ describe("bot-running-ssot-contract", () => {
         "  return false",
         "}",
       ].join("\n"),
+      "src/web/src/hooks/community/p-for-of-entry-rt.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        "  for (const [, rt] of botRuntimeById) {",
+        '    if (rt.state !== "idle") return true',
+        "  }",
+        "  return false",
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-for-of-entry-state.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        "  for (const [, { state }] of botRuntimeById) {",
+        '    if (state === "working") return true',
+        "  }",
+        "  return false",
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-for-of-entries-idle.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        "  for (const [, { state }] of botRuntimeById.entries()) {",
+        '    if (state !== "idle") return true',
+        "  }",
+        "  return false",
+        "}",
+      ].join("\n"),
+      "src/web/src/hooks/community/p-entries-some.ts": [
+        "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
+        '  return Array.from(botRuntimeById).some(([, rt]) => rt.state !== "idle")',
+        "}",
+      ].join("\n"),
       "src/web/src/hooks/community/p-for-each.ts": [
         "export function f(botRuntimeById: ReadonlyMap<string, { state: string }>) {",
         "  let busy = false",
@@ -198,6 +350,32 @@ describe("bot-running-ssot-contract", () => {
         "export function f(ws: unknown, id: string) {",
         "  const map = useCommunityWsSelector(ws, (s) => s.botRuntimeById)",
         '  return map.get(id)?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/components/community/p-props-inline.tsx": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
+        "export function BotBadge({ ownedRuntime }: { ownedRuntime?: OwnedBotRuntimeEntry }) {",
+        '  return ownedRuntime?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/components/community/p-props-alias.tsx": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
+        "type BadgeProps = { ownedRuntime?: OwnedBotRuntimeEntry }",
+        "export function BotBadge({ ownedRuntime }: BadgeProps) {",
+        '  return ownedRuntime?.state !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/components/community/p-props-state-iface.tsx": [
+        'import type { OwnedBotRuntimeState } from "@alook/shared"',
+        "interface BadgeProps { botState?: OwnedBotRuntimeState }",
+        "export function BotBadge({ botState }: Readonly<BadgeProps>) {",
+        '  return botState !== "idle"',
+        "}",
+      ].join("\n"),
+      "src/web/src/components/community/p-props-member.tsx": [
+        'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
+        "export function BotBadge(props: { ownedRuntime?: OwnedBotRuntimeEntry }) {",
+        '  return props.ownedRuntime?.state !== "idle"',
         "}",
       ].join("\n"),
       "src/web/src/hooks/community/p-state-type.ts": [
@@ -217,10 +395,22 @@ describe("bot-running-ssot-contract", () => {
     for (const file of [
       "p-single-sel.ts",
       "p-tuple-idx1.ts",
+      "p-obj-sel-destr.ts",
+      "p-obj-sel-member.ts",
+      "p-obj-sel-shorthand.ts",
+      "p-obj-sel-state.ts",
       "p-hook-container.ts",
       "p-for-of.ts",
+      "p-for-of-entry-rt.ts",
+      "p-for-of-entry-state.ts",
+      "p-for-of-entries-idle.ts",
+      "p-entries-some.ts",
       "p-for-each.ts",
       "p-map-alias.ts",
+      "p-props-inline.tsx",
+      "p-props-alias.tsx",
+      "p-props-state-iface.tsx",
+      "p-props-member.tsx",
       "p-state-type.ts",
       "p-owned-switch.ts",
     ]) {
@@ -246,7 +436,7 @@ describe("bot-running-ssot-contract", () => {
     expect(has(violations, "(helperBypass)")).toBe(true)
   })
 
-  it("preserves per-function lexical scope and allows clone status, SSOT calls, and unrelated idle checks", () => {
+  it("preserves lexical scope and allows clone status, SSOT calls, broad regexes, and unrelated idle checks", () => {
     const { violations } = validateBotRunningSsotContract(REPO_ROOT, {
       "src/web/src/hooks/community/ok-lexical-isolation.ts": [
         'import type { OwnedBotRuntimeEntry } from "@alook/shared"',
@@ -259,6 +449,21 @@ describe("bot-running-ssot-contract", () => {
         "  const state = q.fetchStatus",
         '  return state === "idle"',
         "}",
+        "export function unrelatedMapEntries(entries: ReadonlyMap<string, { state: string }>) {",
+        "  for (const [, { state }] of entries) {",
+        '    if (state === "idle") return true',
+        "  }",
+        "  return false",
+        "}",
+        "export function mapKeyNotRuntime(botRuntimeById: ReadonlyMap<string, OwnedBotRuntimeEntry>) {",
+        "  for (const [key] of botRuntimeById) {",
+        '    if (key === "idle") return true',
+        "  }",
+        "  return false",
+        "}",
+        "export const isValidOAuthState = (oauth: { state: string }) => /^[a-z0-9_-]+$/i.test(oauth.state)",
+        "export const isWordState = (oauth: { state: string }) => /^\\w+$/.test(oauth.state)",
+        "export const isNonEmptyState = (oauth: { state: string }) => /\\S+/.test(oauth.state)",
         'export const cloneBusy = (task: { status: string }) => task.status === "working"',
         'export const fixture = { online: true, state: "working", clones: [] }',
         'export const uploadIdle = (upload: { state: string }) => upload.state === "idle"',
