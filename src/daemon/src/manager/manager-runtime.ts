@@ -381,9 +381,7 @@ export class AgentProcessManager {
   forgetAgent(agentId: string): boolean {
     if (this.sessions.has(agentId)) return false;
     const owner = this.activeSpawnState.get(agentId);
-    if (owner && !owner.torndown && !owner.superseded && owner.terminationSemantics === null) {
-      return false;
-    }
+    if (owner && !owner.torndown) return false;
     if (owner) {
       owner.superseded = true;
       owner.discardEvents = true;

@@ -381,6 +381,9 @@ export async function stopAgent(
   if (opts?.expectedSession && host.sessions.get(agentId) !== opts.expectedSession) return;
   if (opts?.clearAgentConfig) {
     const capturedSession = host.sessions.get(agentId);
+    const capturedLifecycle = capturedSession
+      ? host.sessionLifecycles.get(capturedSession)
+      : undefined;
     const capturedOwner = host.activeSpawnState.get(agentId);
     const prevActivity = host.publishedAgentActivity.get(agentId);
     if (capturedOwner) {
@@ -433,6 +436,11 @@ export async function stopAgent(
     const receipt = await capturedSession.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
     if (opts.throwOnStopFailure && receipt?.status === "failed") {
       throw new Error("Agent session stop failed", { cause: receipt.error });
+    }
+    if (receipt?.status === "already_stopping") {
+      const done = capturedLifecycle?.done ?? capturedSession.closed;
+      if (opts.throwOnStopFailure) await done;
+      else await done.catch(() => {});
     }
     return;
   }

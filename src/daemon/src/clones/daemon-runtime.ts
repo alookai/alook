@@ -110,7 +110,8 @@ export function createDaemonLocalCloneRuntime(
     const cfg = manager?.agentRuntimeConfig(agentId) ?? null;
     if (!cfg) return null;
     if (hasLiveMain) return cfg;
-    if (!botMeta?.runtime) return null;
+    if (!botMeta) return null;
+    if (!botMeta.runtime) return cfg;
     return shouldKeepExistingRuntimeConfig(
       cfg,
       buildBotRuntimeConfig({ ...botMeta, runtime: botMeta.runtime }),

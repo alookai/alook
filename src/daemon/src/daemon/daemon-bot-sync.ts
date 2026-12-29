@@ -253,7 +253,6 @@ export function createDaemonBotSync(deps: DaemonBotSyncDeps): DaemonBotSyncContr
       deps.onBotCacheRemoved?.(botId);
     }
     const deleteManagedDir = opts.deleted && Boolean(deps.removeManagedBotDirectory);
-    manager?.forgetAgent?.(botId);
     const stopWork = Promise.resolve(
       manager?.stop(
         botId,
