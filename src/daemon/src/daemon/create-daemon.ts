@@ -380,7 +380,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     getManager: () => managerRef,
     getChannel: () => channelRef,
     invalidateAgentUnreadBoundary,
-    onSchedulesStatus: (active) => selfSleepScheduler?.setHasActiveSchedules(active),
+    onSchedulesStatus: (active) => {
+      selfSleepScheduler?.setHasActiveSchedules(active);
+    },
     removeManagedBotDirectory: (botId) => removeManagedBotDirectory(workingDirectoryBase, botId, log),
     onBotCacheRemoved: (botId) => onBotCacheRemovedRef?.(botId),
     onBotRemovedTeardown: (botId, deleted) => (
@@ -854,7 +856,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const runtimeUpdater = new RuntimeUpdater({
-    onRuntimeUpdated: (runtime) => router?.applyRuntimeProbe(runtime, { forceResend: true }),
+    onRuntimeUpdated: (runtime) => {
+      router?.applyRuntimeProbe(runtime, { forceResend: true });
+    },
     stopSignal: stopAbort.signal,
     logger: log.child("runtime-updater"),
   });
