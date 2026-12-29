@@ -218,6 +218,7 @@ export interface ProbeResult {
   status: "healthy" | "unhealthy";
   version?: string;
   lastError?: string;
+  lastErrorDetail?: string;
   reasoning?: RuntimeReasoningCatalog;
   installMethod?: BackendInstallMethod;
   updateCapability?: BackendUpdateCapability;

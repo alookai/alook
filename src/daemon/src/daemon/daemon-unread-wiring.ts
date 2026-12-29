@@ -45,6 +45,7 @@ import type { EmitBotAuditEventFn } from "./daemon-types.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache } from "./local-self-upload-cache.js";
 import type { DaemonLocalServices, LocalChannelFollowService } from "./local-services.js";
+import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
 
 type RunningCredentialProxy = Awaited<ReturnType<typeof startCredentialProxy>>;
@@ -73,6 +74,7 @@ export interface DaemonLocalServicesDeps {
   getManager: () => AgentProcessManager | null;
   getRouter: () => AgentRouter | null;
   getChannel: () => WsControlChannel | null;
+  reprobeRuntimes?: () => Promise<RuntimeReprobeResult>;
   emitBotAuditEvent: EmitBotAuditEventFn;
 }
 
@@ -144,6 +146,7 @@ export function createDaemonLocalServices(deps: DaemonLocalServicesDeps): Daemon
       const channel = deps.getChannel();
       return channel ? channel.ingestLocalWake(frame) : Promise.resolve("rejected");
     },
+    ...(deps.reprobeRuntimes ? { reprobeRuntimes: deps.reprobeRuntimes } : {}),
     getWakeCounters: () => deps.getChannel()?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
     recordLocalWakeError: () => deps.getChannel()?.recordLocalWakeError(),
   };

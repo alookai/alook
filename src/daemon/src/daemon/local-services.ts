@@ -15,6 +15,7 @@ import type { PeerKeyPinStore } from "../clones/e2ee-trust.js";
 import type { LocalMachineService } from "./local-machine-service.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./local-self-upload-cache.js";
 import type { LocalTriggerManager } from "../triggers/manager.js";
+import type { RuntimeReprobeResult } from "./runtime-self-heal.js";
 
 interface LocalMemoryService {
   commit: (
@@ -64,6 +65,7 @@ export interface DaemonLocalServices {
   e2eeKey?: MachineE2eeKeyPair;
   peerKeyPinStore?: PeerKeyPinStore;
   wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
+  reprobeRuntimes?: () => Promise<RuntimeReprobeResult>;
   getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;
 }

@@ -9,8 +9,10 @@ import {
   probeCliRuntimeAsync,
   probeCommandOutputAsync,
   probeCommandVersionAsync,
+  resolveUserLocalCliFallback,
   scanWindowsPath,
 } from "./probe.js";
+import { stableErrorCode } from "./errors.js";
 
 const dirs: string[] = [];
 
@@ -418,5 +420,278 @@ describe("async non-blocking probes", () => {
       args: [cliJs, "--version"],
       shell: false,
     }]);
+  });
+
+  it("discovers win32 fallback binaries across opencode, codex, claude, cursor-agent, grok, devin, and agy preferring .exe before .cmd", () => {
+    const home = "C:\\Users\\Dev";
+    const env: NodeJS.ProcessEnv = {
+      USERPROFILE: home,
+      APPDATA: `${home}\\AppData\\Roaming`,
+      LOCALAPPDATA: `${home}\\AppData\\Local`,
+      PNPM_HOME: "D:\\pnpm-home",
+      BUN_INSTALL: "D:\\bun",
+      SCOOP: "D:\\scoop",
+      VOLTA_HOME: "D:\\volta",
+      CARGO_HOME: "D:\\cargo",
+    };
+
+    expect(resolveUserLocalCliFallback("opencode", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === `${home}\\.opencode\\bin\\opencode.cmd` || p === `${home}\\.opencode\\bin\\opencode.exe`,
+    }, "win32")).toBe(`${home}\\.opencode\\bin\\opencode.exe`);
+
+    expect(resolveUserLocalCliFallback("opencode", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === `${env.APPDATA}\\npm\\opencode.cmd`,
+    }, "win32")).toBe(`${env.APPDATA}\\npm\\opencode.cmd`);
+
+    expect(resolveUserLocalCliFallback("codex", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === "D:\\pnpm-home\\codex.cmd",
+    }, "win32")).toBe("D:\\pnpm-home\\codex.cmd");
+
+    expect(resolveUserLocalCliFallback("claude", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === "D:\\bun\\bin\\claude.exe",
+    }, "win32")).toBe("D:\\bun\\bin\\claude.exe");
+
+    expect(resolveUserLocalCliFallback("cursor-agent", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === `${env.LOCALAPPDATA}\\cursor-agent\\cursor-agent.cmd`,
+    }, "win32")).toBe(`${env.LOCALAPPDATA}\\cursor-agent\\cursor-agent.cmd`);
+
+    expect(resolveUserLocalCliFallback("grok", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === "D:\\scoop\\shims\\grok.exe",
+    }, "win32")).toBe("D:\\scoop\\shims\\grok.exe");
+
+    expect(resolveUserLocalCliFallback("devin", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === `${env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\devin.exe`,
+    }, "win32")).toBe(`${env.LOCALAPPDATA}\\Microsoft\\WinGet\\Links\\devin.exe`);
+
+    expect(resolveUserLocalCliFallback("agy", {
+      homeDir: home,
+      env,
+      existsSync: (p) => p === "D:\\volta\\bin\\agy.exe",
+    }, "win32")).toBe("D:\\volta\\bin\\agy.exe");
+
+    expect(resolveUserLocalCliFallback("unknown-cli-xyz", {
+      homeDir: home,
+      env,
+      existsSync: () => true,
+    }, "win32")).toBeNull();
+  });
+
+  it.each(["UNKNOWN", "ENOEXEC", "EINVAL", "ENOENT"] as const)(
+    "falls back once from failed direct .cmd unwrap (%s) to safe shell:true on the original Windows shim",
+    async (errCode) => {
+      const shimPath = "C:\\Users\\dev\\AppData\\Roaming\\npm\\opencode.cmd";
+      const targetExe = "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\opencode-windows-x64\\bin\\opencode.exe";
+      const shimBody = '@ECHO off\r\n"%dp0%\\node_modules\\opencode-windows-x64\\bin\\opencode.exe" %*\r\n';
+      const spawnCalls: Array<{ file: string; args: readonly string[]; shell: unknown }> = [];
+      const fakeSpawn = ((file: string, args: readonly string[], opts?: { shell?: unknown }) => {
+        spawnCalls.push({ file, args, shell: opts?.shell });
+        const child = Object.assign(new EventEmitter(), {
+          pid: 5100 + spawnCalls.length,
+          exitCode: null,
+          signalCode: null,
+          stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+          stderr: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+          stdin: { destroy: vi.fn() },
+          kill: vi.fn(() => true),
+        }) as unknown as ChildProcess;
+        queueMicrotask(() => {
+          if (spawnCalls.length === 1) {
+            const err = Object.assign(new Error(`spawn ${errCode}`), {
+              code: errCode,
+              errno: -4094,
+              syscall: "spawn",
+            });
+            child.emit("error", err);
+            return;
+          }
+          child.stdout!.emit("data", Buffer.from("opencode 1.2.9\n", "utf8"));
+          child.emit("close", 0, null);
+        });
+        return child;
+      }) as unknown as typeof spawn;
+
+      const result = await probeCommandVersionAsync(
+        shimPath,
+        [],
+        {
+          existsSync: (p) => p === targetExe,
+          readFileSync: () => shimBody,
+          spawnProcess: fakeSpawn,
+        },
+        "win32",
+      );
+      expect(result).toEqual({ ok: true, version: "opencode 1.2.9" });
+      expect(spawnCalls).toEqual([
+        { file: targetExe, args: ["--version"], shell: false },
+        { file: shimPath, args: ["--version"], shell: true },
+      ]);
+    },
+  );
+
+  it("preserves stableErrorCode-valid UNKNOWN Win32 errno/ext/mode diagnostics and scrubs bounded stderr with zero PII/paths", async () => {
+    const fakeUnknownSpawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 6001,
+        exitCode: null,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stderr: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stdin: { destroy: vi.fn() },
+        kill: vi.fn(() => true),
+      }) as unknown as ChildProcess;
+      queueMicrotask(() => {
+        child.emit("error", Object.assign(new Error("spawn C:\\Users\\Alice\\bin\\opencode.exe UNKNOWN"), {
+          code: "UNKNOWN",
+          errno: -4094,
+          syscall: "spawn",
+        }));
+      });
+      return child;
+    }) as unknown as typeof spawn;
+
+    const unknownRes = await probeCommandVersionAsync(
+      "C:\\Users\\Alice\\.opencode\\bin\\opencode.exe",
+      [],
+      { spawnProcess: fakeUnknownSpawn },
+      "win32",
+    );
+    expect(unknownRes.ok).toBe(false);
+    if (!unknownRes.ok) {
+      expect(unknownRes.error).toBe("UNKNOWN_spawn_-4094_exe_direct");
+      expect(stableErrorCode(unknownRes.error, "probe_failed")).toBe(unknownRes.error);
+      expect(unknownRes.detail).toContain("errno -4094");
+      expect(unknownRes.detail).not.toContain("Alice");
+    }
+
+    const fakeStderrSpawn = (() => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: 6002,
+        exitCode: null,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stderr: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stdin: { destroy: vi.fn() },
+        kill: vi.fn(() => true),
+      }) as unknown as ChildProcess;
+      queueMicrotask(() => {
+        child.stderr!.emit("data", Buffer.from("Failed at C:\\Users\\Alice\\secret\\opencode.exe, token sk-ant-secret12345\n" + "x".repeat(8192), "utf8"));
+        child.emit("close", 1, null);
+      });
+      return child;
+    }) as unknown as typeof spawn;
+
+    const exitRes = await probeCliRuntimeAsync(
+      "opencode",
+      { spawnProcess: fakeStderrSpawn },
+      "C:\\Users\\Alice\\.opencode\\bin\\opencode.exe",
+      "win32",
+    );
+    expect(exitRes.status).toBe("unhealthy");
+    expect(exitRes.lastError).toBe("1");
+    expect(exitRes.lastErrorDetail).toBeDefined();
+    expect(exitRes.lastErrorDetail).toContain("[redacted-path]");
+    expect(exitRes.lastErrorDetail).toContain("[redacted-token]");
+    expect(exitRes.lastErrorDetail).not.toContain("Alice");
+    expect(exitRes.lastErrorDetail).not.toContain("sk-ant-secret12345");
+  });
+
+  it("handles synchronous spawn throws with UNKNOWN diagnostics and retries .cmd shims safely via shell:true", async () => {
+    const shimPath = "C:\\tools\\opencode.cmd";
+    const targetExe = "C:\\tools\\opencode-real.exe";
+    const shimBody = '@ECHO off\r\n"%dp0%\\opencode-real.exe" %*\r\n';
+    let calls = 0;
+    const syncThrowThenOk = ((file: string, _args: readonly string[], opts?: { shell?: unknown }) => {
+      calls += 1;
+      if (calls === 1) {
+        expect(file).toBe(targetExe);
+        expect(opts?.shell).toBe(false);
+        throw Object.assign(new Error("sync spawn EINVAL"), { code: "EINVAL", errno: -4071, syscall: "spawn" });
+      }
+      expect(file).toBe(shimPath);
+      expect(opts?.shell).toBe(true);
+      const child = Object.assign(new EventEmitter(), {
+        pid: 6010,
+        exitCode: null,
+        signalCode: null,
+        stdout: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stderr: Object.assign(new EventEmitter(), { destroy: vi.fn() }),
+        stdin: { destroy: vi.fn() },
+        kill: vi.fn(() => true),
+      }) as unknown as ChildProcess;
+      queueMicrotask(() => {
+        child.stdout!.emit("data", Buffer.from("opencode 1.3.0\n", "utf8"));
+        child.emit("close", 0, null);
+      });
+      return child;
+    }) as unknown as typeof spawn;
+
+    expect(
+      await probeCommandVersionAsync(
+        shimPath,
+        [],
+        { existsSync: (p) => p === targetExe, readFileSync: () => shimBody, spawnProcess: syncThrowThenOk },
+        "win32",
+      ),
+    ).toEqual({ ok: true, version: "opencode 1.3.0" });
+    expect(calls).toBe(2);
+
+    // Sync throw on direct non-shim binary with missing error code preserves deterministic diagnostic token.
+    const syncThrowDirect = (() => {
+      throw Object.assign(new Error("unknown failure"), { errno: -4094 });
+    }) as unknown as typeof spawn;
+    const directRes = await probeCommandVersionAsync("C:\\tools\\opencode", [], { spawnProcess: syncThrowDirect }, "win32");
+    expect(directRes.ok).toBe(false);
+    if (!directRes.ok) {
+      expect(directRes.error).toBe("version_probe_failed_spawn_-4094_bin_direct");
+      expect(stableErrorCode(directRes.error, "probe_failed")).toBe(directRes.error);
+    }
+
+    // Direct .cmd unwrap fail + unsafe shell chars in retry fails closed without spawning shell:true.
+    const unsafeFallback = await probeCommandOutputAsync(
+      "C:\\tools\\opencode.cmd",
+      ["&calc"],
+      "win32",
+      {
+        existsSync: (p) => p === targetExe,
+        readFileSync: () => shimBody,
+        spawnProcess: (() => {
+          throw Object.assign(new Error("boom"), { code: "UNKNOWN", errno: -4094, syscall: "spawn" });
+        }) as unknown as typeof spawn,
+      },
+    );
+    expect(unsafeFallback).toEqual({ ok: false, error: "unsafe_windows_shell_args" });
+
+    // Direct .cmd unwrap fail + shell retry also failing with UNKNOWN preserves retry shell diagnostics.
+    const doubleFail = await probeCommandVersionAsync(
+      shimPath,
+      [],
+      {
+        existsSync: (p) => p === targetExe,
+        readFileSync: () => shimBody,
+        spawnProcess: (() => {
+          throw Object.assign(new Error("still broken"), { code: "UNKNOWN", errno: -4094, syscall: "spawn" });
+        }) as unknown as typeof spawn,
+      },
+      "win32",
+    );
+    expect(doubleFail.ok).toBe(false);
+    if (!doubleFail.ok) {
+      expect(doubleFail.error).toBe("UNKNOWN_spawn_-4094_cmd_shell");
+      expect(doubleFail.detail).toContain("mode shell");
+    }
   });
 });

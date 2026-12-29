@@ -2,7 +2,14 @@ import * as path from "node:path";
 import { readPathEnv } from "@alook/shared/child-env";
 import { readBoundedRegularFileUtf8 } from "../util/security.js";
 import { writePrivateJsonAtomic } from "./private-json-file.js";
-import { mergeFreshPathIntoEnv, readFreshPathEnvironment, type readShellEnvironment, type readWindowsRegistryPath } from "./shell-environment.js";
+import {
+  mergeFreshPathIntoEnv,
+  mergeWindowsToolPathDirs,
+  readFreshPathEnvironment,
+  type readShellEnvironment,
+  type readWindowsRegistryPath,
+  type WindowsToolDirsDeps,
+} from "./shell-environment.js";
 
 const PATH_SNAPSHOT_SCHEMA_VERSION = 1 as const;
 export const PATH_SNAPSHOT_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -126,24 +133,35 @@ export function applyCachedPathSnapshot(options: {
   platform?: NodeJS.Platform;
   nowMs?: number;
   ttlMs?: number;
+  windowsToolDirsDeps?: WindowsToolDirsDeps;
 }): { hit: boolean; merged: boolean } {
   const platform = options.platform ?? process.platform;
+  const targetEnv = options.targetEnv ?? process.env;
   const snapshot = readPathSnapshot(options.baseDir, {
     platform,
     nowMs: options.nowMs,
     ttlMs: options.ttlMs,
   });
-  if (!snapshot) return { hit: false, merged: false };
-  const delimiter = platform === "win32" ? path.win32.delimiter : path.posix.delimiter;
-  const freshEnv: NodeJS.ProcessEnv = {
-    [platform === "win32" ? "Path" : "PATH"]: snapshot.entries.join(delimiter),
-  };
-  const targetEnv = options.targetEnv ?? process.env;
-  const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
-  const mergedExtra = options.extraTargetEnv
-    ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, platform)
-    : false;
-  return { hit: true, merged: mergedPrimary || mergedExtra };
+  let merged = false;
+  if (snapshot) {
+    const delimiter = platform === "win32" ? path.win32.delimiter : path.posix.delimiter;
+    const freshEnv: NodeJS.ProcessEnv = {
+      [platform === "win32" ? "Path" : "PATH"]: snapshot.entries.join(delimiter),
+    };
+    const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
+    const mergedExtra = options.extraTargetEnv
+      ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, platform)
+      : false;
+    merged = mergedPrimary || mergedExtra;
+  }
+  if (platform === "win32") {
+    const mergedTools = mergeWindowsToolPathDirs(targetEnv, {
+      extraTargetEnv: options.extraTargetEnv,
+      deps: options.windowsToolDirsDeps,
+    });
+    merged = merged || mergedTools;
+  }
+  return { hit: snapshot !== null, merged };
 }
 
 export async function refreshPathSnapshotInBackground(options: {
@@ -153,8 +171,10 @@ export async function refreshPathSnapshotInBackground(options: {
   platform?: NodeJS.Platform;
   timeoutMs?: number;
   nowMs?: number;
+  forceShellEnvironment?: boolean;
   readEnvironment?: typeof readShellEnvironment;
   readWindowsPath?: typeof readWindowsRegistryPath;
+  windowsToolDirsDeps?: WindowsToolDirsDeps;
   onSource?: (source: "reg" | "powershell") => void;
 }): Promise<{ refreshed: boolean; merged: boolean }> {
   const targetEnv = options.targetEnv ?? process.env;
@@ -164,8 +184,10 @@ export async function refreshPathSnapshotInBackground(options: {
       env: targetEnv,
       platform,
       timeoutMs: options.timeoutMs ?? 5_000,
+      forceShellEnvironment: options.forceShellEnvironment,
       readEnvironment: options.readEnvironment,
       readWindowsPath: options.readWindowsPath,
+      windowsToolDirsDeps: options.windowsToolDirsDeps,
       onSource: options.onSource,
     });
     const entries = extractAbsolutePathEntriesFromEnv(freshEnv, platform);

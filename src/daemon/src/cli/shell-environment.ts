@@ -1,5 +1,6 @@
 import windowsShellEnvironment from "./windows-shell-environment.json";
 import { spawn, type ChildProcess } from "node:child_process";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { userInfo } from "node:os";
 import { readPathEnv, sanitizeChildEnv } from "@alook/shared/child-env";
@@ -232,8 +233,149 @@ export function mergeFreshPathIntoEnv(
 
 const WINDOWS_REG_PATH_TIMEOUT_MS = 2_000;
 const WINDOWS_REG_MAX_ENTRIES = 256;
+const WINDOWS_FNM_MAX_VERSIONS = 32;
 const WINDOWS_REG_MACHINE_ENV_KEY = "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment";
 const WINDOWS_REG_USER_ENV_KEY = "HKCU\\Environment";
+
+export interface WindowsToolDirsDeps {
+  isDirectory?: (dirPath: string) => boolean;
+  readDirEntries?: (dirPath: string) => string[];
+}
+
+function defaultIsDirectory(dirPath: string): boolean {
+  try {
+    return fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function defaultReadDirEntries(dirPath: string): string[] {
+  try {
+    return fs.readdirSync(dirPath);
+  } catch {
+    return [];
+  }
+}
+
+function parseSemverTuple(raw: string): [number, number, number] {
+  const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(raw.trim());
+  return m ? [Number(m[1]), Number(m[2] ?? 0), Number(m[3] ?? 0)] : [-1, -1, -1];
+}
+
+function compareSemverDescending(a: string, b: string): number {
+  const [a1, a2, a3] = parseSemverTuple(a);
+  const [b1, b2, b3] = parseSemverTuple(b);
+  return (b1 - a1) || (b2 - a2) || (b3 - a3) || b.localeCompare(a);
+}
+
+export function discoverWindowsToolPathDirs(
+  env: Readonly<NodeJS.ProcessEnv>,
+  deps: WindowsToolDirsDeps = {},
+): string[] {
+  const isDir = deps.isDirectory ?? defaultIsDirectory;
+  const readDir = deps.readDirEntries ?? defaultReadDirEntries;
+  const rawHome = readEnvCaseInsensitive(env, "USERPROFILE") ?? readEnvCaseInsensitive(env, "HOME");
+  const home = rawHome && isSafeAbsoluteWindowsPath(rawHome) ? rawHome : undefined;
+  const rawAppData = readEnvCaseInsensitive(env, "APPDATA");
+  const appData = rawAppData && isSafeAbsoluteWindowsPath(rawAppData)
+    ? rawAppData
+    : (home ? path.win32.join(home, "AppData", "Roaming") : undefined);
+  const rawLocalAppData = readEnvCaseInsensitive(env, "LOCALAPPDATA");
+  const localAppData = rawLocalAppData && isSafeAbsoluteWindowsPath(rawLocalAppData)
+    ? rawLocalAppData
+    : (home ? path.win32.join(home, "AppData", "Local") : undefined);
+
+  const candidates: string[] = [];
+  const push = (candidate: string | undefined): void => {
+    if (!candidate) return;
+    const trimmed = candidate.trim();
+    if (isSafeAbsoluteWindowsPath(trimmed)) candidates.push(trimmed);
+  };
+  const pushJoined = (base: string | undefined, ...segs: string[]): void => {
+    if (!base) return;
+    const trimmed = base.trim();
+    if (isSafeAbsoluteWindowsPath(trimmed)) push(path.win32.join(trimmed, ...segs));
+  };
+
+  pushJoined(appData, "npm");
+  push(readEnvCaseInsensitive(env, "PNPM_HOME"));
+  pushJoined(localAppData, "pnpm");
+  pushJoined(home, ".opencode", "bin");
+  pushJoined(readEnvCaseInsensitive(env, "SCOOP"), "shims");
+  pushJoined(home, "scoop", "shims");
+  pushJoined(readEnvCaseInsensitive(env, "BUN_INSTALL"), "bin");
+  pushJoined(home, ".bun", "bin");
+  pushJoined(readEnvCaseInsensitive(env, "VOLTA_HOME"), "bin");
+  pushJoined(home, ".volta", "bin");
+  push(readEnvCaseInsensitive(env, "NVM_SYMLINK"));
+  push(readEnvCaseInsensitive(env, "FNM_MULTISHELL_PATH"));
+
+  const fnmRoots = new Set<string>();
+  for (const root of [
+    readEnvCaseInsensitive(env, "FNM_DIR"),
+    appData ? path.win32.join(appData, "fnm") : undefined,
+    localAppData ? path.win32.join(localAppData, "fnm") : undefined,
+  ]) {
+    if (root && isSafeAbsoluteWindowsPath(root.trim())) fnmRoots.add(root.trim());
+  }
+  for (const fnmRoot of fnmRoots) {
+    push(path.win32.join(fnmRoot, "aliases", "default"));
+    const versionsDir = path.win32.join(fnmRoot, "node-versions");
+    const versionNames = readDir(versionsDir)
+      .filter((entry) => entry && !/[\\/\0\r\n]/.test(entry) && entry !== "." && entry !== "..")
+      .sort(compareSemverDescending)
+      .slice(0, WINDOWS_FNM_MAX_VERSIONS);
+    for (const version of versionNames) {
+      push(path.win32.join(versionsDir, version, "installation"));
+    }
+  }
+
+  pushJoined(home, ".local", "bin");
+  pushJoined(readEnvCaseInsensitive(env, "CARGO_HOME"), "bin");
+  pushJoined(home, ".cargo", "bin");
+  pushJoined(localAppData, "Microsoft", "WinGet", "Links");
+  pushJoined(localAppData, "cursor-agent");
+
+  const seen = new Set<string>();
+  const discovered: string[] = [];
+  for (const dir of candidates) {
+    const key = normalizePathEntryKey(dir, "win32");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    if (!isDir(dir)) continue;
+    discovered.push(dir);
+    if (discovered.length >= WINDOWS_REG_MAX_ENTRIES) break;
+  }
+  return discovered;
+}
+
+export function mergeWindowsToolPathDirs(
+  targetEnv: NodeJS.ProcessEnv,
+  options: { extraTargetEnv?: NodeJS.ProcessEnv; deps?: WindowsToolDirsDeps } = {},
+): boolean {
+  const dirs = discoverWindowsToolPathDirs(targetEnv, options.deps);
+  if (dirs.length === 0) return false;
+  const freshEnv: NodeJS.ProcessEnv = { Path: dirs.join(path.win32.delimiter) };
+  const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, "win32");
+  const mergedExtra = options.extraTargetEnv
+    ? mergeFreshPathIntoEnv(options.extraTargetEnv, freshEnv, "win32")
+    : false;
+  return mergedPrimary || mergedExtra;
+}
+
+function appendWindowsToolDirsToPathValue(
+  rawPath: string,
+  env: Readonly<NodeJS.ProcessEnv>,
+  deps?: WindowsToolDirsDeps,
+): string {
+  const toolDirs = discoverWindowsToolPathDirs(env, deps);
+  if (toolDirs.length === 0) return rawPath;
+  const tempEnv: NodeJS.ProcessEnv = { Path: rawPath };
+  mergeFreshPathIntoEnv(tempEnv, { Path: toolDirs.join(path.win32.delimiter) }, "win32");
+  const combined = splitPathEntries(readPathEnv(tempEnv), path.win32.delimiter);
+  return combined.slice(0, WINDOWS_REG_MAX_ENTRIES).join(path.win32.delimiter);
+}
 
 function readEnvCaseInsensitive(env: Readonly<NodeJS.ProcessEnv>, name: string): string | undefined {
   const upper = name.toUpperCase();
@@ -400,14 +542,20 @@ export async function readFreshPathEnvironment(options: {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
+  forceShellEnvironment?: boolean;
   readEnvironment?: typeof readShellEnvironment;
   readWindowsPath?: typeof readWindowsRegistryPath;
+  windowsToolDirsDeps?: WindowsToolDirsDeps;
   onSource?: (source: "reg" | "powershell") => void;
 } = {}): Promise<NodeJS.ProcessEnv> {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const timeoutMs = options.timeoutMs ?? 5_000;
-  if (platform === "win32" && (options.readWindowsPath !== undefined || options.readEnvironment === undefined)) {
+  if (
+    platform === "win32"
+    && !options.forceShellEnvironment
+    && (options.readWindowsPath !== undefined || options.readEnvironment === undefined)
+  ) {
     const readRegPath = options.readWindowsPath ?? readWindowsRegistryPath;
     try {
       const regPath = await readRegPath({
@@ -416,7 +564,7 @@ export async function readFreshPathEnvironment(options: {
       });
       if (regPath) {
         options.onSource?.("reg");
-        return { PATH: regPath };
+        return { PATH: appendWindowsToolDirsToPathValue(regPath, env, options.windowsToolDirsDeps) };
       }
     } catch {
       // Fall through to PowerShell shell environment capture on error.
@@ -424,7 +572,18 @@ export async function readFreshPathEnvironment(options: {
   }
   const readEnv = options.readEnvironment ?? readShellEnvironment;
   const fresh = await readEnv({ env, platform, timeoutMs });
-  if (platform === "win32") options.onSource?.("powershell");
+  if (platform === "win32") {
+    options.onSource?.("powershell");
+    const freshPath = readPathEnv(fresh);
+    if (freshPath) {
+      const next = { ...fresh };
+      for (const key of Object.keys(next)) {
+        if (key.toUpperCase() === "PATH") delete next[key];
+      }
+      next.PATH = appendWindowsToolDirsToPathValue(freshPath, { ...env, ...fresh }, options.windowsToolDirsDeps);
+      return next;
+    }
+  }
   return fresh;
 }
 
@@ -433,8 +592,10 @@ interface RefreshPathFromShellOptions {
   extraTargetEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
+  forceShellEnvironment?: boolean;
   readEnvironment?: typeof readShellEnvironment;
   readWindowsPath?: typeof readWindowsRegistryPath;
+  windowsToolDirsDeps?: WindowsToolDirsDeps;
 }
 
 export async function refreshProcessPathFromShell(
@@ -447,8 +608,10 @@ export async function refreshProcessPathFromShell(
       env: targetEnv,
       platform,
       timeoutMs: options.timeoutMs ?? 5_000,
+      forceShellEnvironment: options.forceShellEnvironment,
       readEnvironment: options.readEnvironment,
       readWindowsPath: options.readWindowsPath,
+      windowsToolDirsDeps: options.windowsToolDirsDeps,
     });
     const mergedPrimary = mergeFreshPathIntoEnv(targetEnv, freshEnv, platform);
     const mergedExtra = options.extraTargetEnv

@@ -30,7 +30,7 @@ import {
   type AgentDriverRegistry,
 } from "./registry.js";
 import { LogicalAgentSession } from "./controller/logical-session.js";
-import { scrubDriverError, stableErrorCode } from "./internal/errors.js";
+import { scrubDriverError, scrubDriverErrorMessage, stableErrorCode } from "./internal/errors.js";
 import { isValidRecentContextTopK, sanitizeRecentContextData } from "./internal/recent-context.js";
 
 export interface RuntimeInstallInfo {
@@ -263,7 +263,9 @@ export function createAgentDriverSdkWithRegistry<Specs>(
           error: {
             category: "runtime_unavailable",
             code: stableErrorCode(result.lastError, "probe_failed"),
-            message: `Backend ${input.backend} is unavailable`,
+            message: result.lastErrorDetail
+              ? scrubDriverErrorMessage(result.lastErrorDetail, `Backend ${input.backend} is unavailable`)
+              : `Backend ${input.backend} is unavailable`,
             retryable: true,
           },
           capabilities,

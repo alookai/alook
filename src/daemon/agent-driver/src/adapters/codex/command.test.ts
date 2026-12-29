@@ -284,4 +284,37 @@ describe("Windows Codex App discovery", () => {
     expect(resolveCodexCommand(undefined, f.deps, "win32", "codex-app")).toBeUndefined();
     expect(f.deps.which).not.toHaveBeenCalled();
   });
+
+  it("discovers win32 codex-cli in standard user/package-manager fallback directories when absent from PATH, preferring .exe over .cmd", () => {
+    const home = "C:\\Users\\Alice";
+    const env = {
+      USERPROFILE: home,
+      APPDATA: `${home}\\AppData\\Roaming`,
+      LOCALAPPDATA: `${home}\\AppData\\Local`,
+    };
+    const npmCmd = `${env.APPDATA}\\npm\\codex.cmd`;
+    const npmExe = `${env.APPDATA}\\npm\\codex.exe`;
+    const scoopShim = `${home}\\scoop\\shims\\codex.cmd`;
+
+    expect(resolveCodexCommand(undefined, {
+      homeDir: home,
+      env,
+      which: () => null,
+      existsSync: (p) => p === npmCmd,
+    }, "win32", "codex-cli")).toBe(npmCmd);
+
+    expect(resolveCodexCommand(undefined, {
+      homeDir: home,
+      env,
+      which: () => null,
+      existsSync: (p) => p === npmCmd || p === npmExe,
+    }, "win32", "codex-cli")).toBe(npmExe);
+
+    expect(resolveCodexCommand(undefined, {
+      homeDir: home,
+      env,
+      which: () => null,
+      existsSync: (p) => p === scoopShim,
+    }, "win32", "codex-cli")).toBe(scoopShim);
+  });
 });

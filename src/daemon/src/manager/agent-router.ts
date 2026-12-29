@@ -257,6 +257,14 @@ export class AgentRouter {
     return changed;
   }
 
+  applyRuntimeReport(runtimes: readonly HostReadyRuntime[], options?: { forceResend?: boolean }): boolean {
+    const changed = this.machine.applyRuntimeReport(runtimes);
+    if (changed || options?.forceResend) {
+      this.scheduleReadyFrameResend();
+    }
+    return changed;
+  }
+
   /**
    * Drop an agent from the running set because the daemon itself decided to
    * stop it — idle hibernation or stall-recovery termination — WITHOUT a

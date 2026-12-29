@@ -5,7 +5,7 @@ import {
   type BackendProbe,
 } from "@alook/agent-driver";
 import type { HostReadyRuntime } from "../server/contract.js";
-import { createRuntimeSelfHeal } from "./runtime-self-heal.js";
+import { createRuntimeReprobe, createRuntimeSelfHeal } from "./runtime-self-heal.js";
 
 const STUB_CAPS: BackendCapabilities = getBuiltinBackendCapabilities("agy");
 
@@ -175,5 +175,100 @@ describe("createRuntimeSelfHeal", () => {
     });
     expect(await ensureAborted("agy")).toBe(false);
     expect(abortedProbe).not.toHaveBeenCalled();
+  });
+});
+
+describe("createRuntimeReprobe", () => {
+  it("coalesces concurrent reprobe calls, refreshes live PATH, batch-applies runtimes, and triggers one coalesced ready resend", async () => {
+    let releaseDetect!: () => void;
+    const detectGate = new Promise<void>((r) => { releaseDetect = r; });
+    const refreshLivePath = vi.fn(async () => true);
+    const refreshShellProfile = vi.fn(async () => true);
+    const detectAllRuntimes = vi.fn(async () => {
+      await detectGate;
+      return [
+        { id: "opencode", status: "healthy" as const, version: "1.2.3" },
+        { id: "claude", status: "unhealthy" as const, lastError: "not_on_path" },
+      ];
+    });
+    const applyRuntimeReport = vi.fn(() => true);
+
+    const reprobe = createRuntimeReprobe({
+      platform: "win32",
+      refreshLivePath,
+      refreshShellProfile,
+      detectAllRuntimes,
+      applyRuntimeReport,
+    });
+
+    const p1 = reprobe();
+    const p2 = reprobe();
+    await vi.waitFor(() => expect(detectAllRuntimes).toHaveBeenCalledTimes(1));
+    releaseDetect();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ ok: true, healthyCount: 1, changed: true });
+    expect(r2).toEqual({ ok: true, healthyCount: 1, changed: true });
+    expect(refreshLivePath).toHaveBeenCalledTimes(1);
+    expect(refreshShellProfile).not.toHaveBeenCalled();
+    expect(detectAllRuntimes).toHaveBeenCalledTimes(1);
+    expect(applyRuntimeReport).toHaveBeenCalledTimes(1);
+    expect(applyRuntimeReport).toHaveBeenCalledWith(
+      [
+        { id: "opencode", status: "healthy", version: "1.2.3" },
+        { id: "claude", status: "unhealthy", lastError: "not_on_path" },
+      ],
+      { forceResend: true },
+    );
+  });
+
+  it("runs bounded PowerShell $PROFILE fallback ONLY on win32 when 0 healthy runtimes remain, and aborts cleanly on stopSignal", async () => {
+    const refreshLivePath = vi.fn(async () => false);
+    const refreshShellProfile = vi.fn(async () => true);
+    const detectAllRuntimes = vi.fn()
+      .mockResolvedValueOnce([{ id: "codex-cli", status: "unhealthy" as const, lastError: "not_installed" }])
+      .mockResolvedValueOnce([{ id: "codex-cli", status: "healthy" as const, version: "0.99.0" }]);
+    const applyRuntimeReport = vi.fn(() => true);
+
+    const reprobe = createRuntimeReprobe({
+      platform: "win32",
+      refreshLivePath,
+      refreshShellProfile,
+      detectAllRuntimes,
+      applyRuntimeReport,
+    });
+
+    expect(await reprobe()).toEqual({ ok: true, healthyCount: 1, changed: true });
+    expect(refreshLivePath).toHaveBeenCalledTimes(1);
+    expect(refreshShellProfile).toHaveBeenCalledTimes(1);
+    expect(detectAllRuntimes).toHaveBeenCalledTimes(2);
+
+    const stopAbort = new AbortController();
+    stopAbort.abort();
+    const abortedReprobe = createRuntimeReprobe({
+      platform: "win32",
+      stopSignal: stopAbort.signal,
+      refreshLivePath: vi.fn(async () => true),
+      detectAllRuntimes: vi.fn(async () => []),
+      applyRuntimeReport: vi.fn(() => false),
+    });
+    await expect(abortedReprobe()).rejects.toThrow(/daemon stopping/i);
+
+    // Fail-open when refreshLivePath / refreshShellProfile throw, and verify test-mode default refreshers no-op cleanly.
+    const throwingReprobe = createRuntimeReprobe({
+      platform: "win32",
+      refreshLivePath: async () => { throw new Error("reg failed"); },
+      refreshShellProfile: async () => { throw new Error("ps failed"); },
+      detectAllRuntimes: async () => [{ id: "opencode", status: "unhealthy", lastError: "not_on_path" }],
+      applyRuntimeReport: () => false,
+    });
+    expect(await throwingReprobe()).toEqual({ ok: true, healthyCount: 0, changed: false });
+
+    const defaultRefreshReprobe = createRuntimeReprobe({
+      platform: "win32",
+      detectAllRuntimes: async () => [{ id: "opencode", status: "unhealthy", lastError: "not_on_path" }],
+      applyRuntimeReport: () => false,
+    });
+    expect(await defaultRefreshReprobe()).toEqual({ ok: true, healthyCount: 0, changed: false });
   });
 });

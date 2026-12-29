@@ -153,4 +153,44 @@ describe("path-snapshot-cache", () => {
       "C:\\Windows\\System32",
     ]);
   });
+
+  it("merges static Win32 tool-manager dirs on BOTH snapshot cache hit and cache miss without spawning", () => {
+    const baseDir = mkTmp();
+    const nowMs = Date.UTC(2026, 11, 23, 0, 0, 0);
+    const home = "C:\\Users\\Alice";
+    const npmDir = `${home}\\AppData\\Roaming\\npm`;
+    const opencodeDir = `${home}\\.opencode\\bin`;
+    const deps = {
+      isDirectory: (d: string) => d === npmDir || d === opencodeDir,
+      readDirEntries: () => [] as string[],
+    };
+
+    // 1) Cache miss still merges static Win32 tool dirs into targetEnv and extraTargetEnv.
+    const missTarget: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32", USERPROFILE: home };
+    const missExtra: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    const missRes = applyCachedPathSnapshot({
+      baseDir,
+      targetEnv: missTarget,
+      extraTargetEnv: missExtra,
+      platform: "win32",
+      nowMs,
+      windowsToolDirsDeps: deps,
+    });
+    expect(missRes).toEqual({ hit: false, merged: true });
+    expect(missTarget.Path).toBe(`C:\\Windows\\System32;${npmDir};${opencodeDir}`);
+    expect(missExtra.Path).toBe(`C:\\Windows\\System32;${npmDir};${opencodeDir}`);
+
+    // 2) Cache hit merges cached entries first, then appends newly created static Win32 tool dirs.
+    writePathSnapshot(baseDir, ["C:\\Windows\\System32", "C:\\Existing\\Bin"], { platform: "win32", nowMs });
+    const hitTarget: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32", USERPROFILE: home };
+    const hitRes = applyCachedPathSnapshot({
+      baseDir,
+      targetEnv: hitTarget,
+      platform: "win32",
+      nowMs: nowMs + 1000,
+      windowsToolDirsDeps: deps,
+    });
+    expect(hitRes).toEqual({ hit: true, merged: true });
+    expect(hitTarget.Path).toBe(`C:\\Windows\\System32;C:\\Existing\\Bin;${npmDir};${opencodeDir}`);
+  });
 });

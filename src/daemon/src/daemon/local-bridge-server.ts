@@ -19,6 +19,7 @@ import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js
 const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
 export const LOCAL_BRIDGE_EXPECTED_OWNER_HEADER = "x-alook-expected-owner";
 const DEFAULT_SOCKET_TIMEOUT_MS = 2_000;
+const DEFAULT_REPROBE_TIMEOUT_MS = 15_000;
 const STALE_PROBE_TIMEOUT_MS = 150;
 
 export interface LocalBridgeServerOptions {
@@ -29,10 +30,11 @@ export interface LocalBridgeServerOptions {
   installSource?: DaemonInstallSource;
   localServices: Pick<
     DaemonLocalServices,
-    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError"
+    "machineId" | "ownerUserId" | "installSource" | "wakeIngress" | "reprobeRuntimes" | "getWakeCounters" | "recordLocalWakeError"
   >;
   logger?: Pick<Logger, "info" | "warn" | "debug">;
   socketTimeoutMs?: number;
+  reprobeTimeoutMs?: number;
   maxBodyBytes?: number;
 }
 
@@ -313,6 +315,7 @@ export async function startLocalBridgeServer(
   const protocolVersion = LOCAL_BRIDGE_PROTOCOL_VERSION;
   const requireOwnerHeader = installSource === "managed-slot";
   const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
+  const reprobeTimeoutMs = options.reprobeTimeoutMs ?? DEFAULT_REPROBE_TIMEOUT_MS;
   const maxBodyBytes = options.maxBodyBytes ?? MAX_LOCAL_BRIDGE_BODY_BYTES;
   const isPipe = isWindowsNamedPipe(socketPath);
   const authToken = options.authToken?.trim() || crypto.randomBytes(32).toString("hex");
@@ -339,8 +342,11 @@ export async function startLocalBridgeServer(
   const server = http.createServer((req, res) => {
     const method = (req.method ?? "GET").toUpperCase();
     const pathname = (req.url ?? "/").split("?")[0] ?? "/";
+    const routeTimeoutMs = method === "POST" && pathname === "/v1/runtimes/reprobe"
+      ? reprobeTimeoutMs
+      : socketTimeoutMs;
 
-    req.socket.setTimeout(socketTimeoutMs, () => {
+    req.socket.setTimeout(routeTimeoutMs, () => {
       req.socket.destroy();
     });
 
@@ -380,7 +386,7 @@ export async function startLocalBridgeServer(
         return;
       }
 
-      if (method === "POST" && pathname === "/v1/wake") {
+      const readJsonObjectBody = async (): Promise<Record<string, unknown> | null> => {
         let rawBody: Buffer;
         try {
           rawBody = await readBoundedBody(req, maxBodyBytes);
@@ -391,25 +397,27 @@ export async function startLocalBridgeServer(
           } else {
             writeJson(res, 400, { error: "failed to read body" });
           }
-          return;
+          return null;
         }
-
         let parsed: unknown;
         try {
           parsed = JSON.parse(rawBody.toString("utf8"));
         } catch {
           localServices.recordLocalWakeError?.();
           writeJson(res, 400, { error: "invalid JSON body" });
-          return;
+          return null;
         }
-
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           localServices.recordLocalWakeError?.();
           writeJson(res, 400, { error: "invalid request body" });
-          return;
+          return null;
         }
+        return parsed as Record<string, unknown>;
+      };
 
-        const record = parsed as { machineId?: unknown; frames?: unknown };
+      if (method === "POST" && pathname === "/v1/wake") {
+        const record = await readJsonObjectBody();
+        if (!record) return;
         if (
           !localServices.machineId
           || typeof record.machineId !== "string"
@@ -470,6 +478,51 @@ export async function startLocalBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/v1/runtimes/reprobe") {
+        if (!localServices.reprobeRuntimes) {
+          req.resume();
+          writeJson(res, 404, { error: "not found" });
+          return;
+        }
+        const record = await readJsonObjectBody();
+        if (!record) return;
+        const keys = Object.keys(record);
+        if (keys.length !== 1 || keys[0] !== "machineId" || typeof record.machineId !== "string") {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 400, { error: "invalid request body" });
+          return;
+        }
+        if (!localServices.machineId || record.machineId !== localServices.machineId) {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 409, { error: "machineId mismatch" });
+          return;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const handlerBudgetMs = Math.max(1, reprobeTimeoutMs - Math.min(250, Math.floor(reprobeTimeoutMs / 4)));
+        const timeoutPromise = new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), handlerBudgetMs);
+          timer.unref?.();
+        });
+        try {
+          const outcome = await Promise.race([localServices.reprobeRuntimes(), timeoutPromise]);
+          if (outcome === "timeout") {
+            writeJson(res, 504, { error: "reprobe timed out" });
+            return;
+          }
+          writeJson(res, 200, outcome);
+        } catch (err) {
+          const code = (err as { code?: unknown } | undefined)?.code;
+          if (code === "DAEMON_STOPPING") {
+            writeJson(res, 503, { error: "daemon stopping" });
+          } else {
+            throw err;
+          }
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+        return;
+      }
+
       req.resume();
       writeJson(res, 404, { error: "not found" });
     })().catch((err) => {
@@ -481,7 +534,7 @@ export async function startLocalBridgeServer(
     });
   });
 
-  server.requestTimeout = socketTimeoutMs;
+  server.requestTimeout = Math.max(socketTimeoutMs, reprobeTimeoutMs);
   server.headersTimeout = socketTimeoutMs;
   server.keepAliveTimeout = 0;
 

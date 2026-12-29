@@ -1,7 +1,7 @@
 import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { resolveCommandOnPath, type ProbeDeps } from "../../internal/probe.js";
+import { resolveCommandOnPath, resolveUserLocalCliFallback, type ProbeDeps } from "../../internal/probe.js";
 import { readEnvCaseInsensitive } from "../../internal/utils.js";
 
 interface CodexCommandDeps extends ProbeDeps {
@@ -119,10 +119,11 @@ export function resolveCodexCommand(
   if (backend === "codex-cli") {
     const onPath = resolveCommandOnPath("codex", deps);
     if (onPath) return onPath;
-    if (platform !== "win32") {
-      const userLocal = join(home, ".local", "bin", "codex");
-      if (isRunnableFile(userLocal, platform)) return userLocal;
+    if (platform === "win32") {
+      return resolveUserLocalCliFallback("codex", deps, "win32") ?? undefined;
     }
+    const userLocal = join(home, ".local", "bin", "codex");
+    if (isRunnableFile(userLocal, platform)) return userLocal;
     return undefined;
   }
   if (platform === "darwin") {
