@@ -104,17 +104,42 @@ describe("resolveHeroDownloadAction", () => {
       .toEqual({ label: "Download for Linux", href: "/download#linux", sizeLabel: undefined, iconPlatform: "linux" })
   })
 
-  it("resolves direct desktop installers when platform and architecture match", () => {
+  it("resolves direct desktop installers while keeping estimated size stable", () => {
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[0]!.url, sizeLabel: "42\u00A0MB", iconPlatform: "macos" })
+      .toEqual({
+        label: "Download for Mac",
+        href: SAMPLE_INSTALLERS[0]!.url,
+        sizeLabel: "~10\u00A0MB",
+        iconPlatform: "macos",
+      })
     expect(resolveHeroDownloadAction({ platform: "macos", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Mac", href: SAMPLE_INSTALLERS[1]!.url, sizeLabel: "44\u00A0MB", iconPlatform: "macos" })
+      .toEqual({
+        label: "Download for Mac",
+        href: SAMPLE_INSTALLERS[1]!.url,
+        sizeLabel: "~10\u00A0MB",
+        iconPlatform: "macos",
+      })
     expect(resolveHeroDownloadAction({ platform: "windows", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Windows", href: SAMPLE_INSTALLERS[2]!.url, sizeLabel: "38\u00A0MB", iconPlatform: "windows" })
+      .toEqual({
+        label: "Download for Windows",
+        href: SAMPLE_INSTALLERS[2]!.url,
+        sizeLabel: "~5\u00A0MB",
+        iconPlatform: "windows",
+      })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "x64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[3]!.url, sizeLabel: "51\u00A0MB", iconPlatform: "linux" })
+      .toEqual({
+        label: "Download for Linux",
+        href: SAMPLE_INSTALLERS[3]!.url,
+        sizeLabel: undefined,
+        iconPlatform: "linux",
+      })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS, "Download Desktop"))
-      .toEqual({ label: "Download for Linux", href: SAMPLE_INSTALLERS[4]!.url, sizeLabel: "49\u00A0MB", iconPlatform: "linux" })
+      .toEqual({
+        label: "Download for Linux",
+        href: SAMPLE_INSTALLERS[4]!.url,
+        sizeLabel: undefined,
+        iconPlatform: "linux",
+      })
     expect(resolveHeroDownloadAction({ platform: "linux", architecture: "arm64" }, SAMPLE_INSTALLERS.slice(0, 4), "Download Desktop"))
       .toEqual({ label: "Download for Linux", href: "/download#linux", sizeLabel: undefined, iconPlatform: "linux" })
   })
@@ -234,7 +259,7 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
     expect(downloadCta).toHaveAttribute("href", SAMPLE_INSTALLERS[2]!.url)
     expect(downloadCta).not.toHaveAttribute("data-size")
     expect(downloadCta.querySelector('[data-platform-icon="windows"]')).not.toBeNull()
-    expect(within(downloadCta).getByTestId("hero-download-size")).toHaveTextContent("38 MB")
+    expect(within(downloadCta).getByTestId("hero-download-size")).toHaveTextContent("~5 MB")
     const benefitBadge = within(hero).getByTestId("hero-desktop-benefit-note")
     expect(benefitBadge).toHaveTextContent("Less setup")
     expect(benefitBadge).toHaveAttribute("data-slot", "gold-badge")
@@ -355,6 +380,79 @@ describe("Landing hero CTA hierarchy and 4th Open Source trust link", () => {
       delivery: "direct_installer",
     })
   })
+
+  it.each([
+    {
+      platform: "macos" as const,
+      architecture: "arm64" as const,
+      fallbackHref: "/download#macos",
+      directUrl: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_aarch64.dmg",
+      installerId: "mac-arm" as const,
+      bytes: 9_976_076,
+      expectedSize: "~10 MB",
+    },
+    {
+      platform: "windows" as const,
+      architecture: "x64" as const,
+      fallbackHref: "/download#windows",
+      directUrl: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_x64-setup.exe",
+      installerId: "windows-exe" as const,
+      bytes: 5_242_880,
+      expectedSize: "~5 MB",
+    },
+    {
+      platform: "linux" as const,
+      architecture: "x64" as const,
+      fallbackHref: "/download#linux",
+      directUrl: "https://github.com/alookai/alook/releases/download/v0.2.0/Alook_0.2.0_amd64.AppImage",
+      installerId: "linux-appimage" as const,
+      bytes: 51_000_000,
+      expectedSize: undefined,
+    },
+  ])(
+    "keeps size badge stable on $platform hover when catalog resolves direct installer URL",
+    ({ platform, architecture, fallbackHref, directUrl, installerId, bytes, expectedSize }) => {
+      mocks.downloadEnvironment = { platform, architecture }
+      mocks.catalogInstallers = []
+
+      const { rerender } = render(
+        <div onClick={(event) => event.preventDefault()}>
+          <HeroDownloadCta surface="hero" testId="hover-stable-cta" />
+        </div>,
+      )
+
+      const cta = screen.getByTestId("hover-stable-cta")
+      expect(cta).toHaveAttribute("href", fallbackHref)
+      if (expectedSize) {
+        expect(within(cta).getByTestId("hero-download-size")).toHaveTextContent(expectedSize)
+      } else {
+        expect(within(cta).queryByTestId("hero-download-size")).toBeNull()
+      }
+
+      mocks.catalogInstallers = [{ id: installerId, version: "0.2.0", url: directUrl, bytes }]
+      fireEvent.pointerEnter(cta)
+      rerender(
+        <div onClick={(event) => event.preventDefault()}>
+          <HeroDownloadCta surface="hero" testId="hover-stable-cta" />
+        </div>,
+      )
+
+      expect(mocks.useDownloadCatalogArgs.at(-1)).toBe(true)
+      expect(cta).toHaveAttribute("href", directUrl)
+      if (expectedSize) {
+        expect(within(cta).getByTestId("hero-download-size")).toHaveTextContent(expectedSize)
+      } else {
+        expect(within(cta).queryByTestId("hero-download-size")).toBeNull()
+      }
+
+      fireEvent.click(cta)
+      expect(mocks.trackDesktopDownloadClicked).toHaveBeenCalledWith({
+        surface: "hero",
+        platform,
+        delivery: "direct_installer",
+      })
+    },
+  )
 
   it("formats installer byte counts cleanly and renders every platform icon without text pollution", () => {
     expect(formatInstallerSizeLabel(undefined)).toBeUndefined()
