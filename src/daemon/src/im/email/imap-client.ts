@@ -1,6 +1,7 @@
 import type { Duplex } from "node:stream";
 import {
   BoundedSocketReader,
+  EmailSocketFence,
   GMAIL_DRAFTS_MAILBOX,
   GMAIL_IMAP_ENDPOINT,
   assertNoImapSmtpControlChars,
@@ -32,7 +33,7 @@ export class GmailImapClient {
   private socket: Duplex | null = null;
   private reader: BoundedSocketReader | null = null;
   private tagCounter = 0;
-  private abortListener: (() => void) | null = null;
+  private readonly fence: EmailSocketFence;
 
   constructor(
     private readonly options?: {
@@ -41,50 +42,27 @@ export class GmailImapClient {
       signal?: AbortSignal;
       isWriteAlive?: () => boolean;
     },
-  ) {}
+  ) {
+    this.fence = new EmailSocketFence(options?.signal, options?.isWriteAlive);
+  }
 
   private get timeoutMs(): number { return this.options?.timeoutMs ?? DEFAULT_TIMEOUT_MS; }
   private nextTag(): string { return `A${String(++this.tagCounter).padStart(4, "0")}`; }
 
-  private isFenced(): boolean {
-    return Boolean(
-      this.options?.signal?.aborted
-      || (this.options?.isWriteAlive && !this.options.isWriteAlive()),
-    );
-  }
-
-  private assertAlive(): void {
-    if (!this.isFenced()) return;
-    try { this.socket?.destroy(); } catch { /* ignore */ }
-    throw Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" });
-  }
-
-  private detachAbort(): void {
-    if (this.abortListener && this.options?.signal) {
-      this.options.signal.removeEventListener("abort", this.abortListener);
-    }
-    this.abortListener = null;
-  }
-
   async connect(): Promise<void> {
     if (this.socket) return;
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.socket = this.options?.testTransport
       ? await this.options.testTransport.connect()
       : await connectHardcodedTls(GMAIL_IMAP_ENDPOINT, this.timeoutMs);
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.reader = new BoundedSocketReader(this.socket, {
       label: "IMAP",
       maxBufferBytes: IMAP_MAX_RESPONSE_BYTES,
       maxLineBytes: IMAP_MAX_LINE_BYTES,
       maxLiteralBytes: IMAP_MAX_LITERAL_BYTES,
     });
-    if (this.options?.signal) {
-      this.abortListener = () => {
-        try { this.socket?.destroy(new Error("Email operation aborted")); } catch { /* ignore */ }
-      };
-      this.options.signal.addEventListener("abort", this.abortListener, { once: true });
-    }
+    this.fence.attach(this.socket);
     const greeting = await this.reader.readLine(this.timeoutMs);
     if (!greeting.startsWith("* OK")) {
       this.close();
@@ -133,7 +111,7 @@ export class GmailImapClient {
   }
 
   private async sendCommand(command: string) {
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     const tag = this.nextTag();
     this.socket!.write(`${tag} ${command}\r\n`);
     const res = await this.readTaggedResponse(tag);
@@ -142,7 +120,7 @@ export class GmailImapClient {
   }
 
   async login(accountEmail: string, appPassword: string): Promise<void> {
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     assertNoImapSmtpControlChars("accountEmail", accountEmail);
     assertNoImapSmtpControlChars("appPassword", appPassword);
     const tag = this.nextTag();
@@ -150,10 +128,10 @@ export class GmailImapClient {
     const [pHdr, pBody] = formatImapLiteral(appPassword).split("\r\n");
     this.socket!.write(`${tag} LOGIN ${uHdr}\r\n`);
     await this.readContinuation();
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.socket!.write(`${uBody} ${pHdr}\r\n`);
     await this.readContinuation();
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.socket!.write(`${pBody}\r\n`);
     const res = await this.readTaggedResponse(tag);
     if (res.status !== "OK") {
@@ -238,13 +216,13 @@ export class GmailImapClient {
   }
 
   async appendDraft(rawMessage: string, draftsMailbox = GMAIL_DRAFTS_MAILBOX): Promise<{ draftUid?: number }> {
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     const enc = encodeImapModifiedUtf7(draftsMailbox).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const normalized = rawMessage.replace(/\r\n|\r|\n/g, "\r\n");
     const tag = this.nextTag();
     this.socket!.write(`${tag} APPEND "${enc}" (\\Draft) {${Buffer.byteLength(normalized, "utf8")}}\r\n`);
     await this.readContinuation();
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.socket!.write(`${normalized}\r\n`);
     const res = await this.readTaggedResponse(tag);
     if (res.status !== "OK") throw new Error(`IMAP APPEND failed (${res.status})`);
@@ -255,13 +233,13 @@ export class GmailImapClient {
   async logout(): Promise<void> {
     if (!this.socket) return;
     try {
-      if (!this.isFenced()) await this.sendCommand("LOGOUT");
+      if (!this.fence.isFenced()) await this.sendCommand("LOGOUT");
     } catch { /* ignore */ }
     finally { this.close(); }
   }
 
   close(): void {
-    this.detachAbort();
+    this.fence.detach();
     if (!this.socket) return;
     try { this.socket.destroy(); } catch { /* ignore */ }
     this.socket = null;

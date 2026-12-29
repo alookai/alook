@@ -23,6 +23,7 @@ import type { DaemonImTriggerConfig } from "../../server/contract.js";
 import { clampTimeoutMs } from "../../util/security.js";
 import {
   GMAIL_DRAFTS_MAILBOX,
+  createEmailFencedError,
   extractStrictAddrSpec,
   isEmailSenderAllowed,
   reconcileImapCursor,
@@ -717,13 +718,9 @@ export class GmailConnector {
     opts?: { isWriteAlive?: () => boolean },
   ): Promise<{ draftId: string; accountEmail: string }> {
     const isWriteAlive = () => this.isOutboundAlive(opts);
-    if (!isWriteAlive()) {
-      throw Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" });
-    }
+    if (!isWriteAlive()) throw createEmailFencedError();
     return this.withImapSession(async (client, _info, creds) => {
-      if (!isWriteAlive()) {
-        throw Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" });
-      }
+      if (!isWriteAlive()) throw createEmailFencedError();
       const { raw, messageId } = buildRfc5322Message({ ...input, from: creds.accountEmail, includeBccHeader: true });
       const res = await client.appendDraft(raw, GMAIL_DRAFTS_MAILBOX);
       return {
@@ -738,9 +735,7 @@ export class GmailConnector {
     opts?: { isWriteAlive?: () => boolean },
   ): Promise<{ messageId: string; accountEmail: string }> {
     const isWriteAlive = () => this.isOutboundAlive(opts);
-    if (!isWriteAlive()) {
-      throw Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" });
-    }
+    if (!isWriteAlive()) throw createEmailFencedError();
     const creds = this.store.loadCredentials();
     if (!creds) throw new Error("Gmail account is not connected");
     const res = await this.smtpClient({ isWriteAlive }).sendMessage(

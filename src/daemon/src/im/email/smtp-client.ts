@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { normalizeStrictEmailAddress } from "@alook/shared";
 import {
   BoundedSocketReader,
+  EmailSocketFence,
   GMAIL_SMTP_ENDPOINT,
   assertNoImapSmtpControlChars,
   connectHardcodedTls,
@@ -134,7 +135,7 @@ export function buildRfc5322Message(input: SmtpSendInput): { raw: string; messag
 export class GmailSmtpClient {
   private socket: Duplex | null = null;
   private reader: BoundedSocketReader | null = null;
-  private abortListener: (() => void) | null = null;
+  private readonly fence: EmailSocketFence;
 
   constructor(
     private readonly options?: {
@@ -143,28 +144,10 @@ export class GmailSmtpClient {
       signal?: AbortSignal;
       isWriteAlive?: () => boolean;
     },
-  ) {}
+  ) {
+    this.fence = new EmailSocketFence(options?.signal, options?.isWriteAlive);
+  }
   private get timeoutMs(): number { return this.options?.timeoutMs ?? DEFAULT_TIMEOUT_MS; }
-
-  private isFenced(): boolean {
-    return Boolean(
-      this.options?.signal?.aborted
-      || (this.options?.isWriteAlive && !this.options.isWriteAlive()),
-    );
-  }
-
-  private assertAlive(): void {
-    if (!this.isFenced()) return;
-    try { this.socket?.destroy(); } catch { /* ignore */ }
-    throw Object.assign(new Error("Email connector is stopped"), { code: "email_fenced" });
-  }
-
-  private detachAbort(): void {
-    if (this.abortListener && this.options?.signal) {
-      this.options.signal.removeEventListener("abort", this.abortListener);
-    }
-    this.abortListener = null;
-  }
 
   private async readResponse(): Promise<{ code: number; lines: string[] }> {
     const lines: string[] = [];
@@ -179,7 +162,7 @@ export class GmailSmtpClient {
   }
 
   private async command(line: string, expected: number[]) {
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     this.socket!.write(`${line}\r\n`);
     const res = await this.readResponse();
     if (!expected.includes(res.code)) {
@@ -191,7 +174,7 @@ export class GmailSmtpClient {
   }
 
   async connectAndAuth(accountEmail: string, appPassword: string): Promise<void> {
-    this.assertAlive();
+    this.fence.assertAlive(this.socket);
     const email = normalizeStrictEmailAddress(accountEmail);
     if (!email) throw new Error("Invalid SMTP account email");
     assertNoImapSmtpControlChars("appPassword", appPassword);
@@ -199,18 +182,13 @@ export class GmailSmtpClient {
       ? await this.options.testTransport.connect()
       : await connectHardcodedTls(GMAIL_SMTP_ENDPOINT, this.timeoutMs);
     this.socket = socket;
-    this.assertAlive();
+    this.fence.assertAlive(socket);
     this.reader = new BoundedSocketReader(socket, {
       label: "SMTP",
       maxBufferBytes: SMTP_MAX_BUFFER_BYTES,
       maxLineBytes: SMTP_MAX_BUFFER_BYTES,
     });
-    if (this.options?.signal) {
-      this.abortListener = () => {
-        try { this.socket?.destroy(new Error("Email send aborted")); } catch { /* ignore */ }
-      };
-      this.options.signal.addEventListener("abort", this.abortListener, { once: true });
-    }
+    this.fence.attach(socket, "Email send aborted");
     const greeting = await this.readResponse();
     if (greeting.code !== 220) throw new Error(`Unexpected SMTP greeting (${greeting.code})`);
     await this.command("EHLO alook.local", [250]);
@@ -237,7 +215,7 @@ export class GmailSmtpClient {
         await this.command(`RCPT TO:<${normalized}>`, [250, 251]);
       }
       await this.command("DATA", [354]);
-      this.assertAlive();
+      this.fence.assertAlive(this.socket);
       this.socket!.write(stuffed.endsWith("\r\n") ? `${stuffed}.\r\n` : `${stuffed}\r\n.\r\n`);
       const res = await this.readResponse();
       if (res.code !== 250) throw new Error(`SMTP DATA failed (${res.code})`);
@@ -248,10 +226,10 @@ export class GmailSmtpClient {
   }
 
   async quit(): Promise<void> {
-    this.detachAbort();
+    this.fence.detach();
     if (!this.socket) return;
     try {
-      if (!this.isFenced()) await this.command("QUIT", [221, 250]);
+      if (!this.fence.isFenced()) await this.command("QUIT", [221, 250]);
     } catch { /* ignore */ }
     finally {
       try { this.socket.destroy(); } catch { /* ignore */ }

@@ -895,13 +895,13 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       expect(markConsumedSpy).not.toHaveBeenCalled();
       expect(sendDirectSpy).not.toHaveBeenCalled();
 
-      // 6e. R2 P2-1: executeEmailSend on a stopped connector aborts after digest with 403 and 0 saveApproval!
+      // 6e. R2 P2-1: executeEmailSend on a stopped connector aborts with 409 trigger_paused and 0 saveApproval!
       const saveApprovalSpy = vi.spyOn(connector.store, "saveApproval");
       const stoppedSend = await call("POST", LOCAL_MAIL_PROXY_ROUTES.send, {
         to: ["recipient@example.test"], subject: "Stopped send", text: "Clean stopped body",
       });
-      expect(stoppedSend.status).toBe(403);
-      expect(await stoppedSend.json()).toMatchObject({ code: "bot_inactive" });
+      expect(stoppedSend.status).toBe(409);
+      expect(await stoppedSend.json()).toMatchObject({ code: "trigger_paused" });
       expect(saveApprovalSpy).not.toHaveBeenCalled();
     } finally {
       manager.stopAll();
@@ -968,7 +968,11 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
       });
       const reg = broker.mint("bot_r14", "l_r14", ["read", "send"], "rk_r14");
       let fenceStatus: "ok" | "stopped" | "removed" = "ok";
+      const outboundObserved: string[] = [];
+      let cardHook: (() => Promise<{ approvalRef?: string }>) | null = null;
       const proxy = await startCredentialProxy(broker, {
+        onOutboundMessageSent: (botId) => { outboundObserved.push(botId); },
+        sendOwnerApprovalCard: async () => (cardHook ? cardHook() : { approvalRef: "/.dm/gus#1813#900" }),
         localServices: {
           imConnectorManager: manager,
           pii: piiStore,
@@ -1186,6 +1190,125 @@ describe("Local Mail Proxy (/__alook/local/mail/*) & Gate-0 security guards", ()
         });
         expect(errDraft.status).toBe(502);
         expect(await errDraft.json()).toMatchObject({ code: "mail_operation_failed" });
+
+        // 4e. Round 14 R2 P1-2: approval card outbound fence gaps.
+        //     (i) Trigger paused before saveApproval (after prepareEmailOutbound / during digest) ->
+        //         409 trigger_paused, 0 saveApproval.
+        fenceStatus = "ok";
+        outboundObserved.length = 0;
+        const saveSpy = vi.spyOn(connector.store, "saveApproval");
+        const origSubtleDigest = crypto.subtle.digest.bind(crypto.subtle);
+        vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async (...args) => {
+          const out = await origSubtleDigest(...args);
+          await manager.handleCommand({
+            type: "im:config_sync", action: "upsert", botId: "bot_r14",
+            triggerId: "bwh_gm_r14", provider: "gmail", enabled: false,
+          });
+          return out;
+        });
+        const pausedBeforeSave = await call(LOCAL_MAIL_PROXY_ROUTES.send, {
+          to: ["external-user@example.test"], subject: "Need approval", text: "Hello external",
+        });
+        expect(pausedBeforeSave.status).toBe(409);
+        expect(await pausedBeforeSave.json()).toMatchObject({ code: "trigger_paused" });
+        expect(saveSpy).not.toHaveBeenCalled();
+        expect(outboundObserved).toHaveLength(0);
+        await manager.handleCommand({
+          type: "im:config_sync", action: "upsert", botId: "bot_r14",
+          triggerId: "bwh_gm_r14", provider: "gmail", enabled: true,
+        });
+
+        //     (ii) Bot stopped while approval card delivery resolves -> 403 bot_inactive, NOT 200,
+        //          and observeOutboundSendResponse does NOT fire.
+        cardHook = async () => {
+          fenceStatus = "stopped";
+          return { approvalRef: "/.dm/gus#1813#901" };
+        };
+        const stopInCard = await call(LOCAL_MAIL_PROXY_ROUTES.send, {
+          to: ["external-user@example.test"], subject: "Card stop", text: "Hello external",
+        });
+        expect(stopInCard.status).toBe(403);
+        expect(await stopInCard.json()).toMatchObject({ code: "bot_inactive" });
+        expect(outboundObserved).toHaveLength(0);
+
+        //     (iii) Trigger paused while approval card delivery resolves -> 409 trigger_paused, NOT 200.
+        fenceStatus = "ok";
+        cardHook = async () => {
+          await manager.handleCommand({
+            type: "im:config_sync", action: "upsert", botId: "bot_r14",
+            triggerId: "bwh_gm_r14", provider: "gmail", enabled: false,
+          });
+          return { approvalRef: "/.dm/gus#1813#902" };
+        };
+        const pauseInCard = await call(LOCAL_MAIL_PROXY_ROUTES.send, {
+          to: ["external-user@example.test"], subject: "Card pause", text: "Hello external",
+        });
+        expect(pauseInCard.status).toBe(409);
+        expect(await pauseInCard.json()).toMatchObject({ code: "trigger_paused" });
+        expect(outboundObserved).toHaveLength(0);
+        await manager.handleCommand({
+          type: "im:config_sync", action: "upsert", botId: "bot_r14",
+          triggerId: "bwh_gm_r14", provider: "gmail", enabled: true,
+        });
+
+        //     (iv) Bot stopped while approval card delivery throws -> 403 bot_inactive (NOT 502), approval deleted.
+        const deleteSpy = vi.spyOn(connector.store, "deleteApproval");
+        cardHook = async () => {
+          fenceStatus = "stopped";
+          throw new Error("card network error");
+        };
+        const throwWhileStopped = await call(LOCAL_MAIL_PROXY_ROUTES.send, {
+          to: ["external-user@example.test"], subject: "Card throw stop", text: "Hello external",
+        });
+        expect(throwWhileStopped.status).toBe(403);
+        expect(await throwWhileStopped.json()).toMatchObject({ code: "bot_inactive" });
+        expect(deleteSpy).toHaveBeenCalledTimes(1);
+        expect(outboundObserved).toHaveLength(0);
+
+        //     (v) Trigger paused while postOwnerApprovalCard (default fetch path) fails -> 409 (NOT 502).
+        fenceStatus = "ok";
+        const proxyNoHook = await startCredentialProxy(broker, {
+          onOutboundMessageSent: (botId) => { outboundObserved.push(botId); },
+          localServices: {
+            imConnectorManager: manager,
+            pii: piiStore,
+            botWriteFence: {
+              capture: (botId: string) => ({ botId, lifecycleEpoch: 1 }),
+              check: () => fenceStatus,
+            },
+          } as never,
+        });
+        try {
+          const origFetch = globalThis.fetch;
+          vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (...args) => {
+            const url = String(args[0]);
+            if (url.includes("/api/community/bots/email-approvals")) {
+              await manager.handleCommand({
+                type: "im:config_sync", action: "upsert", botId: "bot_r14",
+                triggerId: "bwh_gm_r14", provider: "gmail", enabled: false,
+              });
+              return new Response("down", { status: 502 });
+            }
+            return origFetch(...args);
+          });
+          const postCardFailPaused = await origFetch(`${proxyNoHook.url}${LOCAL_MAIL_PROXY_ROUTES.send}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+            body: JSON.stringify({
+              to: ["external-user@example.test"], subject: "Card HTTP 502 pause", text: "Hello external",
+            }),
+          });
+          expect(postCardFailPaused.status).toBe(409);
+          expect(await postCardFailPaused.json()).toMatchObject({ code: "trigger_paused" });
+          expect(outboundObserved).toHaveLength(0);
+        } finally {
+          await proxyNoHook.close();
+          await manager.handleCommand({
+            type: "im:config_sync", action: "upsert", botId: "bot_r14",
+            triggerId: "bwh_gm_r14", provider: "gmail", enabled: true,
+          });
+        }
+        cardHook = null;
 
         // 5. ImConnectorManager.reportEmailOutboundDelivery is a no-op after manager.stopAll().
         manager.stopAll();
