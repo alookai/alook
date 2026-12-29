@@ -1,6 +1,6 @@
 "use client"
-
 import "@/app/community-preview.css"
+import * as m from "#paraglide/messages"
 import { useElementScale } from "@/hooks/use-element-scale"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -544,7 +544,7 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
       >
         <div className={styles.mobileTop}>
           <span>9:41</span>
-          <span>Phone</span>
+          <span>{m.home_demo_phone_label()}</span>
         </div>
         <LandingPreviewProvider>
           <div className={styles.mobileSurface}>
@@ -568,7 +568,7 @@ export function LandingMobileChatMotion({ beat }: { beat: number }) {
               <PrototypeComposer
                 snapshot={snapshot}
                 target="composer"
-                placeholder="Message /general"
+                placeholder={m.home_demo_msg_general_placeholder()}
               />
             </div>
           </div>
@@ -906,7 +906,7 @@ function PrototypeChannelSidebar({
           size="icon"
           data-motion-target="invite-life"
           className="absolute right-2 top-2 grid size-7 place-items-center rounded-md text-muted-foreground"
-          aria-label="Invite to server"
+          aria-label={m.home_demo_invite_server_aria()}
         >
           <UserPlus className="size-4" />
         </Button>
@@ -1061,7 +1061,7 @@ function ServerScene({
     slotClassName: `${styles.messageSlot} max-w-lg`,
     footer: showTypingPill
       ? <OverviewComposer snapshot={snapshot} />
-      : <PrototypeComposer snapshot={snapshot} target="composer" placeholder="Message /general" />,
+      : <PrototypeComposer snapshot={snapshot} target="composer" placeholder={m.home_demo_msg_general_placeholder()} />,
   })
 }
 
@@ -1070,7 +1070,7 @@ function OverviewComposer({ snapshot }: { snapshot: SceneSnapshot }) {
     <ConversationFooterSlotProvider>
       <OverviewTypingAccessory />
       <ConversationFooterShell>
-        <PrototypeComposer snapshot={snapshot} target="composer" placeholder="Message /general" />
+        <PrototypeComposer snapshot={snapshot} target="composer" placeholder={m.home_demo_msg_general_placeholder()} />
       </ConversationFooterShell>
     </ConversationFooterSlotProvider>
   )
@@ -1132,7 +1132,7 @@ function ContinuityScene({ snapshot }: { snapshot: SceneSnapshot }) {
           <PrototypeComposer
             snapshot={snapshot}
             target="continuity-dm-composer"
-            placeholder="Message @Alli"
+            placeholder={m.home_demo_msg_alli_placeholder()}
           />
         </div>
       </>
@@ -1165,7 +1165,7 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
     >
       <header className="border-b border-border/50 px-4 py-3">
         <div className="truncate font-heading text-sm font-semibold leading-snug tracking-tight">
-          Invite friends to {serverName}
+          {m.home_demo_invite_friends_heading({ serverName })}
         </div>
       </header>
       <div className="px-4 pt-3">
@@ -1174,15 +1174,15 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
             aria-hidden
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
-          <Input readOnly placeholder="Search for friends" className="pl-9" />
+          <Input readOnly placeholder={m.home_demo_search_friends_placeholder()} className="pl-9" />
         </label>
       </div>
       <div className="px-2 py-2">
         {children ?? <div className="flex items-center gap-3 rounded-md px-2 py-2">
-          <Avatar label="Maya" seed="maya" size={32} presence="online" ringColor="var(--popover)" />
+          <Avatar label={m.home_demo_maya_name()} seed="maya" size={32} presence="online" ringColor="var(--popover)" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-medium">Maya</div>
-            <div className="truncate text-xs text-muted-foreground">Free for dinner</div>
+            <div className="truncate text-sm font-medium">{m.home_demo_maya_name()}</div>
+            <div className="truncate text-xs text-muted-foreground">{m.home_demo_maya_status()}</div>
           </div>
           <Button
             size="sm"
@@ -1193,21 +1193,21 @@ export function PrototypeInviteSurface({ snapshot, serverName = "Home", inviteLi
             {snapshot.inviteSent ? (
               <>
                 <Check className="size-3.5" />
-                <span>Invited</span>
+                <span>{m.home_demo_invited()}</span>
               </>
             ) : (
-              <span>Invite</span>
+              <span>{m.home_demo_invite()}</span>
             )}
           </Button>
         </div>}
       </div>
       <footer className="border-t border-border/50 px-4 py-3">
         <div className="text-xs font-medium text-muted-foreground">
-          Or, send a server invite link to a friend
+          {m.home_demo_invite_link_hint()}
         </div>
         <div className="mt-2 flex items-center gap-2">
           <Input readOnly value={inviteLink} className="font-mono text-xs" />
-          <Button size="sm" data-invite-copy>Copy</Button>
+          <Button size="sm" data-invite-copy>{m.common_action_copy()}</Button>
         </div>
       </footer>
     </aside>
@@ -1288,7 +1288,7 @@ function MachineScene({
             </div>
             <div className="flex flex-col gap-1">
               <div className="font-heading text-lg font-medium leading-snug tracking-tight text-foreground">
-                No machines yet
+                {m.home_demo_no_machines()}
               </div>
               <p className="max-w-md text-sm text-muted-foreground">
                 {introDescription ?? (
@@ -1305,9 +1305,9 @@ function MachineScene({
                 data-motion-target="connect"
                 className={targetClass(snapshot, "connect")}
               >
-                Connect a machine
+                {m.home_preview_connect_machine()}
               </Button>
-              <Button variant="ghost">Guide me</Button>
+              <Button variant="ghost">{m.home_demo_guide_me()}</Button>
             </div>
           </div>
         </div>
@@ -1319,13 +1319,11 @@ function MachineScene({
           <header className="flex items-center justify-between">
             <div>
               <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
-                Machines
+                {m.home_preview_machines_heading()}
               </div>
-              <p className="text-sm text-muted-foreground">
-                Your computers connected to Alook.
-              </p>
+              <p className="text-sm text-muted-foreground">{m.home_demo_machines_subline()}</p>
             </div>
-            <Button>Connect a machine</Button>
+            <Button>{m.home_preview_connect_machine()}</Button>
           </header>
 
           <div
@@ -1337,10 +1335,10 @@ function MachineScene({
         </div>
       </div>
 
-      <PrototypeSheet label="Connect a machine" open={pairOpen}>
+      <PrototypeSheet label={m.home_preview_connect_machine()} open={pairOpen}>
         <SheetHeader>
           <div className="font-heading text-lg leading-tight font-semibold tracking-tight">
-            Connect a machine
+            {m.home_preview_connect_machine()}
           </div>
         </SheetHeader>
           <SheetBody className="flex flex-col gap-6">
@@ -1357,7 +1355,7 @@ function MachineScene({
             />
           </SheetBody>
           <SheetFooter>
-            <Button variant="secondary">Done</Button>
+            <Button variant="secondary">{m.common_action_done()}</Button>
           </SheetFooter>
       </PrototypeSheet>
     </>
@@ -1407,7 +1405,7 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
         >
           <header>
             <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
-              My Bots
+              {m.agents_preview_my_bots()}
             </div>
           </header>
           <div className="max-w-lg">
@@ -1434,15 +1432,17 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
             <PrototypeComposer
               snapshot={snapshot}
               target="dm-composer"
-              placeholder="Message @Alli"
+              placeholder={m.home_demo_msg_alli_placeholder()}
             />
           </div>
         </div>
       </div>
 
-      <PrototypeSheet label="Edit Alli" open={sheetOpen}>
+      <PrototypeSheet label={m.home_demo_edit_alli()} open={sheetOpen}>
         <SheetHeader>
-          <div className="font-heading text-lg leading-tight font-semibold tracking-tight">Edit Alli</div>
+          <div className="font-heading text-lg leading-tight font-semibold tracking-tight">
+            {m.home_demo_edit_alli()}
+          </div>
         </SheetHeader>
         <SheetBody ref={sheetBodyRef} className="flex flex-col gap-6">
           <BotFormFields
@@ -1472,12 +1472,12 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
           </div>
         </SheetBody>
         <SheetFooter>
-          <Button variant="outline">Cancel</Button>
+          <Button variant="outline">{m.common_action_cancel()}</Button>
           <Button
             data-motion-target="save-provider"
             className={targetClass(snapshot, "save-provider")}
           >
-            Save
+            {m.tools_codex_save_prefix().trim()}
           </Button>
         </SheetFooter>
       </PrototypeSheet>
@@ -1531,22 +1531,22 @@ export function BotCard({
       {snapshot && (
         <div data-visible={menuOpen} className={styles.botMenu}>
           <div className={menuItemClass}>
-            <span className="size-4" aria-hidden /> Chat
+            <span className="size-4" aria-hidden /> {m.home_demo_chat()}
           </div>
           <div className={menuItemClass}>
-            <Activity className="size-4" /> View activity
+            <Activity className="size-4" /> {m.community_messages_bot_error_view_activity()}
           </div>
           <div
             data-motion-target="bot-edit"
             className={targetClass(snapshot, "bot-edit", menuItemClass)}
           >
-            <span className="size-4" aria-hidden /> Edit
+            <span className="size-4" aria-hidden /> {m.home_demo_edit()}
           </div>
           <div className={menuItemClass}>
-            <RotateCcw className="size-4" /> Reset
+            <RotateCcw className="size-4" /> {m.tools_common_reset()}
           </div>
           <div className={`${menuItemClass} text-destructive`}>
-            <span className="size-4" aria-hidden /> Delete
+            <span className="size-4" aria-hidden /> {m.community_bots_local_triggers_delete_action()}
           </div>
         </div>
       )}

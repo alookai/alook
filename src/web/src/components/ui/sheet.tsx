@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import * as m from "#paraglide/messages"
 import { Drawer as SheetPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
@@ -92,14 +93,14 @@ function SheetContent({
               render={<TooltipTrigger render={closeButton} />}
             >
               <XIcon />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{m.community_bots_tasks_close_tooltip()}</span>
             </SheetPrimitive.Close>
-            <TooltipContent>Close</TooltipContent>
+            <TooltipContent>{m.community_bots_tasks_close_tooltip()}</TooltipContent>
           </Tooltip>
         ) : (
           <SheetPrimitive.Close data-slot="sheet-close" render={closeButton}>
             <XIcon />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{m.community_bots_tasks_close_tooltip()}</span>
           </SheetPrimitive.Close>
         )
       )}

@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import * as m from "#paraglide/messages"
 import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button"
@@ -31,7 +32,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   const { activePackId, bodyClass, effectiveMode } = useThemePack()
   return (
     <ToastPrimitive.Viewport
-      aria-label="Notifications"
+      aria-label={m.common_notifications_aria()}
       data-slot="message-notification-viewport"
       data-alook-theme={activePackId}
       data-theme-mode={effectiveMode}

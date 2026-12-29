@@ -1,6 +1,7 @@
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Link from "next/link";
 import Image from "next/image";
+import * as m from "#paraglide/messages";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 
@@ -113,7 +114,7 @@ export function PublicLayout({
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
             <span className="text-2xs font-mono text-muted-foreground">
-              &copy; {new Date().getFullYear()} Alook AI
+              {m.nav_footer_copyright({ year: String(new Date().getFullYear()) })}
             </span>
           </div>
         </footer>
@@ -137,7 +138,10 @@ export function PublicLayout({
               </span>
             </div>
 
-            <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2" aria-label="Footer navigation">
+            <nav
+              className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2"
+              aria-label={m.nav_footer_aria()}
+            >
               {footerLinks.map((link) =>
                 link.href === "https://github.com/alookai/alook" ? (
                   <GithubOutboundLink
@@ -173,7 +177,7 @@ export function PublicLayout({
             </nav>
 
             <span className="text-2xs font-mono text-muted-foreground">
-              &copy; {new Date().getFullYear()} Alook AI
+              {m.nav_footer_copyright({ year: String(new Date().getFullYear()) })}
             </span>
           </div>
         </footer>

@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
+import * as m from "#paraglide/messages";
 import { Camera, Shuffle } from "@/components/icons/lucide";
 import {
   Dialog,
@@ -103,7 +104,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             contentClassName="flex flex-col gap-4 p-4"
           >
           <DialogHeader>
-            <DialogTitle>Choose Avatar</DialogTitle>
+            <DialogTitle>{m.community_bots_avatar_dialog_title()}</DialogTitle>
           </DialogHeader>
           <Tabs
             value={picker.tab}
@@ -112,8 +113,8 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
             }}
           >
             <TabsList className="mx-auto">
-              <TabsTrigger value="generate">Generate</TabsTrigger>
-              <TabsTrigger value="photo">Photo</TabsTrigger>
+              <TabsTrigger value="generate">{m.tools_agents_md_mode_generate()}</TabsTrigger>
+              <TabsTrigger value="photo">{m.community_bots_avatar_tab_photo()}</TabsTrigger>
             </TabsList>
             <TabsContent value="generate">
               <div className="flex flex-col items-center gap-3 py-6">
@@ -122,7 +123,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
                 </span>
                 <Button type="button" variant="secondary" size="sm" onClick={picker.shuffle}>
                   <Shuffle className="size-3.5" />
-                  Shuffle
+                  {m.community_bots_avatar_shuffle()}
                 </Button>
               </div>
             </TabsContent>
@@ -147,7 +148,9 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
                   )}
                 </button>
                 <Button type="button" variant="secondary" size="sm" onClick={pickPhoto}>
-                  {picker.photoDraft ? "Change photo" : "Upload Photo"}
+                  {picker.photoDraft
+                    ? m.community_bots_avatar_change_photo()
+                    : m.community_bots_avatar_upload_photo()}
                 </Button>
               </div>
             </TabsContent>
@@ -158,7 +161,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
               onClick={picker.close}
               className="h-11 w-full rounded-xl"
             >
-              Done
+              {m.common_action_done()}
             </Button>
           )}
           </ScrollArea>

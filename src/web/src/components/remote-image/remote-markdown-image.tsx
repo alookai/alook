@@ -1,5 +1,6 @@
 "use client"
 
+import * as m from "#paraglide/messages"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Download, ImageOff } from "@/components/icons/lucide";
@@ -137,13 +138,13 @@ function MarkdownImageAttempt({
           data-streamdown="image-fallback"
           className="absolute inset-0 z-2 flex flex-col items-center justify-center gap-1 bg-muted px-2 text-center text-xs text-muted-foreground"
         >
-          <span>Image not available</span>
+          <span>{m.errors_image_unavailable()}</span>
           <Button variant="ghost" size="sm"
             type="button"
             onClick={retry}
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            Retry
+            {m.common_action_retry()}
           </Button>
         </div>
       )}

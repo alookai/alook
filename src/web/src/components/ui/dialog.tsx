@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import * as m from "#paraglide/messages"
 import { Drawer as DialogPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
@@ -127,14 +128,14 @@ function DialogContent({
                 render={<TooltipTrigger render={closeButton} />}
               >
                 <XIcon />
-                <span className="sr-only">Close</span>
+                <span className="sr-only">{m.community_bots_tasks_close_tooltip()}</span>
               </DialogPrimitive.Close>
-              <TooltipContent>Close</TooltipContent>
+              <TooltipContent>{m.community_bots_tasks_close_tooltip()}</TooltipContent>
             </Tooltip>
           ) : (
             <DialogPrimitive.Close data-slot="dialog-close" render={closeButton}>
               <XIcon />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{m.community_bots_tasks_close_tooltip()}</span>
             </DialogPrimitive.Close>
           )
         )}
@@ -174,7 +175,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close render={<Button variant="outline" />}>
-          Close
+          {m.community_bots_tasks_close_tooltip()}
         </DialogPrimitive.Close>
       )}
     </div>

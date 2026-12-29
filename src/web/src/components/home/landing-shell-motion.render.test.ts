@@ -193,4 +193,11 @@ describe("composer-to-message continuity", () => {
     expect(lifeInbox).toContain('data-placeholder="Reply in /family…"')
     expect(lifeInbox).not.toContain("No unread messages")
   })
+
+  it("renders the pending Invite action before beat 6 in the spaces scene", () => {
+    const inviteOpen = renderToStaticMarkup(createElement(LandingShellMotion, { scene: "spaces", beat: 5 }))
+    expect(inviteOpen).toContain('data-motion-target="invite-maya"')
+    expect(inviteOpen).toContain(">Invite<")
+    expect(inviteOpen).not.toContain(">Invited<")
+  })
 })

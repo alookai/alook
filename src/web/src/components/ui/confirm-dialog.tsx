@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import * as m from "#paraglide/messages";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -148,10 +149,10 @@ export function UnsavedChangesDialog({
       onOpenChange={(nextOpen) => {
         if (!nextOpen) onKeepEditing();
       }}
-      title="Discard unsaved changes?"
-      description="Your changes haven't been saved yet. If you close now, they will be lost."
-      cancelLabel="Keep editing"
-      confirmLabel="Discard"
+      title={m.common_discard_unsaved_title()}
+      description={m.common_discard_unsaved_desc()}
+      cancelLabel={m.common_keep_editing()}
+      confirmLabel={m.common_discard()}
       confirmVariant="destructive"
       onConfirm={onDiscard}
     />

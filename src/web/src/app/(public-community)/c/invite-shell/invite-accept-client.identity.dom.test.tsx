@@ -258,4 +258,26 @@ describe("real public invitation identity boundary", () => {
     expect(document.getElementById("alook-brand-cjk-font")).not.toBeNull()
     document.getElementById("alook-brand-cjk-font")?.remove()
   })
+
+  it("renders member preview avatars alongside the member count", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path.endsWith("/info")) {
+        return Promise.resolve(current({
+          serverId: "preview-server",
+          serverName: "Preview Server",
+          serverIcon: null,
+          serverDescription: "Has member previews",
+          memberCount: 3,
+          memberPreview: [{ id: "m-1", avatar: "Ada" }],
+          inviter: null,
+        }))
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    }))
+    token = "preview-invite"
+    mount(guest)
+    await screen.findByRole("heading", { name: "Preview Server" })
+    expect(screen.getByText("3 members")).toBeVisible()
+  })
 })

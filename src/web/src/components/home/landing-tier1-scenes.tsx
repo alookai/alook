@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, type ReactNode } from "react"
+import * as m from "#paraglide/messages"
 import type { V26BotTriggerRequestPayload } from "@alook/shared"
 import { BarChart3, Bot, Monitor } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
@@ -227,7 +228,9 @@ function BotTriggersScene({
         </div>
         <div data-visible={verifyAct} className={`${styles.stateLayer} flex min-w-0 flex-col gap-6 overflow-hidden p-6`}>
           <header className="flex flex-col gap-1">
-            <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">My Bots</div>
+            <div className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
+              {m.agents_preview_my_bots()}
+            </div>
             <BotActiveSummary
               onViewPlan={NOOP}
               summary={{ isFounder: true, plan: { id: "founder", displayName: "Founder" }, limit: 10, ownedCount: 2, activeCount: 2 }}
@@ -235,15 +238,21 @@ function BotTriggersScene({
             />
           </header>
           <Tabs value="manage" className="gap-5">
-            <TabsList aria-label="My Bots sections" className="shrink-0">
-              <TabsTrigger value="manage"><Bot aria-hidden="true" className="size-4" />Manage</TabsTrigger>
-              <TabsTrigger value="usage"><BarChart3 aria-hidden="true" className="size-4" />Usage</TabsTrigger>
+            <TabsList aria-label={m.home_demo_my_bots_tabs_aria()} className="shrink-0">
+              <TabsTrigger value="manage">
+                <Bot aria-hidden="true" className="size-4" />
+                {m.home_demo_manage()}
+              </TabsTrigger>
+              <TabsTrigger value="usage">
+                <BarChart3 aria-hidden="true" className="size-4" />
+                {m.home_demo_usage()}
+              </TabsTrigger>
             </TabsList>
           </Tabs>
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
               <Monitor className="size-3.5" aria-hidden="true" />
-              <span>Gus’s MacBook</span>
+              <span>{m.home_demo_gus_macbook()}</span>
               <span className="inline-block size-1.5 rounded-full bg-status-online" aria-hidden="true" />
             </div>
             {TRIGGER_SCENE_BOTS.map((bot) => (
@@ -254,14 +263,16 @@ function BotTriggersScene({
       </div>
 
       {renderSheet(
-        "Triggers",
+        m.home_demo_triggers(),
         verifyAct,
         <>
           <SheetHeader>
-            <div className="font-heading text-lg leading-tight font-semibold tracking-tight">Triggers</div>
+            <div className="font-heading text-lg leading-tight font-semibold tracking-tight">
+              {m.home_demo_triggers()}
+            </div>
             <div className="mt-1 flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
               <AgentAvatar name="Alli" avatarUrl="avatar:beam:alli" seed="alli" size={24} />
-              <span className="min-w-0 truncate">Alli</span>
+              <span className="min-w-0 truncate">{m.home_demo_alli_name()}</span>
             </div>
           </SheetHeader>
           <SheetBody className="flex flex-col gap-5">
@@ -311,11 +322,13 @@ function SchedulesScene({ snapshot, dm, composer }: Pick<LandingTier1SceneProps,
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="sm" className="h-8 text-xs">Today</Button>
+                <Button type="button" variant="outline" size="sm" className="h-8 text-xs">
+                  {m.home_demo_today()}
+                </Button>
                 <Tabs value="agenda" className="shrink-0">
-                  <TabsList aria-label="Schedule view">
-                    <TabsTrigger value="agenda">Agenda</TabsTrigger>
-                    <TabsTrigger value="week">Week</TabsTrigger>
+                  <TabsList aria-label={m.home_demo_schedule_view_aria()}>
+                    <TabsTrigger value="agenda">{m.home_demo_agenda()}</TabsTrigger>
+                    <TabsTrigger value="week">{m.home_demo_week()}</TabsTrigger>
                   </TabsList>
                 </Tabs>
               </div>

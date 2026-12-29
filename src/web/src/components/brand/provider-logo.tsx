@@ -1,4 +1,5 @@
 import { useId, type ComponentPropsWithoutRef } from "react";
+import * as m from "#paraglide/messages";
 import { Monitor } from "lucide-react";
 
 type LogoProps = { className: string; monochrome: boolean };
@@ -68,7 +69,7 @@ function HermesLogo({ className }: { className: string }) {
   return (
     <img
       src={HERMES_ICON}
-      alt="Hermes"
+      alt={m.brand_hermes_alt()}
       className={`${className} rounded-sm`}
     />
   );

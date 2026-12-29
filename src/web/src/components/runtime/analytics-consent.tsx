@@ -4,6 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
 import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
+import * as m from "#paraglide/messages"
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
@@ -345,7 +346,7 @@ export function AnalyticsConsent() {
       {allowed ? (
         <iframe
           key={pathname}
-          title="Ahrefs analytics"
+          title={m.legal_analytics_ahrefs_title()}
           data-testid={publicTid.ahrefsAnalyticsFrame}
           className="hidden"
           hidden aria-hidden="true"
@@ -374,18 +375,18 @@ export function AnalyticsPreferenceControl() {
     >
       <div className="min-w-0 flex-1">
         <p className="m-0 mb-1 font-sans text-xs leading-snug font-semibold tracking-widest text-muted-foreground">
-          PRIVACY · BROWSER PREFERENCE
+          {m.legal_analytics_eyebrow()}
         </p>
         <h2 className="m-0 font-sans text-3xl leading-tight font-semibold tracking-normal text-foreground">
-          Measurement choices
+          {m.legal_analytics_heading()}
         </h2>
         <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-muted-foreground">
-          {ready ? status : "Reading this browser’s choice…"}. Google Ads measures whether an ad
-          led to a new Alook account. Choose Only necessary to turn off optional measurement.
+          {ready ? status : "Reading this browser’s choice…"}
+          {m.legal_analytics_google_ads_note()}
         </p>
         {error ? (
           <p className="m-0 mt-1.5 font-sans text-sm leading-relaxed text-destructive" role="alert">
-            Couldn’t save this choice. Try again.
+            {m.legal_analytics_save_error()}
           </p>
         ) : null}
       </div>
