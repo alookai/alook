@@ -645,7 +645,7 @@
 .alook-tn [data-slot="tabs-trigger"][data-active] {
   background: transparent !important;
   color: var(--tn-text);
-  box-shadow: none !important;
+  box-shadow: none;
 }
 
 .alook-tn [data-slot="tabs-trigger"][data-active] > svg {
@@ -672,9 +672,7 @@
 
 .alook-tn[data-tn-mode="dark"] [data-slot="tabs-trigger"][data-active],
 [data-tn-mode="dark"] .alook-tn:not([data-tn-mode="light"]) [data-slot="tabs-trigger"][data-active] {
-  background: transparent !important;
   color: var(--tn-text);
-  box-shadow: none !important;
   text-shadow: 0 0 8px rgb(var(--tn-neon) / 38%);
 }
 

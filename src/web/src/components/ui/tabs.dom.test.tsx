@@ -113,6 +113,19 @@ describe("Tabs nested orientation isolation", () => {
       /@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*)\}\s*$/,
     )?.[1] ?? ""
     expect(reducedMotionBlock).toContain('[data-slot="tabs-trigger"] > svg')
+
+    // Active tab must not use `box-shadow: none !important` so :focus-visible rings stay visible
+    const activeTriggerBlock = css.match(
+      /\.alook-tn \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(activeTriggerBlock).toMatch(/box-shadow:\s*none;/)
+    expect(activeTriggerBlock).not.toMatch(/box-shadow:\s*none\s*!important/)
+
+    const darkActiveTriggerBlock = css.match(
+      /\.alook-tn\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.alook-tn:not\(\[data-tn-mode="light"\]\) \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*)\}/,
+    )?.[1] ?? ""
+    expect(darkActiveTriggerBlock).not.toMatch(/box-shadow:/)
+    expect(darkActiveTriggerBlock).not.toMatch(/background:/)
   })
 
   it("wraps horizontal TabsList in a glow-safe scroller when scrollable is set and skips vertical tabs", () => {

@@ -127,11 +127,11 @@ export function TasksRailGlyph({
 }) {
   const glowId = useId()
   const [prevState, setPrevState] = useState<TasksRailGlyphState>(state)
-  const [transition, setTransition] = useState<{ from: TasksRailGlyphState; to: TasksRailGlyphState; seq: number } | null>(null)
+  const [transition, setTransition] = useState<{ to: TasksRailGlyphState; seq: number } | null>(null)
 
   if (state !== prevState) {
     setPrevState(state)
-    setTransition((prev) => ({ from: prevState, to: state, seq: (prev?.seq ?? 0) + 1 }))
+    setTransition((prev) => ({ to: state, seq: (prev?.seq ?? 0) + 1 }))
   }
 
   const activeTransition = transition && transition.to === state ? transition : null

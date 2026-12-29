@@ -96,6 +96,15 @@ async function assertConcentricSwitchTabs(canvasElement: HTMLElement) {
   await assertConcentricInset(defaultList!, defaultList!.querySelector('[data-slot="tabs-indicator"]')!, 32, 28, "left")
   await assertConcentricInset(smList!, smList!.querySelector('[data-slot="tabs-indicator"]')!, 28, 24, "left")
 
+  // Keyboard focus-visible ring must remain visible on the [data-active] trigger in Light and Dark
+  const firstActiveTab = defaultList!.querySelector<HTMLButtonElement>('[data-slot="tabs-trigger"][data-active]')!
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  await userEvent.tab()
+  await expect(document.activeElement).toBe(firstActiveTab)
+  await expect(firstActiveTab.matches(":focus-visible")).toBe(true)
+  await expect(getComputedStyle(firstActiveTab).boxShadow).not.toBe("none")
+  firstActiveTab.blur()
+
   const scrollTriggers = Array.from(scrollList!.querySelectorAll<HTMLButtonElement>('[data-slot="tabs-trigger"]'))
   const scrollIndicator = scrollList!.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')!
   await assertConcentricInset(scrollList!, scrollIndicator, 32, 28, "left")
