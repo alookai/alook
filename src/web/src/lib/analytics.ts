@@ -97,6 +97,20 @@ export function trackGithubOutboundClicked(surface: GithubOutboundSurface) {
   })
 }
 
+export function trackContactHandleCopied(target: "alook_handle" = "alook_handle") {
+  if (target !== "alook_handle") return
+  if (!isEmbeddedAnalyticsContext() && readAnalyticsConsent() !== "denied") {
+    void import("@/lib/analytics-foundation").then(({ trackAnalyticsEvent }) => {
+      trackAnalyticsEvent({ kind: "interaction", name: "contact.copy", surface: "contact", target })
+    }).catch(() => {})
+  }
+  sendConsentAwareGTMEvent({
+    event: "contact_handle_copied",
+    surface: "contact",
+    target,
+  })
+}
+
 export type CommunityOnboardingStage = (typeof ONBOARDING_ANALYTICS_STAGES)[number];
 
 export function trackCommunityOnboardingStarted(assertCurrent?: () => void) {

@@ -4,8 +4,12 @@ const mocks = vi.hoisted(() => ({
   product: vi.fn(),
   hasAnalyticsConsent: vi.fn(() => true),
   sendGTMEvent: vi.fn(),
+  trackAnalyticsEvent: vi.fn(),
 }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.product }))
+vi.mock("@/lib/analytics-foundation", () => ({
+  trackAnalyticsEvent: (...args: unknown[]) => mocks.trackAnalyticsEvent(...args),
+}))
 vi.mock("@next/third-parties/google", () => ({
   sendGTMEvent: (...args: unknown[]) => mocks.sendGTMEvent(...args),
 }))
@@ -18,7 +22,7 @@ const mockSendGTMEvent = mocks.sendGTMEvent
 
 import {
   trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted,
-  trackCommunityOnboardingStarted, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted,
+  trackCommunityOnboardingStarted, trackContactHandleCopied, trackDesktopDownloadClicked, trackFirstAgentReplyPersisted,
   trackGithubOutboundClicked, trackLandingCtaClicked, trackBlogNewsletterSubscribed, trackWebDesktopPromptAction,
   toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView,
 } from "./analytics"
@@ -131,6 +135,30 @@ describe("analytics utility", () => {
         destination: "alook_repo",
       })
     })
+
+    it("tracks contact handle copy via WAE and GA4 without exposing the raw handle", async () => {
+      vi.stubGlobal("window", { location: new URL("https://alook.ai/contact") })
+      trackContactHandleCopied()
+      await vi.waitFor(() => {
+        expect(mocks.trackAnalyticsEvent).toHaveBeenCalledWith({
+          kind: "interaction",
+          name: "contact.copy",
+          surface: "contact",
+          target: "alook_handle",
+        })
+      })
+      expect(mockSendGTMEvent).toHaveBeenCalledWith({
+        event: "contact_handle_copied",
+        surface: "contact",
+        target: "alook_handle",
+      })
+
+      mocks.trackAnalyticsEvent.mockClear()
+      mockSendGTMEvent.mockClear()
+      trackContactHandleCopied("invalid" as never)
+      expect(mockSendGTMEvent).not.toHaveBeenCalled()
+      expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled()
+    })
   })
 
   describe("P3 — Page-Level Behavior", () => {
@@ -221,7 +249,9 @@ it("does not queue public business events after explicit denial", () => {
   vi.stubGlobal("document", { cookie: "alook_analytics_consent=v1.denied" })
   trackPricingView({ auth_state: "guest", current_plan: "none" })
   trackGithubOutboundClicked("blog")
+  trackContactHandleCopied()
   expect(mockSendGTMEvent).not.toHaveBeenCalled()
+  expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled()
 })
 
 it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not queue production public GA events on %s", origin => {
@@ -253,6 +283,8 @@ it("skips GTM, WAE, and CTA events inside ?embed=1 or iframe contexts", () => {
   trackBlogNewsletterSubscribed({ placement: "end" })
   vi.stubGlobal("window", { self: {}, top: {}, location: new URL("https://alook.ai/pricing") })
   trackGithubOutboundClicked("blog")
+  trackContactHandleCopied()
   expect(mockSendGTMEvent).not.toHaveBeenCalled()
   expect(mocks.product).not.toHaveBeenCalled()
+  expect(mocks.trackAnalyticsEvent).not.toHaveBeenCalled()
 })

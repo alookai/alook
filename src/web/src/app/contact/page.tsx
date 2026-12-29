@@ -1,14 +1,14 @@
 import * as m from "#paraglide/messages"
-import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import Image from "next/image"
 import { ArrowUpRight, Mail } from "@/components/icons/lucide";
-import { SiDiscord, SiX } from "@icons-pack/react-simple-icons"
+import { SiX } from "@icons-pack/react-simple-icons"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import { LandingFooter } from "@/components/home/landing-footer"
 import landing from "@/components/home/landing-page.module.css"
 import styles from "./contact.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
+import { ContactHandleRow } from "./contact-handle-row"
 
 export const metadata = buildPublicPageMetadata({
   title: m.contact_meta_title(),
@@ -64,6 +64,9 @@ export default function ContactPage() {
                     </a>
                   </li>
                 ))}
+                <li>
+                  <ContactHandleRow label="Alook" handle="gus#1813" />
+                </li>
               </ul>
             </section>
             <section className={styles.community} aria-labelledby="community-heading">
@@ -71,12 +74,6 @@ export default function ContactPage() {
               <a href="https://alook.ai/c/invite/nC7ax53lwm" className={styles.communityLink}>
                 <Image src="/favicon.ico" alt="" width={20} height={20} />
                 <span>{m.contact_community_support()}</span>
-                <span className={styles.arrowKeycap} aria-hidden="true">
-                  <ArrowUpRight size={16} />
-                </span>
-              </a>
-              <a href={DISCORD_INVITE_URL} className={styles.communityLink}>
-                <SiDiscord size={20} aria-hidden="true" /><span translate="no">Discord</span>
                 <span className={styles.arrowKeycap} aria-hidden="true">
                   <ArrowUpRight size={16} />
                 </span>
