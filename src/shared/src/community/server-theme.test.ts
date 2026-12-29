@@ -74,6 +74,15 @@ describe("server theme config schema", () => {
     }
   })
 
+  it("includes and round-trips bespoke partner server theme pack ids", () => {
+    for (const id of ["ai-agents-berlin", "sf-build-night"] as const) {
+      expect(KNOWN_SERVER_THEME_PACK_IDS).toContain(id)
+      expect(parseServerThemeConfig(id)).toEqual({ v: 1, pack: id, mode: "inherit" })
+      const raw = serializeServerThemeConfig({ v: 1, pack: id, mode: "inherit" })
+      expect(parseServerThemeConfig(raw)).toEqual({ v: 1, pack: id, mode: "inherit" })
+    }
+  })
+
   it("parses and serializes full versioned json configs with preset, surface, customPalette, tokens, and layout", () => {
     const config = {
       v: 1 as const,

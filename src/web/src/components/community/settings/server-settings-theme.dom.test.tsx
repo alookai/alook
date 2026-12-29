@@ -214,15 +214,22 @@ describe("ServerSettings theme & personal appearance", () => {
 
     const shipmasOption = screen.getByRole("radio", { name: /^Shipmas$/i })
     const aiBuildersOption = screen.getByRole("radio", { name: /^AI Builders$/i })
-    expect(shipmasOption).toHaveClass("stagger-fade")
-    expect(aiBuildersOption).toHaveClass("stagger-fade")
-    expect(shipmasOption).toHaveAttribute("aria-checked", "false")
-    expect(aiBuildersOption).toHaveAttribute("aria-checked", "false")
-    expect(shipmasOption.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
-    expect(aiBuildersOption.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
+    const berlinOption = screen.getByRole("radio", { name: /^AI Agents Berlin$/i })
+    const sfOption = screen.getByRole("radio", { name: /^SF Build Night$/i })
+    for (const opt of [shipmasOption, aiBuildersOption, berlinOption, sfOption]) {
+      expect(opt).toHaveClass("stagger-fade")
+      expect(opt).toHaveAttribute("aria-checked", "false")
+      expect(opt.querySelector('[style*="--swatch-bg"]')).not.toBeNull()
+    }
 
     await user.click(aiBuildersOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("ai-builders")
+
+    await user.click(berlinOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("ai-agents-berlin")
+
+    await user.click(sfOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("sf-build-night")
 
     await user.click(shipmasOption)
     expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")

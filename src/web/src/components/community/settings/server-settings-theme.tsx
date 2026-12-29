@@ -465,7 +465,7 @@ export function ServerSettingsAdminTheme({
             {partnerExpanded && (
               <div
                 id={partnerPanelId}
-                className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                className="grid grid-cols-1 gap-3 sm:grid-cols-2"
               >
                 {PARTNER_CATEGORY_PACKS.map((pack) => (
                   <ThemePackOptionCard

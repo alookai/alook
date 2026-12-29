@@ -76,7 +76,9 @@ describe("shipmas-decorations", () => {
       }
     }
 
-    expect(checkedPackIds).toEqual(expect.arrayContaining(["shipmas", "ai-builders"]))
+    expect(checkedPackIds).toEqual(
+      expect.arrayContaining(["shipmas", "ai-builders", "ai-agents-berlin", "sf-build-night"]),
+    )
 
     for (const cssFile of brandModuleCssFiles) {
       const css = readFileSync(resolve(BRAND_DIR, cssFile), "utf8")

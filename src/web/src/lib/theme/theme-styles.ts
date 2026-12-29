@@ -36,6 +36,8 @@ const LAZY_PACK_LOADERS: Partial<Record<ThemePackId, LazyPackLoader>> = {
   terracotta: () => import("./packs/terracotta"),
   shipmas: () => import("./packs/shipmas"),
   "ai-builders": () => import("./packs/ai-builders"),
+  "ai-agents-berlin": () => import("./packs/ai-agents-berlin"),
+  "sf-build-night": () => import("./packs/sf-build-night"),
 }
 
 const inFlightLoads = new Map<ThemePackId, Promise<ThemePackRuntimeBundle | null>>()
